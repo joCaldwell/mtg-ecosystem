@@ -749,7 +749,7 @@ impl Strategy<'_> {
                 Shape::Pay {
                     cost,
                     pool,
-                    step: PayStep::Spend,
+                    step: PayStep::Spend { .. },
                 },
             ) => crate::mana_spend::pool_spend_answer(cost, pool)
                 .ok_or("cannot spend announced cost")?,

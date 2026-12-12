@@ -4,7 +4,7 @@ import { CountPrompt, effectBoard, HotkeySheet, panelNames, PlayEffects, PlayLog
 import type { CheckDraft } from '../../session/controller.ts';
 import { useDraftCheck } from '../decisions/useDraftCheck.ts';
 import { bindingKey, type DecisionCompletion, type DecisionRequest, type Label, type Option } from '../../decisions/controls.ts';
-import { adviceAt, autoPayState, costText, fillPlan, finishAnswer, loadAdvice, onlySpend, paymentSources, paymentStack, poolText, preview, productions, rankOutputs, startAutoPay, type AdviceRead, type Advise, type AutoPayRun, type Pilot, type Production } from '../../decisions/payment.ts';
+import { adviceAt, autoPayState, costText, finishAnswer, loadAdvice, paymentSources, paymentStack, poolText, productions, stagedKey, startAutoPay, type AdviceRead, type Advise, type AutoPayRun, type Pilot, type PlannedMana, type Production } from '../../decisions/payment.ts';
 import { PaymentStrip } from './PaymentStrip.tsx';
 import { addYield, autoPass, autoPassStep, declareNothing, DECLARE_LABELS, dropRule, expireYields, hostPassStops, priorityMoment, putRule, sameKey, stepName, toggleStop, triggerRun, yieldHolds, yieldLabel, type PassRule, type PassWhy, type PriorityStops, type PriorityYield, type RuleWhose, type StopStep, type TriggerKey } from '../../decisions/priority-stops.ts';
 import { passLabel } from '../../presentation/your-move.ts';
@@ -406,16 +406,6 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   if (payment !== payHeld) setPayHeld(payment);
   const [run, setRun] = useState<AutoPayRun | null>(null);
   const [note, setNote] = useState<{ readonly stack: string; readonly resolving: boolean; readonly text: string } | null>(null);
-  const [adviceRead, setAdviceRead] = useState<AdviceRead | null>(null);
-  // The revision of the latest decision's own context.
-  const revision = draft && request && draft.request.token === request.token ? draft.context.revision : null;
-  // One read per decision and revision, aborted when either changes or the table closes.
-  const adviceFor = current && payStack && draft && advise && !run && !(asked?.shape.shape === 'pay' && asked.shape.step.step === 'produce' && asked.shape.step.equivalent && !note) ? draft.context : null;
-  const adviceKey = adviceFor ? JSON.stringify([adviceFor.revision, adviceFor.token]) : '';
-  useEffect(() => adviceFor && advise ? loadAdvice(advise, { revision: adviceFor.revision, token: adviceFor.token }, setAdviceRead) : undefined, [adviceKey]);
-  // Advice for exactly this decision and revision: pending (null), failed, or core's.
-  const adviceNow = adviceAt(adviceRead, revision, asked?.token);
-  const offeredAdvice = adviceNow === 'failed' ? null : adviceNow;
   const runState = run ? autoPayState(run, request, view) : null;
   const running = runState === 'running' ? run : null;
   // New stops replace the host's auto-pay, so they wait for it to end.
@@ -432,11 +422,10 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const shape = asked?.shape.shape === 'pay' ? asked.shape : null;
   const produce = shape?.step.step === 'produce' ? shape.step : null;
   const ready = current && !running;
-  const advised = startAutoPay(offeredAdvice, asked, view, revision);
   const nameOf = (id: string) => cardAt(id)?.face.name ?? 'source';
   const available = useMemo(() => new Map(sources?.map(s => [s.handle, productions(s, nameOf(s.handle))] as const)), [sources]);
-  const suggestion = (advised?.plan ?? []).flatMap(step => available.get(step.source)?.filter(p =>
-    p.plan.option === step.option && (p.plan.output ?? 0) === (step.output ?? 0)) ?? []);
+  const offeredAs = (steps: readonly PlannedMana[]) => steps.flatMap(step => available.get(step.source)?.filter(p =>
+    p.plan.option === step.option && (p.plan.output ?? null) === (step.output ?? null)) ?? []);
   // Null means the untouched, dotted suggestion. The first manual pick
   // replaces it. Even an empty edit inhibits automatic payment.
   const [edit, setEdit] = useState<{ key: string; picks: Production[] | null; chooser: string | null } | null>(null);
@@ -444,11 +433,35 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const manual = edited?.picks ?? [];
   const chooser = edited?.chooser;
   const stage = (picks: Production[] | null, chooser: string | null = null) => setEdit({ key: identity, picks, chooser });
-  const fill = shape ? fillPlan(shape, manual, suggestion) : [];
-  const plan = edited?.picks ?? suggestion;
-  const paid = shape ? preview(shape, plan) : null;
-  const projected = shape && !running && fill.length > manual.length ? preview(shape, fill) : null;
-  const committed = shape && projected && !edited?.picks ? preview(shape, []) : paid;
+  /** Opens a source's outputs on the card, keeping the picks staged now. */
+  const openChooser = (id: string) => setEdit((e) => ({ key: identity, picks: e?.key === identity ? e.picks : null, chooser: id }));
+  const equivalent = !!produce?.equivalent && !!payStack && !!pilot && !edited && note?.stack !== payStack;
+  const [adviceRead, setAdviceRead] = useState<AdviceRead | null>(null);
+  const [retries, setRetries] = useState(0);
+  // The revision of the latest decision's own context.
+  const revision = draft && request && draft.request.token === request.token ? draft.context.revision : null;
+  // One read per decision, revision and staged plan, aborted when any
+  // changes or the table closes. Core judges the staged plan on the host.
+  const stagedPlan = manual.map(p => p.plan);
+  const stagedNow = stagedKey(stagedPlan);
+  const adviceFor = current && (payStack || produce) && draft && advise && !run && !equivalent ? draft.context : null;
+  const adviceKey = adviceFor ? JSON.stringify([adviceFor.revision, adviceFor.token, stagedNow, retries]) : '';
+  useEffect(() => adviceFor && advise ? loadAdvice(advise, { revision: adviceFor.revision, token: adviceFor.token, staged: stagedPlan }, setAdviceRead) : undefined, [adviceKey]);
+  // Advice for exactly this decision and revision: pending (null), failed,
+  // or core's. The last answer stays shown until the staged plan's arrives.
+  const adviceNow = adviceAt(adviceRead, revision, asked?.token);
+  const offeredAdvice = adviceNow === 'failed' ? null : adviceNow;
+  const readNow = adviceNow !== null && adviceRead?.staged === stagedNow ? adviceNow : null;
+  const staging = offeredAdvice?.staged ?? null;
+  const answered = !!readNow && readNow !== 'failed' && !!staging;
+  const advised = startAutoPay(offeredAdvice, asked, view, revision);
+  const suggested = offeredAs(staging?.fill ?? []);
+  const fill = [...manual, ...suggested];
+  const plan = edited?.picks ?? suggested;
+  const paid = staging && (edited?.picks ? staging.paid : staging.projected ?? staging.paid);
+  const projected = !running && suggested.length ? staging?.projected ?? null : null;
+  // While core's own fill auto-pays, its projection is what's committed.
+  const committed = staging && (running && !manual.length ? staging.projected ?? staging.paid : staging.paid);
   const undo = manual.length ? () => stage(manual.slice(0, -1)) : null;
   const cancel = () => {
     if (asked?.cancel) respond({ answer: 'cancel' });
@@ -464,7 +477,6 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       (paying) => { if (!paying) stopRun(next, 'Payment stopped'); },
       () => stopRun(next, 'Host unavailable'));
   };
-  const equivalent = !!produce?.equivalent && !!payStack && !!pilot && !edited && note?.stack !== payStack;
   const attempted = useRef('');
   useEffect(() => {
     if (equivalent && !run && ready && asked && attempted.current !== identity) {
@@ -474,23 +486,41 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   });
   // Without a stack entry the server accepts one activation per decision.
   const commit = (p: Production) => stage(payStack && pilot ? [...manual, p] : [p]);
+  // A click commits core's one output for the source, staging on the staged
+  // plan; until that answer arrives the click waits, at most one at a time.
+  const [clicked, setClicked] = useState<{ key: string; id: string } | null>(null);
+  const waitingOn = clicked?.key === identity ? clicked.id : null;
+  const release = (id: string) => {
+    setClicked(null);
+    const best = answered ? offeredAs(staging!.recommended.filter(r => r.source === id))[0] : undefined;
+    if (best) commit(best);
+    else openChooser(id);
+  };
+  useEffect(() => {
+    if (!waitingOn) return;
+    if (answered || readNow === 'failed') { release(waitingOn); return; }
+    // A slow or lost read hands the click to the chooser.
+    const timer = setTimeout(() => { setClicked(null); openChooser(waitingOn); }, 2000);
+    return () => clearTimeout(timer);
+  }, [waitingOn, answered, readNow]);
   const chooseSource = (id: string, inspect = false) => {
     if (!ready || !shape) return;
     if (manual.some(p => p.plan.source === id)) { stage(manual.filter(p => p.plan.source !== id)); return; }
-    const choices = available.get(id);
-    if (!choices?.length) return;
-    const best = rankOutputs([...choices], preview(shape, manual));
-    if (best && !inspect) commit(best);
-    else stage(edited?.picks ?? null, id);
+    if (!available.get(id)?.length) return;
+    if (inspect) openChooser(id);
+    else if (answered) release(id);
+    else setClicked({ key: identity, id });
   };
   const choices: PlayManaChoice[] = [];
   const reason = asked?.reason;
   const follow = pick?.single && (reason?.reason === 'mana_ability' || reason?.reason === 'mana_color') ? reason.source : null;
   if (chooser && shape) {
-    const options = [...available.get(chooser) ?? []];
-    rankOutputs(options, preview(shape, manual));
-    for (const p of options) choices.push({ mana: p.mana,
-      label: [p.ability.cost && costText(p.ability.cost), p.effect, p.ability.restricted && 'restricted', !p.mana.length && 'Choose on activation'].filter(Boolean).join(' · '),
+    // Core's recommended output first; restricted mana says whether this cost may spend it.
+    const best = offeredAs(staging?.recommended.filter(r => r.source === chooser) ?? [])[0];
+    const options = available.get(chooser) ?? [];
+    for (const p of best ? [best, ...options.filter(o => o !== best)] : options) choices.push({ mana: p.mana,
+      label: [p.ability.cost && costText(p.ability.cost), p.effect, p.ability.restricted && (p.ability.eligible ? 'restricted' : 'restricted · not for this cost'),
+        !p.mana.length && 'Choose on activation'].filter(Boolean).join(' · '),
       choose: () => commit(p) });
   } else if (follow && pick && asked && !edited) {
     for (const o of pick.options) {
@@ -514,9 +544,11 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   };
   // Keep the secondary route to an output prompt or an alternative
   // cost (such as convoke) separate from paying a fully funded plan.
-  const proceed = !paid?.covered && !paid?.funding && !chooser &&
-    (!payStack || !pilot || offeredAdvice?.kind === 'none' || adviceNow === 'failed' || plan.some(p => !p.mana.length));
-  const paySpace = ready && produce && !chooser && paid?.covered ? pay : null;
+  const proceed = !paid?.covered && !paid?.funding && !chooser && (!plan.length || answered) &&
+    (!payStack || !pilot || offeredAdvice?.advice.kind === 'none' || adviceNow === 'failed' || plan.some(p => !p.mana.length));
+  // Pay, Auto and Space wait for core's answer on the staged plan.
+  const payable = answered && !!paid?.covered && !chooser;
+  const paySpace = ready && produce && payable ? pay : null;
   const staged = running ? plan : manual;
   const tapKey = JSON.stringify(staged.map(p => p.plan.source));
   const attention = note && note.stack === payStack && note.resolving === payResolving ? note.text : null;
@@ -850,9 +882,10 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   function payRow(title: string, instruction: string | null): Row | null {
     if (!asked || !draft || !request || asked.shape.shape !== 'pay') return null;
     const shape = asked.shape;
-    const only = onlySpend(shape);
-    const actions: RowAction[] = only?.answer === 'pay' && only.pay.step === 'spend'
-      ? [{ id: 'spend', label: `Spend ${poolText({ unrestricted: only.pay.unrestricted })}`, onSelect: () => respond(only) }]
+    // Core's Spend answer when the pool allows exactly one (CR 601.2h).
+    const only = shape.step.step === 'spend' ? shape.step.forced : undefined;
+    const actions: RowAction[] = only?.step === 'spend'
+      ? [{ id: 'spend', label: `Spend ${poolText({ unrestricted: only.unrestricted })}`, onSelect: () => respond({ answer: 'pay', pay: only }) }]
       : advised && pilot ? [{ id: 'pay', label: 'Pay', onSelect: () => runPlan(advised, false) }] : [];
     return { title, note: payLine(shape.cost, shape.pool), about: instruction, alert: attention, actions,
       primary: actions[0]?.id ?? null, busy: !ready,
@@ -920,12 +953,12 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const notes = yieldNote || status ? <>{yieldNote}{status}</> : null;
   const spell = payStack && !payResolving && topEntry?.spell ? topEntry : null;
   const payingFor = reason?.reason === 'mana' && reason.source ? reason.source : payStack;
-  const prompt = produce && shape && paid && !equivalent ? <PaymentStrip name={payingFor ? nameOf(payingFor) : 'Pay mana'}
-    shape={shape} paid={paid} committed={committed!} projected={projected} plan={plan} pool={model.player.pool}
+  const prompt = produce && shape && !equivalent ? <PaymentStrip name={payingFor ? nameOf(payingFor) : 'Pay mana'}
+    shape={shape} paid={paid} committed={committed} projected={projected} plan={plan} pool={model.player.pool}
     spell={spell} base={spell && view.objects.find(o => o.handle === spell.spell)?.characteristics}
     tax={spell ? origin.tax : 0n} printed={spell?.spell ? cardAt(spell.spell)?.face.manaCost : null}
-    pay={paid.covered && !chooser ? pay : null} auto={fill.length > manual.length ? () => stage(fill) : null}
-    undo={undo} cancel={cancel} busy={!ready} alert={attention}
+    pay={payable ? pay : null} auto={answered && suggested.length ? () => stage(fill) : null}
+    undo={undo} cancel={cancel} busy={!ready} alert={attention} retry={readNow === 'failed' ? () => { setAdviceRead(null); setRetries(n => n + 1); } : null}
     proceed={proceed ? plan.length ? pay : () => respond(finishAnswer(true)) : null} /> : row ? <TableActions className={`${styles.row} ${gridOpen ? styles.inGrid : ''}`} label={row.title} busy={row.busy}>
     <TableActionNote className={styles.say} divided={!row.aside && (row.actions.length > 0 || !!row.chips?.length)}>
       <b title={row.about ?? undefined}>{row.title}</b>{row.note && <span className={styles.line} title={row.note} role="status">{row.note}</span>}

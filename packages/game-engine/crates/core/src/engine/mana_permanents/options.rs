@@ -1,6 +1,7 @@
 //! CR 605.3a, 106.6, 734.1: a mana source's abilities as one payment offer
 //! describes them, read from each ability's costs, production and riders.
 use super::*;
+use crate::engine::payments::ManaUse;
 use mtg_contracts::kir::{DamageHit, DamageTo};
 use mtg_view::{ManaEffect, ManaOption};
 
@@ -32,14 +33,15 @@ impl RulesTxn {
     }
 
     /// Each option `PayAnswer::Activate.option` may name on `source`; empty
-    /// when the abilities can't be read.
+    /// when the abilities can't be read. `use_on` is the purchase paid.
     #[inline]
     pub(in crate::engine) fn mana_options(
         &self,
         player: PlayerId,
         source: ObjectId,
+        use_on: Option<&ManaUse>,
     ) -> Vec<ManaOption> {
-        mana_options(self, player, source)
+        mana_options(self, player, source, use_on)
     }
 
     #[inline]
@@ -48,8 +50,9 @@ impl RulesTxn {
         player: PlayerId,
         source: ObjectId,
         identity: ManaAbilityIdentity<ObjectId, crate::EffectKey>,
+        use_on: Option<&ManaUse>,
     ) -> Result<ManaOption, String> {
-        mana_option(self, player, source, identity)
+        mana_option(self, player, source, identity, use_on)
     }
 
     /// The mana each choice adds, in the order the color pick lists it.
@@ -100,13 +103,18 @@ fn ordered_mana_choices(
     });
     Ok(choices)
 }
-fn mana_options(txn: &RulesTxn, player: PlayerId, source: ObjectId) -> Vec<ManaOption> {
+fn mana_options(
+    txn: &RulesTxn,
+    player: PlayerId,
+    source: ObjectId,
+    use_on: Option<&ManaUse>,
+) -> Vec<ManaOption> {
     let Ok(identities) = txn.mana_option_identities(player, source) else {
         return vec![];
     };
     identities
         .into_iter()
-        .map(|identity| txn.mana_option(player, source, identity))
+        .map(|identity| txn.mana_option(player, source, identity, use_on))
         .collect::<Result<_, _>>()
         .unwrap_or_default()
 }
@@ -115,12 +123,14 @@ fn mana_option(
     player: PlayerId,
     source: ObjectId,
     identity: ManaAbilityIdentity<ObjectId, crate::EffectKey>,
+    use_on: Option<&ManaUse>,
 ) -> Result<ManaOption, String> {
     let slot = match identity {
         ManaAbilityIdentity::Intrinsic { color } => {
             return Ok(ManaOption {
                 outputs: vec![vec![color]],
                 restricted: false,
+                eligible: false,
                 cost: None,
                 effects: vec![],
                 reversible: true,
@@ -170,6 +180,7 @@ fn mana_option(
     Ok(ManaOption {
         outputs: txn.mana_outputs(player, source, &ability)?,
         restricted: ability.spend_restriction.is_some(),
+        eligible: spend_eligible(txn, source, &ability, use_on)?,
         cost: txn.mana_ability_quote(player, source, &ability)?,
         // CR 734.1: what `keeps_payment` keeps whole.
         reversible: costs.life().is_none()
@@ -240,4 +251,22 @@ fn rider_effect(node: &Node) -> ManaEffect {
         },
         _ => ManaEffect::Other,
     }
+}
+
+/// Whether `use_on` may spend the restricted mana `ability` adds (CR 106.6);
+/// the mana carries the source's chosen creature type (CR 607.2d).
+fn spend_eligible(
+    txn: &RulesTxn,
+    source: ObjectId,
+    ability: &ManaAbility,
+    use_on: Option<&ManaUse>,
+) -> Result<bool, String> {
+    let (Some(rule), Some(use_on)) = (&ability.spend_restriction, use_on) else {
+        return Ok(false);
+    };
+    let kind = match txn.current(source)?.entry_selection {
+        Some(EntrySelection::CreatureType { kind }) => Some(kind),
+        _ => None,
+    };
+    Ok(use_on.permits(&rule.clone().bind_creature_type(kind)))
 }

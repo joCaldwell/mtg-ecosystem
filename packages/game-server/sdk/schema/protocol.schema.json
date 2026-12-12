@@ -18494,6 +18494,7 @@
   },
   "payment_advice": {
     "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false,
     "definitions": {
       "Amount": {
         "oneOf": [
@@ -21035,6 +21036,41 @@
           }
         ]
       },
+      "ManaAmount": {
+        "additionalProperties": false,
+        "properties": {
+          "amount": {
+            "$ref": "#/definitions/ExactQuantity"
+          },
+          "color": {
+            "$ref": "#/definitions/Color"
+          }
+        },
+        "required": [
+          "color",
+          "amount"
+        ],
+        "type": "object"
+      },
+      "ManaCost": {
+        "additionalProperties": false,
+        "properties": {
+          "colored": {
+            "items": {
+              "$ref": "#/definitions/Color"
+            },
+            "type": "array"
+          },
+          "generic": {
+            "$ref": "#/definitions/ExactQuantity"
+          }
+        },
+        "required": [
+          "generic",
+          "colored"
+        ],
+        "type": "object"
+      },
       "ManaOrigin": {
         "additionalProperties": false,
         "description": "CR 603.7e: the object whose mana ability produced a unit.",
@@ -21487,6 +21523,145 @@
           "source",
           "option",
           "pool_after"
+        ],
+        "type": "object"
+      },
+      "PaymentAdvice": {
+        "description": "Core's whole-payment advice for the entry on the stack.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "none",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "activations": {
+                "items": {
+                  "$ref": "#/definitions/PaymentActivation"
+                },
+                "maxItems": 32,
+                "minItems": 1,
+                "type": "array"
+              },
+              "kind": {
+                "const": "plan",
+                "type": "string"
+              },
+              "stack": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "stack",
+              "activations"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "answer": {
+                "$ref": "#/definitions/Answer"
+              },
+              "kind": {
+                "const": "answer",
+                "type": "string"
+              },
+              "stack": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "stack",
+              "answer"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "PaymentProgress": {
+        "additionalProperties": false,
+        "description": "What a plan pays of the decision's cost.",
+        "properties": {
+          "colored": {
+            "description": "Per `cost.colored` symbol, in order: paid.",
+            "items": {
+              "type": "boolean"
+            },
+            "type": "array"
+          },
+          "covered": {
+            "description": "The pool after the plan pays the whole cost, and no source waits on funding.",
+            "type": "boolean"
+          },
+          "funding": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/ManaCost"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The mana cost of the newest planned source its earlier mana can't fund yet."
+          },
+          "generic": {
+            "description": "The generic part paid, by color in payment order.",
+            "items": {
+              "$ref": "#/definitions/ManaAmount"
+            },
+            "type": "array"
+          },
+          "remaining": {
+            "$ref": "#/definitions/ManaCost"
+          }
+        },
+        "required": [
+          "covered",
+          "colored",
+          "generic",
+          "remaining"
+        ],
+        "type": "object"
+      },
+      "PlannedMana": {
+        "additionalProperties": false,
+        "description": "One planned activation: `option` and `output` index the source's\n`ManaSource.options` and that option's `outputs` as last offered.",
+        "properties": {
+          "option": {
+            "format": "uint32",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "output": {
+            "format": "uint32",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "source": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "option"
         ],
         "type": "object"
       },
@@ -22215,6 +22390,50 @@
         ],
         "type": "string"
       },
+      "StagedPayment": {
+        "additionalProperties": false,
+        "properties": {
+          "fill": {
+            "description": "Core's suggested activations after the staged ones: the advised plan\nminus staged sources, pruned to what the cost still needs.",
+            "items": {
+              "$ref": "#/definitions/PlannedMana"
+            },
+            "type": "array"
+          },
+          "paid": {
+            "allOf": [
+              {
+                "$ref": "#/definitions/PaymentProgress"
+              }
+            ],
+            "description": "The staged activations alone."
+          },
+          "projected": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/PaymentProgress"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The staged activations followed by `fill`, when `fill` is not empty."
+          },
+          "recommended": {
+            "description": "Per offered source not yet staged: the one activation a click\ncommits. None for a tie, a side effect, mana chosen on activation,\nor restricted mana this purchase can't spend.",
+            "items": {
+              "$ref": "#/definitions/PlannedMana"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "paid",
+          "fill",
+          "recommended"
+        ],
+        "type": "object"
+      },
       "Stat": {
         "enum": [
           "power",
@@ -22401,114 +22620,42 @@
         ]
       }
     },
-    "oneOf": [
-      {
-        "additionalProperties": false,
-        "properties": {
-          "kind": {
-            "const": "none",
-            "type": "string"
-          },
-          "protocol_version": {
-            "format": "uint32",
-            "maximum": 2,
-            "minimum": 2,
-            "type": "integer"
-          },
-          "revision": {
-            "$ref": "#/definitions/DecimalU64Counter"
-          },
-          "token": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "kind",
-          "protocol_version",
-          "revision",
-          "token"
-        ],
-        "type": "object"
+    "properties": {
+      "advice": {
+        "$ref": "#/definitions/PaymentAdvice"
       },
-      {
-        "additionalProperties": false,
-        "properties": {
-          "activations": {
-            "items": {
-              "$ref": "#/definitions/PaymentActivation"
-            },
-            "maxItems": 32,
-            "minItems": 1,
-            "type": "array"
-          },
-          "kind": {
-            "const": "plan",
-            "type": "string"
-          },
-          "protocol_version": {
-            "format": "uint32",
-            "maximum": 2,
-            "minimum": 2,
-            "type": "integer"
-          },
-          "revision": {
-            "$ref": "#/definitions/DecimalU64Counter"
-          },
-          "stack": {
-            "type": "string"
-          },
-          "token": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "kind",
-          "protocol_version",
-          "revision",
-          "token",
-          "stack",
-          "activations"
-        ],
-        "type": "object"
+      "protocol_version": {
+        "format": "uint32",
+        "maximum": 2,
+        "minimum": 2,
+        "type": "integer"
       },
-      {
-        "additionalProperties": false,
-        "properties": {
-          "answer": {
-            "$ref": "#/definitions/Answer"
+      "revision": {
+        "$ref": "#/definitions/DecimalU64Counter"
+      },
+      "staged": {
+        "anyOf": [
+          {
+            "$ref": "#/definitions/StagedPayment"
           },
-          "kind": {
-            "const": "answer",
-            "type": "string"
-          },
-          "protocol_version": {
-            "format": "uint32",
-            "maximum": 2,
-            "minimum": 2,
-            "type": "integer"
-          },
-          "revision": {
-            "$ref": "#/definitions/DecimalU64Counter"
-          },
-          "stack": {
-            "type": "string"
-          },
-          "token": {
-            "type": "string"
+          {
+            "type": "null"
           }
-        },
-        "required": [
-          "kind",
-          "protocol_version",
-          "revision",
-          "token",
-          "stack",
-          "answer"
         ],
-        "type": "object"
+        "description": "The request's staged activations judged, for the viewer's own\nproducing step whatever `advice` is."
+      },
+      "token": {
+        "type": "string"
       }
+    },
+    "required": [
+      "protocol_version",
+      "revision",
+      "token",
+      "advice"
     ],
-    "title": "PaymentAdviceResponse"
+    "title": "PaymentAdviceResponse",
+    "type": "object"
   },
   "payment_advice_request": {
     "$schema": "http://json-schema.org/draft-07/schema#",
@@ -22518,6 +22665,33 @@
         "maxLength": 20,
         "pattern": "^(0|[1-9][0-9]{0,18}|1[0-7][0-9]{18}|18[0-3][0-9]{17}|184[0-3][0-9]{16}|1844[0-5][0-9]{15}|18446[0-6][0-9]{14}|184467[0-3][0-9]{13}|1844674[0-3][0-9]{12}|184467440[0-6][0-9]{10}|1844674407[0-2][0-9]{9}|18446744073[0-6][0-9]{8}|1844674407370[0-8][0-9]{6}|18446744073709[0-4][0-9]{5}|184467440737095[0-4][0-9]{4}|1844674407370955[0-0][0-9]{3}|18446744073709551[0-5][0-9]{2}|184467440737095516[0-0][0-9]{1}|1844674407370955161[0-4][0-9]{0}|18446744073709551615)$",
         "type": "string"
+      },
+      "PlannedMana": {
+        "additionalProperties": false,
+        "description": "One planned activation: `option` and `output` index the source's\n`ManaSource.options` and that option's `outputs` as last offered.",
+        "properties": {
+          "option": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "output": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "source": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "option"
+        ],
+        "type": "object"
       }
     },
     "properties": {
@@ -22529,6 +22703,14 @@
         "maximum": 2,
         "minimum": 2,
         "type": "integer"
+      },
+      "staged": {
+        "description": "The seat's staged activations, in order.",
+        "items": {
+          "$ref": "#/definitions/PlannedMana"
+        },
+        "maxItems": 32,
+        "type": "array"
       },
       "token": {
         "type": "string"
@@ -31154,6 +31336,10 @@
             },
             "type": "array"
           },
+          "eligible": {
+            "description": "With `restricted`: this payment may spend the mana (CR 106.6).",
+            "type": "boolean"
+          },
           "outputs": {
             "description": "The mana each choosable production adds, one entry per choice;\n`PayAnswer::Activate.output` names one. Empty when the choices are\ntoo many to list (the color is then asked as the ability resolves).",
             "items": {
@@ -32620,6 +32806,149 @@
         ],
         "type": "object"
       },
+      "PayAnswer": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "`source` is a `ManaSource.candidate`. With `option`, that ability\nstarts at once; with `output` too, its production is chosen up front.",
+            "properties": {
+              "option": {
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "output": {
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "source": {
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "step": {
+                "const": "activate",
+                "type": "string"
+              }
+            },
+            "required": [
+              "step",
+              "source"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "step": {
+                "const": "finish",
+                "type": "string"
+              },
+              "undo_on_failure": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "step",
+              "undo_on_failure"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "step": {
+                "const": "spend",
+                "type": "string"
+              },
+              "unrestricted": {
+                "additionalProperties": false,
+                "properties": {
+                  "B": {
+                    "$ref": "#/definitions/ExactQuantity"
+                  },
+                  "C": {
+                    "$ref": "#/definitions/ExactQuantity"
+                  },
+                  "G": {
+                    "$ref": "#/definitions/ExactQuantity"
+                  },
+                  "R": {
+                    "$ref": "#/definitions/ExactQuantity"
+                  },
+                  "U": {
+                    "$ref": "#/definitions/ExactQuantity"
+                  },
+                  "W": {
+                    "$ref": "#/definitions/ExactQuantity"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "required": [
+              "step",
+              "unrestricted"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "restricted": {
+                "items": {
+                  "$ref": "#/definitions/RestrictedMana"
+                },
+                "type": "array"
+              },
+              "step": {
+                "const": "spend_restricted",
+                "type": "string"
+              },
+              "unrestricted": {
+                "additionalProperties": false,
+                "properties": {
+                  "B": {
+                    "$ref": "#/definitions/ExactQuantity"
+                  },
+                  "C": {
+                    "$ref": "#/definitions/ExactQuantity"
+                  },
+                  "G": {
+                    "$ref": "#/definitions/ExactQuantity"
+                  },
+                  "R": {
+                    "$ref": "#/definitions/ExactQuantity"
+                  },
+                  "U": {
+                    "$ref": "#/definitions/ExactQuantity"
+                  },
+                  "W": {
+                    "$ref": "#/definitions/ExactQuantity"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "required": [
+              "step",
+              "unrestricted",
+              "restricted"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "PayStep": {
         "oneOf": [
           {
@@ -32650,6 +32979,17 @@
           {
             "additionalProperties": false,
             "properties": {
+              "forced": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/PayAnswer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "CR 601.2h: the only legal allocation, when the pool allows\nexactly one (`only_spend`)."
+              },
               "step": {
                 "const": "spend",
                 "type": "string"
@@ -50562,6 +50902,10 @@
             },
             "type": "array"
           },
+          "eligible": {
+            "description": "With `restricted`: this payment may spend the mana (CR 106.6).",
+            "type": "boolean"
+          },
           "outputs": {
             "description": "The mana each choosable production adds, one entry per choice;\n`PayAnswer::Activate.output` names one. Empty when the choices are\ntoo many to list (the color is then asked as the ability resolves).",
             "items": {
@@ -52028,6 +52372,149 @@
         ],
         "type": "object"
       },
+      "PayAnswer": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "`source` is a `ManaSource.candidate`. With `option`, that ability\nstarts at once; with `output` too, its production is chosen up front.",
+            "properties": {
+              "option": {
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "output": {
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "source": {
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "step": {
+                "const": "activate",
+                "type": "string"
+              }
+            },
+            "required": [
+              "step",
+              "source"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "step": {
+                "const": "finish",
+                "type": "string"
+              },
+              "undo_on_failure": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "step",
+              "undo_on_failure"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "step": {
+                "const": "spend",
+                "type": "string"
+              },
+              "unrestricted": {
+                "additionalProperties": false,
+                "properties": {
+                  "B": {
+                    "$ref": "#/definitions/ExactQuantity"
+                  },
+                  "C": {
+                    "$ref": "#/definitions/ExactQuantity"
+                  },
+                  "G": {
+                    "$ref": "#/definitions/ExactQuantity"
+                  },
+                  "R": {
+                    "$ref": "#/definitions/ExactQuantity"
+                  },
+                  "U": {
+                    "$ref": "#/definitions/ExactQuantity"
+                  },
+                  "W": {
+                    "$ref": "#/definitions/ExactQuantity"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "required": [
+              "step",
+              "unrestricted"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "restricted": {
+                "items": {
+                  "$ref": "#/definitions/RestrictedMana"
+                },
+                "type": "array"
+              },
+              "step": {
+                "const": "spend_restricted",
+                "type": "string"
+              },
+              "unrestricted": {
+                "additionalProperties": false,
+                "properties": {
+                  "B": {
+                    "$ref": "#/definitions/ExactQuantity"
+                  },
+                  "C": {
+                    "$ref": "#/definitions/ExactQuantity"
+                  },
+                  "G": {
+                    "$ref": "#/definitions/ExactQuantity"
+                  },
+                  "R": {
+                    "$ref": "#/definitions/ExactQuantity"
+                  },
+                  "U": {
+                    "$ref": "#/definitions/ExactQuantity"
+                  },
+                  "W": {
+                    "$ref": "#/definitions/ExactQuantity"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "required": [
+              "step",
+              "unrestricted",
+              "restricted"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "PayStep": {
         "oneOf": [
           {
@@ -52058,6 +52545,17 @@
           {
             "additionalProperties": false,
             "properties": {
+              "forced": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/PayAnswer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "CR 601.2h: the only legal allocation, when the pool allows\nexactly one (`only_spend`)."
+              },
               "step": {
                 "const": "spend",
                 "type": "string"

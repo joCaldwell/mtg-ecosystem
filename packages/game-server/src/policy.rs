@@ -405,7 +405,7 @@ pub fn alternatives(shape: &Shape) -> Vec<Answer> {
             },
         }],
         Shape::Pay {
-            step: PayStep::Spend,
+            step: PayStep::Spend { .. },
             cost,
             pool,
         } => pool
