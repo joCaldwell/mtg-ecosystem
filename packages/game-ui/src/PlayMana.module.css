@@ -103,3 +103,54 @@ button.slot:hover, button.slot:focus-visible { background: rgb(255 255 255 / .08
 }
 .chip[data-restricted] { cursor: help; }
 .chip[data-restricted]::after { inset-block-start: -.0625rem; inset-inline-start: calc(var(--game-mana-size) - .1875rem); }
+
+.symbol[data-open] {
+  background: none;
+  color: var(--game-mana);
+  box-shadow: inset 0 0 0 1.5px currentColor;
+}
+.symbol[data-open][data-color='B'] { color: #c9bcd6; }
+.symbol[data-open]::after, .symbol:not([data-loaded])::after {
+  content: attr(data-color);
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font: 700 calc(var(--game-mana-size, 1rem) * .58)/1 var(--game-sans);
+}
+.symbol:not([data-open], [data-loaded]) { color: #17131c; }
+.symbol:not([data-open], [data-loaded])[data-color='B'] { color: #eee; }
+.chooser {
+  --game-mana-size: 1.25rem;
+  display: grid;
+  inline-size: max-content;
+  min-inline-size: 11.5rem;
+  gap: .125rem;
+  padding: .375rem;
+  overflow: auto;
+  border-radius: .75rem;
+  background: var(--game-dialog);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / .1), 0 8px 24px rgb(0 0 0 / .55);
+}
+.chooser button {
+  display: flex;
+  gap: .5rem;
+  align-items: center;
+  min-block-size: 2.25rem;
+  padding: .375rem .5rem;
+  border-radius: .375rem;
+  border: 0;
+  background: transparent;
+  color: var(--game-soft);
+  cursor: pointer;
+  font: 500 .8125rem/1.3 var(--game-sans);
+}
+.chooser button:is(:focus, :hover) { background: var(--game-control-hover); box-shadow: inset 0 0 0 1px rgb(169 196 143 / .5); }
+.chooser kbd {
+  margin-inline-start: auto;
+  min-inline-size: 1.25rem;
+  border-radius: .3125rem;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / .2);
+  font: 600 .6875rem/1.25rem var(--game-sans);
+  color: var(--game-muted);
+}

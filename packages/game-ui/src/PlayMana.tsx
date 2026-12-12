@@ -31,10 +31,10 @@ function slotTitle(slot: Slot): string {
   return [`${slot.total} ${NAMES[slot.color]} mana`, ...slot.restricted.map((unit) => `${unit.amount} restricted: ${unit.label}`)].join('\n');
 }
 
-export function PlayManaSymbol({ color }: { color: PlayManaColor }) {
+export function PlayManaSymbol({ color, open }: { color: PlayManaColor; open?: boolean }) {
   const [loaded, setLoaded] = useState(false), [failed, setFailed] = useState(false);
-  return <span className={styles.symbol} data-color={color} data-loaded={loaded || undefined} aria-hidden="true">
-    {!failed && <img src={`${SYMBOLS}${color}.svg`} alt="" width={16} height={16} decoding="async" draggable={false}
+  return <span className={styles.symbol} data-color={color} data-open={open || undefined} data-loaded={loaded || undefined} aria-hidden="true">
+    {!open && !failed && <img src={`${SYMBOLS}${color}.svg`} alt="" width={16} height={16} decoding="async" draggable={false}
       onLoad={() => setLoaded(true)} onError={() => setFailed(true)} />}
   </span>;
 }

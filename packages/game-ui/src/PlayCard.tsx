@@ -170,6 +170,7 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
   const chosen = offer(card.id) ? card.id : ids.findLast((_, i) => offers[i]) ?? card.id;
   const candidate = offers[ids.indexOf(chosen)] ?? offer(chosen);
   // The host's suggested mana, over the whole stack.
+  const staged = offers.flatMap((o, i) => o?.output ? [{ id: ids[i]!, ...o }] : []);
   const suggest = offers.flatMap((o) => o?.suggest ?? []);
   // What choosing it does, for assistive tech: the hover list is hidden from it.
   const offersId = useId();
@@ -341,7 +342,12 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
       <PlayIcon name="more" />
     </button>}
     {/* The suggested mana, one pip per mana, over the top edge. */}
-    {suggest.length > 0 && <span className={styles.plan} aria-hidden="true">
+    {(suggest.length > 0 || staged.length > 0) && <span className={styles.plan}>
+      {staged.map(({ id, output, locked, label }) => <button type="button" key={id} aria-label={label} title={label}
+        onClick={() => play.adapter.choose?.(id)}>
+        {locked && <PlayIcon name="lock" />}
+        {output!.map((color, i) => <PlayManaSymbol key={i} color={color} />)}
+      </button>)}
       {suggest.map((color, i) => <PlayManaSymbol key={i} color={color} />)}
     </span>}
     {/* What is attached, counted in the host's top-right corner. */}

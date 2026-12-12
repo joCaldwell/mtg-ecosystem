@@ -143,6 +143,14 @@
   transition: background var(--game-fast), border-color var(--game-fast), box-shadow var(--game-fast);
 }
 .lane[data-stack] { flex: none; background: rgb(242 239 230 / .05); }
+/* The top of a long stack stays in view, without squeezing the front row. */
+.row[data-reserved] .lane[data-stack] {
+  inline-size: calc(2 * var(--game-card-w) + 18px);
+  flex-wrap: nowrap;
+  overflow: auto hidden;
+  scrollbar-width: thin;
+}
+.row[data-reserved] .lane[data-stack]:empty { background: none; }
 /* A lane past its smallest cards overlaps them, keeping each card's left edge
    and title. Every slot takes the shift and the lane's start pads it back, so
    a wrapped line's first card stays inside the lane and the cards stay centred. */
