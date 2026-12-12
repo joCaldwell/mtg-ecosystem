@@ -69,6 +69,8 @@
 :where(.slot:not([data-size='hand'])) > .card:hover { box-shadow: 0 0 0 1px rgb(255 255 255 / .35), 0 .5rem 1.25rem rgb(0 0 0 / .55); }
 .card[data-selected] { --game-ring: var(--game-accent); box-shadow: 0 .5rem 1.25rem rgb(0 0 0 / .55); }
 .card:focus-visible { --game-ring: var(--game-text); }
+/* Keyboard focus stands off the card, so it never reads as a selection. */
+:where(.slot:not([data-size='hand'], [data-size='stack'])) > .card:focus-visible { outline-offset: 2px; }
 .card[data-selected]:focus-visible { --game-ring: var(--game-accent); }
 /* A choice the rules host offers (a legal target, a castable card) glows;
    one already chosen in the answer being built is filled. */
@@ -88,14 +90,14 @@
 /* A card that takes the dragged cards (PlayAdapter.cardDrops): outlined,
    filled while the pointer is over it. */
 .card[data-eligible] { --game-ring: rgb(255 255 255 / .55); outline-style: dashed; }
-.card[data-target] { --game-ring: var(--game-accent); --game-ring-w: 3px; box-shadow: 0 .5rem 1.25rem rgb(0 0 0 / .55); }
+.card[data-target] { --game-ring: var(--game-accent); --game-ring-w: 3px; outline-style: solid; box-shadow: 0 .5rem 1.25rem rgb(0 0 0 / .55); }
 .card[data-counting] { --game-ring: var(--game-accent); box-shadow: 0 .5rem 1.25rem rgb(0 0 0 / .55); }
 /* While any ring shows, it is the card's edge. */
 .card:is(:hover, :focus-visible, [data-selected], [data-current], [data-target], [data-counting], [data-candidate], [data-suggested], [data-eligible], [data-lit]) { --game-face-edge: transparent; }
 /* A hand card's ring sits inside it instead, as the face's stroke, since a
    scrolled hand clips anything outside; letting go fades it in place. */
-.slot[data-size='hand'] > .card { outline-color: transparent; box-shadow: 0 .375rem 1rem rgb(0 0 0 / .45); }
-.slot[data-size='hand']:is(:hover, :focus-within) > .card { --game-ring: var(--game-text); }
+:where(.slot[data-size='hand']) > .card { outline-color: transparent; box-shadow: 0 .375rem 1rem rgb(0 0 0 / .45); }
+:where(.slot[data-size='hand']:is(:hover, :focus-within)) > .card { --game-ring: var(--game-text); }
 .slot[data-size='hand']:is(:hover, :focus-within) > .card,
 .slot[data-size='hand'] > .card:is([data-selected], [data-current], [data-target], [data-counting], [data-candidate]) {
   --game-face-edge: var(--game-ring); --game-face-edge-w: var(--game-ring-w, 2px);
