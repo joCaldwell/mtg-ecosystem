@@ -609,11 +609,34 @@ impl<O> VisibleEntityTarget<O> {
         }
     }
 }
+/// A permanent as it was known on the battlefield when paying a cost.
+/// Its successor need not be visible or even exist (CR 400.7, 111.7).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(rename = "VisiblePaidObject")]
+pub struct VisiblePaidObject<O = ObjectHandle> {
+    pub handle: O,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields, bound(deserialize = "O: Deserialize<'de>"))]
+#[schemars(rename = "VisiblePaidCosts")]
+pub struct VisiblePaidCosts<O = ObjectHandle> {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub convoked_by: Vec<VisiblePaidObject<O>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sacrificed: Vec<VisiblePaidObject<O>>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(rename = "VisibleStackEntry")]
 #[serde(bound(deserialize = "H: Deserialize<'de>, O: Deserialize<'de>, E: Deserialize<'de>"))]
 pub struct VisibleStackEntry<H = StackHandle, O = ObjectHandle, E = EffectHandle> {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paid_costs: Option<VisiblePaidCosts<O>>,
     /// Union of chosen modes. Bit zero is the first printed mode.
     /// Absent until modes are announced.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -664,7 +687,15 @@ impl<H, O, E> VisibleStackEntry<H, O, E> {
         self,
         mut convert: impl FnMut(H) -> T,
     ) -> VisibleStackEntry<T, P, F> {
+        let paid = |object: VisiblePaidObject<O>| VisiblePaidObject {
+            handle: P::from(&object.handle),
+            name: object.name,
+        };
         VisibleStackEntry {
+            paid_costs: self.paid_costs.map(|costs| VisiblePaidCosts {
+                convoked_by: costs.convoked_by.into_iter().map(paid).collect(),
+                sacrificed: costs.sacrificed.into_iter().map(paid).collect(),
+            }),
             mode_mask: self.mode_mask,
             chosen_modes: self.chosen_modes,
             chosen_mode_labels: self.chosen_mode_labels,

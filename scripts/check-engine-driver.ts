@@ -302,6 +302,9 @@ const archiveAgreement: CheckPhase = { label: "archive-parser", command: "node",
 const parserTypecheck: CheckPhase = { label: "parser-typecheck", command: "python3", args: ["-B", "scripts/check-cached.py", "parser-typecheck"] };
 // Guardrail rows against the merge base with origin/main (a rise fails), plus the
 // KIR variants and SDK names added and removed. It reads the test build's mtg-server.
+// The client type-checks against the SDK built from the tracked schema; the
+// fast gate runs it only when the SDK's inputs change, after the SDK guard.
+export const clientTypecheck: CheckPhase = { label: "client-typecheck", command: "node", args: ["scripts/check-client-typecheck.ts"] };
 export const reviewDiff: CheckPhase = { label: "review-diff", command: "python3", args: ["-B", "scripts/review_diff.py", "--built"] };
 
 export const testThreads = `--test-threads=${Math.min(os.availableParallelism(), 16)}`;
@@ -317,13 +320,13 @@ export const engineCheckPlans = {
   },
   gate: {
     needsCargo: true,
-    phases: [cachePreflight, ...liveGuards, parserTypecheck, archiveAgreement, format,
+    phases: [cachePreflight, ...liveGuards, parserTypecheck, archiveAgreement, clientTypecheck, format,
       { label: "clippy", command: "cargo", args: ["clippy", ...SHAPE, "--all-targets", "--", "-D", "warnings"] },
       { label: "workspace-tests", command: "cargo", args: ["test", ...SHAPE, "--tests", "--", testThreads] },
       reviewDiff,
       { label: "doc-tests", command: "cargo", args: ["test", ...SHAPE, "--doc", "--", testThreads] },
       ...harnessSelfTests],
-    coverage: "Live guards, cache admission and Rust formatting always; then, selected by the paths changed since the merge base with origin/main: Clippy with warnings denied, every workspace unit, doc and integration test and guardrail rows at or below the merge base (any Rust input changed), the parser typecheck and archive agreement, and each verifier harness self-test whose inputs changed.",
+    coverage: "Live guards, cache admission and Rust formatting always; then, selected by the paths changed since the merge base with origin/main: Clippy with warnings denied, every workspace unit, doc and integration test and guardrail rows at or below the merge base (any Rust input changed), the parser typecheck and archive agreement, the client typecheck against the rebuilt SDK (SDK schema, scripts or sources changed), and each verifier harness self-test whose inputs changed.",
     omitted: "Phases whose inputs equal origin/main's; production host/simulator check (check:engine, slow tier); opt-in host witnesses that need external services; whole-archive coverage; release builds; deck benches (engine:decks).",
   },
   // Daily and at milestones: the `#[ignore = "slow tier"]` simulator games,

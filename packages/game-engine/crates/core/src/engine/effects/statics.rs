@@ -813,12 +813,11 @@ fn static_atom(
         },
         Atom::Tapped => target.tapped,
         Atom::Untapped => !target.tapped,
-        Atom::Attacking => txn
-            .state
-            .rules
-            .combat
-            .iter()
-            .any(|attack| attack.attacker == target.id),
+        Atom::Attacking { defender } => crate::query::attacking_matches(
+            Some(txn.state.rules.combat.iter().find(|attack| attack.attacker == target.id).map(Attacker::attacked)),
+            defender.as_ref(),
+            holder.you,
+        ) == crate::query::Tri::Yes,
         Atom::Unblocked => txn.unblocked_attacker(|attacker| attacker == target.id),
         Atom::Blocking => txn.state.rules.blocking_creatures.contains(&target.id),
         Atom::ManaValue { cmp, value } => value.as_fixed().is_some_and(|bound| {

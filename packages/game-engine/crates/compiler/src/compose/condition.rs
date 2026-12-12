@@ -969,7 +969,7 @@ fn source_status(status: &ast::ConditionStatus) -> Option<Atom> {
         "goaded" => Some(Atom::Designated {
             designation: kir::ObjectDesignation::Goaded,
         }),
-        "attacking" => Some(Atom::Attacking),
+        "attacking" => Some(Atom::Attacking { defender: None }),
         "blocking" => Some(Atom::Blocking),
         "tapped" => Some(Atom::Tapped),
         "untapped" => Some(Atom::Untapped),

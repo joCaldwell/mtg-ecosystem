@@ -124,35 +124,6 @@ pub(super) fn lower(
             to: Destination::OwnerHand,
         }));
     }
-    // CR 109.5, 115.1d, 400.3, 608.2c-d: choose the permanent when returning it.
-    // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-    if let ast::ObjectRef::Filter(selection) = what
-        && matches!(&*selection.count, ast::Amount::Fixed(count) if count.value == 1)
-        && selection.up_to.is_none()
-        && selection.group_constraints.is_none()
-        && selection.random.is_none()
-        && selection.filter.control == Some(ast::ObjectFilterControl::You)
-    {
-        let chosen = cx.vars.bind();
-        return Ok(Instruction::Kernel {
-            node: kir::Node::Choose {
-                var: chosen.id(),
-                chooser: kir::ChoiceBy::decision(PlayerExpr::you(cx.context)),
-                domain: kir::ChoiceDomain::Objects {
-                    set: SetExpr::battlefield(board_filter(&selection.filter, cx.context, false)?),
-                    minimum: kir::Amount::fixed(1),
-                    maximum: kir::Amount::fixed(1),
-                },
-                body: Box::new(kir::Node::Do(Verb::Move {
-                    what: SetExpr::Pool {
-                        pool: kir::Ref::BoundVar { id: chosen.id() },
-                    },
-                    to: Destination::OwnerHand,
-                })),
-            },
-            source_block: cx.source_block,
-        });
-    }
     if is_set(what) {
         let what = match graveyard_set(cx, what)? {
             Some(set) => set,
@@ -189,14 +160,13 @@ pub(super) fn lower(
             to: Destination::OwnerHand,
         }));
     }
-    let slot = if matches!(what, ast::ObjectRef::Target(t) if t.filter.zone.is_some()) {
-        bind_graveyard_target(cx.program, cx.slots, what, false)?
+    let what = if matches!(what, ast::ObjectRef::Target(t) if t.filter.zone.is_some()) {
+        SetExpr::target(bind_graveyard_target(cx.program, cx.slots, what, false)?)
     } else {
-        printed_target(cx, what, TargetRequirement::SpellOrPermanent(cx.context))?
+        printed_set(cx, what, TargetRequirement::SpellOrPermanent(cx.context))?
     };
-    Ok(Instruction::move_target(
-        slot,
-        kir::Destination::OwnerHand,
-        cx.source_block,
-    ))
+    Ok(cx.act(Verb::Move {
+        what,
+        to: Destination::OwnerHand,
+    }))
 }

@@ -436,6 +436,21 @@ impl StackDeparture {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub(in crate::engine) struct PaidPermanent {
+    pub object: ObjectId,
+    pub handles: [Option<publish::StoredObjectHandle>; 4],
+    pub name: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(in crate::engine) struct StackPaymentReceipt {
+    pub convoked_by: Vec<PaidPermanent>,
+    pub sacrificed: Vec<PaidPermanent>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct StackInstance {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(in crate::engine) target_update: Option<spell_copy::TargetUpdateId>,
@@ -507,6 +522,8 @@ pub struct StackInstance {
     pub targets: Vec<ObjectId>,
     pub announced_targets: Vec<Vec<publish::StoredObjectHandle>>,
     pub paid: Option<ManaCost>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(in crate::engine) paid_costs: Option<Box<StackPaymentReceipt>>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub mana_uncounterable: bool,
     /// CR 608.2g, 118.9: what a spell cast during a resolution paid in

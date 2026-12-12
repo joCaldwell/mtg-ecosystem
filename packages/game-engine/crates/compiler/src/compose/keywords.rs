@@ -1265,7 +1265,7 @@ pub(super) fn ninjutsu(
                         Atom::Type {
                             kind: CardKind::Creature,
                         },
-                        Atom::Attacking,
+                        Atom::Attacking { defender: None },
                         Atom::Unblocked,
                     ]),
                     count: 1,
@@ -3269,7 +3269,7 @@ pub(super) fn triggered(
                         Atom::Type {
                             kind: CardKind::Creature,
                         },
-                        Atom::Attacking,
+                        Atom::Attacking { defender: None },
                         Atom::IsNot {
                             object: Ref::Source,
                         },
@@ -3415,7 +3415,7 @@ pub(super) fn triggered(
                     .with_filter(
                         PermanentFilter {
                             predicate: Some(Pred(vec![
-                                Atom::Attacking,
+                                Atom::Attacking { defender: None },
                                 Atom::Power {
                                     cmp: kir::Cmp::AtMost,
                                     value: kir::Amount::Difference {

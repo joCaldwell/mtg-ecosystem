@@ -318,6 +318,7 @@ fn battlefield_target_atom(
     event: Option<&TriggerCondition>,
 ) -> Result<(), KirError> {
     match atom {
+        atom if atom.unreadable_attack() => kind("unreadable attack defender test"),
         Atom::Type { .. }
         | Atom::NotType { .. }
         | Atom::AnyType { .. }
@@ -335,7 +336,7 @@ fn battlefield_target_atom(
         | Atom::NotColor { .. }
         | Atom::Designated {..} | Atom::Tapped
         | Atom::Untapped
-        | Atom::Attacking | Atom::Unblocked
+        | Atom::Attacking { .. } | Atom::Unblocked
         | Atom::Blocking
         | Atom::Token
         | Atom::NotToken
@@ -387,6 +388,7 @@ fn battlefield_target_atom(
 /// Battlefield costs can also read token identity; discard and exile take cards.
 pub fn cost_characteristic_predicate(filter: &Pred, battlefield: bool) -> bool {
     filter.0.iter().all(|atom| match atom {
+        atom if atom.unreadable_attack() => false,
         Atom::AnyType { kinds } => !kinds.is_empty(),
         Atom::Subtype { subtype } | Atom::NotSubtype { subtype } => !subtype.is_empty(),
         Atom::AnyOf { alternatives } => {
@@ -398,8 +400,9 @@ pub fn cost_characteristic_predicate(filter: &Pred, battlefield: bool) -> bool {
         }
         Atom::Token | Atom::NotToken => battlefield,
         // CR 506.4, 509.1h: a permanent's combat status, read live as the
-        // cost is paid (CR 702.49a).
-        Atom::Attacking | Atom::Unblocked => battlefield,
+        // cost is paid (CR 702.49a). The paid record reads no defender test.
+        Atom::Attacking { defender: None } | Atom::Unblocked => battlefield,
+        Atom::Attacking { defender: Some(_) } => false,
         // No cost reads a name; a chosen-cost reader would need the hidden
         // card's names, so the card audit's admission does not carry over.
         Atom::Named { .. } | Atom::NotNamed { .. } => false,
@@ -707,10 +710,9 @@ struct Walk<'a, 'e> {
     absent_reads: Option<BTreeSet<AbsentRead>>,
     /// Player binder of the current action-wise sequence.
     player_group: Option<u32>,
-    /// Variables of enclosing object `Choose` nodes over the battlefield,
-    /// with the set each binds from, so a token copy's original is proved a
-    /// permanent (CR 111.1, 707.2; [`tokens::copy_original`]).
-    permanent_choices: Vec<(u32, SetExpr)>,
+    /// CR 608.2d, 707.2: the chosen set is on the battlefield. Only a
+    /// mandatory singleton can also serve as a copy original.
+    permanent_choices: Vec<(u32, SetExpr, bool)>,
     /// CR 608.2d: object choices taken from the controller's graveyard,
     /// whose cards may be put onto the battlefield.
     graveyard_pools: Vec<u32>,
@@ -1638,6 +1640,9 @@ impl<'a, 'e> Walk<'a, 'e> {
     fn pred(&mut self, pred: &Pred) -> Result<(), KirError> {
         for atom in &pred.0 {
             match atom {
+                atom if atom.unreadable_attack() => {
+                    return kind("unreadable attack defender test");
+                }
                 Atom::Type { .. }
                 | Atom::NotType { .. }
                 | Atom::Legendary
@@ -1652,7 +1657,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 | Atom::Designated { .. }
                 | Atom::Tapped
                 | Atom::Untapped
-                | Atom::Attacking
+                | Atom::Attacking { .. }
                 | Atom::Unblocked
                 | Atom::Blocking
                 | Atom::Token
@@ -3700,7 +3705,9 @@ impl<'a, 'e> Walk<'a, 'e> {
                     }
                 );
                 if permanents {
-                    self.permanent_choices.push((*var, from.clone()));
+                    let single =
+                        minimum == maximum && minimum.as_fixed() == Some(&Quantity::from(1));
+                    self.permanent_choices.push((*var, from.clone(), single));
                 }
                 let binding_attachment = attachment.is_some();
                 if binding_attachment {
@@ -4295,12 +4302,16 @@ impl<'a, 'e> Walk<'a, 'e> {
         {
             return kind("reversed choice bounds");
         }
-        // CR 608.2d, 800.4a: a choice among inspected cards is exactly or up
-        // to a fixed number. Core caps both bounds at the candidates still
-        // present and asks nothing of a chooser who has left, so these
-        // bounds stay satisfiable after a move or a concession.
-        if matches!(from, SetExpr::Revealed { .. })
-            && let (Some(min), Some(_)) = (minimum.as_fixed(), maximum.as_fixed())
+        // CR 608.2d, 609.3, 800.4a: one pick of exactly or up to N.
+        // Core caps both bounds at the available candidates.
+        if matches!(
+            from,
+            SetExpr::Revealed { .. }
+                | SetExpr::Matching {
+                    zone: ZoneExpr::Battlefield,
+                    ..
+                }
+        ) && let (Some(min), Some(_)) = (minimum.as_fixed(), maximum.as_fixed())
             && (*min == Quantity::zero() || minimum == maximum)
         {
             return Ok(());
@@ -4314,10 +4325,7 @@ impl<'a, 'e> Walk<'a, 'e> {
         // CR 608.2d: choose one member, or as many as remain if none do.
         if matches!(
             from,
-            SetExpr::Matching {
-                zone: ZoneExpr::Battlefield,
-                ..
-            } | SetExpr::LiveResult {
+            SetExpr::LiveResult {
                 zone: ResultZone::Battlefield,
                 ..
             }
@@ -4534,7 +4542,14 @@ impl<'a, 'e> Walk<'a, 'e> {
         Ok(())
     }
 
-    /// Whether `id` is a player variable an enclosing `ForEach` binds.
+    /// CR 608.2d: only a battlefield selection proves that every
+    /// member of a bound pool is a permanent.
+    fn chosen_permanents(&self, what: &SetExpr) -> bool {
+        matches!(what, SetExpr::Pool { pool: Ref::BoundVar { id } }
+            if self.permanent_choices.iter().any(|(var, ..)| var == id))
+    }
+
+    /// The variable kind supplied by the enclosing binder.
     fn bound_kind(&self, id: u32) -> Option<RefKind> {
         self.bound
             .iter()
@@ -4621,10 +4636,13 @@ impl<'a, 'e> Walk<'a, 'e> {
     ) -> Result<(), KirError> {
         for atom in &filter.0 {
             match atom {
+                atom if atom.unreadable_attack() => {
+                    return kind("unreadable attack defender test");
+                }
                 // CR 110.5d, 506.3–4, 109.4: graveyard cards have no
                 // permanent status, combat participation, or controller.
                 Atom::Counters { .. } if *zone == ZoneExpr::Exile => battlefield_target_atom(atom, true, None)?,
-                Atom::Designated {..} | Atom::Tapped | Atom::Untapped | Atom::Attacking | Atom::Unblocked | Atom::Blocking | Atom::Counters { .. }
+                Atom::Designated {..} | Atom::Tapped | Atom::Untapped | Atom::Attacking { .. } | Atom::Unblocked | Atom::Blocking | Atom::Counters { .. }
                 | Atom::Modified | Atom::ControlledBy { .. } if *zone != ZoneExpr::Battlefield => {
                     return unaudited("battlefield predicate outside the battlefield");
                 }
@@ -4648,7 +4666,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 | Atom::ChosenValue { .. }
                 | Atom::Designated {..} | Atom::Tapped
                 | Atom::Untapped
-                | Atom::Attacking | Atom::Unblocked
+                | Atom::Attacking { .. } | Atom::Unblocked
                 // CR 111.6: tokenhood is identity. Graveyard card sets
                 // already exclude tokens regardless of this predicate.
                 | Atom::Token
@@ -4690,10 +4708,14 @@ impl<'a, 'e> Walk<'a, 'e> {
                 } if *zone == ZoneExpr::Battlefield
                     && bound.iter().any(|(var, kind)| var == id && *kind == RefKind::Pool) => {}
                 // CR 608.2c: "all other" excludes the antecedent a spell
-                // names: an announced target (core `kernel_set`) or an
-                // earlier step's recorded objects (core `pool_exclusions`).
+                // names: an announced target or the trigger event's object
+                // (core `kernel_set`) or an earlier step's recorded objects
+                // (core `pool_exclusions`).
                 Atom::IsNot {
-                    object: Ref::Target { .. } | Ref::StepResult { role: StepRole::Objects, .. },
+                    object:
+                        Ref::Target { .. }
+                        | Ref::EventObject { .. }
+                        | Ref::StepResult { role: StepRole::Objects, .. },
                 } if *zone == ZoneExpr::Battlefield => {}
                 Atom::AnyOf { alternatives } => {
                     if alternatives.iter().any(|alternative| {

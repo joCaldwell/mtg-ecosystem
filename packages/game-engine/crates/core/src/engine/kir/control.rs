@@ -544,8 +544,8 @@ impl Task {
         Ok(task)
     }
 
-    // CR 608.2d, 701.56a: show all candidates for a required pick or
-    // a cross-zone selection. Single-zone optional picks remain successive.
+    // CR 608.2d, 701.56a: a bounded battlefield choice, a required
+    // singleton and a cross-zone selection each use one public pick.
     fn object_pick(&self, node: &Node) -> Option<(PlayerId, &[ObjectId], usize, usize)> {
         match &self.stage {
             Stage::Ask(AskKind::Pick {
@@ -555,7 +555,8 @@ impl Task {
                 minimum,
                 maximum,
             }) if selected.is_empty()
-                && ((*minimum == 1 && *maximum == 1)
+                && (node.fixed_battlefield_choice().is_some()
+                    || (*minimum == 1 && *maximum == 1)
                     || (*minimum == 0
                         && *maximum == remaining.len()
                         && matches!(
@@ -588,7 +589,7 @@ impl Task {
             _ => None,
         }
     }
-    /// CR 608.2d: a choice of one or any number of objects, whose
+    /// CR 608.2d: a choice of objects, whose
     /// public offer is the remaining candidates still present.
     pub(in crate::engine) fn has_public_object_choice(&self, node: &Node) -> bool {
         self.object_pick(node).is_some()

@@ -10,6 +10,34 @@ const VOYAGING_SATYR: &str = record!("bce18f34-848e-4dd2-9a38-6084c0695f78");
 const STAND_UP: &str = record!("00e94b75-ad31-4e1f-b3be-eed7cd3e4d76");
 const REPEL: &str = record!("47f5ea79-2bf2-4e17-9c6d-e1cbcd9d30d1");
 
+// CR 115.10a, 608.2b-d, 609.3: resolve the choice in instruction order.
+#[test]
+fn chosen_permanents() {
+    mtg_witness::run_cases(&[
+        (
+            "discard before choosing up to three lands",
+            &[record!("16e015b2-f8a3-4b1a-80be-58a8f5fb5e8c")],
+            "0H Frantic Search; 0B Island*3; 1B Forest; 0H Plains; 0L Mountain*2",
+            "cast 0; pay 1,2,3; choice; pickc 5,6; choice; chk offer_slot 0=0..3; chk has_offer=4; recover; pickc 1,3; settle",
+            "tap 1=n; tap 2=y; tap 3=n; gy 0=3",
+        ),
+        (
+            "may place counters on one controlled creature before all shrink",
+            &[record!("212af747-2ac1-4d33-9456-8b3cc8988f5d")],
+            "0H Find; 0B Forest*5; 0B Swamp; 0B Grizzly Bears; 0B Colossal Dreadmaw; 1B Grizzly Bears",
+            "cast_back 0; pay 1..=6; choice; opt y; choice; chk offer_slot 0=1..1; chk offer_objs=7,8; pickc 8; settle",
+            "ctr 8:+1=2; pt 8=4/4; zone 7=G0; zone 9=G1",
+        ),
+        (
+            "return two lands with only one available",
+            &[record!("b0a96e47-91da-43ee-93dd-f866721029c6")],
+            "0H Khalni Gem; 0B Sol Ring*2; 0B Forest; 1B Island",
+            "play 0 pay=1,2; settle",
+            "zone 0=B; zone 3=H0; zone 4=B",
+        ),
+    ]);
+}
+
 fn land_choice(g: &mut Game) -> Decision<Rules> {
     let d = g.next_choice();
     assert_eq!(
