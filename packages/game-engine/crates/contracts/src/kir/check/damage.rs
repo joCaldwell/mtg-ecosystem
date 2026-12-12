@@ -97,6 +97,11 @@ impl Walk<'_, '_> {
     /// CR 115.3, 120.2: each hit names at least one recipient part, and at
     /// most one part of each kind; same-kind parts fold into one union.
     fn damage_hits(&mut self, hits: &[DamageHit]) -> Result<(), KirError> {
+        if self.required_target.is_some()
+            && (hits.len() > 1 || hits.iter().any(|hit| hit.to.len() > 1))
+        {
+            return unaudited("optional target in multipart damage");
+        }
         if hits.is_empty() {
             return kind("empty damage hits");
         }
