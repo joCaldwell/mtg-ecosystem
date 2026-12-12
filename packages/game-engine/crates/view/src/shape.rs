@@ -21,10 +21,12 @@ pub enum Shape {
         total: Quantity,
         buckets: Vec<Bucket>,
         gates: Vec<Gate>,
+        default_amounts: Vec<Quantity>,
     },
     CombatDistribute {
         groups: Vec<CombatDistribution>,
         lethal: Vec<CombatLethal>,
+        default_amounts: Vec<Quantity>,
     },
     Number {
         min: Quantity,
@@ -75,6 +77,7 @@ pub enum JointRule {
     /// A paid edge competes only if the submitted answer elected to pay it.
     Maximize {
         edges: Vec<WeightedPick>,
+        default_picks: Vec<Vec<u32>>,
     },
     Distinct {
         slots: Vec<u32>,

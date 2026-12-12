@@ -45,7 +45,7 @@ fn triggered_cast_scenarios() {
             &[TIDE, JACE],
             "0L Devastation Tide; 0L Island; 0B Jace Beleren; libs Island*4",
             "act 2.0; to_choice; chk reason=0:OptionalEffect; chk hand 0=1; chk hand 1=0; recover; flag decline; settle",
-            "hand 0=1; hand 1=1; hand 3=1",
+            "hand 0=1; hand 1=1; hand 2=1; hand 3=1",
         ),
     ]);
 }

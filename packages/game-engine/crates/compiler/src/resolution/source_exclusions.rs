@@ -48,6 +48,37 @@ impl<'a> Subject<'a> {
     }
 }
 
+/// CR 508.3a, 608.2c: the pump recipient and comparison must name the
+/// same single attack occurrence. Neither a bare count nor a group suffices.
+pub(crate) fn attack_count(paths: &AbilityPaths<'_>, refs: &[RefEntry], path: &str) -> bool {
+    let Some(step) = path.strip_suffix("/forEach") else {
+        return false;
+    };
+    if !matches!(paths.trigger("/trigger"), Some(ast::Trigger::Attacks(t)) if t.grouping.is_none())
+        || !matches!(paths.effect(step), Some(ast::Effect::Pump(_)))
+        || !matches!(
+            paths
+                .filter(path)
+                .and_then(|f| f.characteristic_relations.as_deref()),
+            Some([ast::CharacteristicRelation::SharedValue(_)])
+        )
+    {
+        return false;
+    }
+    [
+        format!("{step}/what"),
+        format!("{path}/characteristicRelations/0/with/what"),
+    ]
+    .iter()
+    .all(|at| attack_subject(refs, at))
+}
+
+fn attack_subject(refs: &[RefEntry], at: &str) -> bool {
+    let mut entries = refs.iter().filter(|row| entry_path(row) == at);
+    matches!((entries.next(),entries.next()), (Some(RefEntry::Ref(row)), None)
+        if matches!(&*row.r#ref, ResolvedRef::EventObject(o) if super::object_role(&o.role) == Some(mtg_contracts::kir::EventObjectRole::Attacked)))
+}
+
 /// Check every resolving "other" set or count, including those in nested
 /// instructions. A spell's direct operand is owned by the operand lowerer.
 pub(super) fn proved(kind: BlockKind, ability: &ast::Ability, block: &BlockResolution) -> bool {
@@ -59,6 +90,12 @@ pub(super) fn proved(kind: BlockKind, ability: &ast::Ability, block: &BlockResol
         let Some((subject, positive)) = Subject::at(path, node) else {
             return true;
         };
+        if positive
+            && matches!(subject, Subject::Count(_))
+            && attack_subject(&block.refs, &subject.mention(path))
+        {
+            return attack_count(&paths, &block.refs, path);
+        }
         if positive && antecedent_excluded(block, &subject.mention(path)) {
             return true;
         }

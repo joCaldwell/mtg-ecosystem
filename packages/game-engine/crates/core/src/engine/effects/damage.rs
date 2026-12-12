@@ -984,7 +984,12 @@ fn write_damage(
 
     // CR 120.4c: replacements for results share the state before any result.
     let prior = txn.fork();
-    let placements = settle_damage_placements(txn, &prior, counter_groups)?;
+    let rank: BTreeMap<_, _> = prior
+        .apnap_seats()
+        .enumerate()
+        .map(|(i, p)| (p, i))
+        .collect();
+    let placements = settle_damage_placements(txn, &prior, counter_groups, &rank)?;
     let mut results = vec![];
     for (recipient, total) in totals {
         match recipient {
@@ -1027,6 +1032,10 @@ fn write_damage(
     // CR 702.15e: one life gain per source, including a source that hits
     // several recipients at the same time.
     let mut life_gains = vec![];
+    // CR 101.4, 616.1: ask simultaneous gain choices in APNAP
+    // order, retaining source order within one player's gains.
+    let mut gains: Vec<_> = gains.into_iter().collect();
+    gains.sort_by_key(|((_, player), _)| rank[player]);
     for ((source, player), amount) in gains {
         let application = prior.replace_life_gain(player, Some(source), &amount);
         let application = txn.defer_replacement(application)?;
@@ -1080,14 +1089,10 @@ fn settle_damage_placements(
     txn: &mut RulesTxn,
     prior: &RulesTxn,
     groups: BTreeMap<(DamageRecipient, ObjectId), CounterGroup>,
+    rank: &BTreeMap<PlayerId, usize>,
 ) -> Result<Vec<DamagePlacement>, String> {
     // CR 616.1: ask affected controllers in APNAP order. For one chooser,
     // visit individual sources in order, even across different holders.
-    let rank: BTreeMap<_, _> = prior
-        .apnap_seats()
-        .enumerate()
-        .map(|(index, player)| (player, index))
-        .collect();
     let mut groups: Vec<_> = groups.into_iter().collect();
     groups.sort_by_key(|((recipient, source), group)| (rank[&group.chooser], *source, *recipient));
 

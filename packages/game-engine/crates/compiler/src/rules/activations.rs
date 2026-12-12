@@ -598,7 +598,8 @@ pub(crate) fn lower_spend_trigger(
         {
             return Err(reject("spell relation"));
         }
-        spell.0.push(Atom::SharesCreatureTypeWith {
+        spell.0.push(Atom::SharesValue {
+            characteristic: kir::SharedCharacteristic::CreatureType,
             set: kir::SetExpr::Matching {
                 zone: kir::ZoneExpr::Anywhere,
                 filter: Pred(vec![Atom::CommanderOf {

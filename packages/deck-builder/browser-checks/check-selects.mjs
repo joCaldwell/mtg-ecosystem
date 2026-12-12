@@ -158,6 +158,12 @@ try {
     await page.goto(origin + '/decks'); await settle(page, watch);
     for (const category of ['archived', 'paper', 'theorycrafted', 'all']) {
       await choose(session, combo('Lifecycle'), category);
+      // Clearing the filter restores the initially folded archive. Count its links too.
+      if (category === 'all') {
+        const main = page.getByRole('main');
+        await main.getByRole('button', { name: /^Archived/, expanded: false }).click();
+        await main.getByRole('button', { name: /^Archived/, expanded: true }).waitFor();
+      }
       const ids = await page.locator('main ul a[href^="/deck/"]').evaluateAll(els => els.map(el => Number(el.getAttribute('href').split('/')[2])));
       assert.deepEqual([...new Set(ids)].sort((a, b) => a - b), decks.filter(deck => category === 'all' || deck.category === category).map(deck => deck.id).sort((a, b) => a - b), `Lifecycle ${category}`);
     }

@@ -1,13 +1,14 @@
-// Public profiles (contract §18.5): `/u/<handle>` shows a person's chosen name
-// and banner, their Public decks and their comments on Public decks. Nothing
+// Public profiles (contract §18.5): `/u/<handle>` shows a person's chosen name,
+// avatar and banner, their Public decks and their comments on Public decks. Nothing
 // else of theirs: no playgroups, no presence (§19.1), no Unlisted or
-// Playgroups decks. They edit the name and banner in the app.
+// Playgroups decks. They edit their profile in the app.
 
 import type { Database } from "./sqlite.ts";
 import { type Actor, requireUi } from "./actor.ts";
-import { bannerArt, creditedArt, isScryfallArtCrop, type CardArt } from "./art.ts";
+import { creditedArt, isScryfallArtCrop, type CardArt } from "./art.ts";
 import { accountInfo } from "./accounts.ts";
-import { avatar } from "./comments.ts";
+import { avatar, chosenArt } from "./profile-art.ts";
+import { withTransaction } from "./db.ts";
 import { ServiceError } from "./errors.ts";
 import { containsSlur, reservedHandle } from "./handles.ts";
 import { isAdmin, isBlocked, profileWithheld, withheldSql } from "./safety.ts";
@@ -48,9 +49,9 @@ const PUBLIC_DECK = (d: string, u: string) => `${d}.visibility = 'public' AND ${
 /** `/u/<handle>`, signed out too. Unknown, deleted, hidden and banned people
  * answer 404, except a hidden one to themselves and anyone to an admin (§19.6). */
 export function publicProfile(db: Database, viewer: Actor | null, handle: string): PublicProfile {
-  const user = db.prepare(`SELECT id, handle, display_name, name_chosen, created_at, banner_oracle_id, banner_art_crop, banner_artist FROM users
+  const user = db.prepare(`SELECT id, handle, display_name, name_chosen, created_at FROM users
     WHERE handle = ? AND deleted_at IS NULL AND id > 0`).get(String(handle)) as
-    { id: number; handle: string; display_name: string; name_chosen: number; created_at: string; banner_oracle_id: string | null; banner_art_crop: string | null; banner_artist: string | null } | undefined;
+    { id: number; handle: string; display_name: string; name_chosen: number; created_at: string } | undefined;
   const insider = !!user && (viewer?.user_id === user.id || isAdmin(db, viewer));
   if (!user || (!insider && profileWithheld(db, user.id))) throw new ServiceError("There is no one with that handle", 404);
   const listed = insider ? "1" : `NOT ${withheldSql("d", "u")}`;
@@ -70,7 +71,7 @@ export function publicProfile(db: Database, viewer: Actor | null, handle: string
     // shows it, on a Public deck's byline, or once they choose a name (§18.5).
     display_name: insider || user.name_chosen || decks.length ? user.display_name : user.handle,
     joined: user.created_at.slice(0, 7),
-    banner: bannerArt(db, user),
+    banner: chosenArt(db, user.id, "banner"),
     avatar: avatar(db, user.id),
     decks: decks.map(d => {
       const cards = art(d.id);
@@ -142,7 +143,7 @@ const CACHE_MS = 24 * 3600_000, CACHE_CARDS = 500;
  * `oracleid:` names the card and `unique=art` keeps one printing per artwork
  * (https://scryfall.com/docs/api/cards/search, https://scryfall.com/docs/syntax,
  * read 2026-12-08; one page holds 175 cards). Answers are kept a day, as
- * Scryfall asks (https://scryfall.com/docs/api/rate-limits), and a banner can
+ * Scryfall asks (https://scryfall.com/docs/api/rate-limits), and profile art can
  * only be one of the printings this lookup returned. The lookup runs outside
  * the database gate; saving reads only the cache. */
 export function createArtPrintings(fetchImpl: Fetch = fetch) {
@@ -180,23 +181,29 @@ export function createArtPrintings(fetchImpl: Fetch = fetch) {
   };
 }
 
-/** The person, in the app, changes their display name or banner (null removes it). */
-export function updateProfile(db: Database, actor: Actor, input: { display_name?: unknown; banner?: unknown }, printings: (oracleId: string) => ArtPrinting[] | null) {
+/** Saving either picture uses only a credited printing offered for the chosen card. */
+export function updateProfile(db: Database, actor: Actor, input: { display_name?: unknown; banner?: unknown; avatar?: unknown }, printings: (oracleId: string) => ArtPrinting[] | null) {
   requireUi(actor, "change your profile");
-  if (input.display_name !== undefined) {
-    const name = String(input.display_name ?? "").trim().replace(/\s+/g, " ");
-    const problem = displayNameProblem(name);
-    if (problem) throw new ServiceError(problem);
-    db.prepare("UPDATE users SET display_name = ?, name_chosen = 1 WHERE id = ?").run(name, actor.user_id);
-  }
-  if (input.banner === null) db.prepare("UPDATE users SET banner_oracle_id = NULL, banner_printing_id = NULL, banner_art_crop = NULL, banner_artist = NULL WHERE id = ?").run(actor.user_id);
-  else if (input.banner !== undefined) {
-    const { oracle_id, printing_id } = (input.banner ?? {}) as { oracle_id?: unknown; printing_id?: unknown };
-    if (!db.prepare("SELECT 1 FROM cards WHERE oracle_id = ?").get(String(oracle_id ?? ""))) throw new ServiceError("There is no card with that id", 404);
-    const printing = printings(String(oracle_id))?.find(p => p.id === printing_id);
-    if (!printing) throw new ServiceError("That art is no longer on offer. Choose it again.", 409);
-    db.prepare("UPDATE users SET banner_oracle_id = ?, banner_printing_id = ?, banner_art_crop = ?, banner_artist = ? WHERE id = ?")
-      .run(printing.oracle_id, printing.id, printing.image_art_crop, printing.artist, actor.user_id);
-  }
-  return accountInfo(db, actor);
+  return withTransaction(db, () => {
+    if (input.display_name !== undefined) {
+      const name = String(input.display_name ?? "").trim().replace(/\s+/g, " ");
+      const problem = displayNameProblem(name);
+      if (problem) throw new ServiceError(problem);
+      db.prepare("UPDATE users SET display_name = ?, name_chosen = 1 WHERE id = ?").run(name, actor.user_id);
+    }
+    for (const slot of ["banner", "avatar"] as const) {
+      const choice = input[slot];
+      if (choice === undefined) continue;
+      let printing: ArtPrinting | undefined;
+      if (choice !== null) {
+        const { oracle_id, printing_id } = choice as { oracle_id?: unknown; printing_id?: unknown };
+        if (!db.prepare("SELECT 1 FROM cards WHERE oracle_id = ?").get(String(oracle_id ?? ""))) throw new ServiceError("There is no card with that id", 404);
+        printing = printings(String(oracle_id))?.find(p => p.id === printing_id);
+        if (!printing) throw new ServiceError("That art is no longer on offer. Choose it again.", 409);
+      }
+      db.prepare(`UPDATE users SET ${slot}_oracle_id = ?, ${slot}_printing_id = ?, ${slot}_art_crop = ?, ${slot}_artist = ? WHERE id = ?`)
+        .run(printing?.oracle_id ?? null, printing?.id ?? null, printing?.image_art_crop ?? null, printing?.artist ?? null, actor.user_id);
+    }
+    return accountInfo(db, actor);
+  });
 }

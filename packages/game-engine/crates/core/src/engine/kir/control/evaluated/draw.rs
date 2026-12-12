@@ -181,7 +181,7 @@ fn draw_cause(txn: &RulesTxn, task: &Task, player: PlayerId) -> Result<BatchCaus
     })
 }
 
-fn commit_draw(txn: &mut RulesTxn, task: Task) -> Result<(), String> {
+fn commit_draw(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
     let player = RulesTxn::draw_player(&task)?;
     let cause = txn.draw_cause(&task, player)?;
     let controller_before = txn
@@ -189,17 +189,26 @@ fn commit_draw(txn: &mut RulesTxn, task: Task) -> Result<(), String> {
         .and_then(|card| txn.object_id(card))
         .map(|object| txn.current(object).map(|prior| prior.controller))
         .transpose()?;
-    let (_, journal) =
-        txn.with_actual_journal(|this| this.commit(ProposedEvent::DrawAttempt { player }, cause))?;
-    let [actual] = journal.actuals.as_slice() else {
-        return Err("unexpected draw actual count".into());
+    let Stage::Step(StepProgress::Sequence {
+        at, settled_counts, ..
+    }) = &mut task.stage
+    else {
+        return Err("missing draw progress".into());
     };
-    let mut task = task;
-    record_draw(&mut task, Some(actual), controller_before)?;
+    let progress = settled_counts[*at]
+        .as_mut()
+        .ok_or("missing settled draw count")?;
+    let original = progress.children.is_empty();
+    let actual = progress.attempt(txn, player, cause)?;
+    // CR 121.6c: only the original contributes to the instruction's
+    // result. A child can still be the first card drawn this turn.
+    if original {
+        record_draw(&mut task, Some(&actual), controller_before)?;
+    }
     // CR 702.94a: a card revealed as it is drawn is offered before the
     // next attempt.
     match txn.offer_reveal_as_drawn(
-        actual,
+        &actual,
         Frame::Kernel {
             task: Box::new(task),
         },
@@ -283,7 +292,11 @@ fn advance_draws(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
     };
     let one = Quantity::from(1);
     let skipped = matches!(last, Some(InstructionOutcome::PlayerActionSkipped { .. }));
-    if skipped || settled_counts[*at].as_ref() == Some(&players[*at].attempted) {
+    if skipped
+        || settled_counts[*at].as_ref().is_some_and(|progress| {
+            progress.children.is_empty() && progress.originals == players[*at].attempted
+        })
+    {
         *at += 1;
         if *at == players.len() {
             let (verb, _) = txn.node_at(&task)?;

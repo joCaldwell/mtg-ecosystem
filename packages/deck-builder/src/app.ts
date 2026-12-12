@@ -115,7 +115,7 @@ export interface AppOptions {
   isApplicationPath?: (pathname: string) => boolean;
   /** Testable upstream fetch and cache bound for own-origin card images. */
   cardImages?: CardImageOptions;
-  /** Testable Scryfall fetch for a profile banner's printings. */
+  /** Testable Scryfall fetch for profile art printings. */
   scryfallFetch?: (input: string, init: RequestInit) => Promise<Response>;
 }
 
@@ -225,7 +225,7 @@ export function createApp(db: Database, opts: AppOptions = {}) {
     route("DELETE", /^\/api\/account\/oauth$/, (actor,_p,body) => disconnectClient(db,actor,String(body.client_id ?? "")));
     route("GET", /^\/api\/account$/, actor => accountInfo(db, actor));
     route("PATCH", /^\/api\/account\/handle$/, (actor,_p,body) => chooseHandle(db,actor,String(body.handle ?? "")));
-    // The banner must be a printing the lookup below offered; saving reads only its cache.
+    // Profile art must be a printing the lookup below offered; saving reads only its cache.
     route("PATCH", /^\/api\/account\/profile$/, (actor,_p,body) => updateProfile(db,actor,body,id => artPrintings.cached(id)));
     route("GET", /^\/api\/account\/export$/, actor => exportAccount(db,actor));
     route("DELETE", /^\/api\/account$/, (actor,_p,body) => {
@@ -869,7 +869,7 @@ export function createApp(db: Database, opts: AppOptions = {}) {
         if (!actor) return json(401, { error: "Sign in is required" });
         return await cardImages.serve(req, res, url, String(actor.user_id));
       }
-      // A banner's printings come from Scryfall (profiles.ts); the wait stays
+      // Profile art printings come from Scryfall (profiles.ts); the wait stays
       // outside the SQL reservation. Signed-in people in the app only.
       const printings = url.pathname.match(/^\/api\/cards\/([0-9a-f-]{36})\/printings$/);
       if (mode === "hosted" && printings && req.method === "GET") {
@@ -877,7 +877,7 @@ export function createApp(db: Database, opts: AppOptions = {}) {
         logging.actor(actor);
         if (!actor) return json(401, { error: "Sign in is required" });
         rateLimit("ui", String(actor.user_id));
-        if (actor.via !== "ui") return json(403, { error: "A banner is chosen in the app" });
+        if (actor.via !== "ui") return json(403, { error: "Profile art is chosen in the app" });
         return json(200, { printings: await artPrintings.lookup(printings[1]!) });
       }
       // Coordinator owns short reentrant SQL reservations. Native I/O must

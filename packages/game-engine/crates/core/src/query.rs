@@ -281,8 +281,8 @@ pub fn matches_atom(object: &impl ObjectFacts, you: PlayerId, atom: &Atom) -> Tr
             player: PlayerExpr::EachPlayer,
         } => object.commander_for(None),
         Atom::CommanderOf { .. } => Tri::Unknown,
-        // CR 106.6, 903.3: only a mana-spent trigger's frozen witness answers it.
-        Atom::SharesCreatureTypeWith { .. } => Tri::Unknown,
+        // CR 608.2h: the candidate alone cannot supply a comparison set.
+        Atom::SharesValue { .. } => Tri::Unknown,
         Atom::OwnedBy { player } => match (object.owner(), player) {
             (
                 Some(owner),

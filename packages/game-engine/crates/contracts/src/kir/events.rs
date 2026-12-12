@@ -1110,7 +1110,7 @@ fn event_atom(atom: &Atom, depth: usize, reads: ObjectReads) -> Result<(), KirEr
         Atom::Named { .. }
         | Atom::NotNamed { .. }
         | Atom::OwnedBy { .. }
-        | Atom::SharesCreatureTypeWith { .. }
+        | Atom::SharesValue { .. }
         | Atom::Attacking
         | Atom::Blocking
         | Atom::Counters { .. }
@@ -1533,11 +1533,32 @@ fn check_event_branches(
                     .0
                     .iter()
                     .filter(|atom| {
-                        !matches!(atom, Atom::SharesCreatureTypeWith { set } if type_comparison_set(set))
+                        !matches!(atom, Atom::SharesValue { characteristic: SharedCharacteristic::CreatureType, set } if type_comparison_set(set))
                     })
                     .cloned()
                     .collect(),
             );
+            Some(&compared)
+        }
+        // CR 106.12a, 607.2a: only the frozen mana producer can compare
+        // names with the cards linked to this observer at match time.
+        EventPattern::BecomesTapped {
+            object,
+            activator: Some(_),
+            payment: None,
+            untapped: false,
+        } => {
+            compared = Pred(
+                object
+                    .0
+                    .iter()
+                    .filter(|atom| !atom.shares_linked_name())
+                    .cloned()
+                    .collect(),
+            );
+            if object.0.len() > compared.0.len() + 1 {
+                return Err(KirError::Unaudited("multiple linked comparisons".into()));
+            }
             Some(&compared)
         }
         _ => pattern.object(),

@@ -176,7 +176,9 @@ fn validate_sequence(
     let mut attempts = Quantity::zero();
     let mut unique = BTreeSet::new();
     for (index, row) in players.iter().enumerate() {
-        let count = settled_counts[index].as_ref();
+        let progress = settled_counts[index].as_ref();
+        let count = progress.map(|p| &p.originals);
+        let children = progress.is_some_and(|p| !p.children.is_empty());
         if row.attempted.is_negative()
             || row.failed.is_negative()
             || row.failed > row.attempted
@@ -185,7 +187,9 @@ fn validate_sequence(
             || !unique.insert(row.player)
             || !txn.state.rules.original_seating.contains(&row.player)
             || (index < *at && txn.is_live(row.player) && count != Some(&row.attempted))
-            || (index == *at && count == Some(&row.attempted) && !resumed)
+            || progress.is_some_and(|p| !p.valid())
+            || (children && (index != *at || row.attempted == Quantity::zero()))
+            || (index == *at && count == Some(&row.attempted) && !children && !resumed)
             || (index > *at && count.is_some())
         {
             return Err("invalid draw sequence prefix".into());
