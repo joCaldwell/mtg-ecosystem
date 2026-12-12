@@ -1230,11 +1230,31 @@ fn apply_occurrence_leaf(
             _txn.record_quantity(application);
             EventFacts::default()
         }
-        ProposedEvent::DrawAttempt { player } => {
+        ProposedEvent::DrawAttempt { player, inherited } => {
             if !_txn.is_live(*player) {
                 return Err("invalid draw player".into());
             }
-            if let Some(card) = _txn.top_library_card(*player) {
+            // CR 121.6a-b, 614.11: replace each attempt, even with an
+            // empty library. The caller drains child draws before siblings.
+            let card = _txn.top_library_card(*player);
+            let rules = &_txn.state.rules;
+            let application = _txn.replace_quantity(
+                replacement::QuantityMember::DrawCard {
+                    player: *player,
+                    first_in_draw_step: rules.turn.step == TurnStep::Draw
+                        && rules.active == Some(*player)
+                        && !rules.history.drew_in_step(*player),
+                    empty: card.is_none(),
+                    inherited,
+                },
+                &Quantity::from(1),
+                false,
+            );
+            let application = _txn.defer_replacement(application)?;
+            if !application.applied.is_empty() {
+                _txn.record_quantity(application);
+                EventFacts::default()
+            } else if let Some(card) = card {
                 let object = _txn.object_id(card).ok_or("missing library object")?;
                 EventFacts::moved(
                     _txn.apply_move(
@@ -1247,18 +1267,7 @@ fn apply_occurrence_leaf(
                     .ok_or("a draw always moves")?,
                 )
             } else {
-                // CR 121.6a: an empty library can still have its draw
-                // replaced. Only an unreplaced attempt sets the SBA flag.
-                let replacement = _txn.replace_quantity(
-                    replacement::QuantityMember::DrawFromEmptyLibrary { player: *player },
-                    &Quantity::from(1),
-                    false,
-                );
-                let replacement = _txn.defer_replacement(replacement)?;
-                if replacement.applied.is_empty() {
-                    _txn.rules_mut().players[player.0 as usize].failed_draw = true;
-                }
-                _txn.record_quantity(replacement);
+                _txn.rules_mut().players[player.0 as usize].failed_draw = true;
                 EventFacts::default()
             }
         }

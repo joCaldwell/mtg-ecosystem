@@ -861,7 +861,9 @@ fn validate_search(txn: &RulesTxn, task: &Task, progress: &SearchProgress) -> Re
                 && txn
                     .active_kernel_task()
                     .is_some_and(|saved| std::ptr::eq(saved, task))
-                && !found.contains(&request.holder)
+                && !request
+                    .object()
+                    .is_some_and(|holder| found.contains(&holder))
             {
                 return Err(invalid());
             }

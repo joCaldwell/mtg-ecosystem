@@ -1308,7 +1308,9 @@ fn occurrence_actuals(
                     [application]
                         if application.player == Some(player)
                             && application.original == Quantity::from(1)
-                            && application.amount == Quantity::zero() =>
+                            && application.amount != Quantity::from(1)
+                            && !application.amount.is_negative()
+                            && application.applied.len() == 1 =>
                     {
                         DrawStatus::Replaced
                     }
@@ -1568,7 +1570,7 @@ fn member_lineage(
             .quantities
             .iter()
             .find(|q| q.player == Some(*player)),
-        Facet::Life(change) if change.current > change.previous => occurrence
+        Facet::Life(change) if change.current >= change.previous => occurrence
             .quantities
             .iter()
             .find(|q| q.player == Some(change.player) && q.holder == change.source),
@@ -1999,6 +2001,10 @@ fn publish_actuals(
     // and distinct blocker is one member of its declaration (CR 508–509).
     let mut delta = LedgerDelta::default();
     for (occurrence, members) in occurrences.iter().zip(&actuals) {
+        if let Some(change) = &occurrence.actual.turn {
+            txn.rules_mut().history.draw_step =
+                (change.current.step == TurnStep::Draw).then_some(occurrence.id.batch);
+        }
         if occurrence.actual.turn.as_ref().is_some_and(|change| {
             change.current.step == TurnStep::BeginningCombat
                 && change.previous.step != TurnStep::BeginningCombat

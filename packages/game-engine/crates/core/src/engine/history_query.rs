@@ -261,6 +261,10 @@ impl HistoryCastFacts {
 #[serde(deny_unknown_fields)]
 pub struct HistoryLedger {
     pub records: Shared<Vec<StoredRow<HistoryRecord>>>,
+    /// CR 504.1: the batch that began this draw step. Only a completed
+    /// draw since this boundary can satisfy a first-draw exception.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draw_step: Option<u64>,
     /// Unique batch identity of the current beginning-of-combat event.
     pub combat: Option<u64>,
 }
@@ -274,6 +278,17 @@ impl HistoryLedger {
         self.records
             .retain(|record| record.turn >= turn.saturating_sub(1));
         self.combat = None;
+        self.draw_step = None;
+    }
+
+    pub(super) fn drew_in_step(&self, player: PlayerId) -> bool {
+        self.draw_step.is_some_and(|start| {
+            self.records.iter().rev().any(|row| {
+                row.player == player
+                    && matches!(row.fact, HistoryFact::Drew {})
+                    && matches!(&row.id, HistoryId::Actual(id) if id.occurrence.batch >= start)
+            })
+        })
     }
 
     pub(super) fn cast(&self, id: StackId) -> Option<&HistoryCastFacts> {
@@ -702,6 +717,9 @@ fn validate_history(txn: &RulesTxn) -> Result<(), String> {
     if history
         .combat
         .is_some_and(|id| id >= rules.next_batch_id || rules.turn.step.phase() != Phase::Combat)
+        || history
+            .draw_step
+            .is_some_and(|id| id >= rules.next_batch_id || rules.turn.step != TurnStep::Draw)
     {
         return Err(invalid());
     }

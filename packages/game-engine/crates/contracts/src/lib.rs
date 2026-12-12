@@ -1109,7 +1109,7 @@ pub enum QuantityModification {
     Subtract { amount: Quantity },
     /// "twice/three times that many"
     Multiply { factor: Quantity },
-    /// Skip the individual draw that would otherwise be attempted.
+    /// CR 614.1a, 614.10, 119.10: the event is replaced by nothing.
     Skip,
 }
 impl QuantityModification {

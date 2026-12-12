@@ -34,7 +34,10 @@ fn sba_losses_damage_aggregation_and_cleanup_repeat_contracts() {
     let mut g = base.fork();
     g.stabilize().unwrap();
     g.req();
-    let draw = ProposedEvent::DrawAttempt { player: p(1) };
+    let draw = ProposedEvent::DrawAttempt {
+        player: p(1),
+        inherited: vec![],
+    };
     let cause = BatchCause::DrawStep { player: p(1) };
     g.commit(draw, cause).unwrap();
     g.stabilize().unwrap();

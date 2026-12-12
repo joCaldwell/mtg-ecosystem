@@ -157,7 +157,7 @@ impl RulesTxn {
         cause: BatchCause,
         player: PlayerId,
         amount: Quantity,
-    ) -> Result<Quantity, String> {
+    ) -> Result<DrawProgress, String> {
         settle_draw_instruction(self, cause, player, amount)
     }
 
@@ -1676,7 +1676,7 @@ fn settle_draw_instruction(
     cause: BatchCause,
     player: PlayerId,
     amount: Quantity,
-) -> Result<Quantity, String> {
+) -> Result<DrawProgress, String> {
     let (_, journal) = txn.with_actual_journal(|this| {
         this.commit(ProposedEvent::DrawInstruction { player, amount }, cause)
     })?;
@@ -1687,7 +1687,63 @@ fn settle_draw_instruction(
     else {
         return Err("missing settled draw instruction".into());
     };
-    Ok(count.clone())
+    Ok(DrawProgress {
+        originals: count.clone(),
+        children: vec![],
+    })
+}
+
+impl DrawProgress {
+    pub(in crate::engine) fn valid(&self) -> bool {
+        let mut keys = BTreeSet::new();
+        self.originals > Quantity::zero()
+            && self
+                .children
+                .iter()
+                .all(|(key, count)| *count > Quantity::zero() && keys.insert(*key))
+    }
+
+    /// Commit one attempt. A positive replacement opens a child sequence,
+    /// otherwise the leaf completes one draw at each exhausted depth.
+    pub(in crate::engine) fn attempt(
+        &mut self,
+        txn: &mut RulesTxn,
+        player: PlayerId,
+        cause: BatchCause,
+    ) -> Result<Actual, String> {
+        let proposed = ProposedEvent::DrawAttempt {
+            player,
+            inherited: self.children.iter().map(|(key, _)| *key).collect(),
+        };
+        let (batch, mut journal) = txn.with_actual_journal(|this| {
+            this.commit_batch(cause, EventGroup::Occurrence { proposed })
+        })?;
+        let [row] = batch.occurrences.as_slice() else {
+            return Err("unexpected draw occurrence count".into());
+        };
+        let actual = journal
+            .actuals
+            .pop()
+            .filter(|_| journal.actuals.is_empty())
+            .ok_or("unexpected draw actual count")?;
+        if let [application] = row.quantities.as_slice()
+            && application.amount > Quantity::zero()
+        {
+            let [key] = application.applied.as_slice() else {
+                return Err("draw expansion requires one replacement".into());
+            };
+            self.children.push((*key, application.amount.clone()));
+        } else {
+            while let Some((_, count)) = self.children.last_mut() {
+                count.subtract(&Quantity::from(1));
+                if *count > Quantity::zero() {
+                    break;
+                }
+                self.children.pop();
+            }
+        }
+        Ok(actual)
+    }
 }
 
 fn move_object_for(
