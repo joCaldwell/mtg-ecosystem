@@ -88,8 +88,13 @@ pub(super) fn board_set(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Se
         ast::ObjectRef::Each(set) => Some(&set.filter),
         _ => None,
     };
-    if filter.is_some_and(|f| f.characteristic_relations.is_some() || f.controlled_by.is_some()) {
-        return super::pilot_board_set(cx, what, None);
+    if let Some(filter) = filter {
+        if filter.characteristic_relations.is_some() {
+            return super::pilot_board_set(cx, what, None);
+        }
+        if filter.controlled_by.is_some() {
+            return Ok(SetExpr::battlefield(super::named_board_filter(cx, filter)?));
+        }
     }
     let mut plain = what.clone();
     let measured = match (what, &mut plain) {

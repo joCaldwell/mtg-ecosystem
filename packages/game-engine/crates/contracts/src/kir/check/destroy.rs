@@ -143,7 +143,11 @@ impl Walk<'_, '_> {
             } => {
                 let ordinary = self.battlefield_set_history(filter)?;
                 let ordinary = self.comparison_terms(&ordinary, false)?;
-                self.resolving_board_filter(&self.without_attachment_host(&ordinary), true)?;
+                self.resolving_board_filter(
+                    &self.without_attachment_host(&ordinary),
+                    true,
+                    &self.bound,
+                )?;
                 if regeneration_forbidden && *filter != Pred::nonland_permanents() {
                     return unaudited("regeneration prohibition for this set");
                 }

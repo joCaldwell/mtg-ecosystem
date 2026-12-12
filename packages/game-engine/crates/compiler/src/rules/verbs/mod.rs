@@ -456,15 +456,24 @@ fn printed_controller(
     if let (ast::PlayerRef::They(_), Some(subject)) = (who, relative) {
         return Ok(Some(subject.clone()));
     }
-    let player = pilot_player(cx, who)?;
-    if player.is_target()
-        || player.is_event_player()
-        || matches!(&player, PlayerExpr::Is { who: Ref::BoundVar { id } } if cx.pick_player == Some(*id))
-    {
-        Ok(Some(player))
-    } else {
-        Err(operand("filter", "controlled_by"))
+    pilot_player(cx, who).map(Some)
+}
+
+/// CR 608.2h: a board query without its own relative subject may name
+/// only an announced player, an event player, or the enclosing pick's player.
+/// Relative actions keep their own member and group bindings.
+fn named_board_filter(cx: &mut StepCx<'_>, printed: &ast::ObjectFilter) -> Result<Pred, Failure> {
+    let filter = pilot_filter_relative(cx, printed, None)?;
+    for atom in &filter.0 {
+        if let Atom::ControlledBy { player } = atom
+            && !player.is_target()
+            && !player.is_event_player()
+            && !matches!(player, PlayerExpr::Is { who: Ref::BoundVar { id } } if cx.pick_player == Some(*id))
+        {
+            return Err(operand("filter", "controlled_by"));
+        }
     }
+    Ok(filter)
 }
 
 fn pilot_filter_relative(
@@ -593,11 +602,19 @@ fn board_for_each(
     filter: &ast::ObjectFilter,
     factor: &ast::Amount,
 ) -> Result<Amount, Failure> {
-    if filter.controlled_by.is_some() || filter.characteristic_relations.is_some() {
+    if filter.characteristic_relations.is_some() {
         pilot_each_filter(cx, filter, factor, None)
+    } else if filter.controlled_by.is_some() {
+        per_count(factor, named_board_count(cx, filter)?)
     } else {
         lower_for_each(filter, factor, cx.context)
     }
+}
+
+fn named_board_count(cx: &mut StepCx<'_>, of: &ast::ObjectFilter) -> Result<Amount, Failure> {
+    lower_count_with(of, cx.context, None, |filter| {
+        named_board_filter(cx, filter)
+    })
 }
 
 fn pilot_each_filter(
@@ -606,8 +623,11 @@ fn pilot_each_filter(
     factor: &ast::Amount,
     subject: Option<&PlayerExpr>,
 ) -> Result<Amount, Failure> {
+    per_count(factor, pilot_count(cx, filter, subject)?)
+}
+
+fn per_count(factor: &ast::Amount, count: Amount) -> Result<Amount, Failure> {
     let factor = fixed_positive_amount(factor)?;
-    let count = pilot_count(cx, filter, subject)?;
     Ok(if factor == Quantity::from(1) {
         count
     } else {

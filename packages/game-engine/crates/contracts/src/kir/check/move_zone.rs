@@ -566,7 +566,7 @@ impl Walk<'_, '_> {
                 },
                 Destination::Exile { .. } | Destination::OwnerHand,
             ) => self
-                .resolving_board_filter(&self.without_attachment_host(filter), true)
+                .resolving_board_filter(&self.without_attachment_host(filter), true, &self.bound)
                 .map(|()| Tiers::EXECUTES),
             (
                 SetExpr::Matching {
