@@ -1,4 +1,6 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import type { PlayCard } from '@multiverse/game-ui';
+import type { TrailStep } from '../session/read-state.ts';
 import type { ReadSession, ReadSnapshot } from '../session/controller.ts';
 import { livePlayModel, printedSources, publicZoneImages, type CardImages } from '../presentation/live-play.ts';
 import { SessionStatus } from '../features/table/SessionStatus.tsx';
@@ -10,7 +12,7 @@ import { connectionLabel, waitingTitle } from '../session/status.ts';
 import type { LiveDecisionDraft } from '../session/live-decision.ts';
 import { CommandStatus, commandMessage } from '../features/opening/CommandStatus.tsx';
 import { loadRules, loadStops, saveRules, saveStops, type PassRules } from '../session/effects/priority-stops.ts';
-import { loadManaWarning, saveManaWarning, loadCardMarks, loadEffectMarks, loadEffectsPanel, loadMoveSound, loadRows, loadTextCards, saveCardMarks, saveEffectMarks, saveEffectsPanel, saveMoveSound, saveRows, saveTextCards } from '../session/effects/table-display.ts';
+import { loadManaWarning, saveManaWarning, loadCardMarks, loadEffectMarks, loadEffectsPanel, loadMoveSound, loadRows, loadTextCards, saveCardMarks, saveEffectMarks, saveEffectsPanel, saveMoveSound, saveRows, saveTextCards, loadResolutionSpeed, saveResolutionSpeed } from '../session/effects/table-display.ts';
 import { observeCoins, type CoinFeed } from '../presentation/coin-feed.ts';
 import { liveLogPanel, observeLog, type LiveLog } from '../presentation/live-log.ts';
 
@@ -72,6 +74,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   const [rows, setRows] = useState(() => loadRows(account));
   const [cardMarks, setCardMarks] = useState(() => loadCardMarks(account));
   const [textCards, setTextCards] = useState(() => loadTextCards(account));
+  const [speed, setSpeed] = useState(() => loadResolutionSpeed(account));
   // Always pass rules: every game's, and this game's by its match id. A
   // game that has an outcome drops its own rules from storage.
   const game = snapshot.read?.match_id ?? null;
@@ -90,6 +93,20 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   const openingEnabled = interactive && currentContext !== null && JSON.stringify(currentContext) === JSON.stringify(draft?.context);
   const model = useMemo(() => snapshot.read ? livePlayModel(snapshot.read, snapshot.metadata, images, tokens) : null, [snapshot.read, snapshot.metadata, images, tokens]);
   const printed = useMemo(() => printedSources(snapshot.metadata, images), [snapshot.metadata, images]);
+  // Each committed view's stack zone, once per view, for the resolution beats.
+  const stacks = useRef(new WeakMap<TrailStep, readonly PlayCard[] | null>());
+  const read = snapshot.read;
+  const stackAt = useCallback((step: TrailStep) => {
+    if (!read) return null;
+    if (!stacks.current.has(step)) {
+      let cards: readonly PlayCard[] | null = null;
+      try { cards = livePlayModel({ ...read, next: step.cursor, state: { status: 'available', observation: step.observation } }, snapshot.metadata, images, tokens)?.stack?.cards ?? null; } catch { /* snaps */ }
+      stacks.current.set(step, cards);
+    }
+    return stacks.current.get(step)!;
+  }, [read, snapshot.metadata, images, tokens]);
+  const beats = useMemo(() => ({ trail: snapshot.trail, stackAt, speed, onSpeedChange: (next: typeof speed) => { setSpeed(next); saveResolutionSpeed(account, next); } }),
+    [snapshot.trail, stackAt, speed, account]);
   const coinSources = useMemo(() => coin ? printedSources(snapshot.metadata, images, 'battlefield') : undefined,
     [coin, snapshot.metadata, images]);
   const connected = interactive && snapshot.connection === 'ready';
@@ -128,6 +145,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
         cardMarks={cardMarks} onCardMarksChange={(next) => { setCardMarks(next); saveCardMarks(account, next); }}
         textCards={textCards} onTextCardsChange={(next) => { setTextCards(next); saveTextCards(account, next); }}
         checkDraft={session.checkDraft} advise={interactive ? session.paymentAdvice : undefined} pilot={interactive ? session.autopilot : undefined} back={back} menuNote={menuNote} over={over}
+        beats={beats}
         menu={snapshot.connection === 'idle' ? [] : [{ kind: 'action', id: 'release', label: 'Release seat and clear view', onSelect: session.stop }]} /></div>
     : diagnostics
       // The operator's harness keeps the session's own terms.

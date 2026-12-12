@@ -8,7 +8,7 @@ import { PlayCounterPanel } from './PlayCounters.tsx';
 import { PlayCardView, PlayFaceView, preloadFaces } from './PlayCard.tsx';
 import { PlaySeatView } from './PlaySeat.tsx';
 import { PlayEffectTip } from './PlayEffects.tsx';
-import { PlayStack, PlayStackArrows, useStackHold, type PlayStackOrder } from './PlayStack.tsx';
+import { PlayStack, PlayStackArrows, useStackHold, type PlayStackDot, type PlayStackOrder } from './PlayStack.tsx';
 import { PlayIcon } from './PlayIcon.tsx';
 import { PlayMenu } from './PlayMenu.tsx';
 import { PlayManaPoolView } from './PlayMana.tsx';
@@ -48,6 +48,8 @@ export interface PlayTableProps {
   stackOrder?: PlayStackOrder | null | undefined;
   /** A control in the stack section's header, such as "Resolve top". */
   stackAction?: ReactNode;
+  /** The live table's pass dots in the stack header, in priority order. */
+  stackDots?: readonly PlayStackDot[] | null | undefined;
   /** The current turn, any value that changes when it does: once the stack
    * has held anything, its section keeps its place until then, so the board
    * reflows at most once a turn. Without it the section shows only while
@@ -93,7 +95,7 @@ interface MenuState {
  * panel, hover preview, card menu and side drawer. The host supplies the
  * model and decides what every gesture means. */
 export function PlayTable({ model: given, adapter: host, settings, selected, onSelectionChange, onHoverChange, alternate = false, renderText,
-  label = 'Table', stackOrder, stackAction, stackTurn, prompt, overlay, overlayAnchor, overlayPlacement = 'pile', onOverlayDismiss, dockHeight = 320, drawer, focus, onFocusChange, highlight, rollNotice, onTableMenu }: PlayTableProps) {
+  label = 'Table', stackOrder, stackAction, stackDots, stackTurn, prompt, overlay, overlayAnchor, overlayPlacement = 'pile', onOverlayDismiss, dockHeight = 320, drawer, focus, onFocusChange, highlight, rollNotice, onTableMenu }: PlayTableProps) {
   // The table as this viewer may see and use it: each card by its own seat.
   const view = useMemo(() => viewerModel(host, given), [host, given]);
   const model = view.model, actable = view.actable;
@@ -610,7 +612,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
         data-bare={!drawer?.open || drawer.bare || undefined}
         // In play it ends with the felt, over the hand's shelf (as .handRow sizes it).
         style={fit && !opening ? { '--game-felt-end': `calc(${fit.hand}px * 1.396 + 1.75rem)` } as CSSProperties : undefined}>
-        {stacked && <PlayStack zone={stacked} order={stackOrder} action={stackAction} onPoint={setPointed} />}
+        {stacked && <PlayStack zone={stacked} order={stackOrder} action={stackAction} dots={stackDots} onPoint={setPointed} />}
         {drawer?.open && !drawer.bare && <header className={styles.drawerHead}>
           <h2>{drawer.title}</h2>
           <button type="button" className={styles.close} aria-label={`Close ${drawer.title}`} onClick={drawer.onClose}><PlayIcon name="close" /></button>
