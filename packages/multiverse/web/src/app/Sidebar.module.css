@@ -104,7 +104,7 @@
 }
 
 .decks a.fork {
-  padding-left: calc(var(--s-7) - var(--s-2));
+  padding-inline-start: calc(var(--s-7) + var(--s-2));
 }
 
 /* An archived deck stays in reach, quieter. */
@@ -136,7 +136,9 @@
   flex: none;
   align-items: center;
   gap: var(--s-3);
+  color: var(--sidebar-status);
 }
+.status:empty { display: none; }
 .status [role="img"] { display: flex; }
 
 .name {
@@ -168,9 +170,8 @@
 .noMatches { display: grid; gap: var(--s-4); padding: var(--s-4); color: var(--muted); font-size: var(--text-sm); }
 .noMatches button { justify-self: start; color: var(--text); text-decoration: underline; text-underline-offset: var(--s-1); }
 @media not all and (max-width: 1099px) {
-  .sidebar:not(.collapsed) .decks a { position: relative; flex: none; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 0 var(--s-3); padding-block: var(--s-2); align-items: center; }
-  .sidebar:not(.collapsed) .lead { grid-column: 1; grid-row: 1; }
-  .sidebar:not(.collapsed) .name { grid-column: 2; grid-row: 1; white-space: normal; overflow-wrap: anywhere; }
+  .sidebar:not(.collapsed) .decks a { flex: none; gap: var(--s-3); padding-block: var(--s-2); }
+  .sidebar:not(.collapsed) .name { white-space: normal; overflow-wrap: anywhere; }
 }
 
 .account {
