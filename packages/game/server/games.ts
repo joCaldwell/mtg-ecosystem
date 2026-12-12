@@ -187,6 +187,8 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
     if (!native?.lifecycle_qualified) return record;
     // The server is back: a game its absence paused resumes exactly.
     if (record.state === "paused" && record.pause === "native_unavailable" && record.absent_since != null) {
+      // An obsolete host must not restart an absent game while updating.
+      if (record.server && !browserQualified(record, native)) return record;
       endAbsence(record); record.state = "provisioning"; record.pause = null;
     }
     // Recovery must retain unacknowledged stop ownership before every state
@@ -280,7 +282,7 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
           const saved = db.prepare("SELECT record_json FROM game_launches WHERE id=?").get(record.id) as { record_json: string } | undefined;
           return saved ? JSON.parse(saved.record_json) as GameRecord : null;
         })();
-        if (row && restartActor && !closed && row.state === "paused" && row.pause !== "human_timeout" && row.pause !== "lifetime_exceeded") {
+        if (row && restartActor && !closed && (!row.server || options.servers?.browser_session_qualified(row.server)) && row.state === "paused" && row.pause !== "human_timeout" && row.pause !== "lifetime_exceeded") {
           failures.delete(row.id); endAbsence(row); row.state = "provisioning"; row.pause = null; row.consumers_stopped = false;
           if (!writeRecord(row)) throw new ServiceError("This game is no longer available.", 404);
         }
@@ -315,6 +317,12 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
       if (existing) {
         if (existing.input_hash !== inputHash) throw new ServiceError("This start request was already used for another deck. Reload the page and try again.", 409);
         return JSON.parse(existing.record_json) as GameRecord;
+      }
+      // A reconnect can replace the admitted host while SQL was queued.
+      const host = adapterFor({ server });
+      if (server && (!host || !browserQualified({ server }, host) || !sameIdentity(admitted.identity, host.identity))) {
+        admitted.launch_ready = false;
+        return null;
       }
       // No more than one live or uncertain match per owner. A failed create
       // must be reconciled with its exact key, never replaced by a new match.
@@ -508,6 +516,15 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
     await drainStopJobs();
   }
   return {
+    // Called inside the relay's SQL reservation, before the first recovery
+    // sweep. An absent game can still carry its old unacknowledged lease.
+    updateBlocked(server: string, user: number) {
+      const rows = db.prepare("SELECT record_json FROM game_launches WHERE user_id=?").all(user) as { record_json: string }[];
+      return rows.some(row => {
+        const game = JSON.parse(row.record_json) as GameRecord;
+        return game.server === server && game.state !== "paused" && (!ended(game) || !game.consumers_stopped);
+      });
+    },
     admission, launch, resume, precons: () => sql(() => precons(ports.commanderDisplay)), servers, pauseServer, restartServer, serverRemoved, endGame, removeGame,
     async nativeProxy(actor: Actor, id: string, request: NativeGameProxyRequest, disconnected?: AbortSignal): Promise<NativeGameProxyResponse> {
       const game = await sql(() => read(actor, id));
