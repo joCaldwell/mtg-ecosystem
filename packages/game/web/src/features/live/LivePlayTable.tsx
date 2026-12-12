@@ -16,7 +16,10 @@ import type { CommandSnapshot, DecisionIntent } from '../../session/command.ts';
 import { liveDecisionBinding, originalDecisionIntent, type LiveDecisionDraft } from '../../session/live-decision.ts';
 import { effectsPanel, effectsPanelAfter } from './effects-panel.ts';
 import { voteProgress, type LiveLogPanel } from '../../presentation/live-log.ts';
-import { decisionImage, stackAliases, type LiveTableModel, type PrintedSource, type View } from '../../presentation/live-play.ts';
+import { decisionImage, seatTones, stackAliases, type LiveTableModel, type PrintedSource, type View } from '../../presentation/live-play.ts';
+import type { BeatSpeed } from '../../presentation/live-beats.ts';
+import type { TrailStep } from '../../session/read-state.ts';
+import { useStackBeats } from './use-stack-beats.ts';
 import { LIVE_HOTKEYS } from './live-hotkeys.ts';
 import { LiveDecision } from './LiveDecision.tsx';
 import { LiveBar, type LiveBack, type LivePassed, type LivePrimary, type PassOffer } from './LiveBar.tsx';
@@ -41,9 +44,19 @@ const NONE: ReadonlySet<string> = new Set();
  * answer by clicking use the compact form in the row. Nothing here decides
  * legality. */
 const NO_PRINTED: ReadonlyMap<string, PrintedSource> = new Map();
+const NO_TRAIL: readonly TrailStep[] = [];
+
+/** The live stack's resolution beats: the session's committed views with
+ * their events, each view's stack zone, and the speed setting. */
+export interface LiveBeats {
+  readonly trail: readonly TrailStep[];
+  readonly stackAt: (step: TrailStep) => readonly PlayCard[] | null;
+  readonly speed: BeatSpeed;
+  readonly onSpeedChange: (speed: BeatSpeed) => void;
+}
 
 export function LivePlayTable({ model, view, draft, request, enabled, onIntent, status, command, stops, onStopsChange, rules = NO_RULES, onRulesChange,
-  manaWarning, onManaWarningChange, moveSound = false, onMoveSoundChange, effectsAuto = true, onEffectsAutoChange, effectMarks = false, onEffectMarksChange, rows = 'auto', onRowsChange, cardMarks = true, onCardMarksChange, textCards = false, onTextCardsChange, log, printed = NO_PRINTED, coin, coinSources, onCoinDone, checkDraft, advise, pilot, back, menu = [], menuNote, over = null }: {
+  manaWarning, onManaWarningChange, moveSound = false, onMoveSoundChange, effectsAuto = true, onEffectsAutoChange, effectMarks = false, onEffectMarksChange, rows = 'auto', onRowsChange, cardMarks = true, onCardMarksChange, textCards = false, onTextCardsChange, log, printed = NO_PRINTED, coin, coinSources, onCoinDone, checkDraft, advise, pilot, back, menu = [], menuNote, over = null, beats }: {
   readonly model: LiveTableModel;
   readonly view: View;
   /** The decision captured with its command context; see LiveDecisionDraft. */
@@ -104,6 +117,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   readonly menuNote?: ReactNode;
   /** The game is over or stopped: the bar says so ("Seat 4 wins") in place of who acts. */
   readonly over?: string | null;
+  /** Resolution beats; without them the stack snaps to each view. */
+  readonly beats?: LiveBeats | undefined;
 }) {
   const own = seatHandle(view.viewer);
   // The hand's order is the player's own: a drag reorders it here, as in
@@ -118,6 +133,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   // Log and Effects share the side panel: opening one closes the other, and
   // effects beginning never take it from a log the player opened.
   const [logOpen, setLogOpen] = useState(false);
+  // A log line pointed at lights its objects.
+  const [logLit, setLogLit] = useState<PlayEffect | null>(null);
   const [panel, setPanel] = useState(() => effectsPanel(effectsAuto, anyEffects));
   const nextPanel = effectsPanelAfter(panel, effectsAuto && !logOpen, anyEffects);
   if (nextPanel !== panel) setPanel(nextPanel);
@@ -216,6 +233,10 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const hostKey = pilot ? JSON.stringify(hostStops) : '';
   const hostSent = useRef('');
   const requestKey = request ? `${request.player}:${request.token}` : '';
+  // The stack replays each view's events (design E); the rest follows the latest view.
+  const tones = useMemo(() => seatTones(view), [view]);
+  const beat = useStackBeats({ scope, trail: beats?.trail ?? NO_TRAIL, stackAt: beats?.stackAt ?? (() => null), view, tones,
+    speed: beats?.speed ?? 'instant', yours: request?.player === view.viewer ? requestKey : '', objects: model.objects });
   const latched = useRef(new Set<string>());
   if (full && requestKey) latched.current.add(requestKey);
   // One exchange with the host at a time, in order; a newer one aborts a
@@ -984,11 +1005,11 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   // Ctrl steps through stops.
   const spacePass = primary.kind === 'pass' && !primary.disabled ? primary.onPass : null;
   const space = choices.length || warn ? null : state.focus !== null ? spacePass : paySpace ?? (row && !row.busy && rowPrimary ? rowPrimary.onSelect : spacePass);
-  useSpaceAction(scope, catching ? hold : space, { ctrl: true });
+  useSpaceAction(scope, catching || beat.hurried ? hold : space, { ctrl: true });
   // A held Space runs once its decision is current, as one press there; a
   // decision the game moves past drops it.
   useEffect(() => {
-    if (spaceHeld === null || (catching && spaceHeld === requestKey)) return;
+    if (spaceHeld === null || ((catching || beat.hurried) && spaceHeld === requestKey)) return;
     setSpaceHeld(null);
     if (spaceHeld === requestKey && current) space?.();
   });
@@ -1088,10 +1109,11 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const lit = hot ? effects.find((effect) => effect.id === hot) ?? null : null;
   // The playtester's side panel: bare, filled by its feed; the bar's Effects closes it.
   // The stack holds the panel open from its first object until the turn ends.
-  const [stackHeld, releaseStack] = useStackHold(view.stack.length > 0 || stackOrder !== null, view.turn.number);
+  const [stackHeld, releaseStack] = useStackHold(view.stack.length > 0 || !!beat.stack?.length || stackOrder !== null, view.turn.number);
   const effectsShown = effectsOpen || (stackHeld && !logOpen);
   const drawer = logOpen ? { open: true, id: logId, title: 'Log', bare: true, fill: true, onClose: () => setLogOpen(false),
-    content: <PlayLog turns={log.turns} names={logNames} follow={log.follow} empty={log.empty} totals={log.totals} /> }
+    content: <PlayLog turns={log.turns} names={logNames} follow={log.follow} empty={log.empty} totals={log.totals}
+      onLight={(line) => setLogLit(line?.lights ? { id: `log:${line.key}`, text: '', source: { name: '' }, ends: 'ongoing', endsLabel: '', duration: '', cards: line.lights.cards ?? [], seats: line.lights.seats ?? [] } : null)} /> }
     : { open: effectsShown, id: effectsId, title: 'Effects', bare: true, fill: true, onClose: () => { setEffectsOpen(false); releaseStack(); setHot(null); },
     content: <PlayEffects effects={effects} empty={stackHeld ? 'No ongoing effects' : undefined} active={lit?.id} seats={shown.opponents} onHover={(effect) => setHot(effect?.id ?? null)}
       onShow={(effect: PlayEffect) => { const board = effectBoard(shown, effect); if (board !== undefined) setFocus(board); }} /> };
@@ -1102,8 +1124,9 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     const base = focus && model.seatPiles.has(focus) ? { ...shown, piles: model.seatPiles.get(focus)! } : shown;
     const waits = acting === null || !base.opponents ? base
       : { ...base, opponents: base.opponents.map((seat) => seat.id === seatHandle(acting) ? { ...seat, acting: true } : seat) };
+    if (beat.stack && waits.stack) return { ...waits, stack: { ...waits.stack, cards: beat.stack } };
     return ringed && waits.stack ? { ...waits, stack: { ...waits.stack, cards: waits.stack.cards.map((card) => card.id === ringed ? { ...card, current: true } : card) } } : waits;
-  }, [shown, acting, ringed, focus, model.seatPiles]);
+  }, [shown, acting, ringed, focus, model.seatPiles, beat.stack]);
   // One overlay at a time: the attack count beside its seat, else a pile's cards beside it.
   const viewed = viewing ? table.piles.find((pile) => pile.id === viewing) : undefined;
   const overlay = choices.length && ready ? {
@@ -1141,6 +1164,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const last = turnLog.at(-1);
   const passed: LivePassed | null = yields.length || last ? {
     running: yields.length ? turnLog.reduce((n, e) => n + (e.yielded ? e.times : 0), 0) : null,
+    total: turnLog.reduce((n, e) => n + e.times, 0),
     last: last ? { name: last.name, media: picture(last.image), times: last.times, title: last.sub } : null,
     entries: [...turnLog].reverse().map((e) => ({ id: e.id, name: e.times > 1 ? `${e.name} ×${e.times}` : e.name, sub: e.sub,
       media: picture(e.image), action: e.rule ? { label: 'Remove', run: () => removeRule(e.rule!) }
@@ -1173,10 +1197,11 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       cardMarks={cardMarks} onCardMarksChange={onCardMarksChange} textCards={textCards} onTextCardsChange={onTextCardsChange}
       onKeys={() => setKeysOpen(true)}
       effectsAuto={effectsAuto} onEffectsAutoChange={(on) => { onEffectsAutoChange?.(on); if (on && anyEffects) setEffectsOpen(true); }}
+      speed={beats?.speed} onSpeedChange={beats?.onSpeedChange}
       menu={menu} menuNote={menuNote} menuAt={menuAt} />
     <div className={styles.field}>
-      <PlayTable model={table} adapter={adapter} settings={settings} label="Live table" prompt={band} stackOrder={stackOrder} stackTurn={view.turn.number}
-        selected={NONE} onSelectionChange={() => {}} drawer={drawer} highlight={effectsShown ? lit : null}
+      <PlayTable model={table} adapter={adapter} settings={settings} label="Live table" prompt={band} stackOrder={stackOrder} stackDots={beat.dots} stackTurn={view.turn.number}
+        selected={NONE} onSelectionChange={() => {}} drawer={drawer} highlight={effectsShown ? lit : logOpen ? logLit : null}
         focus={focus} onFocusChange={setFocus} rollNotice={rollNotice} onTableMenu={(x, y) => menuAt.current?.(x, y)} alternate={alternate}
         {...overlay} />
     </div>

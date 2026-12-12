@@ -1,8 +1,9 @@
 import { seatHandle } from '../web/src/presentation/live-play.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import type { PlayLogPart } from '@multiverse/game-ui';
+import type { PlayCard, PlayLogPart } from '@multiverse/game-ui';
 import type { PresentationArtifact } from '../generated/presentation.d.ts';
+import { stepBeats } from '../web/src/presentation/live-beats.ts';
 import { liveLogPanel, observeLog, voteProgress, type LiveLog, type LogStep } from '../web/src/presentation/live-log.ts';
 import type { View } from '../web/src/presentation/live-play.ts';
 import opening from './current-opening.ts';
@@ -41,7 +42,7 @@ function spell(handle: string, controller = 0, extra: Partial<View['stack'][numb
 let cursor = 0;
 const steps = (...views: View[]): LogStep[] => views.map((v) => ({ cursor: String(++cursor), observation: { ...opening.resume.state.observation, view: v } as unknown as LogStep['observation'] }));
 const read = (...views: View[]) => observeLog(null, 'match', steps(...views));
-const text = (part: PlayLogPart) => (typeof part === 'string' ? part : `[${part.name}]`);
+const text = (part: PlayLogPart) => (typeof part === 'string' ? part : 'word' in part ? part.word : `[${part.name}]`);
 /** Every line as text, by seat: "You: Drew [Alpha]", "Seat 2: Drew a card". */
 function lines(log: LiveLog, v: View = log.view!): string[] {
   return liveLogPanel(log, v, metadata).turns.flatMap((row) => row.turns ?? [row]).flatMap((turn) => turn.runs().flatMap((run) =>
@@ -104,6 +105,31 @@ test('a land drop, a cast and its resolution; another player casts from a hidden
   assert.deepEqual(turn.counts, { drawn: 0, lands: 1, spells: 2 });
   assert.deepEqual(turn.played.map((p) => [p.card.name, p.seat]), [['Plain Land', 0], ['Bear', 0], ['Relic', 1]]);
 });
+test('a departure the host publishes reads its outcome in its controller\'s colour and lights what it leaves', () => {
+  const relic = spell('s2', 1, { handle: 'k2' }), zap = spell('s3', 0, { handle: 'k3', targets: [{ announced: 'b2', current: 'b2' }] });
+  const a = view({ objects: [card('b2', 'bear', field), card('s2', 'relic', stack, 1), card('s3', 'bolt', stack)], stack: [relic, zap] });
+  const b = view({ objects: [card('b2', 'bear', field), card('g2', 'relic', yard(1), 1), card('g3', 'bolt', yard())] });
+  const [first, second] = steps(a, b);
+  const log = observeLog(null, 'match', [first!, { ...second!, events: [{ kind: 'resolving', handle: 'k3', passed: [0, 1] },
+    { kind: 'departed', handle: 'k2', outcome: { result: 'countered', by: 'k3' }, destination: yard(1) },
+    { kind: 'departed', handle: 'k3', outcome: { result: 'resolved' }, destination: yard() }] }]);
+  assert.deepEqual(lines(log), ['Seat 2: [Relic] countered by [Zap]', 'You: [Zap] resolved']);
+  const [countered, resolved] = liveLogPanel(log, log.view!, metadata).turns.flatMap((row) => row.turns ?? [row]).flatMap((turn) => turn.runs().flatMap((run) => run.lines));
+  assert.deepEqual([countered!.parts[2], resolved!.lights], [{ word: 'countered', seat: 1 }, { cards: ['b2'] }]);
+});
+
+test('stack beats play events in order: a counter after its counterspell, tagged on top; a run of passes fills its dots', () => {
+  const on = (id: string, seat: number) => ({ id, seat: seatHandle(seat), onStack: {} }) as unknown as PlayCard;
+  const before = { view: view({ priority: 0, passed: [] }), stack: [on('k2', 1), on('k3', 0)] }, after = { view: view(), stack: [] };
+  const beats = stepBeats('7', before, after, [{ kind: 'resolving', handle: 'k3', passed: [0, 1] },
+    { kind: 'departed', handle: 'k2', outcome: { result: 'countered', by: 'k3' }, destination: yard(1) }, { kind: 'token_created', creator: 0, object: 't1' },
+    { kind: 'departed', handle: 'k3', outcome: { result: 'resolved' }, destination: yard() }]);
+  assert.deepEqual(beats.map((b) => [b.departing?.id, b.departing?.outcome, b.stack.map((c) => c.onStack?.outcome ?? c.id), b.fills, b.lands]),
+    [['k3', 'resolved', ['k2', 'k3'], [0, 1], [{ kind: 'appear', id: 't1', creator: 0 }]], ['k2', 'countered', ['countered'], [], []]]);
+  const passes = stepBeats('8', { ...before, view: view({ passed: [0] }) }, { ...before, view: view({ passed: [0, 1] }) }, []);
+  assert.deepEqual(passes.map((b) => [b.passes, b.fills]), [[true, [1]]]);
+});
+
 test('deaths, discards, mills and tokens read by where a card came from', () => {
   const a = view({ objects: [card('b1', 'bear', field, 1)], players: [seat(0), seat(1, { hand_count: 5, library_count: 40 })] });
   // Seat 2's hand shrank by one: one card was discarded; the other left the library.
