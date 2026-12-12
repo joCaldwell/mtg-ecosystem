@@ -1,3 +1,4 @@
+export { Backdrop } from "./Backdrop.tsx";
 export { Avatar } from "./Avatar.tsx";
 export type { CardInfo } from "./CardInfo.ts";
 export { DeckArt } from "./DeckArt.tsx";

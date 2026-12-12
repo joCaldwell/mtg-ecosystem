@@ -10,26 +10,10 @@
   padding: clamp(var(--s-7), 6vw, calc(var(--s-9) * 2));
   background: var(--bg);
 }
-.art, .page::before {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  overflow: hidden;
-  z-index: -2;
-}
-.art img { position: absolute; width: 100%; height: 100%; object-fit: cover; }
-.wash { filter: var(--art-editor-wash-filter); transform: scale(1.2); }
-.art .focus {
-  top: 46%;
-  left: 65%;
-  transform: translate(-50%, -50%);
-  max-width: calc(var(--plate-art-max) * 1.35);
-  height: auto;
-  mask-image: radial-gradient(ellipse closest-side, black 48%, transparent 100%);
-}
 .page::before {
   content: "";
+  position: absolute;
+  inset: 0;
   z-index: -1;
   background: linear-gradient(90deg, var(--scrim), transparent 76%),
     linear-gradient(0deg, var(--bg), var(--art-overlay-top) 48%, transparent 80%);
@@ -73,7 +57,6 @@
   .page::before { background: linear-gradient(0deg, var(--bg), var(--art-caption-scrim) 34%, transparent 75%); }
   .message { margin-block: auto 0; }
   .message h1 { font-size: clamp(var(--text-display), 13vw, 4rem); }
-  .art .focus { top: 30%; left: 50%; width: 125%; }
   .credit { align-self: flex-start; }
 }
 

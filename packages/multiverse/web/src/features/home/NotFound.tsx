@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Backdrop } from "../../mtg/index.ts";
 import { useSession } from "../../app/Session.tsx";
 import { href } from "../../app/routes.ts";
 import { artCredit, creditedArt } from "../../domain/art.ts";
@@ -13,11 +14,7 @@ export function NotFound() {
   const showArt = art && art.image_art_crop !== failed;
 
   return <div className={styles.page} data-guest={guest || undefined}>
-    {showArt && <div className={styles.art}>
-      <img className={styles.wash} src={art.image_art_crop} alt="" />
-      <img className={styles.focus} src={art.image_art_crop} alt="" fetchPriority="high"
-        onError={() => setFailed(art.image_art_crop)} />
-    </div>}
+    {showArt && <Backdrop art={art} side="right" onError={() => setFailed(art.image_art_crop)} />}
     <div className={styles.message}>
       <p className={styles.status}>404 <span>Page not found</span></p>
       <h1>Lost in the Multiverse</h1>
