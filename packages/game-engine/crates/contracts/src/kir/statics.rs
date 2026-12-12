@@ -1700,7 +1700,9 @@ fn declaration_scope_valid(scope: &Scope, d: &crate::Definition, kind: CardKind)
     action_scope_valid(scope, d)
         && match scope {
             Scope::Source => kind == CardKind::Creature,
-            Scope::Matching { .. } => scope.filter().is_some_and(|f| f.only_creatures()),
+            // CR 508.1a, 509.1a: declarations already require a creature.
+            // A restriction can name a bare subtype such as "Survivors".
+            Scope::Matching { .. } => scope.filter().is_some_and(|f| f.creature_filter(true)),
         }
 }
 
