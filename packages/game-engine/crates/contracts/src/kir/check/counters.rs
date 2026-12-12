@@ -57,6 +57,9 @@ impl VerbDesc for Counters {
                 {
                     return unaudited("unrelated keyword action placement");
                 }
+                if walk.required_target.is_some() && parts.len() > 1 {
+                    return unaudited("optional target in multipart placement");
+                }
                 if parts.is_empty() {
                     return kind("empty counter parts");
                 }

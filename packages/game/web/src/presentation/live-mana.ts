@@ -29,7 +29,6 @@ function use(permit: Permit, names: EffectNames, owner: number): string {
     case 'spell': return `cast ${nounPhrase(permit.filter, 'spells', names, owner) ?? 'certain spells'}`;
     case 'activation': return `activate abilities of ${nounPhrase(permit.source, 'sources', names, owner) ?? 'certain sources'}`;
     case 'resolution': return 'pay costs while an effect resolves';
-    // CR 107.3: any cost whose symbols include {X}.
     case 'cost_contains_x': return 'pay costs that contain {X}';
   }
 }
