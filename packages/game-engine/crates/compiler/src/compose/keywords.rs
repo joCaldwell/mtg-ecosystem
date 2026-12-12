@@ -83,8 +83,6 @@ pub(super) fn affinity(
     }))
 }
 
-/// CR 702.125a–c: each instance reduces the spell's cost by its live
-/// opponents as the common cost lock runs.
 /// CR 702.156a: ravenous's "enters with X +1/+1 counters"; its draw
 /// trigger is a [`triggered`] row.
 pub(super) fn ravenous() -> StaticAbility {
@@ -96,6 +94,8 @@ pub(super) fn ravenous() -> StaticAbility {
     }
 }
 
+/// CR 702.125a–c: each instance reduces the spell's cost by its live
+/// opponents as the common cost lock runs.
 pub(super) fn undaunted() -> StaticAbility {
     reduce_generic_cast_cost(kir::Amount::CountPlayers {
         players: kir::PlayerExpr::opponents_of(kir::PlayerExpr::static_controller()),
@@ -3123,11 +3123,6 @@ pub(super) fn triggered(
                 object: Pred::source(),
             }
         }
-        // CR 702.79a, 702.93a: "When this permanent is put into a graveyard
-        // from the battlefield, if it had no -1/-1 [+1/+1] counters on it,
-        // return it to the battlefield under its owner's control with a
-        // -1/-1 [+1/+1] counter on it." The counts are read as it died
-        // (CR 603.4, 603.10a).
         // CR 702.156a, 107.3m, 603.4: "When this permanent enters, if X is
         // 5 or more, draw a card", X being the X of the spell that became
         // it. Its "enters with X +1/+1 counters" half is [`ravenous`].
@@ -3146,6 +3141,11 @@ pub(super) fn triggered(
             });
             EventPattern::self_enters()
         }
+        // CR 702.79a, 702.93a: "When this permanent is put into a graveyard
+        // from the battlefield, if it had no -1/-1 [+1/+1] counters on it,
+        // return it to the battlefield under its owner's control with a
+        // -1/-1 [+1/+1] counter on it." The counts are read as it died
+        // (CR 603.4, 603.10a).
         "persist" | "undying" if permanent => {
             let counter = if keyword.keyword == "persist" {
                 kir::CounterKind::MinusOneMinusOne
