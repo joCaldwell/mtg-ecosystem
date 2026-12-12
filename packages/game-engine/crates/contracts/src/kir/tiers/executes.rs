@@ -614,58 +614,6 @@ pub(in crate::kir) fn validate_resolution_targets(p: &SpellProgram) -> Result<()
     validate_target_bindings(p, None, false, None)
 }
 
-/// CR 608.2b, 608.2h: every player and amount slot of a life or draw
-/// signature skips the verb when its operand is absent, so reading the
-/// unchosen target ("gain life equal to that creature's power", "its
-/// controller loses 2 life") does nothing on its own. That holds only for
-/// an operand that is the target read itself. Inside a sum, difference or
-/// product the other terms still have values ("gain 2 life plus that
-/// creature's power" would gain 2), which skipping the whole verb would
-/// lose, so such an operand rejects.
-fn optional_action(node: &kir::Node) -> &kir::Node {
-    match node {
-        kir::Node::Optional { node, .. } => node,
-        _ => node,
-    }
-}
-
-fn skips_on_absent_target(node: &kir::Node) -> bool {
-    let kir::Node::Do(verb) = node else {
-        return false;
-    };
-    // CR 701.3: omitting the sole optional target leaves no pair.
-    if matches!(verb, kir::Verb::Attach { .. }) {
-        return true;
-    }
-    let mut verb = verb.clone();
-    let (kir::Verb::GainLife { player, amount }
-    | kir::Verb::LoseLife { player, amount }
-    | kir::Verb::Draw { player, amount }) = &mut verb
-    else {
-        return false;
-    };
-    if matches!(
-        amount,
-        kir::Amount::StatOf {
-            object: kir::Ref::Target { .. },
-            ..
-        }
-    ) {
-        *amount = kir::Amount::Fixed { value: 1.into() };
-    }
-    if matches!(
-        player,
-        kir::PlayerExpr::ControllerOf {
-            object: kir::Ref::Target { .. }
-        } | kir::PlayerExpr::OwnerOf {
-            object: kir::Ref::Target { .. }
-        }
-    ) {
-        *player = kir::PlayerExpr::EachPlayer;
-    }
-    kir::target_slots(&kir::Node::Do(verb)).is_empty()
-}
-
 /// One verb consumes the occurrence as a set. Later steps can read its
 /// result. A resolution payment can guard the batch when it reads no targets.
 fn batch_group_node(node: &kir::Node, count: usize) -> bool {
@@ -726,8 +674,6 @@ fn validate_target_bindings(
         return cell("target", "cross_zone_requires_one_required_slot");
     }
     // CR 115.1d, 601.2c, 608.2b: zero targets is a legal announcement.
-    // A skipped occurrence can be read only by an independent leaf whose
-    // entire action applies to that one object.
     if p.targets.iter().any(|t| t.selection_id.contains('/')) && p.target_group().is_none() {
         return cell("target", "group_identity_outside_one_group");
     }
@@ -877,39 +823,29 @@ fn validate_target_bindings(
             return cell("target", "group_requires_batch_or_order_free_leaves");
         }
     } else if p.has_optional_targets() {
-        // CR 115.1, 608.2b: only an independent leaf can act on an
-        // omitted object. A required player may follow it.
+        // CR 601.2c: omitting one object must still identify every
+        // following occurrence in the dense announcement.
         let optional = p
             .omitted_target(p.minimum_target_count())?
             .ok_or("missing optional target")?;
-        if !p.targets[optional + 1..].iter().all(|t| t.domain.is_player())
+        if !p.targets[optional + 1..]
+            .iter()
+            .all(|t| t.domain.is_player())
             || p.targets[optional].route() != Some(Route::Object)
-            || p.instructions.iter().any(|Instruction::Kernel { node, .. }| {
-                let slots = kir::target_slots(node);
-                let slot = optional as u32;
-                slots.contains(&slot) && !p.whole_target_set(node)
-                    && !node.places_without_target(slot) && (slots.len() != 1
-                    || !matches!(node, kir::Node::Do(
-                        kir::Verb::Destroy { what, .. }
-                        | kir::Verb::Tap { what }
-                        | kir::Verb::Untap { what }
-                        | kir::Verb::PhaseOut { what }
-                        | kir::Verb::Move { what, .. }
-                    ) if *what == kir::SetExpr::target(slot))
-                        && !matches!(node, kir::Node::Do(verb)
-                            if verb.sole_counter_part().is_some_and(|part| part.on == kir::SetExpr::target(slot)))
-                        && !matches!(node, kir::Node::Do(verb)
-                            if verb.temporary_modification().is_some_and(|(what, _)| *what == kir::SetExpr::target(slot))
-                                // CR 611.2c: changes that read no target
-                                // apply to the chosen object, or to none.
-                                || verb.uniform_continuous() == Some(&kir::SetExpr::target(slot)))
-                        && !(optional == 0 && skips_on_absent_target(node))
-                        && !matches!(node, kir::Node::If { then, otherwise: None, .. }
-                            if matches!(optional_action(then).verb(), Some(kir::Verb::Move { what, .. })
-                                if *what == kir::SetExpr::target(slot))))
-            })
         {
-            return cell("target", "up_to_requires_independent_object_leaves");
+            return cell("target", "up_to_requires_independent_object_slot");
+        }
+        // CR 608.2b: resolution skips an entire instruction, except
+        // batches and counter parts that handle absent members themselves.
+        let slot = optional as u32;
+        for Instruction::Kernel { node, .. } in &p.instructions {
+            if kir::target_slots(node).contains(&slot)
+                && !p.whole_target_set(node)
+                && !node.places_without_target(slot)
+                && !kir::requires_target(node, slot)
+            {
+                return cell("target", "up_to_would_skip_independent_work");
+            }
         }
     }
     // CR 109.2, 201.5: "another" excludes the ability's own source. With a
