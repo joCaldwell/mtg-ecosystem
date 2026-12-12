@@ -124,14 +124,22 @@ the first failure:
 Reruns reuse matching builds, receipts, releases, approvals and merges; a
 shipped commit (`ship.json`) is refused.
 
-After every hello the site says whether it needs another build and offers that
-release. The server keeps the offer only while it is required and newer than
-itself, and `multiverse-server update` installs it. The site names the URL (this
-repository's releases only), size and SHA-256, and GitHub supplies the bytes, so
-neither alone changes what runs. `update` unpacks the bytes it hashed, accepting
-only regular files and directories under `multiverse-server/`. It checks every
-digest against `build.json` and swaps by rename. One install-level lock keeps an
-update apart from every server run from that install, whatever its `--data`.
+The download updates itself in the same terminal. After hello and on retry
+the site offers only a required release, holding it during live games,
+launches, seat stops and final reads. Paused and absent games do not block an
+update. Recovery still requires the exact native identity. A stopped server
+can install its last waiting offer with `multiverse-server update`.
+
+The site pins the repository release URL, size and SHA-256. GitHub supplies
+the bytes. The server accepts only a newer release and unpacks the bytes
+it hashed, accepting only regular files and directories under
+`multiverse-server/` and checking every file against `build.json`.
+Keep the launcher and install directory fixed. Under the install lock,
+select a complete `builds/<commit>` by atomic rename of `current`. Another
+run from this install blocks the swap even with a different `--data`.
+The supervisor owns `server.pid` across restarts. Keep the previous build
+for rollback if the replacement fails to connect within a minute. On a
+failed rollback preserve both builds and report their recovery paths.
 
 ## Phases
 
