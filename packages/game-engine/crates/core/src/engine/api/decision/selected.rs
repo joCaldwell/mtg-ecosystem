@@ -19,7 +19,7 @@ impl std::ops::Deref for PendingInput {
 }
 
 impl PendingInput {
-    fn rows(&self) -> Result<Vec<&Candidate<Rules>>, String> {
+    pub(in crate::engine) fn rows(&self) -> Result<Vec<&Candidate<Rules>>, String> {
         match &self.answer {
             Answer::Pick { picks } => picks
                 .iter()
@@ -108,16 +108,6 @@ impl PendingInput {
             .map(|c| match c {
                 Candidate::Stack { stack } => Ok(*stack),
                 _ => Err("expected a stack target".into()),
-            })
-            .collect()
-    }
-    pub(in crate::engine) fn entities(&self) -> Result<Vec<TargetEntity>, String> {
-        self.rows()?
-            .into_iter()
-            .map(|c| match c {
-                Candidate::Player { player } => Ok(TargetEntity::Player { player: *player }),
-                Candidate::Object { object } => Ok(TargetEntity::Object { object: *object }),
-                _ => Err("expected a damage target".into()),
             })
             .collect()
     }
@@ -294,6 +284,16 @@ fn validate_pending(txn: &RulesTxn, pending: &PendingInput) -> Result<(), String
             Shape::Pick { slots: new, .. },
             Answer::Pick { picks },
         ) => {
+            // CR 601.2c: candidate indices can change after a departure,
+            // but printed target occurrences keep their order. Per-player
+            // slots instead follow their surviving subjects below.
+            if new
+                .iter()
+                .any(|s| matches!(s.role, SlotRole::Target { .. }) && s.subject.is_none())
+                && !old.iter().map(|s| &s.role).eq(new.iter().map(|s| &s.role))
+            {
+                return Err("target occurrence order changed".into());
+            }
             let mut remapped = vec![vec![]; new.len()];
             for (slot, pick) in old.iter().zip(picks) {
                 if pick.is_empty() {
