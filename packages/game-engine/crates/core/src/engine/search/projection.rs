@@ -34,6 +34,8 @@ pub(super) struct ProjectedHistoryRow {
 struct ProjectedAppearance {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     object: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    copy: Option<CopiedValues<ObjectHandle>>,
     zone: Zone,
     controller: PlayerId,
     characteristics: Characteristics,
@@ -45,6 +47,23 @@ struct ProjectedAppearance {
 struct ProjectedCompletion {
     x: Quantity,
     costs: CompletionCosts,
+}
+
+/// All visible assignments are complete before either objects or history
+/// are installed. Remap both through that same assignment.
+pub(super) fn install_copy(
+    copy: Option<&CopiedValues<ObjectHandle>>,
+    objects: &BTreeMap<String, ObjectId>,
+) -> Result<Option<CopiedValues>, SearchRejection> {
+    copy.map(|values| {
+        values.try_map_cards(|handle| {
+            objects
+                .get(&handle.0)
+                .map(|id| id.card)
+                .ok_or_else(|| invariant("copy origin missing from map"))
+        })
+    })
+    .transpose()
 }
 
 impl ProjectedAppearance {
@@ -67,7 +86,7 @@ impl ProjectedAppearance {
             controller: self.controller,
             transforms: 0,
             face_down: false,
-            copy: None,
+            copy: install_copy(self.copy.as_ref(), objects)?,
             characteristics: self.characteristics.clone(),
         }))
     }
@@ -272,6 +291,8 @@ impl SampledWorldProjection {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct BattlefieldHistory {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) copy: Option<CopiedValues<ObjectHandle>>,
     pub(super) attached_to: Option<ObjectHandle>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) attached_player: Option<PlayerId>,
@@ -351,6 +372,39 @@ fn project_sampled_world(
             ))
         })
         .collect::<Result<_, SearchRejection>>()?;
+    let known_objects: BTreeMap<_, _> = view
+        .objects
+        .iter()
+        .map(|row| {
+            let object = visible
+                .get(&row.handle.0)
+                .ok_or_else(|| invariant("visible root object"))?;
+            Ok((object.id, &row.handle))
+        })
+        .collect::<Result<_, SearchRejection>>()?;
+    // CR 400.2, 406.3, 707.2: visibility to this seat alone (notably its
+    // hand) cannot link a printed origin to an assignment. Require a
+    // face-up public object for every key, including gained abilities.
+    let project_copy = |values: &CopiedValues| {
+        values.try_map_cards(|card| {
+            rules
+                .objects
+                .get(card)
+                .filter(|o| {
+                    matches!(
+                        o.zone,
+                        Zone::Battlefield
+                            | Zone::Graveyard { .. }
+                            | Zone::Command { .. }
+                            | Zone::Exile
+                    ) && !o.face_down
+                        && o.exiled_face_down.is_none()
+                })
+                .and_then(|o| known_objects.get(&o.id).copied())
+                .cloned()
+                .ok_or_else(|| history_rejection("copy origin is not public"))
+        })
+    };
     for (i, row) in view.objects.iter().enumerate() {
         if row.face_down
             || row.exiled_by.is_some()
@@ -372,9 +426,7 @@ fn project_sampled_world(
             || object.exile_on_leave
             || object.entry_haste
             || object.deathtouch_damage
-            // COR-28 cell 1, CR 707.2: the sampled world rebuilds no copy
-            // effect, so a game with one is refused until it does.
-            || object.copy.is_some()
+            // CR 514.2: a temporary copy also needs its cleanup transition.
             || object.copy_ends.is_some()
         {
             return Err(history_rejection(format!(
@@ -413,6 +465,7 @@ fn project_sampled_world(
         battlefield.insert(
             row.handle.0.clone(),
             BattlefieldHistory {
+                copy: object.copy.as_ref().map(project_copy).transpose()?,
                 attached_to: row.attached_to.clone(),
                 attached_player: row.attached_player,
                 attachment_timestamp: object.attachment_timestamp,
@@ -453,14 +506,6 @@ fn project_sampled_world(
         .collect::<Vec<_>>()
         .try_into()
         .map_err(|_| invariant("projection seat count"))?;
-    let known_objects: BTreeMap<_, _> = view
-        .objects
-        .iter()
-        .map(|row| {
-            let handle = &row.handle.0;
-            (visible[handle].id, handle)
-        })
-        .collect();
     let mut combats = BTreeMap::new();
     let mut history = Vec::new();
     for (i, row) in rules.history.records.iter().enumerate() {
@@ -480,7 +525,13 @@ fn project_sampled_world(
                 )));
             }
             Ok(Box::new(ProjectedAppearance {
-                object: handle.map(|handle| (*handle).clone()),
+                object: handle.map(|handle| handle.0.clone()),
+                // CR 608.2h: a linked appearance uses its own captured
+                // values. A detached one retains only its characteristics.
+                copy: handle
+                    .and(fact.copy.as_ref())
+                    .map(project_copy)
+                    .transpose()?,
                 controller: fact.controller,
                 zone: fact.zone,
                 characteristics: fact.characteristics.clone(),

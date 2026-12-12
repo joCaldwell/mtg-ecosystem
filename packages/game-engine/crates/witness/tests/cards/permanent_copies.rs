@@ -323,7 +323,7 @@ fn clone_sculpting_steel_and_entry_copy_exceptions() {
             VESUVA,
             super::planeswalker::JACE,
         ],
-        "0B Isamaru, Hound of Konda; 0B Jace Beleren; 0B Exalted Angel; 0H Spark Double*2; 0H Phyrexian Metamorph; 0H Clone; 0B Vesuva; 0H Vesuva; 0B Island*16; libs Forest*20",
+        "0B Isamaru, Hound of Konda; 0B Jace Beleren; 0B Exalted Angel; 0H Spark Double*2; 0H Phyrexian Metamorph; 0H Clone; 0B Vesuva; 0H Vesuva; 0B Island*16; libs Forest*92",
     );
     exec(
         &mut g,
@@ -339,16 +339,31 @@ fn clone_sculpting_steel_and_entry_copy_exceptions() {
         let c = g.characteristics(g.obj(card)).unwrap();
         assert!(!c.legendary && c.has_type(CardKind::Artifact) == art);
     }
+    // CR 707.2, 707.9b: a sampled Metamorph keeps the Angel and the artifact exception.
+    let (world, budget) = (SearchWorldWitness::new(&g), Budget::unlimited());
+    let cap = world.capture(PlayerId(0), budget).unwrap();
+    let forest = oracle_id(&g.prepared.catalog, "Forest");
+    let proposal = super::search_projection::proposal(&cap, forest);
+    let SampleBuildOutcome::Complete { game, .. } = world.build(&cap, proposal, budget) else {
+        panic!()
+    };
+    let view = game.test_game().observe_seat(1).view;
+    let printed = oracle_of(&g, CardId(5));
+    let meta = view
+        .objects
+        .iter()
+        .find(|o| o.oracle_id == printed)
+        .unwrap();
+    let c = meta.characteristics.as_ref().unwrap();
     assert!(
-        g.observe_seat(1)
-            .view
-            .objects
-            .iter()
-            .any(|r| !r.copy_exceptions.is_empty())
+        meta.values_oracle_id() == oracle_of(&g, CardId(2))
+            && !meta.copy_exceptions.is_empty()
+            && c.has_type(CardKind::Creature)
+            && c.has_type(CardKind::Artifact)
     );
 
     // Cursed Mirror is an Angel with haste until cleanup; a Clone of it stays one (CR 514.2,
-    // 611.2a, 707.2). Search refuses copies (COR-28).
+    // 611.2a, 707.2). Search still refuses the temporary copy.
     let mut g = setup(
         &[CURSED_MIRROR, CLONE, EXALTED_ANGEL],
         "0B Exalted Angel; 0H Cursed Mirror; 0H Clone; 0B Mountain; 0B Island*6; libs Forest*20",
