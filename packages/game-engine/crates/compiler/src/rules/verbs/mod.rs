@@ -1193,19 +1193,14 @@ pub(crate) fn append_spell_effects(
                             then: Box::new(kir::Node::Do(Verb::CreateTokens {
                                 controller: player,
                                 count: Amount::fixed(1),
-                                token: kir::TokenSpec::Creature {
-                                    spec: mtg_contracts::CreatureToken {
-                                        static_abilities: vec![],
-                                        additional_types: vec![],
-                                        colors: vec![Color::B],
-                                        subtypes: vec![subtype.name().into(), "Army".into()],
-                                        all_creature_types: false,
-                                        power: 0.into(),
-                                        toughness: 0.into(),
-                                        keywords: vec![],
-                                    },
-                                },
+                                token: kir::TokenSpec::Recipe(TokenRecipe::creature(
+                                    vec![Color::B],
+                                    vec![subtype.name().into(), "Army".into()],
+                                    0.into(),
+                                    0.into(),
+                                )),
                                 tapped: false,
+                                attacking: None,
                             })),
                             otherwise: None,
                         },

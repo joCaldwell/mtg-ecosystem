@@ -50,14 +50,17 @@ pub(super) fn lower(
             controller: PlayerExpr::you(cx.context),
             tapped: *tapped == Some(true),
             counters: vec![],
+            attacking: None,
         };
         return own_graveyard_card(cx, what, from, optional.is_some(), to, "move-zone");
     }
     if optional.is_some() || decided_by.is_some() {
         return Err(step("move-zone", "optional"));
     }
-    let counters = entry_counters(entry.as_deref())?;
-    if !counters.is_empty() && !library::zone_is(to, ast::Zone::Battlefield, None, None) {
+    let (counters, attacking) = entry_modifiers(entry.as_deref())?;
+    if (!counters.is_empty() || attacking.is_some())
+        && !library::zone_is(to, ast::Zone::Battlefield, None, None)
+    {
         return Err(step("move-zone", "entry_modifier"));
     }
     // CR 122.6: only a printed target or a dies trigger's returned card
@@ -96,7 +99,7 @@ pub(super) fn lower(
         // your control, or each under its owner's control.
         if crate::compose::linked_exile::read(what) {
             // A tapped entry from exile is not executed (exec/library.rs).
-            if *tapped == Some(true) {
+            if *tapped == Some(true) || attacking.is_some() {
                 return Err(step("move-zone", "battlefield_entry_modifier"));
             }
             uncountered()?;
@@ -110,6 +113,7 @@ pub(super) fn lower(
                     controller: PlayerExpr::you(cx.context),
                     tapped: false,
                     counters: vec![],
+                    attacking: None,
                 },
             }));
         }
@@ -126,6 +130,7 @@ pub(super) fn lower(
                     controller: PlayerExpr::you(cx.context),
                     tapped: *tapped == Some(true),
                     counters: vec![],
+                    attacking,
                 },
             }));
         }
@@ -153,6 +158,7 @@ pub(super) fn lower(
                             controller: PlayerExpr::OwnerOf { object },
                             tapped: *tapped == Some(true),
                             counters: vec![],
+                            attacking,
                         },
                     })),
                 },
@@ -177,6 +183,7 @@ pub(super) fn lower(
                     controller,
                     tapped: *tapped == Some(true),
                     counters: vec![],
+                    attacking,
                 },
             }));
         }
@@ -189,6 +196,7 @@ pub(super) fn lower(
             controller: PlayerExpr::you(cx.context),
             tapped: tapped_entry,
             counters: vec![],
+            attacking,
         };
         if let Some(object) = referent::successor(cx, what, &probe)? {
             let controller = match controller {
@@ -202,6 +210,7 @@ pub(super) fn lower(
                     controller,
                     tapped: tapped_entry,
                     counters,
+                    attacking,
                 },
             }));
         }
@@ -213,6 +222,7 @@ pub(super) fn lower(
             controller: PlayerExpr::you(cx.context),
             tapped: *tapped == Some(true),
             counters: vec![],
+            attacking,
         };
         if let Some(set) = graveyard_set(cx, what)? {
             if !matches!(&set, SetExpr::Matching { zone: kir::ZoneExpr::Graveyard { of }, .. } if of.is_you())
@@ -257,6 +267,7 @@ pub(super) fn lower(
                 controller: PlayerExpr::you(cx.context),
                 tapped: *tapped == Some(true),
                 counters,
+                attacking,
             },
             cx.source_block,
         ));
@@ -455,16 +466,18 @@ pub(super) fn chosen(
 }
 
 /// CR 122.6, 614.1c: the counters a battlefield move gives its entrant.
-/// Every other entry modifier stays refused.
-fn entry_counters(
+/// CR 508.4: "attacking" with no defender puts it onto the battlefield
+/// attacking a defender its controller chooses as it enters; a printed
+/// defender rejects by name. Every other entry modifier stays refused.
+fn entry_modifiers(
     entry: Option<&ast::BattlefieldEntryModifiers>,
-) -> Result<Vec<kir::EntryCounter>, Failure> {
+) -> Result<(Vec<kir::EntryCounter>, Option<kir::AttackEntry>), Failure> {
     let Some(entry) = entry else {
-        return Ok(vec![]);
+        return Ok((vec![], None));
     };
     let ast::BattlefieldEntryModifiers {
-        counters: Some(counters),
-        attacking: None,
+        counters,
+        attacking,
         blocking: None,
         attached_to: None,
         face: None,
@@ -473,9 +486,18 @@ fn entry_counters(
     else {
         return Err(step("move-zone", "entry_modifier"));
     };
-    if counters.is_empty() {
-        return Err(step("move-zone", "entry_modifier"));
-    }
+    let attacking = match attacking.as_deref() {
+        None => None,
+        Some(ast::BattlefieldEntryModifiersAttacking::Choice(_)) => Some(kir::AttackEntry::Chosen),
+        Some(ast::BattlefieldEntryModifiersAttacking::Defender(_)) => {
+            return Err(step("move-zone", "entry_attacking_defender"));
+        }
+    };
+    let counters = match counters {
+        None if attacking.is_some() => return Ok((vec![], attacking)),
+        Some(counters) if !counters.is_empty() => counters,
+        _ => return Err(step("move-zone", "entry_modifier")),
+    };
     // `additional` reads the same: one sum with the entrant's own (CR 122.6).
     counters
         .iter()
@@ -491,7 +513,8 @@ fn entry_counters(
                 amount: kir::Amount::fixed(i64::from(count)),
             })
         })
-        .collect()
+        .collect::<Result<_, _>>()
+        .map(|counters| (counters, attacking))
 }
 
 #[cfg(test)]

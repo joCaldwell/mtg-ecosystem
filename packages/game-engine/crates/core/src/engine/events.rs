@@ -641,6 +641,8 @@ pub(super) struct EntryOverride<'a> {
     pub(super) accepted: Option<bool>,
     /// CR 122.6: counters the effect gives the entrant.
     pub(super) counters: &'a [(mtg_contracts::kir::CounterKind, Quantity)],
+    /// CR 508.4: the entrant enters attacking.
+    pub(super) attacking: Option<EntryAttack>,
     /// CR 701.40a: the entrant is manifested, entering face down.
     pub(super) manifested: bool,
 }
@@ -679,6 +681,8 @@ enum BoundBatch<'a> {
     /// Intrinsic mana proves its own tap in the batch. Other activations
     /// carry their exact settled costs from the private activation routine.
     Mana(Option<&'a ManaActivationReceipt>),
+    /// The performing step, whose bindings its operands read.
+    Step(&'a kir::Task),
 }
 
 #[derive(Clone, Copy)]
@@ -802,7 +806,7 @@ fn access(
             let mut reads = BTreeSet::from([FactKey::TokenAllocation]);
             // CR 707.2, 608.2h: a present original's row; a departed source
             // is read from its stack entry's kept facts, not a card row.
-            if let TokenCreationSpec::Copy { original } = spec
+            if let TokenCreationSpec::Copy { original, .. } = spec
                 && game.is_battlefield_object(*original)
             {
                 reads.insert(FactKey::Object(original.card));

@@ -198,7 +198,6 @@ export const api = {
   signup: (code:string, age_confirmed:boolean) => request("POST","/api/signup",{code,age_confirmed}),
   /** `next` must already be a same-origin path (routes.ts safeNext). */
   signIn: (provider:string, oauth_query:string, next = "/") => request<{url:string}>("POST","/api/auth/sign-in/social",{provider,callbackURL:location.origin + next,errorCallbackURL:location.origin + next,...(oauth_query && new URLSearchParams(oauth_query).has("sig") ? {oauth_query} : {})}),
-  signOut: () => request("POST","/api/auth/sign-out",{}),
   chooseHandle: (handle:string) => request("PATCH","/api/account/handle",{handle}),
   /** Every artwork of a card, one printing each, for a profile banner or avatar. */
   printings: (oracleId:string) => request<{ printings: ArtPrinting[] }>("GET",`/api/cards/${encodeURIComponent(oracleId)}/printings`),

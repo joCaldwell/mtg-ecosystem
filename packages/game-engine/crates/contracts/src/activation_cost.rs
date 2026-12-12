@@ -269,17 +269,25 @@ impl ActivationCost {
                                 )
                         }
                         ChosenCostAction::Sacrifice => battlefield,
+                        // CR 602.2a, 701.20a: a hand card reveals itself.
+                        ChosenCostAction::Reveal => zone == FunctioningZone::Hand,
                         ChosenCostAction::Exile {
                             from: CostCardZone::Hand,
                         }
-                        | ChosenCostAction::Reveal
                         | ChosenCostAction::ReturnToHand
                         | ChosenCostAction::Tap => false,
                     },
                 ),
+                // CR 602.2b, 601.2h: a hand source pays with permanents it
+                // doesn't share a zone with (CR 702.49a).
                 CostTerm::Object {
                     cost: ObjectCost::Chosen(cost),
-                } => (3, battlefield && cost.valid()),
+                } => (
+                    3,
+                    cost.valid()
+                        && (battlefield
+                            || zone == FunctioningZone::Hand && cost.action.takes_permanents()),
+                ),
                 CostTerm::RemovePlayerCounters { counter, amount } => (
                     8,
                     battlefield

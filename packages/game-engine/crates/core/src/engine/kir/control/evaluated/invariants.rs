@@ -7,8 +7,9 @@ impl RulesTxn {
         task: &Task,
         progress: &StepProgress,
         verb: &Verb,
+        resumed: bool,
     ) -> Result<(), String> {
-        validate_sequence(self, task, progress, verb)
+        validate_sequence(self, task, progress, verb, resumed)
     }
 
     /// The saved task a suspended draw or specialist transaction resumes.
@@ -132,11 +133,14 @@ fn validate_member_draws(
     Ok(())
 }
 
+/// `resumed`: the current frame resumes this task, which may then hold its
+/// last recorded draw before advancing past it (CR 702.94a).
 fn validate_sequence(
     txn: &RulesTxn,
     task: &Task,
     progress: &StepProgress,
     verb: &Verb,
+    resumed: bool,
 ) -> Result<(), String> {
     let StepProgress::Sequence {
         players,
@@ -185,7 +189,7 @@ fn validate_sequence(
             || (index < *at && txn.is_live(row.player) && count != Some(&row.attempted))
             || progress.is_some_and(|p| !p.valid())
             || (children && (index != *at || row.attempted == Quantity::zero()))
-            || (index == *at && count == Some(&row.attempted) && !children)
+            || (index == *at && count == Some(&row.attempted) && !children && !resumed)
             || (index > *at && count.is_some())
         {
             return Err("invalid draw sequence prefix".into());

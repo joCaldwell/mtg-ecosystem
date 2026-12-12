@@ -434,7 +434,10 @@ fn copy_effect(
                     gained.push(ability);
                 }
             }
-            CopyException::Types { .. } | CopyException::Keywords { .. } => {
+            CopyException::Types { .. }
+            | CopyException::Keywords { .. }
+            | CopyException::Subtypes { .. }
+            | CopyException::BasePowerToughness { .. } => {
                 return Err("a resolved copy changes no characteristics".into());
             }
         }

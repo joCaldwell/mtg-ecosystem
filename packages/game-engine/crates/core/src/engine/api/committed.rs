@@ -102,7 +102,7 @@ pub struct TokenCreation {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub predefined: Option<mtg_contracts::PredefinedToken>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub token: Option<Box<mtg_contracts::CreatureToken>>,
+    pub token: Option<Box<mtg_contracts::TokenRecipe>>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

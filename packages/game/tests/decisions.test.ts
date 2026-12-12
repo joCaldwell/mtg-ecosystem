@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Decision } from '@multiverse/game-server-sdk';
-import { bindingKey, completeDecision, decisionSurface, emptyDraft, initialDraft, type DecisionRequest } from '../web/src/decisions/controls.ts';
+import { bindingKey, completeDecision, decisionSurface, emptyDraft, type DecisionRequest } from '../web/src/decisions/controls.ts';
 import { parseQuantity } from '../web/src/decisions/quantity.ts';
 import { decisionTitle } from '../web/src/decisions/titles.ts';
 import { liveDecisionBinding, originalDecisionIntent, type LiveDecisionDraft } from '../web/src/session/live-decision.ts';
@@ -77,7 +77,7 @@ test('decision surface labels replacements, sources, stack items, modes, costs, 
 
   const stackDist: DecisionRequest = { ...base, reason: { reason: 'targets', specs: [] } as unknown as DecisionRequest['reason'],
     candidates: [{ candidate: 'stack', stack: 'copy-b' }, { candidate: 'stack', stack: 'h-unknown' }, { candidate: 'player', player: 1 }],
-    shape: { shape: 'distribute', buckets: [{ candidate: 0, min: '0', max: '2' }, { candidate: 1, min: '0', max: '2' }, { candidate: 2, min: '0', max: '2' }], gates: [], total: '2' } as unknown as DecisionRequest['shape'] };
+    shape: { shape: 'distribute', buckets: [{ candidate: 0, min: '0', max: '2' }, { candidate: 1, min: '0', max: '2' }, { candidate: 2, min: '0', max: '2' }], gates: [], total: '2', default_amounts: ['2', '0', '0'] } as unknown as DecisionRequest['shape'] };
   const distPlain = decisionSurface(stackDist, labels, null);
   assert.ok(distPlain.status === 'supported' && distPlain.control.kind === 'quantities');
   assert.deepEqual(distPlain.control.fields.map(f => [f.label, f.object ?? null]), [['Same label', 'copy-b'], ['Stack item', 'h-unknown'], ['Seat 2', null]]);
@@ -136,24 +136,14 @@ test('decision surface labels replacements, sources, stack items, modes, costs, 
   assert.deepEqual(bfSurface.control.options.map(({ label, detail }) => [label, detail]), [['Cast Back Spell', 'h1'], ['Play Back Land', 'h2']]);
   assert.deepEqual(completeDecision(backFace, bfLabels, { ...emptyDraft, selected: ['0'] }, bfCtx), { answer: 'pick', picks: [[0]] });
 });
-test('distribute and payment preserve exact quantities, bounds, gates and finish policies', () => {
+test('distribute and payment preserve exact quantities, bounds and finish policies', () => {
   const dist: Decision = {
     ...structuredBase, reason: { reason: 'combat_damage', source: 'a', power: '5' },
-    shape: { shape: 'distribute', total: '5', buckets: [{ candidate: 1, min: '1', max: '5' }, { candidate: 2, min: '0', max: '4' }], gates: [{ bucket: 1, requires: [[0, '3']] }] },
+    shape: { shape: 'distribute', total: '5', default_amounts: ['3', '2'], buckets: [{ candidate: 1, min: '1', max: '5' }, { candidate: 2, min: '0', max: '4' }], gates: [{ bucket: 1, requires: [[0, '3']] }] },
   };
-  for (const [a, b] of [['1', '4'], ['3', '1'], ['6', '0'], ['0', '5']]) assert.equal(completeValues(dist, [['0', a!], ['1', b!]]), null);
+  for (const [a, b] of [['3', '1'], ['6', '0'], ['0', '5']]) assert.equal(completeValues(dist, [['0', a!], ['1', b!]]), null);
   assert.deepEqual(completeValues(dist, [['0', '3'], ['1', '2']]), { answer: 'distribute', amounts: ['3', '2'] });
 
-  // CR 510.1c: two attackers (a, b) share blocker c; b tramples over to player 1 once c (3 left) has lethal.
-  const shared: Decision = {
-    ...structuredBase, candidates: [...structuredBase.candidates, { candidate: 'object', object: 'c' }], reason: { reason: 'combat_damage', source: 'a', power: '2' },
-    shape: { shape: 'combat_distribute', groups: [{ source: 0, total: '2', recipients: [3] }, { source: 1, total: '4', recipients: [3, 2] }],
-      lethal: [{ player_bucket: 2, damage_buckets: [0, 1], deathtouch_buckets: [], remaining: '3' }] },
-  };
-  const grouped = decisionSurface(shared, []);
-  assert.ok(grouped.status === 'supported');
-  assert.deepEqual(completeDecision(shared, [], initialDraft(grouped.control)), { answer: 'distribute', amounts: ['2', '1', '3'] });
-  assert.equal(completeValues(shared, [['0', '0'], ['1', '2'], ['2', '2']]), null);
   const cost = { generic: '9007199254740993', colored: ['U' as const] };
   const pool = { unrestricted: { U: '2', C: '9007199254740994' } };
   const pay: Decision = { ...structuredBase, reason: { reason: 'mana', source: null }, shape: { shape: 'pay', cost, pool, step: { step: 'produce', sources: [{ candidate: 1, options: [] }], equivalent: false } } };

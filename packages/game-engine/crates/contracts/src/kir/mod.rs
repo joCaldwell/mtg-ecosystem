@@ -33,8 +33,8 @@
 //! Pinned Comprehensive Rules 2026-11-06:
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::{
-    Capability, CardKind, Color, CreatureToken, KeywordAbility, PredefinedToken, Quantity,
-    TargetDomain, TargetSpec, TriggerCondition,
+    Capability, CardKind, Color, KeywordAbility, Quantity, TargetDomain, TargetSpec, TokenRecipe,
+    TriggerCondition,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};

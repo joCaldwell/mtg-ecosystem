@@ -140,6 +140,32 @@ impl RulesTxn {
         is_battlefield_planeswalker(self, object)
     }
 
+    /// CR 506.3, 508.4: the defender an entrant put onto the battlefield
+    /// attacking attacks, asked of its controller as it enters when the
+    /// effect doesn't specify one; `None` when it enters but never attacks.
+    #[inline]
+    pub(super) fn settle_entry_attack(
+        &self,
+        entrant: &Object,
+        token: Option<&tokens::TokenIdentity>,
+        attack: EntryAttack,
+    ) -> Result<Option<AttackDefender>, RuleError> {
+        settle_entry_attack(self, entrant, token, attack)
+    }
+
+    /// CR 509.1h: `object` names an attacking creature no creature was
+    /// declared to block, from the declare blockers step until combat ends.
+    #[inline]
+    pub(super) fn unblocked_attacker(&self, object: impl Fn(ObjectId) -> bool) -> bool {
+        unblocked_attacker(self, object)
+    }
+
+    /// CR 508.4, 508.8: the entrant is an attacking creature this combat.
+    #[inline]
+    pub(super) fn enter_attacking(&mut self, attacker: ObjectId, defender: AttackDefender) {
+        enter_attacking(self, attacker, defender)
+    }
+
     // CR 120.1a: damage can be dealt only to a battle, creature or planeswalker.
     #[inline]
     pub(super) fn is_permanent_damage_recipient(&self, object: ObjectId) -> Result<bool, String> {
@@ -401,6 +427,17 @@ fn creatures(txn: &RulesTxn, player: PlayerId, attacking: bool) -> Result<Vec<Ob
             continue;
         }
         if attacking {
+            // CR 508.4: a creature put onto the battlefield attacking is
+            // already attacking.
+            if txn
+                .state
+                .rules
+                .combat
+                .iter()
+                .any(|a| a.attacker == object.id)
+            {
+                continue;
+            }
             let keywords = txn.current_keywords(object.id)?;
             if !(object.attack_ready || keywords.contains(&KeywordAbility::Haste))
                 || (keywords.contains(&KeywordAbility::Defender)
@@ -571,6 +608,101 @@ fn is_battlefield_planeswalker(txn: &RulesTxn, object: ObjectId) -> bool {
             .characteristics(object)
             .is_ok_and(|c| c.has_type(CardKind::Planeswalker))
 }
+fn settle_entry_attack(
+    txn: &RulesTxn,
+    entrant: &Object,
+    token: Option<&tokens::TokenIdentity>,
+    attack: EntryAttack,
+) -> Result<Option<AttackDefender>, RuleError> {
+    let controller = entrant.controller;
+    // CR 506.2, 506.3b: only the attacking player's creatures attack, and
+    // only during the combat phase.
+    if txn.state.rules.turn.step.phase() != Phase::Combat
+        || txn.state.rules.active != Some(controller)
+        || !txn.is_live(controller)
+    {
+        return Ok(None);
+    }
+    // CR 506.3a: a noncreature entrant never attacks. CR 506.3f: no battle
+    // reaches the battlefield (`damageable_permanent_type`).
+    if !txn
+        .prospective_entry(entrant, token)?
+        .characteristics
+        .has_type(CardKind::Creature)
+    {
+        return Ok(None);
+    }
+    // CR 508.4, 802.2: each opponent is a defending player; CR 508.4c: no
+    // declaration restriction applies.
+    let opponent = |player: PlayerId| player != controller && txn.is_live(player);
+    let mut defenders: Vec<_> = txn
+        .live_players()
+        .into_iter()
+        .filter(|player| opponent(*player))
+        .map(|player| AttackDefender {
+            player,
+            planeswalker: None,
+        })
+        .collect();
+    defenders.extend(
+        txn.state
+            .rules
+            .objects
+            .values()
+            .filter(|o| opponent(o.controller) && txn.is_battlefield_planeswalker(o.id))
+            .map(|o| AttackDefender {
+                player: o.controller,
+                planeswalker: Some(o.id),
+            }),
+    );
+    Ok(match attack {
+        // CR 508.4a, 506.3c: a specified defender that left the game or
+        // battlefield, or stopped being a defending player's planeswalker.
+        EntryAttack::Defender { defender } => defenders.contains(&defender).then_some(defender),
+        EntryAttack::Chosen if defenders.is_empty() => None,
+        EntryAttack::Chosen => {
+            let question = kir::EntryQuestion::Attack {
+                entrant: entrant.id,
+                defenders,
+            };
+            let kir::EntryAnswer::Attack { defender } =
+                txn.token_entry_answer(entrant.id, controller, question)?
+            else {
+                return Err("expected an attack destination".into());
+            };
+            Some(defender)
+        }
+    })
+}
+fn unblocked_attacker(txn: &RulesTxn, object: impl Fn(ObjectId) -> bool) -> bool {
+    matches!(
+        txn.state.rules.turn.step,
+        TurnStep::DeclareBlockers
+            | TurnStep::FirstStrikeDamage
+            | TurnStep::CombatDamage
+            | TurnStep::EndCombat
+    ) && txn
+        .state
+        .rules
+        .combat
+        .iter()
+        .any(|attack| !attack.blocked && object(attack.attacker))
+}
+/// CR 508.4: an entrant is attacking but never "attacked", so no
+/// declaration is recorded. CR 508.4d, 506.3d: one entering after blockers
+/// are declared stays unblocked.
+fn enter_attacking(txn: &mut RulesTxn, attacker: ObjectId, defender: AttackDefender) {
+    let rules = txn.rules_mut();
+    rules.combat.push(Attacker {
+        attacker,
+        defender: defender.player,
+        planeswalker: defender.planeswalker,
+        defender_removed: false,
+        blocked: false,
+        blockers: vec![],
+    });
+    rules.combat_entrants = true;
+}
 /// CR 120.1a, 120.3h: a battle can also be dealt damage. It is not checked
 /// here because battle cards are rejected at admission (`Atom::permanent_card`
 /// in contracts kir/pred.rs; contracts kir/nodes.rs maps the battle type to
@@ -694,12 +826,15 @@ fn require_best_attacks(slots: &mut [Slot], rules: &mut Vec<JointRule>, edges: V
     let uniform = edges
         .windows(2)
         .all(|pair| pair[0].slot != pair[1].slot || pair[0].weight == pair[1].weight);
-    let least = mtg_view::maximum_weight(edges.iter().filter(|e| e.free), rules, &empty);
+    let (least, default_picks) = mtg_view::free_assignment(&edges, rules, slots.len());
     if !uniform
         || edges.iter().any(|e| !e.free)
             && mtg_view::maximum_weight(edges.iter(), rules, &empty) > least
     {
-        rules.push(JointRule::Maximize { edges });
+        rules.push(JointRule::Maximize {
+            edges,
+            default_picks,
+        });
     } else if least > 0 {
         let mut weights = vec![0; slots.len()];
         for e in edges {
@@ -834,18 +969,17 @@ fn joint_damage_groups(
     for (player_bucket, attack) in trample_buckets {
         for &blocker in &attack.blockers {
             let remaining = txn.blocker_damage_remaining(attack.attacker, blocker, false)?;
-            if remaining > Quantity::zero() {
-                let (damage_buckets, deathtouch_buckets) = blocker_buckets[&blocker].clone();
-                lethal.push(CombatLethal {
-                    player_bucket,
-                    damage_buckets,
-                    deathtouch_buckets,
-                    remaining,
-                });
-            }
+            // Keep already-met gates so the default can still find the defender.
+            let (damage_buckets, deathtouch_buckets) = blocker_buckets[&blocker].clone();
+            lethal.push(CombatLethal {
+                player_bucket,
+                damage_buckets,
+                deathtouch_buckets,
+                remaining,
+            });
         }
     }
-    Ok(Some(Shape::CombatDistribute { groups, lethal }))
+    Ok(Some(Shape::combat_distribution(groups, lethal)))
 }
 fn combat_request(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
     let Some(player) = txn.combat_decision_player() else {
@@ -1105,11 +1239,7 @@ fn combat_request(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
                         .max(Quantity::zero()),
                 },
                 candidates,
-                Shape::Distribute {
-                    total,
-                    buckets,
-                    gates,
-                },
+                Shape::distribution(total, buckets, gates),
             )
         }
         Frame::Discard { count, .. } => {

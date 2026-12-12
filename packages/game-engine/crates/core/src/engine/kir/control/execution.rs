@@ -204,10 +204,11 @@ fn validate_kernel_task(txn: &RulesTxn, task: &Task, depth: usize) -> Result<(),
         return Err("missing kernel completion".into());
     }
     txn.validate_step_address(task)?;
-    // A replacement order saves the step it will replay. That step still
-    // owns its picks and progress while the replacement decision is active.
-    let active = depth == txn.state.rules.frames.len()
-        || matches!(&txn.state.rules.frame, Frame::ReplacementOrder { order } if order.resume.0 == depth);
+    // The step the current frame resumes still owns its picks and progress
+    // while that frame's decision is active: a replacement order replays it
+    // (CR 616.1) and a reveal as drawn continues its draws (CR 702.94a).
+    let resumed = txn.state.rules.frame.parent() == Some(FrameLink(depth));
+    let active = depth == txn.state.rules.frames.len() || resumed;
     match (&task.stage, node) {
         (Stage::Step(StepProgress::Search { search: progress }), Node::Do(Verb::Search { .. }))
             if active =>
@@ -218,14 +219,14 @@ fn validate_kernel_task(txn: &RulesTxn, task: &Task, depth: usize) -> Result<(),
             txn.validate_partition(task, captured)
         }
         (Stage::Step(progress), Node::Do(verb @ Verb::Draw { .. })) if active => {
-            txn.validate_sequence(task, progress, verb)
+            txn.validate_sequence(task, progress, verb, resumed)
         }
         // CR 608.2h, 121.2c: a member's draws, staged with the count fixed
         // before the first member drew, wait for the members before it.
         (Stage::Step(progress), Node::Do(verb @ Verb::Draw { .. }))
             if txn.player_action_scope(task)?.is_some() && progress.unstarted_sequence() =>
         {
-            txn.validate_sequence(task, progress, verb)
+            txn.validate_sequence(task, progress, verb, false)
         }
         (
             Stage::Step(progress @ StepProgress::Collect { .. }),

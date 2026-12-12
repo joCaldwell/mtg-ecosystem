@@ -4,6 +4,8 @@ import type { SubmissionResult } from '../generated/submission.js';
 import type { CommandExecution } from '../generated/execution.js';
 import type { PublicManifest } from '../generated/manifest.js';
 import type { SeatResume } from '../generated/resume.js';
+import type { DraftCheckRequest } from '../generated/draft_check_request.js';
+import type { DraftCheckResponse } from '../generated/draft_check.js';
 import type { PaymentAdviceRequest } from '../generated/payment_advice_request.js';
 import type { PaymentAdviceResponse } from '../generated/payment_advice.js';
 import type { SeatBootstrap } from '../generated/bootstrap.js';
@@ -11,7 +13,7 @@ import type { AutopilotRequest } from '../generated/autopilot_request.js';
 import type { AutopilotResult } from '../generated/autopilot.js';
 import { commandValidator, streamValidator, submissionValidator, executionValidator,
   manifestValidator, commandIdValidator, counterValidator, resumeValidator, bootstrapValidator,
-  payment_advice_requestValidator, payment_adviceValidator, autopilot_requestValidator, autopilotValidator } from '../generated/validators.js';
+  draft_check_requestValidator, draft_checkValidator, payment_advice_requestValidator, payment_adviceValidator, autopilot_requestValidator, autopilotValidator } from '../generated/validators.js';
 import { PROTOCOL_VERSION } from '../generated/protocol.ts';
 export { PROTOCOL_VERSION, PROTOCOL_SCHEMA_SHA256 } from '../generated/protocol.ts';
 export class ProtocolError extends Error {
@@ -39,6 +41,14 @@ export function resume(value: unknown): SeatResume {
   exactNumbers(value);
   if (!resumeValidator(value) || value.protocol_version !== PROTOCOL_VERSION) throw new ProtocolError('Invalid seat resume');
   if (value.state.status === 'available' && value.state.observation.view.viewer !== value.viewer) throw new ProtocolError('Resume observation has a different viewer');
+  return value;
+}
+export function draftCheckRequest(value: unknown): DraftCheckRequest {
+  if (!draft_check_requestValidator(value)) throw new ProtocolError('Invalid draft check request');
+  return value;
+}
+export function draftCheckResponse(value: unknown): DraftCheckResponse {
+  if (!draft_checkValidator(value)) throw new ProtocolError('Invalid draft check response');
   return value;
 }
 export function paymentAdviceRequest(value: unknown): PaymentAdviceRequest {

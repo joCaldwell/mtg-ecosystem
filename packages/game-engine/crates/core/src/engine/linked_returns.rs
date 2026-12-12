@@ -454,7 +454,7 @@ fn linked_return_step(txn: &mut RulesTxn, mut group: PendingReturn) -> Result<()
             BatchCause::LinkedReturn,
             None,
             &entering,
-            false,
+            (false, None),
             &[],
             None,
             &group.paid,
