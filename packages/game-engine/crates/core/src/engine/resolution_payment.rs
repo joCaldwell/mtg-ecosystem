@@ -183,7 +183,7 @@ fn resolution_payment_request(
             payment.cost.clone(),
             None,
             payment.stage == ResolutionPaymentStage::Mana,
-            resolution_use(txn, &payment)?,
+            resolution_use(txn, payment)?,
         ),
     }
 }
@@ -346,7 +346,7 @@ fn validate_resolution_payment(
                 && !txn.can_pay_for(
                     payment.payer,
                     &payment.cost,
-                    resolution_use(txn, &payment)?,
+                    resolution_use(txn, payment)?,
                 )?))
     {
         return Err("unavailable resolution payment".into());

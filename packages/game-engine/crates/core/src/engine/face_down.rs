@@ -409,7 +409,7 @@ fn special_action_request(
         payment.due(),
         None,
         payment.stage == SpecialStage::Mana,
-        special_action_use(txn, &payment)?,
+        special_action_use(txn, payment)?,
     )
 }
 fn abandon_special_action(txn: &mut RulesTxn, payment: &SpecialPayment) -> Result<(), String> {
@@ -561,7 +561,7 @@ fn validate_special_payment(txn: &RulesTxn, payment: &SpecialPayment) -> Result<
             && !(txn.can_pay_for(
                 payment.player,
                 &payment.due(),
-                special_action_use(txn, &payment)?,
+                special_action_use(txn, payment)?,
             )? && txn.can_pay_life(payment.player, &payment.life())?))
     {
         return Err("special action payment invariant".into());
