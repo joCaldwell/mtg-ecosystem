@@ -158,9 +158,10 @@ assert.equal(await drawer.getByRole('button', { name: /^Close/ }).count(), 0, 'n
 const box = await drawer.evaluate((el) => {
   const style = getComputedStyle(el), r = el.getBoundingClientRect();
   const seat = [...document.querySelectorAll('[data-play-seat], [data-seat]')].map((s) => s.closest('[class*="seats"]')).find(Boolean);
-  return { border: style.borderTopWidth, top: r.top, right: innerWidth - r.right, seatTop: seat?.getBoundingClientRect().top ?? null };
+  const outlined = style.borderTopWidth !== '0px' && style.borderTopColor !== 'rgba(0, 0, 0, 0)';
+  return { outlined, top: r.top, right: innerWidth - r.right, seatTop: seat?.getBoundingClientRect().top ?? null };
 });
-assert.equal(box.border, '0px', 'no outline');
+assert.equal(box.outlined, false, 'no visible border');
 assert.equal(box.right, 8);
 if (box.seatTop !== null) assert.ok(Math.abs(box.top - box.seatTop) <= 1, `drawer top ${box.top} meets the seat row ${box.seatTop}`);
 

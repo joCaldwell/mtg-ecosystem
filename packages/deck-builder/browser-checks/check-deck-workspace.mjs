@@ -22,10 +22,9 @@ const [a, b] = before.cards.filter((c) => !c.maybe && c.role === "card").slice(0
 const commander = before.cards.find((c) => !c.maybe && c.role === "commander");
 assert(maybe && a && b && commander, "populated fixture deck required");
 
-/** The disposable workspace runs without the native card catalogue. */
+/** Start monitoring the workspace before navigation on both desktop and tablet. */
 async function openWorkspace(context) {
   const page = await context.newPage(), watch = watchPage(page);
-  await page.route("**/api/games/playable", route => route.fulfill({ json: { sha256: "0".repeat(64), oracle_ids: [] } }));
   await page.goto(`${origin}/deck/2`);
   return { page, watch };
 }
