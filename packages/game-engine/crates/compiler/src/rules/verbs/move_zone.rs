@@ -92,6 +92,7 @@ pub(super) fn lower(
                     controller: PlayerExpr::you(cx.context),
                     tapped: false,
                     counters: vec![],
+                    attacking: None,
                 },
             }));
         }
