@@ -10,12 +10,16 @@
   color: var(--game-text, #f5f5f5);
   font: .8125rem/1.4 var(--game-sans, system-ui, sans-serif); font-variant-numeric: tabular-nums;
 }
-/* One frame: the face, then its counters and marks in a strip under the image. */
+/* One frame: the face, then its counters and marks in a strip under the image.
+   Its edge is the card's edge: one stroke round the face and strip, at the
+   printed card's corner radius (4.75% of the face's width), so the face fills the
+   frame with no ring and its corners stay concentric with the stroke. */
 .frame {
+  --game-preview-r: calc((var(--game-preview-w, 20rem) - 2px) * .0475 + 1px);
   inline-size: var(--game-preview-w, 20rem);
   overflow: hidden;
-  border-radius: 1rem;
-  border: 1px solid transparent;
+  border-radius: var(--game-preview-r);
+  border: 1px solid var(--game-card-edge);
   background: var(--game-dialog);
   box-shadow: 0 1.25rem 3rem rgb(0 0 0 / .7);
 }
@@ -24,9 +28,12 @@
   position: relative;
   inline-size: 100%;
   aspect-ratio: 488 / 680;
-  border-radius: 4.75% / 3.4%;
+  /* Concentric inside the stroke; rounded above a strip too, since a print
+     carries its own corners. */
+  border-radius: calc(var(--game-preview-r) - 1px);
 }
-.face { font-size: .875rem; }
+/* The frame draws the edge, so the face draws none of its own. */
+.card > .face { border: 0; font-size: .875rem; }
 .back {
   position: absolute;
   inset: 0;

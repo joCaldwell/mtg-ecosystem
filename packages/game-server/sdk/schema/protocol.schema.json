@@ -42661,6 +42661,43 @@
         ],
         "type": "object"
       },
+      "VisiblePaidCosts": {
+        "additionalProperties": false,
+        "properties": {
+          "convoked_by": {
+            "items": {
+              "$ref": "#/definitions/VisiblePaidObject"
+            },
+            "type": "array"
+          },
+          "sacrificed": {
+            "items": {
+              "$ref": "#/definitions/VisiblePaidObject"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "VisiblePaidObject": {
+        "additionalProperties": false,
+        "description": "A permanent as it was known on the battlefield when paying a cost.\nIts successor need not be visible or even exist (CR 400.7, 111.7).",
+        "properties": {
+          "handle": {
+            "type": "string"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "handle"
+        ],
+        "type": "object"
+      },
       "VisiblePlayer": {
         "additionalProperties": false,
         "properties": {
@@ -42980,6 +43017,16 @@
             "type": [
               "integer",
               "null"
+            ]
+          },
+          "paid_costs": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/VisiblePaidCosts"
+              },
+              {
+                "type": "null"
+              }
             ]
           },
           "player_targets": {
@@ -62837,6 +62884,43 @@
         ],
         "type": "object"
       },
+      "VisiblePaidCosts": {
+        "additionalProperties": false,
+        "properties": {
+          "convoked_by": {
+            "items": {
+              "$ref": "#/definitions/VisiblePaidObject"
+            },
+            "type": "array"
+          },
+          "sacrificed": {
+            "items": {
+              "$ref": "#/definitions/VisiblePaidObject"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "VisiblePaidObject": {
+        "additionalProperties": false,
+        "description": "A permanent as it was known on the battlefield when paying a cost.\nIts successor need not be visible or even exist (CR 400.7, 111.7).",
+        "properties": {
+          "handle": {
+            "type": "string"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "handle"
+        ],
+        "type": "object"
+      },
       "VisiblePlayer": {
         "additionalProperties": false,
         "properties": {
@@ -63156,6 +63240,16 @@
             "type": [
               "integer",
               "null"
+            ]
+          },
+          "paid_costs": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/VisiblePaidCosts"
+              },
+              {
+                "type": "null"
+              }
             ]
           },
           "player_targets": {

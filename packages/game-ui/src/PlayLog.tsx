@@ -18,8 +18,17 @@ export interface PlayLogCard {
   /** The card the table's preview shows while it is pointed at. */
   readonly preview?: (() => PlayCard | null | undefined) | undefined;
 }
-export type PlayLogPart = string | PlayLogCard;
-export interface PlayLogLine { readonly key: string; readonly parts: readonly PlayLogPart[] }
+/** A word in a seat's colour, such as a stack object's outcome in its controller's. */
+export interface PlayLogWord { readonly word: string; readonly seat: number }
+export type PlayLogPart = string | PlayLogCard | PlayLogWord;
+export interface PlayLogLine {
+  readonly key: string;
+  readonly parts: readonly PlayLogPart[];
+  /** The objects pointing at the line lights on the table. */
+  readonly lights?: { readonly cards?: readonly string[]; readonly seats?: readonly string[] } | undefined;
+}
+/** Called with a line its `lights` while it is pointed at, and null after. */
+type Light = ((line: PlayLogLine | null) => void) | undefined;
 /** One player's consecutive lines: seat 0 is yours, unnamed; another seat's
  * run is named once, on its colour. */
 export interface PlayLogRun { readonly seat: number; readonly name: string; readonly lines: readonly PlayLogLine[] }
@@ -86,17 +95,19 @@ function Thumb({ card, seat }: { card: PlayLogCard; seat: number }) {
 }
 
 /** A card the line before already showed as a chip reads as its bare name. */
-function Line({ line, before, names }: { line: PlayLogLine; before: PlayLogLine | undefined; names: PlayPanelNames | null }) {
-  const shown = new Set(before?.parts.flatMap((part) => (typeof part === 'string' ? [] : [part.key])));
-  return <li>{line.parts.map((part, i) => (typeof part === 'string'
+function Line({ line, before, names, light }: { line: PlayLogLine; before: PlayLogLine | undefined; names: PlayPanelNames | null; light: Light }) {
+  const shown = new Set(before?.parts.flatMap((part) => (typeof part === 'string' || 'word' in part ? [] : [part.key])));
+  const lit = light && line.lights ? { onPointerEnter: () => light(line), onPointerLeave: () => light(null) } : {};
+  return <li {...lit}>{line.parts.map((part, i) => (typeof part === 'string'
     ? <PlayPanelWords key={i} text={part} names={names} />
+    : 'word' in part ? <PlayPanelSeat key={i} seat={part.seat}>{part.word}</PlayPanelSeat>
     : <Card key={i} card={part} bare={shown.has(part.key)} />))}</li>;
 }
 
 /** A turn is one row: folded, its label and what it played; open, its counts
  * and lines on a tile, each other player's run on their colour. A round opens
  * to its players' turns, the newest open. */
-function Turn({ turn, open, folds, names }: { turn: PlayLogTurn; open: boolean; folds: Folds; names: PlayPanelNames | null }) {
+function Turn({ turn, open, folds, names, light }: { turn: PlayLogTurn; open: boolean; folds: Folds; names: PlayPanelNames | null; light: Light }) {
   const played = turn.played.length > SHOWN ? turn.played.slice(0, SHOWN) : turn.played;
   const more = turn.played.length - played.length;
   const runs = open && !turn.turns ? turn.runs() : [];
@@ -110,9 +121,9 @@ function Turn({ turn, open, folds, names }: { turn: PlayLogTurn; open: boolean; 
           {more > 0 && <span className={styles.more}>+{more}</span>}
           <span className={styles.hidden}>{countWords(turn.counts).map(([, n, word]) => `${n} ${word}`).join(', ')}</span>
         </span>}>
-      {inner.map((t, i) => <Turn key={t.key} turn={t} open={folds.open(t.key, i === inner.length - 1)} folds={folds} names={names} />)}
+      {inner.map((t, i) => <Turn key={t.key} turn={t} open={folds.open(t.key, i === inner.length - 1)} folds={folds} names={names} light={light} />)}
       {runs.map((run) => {
-        const items = run.lines.map((line, i) => <Line key={line.key} line={line} before={run.lines[i - 1]} names={names} />);
+        const items = run.lines.map((line, i) => <Line key={line.key} line={line} before={run.lines[i - 1]} names={names} light={light} />);
         if (!run.seat) return <ol key={run.lines[0]!.key}>{items}</ol>;
         return <PlayPanelRun key={run.lines[0]!.key} seat={run.seat} name={run.name}><ol>{items}</ol></PlayPanelRun>;
       })}
@@ -124,7 +135,7 @@ function Turn({ turn, open, folds, names }: { turn: PlayLogTurn; open: boolean; 
  * game: turns oldest first, past turns folded to a row each and the newest
  * open; the players out of the game and the totals stay pinned below. A turn
  * the reader opened or closed keeps that. Hosts shape every word. */
-export function PlayLog({ turns, names, follow, empty, out, totals }: {
+export function PlayLog({ turns, names, follow, empty, out, totals, onLight }: {
   readonly turns: readonly PlayLogTurn[];
   /** Players' names to colour in the lines' text. */
   readonly names: PlayPanelNames | null;
@@ -134,6 +145,8 @@ export function PlayLog({ turns, names, follow, empty, out, totals }: {
   readonly empty?: string | undefined;
   readonly out?: { readonly label: string; readonly 'aria-label': string; readonly seats: readonly { readonly seat: number; readonly name: string; readonly turn: number }[] } | undefined;
   readonly totals: { readonly label: string; readonly 'aria-label': string; readonly counts: PlayLogCounts };
+  /** A line with `lights` is pointed at (null: no longer). */
+  readonly onLight?: Light;
 }) {
   const [toggled, setToggled] = useState<Record<string, boolean>>({});
   const folds: Folds = { open: (key, fallback) => toggled[key] ?? fallback, toggle: (key, open) => setToggled((t) => ({ ...t, [key]: open })) };
@@ -142,7 +155,7 @@ export function PlayLog({ turns, names, follow, empty, out, totals }: {
       {/* Newest last: the log opens on the newest entry and follows it as entries arrive. */}
       <PlayPanelFeed label="Action log" follow={follow}>
         {!turns.length && empty && <p className={styles.empty}>{empty}</p>}
-        {turns.map((turn, i) => <Turn key={turn.key} turn={turn} open={folds.open(turn.key, i === turns.length - 1)} folds={folds} names={names} />)}
+        {turns.map((turn, i) => <Turn key={turn.key} turn={turn} open={folds.open(turn.key, i === turns.length - 1)} folds={folds} names={names} light={onLight} />)}
       </PlayPanelFeed>
       {out && out.seats.length > 0 && (
         <PlayPanelRow label={out.label} aria-label={out['aria-label']}>

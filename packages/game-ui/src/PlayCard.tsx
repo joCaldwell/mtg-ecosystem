@@ -290,7 +290,7 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
           <PlayIcon name="link" /><span aria-hidden="true">{enchanting.short}</span>
         </span>}
     {card.token && <span className={styles.token} title="Token" aria-hidden="true" />}
-    {(ids.length > 1 || marks.length > 0 || effects.length > 0 || counters.length > 0) && <div className={styles.badges} data-above={stats ? '' : undefined}>
+    {(ids.length > 1 || marks.length > 0 || effects.length > 0 || counters.length > 0) && <div className={styles.badges} data-play-badges="" data-above={stats ? '' : undefined}>
       {ids.length > 1 && <span className={styles.mark} data-identity="">
         <span className={styles.count} aria-hidden="true">{spent ? `${ids.length - spent}/${ids.length}` : `×${ids.length}`}</span>
       </span>}

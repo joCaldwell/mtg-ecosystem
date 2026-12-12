@@ -145,6 +145,8 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   v.passed = [3, 0];
   v.stack = [
     { spell: spell.handle, controller: 0, cast_complete: true, targets: [{ announced: cmd.handle, current: cmd.handle, legal: false }, { announced: 'gone-1', current: null, legal: false }], player_targets: [2], x: '9007199254740993',
+      paid_costs: { convoked_by: [{ handle: 'a', name: 'Rat Token' }, { handle: 'b', name: 'Rat Token' }],
+        sacrificed: [{ handle: 'retired', name: 'Relentless Rats' }] },
       mana_value: '9007199254740995', selected_additional_costs: ['kicker', 'kicker'], hybrid_colors: ['U', 'pay_two_life'], mode_mask: 5, chosen_modes: [0, 0, 2], flashback: true, cant_be_countered: true, handle: 's1' },
     { spell: null, controller: 0, cast_complete: true, targets: [], triggered: { handle: 'trigger-1', ability: { origin: 'rule', label: 'The monarch draws a card' } } },
   ];
@@ -159,6 +161,8 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   assert.ok(stackSpell.facts!.includes('X = 9007199254740993'));
   assert.ok(stackSpell.facts!.includes('Mana value: 9007199254740995') && stackSpell.facts!.includes('Kicker ×2'));
   assert.ok(stackSpell.facts!.includes('Payment choices: Blue, 2 life'));
+  assert.ok(stackSpell.onStack!.lines!.includes('Convoked by 2 Rats'));
+  assert.ok(stackSpell.onStack!.lines!.includes('Sacrificed Relentless Rats'));
   assert.ok(stackSpell.facts!.includes('Chosen modes: Mode 1, Mode 1, Mode 3'));
   assert.ok(stackSpell.facts!.includes('Cast for its flashback cost'));
   assert.ok(stackSpell.facts!.includes("Can't be countered"));

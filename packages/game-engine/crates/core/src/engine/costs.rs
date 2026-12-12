@@ -322,6 +322,12 @@ fn cost_lock_charge(txn: &RulesTxn) -> usize {
         .chain(rules.detached.values())
         .fold(0usize, |n, entry| {
             n.saturating_add(entry_cost_lock_charge(entry))
+                .saturating_add(
+                    entry
+                        .paid_costs
+                        .as_deref()
+                        .map_or(0, stored_history::payload_charge),
+                )
         })
 }
 fn cost_lock_inputs(
