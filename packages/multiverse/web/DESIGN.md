@@ -59,12 +59,12 @@ Kind: Architecture.
 
 ## Art
 
-Stored, credited card art only (`cards.scryfall.io/art_crop/` with nonblank artist). Never use generated, stock, bundled or uncredited art.
+Stored, credited card art only (`cards.scryfall.io/art_crop/` with nonblank artist). Full-screen backdrops may use a licensed higher-resolution copy of the same illustration with a recorded grant, matching crop path and artist. Never use generated, stock or uncredited art.
 
 - **Home** scales credited art behind the selected deck and fades it into the page. Only signed-in owners see deck stats. Visitors choose from public decks.
 - **Plate** (`DeckPlate`): art in a mat at its own size (at most 626px wide), never upscaled, dimmed or faded; the mat is the deck's identity colours at `--plate-mat` over the surface, with one hairline; the artist sits in a glass pill.
 - **Deck cards**: My decks and profiles share 4:3 covers with titles over commander art. Browse keeps the title and price below a wide crop. Each remembers its own compact view. Playgroups use plates. Keep agent state off cards.
-- **Public deck page**: a side column of plate, name, "Rowan Ellis's deck", one facts line (identity, cards, bracket, price), thesis and actions, beside the list grouped by type. On a phone the list follows the lead and long groups fold to their first rows.
+- **Public deck page**: a side column of borderless cover with the name over its fade, "Rowan Ellis's deck", one facts line (identity, cards, bracket, price), thesis and actions, beside the list grouped by type. On a phone the list follows the lead and long groups fold to their first rows.
 - **Deck editor**: the header keeps the editor's structure (title row, add bar and filters, list, tabbed panel): the serif name, the commander, one facts line (identity, price, power) and unboxed counts of cards and checks on a gold-to-black fade, with the commander's art at native size on the right fading into it; it folds to one sans line as the list scrolls. The phone deck uses a plate head.
 - **Profiles** keep a wide banner undimmed behind a glass name panel. Without a banner the identity stands alone.
 - **Plate heads** (playgroup, join link): the plate (at most 440px, 320px on a tablet, full width on a phone) beside a serif name, one facts line in commas, then actions. Without a banner the name stands alone.

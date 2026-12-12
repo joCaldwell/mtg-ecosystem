@@ -384,6 +384,9 @@ pub(super) struct BattlefieldHistory {
 #[serde(deny_unknown_fields)]
 pub(super) struct PlayerHistory {
     pub(super) mana: BTreeMap<Color, Quantity>,
+    /// CR 106.4: public, like the pool it marks.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) kept_mana: BTreeMap<Color, Quantity>,
     pub(super) restricted_mana: Vec<RestrictedMana>,
     pub(super) upkeeps: u64,
 }
@@ -468,6 +471,7 @@ fn project_sampled_world(
         ),
         (!rules.activation_uses.is_empty(), "activation_uses"),
         (!rules.trigger_uses.is_empty(), "trigger_uses"),
+        (!rules.action_uses.is_empty(), "action_uses"),
         (!rules.mana_ability_uses.is_empty(), "mana_ability_uses"),
         (!rules.resolution_triggers.is_empty(), "resolution_triggers"),
     ] {
@@ -654,6 +658,7 @@ fn project_sampled_world(
         .iter()
         .map(|row| PlayerHistory {
             mana: row.mana.clone(),
+            kept_mana: rules.players[usize::from(row.player.0)].kept_mana.clone(),
             // CR 106.4a-b and 106.6: the permitted pool includes the
             // same bound restriction that future payments must apply.
             restricted_mana: row.restricted_mana.clone(),

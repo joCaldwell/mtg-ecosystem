@@ -538,6 +538,7 @@ pub fn cast_trigger_admitted(a: &crate::TriggeredAbility) -> bool {
         && a.condition.intervening_if().is_none()
         && a.condition.match_if().is_none()
         && !a.condition.once_each_turn()
+        && !a.condition.action_once_each_turn()
         && !a.condition.your_turn()
         && *a.condition.pattern()
             == EventPattern::Cast {
@@ -2306,6 +2307,7 @@ pub(super) fn held_trigger_supported(
         && a.modal.is_none()
         && (zone == crate::FunctioningZone::Exile || a.condition.intervening_if().is_none())
         && !a.condition.once_each_turn()
+        && !a.condition.action_once_each_turn()
         && !a.condition.your_turn()
         // CR 113.7a, 303.4: the source is the holder, never an Aura, so the
         // event must check as a non-attachment source's would.

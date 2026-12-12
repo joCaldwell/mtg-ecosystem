@@ -2727,6 +2727,7 @@ fn trigger_on(pattern: EventPattern, program: SpellProgram) -> TriggeredAbility 
             intervening_if: None,
             match_if: None,
             once_each_turn: false,
+            action_once_each_turn: false,
             your_turn: false,
         },
         program,

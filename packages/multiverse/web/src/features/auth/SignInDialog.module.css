@@ -9,17 +9,10 @@
   padding: clamp(var(--s-7), 5vw, calc(2 * var(--s-9)));
   background: var(--bg);
 }
-.art, .page::before {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  object-position: 30% 30%;
-  z-index: -2;
-}
 .page::before {
   content: "";
+  position: absolute;
+  inset: 0;
   z-index: -1;
   background: linear-gradient(90deg, transparent 25%, var(--art-caption-scrim)),
     linear-gradient(0deg, var(--art-overlay-text), transparent 30%, transparent 74%, var(--art-caption-scrim));
@@ -94,8 +87,7 @@ dialog:has(.modal) h2 { padding: var(--s-5) var(--s-4) 0 0; }
 dialog:has(.modal) h2 + button { position: absolute; top: var(--s-5); right: var(--s-5); }
 dialog .modal { padding: 0 var(--s-8) var(--s-8); }
 @media (max-width: 719px) {
-  .page { padding: var(--s-6); gap: var(--s-7); grid-template-rows: minmax(20svh, 1fr) auto minmax(auto, 0.6fr); }
-  .art { height: 70%; object-position: 38% top; }
+  .page { padding: var(--s-6); gap: var(--s-7); grid-template-rows: minmax(25svh, 1fr) auto minmax(auto, 0.6fr); }
   .page::before { background: linear-gradient(0deg, var(--bg) 30%, transparent 72%, var(--art-caption-scrim)); }
   .panel { justify-self: center; margin: 0; padding: var(--s-8) var(--s-6); }
   .brand { justify-self: end; }
