@@ -557,9 +557,9 @@ pub(super) fn abandon_mana_resume(txn: &mut RulesTxn, resume: &Frame) -> Result<
         txn.rules_mut().frame = frame.clone();
         return txn.revalidate_special_action_departure();
     }
-    if let frame @ Frame::AttackPayment { .. } = txn.underlying_mana_frame(resume)? {
+    if let frame @ Frame::DeclarationPayment { .. } = txn.underlying_mana_frame(resume)? {
         txn.rules_mut().frame = frame.clone();
-        return txn.revalidate_attack_payment_departure();
+        return txn.revalidate_declaration_payment_departure();
     }
     txn.rules_mut().passes.clear();
     txn.rules_mut().frame = Frame::Priority;
@@ -585,8 +585,9 @@ pub(super) fn mana_resume_available(
             Frame::SpecialAction { payment } => {
                 payment.player == player && payment.stage == face_down::SpecialStage::Mana
             }
-            Frame::AttackPayment { payment } => {
-                payment.player == player && payment.stage == attack_cost::AttackPaymentStage::Mana
+            Frame::DeclarationPayment { payment } => {
+                payment.player == player
+                    && payment.stage == declaration_cost::DeclarationPaymentStage::Mana
             }
             Frame::Mana { cast } => txn
                 .top()
@@ -655,8 +656,8 @@ fn resume_mana(
         Frame::SpecialAction { payment } if payment.stage == face_down::SpecialStage::Mana => {
             payment.receipts.extend(receipts)
         }
-        Frame::AttackPayment { payment }
-            if payment.stage == attack_cost::AttackPaymentStage::Mana =>
+        Frame::DeclarationPayment { payment }
+            if payment.stage == declaration_cost::DeclarationPaymentStage::Mana =>
         {
             payment.receipts.extend(receipts)
         }
@@ -672,7 +673,7 @@ fn resume_mana(
         return Ok(txn.stabilize()?);
     }
     txn.revalidate_special_action_departure()?;
-    txn.revalidate_attack_payment_departure()?;
+    txn.revalidate_declaration_payment_departure()?;
     txn.revalidate_resolution_payment_departure()
 }
 

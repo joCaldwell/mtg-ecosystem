@@ -79,6 +79,8 @@ pub(super) fn lower(
         // CR 201.5a: the card's name inside a quoted ability is its grantor,
         // which takes no counters here.
         return Err(operand("object", "quoted:self"));
+    } else if let Some(set) = card_result::linked_capture(cx, crate::references::object(on)) {
+        set
     } else if let Some(object) = attached_host(cx, on, TargetRequirement::Permanent)? {
         SetExpr::One { object }
     } else if let Some((set, _)) = card_result::step_result(cx, on)? {

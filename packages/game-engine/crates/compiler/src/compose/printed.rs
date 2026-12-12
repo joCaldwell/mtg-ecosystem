@@ -336,10 +336,9 @@ impl Carriers {
             }
             _ => {}
         });
-        // CR 508.1d: "can't attack you unless their controller pays" is
-        // an attack cost, read whole by its lowerer.
-        if resolution::closed_attack_cost(ability).is_some() {
-            clauses.push(("/effect/rule/who".to_owned(), PrintedClause::Unless));
+        // CR 508.1h, 509.1d: the declaration cost reads the payer clause whole.
+        if let Some(rule) = resolution::closed_declaration_cost(ability) {
+            clauses.push((format!("{rule}/who"), PrintedClause::Unless));
         }
         // CR 602.5, 605.1a: "can't be activated unless they're mana
         // abilities" is the prohibited abilities' `manaAbility: false`.

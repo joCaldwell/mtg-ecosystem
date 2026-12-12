@@ -2062,6 +2062,9 @@ fn compose_face(
                             &vars,
                         )
                     };
+                    let refs = resolution.block_refs(block)?;
+                    let counted = control::counted_operand(refs)?;
+                    let binding = counted.map(|path| vars.bind_named(path));
                     lower(program, &mut slots, &peeled.sentences)?;
                     let base = before.instructions.len();
                     control::apply(&peeled, &site, &mut program.instructions, base, |prefix| {
@@ -2070,6 +2073,13 @@ fn compose_face(
                         lower(&mut scratch, &mut scratch_slots, prefix)?;
                         Ok(scratch.instructions.split_off(base))
                     })?;
+                    if let Some((path, binding)) = counted.zip(binding) {
+                        if !peeled.is_plain() {
+                            return Err(unsupported("compose.control", "conditional_count"));
+                        }
+                        control::bind_counted(&mut program.instructions, base, path, binding.id())?;
+                    }
+                    let base = control::join_capture(refs, &mut program.instructions, base)?;
                     control::admitted(
                         &peeled,
                         &program.instructions[base..],

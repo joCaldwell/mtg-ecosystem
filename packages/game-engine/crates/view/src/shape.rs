@@ -202,7 +202,12 @@ pub enum PayStep {
         sources: Vec<ManaSource>,
         equivalent: bool,
     },
-    Spend,
+    Spend {
+        /// CR 601.2h: the only legal allocation, when the pool allows
+        /// exactly one (`only_spend`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        forced: Option<PayAnswer>,
+    },
 }
 
 /// One offered source: its candidate (`Action::ActivateMana`) and the mana
@@ -226,6 +231,9 @@ pub struct ManaOption {
     /// The mana carries a spend restriction (CR 106.6).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub restricted: bool,
+    /// With `restricted`: this payment may spend the mana (CR 106.6).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub eligible: bool,
     /// The mana the ability's own cost needs, paid in a nested payment.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cost: Option<ManaCost>,

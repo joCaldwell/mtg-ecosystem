@@ -610,7 +610,7 @@ fn payment_decision(
     produce: bool,
     use_on: payments::ManaUse,
 ) -> Result<Decision<Rules>, String> {
-    let pool = txn.mana_payment_pool(player, use_on)?;
+    let pool = txn.mana_payment_pool(player, use_on.clone())?;
     let (reason, step, candidates) = if produce {
         let candidates = txn.beginning_candidates(player, false)?;
         let mut plain = true;
@@ -621,7 +621,7 @@ fn payment_decision(
                     action: Action::ActivateMana { object },
                 } => {
                     plain &= plain_mana_source(txn, *object)?;
-                    txn.mana_options(player, *object)
+                    txn.mana_options(player, *object, Some(&use_on))
                 }
                 _ => vec![],
             };
@@ -646,7 +646,12 @@ fn payment_decision(
             candidates,
         )
     } else {
-        (Reason::SpendMana { source }, PayStep::Spend, vec![])
+        let forced = mtg_view::only_spend(&cost, &pool);
+        (
+            Reason::SpendMana { source },
+            PayStep::Spend { forced },
+            vec![],
+        )
     };
     Ok(txn.decision(player, reason, candidates, Shape::Pay { cost, pool, step }))
 }

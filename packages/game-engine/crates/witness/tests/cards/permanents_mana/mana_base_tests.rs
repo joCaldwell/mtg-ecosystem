@@ -163,7 +163,7 @@ fn mana_base_sources_reversals_and_restricted_mana() {
     let d = g.req();
     let Shape::Pay {
         pool,
-        step: PayStep::Spend,
+        step: PayStep::Spend { .. },
         ..
     } = &d.shape
     else {

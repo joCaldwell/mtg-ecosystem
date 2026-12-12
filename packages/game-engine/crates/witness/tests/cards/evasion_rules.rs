@@ -83,6 +83,21 @@ fn blocker_filters_counts_and_combat_damage_assignment() {
     }
     accepts(&mut g, &d, &[(4, 0), (5, 2), (7, 1), (8, 9)]);
 
+    // CR 509.1b, 611.3a: after attackers are declared, only the Gnarlid
+    // grows to five power. Equality permits a block against either attacker.
+    let mut g = setup(
+        &[
+            record!("586aebf2-4653-49fa-8425-13bd1f511bf0"),
+            record!("59324efc-65b7-4b31-89c5-17aed5c7eeb1"),
+            STEEL_LEAF_CHAMPION,
+        ],
+        "0B Aura Gnarlid; 0B Den Protector; 1B Grizzly Bears; 1B Steel Leaf Champion; 0H Giant Growth; 0B Forest",
+    );
+    exec(&mut g, "atk 0->1,1->1; play 4 t=0 pay=5; to Blockers");
+    let d = g.req();
+    refuses(&mut g, &d, &[(2, 0)]);
+    accepts(&mut g, &d, &[(2, 1), (3, 0)]);
+
     // Blocker count joint rules (Norwood Riders, Rampaging Ceratops, Familiar Ground).
     let mut g = setup(
         SOURCES,

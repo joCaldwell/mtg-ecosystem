@@ -55,7 +55,7 @@ fn picks_payments_and_viewer_schema_enforce_constraints() {
     let Shape::Pay { step, .. } = &mut pay else {
         unreachable!()
     };
-    *step = PayStep::Spend;
+    *step = PayStep::Spend { forced: None };
     assert!(!ok(&pay, PayAnswer::activate(3)));
     for (g, r, want) in [
         (1, 1, true),

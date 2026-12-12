@@ -71,7 +71,7 @@ fn advice(catalog: &Catalog, observation: &Observation, limit: usize) -> Option<
         || !matches!(
             (&decision.reason, step),
             (Reason::Mana { source: None }, PayStep::Produce { .. })
-                | (Reason::SpendMana { source: None }, PayStep::Spend)
+                | (Reason::SpendMana { source: None }, PayStep::Spend { .. })
         )
     {
         return None;
@@ -126,7 +126,7 @@ fn advice(catalog: &Catalog, observation: &Observation, limit: usize) -> Option<
             PayStep::Produce { .. } => PayAnswer::Finish {
                 undo_on_failure: true,
             },
-            PayStep::Spend => spend,
+            PayStep::Spend { .. } => spend,
         };
         return Some(PaymentAdvice::Answer {
             stack: stack.clone(),
@@ -660,7 +660,7 @@ fn static_interference(
             | StaticRule::CastAsThoughFlash { .. }
             | StaticRule::Block { .. }
             | StaticRule::AttackRestriction { .. }
-            | StaticRule::AttackCost { .. }
+            | StaticRule::DeclarationCost { .. }
             | StaticRule::DeclarationLimit { .. }
             | StaticRule::PreventDamage { .. }
             | StaticRule::RedirectDamage { .. }

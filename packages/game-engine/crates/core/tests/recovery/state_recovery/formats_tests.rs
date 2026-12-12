@@ -388,30 +388,39 @@ fn qty_repl_cat() -> Catalog {
     cat
 }
 
-fn suspended_attack_payment() -> Game {
-    let raw = r#"{"effect":{"rule":{"rule":{"affects":{"filter":[{"atom":"type","kind":"creature"},{"atom":"tapped"}],"scope":"matching"},"defender":{"player":"is","who":{"ref":"controller","role":"static_controller"}},"mana":{"colored":[],"generic":"1"},"rule":"attack_cost"}}},"functioning_zone":"battlefield"}"#;
-    let cat = edit_def(W, "Darksteel Relic", |r| r.static_abilities = vec![j(raw)]);
-    let bf = "0:Grizzly Bears;0:Plains;1:Darksteel Relic";
+fn suspended_declaration(block: bool) -> Game {
+    let raw = if block {
+        r#"{"effect":{"rule":{"rule":{"affects":{"filter":[{"atom":"type","kind":"creature"}],"scope":"matching"},"declaration":{"kind":"block"},"mana":{"colored":[],"generic":"0"},"hybrid_mana":[{"colors":["W","pay_two_life"]}],"rule":"declaration_cost"}}},"functioning_zone":"battlefield"}"#
+    } else {
+        r#"{"effect":{"rule":{"rule":{"affects":{"filter":[{"atom":"type","kind":"creature"},{"atom":"tapped"}],"scope":"matching"},"declaration":{"kind":"attack","defender":{"player":{"test":"player","who":{"player":"is","who":{"ref":"controller","role":"static_controller"}}}}},"mana":{"colored":[],"generic":"1"},"rule":"declaration_cost"}}},"functioning_zone":"battlefield"}"#
+    };
+    let cat = add_sa(W, "Darksteel Relic", raw);
+    let bf = "0:Grizzly Bears;0:Plains;1:Darksteel Relic;1:Grizzly Bears";
     let p = step_p(cat, TurnStep::BeginningCombat, bf, Some(("Plains", 2)));
     let mut g = Game::new(p);
     let atk = g.obj(0);
     let d = pass_to(&mut g, Reason::Attackers);
     let a = d.attack(vec![(atk, PlayerId(1))]);
-    assert_eq!(g.quote_attack_cost(d.player, &a).unwrap().generic, 1.into());
     g.reply(&d, a);
-    assert!(matches!(req1(&mut g).shape, Shape::Pay { cost, .. } if cost.generic == 1.into()));
+    if block {
+        let d = pass_to(&mut g, Reason::Blockers);
+        g.reply(&d, d.block(vec![(g.obj(3), atk)]));
+        assert_eq!(req1(&mut g).reason, Reason::ManaCostChoices);
+    } else {
+        assert!(matches!(req1(&mut g).shape, Shape::Pay { cost, .. } if cost.generic == 1.into()));
+    }
     assert!(g.current(atk).unwrap().tapped);
     g
 }
 
 #[test]
 fn attack_payment_restore_authenticates_declaration_taps() {
-    let g = suspended_attack_payment();
+    let g = suspended_declaration(false);
     let (raw, prep) = (g.snapshot().unwrap(), g.prepared.as_ref());
     Game::restore(prep.clone(), &raw).unwrap();
     let forge = |rep: Vec<ObjectId>| {
         rehash_json(&raw, |f| {
-            let t = &mut f["state"]["frame"]["payment"]["declaration_taps"];
+            let t = &mut f["state"]["frame"]["payment"]["declaration"]["declaration_taps"];
             assert_eq!(*t, json!([g.obj(0)]));
             *t = json!(rep);
         })
@@ -1343,7 +1352,8 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
         saga_chapter(),
         registered_death_watch(),
         installed_move_replacement_shape(false),
-        suspended_attack_payment(),
+        suspended_declaration(false),
+        suspended_declaration(true),
         suspended_cast_order(),
         blk,
     ];
@@ -1624,6 +1634,7 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
     let kcases = json!([
         [{"stage": "optional_draws", "remaining": [1], "choices": [[0, true]]}, {}],
         [{"stage": "value", "chooser": 0}, {}],
+        [{"stage": "run"}, {"0": {"objects": [kco]}, "1": {"die": {"natural": 14, "value": 15}}}],
         [{"stage": "run"}, {"0": {"value": {"value": "creature_type", "kind": "Bear"}}}],
         [{"stage": "run"}, {"0": {"value": {"value": "card_type", "kind": "artifact"}}}],
         [{"stage": "run"}, {"0": {"value": {"value": "colors", "colors": ["U"]}}}],

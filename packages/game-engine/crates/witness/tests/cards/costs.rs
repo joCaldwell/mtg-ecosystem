@@ -452,7 +452,7 @@ fn delve_convoke_and_improvise_payments() {
         let view = g.observe_seat(0);
         if saw {
             assert!(
-                matches!(&d.shape, Shape::Pay { cost, step: PayStep::Spend, .. }
+                matches!(&d.shape, Shape::Pay { cost, step: PayStep::Spend { .. }, .. }
                 if cost.generic == 1.into() && cost.colored == [Color::U])
             );
             crate::payment_advice::assert_no_advice(&g, d.player);
@@ -562,7 +562,7 @@ fn delve_convoke_and_improvise_payments() {
         }
         if let Shape::Pay {
             cost,
-            step: PayStep::Spend,
+            step: PayStep::Spend { .. },
             ..
         } = &d.shape
         {
