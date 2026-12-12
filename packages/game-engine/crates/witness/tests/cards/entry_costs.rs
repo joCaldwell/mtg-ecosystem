@@ -242,16 +242,13 @@ fn reanimated_woodreaders_and_copied_evoked_mulldrifter() {
     );
     assert!(draws(&g, 0) == 0 && completions(&g).is_empty());
 
-    let mut cat = mtg_witness::catalog(&[MULLDRIFTER]);
-    cat.definitions.push(permanent_spell_copier());
-    cat.definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    let mut g = Board::from_catalog(cat, "entry-cost-witness")
-        .hand(0, "Mulldrifter")
-        .hand(0, "Synthetic Permanent Spell Copier")
-        .battlefield_n(0, "Island", 5)
-        .libraries("Island", 20)
-        .game(TraceMode::Detailed);
+    let mut g =
+        mtg_witness::board_defs([mtg_witness::lower(MULLDRIFTER), permanent_spell_copier()])
+            .hand(0, "Mulldrifter")
+            .hand(0, "Synthetic Permanent Spell Copier")
+            .battlefield_n(0, "Island", 5)
+            .libraries("Island", 20)
+            .game(TraceMode::Detailed);
     exec(
         &mut g,
         "cast 0; add_cost evoke; pay 2..=4; cast 1; t s0; pay 5..=6",

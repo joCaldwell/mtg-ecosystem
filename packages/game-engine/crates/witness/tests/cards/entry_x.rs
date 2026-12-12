@@ -106,11 +106,7 @@ fn gadwick_entry_x_for_cast_copy_and_reanimate() {
     assert_eq!(draws(&g), 3);
 
     // Copied permanent spell carries X=2 and draws 2 before original resolves.
-    let mut cat = mtg_witness::catalog(&[GADWICK]);
-    cat.definitions.push(permanent_spell_copier());
-    cat.definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    let mut g = Board::from_catalog(cat, "entry-x-witness")
+    let mut g = mtg_witness::board_defs([mtg_witness::lower(GADWICK), permanent_spell_copier()])
         .hand(0, "Gadwick, the Wizened")
         .hand(0, "Synthetic Permanent Spell Copier")
         .battlefield_n(0, "Island", 7)
@@ -178,17 +174,16 @@ fn ravenous_counters_and_draw_follow_x() {
     );
     assert_eq!(draws(&g), 0);
     // X=5 and its copy (CR 707.10) each enter with 5 counters and draw.
-    let mut cat = mtg_witness::catalog(&[TERMAGANT_SWARM]);
-    cat.definitions.push(permanent_spell_copier());
-    cat.definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    let mut g = Board::from_catalog(cat, "ravenous-witness")
-        .hand(0, "Termagant Swarm")
-        .hand(0, "Synthetic Permanent Spell Copier")
-        .battlefield_n(0, "Forest", 6)
-        .battlefield_n(0, "Island", 2)
-        .libraries("Island", 92)
-        .start();
+    let mut g = mtg_witness::board_defs([
+        mtg_witness::lower(TERMAGANT_SWARM),
+        permanent_spell_copier(),
+    ])
+    .hand(0, "Termagant Swarm")
+    .hand(0, "Synthetic Permanent Spell Copier")
+    .battlefield_n(0, "Forest", 6)
+    .battlefield_n(0, "Island", 2)
+    .libraries("Island", 92)
+    .start();
     exec(
         &mut g,
         "cast 0; x 5; req; pay 2..=7; cast 1; t s0; pay 8..=9; settle_stack; chk ctr 0:+1=5",
