@@ -1130,6 +1130,30 @@ fn event_pred(pred: &Pred, depth: usize, reads: ObjectReads) -> Result<(), KirEr
         .try_for_each(|atom| event_atom(atom, depth, reads))
 }
 
+/// Apply the same host evidence rules to the event object and the
+/// ability source whose cost caused the tap (CR 301.5, 303.4, 702.122b).
+fn check_event_object(object: &Pred, attachment: bool, reads: ObjectReads) -> Result<(), KirError> {
+    event_pred(object, 0, reads)?;
+    if !attachment && mentions(object, Ref::AttachedTo) {
+        return Err(KirError::Scope(
+            "attached-to event object without a host".into(),
+        ));
+    }
+    // A snapshot records no historical host, so recovery can prove
+    // that an object was the host but never that it was not.
+    if any_atom(object, &|a| {
+        matches!(
+            a,
+            Atom::IsNot {
+                object: Ref::AttachedTo
+            }
+        )
+    }) {
+        return Err(KirError::Unaudited("event object excludes the host".into()));
+    }
+    Ok(())
+}
+
 /// CR 603.2: admit an event pattern. Its object predicate uses only the
 /// atoms [`event_atom`] evaluates and its players are event player
 /// expressions. `attachment` states whether the source is an Aura or
@@ -1477,19 +1501,14 @@ fn check_event_branches(
             pattern,
             EventPattern::Enters { .. } | EventPattern::Attacks { .. }
         );
-        event_pred(
+        check_event_object(
             object,
-            0,
+            attachment,
             ObjectReads {
                 commander,
                 linked_type,
             },
         )?;
-        if !attachment && mentions(object, Ref::AttachedTo) {
-            return Err(KirError::Scope(
-                "attached-to event object without a host".into(),
-            ));
-        }
         // CR 601.2i: a spell is never this permanent or its host.
         if matches!(
             pattern,
@@ -1519,18 +1538,6 @@ fn check_event_branches(
             matches!(a, Atom::Designated { .. } | Atom::Tapped | Atom::Untapped)
         }) {
             return Err(KirError::Unaudited("event status atom".into()));
-        }
-        // A snapshot records no historical host, so recovery can prove
-        // that an object was the host but never that it was not.
-        if any_atom(object, &|a| {
-            matches!(
-                a,
-                Atom::IsNot {
-                    object: Ref::AttachedTo
-                }
-            )
-        }) {
-            return Err(KirError::Unaudited("event object excludes the host".into()));
         }
         // CR 701.9a, 109.1: a discarded card in a graveyard or exile has
         // printed characteristics only: no controller, status or token
@@ -1588,12 +1595,7 @@ fn check_event_branches(
             {
                 return Err(KirError::Unaudited("tap payment".into()));
             }
-            event_pred(&payment.source, 0, ObjectReads::default())?;
-            if !attachment && mentions(&payment.source, Ref::AttachedTo) {
-                return Err(KirError::Scope(
-                    "payment source refers to absent host".into(),
-                ));
-            }
+            check_event_object(&payment.source, attachment, ObjectReads::default())?;
         }
         // CR 106.12a: only a tap pays a mana ability's cost.
         if matches!(
