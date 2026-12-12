@@ -471,37 +471,17 @@ fn chosen_creature_type_mana_can_only_pay_the_linked_purchase() {
         };
         let ok = spell == "Llanowar Elves";
         assert_eq!(pool.restricted.len(), usize::from(ok));
-        let restricted = g.state.rules.players[0].restricted_mana.clone();
-        assert_eq!(restricted.len(), 1);
-        g.reply(
-            &d,
-            Answer::Pay {
-                pay: PayAnswer::Finish {
-                    undo_on_failure: true,
-                },
-            },
-        );
+        assert_eq!(g.state.rules.players[0].restricted_mana.len(), 1);
+        exec(&mut g, "finish_undo");
+        g.req();
+        assert!(g.state.rules.players[0].restricted_mana.is_empty());
         if ok {
-            let d = g.req();
-            g.reply(
-                &d,
-                Answer::Pay {
-                    pay: PayAnswer::SpendRestricted {
-                        unrestricted: Default::default(),
-                        restricted,
-                    },
-                },
-            );
-            g.req();
-            assert!(g.state.rules.players[0].restricted_mana.is_empty());
             assert_eq!(
                 g.state.rules.stack.last().unwrap().mana_uncounterable,
                 protects
             );
         } else {
-            g.req();
             check(&g, "stack=0");
-            assert!(g.state.rules.players[0].restricted_mana.is_empty());
         }
         g.checked_recoverable();
     }

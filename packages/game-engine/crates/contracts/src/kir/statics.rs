@@ -2062,15 +2062,6 @@ fn creature_type_scope(scope: &Scope, d: &crate::Definition) -> bool {
     }
 }
 
-/// CR 113.10a, 605.1a, 613.1f: the admitted quoted mana abilities. A
-/// granted ability belongs to each recipient, which pays its tap cost and
-/// optional life (CR 118.3, 119.4) and adds the mana itself; "you" is the
-/// player who activates it (CR 109.5). The activation must keep its
-/// ability while the activation is open, so no admitted cost or condition
-/// can change which objects have it: tapping cannot change a recipient
-/// filter without tapped status and no condition guards the grant or the
-/// granted ability. Riders, restrictions, mana costs and sacrifice need their
-/// own admission rows.
 /// CR 113.10a, 602.1, 613.1f: the admitted quoted activated abilities. Each
 /// recipient activates its own copy from the battlefield; the holder pays
 /// its costs and is the ability's source (CR 113.7, 602.2). The grant is
@@ -2078,7 +2069,8 @@ fn creature_type_scope(scope: &Scope, d: &crate::Definition) -> bool {
 /// ability on the stack is independent of the grant (CR 113.7a), so a
 /// condition that stops holding while costs are paid changes nothing, and
 /// only a recipient filter that tapping could change is refused. A chosen
-/// tap cost (crew, CR 702.122a) is paid from the stack entry. A restriction
+/// tap cost (crew, CR 702.122a) or sacrifice (CR 118.3, 701.21a) is paid
+/// from the stack entry like a printed one's. A restriction
 /// keyed by use rows, a cost change, X, hybrid symbols, modes and other
 /// chosen or counter costs need their own admission rows.
 pub fn granted_activated_supported(affects: &Scope, a: &crate::ActivatedAbility) -> bool {
@@ -2089,9 +2081,12 @@ pub fn granted_activated_supported(affects: &Scope, a: &crate::ActivatedAbility)
         && a.x_mana == 0
         && a.hybrid_mana.is_empty()
         && a.modal.is_none()
-        && a.cost
-            .chosen()
-            .is_none_or(|c| c.action == crate::ChosenCostAction::Tap)
+        && a.cost.chosen().is_none_or(|c| {
+            matches!(
+                c.action,
+                crate::ChosenCostAction::Tap | crate::ChosenCostAction::Sacrifice
+            )
+        })
         && a.cost.removed_counters().is_none()
         && !a
             .cost
@@ -2102,13 +2097,18 @@ pub fn granted_activated_supported(affects: &Scope, a: &crate::ActivatedAbility)
 }
 
 /// CR 113.10a, 603.1-603.4: a granted trigger functions on the battlefield
-/// under an unconditional static, and its source is the holder. A limit or
+/// and its source is the holder. A static condition gates the grant in
+/// layer 6 (CR 611.3a, 613.1f), so the trigger exists only while it holds
+/// as the event occurs (CR 603.2). A look-back event under a condition is
+/// refused: it would need the condition read before the event (CR 603.10a).
+/// A limit or
 /// turn window (use rows are keyed by printed index), an intervening "if",
 /// modes, a chapter, an event that reads an attachment and a delayed or
 /// reflexive trigger in its program (CR 603.7, 603.12; their creators are
 /// keyed by printed ability) are not granted.
 pub fn granted_triggered_supported(condition: Option<&Cond>, a: &crate::TriggeredAbility) -> bool {
-    condition.is_none() && held_trigger_supported(a, crate::FunctioningZone::Battlefield)
+    condition.is_none_or(|_| !a.condition.pattern().looks_back())
+        && held_trigger_supported(a, crate::FunctioningZone::Battlefield)
 }
 
 /// CR 114.4: an emblem's triggered ability functions in the command zone
@@ -2282,6 +2282,18 @@ fn untap_status(filter: &Pred) -> bool {
     })
 }
 
+/// CR 113.10a, 605.1a, 613.1f: the admitted quoted mana abilities. A
+/// granted ability belongs to each recipient, which pays its tap cost and
+/// optional life (CR 118.3, 119.4) and adds the mana itself; "you" is the
+/// player who activates it (CR 109.5). The activation must keep its
+/// ability while the activation is open, so no admitted cost or condition
+/// can change which objects have it: tapping cannot change a recipient
+/// filter without tapped status and no condition guards the grant or the
+/// granted ability. A cost that sacrifices the holder (CR 602.2, 605.3)
+/// is paid by the holder, and the receipt reads the grant as it stood at
+/// activation (CR 113.7a). A spend restriction rides on the produced mana
+/// as on printed mana (CR 106.6). Riders, activation restrictions, mana
+/// costs and other chosen costs need their own admission rows.
 pub fn granted_mana_supported(
     affects: &Scope,
     condition: Option<&Cond>,
@@ -2294,7 +2306,6 @@ pub fn granted_mana_supported(
             super::immediate_mana_payment_supported(a)
                 && a.costs.taps_source()
                 && a.costs.chosen().is_none()
-                && !a.costs.has_source_object_cost(crate::ChosenCostAction::Sacrifice)
                 && a.costs.mana().is_none()
                 // CR 107.4e: hybrid symbols are mana costs too.
                 && a.hybrid_mana.is_empty()
@@ -2305,7 +2316,11 @@ pub fn granted_mana_supported(
                 && a.restriction.is_none()
                 && a.condition.is_none()
                 && a.riders.is_empty()
-                && a.spend_restriction.is_none()
+                // CR 106.6: the holder carries no creature-type choice, and
+                // a spend effect's trigger is indexed by a printed face.
+                && a.spend_restriction.as_ref().is_none_or(|r| {
+                    r.valid_production() && !r.reads_creature_type_choice() && r.on_spend.is_none()
+                })
                 && !a.production.reads_source_chosen()
                 && super::mana_production_supported(&a.production)
         }
