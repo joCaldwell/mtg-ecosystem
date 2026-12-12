@@ -1624,6 +1624,7 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
     let kcases = json!([
         [{"stage": "optional_draws", "remaining": [1], "choices": [[0, true]]}, {}],
         [{"stage": "value", "chooser": 0}, {}],
+        [{"stage": "run"}, {"0": {"objects": [kco]}, "1": {"die": {"natural": 14, "value": 15}}}],
         [{"stage": "run"}, {"0": {"value": {"value": "creature_type", "kind": "Bear"}}}],
         [{"stage": "run"}, {"0": {"value": {"value": "card_type", "kind": "artifact"}}}],
         [{"stage": "run"}, {"0": {"value": {"value": "colors", "colors": ["U"]}}}],

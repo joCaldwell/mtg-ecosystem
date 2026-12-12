@@ -480,6 +480,7 @@ fn enclosing_seq(txn: &RulesTxn, task: &Task) -> Option<(Task, u32)> {
     loop {
         let current = parent.path.pop()?;
         match txn.node_at(&parent).ok()?.0 {
+            node if node.reads_outer_capture() => {}
             Node::Seq(_) => return Some((parent, current)),
             node if node.attachment_operands().is_some() => {}
             Node::If { .. }
@@ -499,6 +500,7 @@ fn result_seq(txn: &RulesTxn, task: &Task) -> Option<(Task, u32)> {
     loop {
         let current = parent.path.pop()?;
         match txn.node_at(&parent).ok()?.0 {
+            node if node.reads_outer_capture() => {}
             Node::Seq(_) => return Some((parent, current)),
             Node::If { .. }
             | Node::Optional { .. }
@@ -1242,10 +1244,9 @@ fn nested_effect(txn: &mut RulesTxn, task: Task, verb: &Verb, block: u32) -> Res
             Vec::from_iter(txn.instruction_replacement(&frame, Some(&task), rule)?),
             until,
         ),
-        Verb::InstallRule { rule, until } => (
-            Vec::from_iter(txn.installed_rule_kind(&frame, Some(&task), rule)?),
-            until,
-        ),
+        Verb::InstallRule { rule, until } => {
+            (txn.installed_rule_kinds(&frame, Some(&task), rule)?, until)
+        }
         _ => return Err("unexpected nested effect".into()),
     };
     if kinds.is_empty() {

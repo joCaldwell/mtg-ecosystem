@@ -1514,7 +1514,7 @@ fn validate_resolution_trigger_invocation(
     Ok(())
 }
 
-fn valid_capture_incarnation(txn: &RulesTxn, object: ObjectId) -> bool {
+pub(super) fn valid_capture_incarnation(txn: &RulesTxn, object: ObjectId) -> bool {
     txn.physical_definition(object.card)
         .ok()
         .and_then(|card| card.face(object.face))

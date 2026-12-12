@@ -1452,6 +1452,25 @@ impl Site<'_> {
         };
         let set = |filter: &ast::ObjectFilter, controller: Option<PlayerExpr>| match controller {
             Some(player) => self.controlled(player, filter),
+            None if matches!(
+                filter.zone.as_deref(),
+                Some(ast::ZoneRef {
+                    zone: ast::Zone::Graveyard,
+                    ..
+                })
+            ) =>
+            {
+                let kir::Amount::Count { set } = crate::operands::lower_count_with(
+                    filter,
+                    self.context,
+                    None,
+                    crate::operands::lower_card_filter,
+                )?
+                else {
+                    return reject("count_condition");
+                };
+                Ok(set)
+            }
             None => reject("count_condition"),
         };
         let resolved = |at: &str| {
@@ -1854,7 +1873,14 @@ impl Site<'_> {
             }
             // CR 608.2c: a printed count of an earlier card result reads
             // that step's objects.
-            C::Count(count) if path == top && siblings.is_some() => {
+            C::Count(count)
+                if path == top
+                    && siblings.is_some()
+                    && matches!(
+                        count.of.relation.as_deref(),
+                        Some(ast::ObjectRelation::EventResult(_))
+                    ) =>
+            {
                 let Some((family, filter)) =
                     crate::rules::card_result::card_result(&count.of, self.context)?
                 else {
@@ -2097,6 +2123,116 @@ pub(super) fn compare_fixed(comparison: &ast::Comparison) -> Result<(Cmp, Quanti
         ast::ComparisonOp::Lt => return reject("comparison_op"),
     };
     Ok((cmp, Quantity::from(n)))
+}
+
+/// The counted operand that the discourse proved a later reference names.
+pub(super) fn counted_operand(
+    refs: &[crate::resolution::RefEntry],
+) -> Result<Option<&str>, Failure> {
+    use crate::resolution::{RefEntry, ResolvedRef, StepResultRole};
+    let mut path = None;
+    for entry in refs {
+        if let RefEntry::Ref(row) = entry
+            && let ResolvedRef::StepResult(result) = &*row.r#ref
+            && result.role == StepResultRole::Group
+            && path
+                .replace(result.step.as_str())
+                .is_some_and(|old| old != result.step)
+        {
+            return reject("multiple_counted_sets");
+        }
+    }
+    Ok(path)
+}
+
+/// CR 608.2h: place the snapshot immediately before the count. The
+/// original count and every dependent action now read the same pool.
+pub(super) fn bind_counted(
+    instructions: &mut Vec<Instruction>,
+    base: usize,
+    path: &str,
+    var: u32,
+) -> Result<(), Failure> {
+    let Some(index) = crate::references::instruction_enclosing(path).filter(|i| *i >= base) else {
+        return reject("missing_counted_instruction");
+    };
+    let Some(Instruction::Kernel { node, source_block }) = instructions.get_mut(index) else {
+        return reject("missing_counted_instruction");
+    };
+    let source_block = *source_block;
+    let amount = match node {
+        Node::Do(Verb::Draw { amount, .. }) if path.ends_with("/forEach") => amount,
+        // A roll encloses its whole table, so it binds locally.
+        Node::BindObjects { var: id, .. } if *id == var => return Ok(()),
+        _ => return reject("counted_producer"),
+    };
+    let kir::Amount::Count { set } = amount else {
+        return reject("counted_amount");
+    };
+    let set = std::mem::replace(
+        set,
+        SetExpr::Pool {
+            pool: Ref::BoundVar { id: var },
+        },
+    );
+    let mut actions: Vec<_> = instructions
+        .drain(index..)
+        .map(|Instruction::Kernel { node, .. }| node)
+        .collect();
+    let body = if actions.len() == 1 {
+        actions.remove(0)
+    } else {
+        Node::Seq(actions)
+    };
+    instructions.push(Instruction::Kernel {
+        source_block,
+        node: Node::BindObjects {
+            var,
+            set,
+            body: Box::new(body),
+        },
+    });
+    Ok(())
+}
+
+/// CR 207.2c, 608.2c: the condition guards only the new paragraph.
+/// Keep both source blocks in the account, and label the joint sequence
+/// with its first instruction's block.
+pub(super) fn join_capture(
+    refs: &[crate::resolution::RefEntry],
+    instructions: &mut Vec<Instruction>,
+    base: usize,
+) -> Result<usize, Failure> {
+    use crate::resolution::{RefEntry, ResolvedRef, StepResultRole};
+    if !refs.iter().any(|entry| matches!(entry, RefEntry::Ref(row)
+        if matches!(&*row.r#ref, ResolvedRef::LinkedResult(link) if link.role == StepResultRole::Group))) {
+        return Ok(base);
+    }
+    if base != 1
+        || instructions.len() != 2
+        || !matches!(
+            &instructions[1],
+            Instruction::Kernel {
+                node: Node::If {
+                    otherwise: None,
+                    ..
+                },
+                ..
+            }
+        )
+    {
+        return reject("capture_scope");
+    }
+    let source_block = instructions[0].source_block();
+    let nodes = instructions
+        .drain(..)
+        .map(|Instruction::Kernel { node, .. }| node)
+        .collect();
+    instructions.push(Instruction::Kernel {
+        node: Node::Seq(nodes),
+        source_block,
+    });
+    Ok(0)
 }
 
 /// Attribute a wrapped node the kernel does not admit to this block

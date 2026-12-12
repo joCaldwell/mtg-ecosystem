@@ -78,6 +78,20 @@ pub(super) fn lower(
         if order.is_some() || who.is_some() || *tapped == Some(false) {
             return Err(step("move-zone", "battlefield_entry_modifier"));
         }
+        if let Some(set) = card_result::counted_group(cx, what) {
+            if controller.is_some() || tapped.is_some() || entry.is_some() {
+                return Err(step("move-zone", "counted_entry_modifier"));
+            }
+            return Ok(cx.act(Verb::Move {
+                what: set,
+                to: Destination::Battlefield {
+                    face_down: false,
+                    controller: PlayerExpr::you(cx.context),
+                    tapped: false,
+                    counters: vec![],
+                },
+            }));
+        }
         // CR 607.2a, 110.2a: the cards linked to the source enter under
         // your control, or each under its owner's control.
         if crate::compose::linked_exile::read(what) {

@@ -226,6 +226,9 @@ fn moves_graveyard_cards(txn: &RulesTxn, task: &Task, what: &SetExpr) -> Result<
         SetExpr::Pool {
             pool: Ref::BoundVar { id },
         } => {
+            if let Some(zone) = txn.counted_zone(task, *id)? {
+                return Ok(matches!(zone, Zone::Graveyard { .. }));
+            }
             let mut binder = task.clone();
             while binder.path.pop().is_some() {
                 if let Node::Choose {

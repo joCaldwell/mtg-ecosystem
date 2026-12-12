@@ -1095,6 +1095,24 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
             });
             txn.install_kernel(body);
         }
+        Node::BindObjects { var, set, .. } => {
+            // CR 608.2h: one snapshot, even when the count is zero.
+            let mut objects = txn.control_objects(&task, set)?;
+            if matches!(
+                set,
+                SetExpr::Matching {
+                    zone: ZoneExpr::Graveyard { .. },
+                    ..
+                }
+            ) {
+                objects.retain(|id| !txn.state.rules.tokens.contains_key(&id.card));
+            }
+            objects.sort();
+            objects.dedup();
+            let mut child = task.child(0);
+            child.bindings.insert(*var, Binding::Objects(objects));
+            txn.install_kernel(child);
+        }
         Node::Seq(nodes) => {
             txn.schedule(task.resume, (0..nodes.len() as u32).map(|i| task.child(i)))?
         }

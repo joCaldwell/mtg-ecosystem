@@ -107,20 +107,6 @@ fn kernel_restrict_combat(
     until: &Until,
     source_block: u32,
 ) -> Result<(), String> {
-    let mut kinds = txn.combat_prohibition_kinds(&frame, affects, restriction)?;
-    match kinds.len() {
-        0 => txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None }),
-        1 => txn.commit_resolved_effect(frame, kinds.remove(0), until, source_block),
-        _ => {
-            let mut outcomes = Vec::with_capacity(kinds.len());
-            for kind in kinds {
-                let actual =
-                    txn.create_resolved_effect((&frame, &[]), kind, until, source_block)?;
-                outcomes.push(InstructionOutcome::Effect {
-                    actual: Some(actual),
-                });
-            }
-            txn.finish_instruction(frame, InstructionOutcome::Kernel { outcomes })
-        }
-    }
+    let kinds = txn.combat_prohibition_kinds(&frame, affects, restriction)?;
+    txn.commit_rule_effects(frame, kinds, until, source_block)
 }
