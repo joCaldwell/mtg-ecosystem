@@ -1723,9 +1723,8 @@ impl<'a, 'e> Walk<'a, 'e> {
             // CR 105.2, 608.2h: an effect reads the colours of one public
             // event object, or of the permanents a battlefield set matches,
             // as it is applied; every object it reads is public (CR 400.2).
-            // Card and land types, other zones, pools, bound and step
-            // objects have no reader here; a pool or a bound object can hold
-            // a card no other seat sees.
+            // CR 404.2: card types are read only across all graveyards.
+            Amount::Distinct { set, .. } if amount.counts_graveyard_types() => self.set(set),
             Amount::Distinct {
                 set,
                 characteristic,

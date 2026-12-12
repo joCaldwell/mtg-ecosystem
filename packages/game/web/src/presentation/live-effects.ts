@@ -426,7 +426,8 @@ export function changeText(change: Change, names: EffectNames, all: readonly Cha
     case 'add_types':
       return change.kinds.length ? plural ? `are also ${list(change.kinds.map((kind) => PLURAL[kind]))}` : `is also ${list(change.kinds.map((kind) => article(kind)))}` : null;
     case 'subtypes': {
-      if (!change.subtypes.length) return null;
+      if (!change.subtypes.length) return change.op === 'set' && change.family === 'creature'
+        ? `${verb('loses', 'lose')} all creature types` : null;
       const family = change.family === 'creature' ? 'creature' : 'land';
       // Subtypes are not pluralized (Elf, Elves): several objects read "each".
       return change.op === 'add' ? `${verb('is', 'each is')} also ${article(change.subtypes.join(' '))}`
@@ -467,7 +468,7 @@ function playPermission(effect: Arm<'play_permission'>, names: EffectNames): str
 
 const PLURAL: Record<CardKind, string> = {
   land: 'lands', creature: 'creatures', instant: 'instants', sorcery: 'sorceries',
-  enchantment: 'enchantments', artifact: 'artifacts', planeswalker: 'planeswalkers',
+  enchantment: 'enchantments', artifact: 'artifacts', planeswalker: 'planeswalkers', kindred: 'kindreds',
 };
 
 /** A plural noun phrase for a simple predicate ("green creatures", "instant

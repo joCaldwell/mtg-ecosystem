@@ -148,7 +148,7 @@ pub(crate) fn characteristic_pt(
 /// CR 208.2a: the values a characteristic-defining ability can define.
 /// Each reads public facts continuously (CR 604.3); anything else rejects
 /// by name under `static:cda-pt:*`.
-fn cda_value(value: &ast::Amount) -> Result<Amount, Failure> {
+pub(super) fn cda_value(value: &ast::Amount) -> Result<Amount, Failure> {
     use ast::Amount as A;
     Ok(match value {
         A::Fixed(n) if n.value >= 0 => Amount::fixed(n.value),

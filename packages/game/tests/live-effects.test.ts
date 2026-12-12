@@ -218,6 +218,7 @@ test('changes say each layer, or null when one cannot be said exactly', () => {
   assert.equal(c({ change: 'subtypes', op: 'set', family: 'land', subtypes: ['Island'] }), 'land type is Island');
   assert.equal(c({ change: 'subtypes', op: 'set', family: 'creature', subtypes: ['Elf', 'Warrior'] }), 'creature types are Elf Warrior');
   assert.equal(c({ change: 'subtypes', op: 'add', family: 'creature', subtypes: [] }), null);
+  assert.equal(c({ change: 'subtypes', op: 'set', family: 'creature', subtypes: [] }), 'loses all creature types');
   assert.equal(c({ change: 'all_creature_types' }), 'has all creature types');
   assert.equal(c({ change: 'controller', player: 2 }), 'controlled by Seat 3');
   assert.equal(c({ change: 'controller', player: 0 }), 'under your control');

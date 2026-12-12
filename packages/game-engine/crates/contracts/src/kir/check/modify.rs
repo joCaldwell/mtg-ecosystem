@@ -687,6 +687,7 @@ impl Walk<'_, '_> {
                 } => {
                     subtypes = Some(*op);
                     creature_subtypes(listed)
+                        || (listed.is_empty() && *op == ChangeOp::Set && *until == Until::EndOfTurn)
                 }
                 Change::AllCreatureTypes => true,
                 // CR 105.4: distinct colors, never colorless; a chosen set
@@ -1269,6 +1270,7 @@ impl Walk<'_, '_> {
                 object: Ref::Target { slot },
                 ..
             } if self.target_has_facts(*slot) => {}
+            Amount::Distinct { .. } if x.counts_graveyard_types() => {}
             _ => self.audit_verb_amount(x)?,
         }
         self.counted_pump_recipient(what)

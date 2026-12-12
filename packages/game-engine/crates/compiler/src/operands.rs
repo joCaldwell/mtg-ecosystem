@@ -15,10 +15,10 @@ pub(crate) fn attached_host(
 ) -> Result<Pred, Failure> {
     // The executable tier admits an Equipment only as its sole subtype
     // (contracts `tiers/executes.rs`); a multi-subtype source waits there.
-    if card.attaches_among_others(host.r#ref) {
-        return Err(unsupported("trigger.what", "host_with_other_subtypes"));
-    }
     if !card.attaches_as(host.r#ref) {
+        if card.attaches_among_others(host.r#ref) {
+            return Err(unsupported("trigger.what", "host_with_other_subtypes"));
+        }
         return Err(unsupported("trigger.what", "host_without_attachment"));
     }
     let mut pred = Pred(vec![Atom::Is {
@@ -140,6 +140,7 @@ fn type_term(f: &ast::ObjectFilter, depth: usize) -> Result<TypeTerm, Failure> {
     }
     let kind = |s: &str| match s {
         "creature" => Ok(CardKind::Creature),
+        "kindred" => Ok(CardKind::Kindred),
         "artifact" => Ok(CardKind::Artifact),
         "enchantment" => Ok(CardKind::Enchantment),
         "instant" => Ok(CardKind::Instant),
@@ -2520,11 +2521,6 @@ pub(crate) fn lower_target_filter(
         }),
         Some(false) => return Err(operand("target_filter", "other:false")),
     }
-    // CR 205.3d: kindred is outside the admitted type universe. A creature
-    // subtype, or a disjunction of creature subtypes, requires a creature.
-    if types.is_empty() && requires_creature(&atoms) {
-        types.push(CardKind::Creature);
-    }
     // CR 115.4: an untyped "another target" is a damage recipient.
     if types.is_empty()
         && filter.cls.is_none()
@@ -2903,14 +2899,6 @@ fn target_characteristic_atoms(
         }
     }
     Ok(())
-}
-
-fn requires_creature(atoms: &[Atom]) -> bool {
-    atoms.iter().any(|atom| match atom {
-        Atom::Subtype { subtype } => kir::is_creature_subtype(subtype),
-        Atom::AnyOf { alternatives } => alternatives.iter().all(|pred| requires_creature(&pred.0)),
-        _ => false,
-    })
 }
 
 /// A verb's requirement on an announced object or attached host. The

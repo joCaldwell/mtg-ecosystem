@@ -1724,7 +1724,8 @@
           "sorcery",
           "enchantment",
           "artifact",
-          "planeswalker"
+          "planeswalker",
+          "kindred"
         ],
         "type": "string"
       },
@@ -6257,12 +6258,13 @@
           "sorcery",
           "enchantment",
           "artifact",
-          "planeswalker"
+          "planeswalker",
+          "kindred"
         ],
         "type": "string"
       },
       "CardTypeName": {
-        "description": "CR 205.2a: the card types a Commander object can have, including those\nno admitted object has (battle and kindred cards are rejected at\nadmission, so naming one matches nothing).",
+        "description": "CR 205.2a: the card types a Commander object can have, including those\nno admitted object has (battle cards are rejected at\nadmission, so naming one matches nothing).",
         "enum": [
           "artifact",
           "battle",
@@ -18561,7 +18563,8 @@
           "sorcery",
           "enchantment",
           "artifact",
-          "planeswalker"
+          "planeswalker",
+          "kindred"
         ],
         "type": "string"
       },
@@ -23647,12 +23650,13 @@
           "sorcery",
           "enchantment",
           "artifact",
-          "planeswalker"
+          "planeswalker",
+          "kindred"
         ],
         "type": "string"
       },
       "CardTypeName": {
-        "description": "CR 205.2a: the card types a Commander object can have, including those\nno admitted object has (battle and kindred cards are rejected at\nadmission, so naming one matches nothing).",
+        "description": "CR 205.2a: the card types a Commander object can have, including those\nno admitted object has (battle cards are rejected at\nadmission, so naming one matches nothing).",
         "enum": [
           "artifact",
           "battle",
@@ -41792,12 +41796,13 @@
           "sorcery",
           "enchantment",
           "artifact",
-          "planeswalker"
+          "planeswalker",
+          "kindred"
         ],
         "type": "string"
       },
       "CardTypeName": {
-        "description": "CR 205.2a: the card types a Commander object can have, including those\nno admitted object has (battle and kindred cards are rejected at\nadmission, so naming one matches nothing).",
+        "description": "CR 205.2a: the card types a Commander object can have, including those\nno admitted object has (battle cards are rejected at\nadmission, so naming one matches nothing).",
         "enum": [
           "artifact",
           "battle",

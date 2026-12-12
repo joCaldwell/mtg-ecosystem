@@ -1050,6 +1050,15 @@ fn trigger_dispatch_subjects_intervening_and_rejections() {
     });
     assert!(cond_ed(&pos_amb).intervening_if() == Some(&casts(kir::Cmp::AtLeast, 1.into())));
 
+    // CR 506.5: a defender restriction cannot be discarded by either attack row.
+    let altar = fx!("51d7bd70-0874-41d4-94bc-c3e14c968668");
+    assert!(
+        lc(&patch(
+            altar,
+            r#"0|/trigger/whom|[{"player":"an-opponent"}]"#
+        ))
+        .is_err()
+    );
     let cs = [MARSH, aura, mine, elder];
     for row in [
         r#"0|1|/trigger/from|{"zone":"graveyard"}|abilities.trigger|trigger:enters:from"#,

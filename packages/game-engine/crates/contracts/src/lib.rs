@@ -160,14 +160,34 @@ pub enum CardKind {
     Enchantment,
     Artifact,
     Planeswalker,
+    Kindred,
 }
 impl CardKind {
-    /// CR 205.2a: every card type the engine represents, in declaration
-    /// order. Kindred and battle cards are rejected at
-    /// admission, so a counted set of card types (Tarmogoyf's) is complete
-    /// over these. Representing another type adds a variant, which
-    /// [`CardKind::card_type_index`] then fails to compile without.
-    pub const CARD_TYPES: [CardKind; 7] = [
+    /// CR 308.1: a kindred card uses its other type for casting and resolution.
+    pub fn accepts_kindred(self) -> bool {
+        matches!(
+            self,
+            Self::Artifact | Self::Enchantment | Self::Instant | Self::Sorcery
+        )
+    }
+
+    /// CR 303.4, 205.3h,m: the Aura and optional Curse subtypes,
+    /// independent of a kindred enchantment's creature types.
+    pub fn supports_aura(self, additional: &[Self], subtypes: &[String]) -> bool {
+        let kindred = additional.contains(&Self::Kindred);
+        let mut types = subtypes
+            .iter()
+            .map(String::as_str)
+            .filter(|s| !kindred || !kir::is_creature_subtype(s));
+        self == Self::Enchantment
+            && types.next() == Some("Aura")
+            && matches!(types.next(), None | Some("Curse"))
+            && types.next().is_none()
+    }
+
+    /// CR 205.2a: all admitted card types in declaration order. Battle
+    /// remains outside the admitted set.
+    pub const CARD_TYPES: [CardKind; 8] = [
         Self::Land,
         Self::Creature,
         Self::Instant,
@@ -175,6 +195,7 @@ impl CardKind {
         Self::Enchantment,
         Self::Artifact,
         Self::Planeswalker,
+        Self::Kindred,
     ];
 
     /// This card type's position in [`CardKind::CARD_TYPES`]. Exhaustive,
@@ -188,6 +209,7 @@ impl CardKind {
             Self::Enchantment => 4,
             Self::Artifact => 5,
             Self::Planeswalker => 6,
+            Self::Kindred => 7,
         }
     }
 }
@@ -267,15 +289,11 @@ impl Characteristics {
         value
     }
 
-    /// CR 303.4, 205.3h: Aura supplies the attachment rule. Curse is an
-    /// additional printed subtype with no intrinsic rule.
+    /// CR 303.4, 205.3c,h,m: creature types on a kindred Aura are
+    /// independent of its enchantment subtypes.
     pub fn has_supported_aura_subtypes(&self) -> bool {
-        self.kind == CardKind::Enchantment
-            && match self.subtypes.as_slice() {
-                [aura] => aura == "Aura",
-                [aura, curse] => aura == "Aura" && curse == "Curse",
-                _ => false,
-            }
+        self.kind
+            .supports_aura(&self.additional_types, &self.subtypes)
     }
 
     fn is_attachment(&self) -> bool {
@@ -315,13 +333,15 @@ impl Characteristics {
         self.kind == kind || self.additional_types.contains(&kind)
     }
 
-    /// Whether `subtype` is one of this object's subtypes. An object that
-    /// is every creature type has each CR 205.3m creature type while it is a
-    /// creature (CR 205.3d: kindred is not an admitted card type).
+    /// CR 205.3d,m, 308.2: creatures and kindreds share creature types.
+    pub fn can_have_creature_types(&self) -> bool {
+        self.has_type(CardKind::Creature) || self.has_type(CardKind::Kindred)
+    }
+
     pub fn has_subtype(&self, subtype: &str) -> bool {
         self.subtypes.iter().any(|s| s == subtype)
             || (self.all_creature_types
-                && self.has_type(CardKind::Creature)
+                && self.can_have_creature_types()
                 && kir::is_creature_subtype(subtype))
     }
 }
@@ -864,7 +884,7 @@ pub struct PermanentFilter {
 
 impl PermanentFilter {
     /// The explicit type alternatives must require a creature (CR 601.2c).
-    /// The compiler makes the implied type of a creature subtype explicit.
+    /// A subtype alone may also name a kindred permanent (CR 308.2).
     pub fn requires_creature(&self) -> bool {
         self.types == [CardKind::Creature]
     }
@@ -2810,6 +2830,9 @@ impl Definition {
             set.insert(Capability::PlayerAttachmentsV1);
         }
         match self.characteristics.kind {
+            // CR 308.1: no independent cast capability. Admission rejects
+            // Kindred as a primary type.
+            CardKind::Kindred => {}
             CardKind::Land => {
                 set.insert(Capability::LandPlayV1);
                 if self.characteristics.basic {
