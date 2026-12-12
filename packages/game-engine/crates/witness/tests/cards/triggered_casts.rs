@@ -15,7 +15,7 @@ fn triggered_cast_scenarios() {
             "rebound exiles a hand cast and casts it free at the next upkeep",
             &[TERRAMORPH],
             "0H Terramorph; 0B Forest*4; libs Forest*8",
-            "cast 0; pay 1..=4; to_choice; chk reason=0:SearchLibrary; pick 0; settle_order; chk zone 0=E; to_choice; chk reason=0:OptionalEffect; chk step=Upkeep; chk turn=5; pick 1; pay -; to_choice; chk reason=0:SearchLibrary; pick 0; settle_order",
+            "cast 0; pay 1..=4; to_choice; chk reason=0:SearchLibrary; pick 0; settle_order; chk zone 0=E; to_choice; chk reason=0:OptionalEffect; chk step=Upkeep; chk turn=5; pick 1; to_choice; chk reason=0:SearchLibrary; pick 0; settle_order",
             "zone 0=G0",
         ),
         (
