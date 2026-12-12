@@ -87,7 +87,7 @@
 .heading { padding-block: var(--s-7) var(--s-6); }
 .heading h2 { margin: 0; font-size: var(--text-xl); }
 .heading a { color: var(--text-soft); font-size: var(--text-sm); }
-.heading a:hover, .meta a:hover { text-decoration: underline; }
+.heading a:hover, .meta a:not(.review):hover { color: var(--accent-ink); text-decoration: underline; }
 .picks, .rows { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--s-6); }
 .pick { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s-2); text-align: left; color: var(--muted); font-size: var(--text-sm); }
 .pick strong, .rows strong {
@@ -107,7 +107,7 @@
   border-radius: var(--r-lg);
 }
 .image .thumb { width: 100%; height: 100%; border-radius: inherit; }
-.pick[aria-pressed="true"] .image { outline: 2px solid var(--sel); outline-offset: var(--s-1); }
+.pick[aria-pressed="true"] .image { outline: 2px solid var(--featured-outline); outline-offset: var(--s-1); }
 .pick:hover .image, .rows a:hover .mini { filter: brightness(1.14); }
 .shared { width: 100%; min-width: 0; }
 .rows { grid-template-columns: repeat(3, minmax(0, 1fr)); }

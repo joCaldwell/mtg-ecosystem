@@ -71,7 +71,7 @@ export function SuggestDialog({ shared, onClose }: { shared: PublicDeckState; on
               onChange={e => setQuery(e.target.value)} onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); if (results[0]) { addRow({ add: results[0] }); setQuery(""); } } }} data-autofocus="" />
           </Field>
           {search.error && <ErrorLine>{`Couldn't search. ${search.error}`}</ErrorLine>}
-          {results.length > 0 && <div id={listId} role="listbox" aria-label="Cards to add">
+          {results.length > 0 && <div className={styles.suggestions} id={listId} role="listbox" aria-label="Cards to add">
             {results.map((c, i) => <CardResult key={c.oracle_id} id={`${listId}-${i}`} card={c} highlighted={i === 0} onPick={() => { addRow({ add: c }); setQuery(""); }} onHighlight={() => {}} compact />)}
           </div>}
           <Field label="Cut a card">

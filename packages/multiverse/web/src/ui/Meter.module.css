@@ -12,7 +12,7 @@
 }
 
 .neutral {
-  background: var(--muted);
+  background: var(--progress-fill);
 }
 
 .agent {

@@ -1,0 +1,14 @@
+.count {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-3);
+  color: var(--sel);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.count .unread { --dot: var(--accent-ink); }
+
+@media (forced-colors: active) {
+  .count .unread { border: 1px solid CanvasText; }
+}

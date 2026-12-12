@@ -37,6 +37,8 @@
   margin-left: auto;
 }
 
+.suggestions { --result-highlight: var(--suggestion-bg); }
+
 .picker {
   display: grid;
   gap: var(--s-2);

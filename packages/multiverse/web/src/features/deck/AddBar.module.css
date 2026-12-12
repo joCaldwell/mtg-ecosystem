@@ -83,6 +83,7 @@
 }
 
 .results {
+  --result-highlight: var(--suggestion-bg);
   flex: 1 1 auto;
   min-block-size: var(--tap);
   max-block-size: 420px;

@@ -4,7 +4,7 @@
 
 import type { ReactNode } from "react";
 import { BrandMark } from "../../app/BrandMark.tsx";
-import { useInbox } from "../../app/Inbox.tsx";
+import { InboxCount, useInbox } from "../../app/Inbox.tsx";
 import { href, type Route } from "../../app/routes.ts";
 import { useWindowScroll } from "../../app/windowScroll.ts";
 import styles from "./PhoneShell.module.css";
@@ -27,7 +27,7 @@ function section(route: Route): Tab | "inbox" | null {
 }
 
 export function PhoneShell({ route, children }: { route: Route; children: ReactNode }) {
-  const { waiting, inPlaygroups } = useInbox();
+  const { inPlaygroups } = useInbox();
   const current = section(route);
   const title = TABS.find(t => t.tab === current)?.label ?? "Multiverse";
   useWindowScroll();
@@ -39,7 +39,7 @@ export function PhoneShell({ route, children }: { route: Route; children: ReactN
         </a>
         {current !== "inbox" && <span className={styles.title}>{title}</span>}
         <a className={styles.inbox} href={href({ page: "inbox" })} aria-current={current === "inbox" ? "page" : undefined}>
-          Inbox{waiting > 0 && <> <span className={styles.count}>{waiting}</span><span className="visually-hidden"> waiting</span></>}
+          Inbox <InboxCount />
         </a>
       </header>
       <main id="main-content" tabIndex={-1} aria-label="Multiverse" className={styles.main}>{children}</main>

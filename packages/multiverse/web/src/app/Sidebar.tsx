@@ -11,7 +11,7 @@ import { DECK_CATEGORY_LABELS } from "../domain/deckCategory.ts";
 import { usePreferences } from "./Preferences.tsx";
 import { useSession } from "./Session.tsx";
 import { Dot, Icon, IconButton, TextField } from "../ui/index.ts";
-import { useInbox } from "./Inbox.tsx";
+import { InboxCount, useInbox } from "./Inbox.tsx";
 import { href, type PageName, type Route } from "./routes.ts";
 import styles from "./Sidebar.module.css";
 
@@ -98,14 +98,11 @@ export function Sidebar({ route, brand = true, collapsed = false, onToggle, togg
             href={href({ page: item.page })}
             className={section === item.page ? styles.current : undefined}
             aria-current={section === item.page ? "page" : undefined}
-            aria-label={collapsed ? (item.page === "inbox" && waiting > 0 ? `Inbox, ${waiting} waiting` : item.label) : undefined}
             title={collapsed ? item.label : undefined}
           >
             <Icon name={item.icon} />
-            <span className={styles.label}>{item.label}</span>
-            {item.page === "inbox" && waiting > 0 && (
-              <span className={styles.count}>{waiting}{!collapsed && <span className="visually-hidden"> waiting</span>}</span>
-            )}
+            <span className={collapsed ? "visually-hidden" : styles.label}>{item.label}</span>
+            {item.page === "inbox" && <InboxCount className={styles.count} />}
           </a>
         ))}
       </nav>

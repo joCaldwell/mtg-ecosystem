@@ -15,6 +15,7 @@
 }
 
 .all:hover {
+  color: var(--accent-ink);
   text-decoration: underline;
   text-underline-offset: 2px;
 }

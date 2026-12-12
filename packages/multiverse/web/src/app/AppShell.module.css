@@ -27,4 +27,3 @@
 
 .location { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .inboxLink { display: inline-flex; align-items: center; flex: none; gap: var(--s-2); min-height: var(--tap); color: var(--text-soft); }
-.inboxCount { color: var(--sel); font-weight: 600; font-variant-numeric: tabular-nums; }
