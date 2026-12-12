@@ -1,0 +1,405 @@
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { decodeHandles, type PlayCard, type PlayStackDot } from '@multiverse/game-ui';
+import { counterName } from '../../decisions/titles.ts';
+import type { TrailStep } from '../../session/read-state.ts';
+import { beatLength, beatPhases, stackDots, stepBeats, type BeatLanding, type BeatSpeed, type StackBeat } from '../../presentation/live-beats.ts';
+import { seatHandle, type View } from '../../presentation/live-play.ts';
+import styles from './StackBeats.module.css';
+
+/** What the stack section shows while beats play: a stack and dots behind
+ * the latest view, which everything else on the table already shows. */
+interface Shown { readonly stack: readonly PlayCard[]; readonly passed: readonly number[]; readonly holder: number | null; readonly landed?: true }
+/** `fresh`: the beats the last new view added, whose objects wait hidden;
+ * `dropped`: that view cut the queue short (a gap, a resume or Instant). */
+interface State { readonly seen: string | null; readonly queue: readonly StackBeat[]; readonly shown: Shown | null; readonly fresh: readonly StackBeat[]; readonly dropped?: true }
+
+const untagged = (stack: readonly PlayCard[]): readonly PlayCard[] => stack.map((card) => {
+  if (!card.onStack?.outcome) return card;
+  const { outcome: _, ...info } = card.onStack;
+  return { ...card, onStack: info };
+});
+const opening = (beat: StackBeat): Shown => ({ stack: untagged(beat.stack), passed: beat.passed, holder: beat.holder });
+const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+/** A decision of the viewer's compresses what is left to this. */
+const DECISION_MS = 250;
+
+/** Replays the published events of each new view on the live stack (design
+ * E): the dots fill, an exception's tag holds, the top flies to where it
+ * went and what it did lands. Cosmetic only: the table, the bar and every
+ * input already follow the latest view; only the stack section and its
+ * dots lag while a beat plays, and the board's new objects wait hidden for
+ * their landing. Esc skips to now. */
+export function useStackBeats({ scope, trail, stackAt, view, tones, speed, yours, objects }: {
+  readonly scope: RefObject<HTMLElement | null>;
+  readonly trail: readonly TrailStep[];
+  /** The stack zone each committed view shows. */
+  readonly stackAt: (step: TrailStep) => readonly PlayCard[] | null;
+  readonly view: View;
+  readonly tones: ReadonlyMap<number, number>;
+  readonly speed: BeatSpeed;
+  /** The viewer's open decision's key, or ''. */
+  readonly yours: string;
+  /** A table object by handle, for a token's name on a seat chip. */
+  readonly objects: ReadonlyMap<string, PlayCard>;
+}): {
+  readonly stack: readonly PlayCard[] | null; readonly dots: readonly PlayStackDot[]; readonly hurried: boolean;
+  /** Life changes still to land, by seat handle: the chips show the total from before them. */
+  readonly owed: ReadonlyMap<string, number>;
+} {
+  const last = trail.at(-1)?.cursor ?? null;
+  const [state, setState] = useState<State>({ seen: last, queue: [], shown: null, fresh: [] });
+  const fx = useRef<Effects | null>(null);
+  fx.current ??= new Effects();
+  let now = state;
+  if (last !== state.seen) {
+    const from = trail.findIndex((step) => step.cursor === state.seen);
+    // A gap or a full view has no events: the table snaps to it, and so
+    // does Instant.
+    const snap = from < 0 || speed === 'instant';
+    const beats = snap ? [] : trail.slice(from + 1).flatMap((step, i) => {
+      const prev = trail[from + i]!, before = stackAt(prev), after = stackAt(step);
+      return before && after && step.events.length + (step.observation.view.passed?.length ?? 0) > 0
+        ? stepBeats(step.cursor, { view: prev.observation.view, stack: before }, { view: step.observation.view, stack: after }, step.events) : [];
+    });
+    // What leaves the board is gone once this view commits: keep a copy now.
+    if (beats.length && scope.current) fx.current.capture(scope.current, beats);
+    now = snap ? { seen: last, queue: [], shown: null, fresh: [], ...(state.queue.length ? { dropped: true as const } : {}) }
+      : { seen: last, queue: [...state.queue, ...beats], shown: state.shown ?? (beats[0] ? opening(beats[0]) : null), fresh: beats };
+    setState(now);
+  }
+  // New objects wait hidden for their landing, from the first paint.
+  const pending = now.queue.length;
+  useLayoutEffect(() => {
+    if (now.dropped) fx.current!.skip();
+    else if (scope.current && now.fresh.length) fx.current!.hide(scope.current, now.fresh, view.viewer);
+  }, [now.seen]);
+  // Instant chosen mid-queue: to now.
+  useEffect(() => { if (speed === 'instant' && state.queue.length) { fx.current!.skip(); setState((s) => ({ ...s, queue: [], shown: null })); } }, [speed]);
+  // A decision of the viewer's: what is left plays within 250ms.
+  const deadline = useRef<number | null>(null);
+  const asked = useRef(yours);
+  if (yours !== asked.current) { asked.current = yours; deadline.current = yours && pending ? performance.now() + DECISION_MS : null; }
+  if (!pending) deadline.current = null;
+  // The phase already waiting ends now; the rest is paced to the deadline.
+  useEffect(() => { if (deadline.current !== null) fx.current!.hurry(); }, [yours]);
+  const playing = now.queue[0]?.key;
+  const latest = useRef({ view, speed, objects, queue: now.queue });
+  latest.current = { view, speed, objects, queue: now.queue };
+  useEffect(() => {
+    const beat = latest.current.queue[0], root = scope.current?.querySelector<HTMLElement>('[data-play-table]');
+    if (!beat || !root) return;
+    const run = fx.current!.start();
+    const show = (shown: Partial<Shown>) => setState((s) => s.queue[0]?.key === beat.key ? { ...s, shown: { ...s.shown ?? opening(beat), ...shown } } : s);
+    const reduced = reducedMotion();
+    const phases = beatPhases(beat, latest.current.speed, reduced);
+    // Above three queued, twice as fast; a decision of the viewer's fits what is left in its deadline.
+    const pace = () => {
+      const { queue, speed: pace } = latest.current;
+      let k = queue.length > 3 ? .5 : 1;
+      if (deadline.current !== null) {
+        const left = queue.reduce((sum, b) => sum + beatLength(b, pace, reduced), 0);
+        k = Math.min(k, Math.max(0, deadline.current - performance.now()) / Math.max(1, left));
+      }
+      return k;
+    };
+    void (async () => {
+      const filled = [...beat.passed];
+      for (const player of beat.fills) {
+        if (filled.includes(player)) continue;
+        await run.wait(phases.dot * pace());
+        filled.push(player);
+        show({ passed: [...filled] });
+      }
+      if (phases.tag) { show({ stack: beat.stack }); await run.wait(phases.tag * pace()); }
+      const fly = phases.fly * pace();
+      if (beat.departing && fly > 1) run.depart(root, beat, latest.current.view.viewer, fly);
+      show({ stack: beat.after, holder: null });
+      await run.wait(fly);
+      const land = phases.land * pace();
+      run.land(root, beat, latest.current.view.viewer, latest.current.objects, land, reduced);
+      show({ stack: beat.settled, landed: true });
+      await run.wait(land);
+      run.done();
+      setState((s) => s.queue[0]?.key === beat.key ? { ...s, queue: s.queue.slice(1), shown: s.queue[1] ? opening(s.queue[1]) : null } : s);
+    })();
+    return () => run.stop();
+  }, [playing]);
+  // Esc skips to now, unless something else took it first (an overlay
+  // closing). It never takes Esc from what follows: a cast or payment
+  // still backs out on the same press.
+  useEffect(() => {
+    if (!playing) return;
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented
+        || (e.target as Element)?.closest?.('input, textarea, [contenteditable], dialog, [role="menu"], [popover], [data-play-overlay]')) return;
+      fx.current!.skip();
+      setState((s) => ({ ...s, queue: [], shown: null }));
+    };
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  }, [playing]);
+  useEffect(() => () => fx.current?.skip(), []);
+  const shown = now.shown;
+  const owed = useMemo(() => {
+    const sums = new Map<string, number>();
+    now.queue.forEach((beat, i) => {
+      if (i === 0 && shown?.landed) return;
+      for (const land of beat.lands) if (land.kind === 'life') sums.set(seatHandle(land.player), (sums.get(seatHandle(land.player)) ?? 0) + land.delta);
+    });
+    return sums;
+  }, [now.queue, shown?.landed]);
+  return {
+    owed,
+    stack: playing && shown ? shown.stack : null,
+    dots: stackDots(view, tones, playing && shown ? shown.passed : view.passed ?? [], playing && shown ? shown.holder : view.priority),
+    hurried: !!playing && deadline.current !== null,
+  };
+}
+
+/** A board object's element, or the grouped slot it is one of. */
+function boardElement(root: ParentNode, id: string): HTMLElement | null {
+  const layout = root.querySelector('[data-play-layout]') ?? root;
+  const own = layout.querySelector<HTMLElement>(`[data-play-id="${CSS.escape(id)}"]`);
+  if (own) return own;
+  const slot = [...layout.querySelectorAll<HTMLElement>('[data-play-slot][data-play-ids]')].find((s) => decodeHandles(s.dataset.playIds).includes(id));
+  return slot?.querySelector<HTMLElement>('[data-play-card]') ?? slot ?? null;
+}
+const seatChip = (root: ParentNode, player: number) => root.querySelector<HTMLElement>(`[data-play-seat="${CSS.escape(seatHandle(player))}"]`);
+const visible = (element: Element | null | undefined) => {
+  const box = element?.getBoundingClientRect();
+  return box && box.width > 0 ? box : null;
+};
+type Zone = Extract<BeatLanding, { kind: 'left' }>['to'];
+/** Where something going to `to` lands on screen: its pile on the shown
+ * board, the hand, else its owner's seat chip. */
+function zoneBox(root: ParentNode, to: Zone, owner: number, viewer: number): DOMRect | null {
+  const pile = (name: string) => visible(root.querySelector(`[data-play-pile="${CSS.escape(owner === viewer ? name : `${seatHandle(owner)}:${name}`)}"]`));
+  const box = to.zone === 'graveyard' || to.zone === 'library' || to.zone === 'exile' ? pile(to.zone)
+    : to.zone === 'hand' && owner === viewer ? visible(root.querySelector('[data-play-hand]')) : null;
+  return box ?? visible(seatChip(root, owner));
+}
+const ownerOf = (to: Zone, fallback: number) => 'owner' in to ? to.owner : fallback;
+const playerOf = (seat: string | undefined) => seat?.startsWith('seat:') ? Number(seat.slice(5)) : null;
+
+/** The beats' marks on the board: copies that fly in a layer over the
+ * table, new objects held hidden until they land, pulses and floats. Only
+ * transform and opacity animate. */
+class Effects {
+  private animations = new Set<Animation>();
+  private hidden = new Map<string, Animation>();
+  private captured = new Map<string, { node: HTMLElement; box: DOMRect }>();
+  private hand = new Set<string>();
+  private runs = new Set<Run>();
+
+  /** Copies of what leaves the board and the hand's cards, before the view commits. */
+  capture(scope: HTMLElement, beats: readonly StackBeat[]) {
+    const root = scope.querySelector<HTMLElement>('[data-play-table]');
+    if (!root) return;
+    for (const beat of beats) for (const landing of beat.lands) {
+      if (landing.kind !== 'left' || this.captured.has(landing.id) || reducedMotion()) continue;
+      const element = boardElement(root, landing.id), box = visible(element);
+      if (element && box) this.captured.set(landing.id, { node: copy(element), box });
+    }
+    this.hand = new Set([...root.querySelectorAll<HTMLElement>('[data-play-hand] [data-play-id]')].map((card) => card.dataset.playId!));
+  }
+
+  hide(scope: HTMLElement, queue: readonly StackBeat[], viewer: number) {
+    const root = scope.querySelector<HTMLElement>('[data-play-table]');
+    if (!root) return;
+    const hold = (key: string, element: HTMLElement | null) => {
+      if (!element || this.hidden.has(key)) return;
+      // Bounded: whatever happens, it shows again within a minute.
+      this.hidden.set(key, element.animate([{ opacity: 0 }, { opacity: 0 }], { duration: 60_000 }));
+    };
+    for (const beat of queue) for (const landing of beat.lands) {
+      if (landing.kind === 'appear') hold(landing.id, boardElement(root, landing.id));
+      if (landing.kind === 'drawn' && landing.player === viewer) {
+        for (const card of root.querySelectorAll<HTMLElement>('[data-play-hand] [data-play-id]'))
+          if (!this.hand.has(card.dataset.playId!)) hold(`drawn:${card.dataset.playId}`, card);
+      }
+    }
+  }
+
+  private show(key: string): boolean {
+    const held = this.hidden.get(key);
+    held?.cancel();
+    this.hidden.delete(key);
+    return !!held;
+  }
+
+  private layer(root: HTMLElement): HTMLElement {
+    let layer = root.querySelector<HTMLElement>(':scope > [data-beat-layer]');
+    if (!layer) {
+      layer = root.ownerDocument.createElement('div');
+      layer.className = styles.layer!;
+      layer.dataset.beatLayer = '';
+      layer.setAttribute('aria-hidden', 'true');
+      root.append(layer);
+    }
+    return layer;
+  }
+
+  private play(element: Element, frames: Keyframe[], options: KeyframeAnimationOptions, then?: () => void) {
+    const animation = element.animate(frames, options);
+    this.animations.add(animation);
+    const end = () => { this.animations.delete(animation); then?.(); };
+    animation.onfinish = end;
+    animation.oncancel = end;
+    return animation;
+  }
+
+  /** A copy of `node` at `from`, flying to `to`: a lift, then off, shrinking. */
+  private fly(root: HTMLElement, node: HTMLElement, from: DOMRect, to: DOMRect | null, ms: number) {
+    const frame = root.getBoundingClientRect();
+    Object.assign(node.style, { left: `${from.left - frame.left}px`, top: `${from.top - frame.top}px`, width: `${from.width}px`, height: `${from.height}px` });
+    node.classList.add(styles.ghost!);
+    this.layer(root).append(node);
+    const dx = to ? to.left + to.width / 2 - (from.left + from.width / 2) : 0, dy = to ? to.top + to.height / 2 - (from.top + from.height / 2) : 0;
+    const scale = to ? Math.max(.2, Math.min(1, to.height / from.height)) : .6;
+    this.play(node, [
+      { transform: 'none', opacity: 1 },
+      { transform: 'translateY(-6px) scale(1.04)', opacity: 1, offset: .25 },
+      { transform: `translate(${dx}px, ${dy}px) scale(${scale})`, opacity: to ? .35 : 0 },
+    ], { duration: ms, easing: 'cubic-bezier(.4, 0, .2, 1)', fill: 'forwards' }, () => node.remove());
+  }
+
+  /** A short line over a seat chip: "+2 cards · Treasure", "−3 life". */
+  private float(root: HTMLElement, player: number, text: string, ms: number, reduced: boolean) {
+    const chip = visible(seatChip(root, player));
+    if (!chip) return;
+    const frame = root.getBoundingClientRect(), node = root.ownerDocument.createElement('span');
+    node.className = styles.float!;
+    node.textContent = text;
+    Object.assign(node.style, { left: `${chip.left + chip.width / 2 - frame.left}px`, top: `${chip.top - frame.top}px` });
+    this.layer(root).append(node);
+    const life = Math.max(ms * 3, 900);
+    this.play(node, reduced ? [{ opacity: 1 }, { opacity: 1, offset: .85 }, { opacity: 0 }]
+      : [{ transform: 'translate(-50%, 0)', opacity: 0 }, { transform: 'translate(-50%, -.75rem)', opacity: 1, offset: .2 }, { transform: 'translate(-50%, -1.75rem)', opacity: 0 }],
+    { duration: life, easing: 'ease-out', fill: 'forwards' }, () => node.remove());
+  }
+
+  start(): Run {
+    const run = new Run(this);
+    this.runs.add(run);
+    return run;
+  }
+  finish(run: Run) { this.runs.delete(run); }
+  /** Every phase waiting ends now. */
+  hurry() { for (const run of this.runs) run.hurry(); }
+
+  /** The departing object lifts off the stack and flies to where it went. */
+  depart(root: HTMLElement, beat: StackBeat, viewer: number, ms: number) {
+    const leaving = beat.departing!;
+    const stack = root.querySelector('[data-play-stack]');
+    const element = stack?.querySelector<HTMLElement>(`[data-play-slot][data-play-first="${CSS.escape(leaving.id)}"]`) ?? null;
+    const box = visible(element), card = beat.stack.find((c) => c.id === leaving.id);
+    if (!element || !box || reducedMotion()) return;
+    const controller = playerOf(card?.seat) ?? viewer;
+    const to = leaving.to?.zone === 'battlefield' ? leaving.successor ? visible(boardElement(root, leaving.successor)) : null
+      : leaving.to ? zoneBox(root, leaving.to, ownerOf(leaving.to, controller), viewer)
+      : card?.onStack?.source ? visible(boardElement(root, card.onStack.source)) : null;
+    this.fly(root, copy(element), box, to, ms);
+  }
+
+  /** What the beat did lands: new objects appear with a ring, counters
+   * pulse, draws fly from the library, chips say the rest. */
+  land(root: HTMLElement, beat: StackBeat, viewer: number, objects: ReadonlyMap<string, PlayCard>, ms: number, reduced: boolean) {
+    const floats = new Map<number, string[]>();
+    const say = (player: number, text: string) => floats.set(player, [...floats.get(player) ?? [], text]);
+    const span = Math.max(ms, 1);
+    for (const landing of beat.lands) {
+      switch (landing.kind) {
+        case 'appear': {
+          const element = boardElement(root, landing.id);
+          this.show(landing.id);
+          const box = visible(element);
+          if (!element || !box) {
+            const name = objects.get(landing.id)?.face.name;
+            if (landing.creator !== undefined && name) say(landing.creator, name);
+            break;
+          }
+          if (reduced) break;
+          this.play(element, [{ opacity: 0, transform: 'scale(.85)' }, { opacity: 1, transform: 'none' }], { duration: Math.min(260, span), easing: 'ease-out' });
+          const ring = root.ownerDocument.createElement('span'), frame = root.getBoundingClientRect();
+          ring.className = styles.ring!;
+          Object.assign(ring.style, { left: `${box.left - frame.left - 3}px`, top: `${box.top - frame.top - 3}px`, width: `${box.width + 6}px`, height: `${box.height + 6}px` });
+          this.layer(root).append(ring);
+          this.play(ring, [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'scale(1.15)' }], { duration: Math.max(500, span * 2), easing: 'ease-out', fill: 'forwards' }, () => ring.remove());
+          break;
+        }
+        case 'counter': {
+          const signed = `${landing.delta > 0 ? '+' : '−'}${Math.abs(landing.delta)} ${counterName(landing.counter)}`;
+          if (landing.player !== null) { if (landing.delta) say(landing.player, signed); break; }
+          const badges = landing.object ? boardElement(root, landing.object)?.closest('[data-play-slot]')?.querySelector('[data-play-badges]') : null;
+          if (badges && !reduced) this.play(badges, [{ transform: 'scale(1.5)' }, { transform: 'none' }], { duration: 300, easing: 'ease-out' });
+          break;
+        }
+        case 'drawn': {
+          if (landing.player !== viewer) { say(landing.player, `+${landing.count} card${landing.count === 1 ? '' : 's'}`); break; }
+          const library = visible(root.querySelector('[data-play-pile="library"]'));
+          for (const card of root.querySelectorAll<HTMLElement>('[data-play-hand] [data-play-id]')) {
+            if (!this.show(`drawn:${card.dataset.playId}`) || reduced) continue;
+            const box = visible(card);
+            if (!box || !library) continue;
+            this.play(card, [{ transform: `translate(${library.left - box.left}px, ${library.top - box.top}px) scale(${library.height / box.height})`, transformOrigin: 'top left', opacity: .4 },
+              { transform: 'none', transformOrigin: 'top left', opacity: 1 }], { duration: Math.max(200, span), easing: 'cubic-bezier(.2, .7, .3, 1)' });
+          }
+          break;
+        }
+        case 'life': if (landing.delta) say(landing.player, `${landing.delta > 0 ? '+' : '−'}${Math.abs(landing.delta)} life`); break;
+        case 'left': {
+          const kept = this.captured.get(landing.id);
+          this.captured.delete(landing.id);
+          if (!kept || reduced) break;
+          const owner = 'owner' in landing.to ? landing.to.owner : playerOf(objects.get(landing.id)?.seat) ?? viewer;
+          this.fly(root, kept.node, kept.box, zoneBox(root, landing.to, owner, viewer), Math.max(200, span));
+          break;
+        }
+      }
+    }
+    for (const [player, texts] of floats) this.float(root, player, texts.join(' · '), span, reduced);
+  }
+
+  /** To now: every flight ends, every held object shows. */
+  skip() {
+    for (const run of this.runs) run.stop();
+    for (const animation of [...this.animations]) animation.finish();
+    for (const key of [...this.hidden.keys()]) this.show(key);
+    this.captured.clear();
+  }
+}
+
+/** One beat's timers, stopped together. */
+class Run {
+  private timers = new Map<ReturnType<typeof setTimeout>, () => void>();
+  private stopped = false;
+  constructor(private readonly fx: Effects) {}
+  wait(ms: number): Promise<void> {
+    if (this.stopped) return new Promise(() => {});
+    if (ms < 1) return Promise.resolve();
+    return new Promise((resolve) => { const t = setTimeout(() => { this.timers.delete(t); resolve(); }, ms); this.timers.set(t, resolve); });
+  }
+  depart(...args: Parameters<Effects['depart']>) { if (!this.stopped) this.fx.depart(...args); }
+  land(...args: Parameters<Effects['land']>) { if (!this.stopped) this.fx.land(...args); }
+  done() { this.fx.finish(this); }
+  hurry() {
+    for (const [t, resolve] of this.timers) { clearTimeout(t); resolve(); }
+    this.timers.clear();
+  }
+  stop() {
+    this.stopped = true;
+    for (const t of this.timers.keys()) clearTimeout(t);
+    this.timers.clear();
+    this.fx.finish(this);
+  }
+}
+
+/** A copy of an element that keeps its seat colour outside its section. */
+function copy(element: HTMLElement): HTMLElement {
+  const node = element.cloneNode(true) as HTMLElement;
+  const seat = getComputedStyle(element).getPropertyValue('--game-seat');
+  if (seat) node.style.setProperty('--game-seat', seat);
+  node.removeAttribute('id');
+  for (const named of node.querySelectorAll('[id]')) named.removeAttribute('id');
+  return node;
+}

@@ -128,6 +128,7 @@ impl Walk<'_, '_> {
                 ),
                 _ => unaudited("destroy target domain"),
             },
+            _ if !regeneration_forbidden && self.chosen_permanents(what) => Ok(Tiers::EXECUTES),
             SetExpr::Targets { slots } if !regeneration_forbidden => {
                 self.battlefield_target_set(slots)?;
                 Ok(Tiers::EXECUTES)

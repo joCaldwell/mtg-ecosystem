@@ -180,9 +180,9 @@ Anonymous hosted endpoints: `GET /api/public/decks`, `GET /api/public/decks/:slu
 
 ### 18.8 Playgroups
 
-- At most 20 members. The owner renames, sets the banner, removes members and turns links off; a leaving owner hands over to the longest-standing member; the last to leave deletes it. Leaving or removal deletes that member's posts, links, sent invites and mentions there. Only the owner's handle invite readmits a removed member.
-- Invite links: any member makes one (default 7 days and 5 uses, at most 30 and 20); it replaces their last. A dead link shows only the name and banner.
-- The feed: posts, joins, decks shared after their owner joined, and their later daily adds and cuts.
+- Maximum 20 members. Owners rename, set banners, remove members and disable links. Ownership passes by seniority. Empty groups dissolve. Departure deletes that member's posts, links, sent invites and mentions. Readmission after removal requires the owner's handle invite.
+- Each member's new invite link replaces their previous one (default 7 days/5 uses, maximum 30 days/20 uses). Dead links reveal only name and banner.
+- Chat and Activity show 60 entries each. Activity covers joins, decks shared after joining, daily adds/cuts and comments.
 
 ## 19. Community safety
 
@@ -194,7 +194,7 @@ Josh alone moderates.
 - No direct messages between users.
 - Online presence is visible only within shared playgroups.
 - Playgroup games may use free-text chat; games with strangers use preset messages only.
-- Playgroup posts follow the comment rules and are visible only to members.
+- Members-only Chat follows §19.3 except for `[[card name]]` previews and links to decks in the reader’s group library.
 - Only members of a playgroup the deck owner belongs to, unblocked by the owner, can suggest changes: one proposal of adds within the deck's identity, cuts, swaps, reasons and a note (≤1,000 characters, ≤30 cards) to the owner's Inbox.
 - No games between strangers until we run trusted servers and plan that play separately; a self-hosted server's owner sees every hidden zone.
 

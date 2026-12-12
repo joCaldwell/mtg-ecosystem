@@ -11,3 +11,9 @@
 .notes { display: flex; flex: 0 1 auto; align-items: center; justify-content: flex-end; gap: 6px; min-inline-size: 0; margin-inline-start: auto; }
 .notes > * { flex: 0 1 auto; min-inline-size: 2.75rem; }
 .clip { min-inline-size: 0; overflow: hidden; line-height: 1.3; text-overflow: ellipsis; }
+
+/* The ↷ chip flashes once as the host passes again for the viewer. */
+.passedChip { position: relative; }
+.flash { position: absolute; inset: 0; border-radius: inherit; background: var(--game-accent); opacity: 0; pointer-events: none; animation: flash .9s ease-out; }
+@keyframes flash { 15% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .flash { animation-duration: .4s; animation-timing-function: steps(1, end); } }

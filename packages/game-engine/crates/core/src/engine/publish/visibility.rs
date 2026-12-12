@@ -2131,7 +2131,36 @@ fn project_stack_entry<
         })
         .collect::<Result<Vec<_>, String>>()?;
     let (chosen_modes, chosen_mode_labels) = txn.announced_modes(instance)?.unzip();
+    let paid = |item: &PaidPermanent| -> Result<_, String> {
+        Ok(VisiblePaidObject {
+            handle: O::from(
+                item.handles[viewer.0 as usize]
+                    .as_ref()
+                    .ok_or("missing payment handle")?,
+            ),
+            name: item.name.clone(),
+        })
+    };
+    let paid_costs = instance
+        .paid_costs
+        .as_ref()
+        .map(|costs| -> Result<_, String> {
+            Ok(VisiblePaidCosts {
+                convoked_by: costs
+                    .convoked_by
+                    .iter()
+                    .map(paid)
+                    .collect::<Result<_, _>>()?,
+                sacrificed: costs
+                    .sacrificed
+                    .iter()
+                    .map(paid)
+                    .collect::<Result<_, _>>()?,
+            })
+        })
+        .transpose()?;
     Ok(VisibleStackEntry {
+        paid_costs,
         mode_mask: chosen_modes
             .as_ref()
             .map(|modes| modes.iter().fold(0, |mask, &index| mask | (1 << index))),

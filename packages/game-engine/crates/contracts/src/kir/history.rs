@@ -466,6 +466,25 @@ impl HistoryQuery {
         )
     }
 
+    /// CR 903.8, 903.3d: how many times the card of the object read as
+    /// Source has been cast from the command zone this game, by anyone; the
+    /// commander tax keys the same facts by card.
+    pub fn source_command_casts() -> Self {
+        Self::count(
+            HistoryWindow::Game,
+            HistoryEvent::Cast {
+                filter: HistoryCast {
+                    from: Some(HistoryZone::Command),
+                    spell: Pred(vec![super::Atom::Is {
+                        object: super::Ref::Source,
+                    }]),
+                    ..HistoryCast::default()
+                },
+            },
+            HistoryPlayer::Any,
+        )
+    }
+
     pub fn command_zone_casts(&self) -> bool {
         self.window == HistoryWindow::Game
             && self.player == HistoryPlayer::Controller
@@ -489,7 +508,11 @@ impl HistoryQuery {
         use HistoryWindow::*;
 
         let error = |message: &str| KirError::Unaudited(format!("history: {message}"));
-        if self.window == Game && !self.command_zone_casts() && *self != Self::temptations() {
+        if self.window == Game
+            && !self.command_zone_casts()
+            && *self != Self::temptations()
+            && *self != Self::source_command_casts()
+        {
             return Err(error("game aggregate has no retained summary"));
         }
         if matches!(self.window, CastInProgress | CommittedCast)

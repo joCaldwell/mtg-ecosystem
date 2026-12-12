@@ -22,42 +22,20 @@ pub(super) fn lower(cx: &mut StepCx<'_>, e: &ast::EffectAttach) -> Result<Instru
     if !matches!(e.who.as_deref(), Some(ast::PlayerRef::You(_))) {
         return Err(step("attach", "actor"));
     }
-    let ast::ObjectRef::Filter(choice) = &*e.what else {
-        let what = permanent(cx, &e.what)?;
-        return Ok(Instruction::Kernel {
-            source_block: cx.source_block,
-            node: attach(cx, what, host)?,
-        });
+    let what = if let ast::ObjectRef::Filter(choice) = &*e.what {
+        if crate::operands::fixed_count(&choice.count) != Some(1)
+            || choice.up_to.is_some()
+            || !matches!(choice.filter.subtypes.as_deref(), Some([kind]) if kind == "Equipment")
+        {
+            return Err(step("attach", "choice"));
+        }
+        choose_permanents(cx, choice)?
+    } else {
+        permanent(cx, &e.what)?
     };
-    if crate::operands::fixed_count(&choice.count) != Some(1)
-        || choice.up_to.is_some()
-        || choice.random.is_some()
-        || choice.group_constraints.is_some()
-        || !matches!(choice.filter.subtypes.as_deref(), Some([kind]) if kind == "Equipment")
-    {
-        return Err(step("attach", "choice"));
-    }
-    let set = SetExpr::battlefield(crate::operands::board_filter(
-        &choice.filter,
-        cx.context,
-        false,
-    )?);
-    let bound = cx.vars.bind();
-    let var = bound.id();
-    let what = Ref::BoundVar { id: var };
-    let body = attach(cx, what, host)?;
     Ok(Instruction::Kernel {
         source_block: cx.source_block,
-        node: kir::Node::Choose {
-            var,
-            chooser: kir::ChoiceBy::decision(PlayerExpr::you(cx.context)),
-            domain: kir::ChoiceDomain::Objects {
-                set,
-                minimum: kir::Amount::fixed(1),
-                maximum: kir::Amount::fixed(1),
-            },
-            body: Box::new(body),
-        },
+        node: attach(cx, what, host)?,
     })
 }
 

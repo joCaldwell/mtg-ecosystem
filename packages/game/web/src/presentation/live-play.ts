@@ -1,4 +1,4 @@
-import type { Observation, SeatResume } from '@multiverse/game-server-sdk';
+import type { Observation, SeatResume, VisiblePaidObject } from '@multiverse/game-server-sdk';
 import { blockingBadge, commanderDamageBadge, commanderTaxMark, counterBadge, damageBadge, EXILED_FACE_DOWN, facePair, foretoldMark, handBadge, playerKeywordBadge, RING_BEARER, temptationsBadge, withPlayerAttachments } from '@multiverse/game-ui/badges';
 import type { PlayBadge, PlayCard, PlayEffect, PlayFace, PlayLane, PlayPile, PlaySeat, PlayStackInfo, PlayStackTarget, PlayTableModel, PlayZone } from '@multiverse/game-ui';
 import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
@@ -581,6 +581,24 @@ function triggerLabel(entry: View['stack'][number]) {
   return ability?.origin === 'rule' ? ability.label : null;
 }
 
+/** Group repeated payments by their public name at payment, including departed tokens. */
+function paidLine(verb: string, objects?: readonly VisiblePaidObject[]): string | null {
+  if (!objects?.length) return null;
+  const counts = new Map<string, number>();
+  for (const { name } of objects) {
+    const label = name ?? 'unnamed permanent';
+    counts.set(label, (counts.get(label) ?? 0) + 1);
+  }
+  const labels = [...counts].map(([label, n]) => {
+    if (n === 1) return label;
+    if (label === 'unnamed permanent') return `${n} unnamed permanents`;
+    // Shorten regular token plurals and keep printed card names intact.
+    const token = label.match(/^(.+[bdgklmnprt]) Token$/u);
+    return token ? `${n} ${token[1]}s` : `${label} ×${n}`;
+  });
+  return `${verb} ${labels.join(', ')}`;
+}
+
 function stackCard(entry: View['stack'][number], index: number, cursor: string, byHandle: ReadonlyMap<string, VisibleObject>,
   printed: ReadonlyMap<string, Printed>, images: CardImages, card: (object: VisibleObject) => PlayCard, info: Omit<PlayStackInfo, 'lines' | 'run'>): PlayCard {
   const object = entry.spell ? byHandle.get(entry.spell) : undefined;
@@ -603,6 +621,8 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
     entry.chosen_mode_labels?.length ? `Modes: ${entry.chosen_mode_labels.join('; ')}`
       : modes ? `Chosen modes: ${modes.length ? modes.map((mode) => `Mode ${mode + 1}`).join(', ') : 'None'}` : null,
     entry.x != null ? `X = ${entry.x}` : null,
+    paidLine('Convoked by', entry.paid_costs?.convoked_by),
+    paidLine('Sacrificed', entry.paid_costs?.sacrificed),
     ...[...costs].map(([cost, n]) => n > 1 ? `${cost} ×${n}` : cost),
     payments?.length ? `Payment choices: ${payments.join(', ')}` : null,
     entry.flashback ? 'Cast for its flashback cost' : null,

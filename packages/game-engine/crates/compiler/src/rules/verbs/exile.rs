@@ -233,16 +233,15 @@ fn exile_object(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Instructio
             to: Destination::Exile { counters: vec![] },
         }));
     }
-    let slot = if matches!(what, ast::ObjectRef::Target(t) if t.filter.zone.is_some()) {
-        bind_graveyard_target(cx.program, cx.slots, what, false)?
+    let what = if matches!(what, ast::ObjectRef::Target(t) if t.filter.zone.is_some()) {
+        SetExpr::target(bind_graveyard_target(cx.program, cx.slots, what, false)?)
     } else {
-        printed_target(cx, what, TargetRequirement::Permanent)?
+        printed_set(cx, what, TargetRequirement::Permanent)?
     };
-    Ok(Instruction::move_target(
-        slot,
-        kir::Destination::Exile { counters: vec![] },
-        cx.source_block,
-    ))
+    Ok(cx.act(Verb::Move {
+        what,
+        to: Destination::Exile { counters: vec![] },
+    }))
 }
 
 /// CR 603.5, 608.2d: a printed "you may" around one announced movement:

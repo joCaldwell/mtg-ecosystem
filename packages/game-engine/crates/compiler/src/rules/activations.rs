@@ -551,6 +551,7 @@ pub(crate) fn lower_spend_rule(
             };
             Some(ManaSpendEffect::CannotBeCountered { spell: filter })
         }
+        Some([ast::ManaSpendingRider::Entry(rider)]) => Some(entry_counters_rider(rider)?),
         Some([ast::ManaSpendingRider::DelayedTrigger(_)]) => Some(ManaSpendEffect::Trigger {
             ability: trigger
                 .ok_or_else(|| unsupported("mana", "mana-spent trigger outside a mana ability"))?,
@@ -563,6 +564,75 @@ pub(crate) fn lower_spend_rule(
         return Err(unsupported("mana", "unsupported spend predicate"));
     }
     Ok(Some(rule))
+}
+
+/// CR 106.6, 614.1c: "If that mana is spent on [spell], that creature
+/// enters with N additional [kind] counters on it." "That creature" or "it"
+/// is the spell's permanent; a filter on it may only restate the purchase.
+/// "Your commander" is a spell that is your commander (CR 903.3d). N is
+/// fixed, or how many times its card has been cast from the command zone
+/// this game (CR 903.8), read as it enters.
+fn entry_counters_rider(rider: &ast::ManaSpendingRiderEntry) -> Result<ManaSpendEffect, Failure> {
+    let reject = || unsupported("mana", "unsupported spend-time rider");
+    let [purchase] = rider.spent_on.as_slice() else {
+        return Err(reject());
+    };
+    let spell = match purchase {
+        ast::ManaSpendingUse::CastCommander(cast)
+            if matches!(*cast.whose, ast::PlayerRef::You(_)) =>
+        {
+            Pred(vec![Atom::CommanderOf {
+                player: kir::PlayerExpr::you(kir::Context::Spell),
+            }])
+        }
+        purchase => match spend_purchase(purchase)? {
+            ManaSpendPermit::Spell { filter } => filter,
+            _ => return Err(reject()),
+        },
+    };
+    let effect = rider.effect.as_ref();
+    if effect.additional.is_none()
+        || effect.multiplier.is_some()
+        || effect.condition.is_some()
+        || effect.condition_kind.is_some()
+        || effect.bindings.is_some()
+    {
+        return Err(reject());
+    }
+    match effect.what.as_ref() {
+        ast::ObjectRef::It(_) => {}
+        ast::ObjectRef::That(that) if that.plural.is_none() => {
+            let mut filter = that.filter.as_ref().clone();
+            filter.cls = None;
+            let restated = spend_filter(filter, kir::Context::Spell)?;
+            if !restated.0.iter().all(|atom| spell.0.contains(atom)) {
+                return Err(reject());
+            }
+        }
+        _ => return Err(reject()),
+    }
+    let kind =
+        crate::operands::object_counter_kind(&effect.counter.r#type).map_err(|_| reject())?;
+    let amount = match effect.count.as_ref() {
+        ast::Amount::TimesCast(cast)
+            if matches!(cast.what.as_ref(), ast::AmountTimesCastWhat::ObjectRef(what)
+                if matches!(what.as_ref(), ast::ObjectRef::It(_)))
+                && cast.from.zone == ast::Zone::Command
+                && cast.from.position.is_none()
+                && cast.from.depth.is_none()
+                && cast.from.owner.is_none() =>
+        {
+            kir::HistoryQuery::source_command_casts().amount()
+        }
+        count => kir::Amount::Fixed {
+            value: fixed_positive_amount(count).map_err(|_| reject())?,
+        },
+    };
+    Ok(ManaSpendEffect::EntryCounters {
+        spell,
+        kind,
+        amount,
+    })
 }
 
 /// "Shares a creature type with your commander" (CR 903.3): the shared

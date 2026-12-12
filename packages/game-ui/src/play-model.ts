@@ -122,6 +122,9 @@ export interface PlayStackInfo {
   /** Neighbouring rows with equal keys fold into one at 12+ objects, such
    * as copies of one spell or matching triggers with the same targets. */
   readonly run?: string | null;
+  /** How the live host says it left the stack, held on it as a tag while it
+   * goes: only the exceptions, never a plain resolution or a removal. */
+  readonly outcome?: 'countered' | 'fizzled';
   /** A copy (CR 707.10): a folded run says "copy ×N". */
   readonly copy?: boolean;
 }

@@ -1,9 +1,7 @@
 //! "Tap" and "untap" (CR 701.26).
 use super::*;
 
-/// One announced creature, or one announced permanent; definition
-/// validation fences the broader selector to the reviewed activated
-/// artifact tap program.
+/// Tap the named or selected permanents (CR 701.26a).
 pub(super) fn tap(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Instruction, Failure> {
     uncounted(cx)?;
     // CR 115.1a, 608.2h: the player is targeted; the creatures they
@@ -51,18 +49,14 @@ pub(super) fn tap(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Instruct
             },
         }));
     }
-    let slot = match referent::pronoun(cx, what)? {
-        Some(SetExpr::One {
-            object: Ref::Target { slot },
-        }) => slot,
-        // CR 608.2c: the object the pronoun names.
-        Some(what) => return Ok(cx.act(Verb::Tap { what })),
-        None => printed_target(cx, what, TargetRequirement::Permanent)?,
+    let what = match referent::pronoun(cx, what)? {
+        Some(set) => set,
+        None => printed_set(cx, what, TargetRequirement::Permanent)?,
     };
-    Ok(Instruction::tap_target(slot, cx.source_block))
+    Ok(cx.act(Verb::Tap { what }))
 }
 
-/// One announced ordinary permanent or creature.
+/// Untap the named or selected permanents (CR 701.26b).
 pub(super) fn untap(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Instruction, Failure> {
     uncounted(cx)?;
     if is_set(what) {
@@ -96,15 +90,11 @@ pub(super) fn untap(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Instru
             },
         }));
     }
-    let slot = match referent::pronoun(cx, what)? {
-        Some(SetExpr::One {
-            object: Ref::Target { slot },
-        }) => slot,
-        // CR 608.2c: the source or its host the pronoun names.
-        Some(what) => return Ok(cx.act(Verb::Untap { what })),
-        None => printed_target(cx, what, TargetRequirement::Permanent)?,
+    let what = match referent::pronoun(cx, what)? {
+        Some(set) => set,
+        None => printed_set(cx, what, TargetRequirement::Permanent)?,
     };
-    Ok(Instruction::untap_target(slot, cx.source_block))
+    Ok(cx.act(Verb::Untap { what }))
 }
 
 /// CR 508.3a, 608.2h: tap status for the declaring opponent's live set.

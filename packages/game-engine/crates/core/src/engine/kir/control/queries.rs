@@ -1157,13 +1157,13 @@ fn kernel_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>>
         } else {
             Some(txn.pick(
                 player,
-                if minimum == 0 {
-                    Reason::ResolveEntityChoice
-                } else {
+                if minimum == 1 && maximum == 1 {
                     Reason::ResolveObjectChoice
+                } else {
+                    Reason::ResolveEntityChoice
                 },
                 candidates,
-                bound(minimum)?,
+                bound(minimum.min(maximum))?,
                 bound(maximum)?,
             ))
         });
@@ -1198,10 +1198,8 @@ fn still_offered(txn: &RulesTxn, task: &Task) -> Result<bool, String> {
         ) => Ok(!txn
             .revealed_objects(task, *var, &Pred::default(), *except)?
             .is_empty()),
-        // CR 608.2d, 800.4a: an up-to-N choice asks about one candidate at
-        // a time; one that has left the game since the choice began is
-        // passed over, not offered. A single pick offers its current
-        // candidates as a whole.
+        // CR 608.2d, 800.4a: successive choices pass over a departed
+        // candidate. A public pick offers the current candidates together.
         (Stage::Ask(AskKind::Pick { .. }), node) if node.attachment_operands().is_some() => {
             execution::current_pick(txn, task, node)
         }

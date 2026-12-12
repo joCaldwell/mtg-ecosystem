@@ -1,5 +1,5 @@
 /* Playgroups (contract §18.8): a banner, then a plain feed with rules between
-   items and the members in a side column. No boxes around the feed. */
+   items and the members in a side column. Chat has its own scrolling history. */
 
 .detail { inline-size: min(100%, 72rem); min-inline-size: 0; margin-inline: auto; }
 .hero { margin-block: var(--s-4) var(--s-7); }
@@ -47,7 +47,6 @@
 .item:first-child { border-block-start: 0; padding-block-start: 0; }
 .line { margin: 0; overflow-wrap: anywhere; }
 .when { color: var(--faint); font-size: var(--text-xs); white-space: nowrap; }
-.itemEnd { display: flex; align-items: start; gap: var(--s-1); }
 .quote { margin: var(--s-2) 0 0; color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; }
 .diff { display: flex; flex-wrap: wrap; gap: var(--s-1) var(--s-4); margin: var(--s-2) 0 0; padding: 0; list-style: none; font-size: var(--text-sm); color: var(--text-soft); }
 .diff .add { color: var(--add); }
@@ -60,9 +59,6 @@
 .deckName { font-weight: 600; font-size: var(--text-sm); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .deckMeta { font-size: var(--text-xs); color: var(--faint); }
 
-.composer { display: grid; gap: var(--s-2); margin-block-end: var(--s-5); padding-block-end: var(--s-5); border-block-end: 1px solid var(--line); }
-.composerRow { display: flex; align-items: end; gap: var(--s-3); }
-.composerRow > textarea { flex: 1; }
 
 .members { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s-2); }
 .member { display: flex; align-items: center; gap: var(--s-3); min-block-size: 2rem; }
