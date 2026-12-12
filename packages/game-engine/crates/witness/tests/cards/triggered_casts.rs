@@ -1,0 +1,43 @@
+//! Triggered casts: rebound's next-upkeep free cast, madness's discard
+//! exile cast and miracle's first-draw reveal cast.
+//! CR 400.7, 603.7, 603.11, 607.2a, 616.1, 702.35a, 702.88a, 702.94a.
+use mtg_witness::{record, run_cases};
+
+const TERRAMORPH: &str = record!("17a34f8d-a80f-4331-8be5-06cbb9d10d7b");
+const FIERY_TEMPER: &str = record!("f07bd49d-8e71-4d56-be2a-638514011318");
+const NEONATE: &str = record!("a9a1d92d-150b-48e1-b41b-dd746b7c1626");
+const TIDE: &str = record!("4245ee98-2d4c-49d1-8d07-80760cae2bf9");
+
+#[test]
+fn triggered_cast_scenarios() {
+    run_cases(&[
+        (
+            "rebound exiles a hand cast and casts it free at the next upkeep",
+            &[TERRAMORPH],
+            "0H Terramorph; 0B Forest*4; libs Forest*8",
+            "cast 0; pay 1..=4; to_choice; chk reason=0:SearchLibrary; pick 0; settle_order; chk zone 0=E; to_choice; chk reason=0:OptionalEffect; chk step=Upkeep; chk turn=5; pick 1; to_choice; chk reason=0:SearchLibrary; pick 0; settle_order",
+            "zone 0=G0",
+        ),
+        (
+            "madness exiles a cost discard and casts it for its madness cost",
+            &[FIERY_TEMPER, NEONATE],
+            "0B Insolent Neonate; 0H Fiery Temper; 0B Mountain; libs Forest*8",
+            "act 0; pickc 1; pick 0; pass; chk zone 1=E; to_choice; chk reason=0:OptionalEffect; pick 1; t p1; pay 2; settle",
+            "life 1=37; zone 1=G0",
+        ),
+        (
+            "a declined madness cast puts the exiled card into its owner's graveyard",
+            &[FIERY_TEMPER, NEONATE],
+            "0B Insolent Neonate; 0H Fiery Temper; 0B Mountain; libs Forest*8",
+            "act 0; pickc 1; pick 0; pass; to_choice; chk reason=0:OptionalEffect; pick 0; settle",
+            "life 1=40; zone 1=G0",
+        ),
+        (
+            "miracle reveals the first draw privately and casts it for its miracle cost",
+            &[TIDE, NEONATE],
+            "step=Upkeep; 0L Devastation Tide; 0B Island*2; 1B Insolent Neonate",
+            "to_choice; chk step=Draw; chk reason=0:OptionalEffect; chk private 0=0; recover; flag accept; to_choice; chk reason=0:OptionalEffect; pick 1; pay 1,2; settle",
+            "zone 3=H1; zone 0=G0",
+        ),
+    ]);
+}

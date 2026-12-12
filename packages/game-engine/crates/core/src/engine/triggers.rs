@@ -1022,6 +1022,14 @@ pub enum TriggerEventWitness {
         card: Option<Box<ObjectBefore>>,
         member: EventId,
     },
+    /// CR 603.11, 607.2a: `object`'s own static ability `ability` applied
+    /// to it, matched only by that object's linked trigger.
+    StaticApplied {
+        object: ObjectId,
+        ability: u32,
+        controller_at_match: PlayerId,
+        member: EventId,
+    },
     /// CR 705.2: only a called flip supplies this witness.
     CoinFlip {
         player: PlayerId,
@@ -1341,6 +1349,7 @@ impl TriggerEventWitness {
             }),
             Self::Tapped { object, .. } => Some(object.object),
             Self::TokenEntered { object }
+            | Self::StaticApplied { object, .. }
             | Self::BecameStatus { object, .. }
             | Self::PermanentLeftGame { object, .. } => Some(*object),
             Self::CreatureAttacked { attacker, .. } | Self::AttackerUnblocked { attacker, .. } => {

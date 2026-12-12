@@ -292,6 +292,11 @@ pub enum EventPattern {
     },
     /// CR 705.2: only the flipper wins or loses a called flip.
     CoinFlip { player: PlayerExpr, won: bool },
+    /// CR 603.11, 607.2a: this object's own static ability `ability` was
+    /// applied to it, the event its linked triggered ability names:
+    /// madness's discard replacement exiled it (CR 702.35a) or miracle's
+    /// static revealed it as it was drawn (CR 702.94a).
+    LinkedStaticApplied { ability: u32 },
     /// CR 701.25c-d: a player completes a keyword action, once the process
     /// completes even if some or all of it was impossible. An instruction
     /// of 0 is no event.
@@ -449,6 +454,7 @@ impl EventPattern {
             | Self::Draws { .. }
             | Self::GainsLife { .. }
             | Self::CoinFlip { .. }
+            | Self::LinkedStaticApplied { .. }
             | Self::KeywordAction {
                 subject: ActionSubject::Player(_),
                 ..
@@ -539,6 +545,7 @@ impl EventPattern {
             | Self::Discards { .. }
             | Self::Mills { .. }
             | Self::CoinFlip { .. }
+            | Self::LinkedStaticApplied { .. }
             | Self::KeywordAction { .. }
             | Self::LandPlayed { .. }
             | Self::Moves { .. }
@@ -588,6 +595,7 @@ impl EventPattern {
             Self::Discards { .. } => "discards",
             Self::Mills { .. } => "mills",
             Self::CoinFlip { .. } => "coin_flip",
+            Self::LinkedStaticApplied { .. } => "linked_static_applied",
             Self::KeywordAction { .. } => "keyword_action",
             Self::LandPlayed { .. } => "land_played",
             Self::Moves { .. } => "moves",
@@ -927,6 +935,7 @@ impl EventPattern {
             | Self::Draws { .. }
             | Self::GainsLife { .. }
             | Self::CoinFlip { .. }
+            | Self::LinkedStaticApplied { .. }
             | Self::KeywordAction {
                 subject: ActionSubject::Player(_),
                 ..
@@ -1375,7 +1384,9 @@ fn check_event_branches(
                 "tap for mana requires its own event".into(),
             ));
         }
-        EventPattern::ManaSpent { .. } if depth > 0 => {
+        EventPattern::ManaSpent { .. } | EventPattern::LinkedStaticApplied { .. }
+            if depth > 0 || group.is_some() =>
+        {
             return Err(KirError::Scope(
                 "event requires its own ability slot".into(),
             ));

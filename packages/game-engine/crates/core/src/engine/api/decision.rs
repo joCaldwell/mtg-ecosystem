@@ -98,6 +98,7 @@ fn frame_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
             return txn.payment_order_decision(cast, order);
         }
         Frame::LegendRule { .. } => return txn.legend_request(),
+        Frame::RevealAsDrawn { .. } => return txn.reveal_as_drawn_request(),
         Frame::UntapStep { .. } => return txn.untap_step_request(),
         Frame::BattlefieldEntry { entry } => return txn.battlefield_entry_request(entry),
         Frame::LinkedReturn { group } => return txn.linked_return_request(group),

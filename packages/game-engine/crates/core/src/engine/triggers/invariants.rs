@@ -328,6 +328,8 @@ fn validate_trigger_source(
                 || definition.moves_own_graveyard_card();
             // CR 702.62a: an exile ability triggers there, under its owner.
             let exile = definition.functioning_zone == FunctioningZone::Exile;
+            // CR 603.11, 702.94a: a hand ability triggers there, under its owner.
+            let hand = definition.functioning_zone == FunctioningZone::Hand;
             let (expected, actual) = if graveyard {
                 (
                     FunctioningZone::Graveyard,
@@ -335,6 +337,8 @@ fn validate_trigger_source(
                 )
             } else if exile {
                 (FunctioningZone::Exile, Zone::Exile)
+            } else if hand {
+                (FunctioningZone::Hand, Zone::Hand { owner: fact.owner })
             } else if definition.condition.pattern().casts_source() {
                 (FunctioningZone::Stack, Zone::Stack)
             } else {
@@ -342,7 +346,7 @@ fn validate_trigger_source(
             };
             definition.functioning_zone != expected
                     || fact.zone != actual
-                    || ((graveyard || exile) && controller != fact.owner)
+                    || ((graveyard || exile || hand) && controller != fact.owner)
                     // CR 603.3a: a spell's ability is controlled by the
                     // spell's controller, who may have cast another
                     // player's card (CR 608.2g).
@@ -971,6 +975,17 @@ fn validate_trigger_branch(
                 && txn.state.rules.original_seating.contains(player)
                 && matches!(pattern, EventPattern::Draws { player: expected, .. }
                         if player_in(expected, Some(*player), controller))
+        }
+        TriggerEventWitness::StaticApplied {
+            object,
+            ability,
+            controller_at_match,
+            ..
+        } => {
+            *controller_at_match == controller
+                && source == Some(*object)
+                && matches!(pattern, EventPattern::LinkedStaticApplied { ability: linked } if linked == ability)
+                && death_controller.is_none()
         }
         TriggerEventWitness::CoinFlip {
             player,
@@ -1701,6 +1716,9 @@ fn check_trigger_occurrence(
             member.occurrence == *id && id.batch < txn.state.rules.next_batch_id
         }
         // CR 116.2a: the played land's entry move.
+        (TriggerOccurrenceId::Batch(id), TriggerEventWitness::StaticApplied { member, .. }) => {
+            member.occurrence == *id && id.batch < txn.state.rules.next_batch_id
+        }
         (TriggerOccurrenceId::Batch(id), TriggerEventWitness::Milled { member, .. }) => {
             member.occurrence == *id && id.batch < txn.state.rules.next_batch_id
         }

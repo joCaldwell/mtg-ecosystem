@@ -58,6 +58,13 @@ impl Frame {
                     groups: _,
                     kept: _,
                 }
+                | Frame::RevealAsDrawn {
+                    player: _,
+                    object: _,
+                    batch: _,
+                    ability: _,
+                    resume: _,
+                }
                 | Frame::UntapStep { choice: _ }
                 | Frame::ChooseModes { cast: _ }
                 | Frame::AdditionalCosts { cast: _ }

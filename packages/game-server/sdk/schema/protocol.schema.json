@@ -9082,6 +9082,17 @@
           "provenance": {
             "$ref": "#/definitions/SourceProvenance"
           },
+          "rebound": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/Node"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "CR 702.88a: rebound's stack-functioning static ability. When this\nspell, cast from its controller's hand, would go to the graveyard as\nit resolves, it is exiled instead and creates this delayed trigger,\nwhich captures the exiled card ([`kir::Node::rebound`])."
+          },
           "retrace": {
             "description": "CR 702.81a: this instant or sorcery may also be cast from its owner's\ngraveyard by discarding a land card as an additional cost.",
             "type": "boolean"
@@ -10216,6 +10227,26 @@
               "event",
               "player",
               "won"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 603.11, 607.2a: this object's own static ability `ability` was\napplied to it, the event its linked triggered ability names:\nmadness's discard replacement exiled it (CR 702.35a) or miracle's\nstatic revealed it as it was drawn (CR 702.94a).",
+            "properties": {
+              "ability": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "event": {
+                "const": "linked_static_applied",
+                "type": "string"
+              }
+            },
+            "required": [
+              "event",
+              "ability"
             ],
             "type": "object"
           },
@@ -12484,6 +12515,16 @@
           }
         ]
       },
+      "MoveCause": {
+        "description": "The event that must cause a replaced move.",
+        "oneOf": [
+          {
+            "const": "discard",
+            "description": "CR 701.9a: the card is discarded.",
+            "type": "string"
+          }
+        ]
+      },
       "Node": {
         "description": "Control over verbs. A node is performed in written order (CR 608.2c).",
         "oneOf": [
@@ -13179,6 +13220,56 @@
             "const": "cast",
             "description": "Cast a spell only (CR 601.2).",
             "type": "string"
+          }
+        ]
+      },
+      "PlayCost": {
+        "description": "CR 118.9, 601.2b, 601.2f: what a resolution cast pays in place of its\nmana cost. Any alternative excludes every other alternative cost\n(CR 118.9a); additional costs and increases still apply (CR 118.9d).",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "cost": {
+                "const": "printed",
+                "type": "string"
+              }
+            },
+            "required": [
+              "cost"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "\"Without paying its mana cost\": X is 0 (CR 107.3b).",
+            "properties": {
+              "cost": {
+                "const": "free",
+                "type": "string"
+              }
+            },
+            "required": [
+              "cost"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "\"By paying [mana] rather than its mana cost\"; the alternative\nincludes no X, so X is 0 (CR 107.3b).",
+            "properties": {
+              "cost": {
+                "const": "alternative",
+                "type": "string"
+              },
+              "mana": {
+                "$ref": "#/definitions/ManaCost"
+              }
+            },
+            "required": [
+              "cost",
+              "mana"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -14147,6 +14238,17 @@
             "properties": {
               "affects": {
                 "$ref": "#/definitions/Scope"
+              },
+              "cause": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/MoveCause"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "CR 702.35a: the move is replaced only when this event causes it."
               },
               "event": {
                 "const": "move",
@@ -15532,6 +15634,20 @@
             "required": [
               "rule",
               "player"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 702.94a: its owner may reveal this card as they draw it, if it is\nthe first card they drew this turn. It functions in hand.",
+            "properties": {
+              "rule": {
+                "const": "reveal_as_drawn",
+                "type": "string"
+              }
+            },
+            "required": [
+              "rule"
             ],
             "type": "object"
           },
@@ -17426,13 +17542,16 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 608.2g, 601.2a-i, 305.2a-b: the controller may cast (or play) one\ncard of `what`, or with `any_number` each in turn, while this\ninstruction resolves. A cast spell becomes the topmost object and no\nplayer receives priority; without its mana cost, X is 0 and no other\nalternative cost applies (CR 107.3b, 118.9a).",
+            "description": "CR 608.2g, 601.2a-i, 305.2a-b: the controller may cast (or play) one\ncard of `what`, or with `any_number` each in turn, while this\ninstruction resolves. A cast spell becomes the topmost object and no\nplayer receives priority. `cost` is what it pays in place of its\nmana cost ([`PlayCost`]).",
             "properties": {
               "action": {
                 "$ref": "#/definitions/PlayAction"
               },
               "any_number": {
                 "type": "boolean"
+              },
+              "cost": {
+                "$ref": "#/definitions/PlayCost"
               },
               "graveyard_exile": {
                 "description": "CR 614.1a: \"if that spell would be put into a graveyard, exile it\ninstead\" for each spell cast this way.",
@@ -17444,9 +17563,6 @@
               },
               "what": {
                 "$ref": "#/definitions/SetExpr"
-              },
-              "without_mana_cost": {
-                "type": "boolean"
               }
             },
             "required": [
@@ -28345,6 +28461,27 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 603.11, 607.2a: this object's own static ability `ability` was\napplied to it, the event its linked triggered ability names:\nmadness's discard replacement exiled it (CR 702.35a) or miracle's\nstatic revealed it as it was drawn (CR 702.94a).",
+            "properties": {
+              "ability": {
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "event": {
+                "const": "linked_static_applied",
+                "type": "string"
+              }
+            },
+            "required": [
+              "event",
+              "ability"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 701.25c-d: a player completes a keyword action, once the process\ncompletes even if some or all of it was impossible. An instruction\nof 0 is no event.",
             "properties": {
               "action": {
@@ -31270,6 +31407,16 @@
           }
         ]
       },
+      "MoveCause": {
+        "description": "The event that must cause a replaced move.",
+        "oneOf": [
+          {
+            "const": "discard",
+            "description": "CR 701.9a: the card is discarded.",
+            "type": "string"
+          }
+        ]
+      },
       "MoveSubject": {
         "description": "CR 611.2c, 400.7: the class is read at each move. A damage result\nlimits membership to the incarnations hit by the indicated step.",
         "oneOf": [
@@ -32341,6 +32488,56 @@
             "const": "cast",
             "description": "Cast a spell only (CR 601.2).",
             "type": "string"
+          }
+        ]
+      },
+      "PlayCost": {
+        "description": "CR 118.9, 601.2b, 601.2f: what a resolution cast pays in place of its\nmana cost. Any alternative excludes every other alternative cost\n(CR 118.9a); additional costs and increases still apply (CR 118.9d).",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "cost": {
+                "const": "printed",
+                "type": "string"
+              }
+            },
+            "required": [
+              "cost"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "\"Without paying its mana cost\": X is 0 (CR 107.3b).",
+            "properties": {
+              "cost": {
+                "const": "free",
+                "type": "string"
+              }
+            },
+            "required": [
+              "cost"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "\"By paying [mana] rather than its mana cost\"; the alternative\nincludes no X, so X is 0 (CR 107.3b).",
+            "properties": {
+              "cost": {
+                "const": "alternative",
+                "type": "string"
+              },
+              "mana": {
+                "$ref": "#/definitions/ManaCost"
+              }
+            },
+            "required": [
+              "cost",
+              "mana"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -34305,6 +34502,17 @@
               "affects": {
                 "$ref": "#/definitions/Scope"
               },
+              "cause": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/MoveCause"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "CR 702.35a: the move is replaced only when this event causes it."
+              },
               "event": {
                 "const": "move",
                 "type": "string"
@@ -36051,6 +36259,20 @@
             "required": [
               "rule",
               "player"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 702.94a: its owner may reveal this card as they draw it, if it is\nthe first card they drew this turn. It functions in hand.",
+            "properties": {
+              "rule": {
+                "const": "reveal_as_drawn",
+                "type": "string"
+              }
+            },
+            "required": [
+              "rule"
             ],
             "type": "object"
           },
@@ -38159,13 +38381,16 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 608.2g, 601.2a-i, 305.2a-b: the controller may cast (or play) one\ncard of `what`, or with `any_number` each in turn, while this\ninstruction resolves. A cast spell becomes the topmost object and no\nplayer receives priority; without its mana cost, X is 0 and no other\nalternative cost applies (CR 107.3b, 118.9a).",
+            "description": "CR 608.2g, 601.2a-i, 305.2a-b: the controller may cast (or play) one\ncard of `what`, or with `any_number` each in turn, while this\ninstruction resolves. A cast spell becomes the topmost object and no\nplayer receives priority. `cost` is what it pays in place of its\nmana cost ([`PlayCost`]).",
             "properties": {
               "action": {
                 "$ref": "#/definitions/PlayAction"
               },
               "any_number": {
                 "type": "boolean"
+              },
+              "cost": {
+                "$ref": "#/definitions/PlayCost"
               },
               "graveyard_exile": {
                 "description": "CR 614.1a: \"if that spell would be put into a graveyard, exile it\ninstead\" for each spell cast this way.",
@@ -38177,9 +38402,6 @@
               },
               "what": {
                 "$ref": "#/definitions/SetExpr"
-              },
-              "without_mana_cost": {
-                "type": "boolean"
               }
             },
             "required": [
@@ -47375,6 +47597,27 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 603.11, 607.2a: this object's own static ability `ability` was\napplied to it, the event its linked triggered ability names:\nmadness's discard replacement exiled it (CR 702.35a) or miracle's\nstatic revealed it as it was drawn (CR 702.94a).",
+            "properties": {
+              "ability": {
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "event": {
+                "const": "linked_static_applied",
+                "type": "string"
+              }
+            },
+            "required": [
+              "event",
+              "ability"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 701.25c-d: a player completes a keyword action, once the process\ncompletes even if some or all of it was impossible. An instruction\nof 0 is no event.",
             "properties": {
               "action": {
@@ -50300,6 +50543,16 @@
           }
         ]
       },
+      "MoveCause": {
+        "description": "The event that must cause a replaced move.",
+        "oneOf": [
+          {
+            "const": "discard",
+            "description": "CR 701.9a: the card is discarded.",
+            "type": "string"
+          }
+        ]
+      },
       "MoveSubject": {
         "description": "CR 611.2c, 400.7: the class is read at each move. A damage result\nlimits membership to the incarnations hit by the indicated step.",
         "oneOf": [
@@ -51371,6 +51624,56 @@
             "const": "cast",
             "description": "Cast a spell only (CR 601.2).",
             "type": "string"
+          }
+        ]
+      },
+      "PlayCost": {
+        "description": "CR 118.9, 601.2b, 601.2f: what a resolution cast pays in place of its\nmana cost. Any alternative excludes every other alternative cost\n(CR 118.9a); additional costs and increases still apply (CR 118.9d).",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "cost": {
+                "const": "printed",
+                "type": "string"
+              }
+            },
+            "required": [
+              "cost"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "\"Without paying its mana cost\": X is 0 (CR 107.3b).",
+            "properties": {
+              "cost": {
+                "const": "free",
+                "type": "string"
+              }
+            },
+            "required": [
+              "cost"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "\"By paying [mana] rather than its mana cost\"; the alternative\nincludes no X, so X is 0 (CR 107.3b).",
+            "properties": {
+              "cost": {
+                "const": "alternative",
+                "type": "string"
+              },
+              "mana": {
+                "$ref": "#/definitions/ManaCost"
+              }
+            },
+            "required": [
+              "cost",
+              "mana"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -53416,6 +53719,17 @@
               "affects": {
                 "$ref": "#/definitions/Scope"
               },
+              "cause": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/MoveCause"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "CR 702.35a: the move is replaced only when this event causes it."
+              },
               "event": {
                 "const": "move",
                 "type": "string"
@@ -55128,6 +55442,20 @@
             "required": [
               "rule",
               "player"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 702.94a: its owner may reveal this card as they draw it, if it is\nthe first card they drew this turn. It functions in hand.",
+            "properties": {
+              "rule": {
+                "const": "reveal_as_drawn",
+                "type": "string"
+              }
+            },
+            "required": [
+              "rule"
             ],
             "type": "object"
           },
@@ -57252,13 +57580,16 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 608.2g, 601.2a-i, 305.2a-b: the controller may cast (or play) one\ncard of `what`, or with `any_number` each in turn, while this\ninstruction resolves. A cast spell becomes the topmost object and no\nplayer receives priority; without its mana cost, X is 0 and no other\nalternative cost applies (CR 107.3b, 118.9a).",
+            "description": "CR 608.2g, 601.2a-i, 305.2a-b: the controller may cast (or play) one\ncard of `what`, or with `any_number` each in turn, while this\ninstruction resolves. A cast spell becomes the topmost object and no\nplayer receives priority. `cost` is what it pays in place of its\nmana cost ([`PlayCost`]).",
             "properties": {
               "action": {
                 "$ref": "#/definitions/PlayAction"
               },
               "any_number": {
                 "type": "boolean"
+              },
+              "cost": {
+                "$ref": "#/definitions/PlayCost"
               },
               "graveyard_exile": {
                 "description": "CR 614.1a: \"if that spell would be put into a graveyard, exile it\ninstead\" for each spell cast this way.",
@@ -57270,9 +57601,6 @@
               },
               "what": {
                 "$ref": "#/definitions/SetExpr"
-              },
-              "without_mana_cost": {
-                "type": "boolean"
               }
             },
             "required": [
