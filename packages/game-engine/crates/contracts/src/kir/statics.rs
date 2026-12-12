@@ -125,6 +125,9 @@ pub enum StaticEffect {
     EntersWithCounters {
         kind: CounterKind,
         count: Quantity,
+        /// CR 400.7d, 614.12: the cast of the incoming permanent spell.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        condition: Option<Cond>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         per: Option<SetExpr>,
     },
@@ -2053,16 +2056,13 @@ pub fn granted_activated_supported(affects: &Scope, a: &crate::ActivatedAbility)
 /// reflexive trigger in its program (CR 603.7, 603.12; their creators are
 /// keyed by printed ability) are not granted.
 pub fn granted_triggered_supported(condition: Option<&Cond>, a: &crate::TriggeredAbility) -> bool {
-    condition.is_none()
-        && a.functioning_zone == crate::FunctioningZone::Battlefield
-        && held_trigger_supported(a)
+    condition.is_none() && held_trigger_supported(a, crate::FunctioningZone::Battlefield)
 }
 
 /// CR 114.4: an emblem's triggered ability functions in the command zone
 /// and is held as a granted one is, with the emblem as its source.
 pub fn emblem_triggered_supported(a: &crate::TriggeredAbility) -> bool {
-    a.functioning_zone == crate::FunctioningZone::Command
-        && held_trigger_supported(a)
+    held_trigger_supported(a, crate::FunctioningZone::Command)
         && a.condition.match_if().is_none()
         && !a.condition.pattern().alternatives().any(|event| {
             event.casts_source()
@@ -2119,14 +2119,17 @@ pub fn emblem_static_supported(a: &crate::StaticAbility) -> bool {
         }
 }
 
-/// A triggered ability held by an object that is not its printed source:
-/// no chapter, mode, intervening condition or turn limit, and an event a
-/// non-attachment source checks.
-fn held_trigger_supported(a: &crate::TriggeredAbility) -> bool {
-    !granted_program_creates_trigger(&a.program)
+/// CR 113.10a, 603.4: a held trigger lacks a printed ability index for
+/// turn limits. Only grants in exile support an intervening condition.
+pub(super) fn held_trigger_supported(
+    a: &crate::TriggeredAbility,
+    zone: crate::FunctioningZone,
+) -> bool {
+    a.functioning_zone == zone
+        && !granted_program_creates_trigger(&a.program)
         && a.chapter.is_none()
         && a.modal.is_none()
-        && a.condition.intervening_if().is_none()
+        && (zone == crate::FunctioningZone::Exile || a.condition.intervening_if().is_none())
         && !a.condition.once_each_turn()
         && !a.condition.your_turn()
         // CR 113.7a, 303.4: the source is the holder, never an Aura, so the
@@ -2280,8 +2283,16 @@ impl crate::StaticAbility {
                     invalid("entry-counters:unlinked-cost")
                 }
             }
-            StaticEffect::EntersWithCounters { kind, count, per } => {
+            StaticEffect::EntersWithCounters {
+                kind,
+                count,
+                per,
+                condition,
+            } => {
                 if on_battlefield
+                    && condition
+                        .as_ref()
+                        .is_none_or(|cond| per.is_none() && cond.entry_cast_test().is_some())
                     && kind.admitted()
                     && *count > Quantity::zero()
                     && per.as_ref().is_none_or(|set| {

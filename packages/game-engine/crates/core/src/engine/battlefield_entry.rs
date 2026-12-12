@@ -701,7 +701,35 @@ fn own_entry_statics(
     // one contained placement per kind.
     for ability in &definition.static_abilities {
         let (kind, count) = match &ability.effect {
-            StaticEffect::EntersWithCounters { kind, count, per } => {
+            StaticEffect::EntersWithCounters {
+                kind,
+                count,
+                per,
+                condition,
+            } => {
+                if let Some(condition) = condition {
+                    // CR 400.7d, 614.12: only this entrant's spell can
+                    // supply a cast. A copy that was never cast has no row.
+                    let (query, positive) = condition
+                        .entry_cast_test()
+                        .ok_or("invalid entry counter condition")?;
+                    let cast = modifiers
+                        .resolving_spell
+                        .map(|id| txn.entry(id))
+                        .transpose()?
+                        .filter(|spell| spell.source == Some(previous) && spell.kind.is_spell())
+                        .map(|spell| spell.id);
+                    let observed = txn.read_history(
+                        query,
+                        history_query::HistoryContext {
+                            cast,
+                            ..history_query::HistoryContext::for_controller(entrant.controller)
+                        },
+                    )?;
+                    if (observed > Quantity::zero()) != positive {
+                        continue;
+                    }
+                }
                 let mut count = count.clone();
                 if let Some(set) = per {
                     // CR 614.12: use the common prior occupancy, relative

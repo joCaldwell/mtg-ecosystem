@@ -1704,7 +1704,19 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         }
         E::Variant52(e) => {
             reads_only(s, &["action", "who", "times"])?;
-            keyword_actions::lower(cx, e.action, &e.who, e.times.as_deref())
+            keyword_actions::lower(cx, e.action.as_str(), &e.who, e.times.as_deref(), |cx| {
+                keyword_actions::once(cx, e.action)
+            })
+        }
+        E::TimeTravel(e) => {
+            reads_only(s, &["who", "times"])?;
+            keyword_actions::lower(
+                cx,
+                "time-travel",
+                &e.who,
+                e.times.as_deref(),
+                keyword_actions::time_travel,
+            )
         }
         E::Fight(e) => {
             reads_only(s, &["a", "b"])?;
@@ -1865,7 +1877,7 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         }
         E::GainAbilities(e) => {
             reads_only(s, &["what", "abilities", "duration"])?;
-            gain_abilities::lower(cx, &e.what, &e.abilities, required(name, &e.duration)?)
+            gain_abilities::lower(cx, &e.what, &e.abilities, e.duration.as_deref())
         }
         E::Regenerate(e) => {
             reads_only(s, &["what"])?;
@@ -1932,7 +1944,6 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         | E::VillainousChoice(_)
         | E::PayCost(_)
         | E::GrantLookPermission(_)
-        | E::TimeTravel(_)
         | E::AssembleContraption(_)
         | E::ChaosEnsues(_)
         | E::Behold(_)

@@ -768,6 +768,23 @@ impl Checker<'_> {
     }
 }
 
+impl Cond {
+    /// CR 400.7d, 614.12: only a fixed entry placement reads this cast
+    /// test. The ordinary entry site has no completing spell binding.
+    pub fn entry_cast_test(&self) -> Option<(&HistoryQuery, bool)> {
+        let (test, positive) = match self {
+            Cond::Not { condition } => (condition.as_ref(), false),
+            _ => (self, true),
+        };
+        let Cond::Compare { left, cmp, right } = test else {
+            return None;
+        };
+        let (query, value) = committed_cast(left, *cmp, right)?;
+        (*query == HistoryQuery::own_cast_from(HistoryZone::OwnHand) && *value == Quantity::from(1))
+            .then_some((query, positive))
+    }
+}
+
 /// A committed-cast comparison, the only form a committed-cast query has.
 fn committed_cast<'a>(
     left: &'a Amount,

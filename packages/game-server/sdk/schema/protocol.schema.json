@@ -10193,7 +10193,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 113.10a, 603.1: a triggered ability; it functions on the\nbattlefield, and its source is the object that has it.",
+            "description": "CR 113.10a, 603.1: a triggered ability whose source is the\nobject that has it, in the ability's functioning zone.",
             "properties": {
               "ability": {
                 "$ref": "#/definitions/TriggeredAbility"
@@ -14504,6 +14504,17 @@
               "enters_with_counters": {
                 "additionalProperties": false,
                 "properties": {
+                  "condition": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/definitions/Cond"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "CR 400.7d, 614.12: the cast of the incoming permanent spell."
+                  },
                   "count": {
                     "$ref": "#/definitions/ExactQuantity"
                   },
@@ -27881,7 +27892,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 113.10a, 603.1: a triggered ability; it functions on the\nbattlefield, and its source is the object that has it.",
+            "description": "CR 113.10a, 603.1: a triggered ability whose source is the\nobject that has it, in the ability's functioning zone.",
             "properties": {
               "ability": {
                 "$ref": "#/definitions/TriggeredAbility"
@@ -34169,6 +34180,17 @@
               "enters_with_counters": {
                 "additionalProperties": false,
                 "properties": {
+                  "condition": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/definitions/Cond"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "CR 400.7d, 614.12: the cast of the incoming permanent spell."
+                  },
                   "count": {
                     "$ref": "#/definitions/ExactQuantity"
                   },
@@ -46015,7 +46037,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 113.10a, 603.1: a triggered ability; it functions on the\nbattlefield, and its source is the object that has it.",
+            "description": "CR 113.10a, 603.1: a triggered ability whose source is the\nobject that has it, in the ability's functioning zone.",
             "properties": {
               "ability": {
                 "$ref": "#/definitions/TriggeredAbility"
@@ -52350,6 +52372,17 @@
               "enters_with_counters": {
                 "additionalProperties": false,
                 "properties": {
+                  "condition": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/definitions/Cond"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "CR 400.7d, 614.12: the cast of the incoming permanent spell."
+                  },
                   "count": {
                     "$ref": "#/definitions/ExactQuantity"
                   },

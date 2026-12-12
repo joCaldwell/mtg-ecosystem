@@ -170,16 +170,7 @@ fn collect_pass(
                     }
                     // CR 702.62a, 108.4a: a face-up exiled card observes
                     // through its exile abilities under its owner.
-                    Zone::Exile
-                        if object.exiled_face_down.is_none()
-                            && observers
-                                .copiable_definition(object.id)?
-                                .triggered
-                                .iter()
-                                .any(|ability| {
-                                    ability.functioning_zone == FunctioningZone::Exile
-                                }) =>
-                    {
+                    Zone::Exile if object.exiled_face_down.is_none() => {
                         observers
                             .state
                             .rules

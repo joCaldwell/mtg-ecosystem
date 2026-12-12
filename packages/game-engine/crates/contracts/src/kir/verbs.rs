@@ -353,8 +353,8 @@ pub enum GrantedAbility {
     Mana(crate::ManaAbility),
     /// CR 113.10a, 602.1: an activated ability that uses the stack.
     Activated(crate::ActivatedAbility),
-    /// CR 113.10a, 603.1: a triggered ability; it functions on the
-    /// battlefield, and its source is the object that has it.
+    /// CR 113.10a, 603.1: a triggered ability whose source is the
+    /// object that has it, in the ability's functioning zone.
     Triggered(crate::TriggeredAbility),
 }
 
@@ -818,6 +818,19 @@ impl ContinuousKind {
         until: &Until,
     ) -> Option<&'static str> {
         let kind = Self::of(what, changes);
+        // CR 611.2a, 400.7: a grant with no stated duration stays
+        // with the captured card until it leaves exile.
+        if kind == Self::Grant
+            && matches!(
+                what,
+                SetExpr::LiveResult {
+                    zone: super::ResultZone::Exile,
+                    ..
+                }
+            )
+        {
+            return (*until != Until::Indefinite).then_some("exile grant duration");
+        }
         if !kind.admits_until(until) {
             return Some(match kind {
                 Self::Control => "gain control duration",

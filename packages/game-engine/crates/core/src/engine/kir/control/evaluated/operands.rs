@@ -1084,23 +1084,18 @@ fn nested_continuous_kind(
             Resolved::Absent(_) => return Ok(None),
         },
     };
-    // CR 400.7, 611.2c, 702.26e: only battlefield incarnations, or the
-    // spell a checked target names, present as the effect begins are
-    // captured. The set is fixed whatever the members are now: a
-    // creature-type addition applies to a member only while it is a
-    // creature (CR 205.3d, `layers/types.rs`).
-    // CR 400.7a, 400.7h: the spells an earlier cast step's cards became.
-    let stack_result = matches!(
-        what,
-        SetExpr::LiveResult {
-            zone: ResultZone::Stack,
-            ..
-        }
-    );
+    // CR 400.7, 611.2c, 702.26e: capture the current incarnation in
+    // the result zone, otherwise a present permanent or targeted spell.
     targets.retain(|target| {
-        txn.current(*target)
-            .is_ok_and(|o| o.present_on_battlefield() || (stack_result && o.zone == Zone::Stack))
-            || spell.is_some_and(|spell| spell.source == Some(*target))
+        txn.current(*target).is_ok_and(|o| match what {
+            SetExpr::LiveResult { zone, .. } => {
+                o.zone == RulesTxn::result_zone(*zone) && o.exiled_face_down.is_none()
+            }
+            _ => {
+                o.present_on_battlefield()
+                    || spell.is_some_and(|spell| spell.source == Some(*target))
+            }
+        })
     });
     // CR 701.47a: "If it isn't a [subtype], it becomes a [subtype]". The
     // checker admits creature-type additions alone only from amass's bound

@@ -679,12 +679,35 @@ pub(crate) fn lower_static(
         S::EntersWithCounters(x) => {
             if !crate::references::names_source(&x.what)
                 || x.additional.is_some()
-                || x.condition.is_some()
-                || x.condition_kind.is_some()
                 || x.bindings.is_some()
             {
                 return Err(gap("enters-with-counters"));
             }
+            let condition = match (x.condition.as_deref(), x.condition_kind) {
+                (None, None) => None,
+                (Some(clause), Some(ast::SentenceConditionKind::If))
+                    if x.multiplier.is_none() && matches!(&*x.count, ast::Amount::Fixed(_)) =>
+                {
+                    let (test, negate) = match clause {
+                        ast::Condition::Not(not) => (not.of.as_ref(), true),
+                        _ => (clause, false),
+                    };
+                    if !matches!(test, ast::Condition::WasCast(cast) if crate::compose::condition::own_hand_cast(cast))
+                    {
+                        return Err(gap("enters-with-counters:condition"));
+                    }
+                    let cast = kir::HistoryQuery::own_cast_from(HistoryZone::OwnHand)
+                        .compare(kir::Cmp::AtLeast, 1.into());
+                    Some(if negate {
+                        Cond::Not {
+                            condition: Box::new(cast),
+                        }
+                    } else {
+                        cast
+                    })
+                }
+                _ => return Err(gap("enters-with-counters:condition")),
+            };
             let kind = object_counter_kind(&x.counter.r#type)
                 .map_err(|_| gap("enters-with-counters:kind"))?;
             if matches!(&*x.count, ast::Amount::X(_)) && x.multiplier.is_none() {
@@ -744,7 +767,12 @@ pub(crate) fn lower_static(
             };
             ability(
                 Battlefield,
-                StaticEffect::EntersWithCounters { kind, count, per },
+                StaticEffect::EntersWithCounters {
+                    kind,
+                    count,
+                    per,
+                    condition,
+                },
             )
         }
         S::EntersWithCounterChoice(_) => return Err(gap("enters-with-counter-choice")),

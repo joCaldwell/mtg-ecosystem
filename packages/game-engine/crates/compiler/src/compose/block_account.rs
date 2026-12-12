@@ -1098,6 +1098,7 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
                 | E::Shuffle(_)
                 | E::ShuffleIntoLibrary(_)
                 | E::Simultaneous(_)
+                | E::TimeTravel(_)
                 | E::Variant52(_)
                 | E::Variant99(_)
                 | E::Variant104(_)

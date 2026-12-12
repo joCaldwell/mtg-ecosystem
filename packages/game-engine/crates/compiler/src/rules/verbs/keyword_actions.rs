@@ -4,15 +4,13 @@ use super::*;
 
 pub(super) fn lower(
     cx: &mut StepCx<'_>,
-    action: ast::EffectVariant52Action,
+    action: &str,
     who: &ast::PlayerRef,
     times: Option<&ast::Amount>,
+    once: impl Fn(&mut StepCx<'_>) -> kir::Node,
 ) -> Result<Instruction, Failure> {
     if !matches!(who, ast::PlayerRef::You(_)) {
-        return Err(step(
-            "keyword-action",
-            &format!("{}:actor", action.as_str()),
-        ));
+        return Err(step("keyword-action", &format!("{action}:actor")));
     }
     // CR 608.2c: a printed fixed count ("investigate twice", "proliferate
     // twice") performs the action that many times in the printed order, each
@@ -25,21 +23,15 @@ pub(super) fn lower(
     let count = match times {
         None => 1,
         Some(ast::Amount::Fixed(n)) if n.value >= 2 => usize::try_from(n.value)
-            .map_err(|_| step("keyword-action", &format!("{}:count", action.as_str())))?,
+            .map_err(|_| step("keyword-action", &format!("{action}:count")))?,
         Some(ast::Amount::Fixed(_)) => {
-            return Err(step(
-                "keyword-action",
-                &format!("{}:count", action.as_str()),
-            ));
+            return Err(step("keyword-action", &format!("{action}:count")));
         }
         Some(_) => {
-            return Err(step(
-                "keyword-action",
-                &format!("{}:count_not_fixed", action.as_str()),
-            ));
+            return Err(step("keyword-action", &format!("{action}:count_not_fixed")));
         }
     };
-    let mut nodes: Vec<kir::Node> = (0..count).map(|_| once(cx, action)).collect();
+    let mut nodes: Vec<kir::Node> = (0..count).map(|_| once(cx)).collect();
     let node = if count == 1 {
         nodes.pop().expect("one lowering")
     } else {
@@ -51,8 +43,77 @@ pub(super) fn lower(
     })
 }
 
+/// CR 701.56a: choose the objects together, then decide separately
+/// whether to put or remove a time counter on each chosen incarnation.
+pub(super) fn time_travel(cx: &mut StepCx<'_>) -> kir::Node {
+    use kir::{ChoiceBy, ChoiceDomain, CounterKind, Domain, Node, ZoneExpr};
+    let player = PlayerExpr::you(cx.context);
+    let objects = cx.vars.bind();
+    let member = cx.vars.bind();
+    let object = Ref::BoundVar { id: member.id() };
+    let mut suspended = Pred::suspended();
+    suspended.0.push(Atom::OwnedBy {
+        player: player.clone(),
+    });
+    let eligible = SetExpr::Union {
+        parts: vec![
+            SetExpr::battlefield(Pred(vec![
+                Atom::ControlledBy {
+                    player: player.clone(),
+                },
+                Atom::Counters {
+                    counter: Some(CounterKind::Time),
+                    cmp: Cmp::AtLeast,
+                    value: 1.into(),
+                },
+            ])),
+            SetExpr::Matching {
+                zone: ZoneExpr::Exile,
+                filter: suspended,
+            },
+        ],
+    };
+    let chooser = ChoiceBy::decision(player);
+    Node::Choose {
+        var: objects.id(),
+        chooser: chooser.clone(),
+        domain: ChoiceDomain::Objects {
+            set: eligible.clone(),
+            minimum: Amount::fixed(0),
+            maximum: Amount::Count { set: eligible },
+        },
+        body: Box::new(Node::ForEach {
+            var: member.id(),
+            over: Domain::Objects {
+                set: SetExpr::Pool {
+                    pool: Ref::BoundVar { id: objects.id() },
+                },
+            },
+            body: Box::new(Node::Choose {
+                var: cx.vars.bind().id(),
+                chooser,
+                domain: ChoiceDomain::Instructions {
+                    options: vec![
+                        Node::Do(Verb::put_counters(
+                            SetExpr::One { object },
+                            CounterKind::Time,
+                            Amount::fixed(1),
+                        )),
+                        Node::Do(Verb::RemoveCounters {
+                            from: object,
+                            counter: CounterKind::Time,
+                            amount: 1.into(),
+                        }),
+                    ],
+                },
+                body: Box::new(Node::Seq(vec![])),
+            }),
+        }),
+    }
+}
+
 /// One performance of a keyword action by its controller.
-fn once(cx: &mut StepCx<'_>, action: ast::EffectVariant52Action) -> kir::Node {
+pub(super) fn once(cx: &mut StepCx<'_>, action: ast::EffectVariant52Action) -> kir::Node {
     use ast::EffectVariant52Action as Action;
     let player = PlayerExpr::you(cx.context);
     match action {

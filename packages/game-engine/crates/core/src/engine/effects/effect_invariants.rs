@@ -996,6 +996,13 @@ fn valid_continuous_capture(
     what: &SetExpr,
     targets: &[ObjectId],
 ) -> bool {
+    let exiled = matches!(
+        what,
+        SetExpr::LiveResult {
+            zone: mtg_contracts::kir::ResultZone::Exile,
+            ..
+        }
+    );
     !targets.is_empty()
         && txn.valid_set_effect_targets(effect, targets)
         && targets.iter().all(|id| {
@@ -1007,7 +1014,11 @@ fn valid_continuous_capture(
                 |current| {
                     id.incarnation < current.id.incarnation
                         || (current.id == *id
-                            && matches!(current.zone, Zone::Battlefield | Zone::Stack))
+                            && if exiled {
+                                current.zone == Zone::Exile && current.exiled_face_down.is_none()
+                            } else {
+                                matches!(current.zone, Zone::Battlefield | Zone::Stack)
+                            })
                 },
             )
         })
@@ -1032,6 +1043,7 @@ fn valid_continuous_capture(
             // CR 603.7c, 611.2c: the admitted delayed continuous effect
             // captures one event object. Replay proves its exact identity.
             SetExpr::Captured {} => targets.len() == 1,
+            SetExpr::LiveResult { .. } if exiled => true,
             // CR 115.3, 608.2b: distinct members of the announced group, at
             // most one per slot, or any number from a variable occurrence's
             // sole slot (CR 601.2c).

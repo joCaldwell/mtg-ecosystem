@@ -403,6 +403,13 @@ pub fn matches_zone_pred(
                 Tri::No
             }
         }
+        ZoneExpr::Exile => {
+            if object.zone() == Zone::Exile && !object.is_token() {
+                matches_pred(object, you, pred)
+            } else {
+                Tri::No
+            }
+        }
         ZoneExpr::Graveyards => {
             if matches!(object.zone(), Zone::Graveyard { .. }) && !object.is_token() {
                 matches_pred(object, you, pred)

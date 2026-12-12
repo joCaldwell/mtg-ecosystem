@@ -124,6 +124,9 @@ impl VerbDesc for Counters {
                 {
                     Ok(Tiers::EXECUTES)
                 }
+                Ref::BoundVar { .. } if counter.admitted() && *amount > Quantity::zero() => {
+                    Ok(Tiers::EXECUTES)
+                }
                 _ => unaudited("counter removal recipient or amount"),
             },
             _ => foreign(verb),
@@ -133,7 +136,7 @@ impl VerbDesc for Counters {
     fn nested(&self, _walk: &Walk<'_, '_>, verb: &Verb) -> Result<(), KirError> {
         match verb {
             Verb::GiveCounters { .. } => unaudited("keyword action needs a top-level instruction"),
-            Verb::RemoveCounters { .. } => unaudited("counter removal needs a direct instruction"),
+            Verb::RemoveCounters { .. } => Ok(()),
             _ => nested_default(verb),
         }
     }

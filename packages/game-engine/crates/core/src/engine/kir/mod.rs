@@ -213,7 +213,9 @@ fn execute_kernel(
     {
         return txn.move_resolving_spell(frame, source_block, to);
     }
-    if node.verb().is_some_and(Verb::is_evaluated) {
+    if node.verb().is_some_and(Verb::is_evaluated)
+        || matches!(node, Node::Do(Verb::RemoveCounters { .. }))
+    {
         return txn.begin_kernel_control(frame);
     }
     if !matches!(node, Node::Do(_)) {
@@ -267,11 +269,6 @@ fn execute_kernel(
             counter,
             amount,
         } => txn.give_counters(frame, &player, counter, &amount, source_block),
-        Verb::RemoveCounters {
-            from,
-            counter,
-            amount,
-        } => txn.remove_counters(frame, &from, &counter, &amount, source_block),
         Verb::Fight { first, second } => txn.execute_fight(frame, &first, &second, source_block),
         Verb::Attach {
             what: Ref::Source,
@@ -341,7 +338,7 @@ fn kernel_set(
     filter: &Pred,
 ) -> Result<(Vec<ObjectId>, bool), String> {
     let graveyards = match zone {
-        ZoneExpr::Battlefield => false,
+        ZoneExpr::Battlefield | ZoneExpr::Exile => false,
         ZoneExpr::Graveyards => true,
         _ => return Err("kernel set zone has no audited evaluation".into()),
     };
@@ -406,7 +403,9 @@ fn kernel_set(
     };
     let mut objects = Vec::new();
     for object in txn.state.rules.objects.values() {
+        // CR 406.3: a public choice never inspects a face-down exiled card.
         if excluded.contains(&object.id)
+            || object.exiled_face_down.is_some()
             || !crate::query::matches_zone_pred(&txn.object_facts(object), you, zone, filter)
                 .is_yes()
         {

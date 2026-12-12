@@ -1243,3 +1243,31 @@ fn library_prefix_revealed_otherwise_shuffle_replacement_coin_flip_and_keyword_c
         );
     }
 }
+
+/// CR 602.5d, 701.56a: isolate the pinned activation for this check
+/// only. The unrelated attack scan must still refuse the whole card.
+#[test]
+fn repeated_time_travel_activation() {
+    let raw = fx!("23af0a0a-1d12-47c7-b191-2bd3f84eea93");
+    assert!(matches!(
+        compile(CURRENT, raw),
+        CompileResult::Unsupported { .. }
+    ));
+    let activation = edit_source(raw, |row| {
+        let result = &mut row["faces"][0]["result"];
+        for field in ["lines", "abilities"] {
+            result[field].as_array_mut().unwrap().remove(0);
+        }
+        row["source"]["oracle_text"] = result["lines"][0]["text"].clone();
+    });
+    let CompileResult::Lowered { definition } = compile(CURRENT, &activation) else {
+        panic!("{:?}", compile(CURRENT, &activation))
+    };
+    let ability = &definition.activated[0];
+    assert_eq!(ability.program.timing, SpellTiming::MainPhase);
+    let cost = ability.cost.mana_only().unwrap();
+    assert!(cost.generic == Quantity::from(7) && cost.colored.is_empty());
+    assert!(
+        matches!(&ability.program.instructions[..], [Instruction::Kernel { node: kir::Node::Seq(actions), .. }] if actions.len() == 3 && actions.iter().all(|action| matches!(action, kir::Node::Choose { .. })))
+    );
+}

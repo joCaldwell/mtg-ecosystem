@@ -398,6 +398,7 @@ impl<'a> Paths<'a> {
                 (self.effect(consumer), field),
                 (Some(ast::Effect::MoveZone(_)), "what")
                     | (Some(ast::Effect::PutCounters(_)), "on")
+                    | (Some(ast::Effect::GainAbilities(_)), "what")
                     | (Some(ast::Effect::GrantPlayPermission(_)), "permission")
                     | (Some(ast::Effect::PlayCard(_)), "instruction")
             )
