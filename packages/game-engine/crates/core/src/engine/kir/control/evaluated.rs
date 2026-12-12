@@ -55,6 +55,22 @@ pub(super) struct StepResult {
     amount: Option<Quantity>,
 }
 
+/// CR 608.2c: control results use the same path and iteration address as actions.
+pub(super) fn record_number(
+    txn: &mut RulesTxn,
+    task: &Task,
+    amount: Quantity,
+) -> Result<(), String> {
+    operands::record_evaluated_result(
+        txn,
+        task,
+        StepResult {
+            amount: Some(amount),
+            ..StepResult::default()
+        },
+    )
+}
+
 // JSON cannot encode the compound addresses as map keys.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "Vec<(StepKey, StepResult)>")]

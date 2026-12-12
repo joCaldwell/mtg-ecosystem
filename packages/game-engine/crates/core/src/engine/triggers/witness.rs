@@ -311,6 +311,10 @@ fn collect_pass(
                         controller_at_match,
                         ..
                     }
+                    | TriggerEventWitness::CoinFlip {
+                        controller_at_match,
+                        ..
+                    }
                     | TriggerEventWitness::KeywordAction {
                         controller_at_match,
                         ..
@@ -850,6 +854,10 @@ fn pattern_holds(
         EventPattern::Draws { player, .. } => {
             matches!(&witness, TriggerEventWitness::CardDrawn { player: drawing, .. }
                 if player_in(player, Some(*drawing), you))
+        }
+        EventPattern::CoinFlip { player, won } => {
+            matches!(&witness, TriggerEventWitness::CoinFlip { player: flipper, won: actual, .. }
+                if won == actual && player_in(player, Some(*flipper), you))
         }
         EventPattern::PlayerKeywordAction { player, action } => {
             matches!(&witness, TriggerEventWitness::KeywordAction { player: actor, action: actual, .. }

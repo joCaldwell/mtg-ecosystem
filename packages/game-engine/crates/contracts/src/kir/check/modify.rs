@@ -798,7 +798,8 @@ impl Walk<'_, '_> {
                 .steps
                 .get(*step as usize)
                 .and_then(Option::as_ref)
-                .is_some_and(|p| p.signature.verb == EvaluatedVerb::Continuous) =>
+                .and_then(|p| p.signature)
+                .is_some_and(|s| s.verb == EvaluatedVerb::Continuous) =>
             {
                 Ok(Tiers::EXECUTES)
             }

@@ -252,6 +252,8 @@ pub enum EventPattern {
         #[serde(default, skip_serializing_if = "Pred::is_empty")]
         card: Pred,
     },
+    /// CR 705.2: only the flipper wins or loses a called flip.
+    CoinFlip { player: PlayerExpr, won: bool },
     /// CR 701.25c-d: a player completes a keyword action, once the process
     /// completes even if some or all of it was impossible. An instruction
     /// of 0 is no event.
@@ -404,6 +406,7 @@ impl EventPattern {
             Self::StepBegins { .. }
             | Self::Draws { .. }
             | Self::GainsLife { .. }
+            | Self::CoinFlip { .. }
             | Self::PlayerKeywordAction { .. } => {}
         }
     }
@@ -490,6 +493,7 @@ impl EventPattern {
             | Self::Sacrifices { .. }
             | Self::Discards { .. }
             | Self::Mills { .. }
+            | Self::CoinFlip { .. }
             | Self::PlayerKeywordAction { .. }
             | Self::LandPlayed { .. }
             | Self::Moves { .. }
@@ -538,6 +542,7 @@ impl EventPattern {
             Self::Sacrifices { .. } => "sacrifices",
             Self::Discards { .. } => "discards",
             Self::Mills { .. } => "mills",
+            Self::CoinFlip { .. } => "coin_flip",
             Self::PlayerKeywordAction { .. } => "player_keyword_action",
             Self::LandPlayed { .. } => "land_played",
             Self::Moves { .. } => "moves",
@@ -852,6 +857,7 @@ impl EventPattern {
             Self::StepBegins { .. }
             | Self::Draws { .. }
             | Self::GainsLife { .. }
+            | Self::CoinFlip { .. }
             | Self::PlayerKeywordAction { .. }
             | Self::Grouped { .. }
             | Self::AnyOf { .. } => None,
@@ -1293,6 +1299,7 @@ fn check_event_branches(
         | EventPattern::Sacrifices { player, .. }
         | EventPattern::Discards { player, .. }
         | EventPattern::Mills { player, .. }
+        | EventPattern::CoinFlip { player, .. }
         | EventPattern::PlayerKeywordAction { player, .. }
         | EventPattern::LandPlayed { player, .. } => &[player],
         EventPattern::BecomesTarget { by, .. } => &[by],

@@ -1213,6 +1213,7 @@ fn admitted_trigger(trigger: &ast::Trigger) -> bool {
                 | T::DealsDamage(_)
                 | T::Dies(_)
                 | T::Discards(_)
+                | T::CoinFlip(_)
                 | T::Mills(_)
                 | T::Variant50(_)
                 | T::Draws(_)

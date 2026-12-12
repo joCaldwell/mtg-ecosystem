@@ -131,7 +131,8 @@ impl Walk<'_, '_> {
             } if *step as usize + 1 == self.steps.len()
                 && self.steps[*step as usize]
                     .as_ref()
-                    .is_some_and(|p| p.signature.verb == EvaluatedVerb::Continuous) =>
+                    .and_then(|p| p.signature)
+                    .is_some_and(|s| s.verb == EvaluatedVerb::Continuous) =>
             {
                 Ok(())
             }

@@ -69,7 +69,7 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(super) fn read_step_result(
+    pub(in crate::engine::kir::control) fn read_step_result(
         &self,
         task: &Task,
         step: u32,
@@ -511,16 +511,7 @@ fn read_step_result<'txn>(
     task: &Task,
     step: u32,
 ) -> Result<Option<&'txn StepResult>, String> {
-    Ok(read_step_result_by(txn, task, step)?.0)
-}
-
-fn read_step_result_by<'txn>(
-    txn: &'txn RulesTxn,
-    task: &Task,
-    step: u32,
-) -> Result<(Option<&'txn StepResult>, EvaluatedVerb), String> {
-    let found = txn.enclosing_seq(task);
-    read_in_seq(txn, found, step)
+    Ok(read_in_seq(txn, txn.enclosing_seq(task), step)?.0)
 }
 
 fn read_result_set_by<'txn>(
@@ -528,14 +519,15 @@ fn read_result_set_by<'txn>(
     task: &Task,
     step: u32,
 ) -> Result<(Option<&'txn StepResult>, EvaluatedVerb), String> {
-    read_in_seq(txn, result_seq(txn, task), step)
+    let (result, verb) = read_in_seq(txn, result_seq(txn, task), step)?;
+    Ok((result, verb.ok_or("numeric step has no result set")?))
 }
 
 fn read_in_seq(
     txn: &RulesTxn,
     found: Option<(Task, u32)>,
     step: u32,
-) -> Result<(Option<&StepResult>, EvaluatedVerb), String> {
+) -> Result<(Option<&StepResult>, Option<EvaluatedVerb>), String> {
     let (mut parent, current) = found.ok_or("step result outside sequence")?;
     let (Node::Seq(nodes), _) = txn.node_at(&parent)? else {
         return Err("step result outside sequence".into());
@@ -544,7 +536,12 @@ fn read_in_seq(
         return Err("step result does not dominate its reader".into());
     }
     let node = nodes.get(step as usize).ok_or("missing step producer")?;
-    let (signature, child) = kir::step_producer(node).ok_or("missing step producer")?;
+    let (verb, child) = if node.projects_number() {
+        (None, None)
+    } else {
+        let (signature, child) = kir::step_producer(node).ok_or("missing step producer")?;
+        (Some(signature.verb), child)
+    };
     parent.path.push(step);
     parent.path.extend(child);
     let result = txn
@@ -555,7 +552,7 @@ fn read_in_seq(
     if result.is_none() && node.verb().and_then(kir::group_movement_player).is_some() {
         return Err("missing settled group movement result".into());
     }
-    Ok((result, signature.verb))
+    Ok((result, verb))
 }
 
 fn present_operand<T>(slot: &OperandSlot, value: Resolved<T>) -> Result<Option<T>, String> {

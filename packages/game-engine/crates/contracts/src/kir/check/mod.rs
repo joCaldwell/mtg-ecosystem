@@ -697,7 +697,8 @@ struct Walk<'a, 'e> {
 }
 
 struct StepProducer {
-    signature: &'static VerbSignature,
+    /// Numeric control results have no verb or object projection.
+    signature: Option<&'static VerbSignature>,
     result_zone: Option<ResultZone>,
     singleton_move: bool,
     /// The step takes at most one permanent off the battlefield, one
@@ -714,6 +715,16 @@ struct StepProducer {
 
 impl StepProducer {
     fn of(node: &Node) -> Option<Self> {
+        if node.projects_number() {
+            return Some(Self {
+                signature: None,
+                result_zone: None,
+                singleton_move: false,
+                single_departure: false,
+                settled_group_movement: false,
+                performed: Err(signatures::PerformedRejection::Producer),
+            });
+        }
         let (verb, _) = signatures::step_producer_verb(node)?;
         let signature = signatures::producer_signature(verb)?;
         let StepFacts {
@@ -722,7 +733,7 @@ impl StepProducer {
             single_departure,
         } = verb_desc(verb).step(verb);
         Some(Self {
-            signature,
+            signature: Some(signature),
             result_zone,
             singleton_move,
             single_departure,
@@ -1149,12 +1160,18 @@ impl<'a, 'e> Walk<'a, 'e> {
                 if self.member_steps {
                     return scope("a player member reads an earlier step only as its result set");
                 }
-                if !self.direct_sequence_member || !producer.signature.projections.contains(role) {
+                if !self.direct_sequence_member
+                    || !producer
+                        .signature
+                        .map_or(*role == StepRole::Amount, |s| s.projections.contains(role))
+                {
                     return scope(format!("step {step} does not supply {role:?} here"));
                 }
                 if self.player_group.is_some()
                     && !(*role == StepRole::Amount
-                        && producer.signature.verb == EvaluatedVerb::Discard)
+                        && producer
+                            .signature
+                            .is_some_and(|s| s.verb == EvaluatedVerb::Discard))
                 {
                     return scope("a player member reads only its own settled discard amount");
                 }
@@ -1523,8 +1540,9 @@ impl<'a, 'e> Walk<'a, 'e> {
                         .get(*step as usize)
                         .and_then(Option::as_ref)
                         .is_some_and(|producer| {
-                            producer.signature.object_result_read
-                                == ObjectUse::ReadCurrentOrLastKnown
+                            producer.signature.is_some_and(|s| {
+                                s.object_result_read == ObjectUse::ReadCurrentOrLastKnown
+                            })
                         })
                 {
                     return unaudited("result without public card characteristics");
@@ -1565,12 +1583,14 @@ impl<'a, 'e> Walk<'a, 'e> {
                         .get(*step as usize)
                         .and_then(Option::as_ref)
                         .is_some_and(|producer| {
-                            matches!(
-                                producer.signature.verb,
-                                EvaluatedVerb::Destroy
-                                    | EvaluatedVerb::Sacrifice
-                                    | EvaluatedVerb::Discard
-                            )
+                            producer.signature.is_some_and(|s| {
+                                matches!(
+                                    s.verb,
+                                    EvaluatedVerb::Destroy
+                                        | EvaluatedVerb::Sacrifice
+                                        | EvaluatedVerb::Discard
+                                )
+                            })
                         });
                 let mut printed = vec![];
                 for atom in &filter.0 {
@@ -1911,6 +1931,21 @@ impl<'a, 'e> Walk<'a, 'e> {
             Amount::Var {
                 of: Ref::AnnouncedX,
             } => Ok(()),
+            // A control step's numeric projection is local to this sequence.
+            Amount::Var {
+                of:
+                    Ref::StepResult {
+                        step,
+                        role: StepRole::Amount,
+                    },
+            } if self
+                .steps
+                .get(*step as usize)
+                .and_then(Option::as_ref)
+                .is_some_and(|producer| producer.signature.is_none()) =>
+            {
+                Ok(())
+            }
             // CR 705.2: the result a resolving coin flip bound (1 won or
             // heads, else 0), settled before its body runs.
             Amount::Var {
@@ -2418,7 +2453,12 @@ impl<'a, 'e> Walk<'a, 'e> {
                             ..
                         }
                 );
-            self.node(node, !(final_followup || own_effect || reads_own_effect))?;
+            // CR 608.2c: a repeat can also be the producer in a top-level sequence.
+            let repeat = !in_control && node.repeated_flipper().is_some();
+            self.node(
+                node,
+                !(final_followup || own_effect || reads_own_effect || repeat),
+            )?;
             self.steps.push(StepProducer::of(node));
             self.decisions
                 .push(super::decided_step(node).map(|(_, path)| !path.is_empty()));
@@ -2516,10 +2556,8 @@ impl<'a, 'e> Walk<'a, 'e> {
                 Ok(())
             }
             Node::Seq(nodes) => self.sequence(nodes, in_control, None),
-            // CR 608.2c: "repeat this process" is a whole instruction, never
-            // inside another iteration, choice or control body, and its
-            // passes create no trigger (CR 603.7, 603.12 read one
-            // performance). Each pass is an iteration of `body`.
+            // CR 608.2c: each pass is an iteration of `body`. A repeat cannot
+            // nest or create delayed or reflexive abilities (CR 603.7, 603.12).
             Node::Repeat { body, again, more } => {
                 if in_control || self.iterated || self.random_value {
                     return unaudited("repeat inside another body");
@@ -2544,7 +2582,10 @@ impl<'a, 'e> Walk<'a, 'e> {
                             return unaudited("repeat count is not a fixed count of at least one");
                         }
                     }
-                    None if !self.scan => Self::repeat_terminates(nodes, again)?,
+                    // CR 705.2: an independent called flip has a reachable loss on every pass.
+                    None if !self.scan && node.repeated_flipper().is_none() => {
+                        Self::repeat_terminates(nodes, again)?
+                    }
                     None => {}
                 }
                 let iterated = std::mem::replace(&mut self.iterated, true);

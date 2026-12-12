@@ -134,6 +134,13 @@ pub enum TriggerOccurrenceId {
     ManaSpent(ManaSpentOccurrenceId),
     /// CR 602.2, 603.2c: one completed activation of a non-mana ability.
     Activation(ActivationOccurrenceId),
+    /// CR 705.2: the identity allocated to the settled random instruction.
+    Random(RandomOccurrenceId),
+}
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RandomOccurrenceId {
+    pub outcome: u64,
 }
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -954,6 +961,12 @@ pub enum TriggerEventWitness {
         card: Option<Box<ObjectBefore>>,
         member: EventId,
     },
+    /// CR 705.2: only a called flip supplies this witness.
+    CoinFlip {
+        player: PlayerId,
+        won: bool,
+        controller_at_match: PlayerId,
+    },
     /// CR 701.25c-d: one player's completed keyword action.
     KeywordAction {
         player: PlayerId,
@@ -1276,6 +1289,7 @@ impl TriggerEventWitness {
             Self::LandPlayed { movement, .. } => Some(movement.successor),
             Self::LifeGained { .. }
             | Self::Milled { .. }
+            | Self::CoinFlip { .. }
             | Self::KeywordAction { .. }
             | Self::Grouped { .. }
             | Self::AttackDeclared { .. }
@@ -1559,6 +1573,7 @@ impl TriggerEventWitness {
             Self::CardDrawn { player, .. }
             | Self::LifeGained { player, .. }
             | Self::Discarded { player, .. }
+            | Self::CoinFlip { player, .. }
             | Self::KeywordAction { player, .. }
             | Self::LandPlayed { player, .. }
             | Self::Sacrificed { player, .. } => Some(*player),

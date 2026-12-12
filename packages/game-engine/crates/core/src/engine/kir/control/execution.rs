@@ -953,6 +953,9 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
                 won: call.map(|call| call == landed),
             };
             txn.record_coin_flip(player, flip.public())?;
+            if node.called_choice() && !task.path.is_empty() {
+                evaluated::record_number(txn, &task, flip.reading())?;
+            }
             let mut child = task.child(0);
             child.bindings.insert(*var, Binding::Coin(flip));
             txn.install_kernel(child);
@@ -1326,7 +1329,23 @@ fn repeat_after(
     let mut reader = task.child(0);
     reader.iterations.push(iteration);
     reader.path.push(steps.len() as u32);
-    if more == Some(0) || !txn.condition(&reader, again)? {
+    // CR 800.4a: if the flipper left, this pass produced no result.
+    // Never continue on an earlier pass's win or invent a terminal loss.
+    let flipper = node.repeated_flipper();
+    let missing = if let Some(player) = flipper
+        && txn.read_step_result(&reader, 0)?.is_none()
+    {
+        if txn.chooser(&task, player)?.is_some() {
+            return Err("missing called flip for a live player".into());
+        }
+        true
+    } else {
+        false
+    };
+    if more == Some(0) || missing || !txn.condition(&reader, again)? {
+        if flipper.is_some() && !task.path.is_empty() {
+            evaluated::record_number(txn, &task, Quantity::from_u64(iteration.into()))?;
+        }
         return txn.return_kernel(task.resume);
     }
     let next = iteration + 1;

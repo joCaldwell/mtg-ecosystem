@@ -2,6 +2,16 @@ use super::*;
 
 impl RulesTxn {
     #[inline]
+    pub(in crate::engine) fn collect_flip_triggers(
+        &mut self,
+        outcome: u64,
+        player: PlayerId,
+        won: bool,
+    ) -> Result<(), String> {
+        collect_flip_triggers(self, outcome, player, won)
+    }
+
+    #[inline]
     pub(crate) fn stack_limit(&self) -> usize {
         stack_limit(self)
     }
@@ -851,4 +861,22 @@ fn set_creature_types(
         types.add(&characteristics);
     }
     Ok(types)
+}
+
+/// CR 705.2: a called flip has one result regardless of how many abilities observe it.
+fn collect_flip_triggers(
+    txn: &mut RulesTxn,
+    outcome: u64,
+    player: PlayerId,
+    won: bool,
+) -> Result<(), String> {
+    txn.collect_trigger_witness(
+        None,
+        TriggerOccurrenceId::Random(RandomOccurrenceId { outcome }),
+        TriggerEventWitness::CoinFlip {
+            player,
+            won,
+            controller_at_match: player,
+        },
+    )
 }

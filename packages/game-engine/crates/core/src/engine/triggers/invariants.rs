@@ -908,6 +908,17 @@ fn validate_trigger_branch(
                 && matches!(pattern, EventPattern::Draws { player: expected, .. }
                         if player_in(expected, Some(*player), controller))
         }
+        TriggerEventWitness::CoinFlip {
+            player,
+            won,
+            controller_at_match,
+        } => {
+            *controller_at_match == controller
+                && txn.state.rules.original_seating.contains(player)
+                && matches!(pattern, EventPattern::CoinFlip { player: expected, won: printed }
+                    if printed == won && player_in(expected, Some(*player), controller))
+                && death_controller.is_none()
+        }
         TriggerEventWitness::KeywordAction {
             player,
             action,
@@ -1491,6 +1502,8 @@ fn check_trigger_occurrence(
     ability: EffectiveTriggerAbility,
 ) -> Option<CheckedOccurrence> {
     let valid = match (event, witness) {
+        (TriggerOccurrenceId::Random(RandomOccurrenceId { outcome }), TriggerEventWitness::CoinFlip { player, won, .. }) =>
+            random_outcomes::matches_flip(txn, *outcome, *player, *won),
         (TriggerOccurrenceId::Cast(id), TriggerEventWitness::SpellCast { cast }) => {
             id.cast == cast.stack_id && id.cast.0 < txn.state.rules.next_stack_id
         }
@@ -1621,7 +1634,8 @@ fn check_trigger_occurrence(
         (TriggerOccurrenceId::Batch(id), w) => {
             !matches!(
                 w,
-                TriggerEventWitness::SpellCast { .. }
+                TriggerEventWitness::CoinFlip { .. }
+                    | TriggerEventWitness::SpellCast { .. }
                     | TriggerEventWitness::SpellCopied { .. }
                     | TriggerEventWitness::AbilityActivated { .. }
                     | TriggerEventWitness::BecameTarget { .. }

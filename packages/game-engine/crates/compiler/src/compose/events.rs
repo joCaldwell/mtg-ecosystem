@@ -1085,6 +1085,21 @@ pub(super) fn pattern(
                 trigger.first_unread_field(&["who", "what"]),
             )
         }),
+        // CR 705.2: the player who called the flip is its sole winner or loser.
+        T::CoinFlip(flip) => tiers(None, Err(unbound()), &|| {
+            if let Some(field) = trigger.first_unread_field(&["who", "result"]) {
+                return Err(trigger_field(name, field));
+            }
+            let won = flip.result == ast::TriggerCoinFlipResult::Win;
+            Ok(Some(match flip.who.as_ref() {
+                ast::PlayerRef::You(_) => EventPattern::CoinFlip { player: you(), won },
+                ast::PlayerRef::APlayer(_) => EventPattern::CoinFlip {
+                    player: PlayerExpr::EachPlayer,
+                    won,
+                },
+                _ => return Err(trigger_field(name, "who")),
+            }))
+        }),
         // CR 701.17a, 603.2c: "[player] mills one or more [cards]".
         T::Mills(mill) => tiers(None, Err(unbound()), &|| {
             let reject = |detail: &str| {

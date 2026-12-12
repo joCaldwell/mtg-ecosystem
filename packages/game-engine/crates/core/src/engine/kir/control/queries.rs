@@ -740,6 +740,13 @@ fn control_amount(txn: &RulesTxn, task: &Task, amount: &Amount) -> Result<Quanti
         | Amount::Sum { .. }
         | Amount::Difference { .. }
         | Amount::PlayerCounters { .. }
+        | Amount::Var {
+            of:
+                Ref::StepResult {
+                    role: mtg_contracts::kir::StepRole::Amount,
+                    ..
+                },
+        }
         | Amount::Votes { .. } => true,
         // CR 701.38a: a multiple of a vote's tally reads its binding.
         Amount::Times { of, .. } => matches!(**of, Amount::Votes { .. }),
