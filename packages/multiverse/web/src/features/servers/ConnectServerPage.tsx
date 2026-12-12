@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { signOut } from "../../api/auth.ts";
 import { api, errorWords, type GameServerRecord, type PairingDetails } from "../../api/client.ts";
 import { href, navigate } from "../../app/routes.ts";
 import { useSession } from "../../app/Session.tsx";
@@ -47,7 +48,7 @@ export function ConnectServerPage() {
   }
   async function switchAccount() {
     setBusy(true);
-    try { await api.signOut(); } finally { location.reload(); }
+    try { await signOut(); } finally { location.reload(); }
   }
   const user = session.user;
   return <main className={styles.page} id="main-content" tabIndex={-1} aria-label="Connect a server"><div className={styles.content}>
