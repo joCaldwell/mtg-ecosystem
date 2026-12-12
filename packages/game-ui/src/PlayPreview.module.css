@@ -33,7 +33,8 @@
   border-radius: calc(var(--game-preview-r) - 1px);
 }
 /* The frame draws the edge, so the face draws none of its own. */
-.card > .face { border: 0; font-size: .875rem; }
+.card > .face { font-size: .875rem; }
+.card > .face::after { content: none; }
 .back {
   position: absolute;
   inset: 0;

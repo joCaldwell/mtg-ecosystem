@@ -1581,11 +1581,12 @@ pub enum ManaProduction {
     /// color chosen as the source entered is also an option (CR 607.2d:
     /// "Add {G} or one mana of the chosen color"); like
     /// [`Self::SourceChosenColor`], such a choice is bound by
-    /// [`Self::bind_color`] before anything adds or plans its mana.
+    /// [`Self::bind_color`] before anything adds or plans its mana. A
+    /// count other than a fixed one is read at the production step (CR
+    /// 608.2h): "Remove X ki counters: Add X mana of any one color".
     Choose {
         colors: Vec<Color>,
-        #[schemars(range(min = 1))]
-        amount: Quantity,
+        amount: Box<kir::Amount>,
         #[serde(default, skip_serializing_if = "is_false")]
         source_chosen: bool,
     },
@@ -1652,12 +1653,20 @@ impl ManaProduction {
         collect(colors, n, &mut Vec::with_capacity(n), &mut out, limit).then_some(out)
     }
 
-    /// The symbols one counter paid by this activation may become: the one
-    /// repeated symbol, or the colors of a combination (CR 107.3a, 602.2b).
-    pub fn counter_removal_colors(&self) -> Option<&[Color]> {
-        let (symbols, count) = match self {
-            Self::Repeated { symbols, count } if symbols.len() == 1 => (symbols, count),
-            Self::Combination { colors, count } => (colors, count),
+    /// How the counters paid by this activation become mana: each unit the
+    /// one repeated symbol or any color of a combination, or every unit one
+    /// color chosen from a list (CR 106.1a, 107.3a, 602.2b).
+    pub fn counter_removal_colors(&self) -> Option<CounterMana<'_>> {
+        let (colors, count) = match self {
+            Self::Repeated { symbols, count } if symbols.len() == 1 => {
+                (CounterMana::EachOf(symbols), count)
+            }
+            Self::Combination { colors, count } => (CounterMana::EachOf(colors), count),
+            Self::Choose {
+                colors,
+                amount,
+                source_chosen: false,
+            } => (CounterMana::OneOf(colors), amount),
             _ => return None,
         };
         matches!(
@@ -1668,7 +1677,7 @@ impl ManaProduction {
                 }
             }
         )
-        .then_some(symbols.as_slice())
+        .then_some(colors)
     }
 
     /// Whether the production reads the source's entry color (CR 607.2d)
@@ -1710,6 +1719,22 @@ impl ManaProduction {
                 }
             }
             production => production.clone(),
+        }
+    }
+}
+/// The colors a mana activation's paid counters become
+/// ([`ManaProduction::counter_removal_colors`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CounterMana<'a> {
+    /// Each unit independently any of these colors.
+    EachOf(&'a [Color]),
+    /// Every unit the same color, chosen from these.
+    OneOf(&'a [Color]),
+}
+impl<'a> CounterMana<'a> {
+    pub fn colors(self) -> &'a [Color] {
+        match self {
+            Self::EachOf(colors) | Self::OneOf(colors) => colors,
         }
     }
 }

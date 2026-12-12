@@ -13233,10 +13233,10 @@
           },
           {
             "additionalProperties": false,
-            "description": "`amount` mana of one color its controller chooses from `colors` as\nthe ability resolves (CR 106.1a, 605.3b): \"Add {W} or {U}\" and \"Add\nthree mana of any one color\". With `source_chosen`, the linked\ncolor chosen as the source entered is also an option (CR 607.2d:\n\"Add {G} or one mana of the chosen color\"); like\n[`Self::SourceChosenColor`], such a choice is bound by\n[`Self::bind_color`] before anything adds or plans its mana.",
+            "description": "`amount` mana of one color its controller chooses from `colors` as\nthe ability resolves (CR 106.1a, 605.3b): \"Add {W} or {U}\" and \"Add\nthree mana of any one color\". With `source_chosen`, the linked\ncolor chosen as the source entered is also an option (CR 607.2d:\n\"Add {G} or one mana of the chosen color\"); like\n[`Self::SourceChosenColor`], such a choice is bound by\n[`Self::bind_color`] before anything adds or plans its mana. A\ncount other than a fixed one is read at the production step (CR\n608.2h): \"Remove X ki counters: Add X mana of any one color\".",
             "properties": {
               "amount": {
-                "$ref": "#/definitions/ExactQuantity"
+                "$ref": "#/definitions/Amount"
               },
               "colors": {
                 "items": {
@@ -32910,10 +32910,10 @@
           },
           {
             "additionalProperties": false,
-            "description": "`amount` mana of one color its controller chooses from `colors` as\nthe ability resolves (CR 106.1a, 605.3b): \"Add {W} or {U}\" and \"Add\nthree mana of any one color\". With `source_chosen`, the linked\ncolor chosen as the source entered is also an option (CR 607.2d:\n\"Add {G} or one mana of the chosen color\"); like\n[`Self::SourceChosenColor`], such a choice is bound by\n[`Self::bind_color`] before anything adds or plans its mana.",
+            "description": "`amount` mana of one color its controller chooses from `colors` as\nthe ability resolves (CR 106.1a, 605.3b): \"Add {W} or {U}\" and \"Add\nthree mana of any one color\". With `source_chosen`, the linked\ncolor chosen as the source entered is also an option (CR 607.2d:\n\"Add {G} or one mana of the chosen color\"); like\n[`Self::SourceChosenColor`], such a choice is bound by\n[`Self::bind_color`] before anything adds or plans its mana. A\ncount other than a fixed one is read at the production step (CR\n608.2h): \"Remove X ki counters: Add X mana of any one color\".",
             "properties": {
               "amount": {
-                "$ref": "#/definitions/ExactQuantity"
+                "$ref": "#/definitions/Amount"
               },
               "colors": {
                 "items": {
@@ -52792,10 +52792,10 @@
           },
           {
             "additionalProperties": false,
-            "description": "`amount` mana of one color its controller chooses from `colors` as\nthe ability resolves (CR 106.1a, 605.3b): \"Add {W} or {U}\" and \"Add\nthree mana of any one color\". With `source_chosen`, the linked\ncolor chosen as the source entered is also an option (CR 607.2d:\n\"Add {G} or one mana of the chosen color\"); like\n[`Self::SourceChosenColor`], such a choice is bound by\n[`Self::bind_color`] before anything adds or plans its mana.",
+            "description": "`amount` mana of one color its controller chooses from `colors` as\nthe ability resolves (CR 106.1a, 605.3b): \"Add {W} or {U}\" and \"Add\nthree mana of any one color\". With `source_chosen`, the linked\ncolor chosen as the source entered is also an option (CR 607.2d:\n\"Add {G} or one mana of the chosen color\"); like\n[`Self::SourceChosenColor`], such a choice is bound by\n[`Self::bind_color`] before anything adds or plans its mana. A\ncount other than a fixed one is read at the production step (CR\n608.2h): \"Remove X ki counters: Add X mana of any one color\".",
             "properties": {
               "amount": {
-                "$ref": "#/definitions/ExactQuantity"
+                "$ref": "#/definitions/Amount"
               },
               "colors": {
                 "items": {

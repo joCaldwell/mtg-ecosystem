@@ -269,14 +269,14 @@
   --game-fan-turn: 0deg;
   --game-fan-drop: calc(var(--game-fan-h) * -.1);
 }
-/* How many cards are in hand, on the last one's lower corner: raised with
-   the fan, less the end card's turn and drop. */
+/* How many cards are in hand, beside the last one's lower corner: raised
+   with the fan, less the end card's turn and drop. */
 .handCount {
   position: relative;
   z-index: 1;
   align-self: flex-end;
   flex: none;
-  margin-inline-start: -.375rem;
+  margin-inline-start: .25rem;
   margin-block-end: max(.25rem, calc(var(--game-marker-bottom) - .5rem));
   min-inline-size: 1.75rem;
   padding: .25rem .4375rem;
@@ -423,14 +423,16 @@
   background: rgb(255 255 255 / .035);
   box-shadow: inset 0 0 0 1px rgb(255 255 255 / .03);
 }
+/* The top card's face (or back) fills the pile and draws its one edge. */
 .pileCard {
   --game-w: var(--game-pile-w);
+  --game-card-radius: calc(var(--game-w) * .048);
   position: relative;
   inline-size: var(--game-pile-w);
   aspect-ratio: 488 / 680;
   padding: 0;
-  border: 1px solid rgb(255 255 255 / .14);
-  border-radius: calc(var(--game-pile-w) * .048);
+  border: 0;
+  border-radius: var(--game-card-radius);
   background: rgb(255 255 255 / .03);
   color: inherit;
   cursor: pointer;
@@ -443,6 +445,7 @@
   transform: none;
   box-shadow: 0 0 0 2px var(--game-text), 0 .5rem 1.25rem rgb(0 0 0 / .55);
 }
+.pileCard:hover:not(:disabled), .pile[data-open] .pileCard { --game-face-edge: transparent; }
 .pileCard:hover:not(:disabled) { transform: translateY(-2px); box-shadow: 0 0 0 1px rgb(255 255 255 / .35), 0 .5rem 1.25rem rgb(0 0 0 / .55); }
 .pileCard:disabled { cursor: default; }
 .back {

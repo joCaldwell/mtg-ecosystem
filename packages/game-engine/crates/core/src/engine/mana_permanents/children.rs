@@ -158,7 +158,7 @@ fn mana_child_output(
                     1 => ManaProduction::Fixed { symbols: colors },
                     _ => ManaProduction::Choose {
                         colors,
-                        amount: Quantity::from(1),
+                        amount: Box::new(mtg_contracts::kir::Amount::fixed(1)),
                         source_chosen: false,
                     },
                 }

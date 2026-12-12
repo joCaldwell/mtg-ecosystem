@@ -1478,9 +1478,10 @@ impl Strategy<'_> {
                                     mtg_contracts::ManaProduction::Bundles { options } => {
                                         options.iter().map(Vec::len).max().unwrap_or_default()
                                     }
-                                    mtg_contracts::ManaProduction::Choose { amount, .. } => {
-                                        amount.to_u32().map_or(1, |n| n as usize)
-                                    }
+                                    mtg_contracts::ManaProduction::Choose { amount, .. } => amount
+                                        .as_fixed()
+                                        .and_then(|n| n.to_u32())
+                                        .map_or(0, |n| n as usize),
                                     _ => 1,
                                 }
                             })

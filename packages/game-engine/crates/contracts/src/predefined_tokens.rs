@@ -539,7 +539,7 @@ static ROWS: LazyLock<Vec<Row>> = LazyLock::new(|| {
                     [CostTerm::TapSource],
                     ManaProduction::Choose {
                         colors: vec![Color::R, Color::G],
-                        amount: 1.into(),
+                        amount: Box::new(kir::Amount::fixed(1)),
                         source_chosen: false,
                     },
                     None,

@@ -319,7 +319,13 @@ pub(crate) fn mana_production_supported(production: &ManaProduction) -> bool {
             colors,
             amount,
             source_chosen: false,
-        } => colors.len() >= 2 && distinct(colors) && *amount >= Quantity::from(1),
+        } => {
+            colors.len() >= 2
+                && distinct(colors)
+                && amount
+                    .as_fixed()
+                    .is_none_or(|amount| *amount >= Quantity::from(1))
+        }
         // CR 105.1, 607.2d: the printed options and one chosen color, which
         // is never colorless.
         ManaProduction::Choose {
@@ -330,7 +336,7 @@ pub(crate) fn mana_production_supported(production: &ManaProduction) -> bool {
             !colors.is_empty()
                 && distinct(colors)
                 && !colors.contains(&Color::C)
-                && *amount == Quantity::from(1)
+                && amount.as_fixed() == Some(&Quantity::from(1))
         }
         ManaProduction::Instead { .. } | ManaProduction::EventProducedType {} => false,
     }
@@ -346,6 +352,14 @@ pub fn immediate_mana_payment_supported(ability: &ManaAbility) -> bool {
     }
     if costs.energy().is_some() && !ability.hybrid_mana.is_empty() {
         return false;
+    }
+    // CR 601.2b, 601.2g-h: "{1}, Remove X counters": X is announced, then
+    // the fixed mana is paid beside the removal.
+    if !costs.taps_source() && costs.chosen_counter_removal().is_some() {
+        return costs.0.len() == 2
+            && costs.mana().is_some()
+            && ability.hybrid_mana.is_empty()
+            && ability.riders.is_empty();
     }
     if !costs.taps_source() && costs.removed_counters().is_some() {
         return costs.0.len() == 1
@@ -511,6 +525,14 @@ pub fn mana_ability_tiers(a: &ManaAbility) -> Result<Tiers, KirError> {
                 return unaudited("conditional mana production");
             }
             matches!(original.as_ref(), ManaProduction::Fixed { .. })
+        }
+        // CR 608.2h: a one-color amount other than a fixed one is only the
+        // count of this activation's paid counters.
+        ManaProduction::Choose { amount, .. }
+            if amount.as_fixed().is_none()
+                && (!chosen_counter_removal || a.production.counter_removal_colors().is_none()) =>
+        {
+            return unaudited("counted one-color mana production");
         }
         ManaProduction::ChooseDevotion {}
         | ManaProduction::Choose { .. }
