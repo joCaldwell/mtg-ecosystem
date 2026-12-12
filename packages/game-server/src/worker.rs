@@ -1463,6 +1463,11 @@ impl Worker {
         // Setup has no observation yet: the stops wait for the first decision.
         let observation = observe(&self.game, seat).ok();
         let open = self.open_decision(seat);
+        // A yield and the answer that takes it are one request. A late
+        // answer must not install its yield over the next decision.
+        if request.answer.is_some() && request.answer != open {
+            return Ok(false);
+        }
         let revision = self.store.viewer_cursor(seat)?;
         let pilot = &mut self.autopilot[usize::from(seat)];
         pilot.asked = request.answer;
@@ -2364,10 +2369,48 @@ mod tests {
         let recovered = Worker::recover(&temp.pod(), projection, "a1", Instant::now()).unwrap();
         assert_eq!(recovered.head, head);
     }
+    /// Hold Main 1 and every stack object for the human.
+    fn main_pilot() -> crate::protocol::AutopilotRequest {
+        use crate::protocol::{AutopilotRequest, PassStops, StackRule};
+        use mtg_core::TurnStep;
+        AutopilotRequest {
+            protocol_version: crate::protocol::PROTOCOL_VERSION,
+            stops: Some(PassStops {
+                own: vec![TurnStep::PrecombatMain],
+                others: vec![],
+                stack: StackRule::Always,
+                attacked: false,
+                idle: false,
+                full: false,
+                yields: vec![],
+                rules: vec![],
+            }),
+            pay: None,
+            answer: None,
+        }
+    }
+    #[test]
+    fn stale_autopilot_answer_does_not_install_its_yield() {
+        use crate::protocol::{PassYield, YieldUntil};
+        let (_temp, mut worker) = create();
+        settle(&mut worker);
+        let (seat, keep) = keep(&worker, 1);
+        worker.set_autopilot(seat, main_pilot()).unwrap();
+        let mut late = main_pilot();
+        late.answer = worker.open_decision(seat);
+        late.stops.as_mut().unwrap().yields.push(PassYield {
+            at: late.answer.clone(),
+            until: YieldUntil::Next { turn: 1 },
+        });
+        worker.submit(seat, keep, now(&worker)).unwrap();
+        settle(&mut worker);
+        worker.set_autopilot(seat, late).unwrap();
+        assert!(worker.autopilot_status(seat).unwrap().yields.is_empty());
+    }
     #[test]
     fn autopilot_passes_and_pays_for_the_human_inside_one_step() {
         use crate::policy::{Automation, PolicyInput, Scripted, SeatPolicy, Seats};
-        use crate::protocol::{AutoPay, AutopilotRequest, PassStops, StackRule};
+        use crate::protocol::AutoPay;
         use mtg_core::mana_advice::{PaymentAdvice, payment_advice};
         use mtg_core::{Reason, TurnStep};
         let (_temp, mut worker) = create();
@@ -2379,21 +2422,8 @@ mod tests {
         worker.step_budget = Duration::ZERO;
         let pilot = |worker: &mut Worker, pay: Option<AutoPay>| {
             let mut paying = false;
-            let request = AutopilotRequest {
-                protocol_version: crate::protocol::PROTOCOL_VERSION,
-                stops: Some(PassStops {
-                    own: vec![TurnStep::PrecombatMain],
-                    others: vec![],
-                    stack: StackRule::Always,
-                    attacked: false,
-                    idle: false,
-                    full: false,
-                    yields: vec![],
-                    rules: vec![],
-                }),
-                pay,
-                answer: None,
-            };
+            let mut request = main_pilot();
+            request.pay = pay;
             let status = worker
                 .step(Instant::now(), |worker, _| {
                     paying = worker.set_autopilot(0, request)?;

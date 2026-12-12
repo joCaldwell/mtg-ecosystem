@@ -33,16 +33,16 @@ export interface PriorityStops {
   /** Blocks and damage on others' turns stop only when the viewer or their
    * permanents are attacked. */
   readonly attacked: boolean;
-  /** Skip an empty-stack stop when nothing but a pass and mana abilities is
-   * offered. Off by default: it tells opponents the hand has nothing. */
+  /** Skip ordinary step and stack stops when only pass and mana abilities
+   * are offered. Targeting and "When I'm attacked" stops still apply. */
   readonly idle: boolean;
 }
 
 export type StopPreset = 'minimal' | 'standard' | 'full';
 export const STOP_PRESETS: Readonly<Record<StopPreset, PriorityStops>> = {
   // Declare blockers (If I attacked) keeps a combat stop, so Minimal still asks for attackers.
-  minimal: { own: ['precombat_main', 'declare_blockers', 'postcombat_main'], others: [], stack: 'others', attacked: true, idle: false },
-  standard: { own: ['precombat_main', 'declare_blockers', 'postcombat_main'], others: ['declare_attackers', 'declare_blockers', 'end'], stack: 'others', attacked: true, idle: false },
+  minimal: { own: ['precombat_main', 'declare_blockers', 'postcombat_main'], others: [], stack: 'others', attacked: true, idle: true },
+  standard: { own: ['precombat_main', 'declare_blockers', 'postcombat_main'], others: ['declare_attackers', 'declare_blockers', 'end'], stack: 'others', attacked: true, idle: true },
   full: { own: STOP_STEPS, others: STOP_STEPS, stack: 'always', attacked: false, idle: false },
 };
 export const DEFAULT_STOPS = STOP_PRESETS.standard;
