@@ -1,12 +1,12 @@
 import { coinPromptInterrupts, type QueuedCoin } from '../../presentation/coin-feed.ts';
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
-import { CountPrompt, effectBoard, HotkeySheet, panelNames, PlayEffects, PlayLog, PlayManaChooser, type PlayManaChoice, PlayManaSymbol, PlayTable, PlayZoneView, TableAction, TableActionChip, TableActionFind, TableActionNote, TableActions, TableKeep, TableMenu, TableMulligan, TableSetAside, useSpaceAction, type PlayAdapter, type PlayBadge, type PlayCard, type PlayEffect, type PlayMenuItem, type PlayPlace, type PlayMenuTarget, type PlayRows, type PlaySettings, type PlayTableModel, type TableMenuItem } from '@multiverse/game-ui';
+import { CountPrompt, effectBoard, HotkeySheet, panelNames, PlayEffects, PlayLog, PlayManaChooser, type PlayManaChoice, PlayManaSymbol, PlayTable, PlayZoneView, TableAction, TableActionChip, TableActionFind, TableActionNote, TableActions, TableKeep, TableMenu, TableMulligan, TableSetAside, useSpaceAction, useStackHold, type PlayAdapter, type PlayBadge, type PlayCard, type PlayEffect, type PlayMenuItem, type PlayPlace, type PlayMenuTarget, type PlayRows, type PlaySettings, type PlayTableModel, type TableMenuItem } from '@multiverse/game-ui';
 import type { CheckDraft } from '../../session/controller.ts';
 import { useDraftCheck } from '../decisions/useDraftCheck.ts';
 import { bindingKey, type DecisionCompletion, type DecisionRequest, type Label, type Option } from '../../decisions/controls.ts';
-import { adviceAt, autoPayState, costText, finishAnswer, loadAdvice, paymentSources, paymentStack, poolText, productions, stagedKey, startAutoPay, type AdviceRead, type Advise, type AutoPayRun, type Pilot, type PlannedMana, type Production } from '../../decisions/payment.ts';
+import { adviceAt, autoPayState, costText, finishAnswer, loadAdvice, paymentSources, paymentStack, poolText, productions, stagedKey, startAutoPay, type AdviceRead, type Advise, type AutopilotAsk, type AutopilotResult, type AutoPayRun, type PassStops, type Pilot, type PilotPass, type PilotStatus, type PlannedMana, type Production } from '../../decisions/payment.ts';
 import { PaymentStrip } from './PaymentStrip.tsx';
-import { addYield, autoPass, autoPassStep, declareNothing, DECLARE_LABELS, dropRule, expireYields, hostPassStops, priorityMoment, putRule, sameKey, stepName, toggleStop, triggerRun, yieldHolds, yieldLabel, type PassRule, type PassWhy, type PriorityStops, type PriorityYield, type RuleWhose, type StopStep, type TriggerKey } from '../../decisions/priority-stops.ts';
+import { addYield, autoPassStep, DECLARE_LABELS, dropRule, hostPassStops, hostYield, putRule, sameKey, stepName, toggleStop, yieldLabel, type PassRule, type PriorityStops, type PriorityYield, type RuleWhose, type StopStep, type TriggerKey } from '../../decisions/priority-stops.ts';
 import { passLabel } from '../../presentation/your-move.ts';
 import { decisionTitle } from '../../decisions/titles.ts';
 import { useCtrlHeld, useMoveTitle, useMoveTone } from './your-move.ts';
@@ -36,8 +36,8 @@ const NONE: ReadonlySet<string> = new Set();
  * on one chooses it, and the row above the hand holds the choices that name
  * nothing on the table, with confirming. Pass (Space) and the yields sit in
  * the bar. Combat declarations pair by clicking a creature, then what it
- * attacks or blocks. Phase stops and yields answer an offered priority
- * decision with its offered pass, and nothing else. Shapes the table cannot
+ * attacks or blocks. The host's autopilot passes by the phase stops and
+ * yields the bar edits. Shapes the table cannot
  * answer by clicking use the compact form in the row. Nothing here decides
  * legality. */
 const NO_PRINTED: ReadonlyMap<string, PrintedSource> = new Map();
@@ -164,6 +164,23 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   // pick can never be confirmed for one frame.
   const state = local.identity === identity ? local : fresh();
   if (state !== local) setLocal(state);
+  // The viewer's simultaneous triggers (CR 603.3b) order in the stack
+  // section, the top row resolving first, from core's listed order; the
+  // answer reads bottom to top, so it is the shown order reversed.
+  const ordering = current && pick && pick.ordered && asked?.reason.reason === 'order_triggers' && asked.shape.shape === 'order'
+    && asked.shape.min === asked.shape.items.length && asked.shape.max === asked.shape.items.length ? pick : null;
+  const [triggerOrder, setTriggerOrder] = useState<{ readonly identity: string; readonly order: readonly number[] } | null>(null);
+  const orderShown = ordering ? triggerOrder?.identity === identity ? triggerOrder.order : ordering.options.map((option) => option.index) : null;
+  const stackOrder = ordering && orderShown ? {
+    cards: orderShown.flatMap((index) => ordering.options.filter((option) => option.index === index).map((option): PlayCard => {
+      const source = option.object ? cardAt(option.object) : undefined, from = option.oracle ? printed.get(option.oracle) : undefined;
+      const text = explanation?.candidates?.[option.index]?.text ?? option.label;
+      return { id: `order:${option.index}`, face: { name: `${sourceName(source?.face.name) ?? from?.name ?? 'Trigger'}: trigger`,
+        image: decisionImage(source, from), typeLine: 'Triggered ability', text },
+        onStack: { ability: true, tone: 0, controller: model.player.name, source: option.object, lines: [text] } };
+    })),
+    onChange: (ids: readonly string[]) => setTriggerOrder({ identity, order: ids.map((id) => Number(id.slice('order:'.length))) }),
+  } : null;
 
   const picture = (image: string | null | undefined) =>
     image ? <img className={styles.thumb} src={image} alt="" referrerPolicy="no-referrer" decoding="async" /> : null;
@@ -182,70 +199,92 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     return !!intent;
   }
 
-  // Stops, rules and yields: judged on the decision's own view, they answer
-  // only a priority decision with the pass it offers, at most once per token.
+  // Stops, rules and yields are the player's settings; the host's autopilot
+  // alone decides every automatic pass and empty declaration by them. It
+  // answers inside the host, so the client meets only the decisions it
+  // stopped at, held back (Ctrl, floating mana, stops changed while open)
+  // or could not answer; its status names those and what it passed.
   const [yields, setYields] = useState<readonly PriorityYield[]>([]);
-  const moment = useMemo(() => view.setup ? null : priorityMoment(view, request), [view, request]);
   const ruleList = useMemo(() => [...rules.game, ...rules.every], [rules]);
-  // Every observation expires yields whose condition has ended, so none revives.
-  useEffect(() => { if (moment) setYields((held) => expireYields(held, moment, ruleList)); }, [moment, ruleList]);
   // Full control: Ctrl held, or chosen for this turn. A decision met under
-  // it keeps it, so letting go of Ctrl never passes what the player saw.
+  // it stays the player's once Ctrl is let go: the host holds back the
+  // decision open when stops arrive, and the client never asks for it.
   const ctrl = useCtrlHeld();
   const [fullTurn, setFullTurn] = useState<number | null>(null);
   const full = ctrl || fullTurn === view.turn.number;
-  // The host passes for the player wherever these stops certainly pass, so
-  // a run of passes costs no round trip each; the client answers the rest.
-  // Full control sends none. The host never answers the decision open when
-  // they arrive, and forgets them on restart (the client still passes then).
-  const hostStops = full ? null : hostPassStops(stops, yields, ruleList);
+  const hostStops = hostPassStops(stops, yields, ruleList, full);
   const hostKey = pilot ? JSON.stringify(hostStops) : '';
   const hostSent = useRef('');
   const requestKey = request ? `${request.player}:${request.token}` : '';
   const latched = useRef(new Set<string>());
   if (full && requestKey) latched.current.add(requestKey);
-  const judged = moment && request && request.player === view.viewer && offeredPass(request) !== null
-    ? autoPass(moment, stops, yields, ruleList, latched.current.has(requestKey)) : null;
+  // One exchange with the host at a time, in order; a newer one aborts a
+  // status read still pending, as its own result carries the status too.
+  const [pilotNow, setPilotNow] = useState<{ readonly seq: number; readonly status: PilotStatus } | null>(null);
+  const [resend, setResend] = useState(0);
+  /** Stops the host never took are sent again shortly. */
+  const stopsFailed = (sent: string) => {
+    if (hostSent.current !== sent) return;
+    hostSent.current = '';
+    window.setTimeout(() => setResend((n) => n + 1), 2000);
+  };
+  const exchanges = useRef<{ tail: Promise<unknown>; seq: number; read: AbortController | null; sent: Map<string, number> }>(
+    { tail: Promise.resolve(), seq: 0, read: null, sent: new Map() });
+  const exchange = (ask: AutopilotAsk): Promise<AutopilotResult | null> => {
+    if (!pilot) return Promise.resolve(null);
+    const q = exchanges.current, seq = ++q.seq, control = new AbortController();
+    q.read?.abort();
+    q.read = ask.stops || ask.pay || ask.answer ? null : control;
+    for (const y of ask.stops?.yields ?? []) if (!q.sent.has(canonical(y))) q.sent.set(canonical(y), seq);
+    const run = q.tail.then(() => control.signal.aborted ? null : pilot(ask, control.signal)).catch(() => null);
+    q.tail = run;
+    return run.then((result) => {
+      if (result?.status) {
+        const status = result.status, held = new Set(status.yields.map(canonical));
+        setPilotNow((was) => was && was.seq > seq ? was : { seq, status });
+        // A yield the host held when this exchange began and no longer holds has ended.
+        setYields((was) => {
+          const kept = was.filter((y) => { const key = canonical(hostYield(y)), at = q.sent.get(key); return at === undefined || at > seq || held.has(key); });
+          return kept.length === was.length ? was : kept;
+        });
+      } else if (result && !ask.stops) {
+        // The host lost the seat's stops (a restarted worker): send them again.
+        hostSent.current = '';
+        setResend((n) => n + 1);
+      }
+      return result;
+    });
+  };
+  const stackIds = view.stack.map((e) => e.handle ?? e.spell ?? null);
+  // Each decision, turn and stack reads the host's status.
+  const readKey = pilot && !view.setup ? JSON.stringify([requestKey, view.turn.number, stackIds]) : '';
+  useEffect(() => { if (readKey) void exchange({}); }, [readKey]);
+  const pilotStatus = pilotNow?.status ?? null;
+  // The host's verdict on this very decision; any other token's is dropped.
+  const verdict = request && request.player === view.viewer && pilotStatus?.open?.token === request.token ? pilotStatus.open.verdict : null;
+  const hostPass = verdict?.verdict === 'pass' && !latched.current.has(requestKey) ? verdict : null;
+  // Asked of the host for this decision: sent, or handed back to the player.
+  const [asking, setAsking] = useState<{ readonly key: string; readonly to: 'sent' | 'player' } | null>(null);
+  const askState = asking?.key === requestKey ? asking.to : null;
   const passIndex = current && asked ? offeredPass(asked) : null;
   const sent = useRef(new Set<string>());
   // A Space pressed while catching up, for that decision's key.
   const [spaceHeld, setSpaceHeld] = useState<string | null>(null);
   const hold = () => setSpaceHeld(requestKey);
   const passKey = asked ? `${asked.player}:${asked.token}` : '';
-  // An empty combat declaration the client makes for the player (nothing
-  // can attack or block, no combat stop, or a turn-long yield).
-  const skip = request && request.player === view.viewer && moment
-    ? declareNothing(request, stops, yields.filter((y) => yieldHolds(y, moment, ruleList)), latched.current.has(requestKey)) : null;
-  const weighted = request?.shape.shape === 'pick' && request.shape.rules.some(rule => rule.rule === 'maximize');
   const declaration = useDraftCheck(checkDraft, binding,
-    current && (pairing?.role === 'attack' || pairing?.role === 'block') && (!skip || weighted)
+    current && (pairing?.role === 'attack' || pairing?.role === 'block')
       ? { answer: 'pick', picks: state.picks.map(row => [...row]) } : null);
-  // A turn yield cannot skip a required attack. Only the exact empty draft's verdict can permit it.
-  const declareWhy = weighted && (!current || declaration.blocked || state.picks.some(row => row.length)) ? null : skip;
-  // What the client answers is judged on the latest decision, so the row
-  // never shows it, even before its draft is current or while the answer is
-  // in flight; it is sent once per token, once the draft is current.
   // A pick with nothing to choose has one answer, none: the client gives it
-  // once, as for a pass, and shows no step. Core still asks every seat about
-  // opening-hand actions (CR 103.6) so no seat learns who holds one.
-  const forced = !declareWhy && !!request && request.player === view.viewer && nothingToChoose(request);
-  const auto = judged?.pass ? judged : null;
+  // once and shows no step. Core still asks every seat about opening-hand
+  // actions (CR 103.6) so no seat learns who holds one.
+  const forced = !hostPass && !!request && request.player === view.viewer && nothingToChoose(request);
   const inFlight = command.phase === 'sending' || command.phase === 'unresolved';
-  const step = auto || declareWhy || forced ? autoPassStep(requestKey, sent.current,
+  const step = forced ? autoPassStep(requestKey, sent.current,
     { ready: command.phase === 'ready' && current && passKey === requestKey, settled: inFlight ? null : command.disposition }) : null;
-  const skipping = !!declareWhy && step !== 'player';
   const forcing = forced && step !== 'player';
-  const passing = (!!auto && step !== 'player') || skipping;
-  // The safety valve ended the yields: the bar says why while that decision is open.
-  const [broken, setBroken] = useState<string | null>(null);
-  const valve = judged?.why.kind === 'valve';
-  useEffect(() => {
-    if (!judged) return;
-    if (judged.yields !== yields) setYields(judged.yields);
-    if (judged.why.kind === 'valve' && judged.why.broke && broken !== requestKey) setBroken(requestKey);
-  });
-  // What was passed for the player this turn, for the ↷ chip.
-  const [passLog, setPassLog] = useState<{ readonly entries: readonly PassEntry[]; readonly running: number }>({ entries: [], running: 0 });
+  const passing = !!hostPass && askState !== 'player';
+  const skipping = passing && hostPass.why.kind === 'declare';
   const flip = coin?.outcome;
   const source = flip?.source;
   const flipCard = source?.object && !source.gone ? cardAt(source.object) : undefined;
@@ -263,14 +302,18 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const seatName = (player: number) => player === view.viewer ? 'You'
     : model.opponents?.find((seat) => seat.id === seatHandle(player))?.name ?? `Seat ${player + 1}`;
   const topEntry = view.stack.at(-1);
-  const top = moment?.top ?? null;
-  const topCard = top?.id ? cardAt(top.id) : undefined;
+  const topId = stackIds.at(-1) ?? null;
+  const topCard = topId ? cardAt(topId) : undefined;
   const topOracle = topEntry ? topEntry.triggered?.oracle_id ?? topEntry.ability?.oracle_id
     ?? view.objects.find((o) => o.handle === topEntry.spell)?.oracle_id ?? null : null;
+  // The host's trigger key per stack entry, while its stack is this one.
+  const stackKeys = pilotStatus && pilotStatus.stack.length === stackIds.length
+    && pilotStatus.stack.every((entry, i) => (entry.id ?? null) === stackIds[i]) ? pilotStatus.stack.map((entry) => entry.key ?? null) : null;
+  const topKey = stackKeys?.at(-1) ?? null;
   /** A trigger's name for its rule: the rule's label, or its source card. */
   const ruleName = (key: TriggerKey, card: PlayCard | undefined) => key.origin === 'rule' ? key.label
     : printed.get(key.oracle)?.name ?? sourceName(card?.face.name) ?? 'Trigger';
-  const [warning, setWarning] = useState<{ key: string; why: PassWhy | null } | null>(null);
+  const [warning, setWarning] = useState<{ key: string; go: () => void } | null>(null);
   const warn = warning?.key === requestKey && current ? warning : null;
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -281,42 +324,43 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     setWarning(null);
     setYields([]);
   };
-  /** Sends the offered pass for the open decision, once per token, and logs it. */
-  const passFor = (why: PassWhy | null, confirmed = false) => {
-    if (passIndex === null || !moment || sent.current.has(passKey)) return;
-    if (!confirmed && manaWarning && !view.stack.length && Object.keys(view.players.find((p) => p.player === view.viewer)?.emptying_mana ?? {}).length) {
-      if (!warn) setWarning({ key: passKey, why });
-      return;
-    }
-    if (!why) {
-      if (send([[passIndex]]) && asked) setMoved({ token: asked.token, to: 'pass', id: '' });
-      return;
-    }
-    sent.current.add(passKey);
-    const entry = passEntry(why, moment, topCard, decisionImage(topCard, topOracle ? printed.get(topOracle) : undefined), seatName(view.turn_owner));
-    setPassLog((was) => ({
-      running: why.kind === 'yield' ? was.running + 1 : was.running,
-      entries: [...was.entries.filter((e) => e.turn === moment.turn && e.id !== entry.id),
-        { ...entry, times: (was.entries.find((e) => e.turn === moment.turn && e.id === entry.id)?.times ?? 0) + 1 }],
-    }));
-    send([[passIndex]]);
+  /** Asks the host to answer this decision by its verdict; a stale token it
+   * refuses quietly. Unanswered, the decision is the player's. */
+  const answerBy = (token: string, key: string, stopsNow?: PassStops) => {
+    setAsking({ key, to: 'sent' });
+    if (stopsNow) hostSent.current = JSON.stringify(stopsNow);
+    void exchange({ ...(stopsNow && { stops: stopsNow }), answer: token }).then((result) => {
+      if (!result && stopsNow) stopsFailed(JSON.stringify(stopsNow));
+      // Not answered (failed, or the host held it): the decision is the player's.
+      // Without stops (a restarted worker) it asks again once they are resent.
+      if (result && !result.status) setAsking((was) => was?.key === key ? null : was);
+      else if (!result || result.status?.open?.token === token) setAsking((was) => was?.key === key ? { key, to: 'player' } : was);
+    });
   };
-  useEffect(() => { if (step === 'send' && auto) passFor(auto.why); });
+  // Floating mana: the host passes only when asked, so the warning comes first.
+  const floatWarn = () => manaWarning && !view.stack.length;
+  /** Mana the player would lose as this step ends (core's `emptying_mana`). */
+  const emptying = () => Object.keys(view.players.find((p) => p.player === view.viewer)?.emptying_mana ?? {}).length > 0;
+  useEffect(() => {
+    if (!hostPass || !request || askState || inFlight || move) return;
+    const token = request.token, key = requestKey;
+    if (hostPass.floating && floatWarn()) { if (current && !warn) setWarning({ key, go: () => answerBy(token, key) }); return; }
+    answerBy(token, key);
+  });
+  /** Passes the open decision for the player, warning first about floating mana. */
+  const passNow = (confirmed = false) => {
+    if (passIndex === null) return;
+    if (!confirmed && floatWarn() && emptying()) {
+      if (!warn) setWarning({ key: passKey, go: () => passNow(true) });
+      return;
+    }
+    if (send([[passIndex]]) && asked) setMoved({ token: asked.token, to: 'pass', id: '' });
+  };
   useEffect(() => {
     if (step !== 'send' || !asked || passKey !== requestKey || sent.current.has(passKey)) return;
-    if (forced) { sent.current.add(passKey); respond(tableAnswer(asked, emptyTableDraft(asked))); return; }
-    if (!declareWhy || !moment) return;
     sent.current.add(passKey);
-    const attack = asked.reason.reason === 'attackers';
-    const entry: PassEntry = { id: `declare:${moment.turn}:${asked.reason.reason}`, turn: moment.turn, image: null, times: 1,
-      name: attack ? 'No attacks' : 'No blocks', sub: declareWhy === 'none' ? (attack ? 'Nothing can attack' : 'Nothing can block') : DECLARE_LABELS[declareWhy],
-      ...(declareWhy === 'stops' ? { stop: { side: 'own', step: 'declare_attackers' } as const } : {}) };
-    setPassLog((was) => ({ ...was, entries: [...was.entries.filter((e) => e.id !== entry.id), entry] }));
-    send(emptyTableDraft(asked));
+    respond(tableAnswer(asked, emptyTableDraft(asked)));
   });
-  const shownYields = moment ? yields.filter((y) => yieldHolds(y, moment, ruleList)) : yields;
-  // The running count starts again with each new yield.
-  if (!shownYields.length && passLog.running) setPassLog({ ...passLog, running: 0 });
   const saveRule = (rule: PassRule, keep: 'game' | 'every') => onRulesChange?.({
     every: keep === 'every' ? putRule(rules.every, rule) : dropRule(rules.every, rule.key),
     game: keep === 'game' ? putRule(rules.game, rule) : dropRule(rules.game, rule.key),
@@ -325,26 +369,29 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   // Taking a yield passes this decision now, even at a forced stop (the
   // valve, Ctrl, Full control, cleanup); only later forced stops interrupt it.
   const takeYield = (y: PriorityYield) => {
-    setYields(addYield(yields, { ...y, at: asked?.token ?? null }));
-    setBroken(null);
-    if (passKey === requestKey && command.phase === 'ready') passFor({ kind: 'yield', yield: y });
+    const next = addYield(yields, { ...y, at: asked?.token ?? null });
+    setYields(next);
+    if (!asked || passKey !== requestKey || command.phase !== 'ready') return;
+    if (!pilot) { passNow(); return; }
+    const token = asked.token, key = passKey, stopsNow = hostPassStops(stops, next, ruleList, full);
+    if (floatWarn() && emptying()) { if (!warn) setWarning({ key, go: () => answerBy(token, key, stopsNow) }); return; }
+    answerBy(token, key, stopsNow);
   };
-  const covers = moment?.stack.map((item) => item.id) ?? [];
   const topName = sourceName(topCard?.face.name) ?? 'This object';
-  const triggers = moment ? triggerRun(moment) : null;
+  const triggers = stackKeys && pilotStatus?.run && topKey ? { key: topKey, count: pilotStatus.run } : null;
   // What Pass ▾ offers the open priority decision: yields (taking one passes
   // now and keeps passing), Always pass for a trigger on top, Full control.
-  const offers: PassOffer[] = passIndex === null || !moment || passing ? [] : [
-    ...(moment.stack.length ? [{ id: 'stack', group: 'yield', label: 'The stack is empty', key: 'S', onSelect: () => takeYield({ kind: 'stack', covers }) } as const] : []),
-    ...(top?.id ? [{ id: 'object', group: 'yield', label: `${topName} leaves the stack`, key: 'O',
-      onSelect: () => takeYield({ kind: 'object', id: top.id!, name: topName, covers }) } as const] : []),
+  const offers: PassOffer[] = passIndex === null || passing ? [] : [
+    ...(view.stack.length ? [{ id: 'stack', group: 'yield', label: 'The stack is empty', key: 'S', onSelect: () => takeYield({ kind: 'stack', covers: stackIds }) } as const] : []),
+    ...(topId ? [{ id: 'object', group: 'yield', label: `${topName} leaves the stack`, key: 'O',
+      onSelect: () => takeYield({ kind: 'object', id: topId, name: topName, covers: stackIds }) } as const] : []),
     ...(triggers ? [{ id: 'run', group: 'yield', label: `Pass all of these (${triggers.count})`, key: 'R',
-      onSelect: () => takeYield({ kind: 'run', ...triggers, name: topName }) } as const] : []),
-    { id: 'turn', group: 'yield', label: 'End of turn', key: 'T', onSelect: () => takeYield({ kind: 'turn', turn: moment.turn }) },
-    { id: 'next', group: 'yield', label: 'My next turn', key: 'N', onSelect: () => takeYield({ kind: 'next', turn: moment.turn }) },
-    ...(top?.key && onRulesChange ? [{ id: 'rule', group: 'rule', label: `Always pass ${ruleName(top.key, topCard)}`, key: 'A',
-      media: thumb(top.id, topOracle),
-      onSelect: () => saveRule({ key: top.key!, name: ruleName(top.key!, topCard), whose: 'anyone', stopIfTargeted: true }, 'game') } as const] : []),
+      onSelect: () => takeYield({ kind: 'run', ...triggers, covers: stackIds, name: topName }) } as const] : []),
+    { id: 'turn', group: 'yield', label: 'End of turn', key: 'T', onSelect: () => takeYield({ kind: 'turn', turn: view.turn.number }) },
+    { id: 'next', group: 'yield', label: 'My next turn', key: 'N', onSelect: () => takeYield({ kind: 'next', turn: view.turn.number }) },
+    ...(topKey && onRulesChange ? [{ id: 'rule', group: 'rule', label: `Always pass ${ruleName(topKey, topCard)}`, key: 'A',
+      media: thumb(topId, topOracle),
+      onSelect: () => saveRule({ key: topKey, name: ruleName(topKey, topCard), whose: 'anyone', stopIfTargeted: true }, 'game') } as const] : []),
     ...(fullTurn !== view.turn.number ? [{ id: 'full', group: 'full', label: 'Full control this turn', key: 'F', onSelect: () => setFullTurn(view.turn.number) } as const] : []),
   ];
   // A stack object's own menu (its ⋯ or right-click): pass until it leaves,
@@ -352,10 +399,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const [stackMenu, setStackMenu] = useState<{ readonly id: string; readonly anchor: HTMLElement; readonly draft: RuleDraft } | null>(null);
   const stackEnter = useRef<'first' | 'last' | null>(null);
   const stackEntry = (id: string) => view.stack.find((e) => (e.handle ?? e.spell) === id);
-  const stackKey = (id: string) => {
-    const entry = stackEntry(id);
-    return entry && moment ? priorityMoment({ ...view, stack: [entry] }).top?.key ?? null : null;
-  };
+  const stackKey = (id: string) => stackKeys?.[stackIds.indexOf(id)] ?? null;
   const canYield = passIndex !== null && !passing;
   const stackItems = (): TableMenuItem[] => {
     if (!stackMenu) return [];
@@ -366,7 +410,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     const oracle = entry?.triggered?.oracle_id ?? null;
     return [
       ...(canYield ? [{ kind: 'action', id: 'until', label: 'Pass until it leaves the stack', keys: ['O'],
-        onSelect: () => takeYield({ kind: 'object', id, name: sourceName(card?.face.name) ?? 'This object', covers }) } as const] : []),
+        onSelect: () => takeYield({ kind: 'object', id, name: sourceName(card?.face.name) ?? 'This object', covers: stackIds }) } as const] : []),
       ...(canYield && key ? [{ kind: 'separator', id: 'line' } as const] : []),
       ...(key ? [
         { kind: 'heading', id: 'always', label: 'Always pass this trigger' } as const,
@@ -412,8 +456,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   useEffect(() => {
     if (!pilot || running || hostSent.current === hostKey) return;
     hostSent.current = hostKey;
-    pilot({ stops: hostStops }).catch(() => undefined);
-  }, [hostKey, !!running]);
+    void exchange({ stops: hostStops }).then((result) => { if (!result) stopsFailed(hostKey); });
+  }, [hostKey, !!running, resend]);
   const stopRun = (from: AutoPayRun, text: string) => { setRun((now) => now === from ? null : now); setNote({ stack: from.stack, resolving: from.resolving, text }); };
   useEffect(() => {
     if (run && runState === 'stopped') stopRun(run, 'Payment paused');
@@ -473,9 +517,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     setNote(null);
     setRun(next);
     hostSent.current = hostKey;
-    pilot({ stops: hostStops, pay: { revision, token: next.token, ...(explicit && { plan: [...next.plan] }) } }).then(
-      (paying) => { if (!paying) stopRun(next, 'Payment stopped'); },
-      () => stopRun(next, 'Host unavailable'));
+    void exchange({ stops: hostStops, pay: { revision, token: next.token, ...(explicit && { plan: [...next.plan] }) } }).then(
+      (result) => { if (!result) stopRun(next, 'Host unavailable'); else if (!result.paying) stopRun(next, 'Payment stopped'); });
   };
   const attempted = useRef('');
   useEffect(() => {
@@ -698,7 +741,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
         return { label: 'Activate mana ability', grouped: true, ...(suggested && { suggest: suggested.mana, locked: !!suggested.effect }) };
       }
       if (follow === id) return { label: 'Choose mana', grouped: true };
-      if (!current || !pick) return null;
+      if (!current || !pick || ordering) return null;
       const here = offered(id);
       if (!here.length) return null;
       const picked = here.some((option) => state.picks[option.slot]?.includes(option.index));
@@ -754,6 +797,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     if (asked.shape.shape === 'pay') return payRow(title, instruction);
     if (pick && asked.reason.reason === 'opening_hand') return openingRow(asked.reason, pick);
     if (pick && openingAction) return openingActionRow(pick);
+    if (orderShown) return { title, actions: [{ id: 'confirm', label: 'Confirm', disabled: !current, onSelect: () => send([[...orderShown].reverse()]) }],
+      primary: 'confirm', busy: !current };
     if (!pick) return { title, note: instruction, actions: [], busy: !current,
       form: <LiveDecision checkDraft={checkDraft} draft={draft} request={request} labels={labels} enabled={enabled} media={media} onIntent={onIntent} /> };
     const focusId = state.focus;
@@ -905,7 +950,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
 
   // The bar's middle: Pass while a priority decision is open, a yield in
   // force, or what the table waits on.
-  const held = shownYields.at(-1);
+  const held = yields.at(-1);
   const yieldPrimary = held ? { kind: 'yield', held, onCancel: () => setYields(yields.filter((other) => other !== held)) } as const : null;
   const waiting = !request || forcing || (!asked && !catching);
   // Another seat holds priority, or declares its attackers (a turn-based
@@ -919,7 +964,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   // A held yield stays in the bar while it answers priority for the player,
   // its pass in flight included.
   const priorityAsked = !!asked && offeredPass(asked) !== null;
-  const holding = !!yieldPrimary && (waiting || !draft || !binding || (priorityAsked && (passing || !current)));
+  const holding = !!yieldPrimary && (waiting || !draft || !binding || (priorityAsked && (passing || askState === 'sent' || !current)));
   const primary: LivePrimary = over !== null ? { kind: 'status', text: <b>{over}</b> }
     : holding ? yieldPrimary! : waiting ? (actingSeat
       ? { kind: 'status', busy: true, seat: actingSeat.tone ?? 1, title: declaring ? undefined : `${actingSeat.name} has priority`,
@@ -927,11 +972,11 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       : { kind: 'status', busy: true, text: waitingTitle(view) })
     : running ? { kind: 'status', busy: true, text: 'Auto-paying' }
     : skipping ? { kind: 'status', busy: true, text: request.reason.reason === 'attackers' ? 'No attacks' : 'No blocks' }
-    : passing || move?.to === 'pass' ? { kind: 'status', busy: true, text: 'Passing' }
+    : passing || move?.to === 'pass' || askState === 'sent' ? { kind: 'status', busy: true, text: 'Passing' }
     : catching ? offeredPass(request) !== null ? { kind: 'pass', id: requestKey, label: passLabel(topCard?.face.name), disabled: false, onPass: hold, offers: [] }
       : { kind: 'status', busy: true, text: decisionTitle(request), move: requestKey }
     : passIndex !== null ? { kind: 'pass', id: requestKey, label: passLabel(topCard?.face.name), disabled: !current,
-      onPass: () => passFor(null), offers }
+      onPass: () => passNow(), offers }
     : { kind: 'status', busy: !current, text: decisionTitle(asked!), move: requestKey };
   const rowPrimary = row?.primary ? row.actions.find((action) => action.id === row.primary && !action.disabled) : undefined;
   // A card with several choices open in the row leaves Space to pass, as
@@ -1007,6 +1052,19 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [model.opponents]);
+  // S focuses the stack: its first object, or the first trigger being ordered.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key.toLowerCase() !== 's' || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented || e.repeat) return;
+      if ((e.target as HTMLElement | null)?.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"], [role="menu"], [role="dialog"], [popover], dialog')) return;
+      const item = scope.current?.querySelector<HTMLElement>('[data-play-stack] [data-order-id], [data-play-stack] [data-play-card]');
+      if (!item) return;
+      e.preventDefault();
+      item.focus();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
   // Shift shows each card's other face; `?` lists the keys, as in the playtester.
   useEffect(() => {
     const shift = (e: KeyboardEvent) => setAlternate(e.shiftKey);
@@ -1029,14 +1087,17 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   // The pointed-at row lights the table, as core now states that effect.
   const lit = hot ? effects.find((effect) => effect.id === hot) ?? null : null;
   // The playtester's side panel: bare, filled by its feed; the bar's Effects closes it.
+  // The stack holds the panel open from its first object until the turn ends.
+  const [stackHeld, releaseStack] = useStackHold(view.stack.length > 0 || stackOrder !== null, view.turn.number);
+  const effectsShown = effectsOpen || (stackHeld && !logOpen);
   const drawer = logOpen ? { open: true, id: logId, title: 'Log', bare: true, fill: true, onClose: () => setLogOpen(false),
     content: <PlayLog turns={log.turns} names={logNames} follow={log.follow} empty={log.empty} totals={log.totals} /> }
-    : { open: effectsOpen, id: effectsId, title: 'Effects', bare: true, fill: true, onClose: () => { setEffectsOpen(false); setHot(null); },
-    content: <PlayEffects effects={effects} active={lit?.id} seats={shown.opponents} onHover={(effect) => setHot(effect?.id ?? null)}
+    : { open: effectsShown, id: effectsId, title: 'Effects', bare: true, fill: true, onClose: () => { setEffectsOpen(false); releaseStack(); setHot(null); },
+    content: <PlayEffects effects={effects} empty={stackHeld ? 'No ongoing effects' : undefined} active={lit?.id} seats={shown.opponents} onHover={(effect) => setHot(effect?.id ?? null)}
       onShow={(effect: PlayEffect) => { const board = effectBoard(shown, effect); if (board !== undefined) setFocus(board); }} /> };
   // The table waits on another seat: its chip says so. While the viewer
   // holds priority, the top of the stack is what Pass answers: it is ringed.
-  const ringed = canYield && !move ? top?.id ?? null : null;
+  const ringed = canYield && !move ? topId : null;
   const table = useMemo(() => {
     const base = focus && model.seatPiles.has(focus) ? { ...shown, piles: model.seatPiles.get(focus)! } : shown;
     const waits = acting === null || !base.opponents ? base
@@ -1063,17 +1124,23 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     overlayAnchor: viewed.id, overlayPlacement: 'pile' as const, onOverlayDismiss: () => setViewing(null),
   } : {};
   // The viewer's move: any decision of theirs the client does not answer.
-  const yourMove = !!request && request.player === view.viewer && !passing && !forcing;
+  const yourMove = !!request && request.player === view.viewer && !passing && !forcing && askState !== 'sent';
   useMoveTitle(yourMove);
   useMoveTone(yourMove, moveSound);
-  const target = valve && broken === requestKey && top ? top.targetsMe : null;
-  const notice = target ? target.objects.length
-    ? { text: `Targets your ${sourceName(cardAt(target.objects[0]!)?.face.name) ?? 'permanent'}`, media: thumb(target.objects[0], null) }
-    : { text: 'Targets you' } : null;
-  const turnLog = moment ? passLog.entries.filter((e) => e.turn === moment.turn) : [];
+  // Why the host stopped here, in the slot beside the primary: the safety
+  // valve (something targets the viewer or theirs) or the viewer's own stop.
+  const why = verdict?.verdict === 'stop' ? verdict.why : null;
+  const notice = why?.kind === 'valve' ? why.objects.length
+    ? { text: `Targets your ${sourceName(cardAt(why.objects[0]!)?.face.name) ?? 'permanent'}`, media: thumb(why.objects[0], null) }
+    : why.player ? { text: 'Targets you' } : null
+    : why?.kind === 'stop' ? { text: 'Your stop', quiet: true } : null;
+  const turnLog = (pilotStatus?.passed ?? []).filter((p) => p.turn === view.turn.number).map((p, i) => passEntry(p, i, {
+    name: (key) => ruleList.find((r) => sameKey(r.key, key))?.name ?? ruleName(key, undefined),
+    object: (id) => sourceName(cardAt(id)?.face.name), image: (p) => decisionImage(p.object ? cardAt(p.object) : undefined, p.oracle ? printed.get(p.oracle) : undefined),
+    owner: seatName(view.turn_owner) }));
   const last = turnLog.at(-1);
-  const passed: LivePassed | null = shownYields.length || last ? {
-    running: shownYields.length ? passLog.running : null,
+  const passed: LivePassed | null = yields.length || last ? {
+    running: yields.length ? turnLog.reduce((n, e) => n + (e.yielded ? e.times : 0), 0) : null,
     last: last ? { name: last.name, media: picture(last.image), times: last.times, title: last.sub } : null,
     entries: [...turnLog].reverse().map((e) => ({ id: e.id, name: e.times > 1 ? `${e.name} ×${e.times}` : e.name, sub: e.sub,
       media: picture(e.image), action: e.rule ? { label: 'Remove', run: () => removeRule(e.rule!) }
@@ -1101,15 +1168,15 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       manaWarning={manaWarning} onManaWarningChange={onManaWarningChange}
       moveSound={moveSound} onMoveSoundChange={onMoveSoundChange}
       log={{ open: logOpen, id: logId, onToggle: () => { if (!logOpen) { setEffectsOpen(false); setHot(null); } setLogOpen(!logOpen); } }}
-      effects={{ count: effects.length, open: effectsOpen, id: effectsId, onToggle: () => { setEffectsOpen(!effectsOpen); setHot(null); } }}
+      effects={{ count: effects.length, open: effectsShown, id: effectsId, onToggle: () => { setEffectsOpen(!effectsShown); if (effectsShown) releaseStack(); setHot(null); } }}
       effectMarks={effectMarks} onEffectMarksChange={onEffectMarksChange} rows={rows} onRowsChange={onRowsChange}
       cardMarks={cardMarks} onCardMarksChange={onCardMarksChange} textCards={textCards} onTextCardsChange={onTextCardsChange}
       onKeys={() => setKeysOpen(true)}
       effectsAuto={effectsAuto} onEffectsAutoChange={(on) => { onEffectsAutoChange?.(on); if (on && anyEffects) setEffectsOpen(true); }}
       menu={menu} menuNote={menuNote} menuAt={menuAt} />
     <div className={styles.field}>
-      <PlayTable reserveStack model={table} adapter={adapter} settings={settings} label="Live table" prompt={band}
-        selected={NONE} onSelectionChange={() => {}} drawer={drawer} highlight={effectsOpen ? lit : null}
+      <PlayTable model={table} adapter={adapter} settings={settings} label="Live table" prompt={band} stackOrder={stackOrder} stackTurn={view.turn.number}
+        selected={NONE} onSelectionChange={() => {}} drawer={drawer} highlight={effectsShown ? lit : null}
         focus={focus} onFocusChange={setFocus} rollNotice={rollNotice} onTableMenu={(x, y) => menuAt.current?.(x, y)} alternate={alternate}
         {...overlay} />
     </div>
@@ -1119,7 +1186,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       <p>{poolText(viewPool())} will empty at the end of this step.</p>
       <TableActions label="Floating mana">
         <TableAction onClick={keepMana}>Keep priority</TableAction>
-        <TableAction tone="go" onClick={() => { setWarning(null); passFor(warn.why, true); }}>Pass</TableAction>
+        <TableAction tone="go" onClick={() => { setWarning(null); warn.go(); }}>Pass</TableAction>
       </TableActions>
     </dialog>}
     {keysOpen && <HotkeySheet groups={LIVE_HOTKEYS} onClose={() => setKeysOpen(false)} />}
@@ -1369,31 +1436,52 @@ function sourceName(name: string | undefined): string | undefined {
   return name?.replace(/: (trigger|ability)$/, '');
 }
 
-/** One line of what was passed this turn: by its cause, counted. */
+/** One line of what the host passed this turn: by its cause, counted. */
 interface PassEntry {
   readonly id: string;
-  readonly turn: number;
   readonly name: string;
   readonly sub: string;
   /** The object's picture as it was passed: it has usually left since. */
   readonly image: string | null;
   readonly times: number;
+  /** Passed by a yield: counted while one holds. */
+  readonly yielded: boolean;
   /** A rule's key: Remove drops the rule. */
   readonly rule?: TriggerKey;
   /** A step without a stop: Stop here adds it. */
   readonly stop?: { readonly side: 'own' | 'others'; readonly step: StopStep };
 }
-function passEntry(why: PassWhy, moment: ReturnType<typeof priorityMoment>, card: PlayCard | undefined, image: string | null | undefined, owner: string): PassEntry {
-  const top = moment.top;
-  const named = top ? sourceName(card?.face.name) ?? 'Stack object' : `${owner}, ${stepName(moment.step)}`;
-  const base = { turn: moment.turn, image: top ? image ?? null : null, times: 0 };
-  if (why.kind === 'rule') return { ...base, id: `rule:${JSON.stringify(why.rule.key)}`, name: why.rule.name,
-    sub: `Always pass, ${WHOSE_WORDS[why.rule.whose]}`, rule: why.rule.key };
-  const id = top ? `object:${top.id}` : `step:${moment.turn}:${moment.step}`;
-  if (why.kind === 'yield') return { ...base, id, name: named, sub: yieldLabel(why.yield).replace(/^Passing until/, 'Until') };
-  if (why.kind === 'own') return { ...base, id, name: named, sub: 'Yours' };
+/** Names a log line needs from the table: a rule's, an object's, the
+ * picture and the turn's owner. */
+interface PassNames {
+  readonly name: (key: TriggerKey) => string;
+  readonly object: (id: string) => string | undefined;
+  readonly image: (pass: PilotPass) => string | null | undefined;
+  readonly owner: string;
+}
+function passEntry(pass: PilotPass, index: number, names: PassNames): PassEntry {
+  const why = pass.why;
+  const base = { id: `${index}`, image: pass.object ? names.image(pass) ?? null : null, times: pass.times, yielded: why.kind === 'yield' };
+  if (why.kind === 'rule') return { ...base, name: names.name(why.key), sub: `Always pass, ${WHOSE_WORDS[why.whose]}`, rule: why.key };
+  if (why.kind === 'declare') return { ...base, image: null, name: why.attack ? 'No attacks' : 'No blocks',
+    sub: why.why === 'none' ? (why.attack ? 'Nothing can attack' : 'Nothing can block') : DECLARE_LABELS[why.why],
+    ...(why.why === 'stops' ? { stop: { side: 'own', step: 'declare_attackers' } as const } : {}) };
+  const name = pass.object ? names.object(pass.object) ?? 'Stack object' : `${names.owner}, ${stepName(pass.step)}`;
+  if (why.kind === 'yield') {
+    const until = why.until;
+    const held: PriorityYield = until.kind === 'object' ? { ...until, name: names.object(until.id) ?? 'this object' }
+      : until.kind === 'run' ? { ...until, name: names.name(until.key) } : until;
+    return { ...base, name, sub: yieldLabel(held).replace(/^Passing until/, 'Until') };
+  }
+  if (why.kind === 'own') return { ...base, name, sub: 'Yours' };
   const sub = why.kind === 'step' ? 'No stop' : why.kind === 'idle' ? 'Nothing to play' : 'No attack on you';
-  return { ...base, id, name: named, sub, ...(why.kind === 'step' ? { stop: { side: moment.own ? 'own' : 'others', step: moment.step as StopStep } } : {}) };
+  return { ...base, name, sub, ...(why.kind === 'step' ? { stop: { side: pass.own ? 'own' : 'others', step: pass.step as StopStep } } : {}) };
+}
+
+/** JSON with object keys sorted: one yield as both the client and the host write it. */
+function canonical(value: unknown): string {
+  return JSON.stringify(value, (_key, v: unknown) => v && typeof v === 'object' && !Array.isArray(v)
+    ? Object.fromEntries(Object.entries(v).filter(([, x]) => x != null).sort(([a], [b]) => a < b ? -1 : 1)) : v);
 }
 
 /** The hand in the player's order: cards they placed keep their places and

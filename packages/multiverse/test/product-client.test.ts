@@ -90,7 +90,7 @@ test("deck state ordering prevents version rollback while allowing equal-version
       { id: 2, group_id: 10, deck_id: 1, status: "pending" },
       { id: 3, group_id: 11, deck_id: 2, status: "pending" },
     ],
-    playgroups: { member_of: 1, invites: [{ id: 1 }], mentions: [] },
+    playgroups: { invites: [{ id: 1 }], mentions: [] },
     comments: [{ comment_id: 1 }],
   } as unknown as Inbox;
   assert.equal(waitingCount(inbox), 5, "a swap is one change; a playgroup invite and an unread comment wait too");

@@ -155,6 +155,64 @@ pub struct CompletionCosts {
     pub selected: Vec<String>,
 }
 
+/// CR 400.7d, 607.2i, 707.2: read the actual incarnation's receipt
+/// through its current (or last known) printed values, including spell copies.
+pub(super) fn payments(
+    txn: &RulesTxn,
+    object: &Object,
+    identity: &str,
+    matched_key: Option<copiable_identity::ValuesKey>,
+) -> Result<Quantity, String> {
+    let Some(costs) = &object.completion_costs else {
+        return Ok(Quantity::zero());
+    };
+    // A saved match must still prove what the trigger saw then, even
+    // after the permanent changed its copiable values (CR 603.4).
+    let key = if let Some(key) = matched_key {
+        key
+    } else {
+        let values = txn.copiable_values(CopiableView::Fact {
+            source: object.id,
+            transforms: object.transforms,
+            face_down: object.face_down.is_some(),
+            copy: txn.effective_copy(object),
+        })?;
+        if values.card.is_none() {
+            return Ok(Quantity::zero());
+        }
+        values.key()?
+    };
+    if txn
+        .state
+        .rules
+        .tokens
+        .get(&key.card())
+        .is_some_and(|token| !matches!(token.spec, tokens::TokenTemplate::SpellCopy { .. }))
+    {
+        return Ok(Quantity::zero());
+    }
+    let (owner, face) = completion_owner(
+        txn,
+        ObjectId {
+            card: key.card(),
+            face: key.face(),
+            ..object.id
+        },
+        false,
+    )?;
+    if costs.oracle_id != owner.oracle_id || costs.face != face {
+        return Ok(Quantity::zero());
+    }
+    let n = costs
+        .selected
+        .iter()
+        .filter(|cost| *cost == identity)
+        .count();
+    Ok(Quantity::from(
+        i64::try_from(n).map_err(|_| "payment count exceeds selection limit")?,
+    ))
+}
+
 impl CompletedSpell {
     pub(super) fn from_entry(txn: &RulesTxn, entry: &StackInstance) -> Result<Self, String> {
         let source = entry.source_id()?;
@@ -456,6 +514,8 @@ pub(super) struct HistoryContext<'a> {
     pub event: Option<&'a HistoryId>,
     pub cast: Option<StackId>,
     pub staged_cast: Option<&'a StackInstance>,
+    /// CR 400.7d, 614.12: the prospective entrant for a linked cast test.
+    pub entrant: Option<&'a Object>,
 }
 
 impl HistoryContext<'_> {
@@ -470,6 +530,7 @@ impl HistoryContext<'_> {
             event: None,
             cast: None,
             staged_cast: None,
+            entrant: None,
         }
     }
 
@@ -628,15 +689,56 @@ fn validate_history_appearance(
     )
 }
 
-fn validate_completion(
+/// CR 400.7d: the receipt stays with this incarnation past history rotation.
+/// While its entry is retained it must be the exact same selection.
+pub(super) fn validate_receipt(
     txn: &RulesTxn,
-    spell: &CompletedSpell,
-    appearance: &HistoryAppearance,
-    cast: Option<(u64, &HistoryCastFacts)>,
-    turn: u64,
+    id: ObjectId,
+    zone: Zone,
+    costs: Option<&CompletionCosts>,
 ) -> Result<(), String> {
+    let invalid = "snapshot history completing spell movement invariant";
+    if let Some(costs) = costs {
+        let (owner, face) = completion_owner(txn, id, false)?;
+        if zone != Zone::Battlefield
+            || costs.selected.is_empty()
+            || owner.oracle_id != costs.oracle_id
+            || face != costs.face
+        {
+            return Err(invalid.into());
+        }
+        validate_selections(txn, costs)?;
+    }
+    // Current objects are checked against their entries in the single
+    // history pass below. Only departed source facts need a lookup.
+    if let Ok(live) = txn.current(id) {
+        if live.completion_costs.as_deref() != costs {
+            return Err(invalid.into());
+        }
+    } else if zone == Zone::Battlefield {
+        for row in txn.state.rules.history.records.iter().rev() {
+            if let HistoryFact::Moved {
+                to: Some(Zone::Battlefield),
+                appearance,
+                completing_spell,
+                ..
+            } = &row.fact
+                && appearance.object == Some(id)
+                && completing_spell
+                    .as_ref()
+                    .map(|s| &s.costs)
+                    .filter(|c| !c.selected.is_empty())
+                    != costs
+            {
+                return Err(invalid.into());
+            }
+        }
+    }
+    Ok(())
+}
+
+fn validate_selections(txn: &RulesTxn, costs: &CompletionCosts) -> Result<(), String> {
     let invalid = || "snapshot history completing spell movement invariant".to_owned();
-    let costs = &spell.costs;
     let face_down = face_down::face_down_definition();
     let root = if costs.oracle_id == face_down.oracle_id {
         face_down
@@ -656,6 +758,19 @@ fn validate_completion(
         &costs.selected,
     )
     .map_err(|_| invalid())?;
+    Ok(())
+}
+
+fn validate_completion(
+    txn: &RulesTxn,
+    spell: &CompletedSpell,
+    appearance: &HistoryAppearance,
+    cast: Option<(u64, &HistoryCastFacts)>,
+    turn: u64,
+) -> Result<(), String> {
+    let invalid = || "snapshot history completing spell movement invariant".to_owned();
+    let costs = &spell.costs;
+    validate_selections(txn, costs)?;
     let matches_owner = |definition: &Definition, face: CardFace| {
         definition.oracle_id == costs.oracle_id && face == costs.face
     };
@@ -881,6 +996,19 @@ fn validate_history(txn: &RulesTxn) -> Result<(), String> {
                         if resolved != carrier
                             || (!resolved
                                 && (completed_cast.is_some() || completing_spell.is_some()))
+                        {
+                            return Err(
+                                "snapshot history completing spell movement invariant".into()
+                            );
+                        }
+                        if *to == Some(Zone::Battlefield)
+                            && let Some(object) =
+                                appearance.object.and_then(|id| txn.current(id).ok())
+                            && object.completion_costs.as_deref()
+                                != completing_spell
+                                    .as_ref()
+                                    .map(|s| &s.costs)
+                                    .filter(|c| !c.selected.is_empty())
                         {
                             return Err(
                                 "snapshot history completing spell movement invariant".into()
@@ -1256,21 +1384,28 @@ fn read_history(
         return Ok(rules.commanders.casts_from_command(context.controller));
     }
 
-    // CR 702.33d, 707.10: a copy inherits the decisions about
-    // additional and alternative costs. This lookup answers only a
-    // cost-choice query. No copy has a cast or actual mana receipt.
+    // CR 400.7d, 702.33d, 707.10: an entering permanent reads the
+    // linked choices even for a spell copy. A copy still has no cast
+    // or mana receipt. On the stack, read the copy's own choices.
     if let Some(identity) = query.paid_identity()
         && *query == HistoryQuery::paid_cost(identity)
-        && let Some(entry) = context.cast.and_then(|id| txn.entry(id).ok())
-        && txn.is_spell_copy(entry)
     {
-        return Ok(i64::from(
-            entry
-                .selected_additional_costs
-                .as_ref()
-                .is_some_and(|costs| costs.iter().any(|cost| cost == identity)),
-        )
-        .into());
+        if let Some(entrant) = context.entrant {
+            return Ok(
+                i64::from(payments(txn, entrant, identity, None)? > Quantity::zero()).into(),
+            );
+        }
+        if let Some(entry) = context.cast.and_then(|id| txn.entry(id).ok())
+            && txn.is_spell_copy(entry)
+        {
+            return Ok(i64::from(
+                entry
+                    .selected_additional_costs
+                    .as_ref()
+                    .is_some_and(|costs| costs.iter().any(|cost| cost == identity)),
+            )
+            .into());
+        }
     }
 
     let staged;

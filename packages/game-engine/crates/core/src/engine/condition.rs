@@ -950,36 +950,26 @@ impl Walk<'_, '_, '_> {
     }
 }
 
-/// CR 400.7d, 603.4, 607.2i, 707.10: the entry's completing spell can be a
-/// copy. The triggered ability keeps its own declaration owner at both
-/// checks, independent of what the source looks like at resolution.
+/// CR 603.4, 608.2h: check the linked payment again on resolution.
 fn entry_paid_cost(
     txn: &RulesTxn,
     read: &TriggerRead<'_>,
     identity: &str,
 ) -> Result<Quantity, String> {
-    let TriggerEventWitness::ZoneChange { member, change, .. } = read.witness else {
-        return Ok(Quantity::zero());
-    };
-    if change.successor != read.source {
+    if !matches!(read.witness, TriggerEventWitness::ZoneChange { change, .. } if change.successor == read.source)
+    {
         return Ok(Quantity::zero());
     }
-    let Some(spell) = txn.state.rules.history.entry_completion(member, change)? else {
-        return Ok(Quantity::zero());
+    let count = if read.stage == TriggerStage::Resolution && txn.is_battlefield_object(read.source)
+    {
+        history_query::payments(txn, txn.current(read.source)?, identity, None)?
+    } else {
+        let at_match = (read.stage == TriggerStage::Match)
+            .then_some(read.key)
+            .flatten();
+        history_query::payments(txn, &read.last_known.restored_object(), identity, at_match)?
     };
-    let source = ObjectId {
-        face: read
-            .key
-            .map_or(read.source.face, copiable_identity::ValuesKey::face),
-        ..read.source
-    };
-    let (definition, face) =
-        history_query::completion_owner(txn, source, read.last_known.face_down.is_some())?;
-    Ok(Quantity::from(i64::from(
-        spell.costs.oracle_id == definition.oracle_id
-            && spell.costs.face == face
-            && spell.costs.selected.iter().any(|paid| paid == identity),
-    )))
+    Ok(Quantity::from(i64::from(count > Quantity::zero())))
 }
 
 /// The committed cast a trigger's event witnessed. CR 603.4, 608.2h: a cast

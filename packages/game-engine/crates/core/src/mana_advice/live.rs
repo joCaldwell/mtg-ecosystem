@@ -678,8 +678,7 @@ fn static_interference(
         | StaticEffect::PayLifeOrEnterTapped { .. }
         | StaticEffect::RevealOrEnterTapped { .. }
         | StaticEffect::EntersWithCounters { .. }
-        | StaticEffect::EntersWithAnnouncedXCounters { .. }
-        | StaticEffect::EntersWithCostCounters { .. } => false,
+        | StaticEffect::EntersWithAnnouncedXCounters { .. } => false,
         StaticEffect::DefinePowerToughness { .. } => offered.contains(&object.handle.0),
     })
 }

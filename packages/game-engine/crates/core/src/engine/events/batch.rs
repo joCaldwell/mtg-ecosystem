@@ -941,7 +941,7 @@ fn commit_batch_inner(
         // count, entry and exceptions, for its controller. CR 119.4,
         // 614.12a: only the life its controller pays as it enters precedes
         // it.
-        use mtg_contracts::kir::{Amount, Ref, TokenSpec, Verb};
+        use mtg_contracts::kir::{Ref, TokenSpec, Verb};
         let frame = txn.kernel_root()?;
         let entry = txn.entry(frame.stack_id)?;
         let (node, block) = txn.resolving_node(frame)?;
@@ -995,7 +995,7 @@ fn commit_batch_inner(
             || !node.any_verb(&mut |verb| {
                 let Verb::CreateTokens {
                     controller,
-                    count: amount @ Amount::Fixed { value },
+                    count: amount,
                     tapped: recipe_tapped,
                     token:
                         TokenSpec::Copy {
@@ -1008,7 +1008,8 @@ fn commit_batch_inner(
                 else {
                     return false;
                 };
-                *value == proposed
+                txn.step_token_count(performing, amount)
+                    .is_ok_and(|value| value == proposed)
                     && recipe_tapped == tapped
                     && recipe_exceptions == exceptions
                     && (*reference != Ref::Source

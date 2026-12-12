@@ -803,8 +803,13 @@ impl Cond {
             return None;
         };
         let (query, value) = committed_cast(left, *cmp, right)?;
-        (*query == HistoryQuery::own_cast_from(HistoryZone::OwnHand) && *value == Quantity::from(1))
-            .then_some((query, positive))
+        ((*query == HistoryQuery::own_cast_from(HistoryZone::OwnHand)
+            || (positive
+                && query
+                    .paid_identity()
+                    .is_some_and(|id| *query == HistoryQuery::paid_cost(id))))
+            && *value == Quantity::from(1))
+        .then_some((query, positive))
     }
 }
 

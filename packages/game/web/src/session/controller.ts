@@ -1,5 +1,5 @@
 import type { AdviceRequest, AutopilotAsk } from '../decisions/payment.ts';
-import type { DraftCheckRequest, DraftCheckResponse, Observation, PaymentAdviceResponse, PublicManifest, SeatResume, StreamPage } from '@multiverse/game-server-sdk';
+import type { AutopilotResult, DraftCheckRequest, DraftCheckResponse, Observation, PaymentAdviceResponse, PublicManifest, SeatResume, StreamPage } from '@multiverse/game-server-sdk';
 import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
 import type { ExternalStore } from './contracts.ts';
 import { CommandLifecycle, disabledCommand, journalBinding, type CommandContext, type CommandEffects, type CommandSnapshot, type DecisionIntent } from './command.ts';
@@ -24,9 +24,9 @@ export interface ReadTransport {
   /** Core's read-only preview of the seat's current payment and its staged
    * plan, bound to the decision token and the revision it was offered at. */
   paymentAdvice?(request: AdviceRequest, signal: AbortSignal): Promise<PaymentAdviceResponse>;
-  /** The host answers for the seat: its pass stops, and auto-pay of the
-   * open payment decision. True when the payment moved past that decision. */
-  autopilot?(request: AutopilotAsk, signal: AbortSignal): Promise<boolean>;
+  /** The host answers for the seat: its pass stops, the asked decision and
+   * auto-pay of the open payment decision; with the autopilot's status. */
+  autopilot?(request: AutopilotAsk, signal: AbortSignal): Promise<AutopilotResult>;
 }
 export interface Authorization { readonly binding: ReadBinding; readonly transport: ReadTransport; readonly commands?: CommandEffects }
 export interface SessionEffects<Input> {
@@ -108,7 +108,7 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
     return run.transport.paymentAdvice(request, AbortSignal.any([signal, run.cancel.signal]));
   };
   /** Sets the seat's autopilot; null without a current session. */
-  autopilot = async (request: AutopilotAsk, signal?: AbortSignal): Promise<boolean | null> => {
+  autopilot = async (request: AutopilotAsk, signal?: AbortSignal): Promise<AutopilotResult | null> => {
     const run = this.#run;
     if (!run || !this.#current(run) || !run.transport?.autopilot) return null;
     return run.transport.autopilot(request, signal ? AbortSignal.any([signal, run.cancel.signal]) : run.cancel.signal);

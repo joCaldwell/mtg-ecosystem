@@ -1157,6 +1157,7 @@ fn admitted_static(effect: &ast::StaticEffect) -> bool {
             | S::CdaTypes(_)
             | S::CombatRule(_)
             | S::Conditional(_)
+            | S::CommanderEligibility(_)
             | S::Control(_)
             | S::CostModification(_)
             | S::EntersTapped(_)
@@ -1467,11 +1468,24 @@ enum Relation {
     Unrelated,
 }
 
-/// `opening_hand`: the block is an opening-hand reveal, whose delayed
-/// trigger may name the game's first turn (CR 103.6b).
-fn relation(field: &str, word: &str, opening_hand: bool) -> Relation {
+/// A block that functions before the game begins.
+#[derive(Clone, Copy, PartialEq)]
+enum Pregame {
+    No,
+    /// An opening-hand reveal, whose delayed trigger may name the game's
+    /// first turn (CR 103.6b).
+    OpeningHand,
+    /// "[This card] can be your commander", which functions during deck
+    /// construction (CR 903.3a, 113.6n).
+    CommanderPermission,
+}
+
+fn relation(field: &str, word: &str, pregame: Pregame) -> Relation {
     match (field, word) {
-        ("turn", "first") if opening_hand => Relation::Unrelated,
+        ("turn", "first") if pregame == Pregame::OpeningHand => Relation::Unrelated,
+        ("during", "deck-construction") if pregame == Pregame::CommanderPermission => {
+            Relation::Unrelated
+        }
         ("control" | "controller" | "own", "you")
         | ("during" | "owner" | "turn" | "whose", "your") => Relation::Controller,
         ("owner", "its-owner") => Relation::ZoneOwner,
@@ -1536,7 +1550,7 @@ fn keyword_cost(keyword: &str) -> KeywordCost {
         // alternative or additional cost a keyword prints (CR 702.35a,
         // 702.94a: the owner casting a madness or miracle card).
         "buyback" | "dash" | "entwine" | "escalate" | "escape" | "evoke" | "flashback"
-        | "foretell" | "kicker" | "madness" | "miracle" | "multikicker" | "overload"
+        | "foretell" | "kicker" | "madness" | "miracle" | "multikicker" | "squad" | "overload"
         | "spectacle" | "disturb" => KeywordCost::Payer(ControllerRole::ProspectiveCaster),
         // CR 116.2c, 702.37c: turning a face-down permanent up is the
         // special-action player's.
@@ -1691,8 +1705,8 @@ struct Walker<'a> {
     introduced: Vec<String>,
     /// A cost moved the source.
     source_moved: bool,
-    /// The block is an opening-hand reveal (CR 103.6b).
-    opening_hand: bool,
+    /// Whether the block functions before the game begins.
+    pregame: Pregame,
     mentioned: bool,
     /// The trigger's subject is the source itself (CR 603.2).
     source_event: bool,
@@ -2244,8 +2258,14 @@ fn refs(
         hidden: vec![],
         introduced: vec![],
         source_moved: false,
-        opening_hand: matches!(typed, ast::Ability::Static(block)
-            if matches!(*block.effect, ast::StaticEffect::Reveal(_))),
+        pregame: match typed {
+            ast::Ability::Static(block) => match *block.effect {
+                ast::StaticEffect::Reveal(_) => Pregame::OpeningHand,
+                ast::StaticEffect::CommanderEligibility(_) => Pregame::CommanderPermission,
+                _ => Pregame::No,
+            },
+            _ => Pregame::No,
+        },
         mentioned: false,
         source_event: false,
         refined: vec![],
@@ -2970,7 +2990,7 @@ impl<'a> Walker<'a> {
         }) {
             return Ok(());
         }
-        match relation(field, word, self.opening_hand) {
+        match relation(field, word, self.pregame) {
             Relation::Controller => {
                 let you = controller(you);
                 self.refer(path.to_owned(), you);
@@ -4219,10 +4239,8 @@ impl<'a> Walker<'a> {
                         you
                     };
                     self.word(at.as_str(), key.as_str(), value, you)?;
-                    if matches!(
-                        relation(key, value, self.opening_hand),
-                        Relation::MovedOwner
-                    ) && field != Some(key.as_str())
+                    if matches!(relation(key, value, self.pregame), Relation::MovedOwner)
+                        && field != Some(key.as_str())
                         && tree.word(index, key) == Some(value)
                     {
                         owners.push(key.as_str());

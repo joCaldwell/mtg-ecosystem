@@ -623,6 +623,10 @@ pub(super) fn frame_history(
 fn kernel_amount(txn: &RulesTxn, frame: &Resolving, amount: &Amount) -> Result<Quantity, String> {
     match amount {
         Amount::Fixed { value } => Ok(value.clone()),
+        Amount::CostPayments { identity } => {
+            let source = txn.source_facts(txn.entry(frame.stack_id)?)?;
+            history_query::payments(txn, &source.restored_object(), identity, None)
+        }
         Amount::Var {
             of: Ref::AnnouncedX,
         } => txn

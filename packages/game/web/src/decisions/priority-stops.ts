@@ -1,17 +1,11 @@
-import type { Decision, Observation, PassStops } from '@multiverse/game-server-sdk';
-import { emptyTableDraft, tableDraftError } from './table-choice.ts';
+import type { Observation, PassStops } from '@multiverse/game-server-sdk';
 
-type PermittedView = Observation['view'];
-type StackEntry = PermittedView['stack'][number];
-export type TurnStep = PermittedView['turn']['step'];
+export type TurnStep = Observation['view']['turn']['step'];
 
-/** Phase stops, stop rules, trigger rules and yields: the client answering
- * an offered priority decision with the offered pass, judged against that
- * decision's view. They are the viewer's own preference, kept in this
- * browser and never journaled; the host gets them (`hostPassStops`) to pass
- * where these certainly pass, as an ordinary pass. Besides passes, only `declareNothing` answers: an empty combat
- * declaration. Trigger ordering, targets and the cleanup discard always wait
- * for the player. `autoPass` is the one evaluation order. */
+/** Phase stops, stop rules, trigger rules and yields: the viewer's own
+ * preference, kept in this browser and never journaled. The host's
+ * autopilot (game-server autopilot.rs) gets them (`hostPassStops`) and alone
+ * decides every automatic pass and empty combat declaration. */
 
 /** Steps a stop can be set for. The untap step has no priority (CR 502.4);
  * cleanup gives priority only when something happened there (CR 514.3a),
@@ -39,16 +33,16 @@ export interface PriorityStops {
   /** Blocks and damage on others' turns stop only when the viewer or their
    * permanents are attacked. */
   readonly attacked: boolean;
-  /** Skip an empty-stack stop when nothing but a pass and mana abilities is
-   * offered. Off by default: it tells opponents the hand has nothing. */
+  /** Skip ordinary step and stack stops when only pass and mana abilities
+   * are offered. Targeting and "When I'm attacked" stops still apply. */
   readonly idle: boolean;
 }
 
 export type StopPreset = 'minimal' | 'standard' | 'full';
 export const STOP_PRESETS: Readonly<Record<StopPreset, PriorityStops>> = {
   // Declare blockers (If I attacked) keeps a combat stop, so Minimal still asks for attackers.
-  minimal: { own: ['precombat_main', 'declare_blockers', 'postcombat_main'], others: [], stack: 'others', attacked: true, idle: false },
-  standard: { own: ['precombat_main', 'declare_blockers', 'postcombat_main'], others: ['declare_attackers', 'declare_blockers', 'end'], stack: 'others', attacked: true, idle: false },
+  minimal: { own: ['precombat_main', 'declare_blockers', 'postcombat_main'], others: [], stack: 'others', attacked: true, idle: true },
+  standard: { own: ['precombat_main', 'declare_blockers', 'postcombat_main'], others: ['declare_attackers', 'declare_blockers', 'end'], stack: 'others', attacked: true, idle: true },
   full: { own: STOP_STEPS, others: STOP_STEPS, stack: 'always', attacked: false, idle: false },
 };
 export const DEFAULT_STOPS = STOP_PRESETS.standard;
@@ -96,111 +90,6 @@ export function sameKey(a: TriggerKey, b: TriggerKey): boolean {
   return b.origin === 'rule' && a.label === b.label;
 }
 
-/** A stack entry's trigger key: an intrinsic ability by its card and index,
- * a static's grant by its grantor's card, static ability and change, a
- * resolved effect's grant by its installer's card, step and change (each
- * only while that card is visible), a rule trigger by its label. */
-export function triggerKey(entry: Pick<StackEntry, 'triggered'>, objects: PermittedView['objects']): TriggerKey | null {
-  const t = entry.triggered;
-  if (!t) return null;
-  const ability = t.ability;
-  if (ability.origin === 'intrinsic') return t.oracle_id ? { origin: 'intrinsic', oracle: t.oracle_id, index: ability.index } : null;
-  if (ability.origin === 'rule') return { origin: 'rule', label: ability.label };
-  if (ability.origin === 'granted') {
-    const grant = ability.grant;
-    // The grantor's or installer's handle no longer resolves once it has left: no key then.
-    if (grant.grant === 'effect') {
-      const oracle = objects.find((o) => o.handle === ability.installer)?.oracle_id;
-      return oracle ? { origin: 'effect', oracle, step: grant.step, change: grant.change } : null;
-    }
-    const oracle = objects.find((o) => o.handle === grant.grantor)?.oracle_id;
-    return oracle ? { origin: 'granted', oracle, static: grant.static_ability, change: grant.change } : null;
-  }
-  return null;
-}
-
-/** A stack object as the stops see it: its stable id as the table shows it
- * (null where the entry names neither a handle nor a spell), its controller
- * and its trigger key. */
-export interface StackItem {
-  readonly id: string | null;
-  readonly controller: number;
-  readonly key: TriggerKey | null;
-}
-
-/** The top of the stack as the stops see it. */
-export interface StackTop extends StackItem {
-  /** What of the viewer's it targets: the viewer themself, then the
-   * viewer's objects (permanents, spells, cards) by handle. */
-  readonly targetsMe: { readonly player: boolean; readonly objects: readonly string[] };
-}
-
-/** What a priority decision's view says for stops and yields. */
-export interface PriorityMoment {
-  readonly step: TurnStep;
-  readonly turn: number;
-  readonly own: boolean;
-  readonly viewer: number;
-  /** The priority decision's token, when there is one. */
-  readonly token: string | null;
-  /** The stack, bottom first. */
-  readonly stack: readonly StackItem[];
-  readonly top: StackTop | null;
-  /** Creatures are attacking. */
-  readonly attacks: boolean;
-  /** Something attacks the viewer or a planeswalker they control. */
-  readonly attackedMe: boolean;
-  /** The decision offers nothing but a pass and mana abilities. */
-  readonly idle: boolean;
-}
-
-type MomentView = Pick<PermittedView, 'turn' | 'turn_owner' | 'viewer' | 'stack' | 'objects' | 'combat'>;
-export function priorityMoment(view: MomentView, decision?: Pick<Decision, 'candidates' | 'token'> | null): PriorityMoment {
-  const viewer = view.viewer;
-  const entry = view.stack.at(-1);
-  const ownerOf = (handle: string | null | undefined): number | null => {
-    if (!handle) return null;
-    const object = view.objects.find((o) => o.handle === handle);
-    if (object) return object.controller ?? object.owner;
-    const stacked = view.stack.find((e) => e.handle === handle || e.spell === handle);
-    return stacked ? stacked.controller : null;
-  };
-  const combat = view.combat ?? [];
-  return {
-    step: view.turn.step, turn: view.turn.number, own: view.turn_owner === viewer, viewer, token: decision?.token ?? null,
-    stack: view.stack.map((e) => ({ id: e.handle ?? e.spell ?? null, controller: e.controller, key: triggerKey(e, view.objects) })),
-    top: entry ? { id: entry.handle ?? entry.spell ?? null, controller: entry.controller, key: triggerKey(entry, view.objects),
-      targetsMe: targetsOf(entry, viewer, ownerOf) } : null,
-    attacks: combat.length > 0,
-    attackedMe: combat.some((a) => a.defender === viewer || (a.planeswalker != null && ownerOf(a.planeswalker) === viewer)),
-    idle: decision ? onlyPassOffered(decision) : false,
-  };
-}
-
-/** Targets only (CR 115): untargeted harm, such as "each opponent", never
- * counts. Each target is resolved to its current object's controller or
- * owner; one that has left (current null) no longer counts. */
-function targetsOf(entry: StackEntry, viewer: number, ownerOf: (handle: string | null | undefined) => number | null) {
-  let player = (entry.player_targets ?? []).includes(viewer);
-  const objects: string[] = [];
-  const object = (handle: string | null | undefined) => {
-    if (handle && ownerOf(handle) === viewer && !objects.includes(handle)) objects.push(handle);
-  };
-  for (const t of entry.targets ?? []) object(t.current);
-  for (const t of entry.stack_targets ?? []) object(t.current);
-  for (const t of entry.entity_targets ?? []) {
-    if (t.entity === 'player') player ||= t.player === viewer;
-    else object(t.object.current);
-  }
-  return { player, objects };
-}
-
-/** Whether a priority decision offers nothing but a pass and mana abilities. */
-export function onlyPassOffered(decision: Pick<Decision, 'candidates'>): boolean {
-  return decision.candidates.every((c) => c.candidate === 'mana_ability'
-    || (c.candidate === 'action' && (c.action.action === 'pass' || c.action.action === 'activate_mana')));
-}
-
 export type PriorityYield = (
   /** Pass every offered priority until this turn ends. */
   | { readonly kind: 'turn'; readonly turn: number }
@@ -218,113 +107,6 @@ export type PriorityYield = (
    * not end it. */
   readonly at?: string | null;
 };
-/* `covers` is the stack (ids, bottom first) when a stack or object yield was
- * chosen: it covers those objects. Another player's object put on the stack
- * since, which the stack rule would stop for (no Always pass rule passes
- * it), ends it; the viewer's own new objects and rule-passed ones do not. */
-
-/** Where the objects put on the stack since `covers` was taken begin: the
- * stack still holding, in order, objects from `covers` (some may have left
- * from anywhere), then new ones above them. */
-export function newSince(covers: readonly (string | null)[], stack: readonly Pick<StackItem, 'id'>[]): number {
-  let from = 0;
-  for (let i = 0; i < stack.length; i++) {
-    const found = covers.indexOf(stack[i]!.id, from);
-    if (found < 0) return i;
-    from = found + 1;
-  }
-  return stack.length;
-}
-
-type YieldMoment = Pick<PriorityMoment, 'turn' | 'own' | 'stack' | 'viewer'>;
-/** Whether a yield still holds at this moment. */
-export function yieldHolds(y: PriorityYield, moment: YieldMoment, rules: readonly PassRule[] = []): boolean {
-  if (y.kind === 'turn') return moment.turn === y.turn;
-  if (y.kind === 'next') return moment.turn === y.turn || !moment.own;
-  const top = moment.stack.at(-1);
-  const held = y.kind === 'stack' ? moment.stack.length > 0
-    : y.kind === 'run' ? !!top?.id && y.covers.slice(-y.count).includes(top.id) && !!top.key && sameKey(top.key, y.key)
-    : moment.stack.some((item) => item.id === y.id);
-  return held && !moment.stack.slice(newSince(y.covers, moment.stack))
-    .some((item) => item.controller !== moment.viewer && !matchingRule(item, moment.viewer, rules));
-}
-
-/** The yields still in force in a view the client sees: the same array when
- * none ended. Run on every observation, so a yield whose condition ended in
- * any view is gone and never revives. */
-export function expireYields(yields: readonly PriorityYield[], moment: YieldMoment, rules: readonly PassRule[] = []): readonly PriorityYield[] {
-  const held = yields.filter((y) => yieldHolds(y, moment, rules));
-  return held.length === yields.length ? yields : held;
-}
-
-/** Why the client passed or stopped, for the ↷ log and the bar. */
-export type PassWhy =
-  | { readonly kind: 'yield'; readonly yield: PriorityYield }
-  | { readonly kind: 'rule'; readonly rule: PassRule }
-  /** The viewer's own object under the stack rule Others'. */
-  | { readonly kind: 'own' }
-  /** No stop at this step for this side. */
-  | { readonly kind: 'step' }
-  /** A stop whose condition (attacks, attacked) is unmet. */
-  | { readonly kind: 'condition' }
-  | { readonly kind: 'idle' };
-export type StopWhy =
-  | { readonly kind: 'full' }
-  | { readonly kind: 'always' }
-  /** Another player's object targets the viewer or theirs; `broke` when a
-   * yield or rule would have passed it. */
-  | { readonly kind: 'valve'; readonly broke: boolean }
-  | { readonly kind: 'stack' }
-  | { readonly kind: 'stop' };
-export type AutoPass =
-  | { readonly pass: true; readonly why: PassWhy; readonly yields: readonly PriorityYield[] }
-  | { readonly pass: false; readonly why: StopWhy; readonly yields: readonly PriorityYield[] };
-
-/** The rule that passes the top object, if any: same key, and whose it is
- * matches the rule's scope. */
-export function matchingRule(top: Pick<StackItem, 'controller' | 'key'> | null, viewer: number, rules: readonly PassRule[]): PassRule | null {
-  if (!top?.key) return null;
-  const mine = top.controller === viewer;
-  return rules.find((r) => sameKey(r.key, top.key!) && (r.whose === 'anyone' || (r.whose === 'mine') === mine)) ?? null;
-}
-
-/** For a priority decision that offers a pass: whether the client passes,
- * why, and the yields still in force (the same array when none ended). The
- * first step that matches decides:
- * 1. (the caller) any other decision is the player's;
- * 2. full control (Ctrl held, or Full control this turn): stop;
- * 3. cleanup or any step without priority stops: stop;
- * 4. the safety valve: another player's top object targets the viewer or
- *    theirs: every yield ends, except one chosen at this decision, and stop
- *    (a matching rule with Stop if targeted off skips this);
- * 5. a yield holds: pass;
- * 6. a non-empty stack: a matching rule passes; then the stack rule;
- * 7. an empty stack: no stop for this side, or its condition unmet: pass;
- * 8. skip-idle on and nothing but mana offered: pass;
- * 9. stop. */
-export function autoPass(moment: PriorityMoment, stops: PriorityStops, yields: readonly PriorityYield[],
-  rules: readonly PassRule[] = [], full = false): AutoPass {
-  const kept = expireYields(yields, moment, rules);
-  if (full) return { pass: false, why: { kind: 'full' }, yields: kept };
-  if (!(STOP_STEPS as readonly TurnStep[]).includes(moment.step)) return { pass: false, why: { kind: 'always' }, yields: kept };
-  const top = moment.top;
-  const rule = matchingRule(top, moment.viewer, rules);
-  if (top && top.controller !== moment.viewer && (top.targetsMe.player || top.targetsMe.objects.length > 0) && rule?.stopIfTargeted !== false) {
-    const here = kept.filter((y) => y.at != null && y.at === moment.token);
-    return { pass: false, why: { kind: 'valve', broke: here.length < kept.length || rule !== null }, yields: here.length === kept.length ? kept : here };
-  }
-  if (kept.length) return { pass: true, why: { kind: 'yield', yield: kept[0]! }, yields: kept };
-  if (top) {
-    if (rule) return { pass: true, why: { kind: 'rule', rule }, yields: kept };
-    if (stops.stack === 'always' || top.controller !== moment.viewer) return { pass: false, why: { kind: 'stack' }, yields: kept };
-    return { pass: true, why: { kind: 'own' }, yields: kept };
-  }
-  const step = moment.step as StopStep;
-  if (!(moment.own ? stops.own : stops.others).includes(step)) return { pass: true, why: { kind: 'step' }, yields: kept };
-  if (!stopCondition(moment, stops, step)) return { pass: true, why: { kind: 'condition' }, yields: kept };
-  if (stops.idle && moment.idle) return { pass: true, why: { kind: 'idle' }, yields: kept };
-  return { pass: false, why: { kind: 'stop' }, yields: kept };
-}
 
 /** The condition on a stop, as the grid's sub-label says it. */
 export type StopCondition = 'attacked' | 'attacks' | 'me';
@@ -335,12 +117,6 @@ export function stopConditionOf(side: 'own' | 'others', step: StopStep, stops: P
   return step === 'beginning_combat' || !(COMBAT_STEPS as readonly StopStep[]).includes(step) ? null : 'attacks';
 }
 export const CONDITION_LABELS: Readonly<Record<StopCondition, string>> = { attacked: 'If I attacked', attacks: 'If attacks', me: "If I'm attacked" };
-
-function stopCondition(moment: PriorityMoment, stops: PriorityStops, step: StopStep): boolean {
-  const condition = stopConditionOf(moment.own ? 'own' : 'others', step, stops);
-  if (condition === 'me') return moment.attackedMe;
-  return condition === null || moment.attacks;
-}
 
 /** What the client does about an automatic pass for decision `token`:
  * send it once, wait while a command is in flight, or hand the decision
@@ -354,24 +130,8 @@ export function autoPassStep(token: string, sent: ReadonlySet<string>, command: 
   return command.ready ? 'send' : 'wait';
 }
 
-/** Why the client declares no attackers or blockers for the viewer, or
- * null when the declaration is theirs. Only when declaring none is legal (a
- * creature that must attack, CR 508.1d, keeps it the player's):
- * - `none`: no creature can attack or block, so there is nothing to choose;
- * - `stops`: attackers on the viewer's turn with no combat stop kept for it;
- * - `yield`: attackers while an End of turn or My next turn yield holds.
- * Full control (Ctrl, or this turn) always shows a declaration with a choice.
- * Blocks are never skipped while a creature could block. */
+/** Why the host declared no attackers or blockers (autopilot.rs `DeclareWhy`). */
 export type DeclareWhy = 'none' | 'stops' | 'yield';
-export function declareNothing(request: Decision, stops: Pick<PriorityStops, 'own'>, yields: readonly PriorityYield[], full: boolean): DeclareWhy | null {
-  const reason = request.reason.reason;
-  if ((reason !== 'attackers' && reason !== 'blockers') || request.shape.shape !== 'pick') return null;
-  if (tableDraftError(request, emptyTableDraft(request)) !== null) return null;
-  if (request.shape.slots.every((slot) => slot.allowed.length === 0)) return 'none';
-  if (reason === 'blockers' || full) return null;
-  if (yields.some((y) => y.kind === 'turn' || y.kind === 'next')) return 'yield';
-  return stops.own.some((step) => (COMBAT_STEPS as readonly StopStep[]).includes(step)) ? null : 'stops';
-}
 export const DECLARE_LABELS: Readonly<Record<DeclareWhy, string>> = { none: 'Nothing can attack', stops: 'No combat stops', yield: 'Passing this turn' };
 
 /** Adds a yield, replacing one of the same kind and object. The caller
@@ -380,29 +140,19 @@ export function addYield(yields: readonly PriorityYield[], y: PriorityYield): re
   return [...yields.filter((other) => other.kind !== y.kind || (y.kind === 'object' && other.kind === 'object' && other.id !== y.id)), y];
 }
 
-/** The run of identical triggers at the top of the stack (one controller's
- * triggers with the top's key, from the top down, `count` long) and the
- * stack it covers; null under two. */
-export function triggerRun(moment: Pick<PriorityMoment, 'stack'>): { key: TriggerKey; covers: (string | null)[]; count: number } | null {
-  const top = moment.stack.at(-1);
-  if (!top?.key) return null;
-  let from = moment.stack.length - 1;
-  while (from > 0 && moment.stack[from - 1]!.controller === top.controller && moment.stack[from - 1]!.key && sameKey(moment.stack[from - 1]!.key!, top.key)) from--;
-  const count = moment.stack.length - from;
-  return count < 2 ? null : { key: top.key, covers: moment.stack.map((item) => item.id), count };
+/** A yield as the host's autopilot holds it: names left out. */
+export function hostYield({ at, ...y }: PriorityYield): NonNullable<PassStops['yields']>[number] {
+  const until = y.kind === 'object' ? { kind: y.kind, id: y.id, covers: [...y.covers] }
+    : y.kind === 'run' ? { kind: y.kind, key: y.key, covers: [...y.covers], count: y.count }
+    : y.kind === 'stack' ? { kind: y.kind, covers: [...y.covers] } : y;
+  return at ? { until, at } : { until };
 }
 
-/** What the host's autopilot gets: the stops with the yields and rules,
- * names left out (protocol.rs `PassStops`). */
-export function hostPassStops(stops: PriorityStops, yields: readonly PriorityYield[], rules: readonly PassRule[]): PassStops {
+/** What the host's autopilot gets: the stops with the yields and rules
+ * (protocol.rs `PassStops`); `full` (Full control) passes nothing. */
+export function hostPassStops(stops: PriorityStops, yields: readonly PriorityYield[], rules: readonly PassRule[], full: boolean): PassStops {
   return {
-    ...stops, own: [...stops.own], others: [...stops.others],
-    yields: yields.map(({ at, ...y }) => {
-      const until = y.kind === 'object' ? { kind: y.kind, id: y.id, covers: [...y.covers] }
-        : y.kind === 'run' ? { kind: y.kind, key: y.key, covers: [...y.covers], count: y.count }
-        : y.kind === 'stack' ? { kind: y.kind, covers: [...y.covers] } : y;
-      return at ? { until, at } : { until };
-    }),
+    ...stops, own: [...stops.own], others: [...stops.others], full, yields: yields.map(hostYield),
     rules: rules.map((r) => ({ key: r.key, whose: r.whose, stop_if_targeted: r.stopIfTargeted })),
   };
 }

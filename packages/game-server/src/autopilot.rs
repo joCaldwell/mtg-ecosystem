@@ -1,15 +1,16 @@
 //! Answers a human seat asked the host to give for it, so a routine run of
-//! decisions costs the client one round trip: running a spell's payment
-//! from the client's plan or core's payment advice (auto-pay), and the passes and empty combat
-//! declarations its priority stops make (packages/game/web/src/decisions/
-//! priority-stops.ts `autoPass` and `declareNothing`), its yields and its
-//! Always pass rules. The host passes only where those certainly pass; Full
-//! control and everything else stay with the client, as does any priority
-//! while the seat has mana in its pool. Volatile host memory:
-//! a restarted worker forgets it and the client answers as before. Every answer goes through
-//! the seat's own validated command path.
+//! decisions costs the client no round trip: running a spell's payment from
+//! the client's plan or core's payment advice (auto-pay), and the passes and
+//! empty combat declarations its priority stops, yields and Always pass
+//! rules make. This is the only place that decides them; the client sends
+//! the settings and draws `PilotStatus`. Never a pass while the seat has
+//! mana in its pool unless the seat asks (`answer`). Volatile host memory: a
+//! restarted worker forgets it and reports no status until the client sends
+//! the stops again. Every answer goes through the seat's own validated
+//! command path.
 use crate::protocol::{
-    PassRule, PassStops, PlannedMana, RuleWhose, StackRule, TriggerKey, YieldUntil,
+    DeclareWhy, PassRule, PassStops, PilotPass, PilotStackEntry, PilotStatus, PilotVerdict,
+    PilotWhy, PlannedMana, RuleWhose, StackRule, StopWhy, TriggerKey, Verdict, YieldUntil,
 };
 use mtg_contracts::Color;
 use mtg_core::mana_advice::{PaymentAdvice, payment_advice};
@@ -23,9 +24,17 @@ use std::collections::VecDeque;
 #[derive(Default)]
 pub struct Autopilot {
     pub stops: Option<PassStops>,
-    /// The decision open when the stops arrived: the client may be answering it.
+    /// The decision open when the stops arrived: the player may be
+    /// answering it, so only `asked` answers it.
     pub skip: Option<DecisionToken>,
+    /// The decision the seat asked the host to answer now.
+    pub asked: Option<DecisionToken>,
     pub pay: Option<Paying>,
+    /// The decision at which the safety valve ended a yield or overrode a
+    /// rule: later reads of it still say so.
+    pub broke: Option<DecisionToken>,
+    /// This turn's answers, oldest first.
+    pub passed: Vec<PilotPass>,
 }
 /// An auto-pay in progress: the stack entry it pays for and the
 /// activations still to run, in order.
@@ -83,39 +92,170 @@ fn shown(decision: &Decision<Viewer>, step: &PlannedMana) -> Option<Shown> {
 }
 
 impl Autopilot {
-    /// The answer the seat asked for at this observation, if any. A payment
-    /// it cannot continue ends the auto-pay and leaves the decision to the seat.
-    pub fn answer(&mut self, observation: &Observation) -> Option<Answer> {
+    /// The answer the seat asked for at this observation, if any, and the
+    /// pass to log once it is accepted. A payment it cannot continue ends
+    /// the auto-pay and leaves the decision to the seat.
+    pub fn answer(&mut self, observation: &Observation) -> Option<(Answer, Option<PilotPass>)> {
         let decision = observation.decision.as_ref()?;
-        if decision.player != observation.view.viewer || self.skip.as_ref() == Some(&decision.id) {
+        let asked = self.asked.as_ref() == Some(&decision.id);
+        if decision.player != observation.view.viewer
+            || (!asked && self.skip.as_ref() == Some(&decision.id))
+        {
             return None;
         }
         if let Some(paying) = &mut self.pay {
             match pay(paying, observation, decision) {
-                Some(answer) => return Some(answer),
+                Some(answer) => return Some((answer, None)),
                 None => self.pay = None,
             }
         }
-        let stops = self.stops.as_mut()?;
-        match decision.reason {
-            Reason::Priority if floating(observation) => None,
-            Reason::Priority => passes(stops, observation, decision)
-                .then(|| offered_pass(decision))
-                .flatten(),
-            Reason::Attackers | Reason::Blockers => declare_nothing(stops, decision),
-            _ => None,
+        let why = match self.judge(observation, decision)? {
+            Verdict::Pass { why, floating } if asked || !floating => why,
+            // A yield taken at a forced stop passes that decision.
+            Verdict::Stop { .. } if asked => {
+                let taken = (self.stops.as_ref()?)
+                    .yields
+                    .iter()
+                    .find(|y| y.at.as_ref() == Some(&decision.id))?;
+                PilotWhy::Yield {
+                    until: taken.until.clone(),
+                }
+            }
+            _ => return None,
+        };
+        let answer = match &why {
+            PilotWhy::Declare { .. } => Answer::Pick {
+                picks: vec![vec![]; pick_slots(decision)],
+            },
+            _ => offered_pass(decision)?,
+        };
+        Some((answer, Some(logged(observation, why))))
+    }
+    /// The verdict on the seat's decision, keeping a broken valve's word.
+    fn judge(&mut self, observation: &Observation, decision: &Decision<Viewer>) -> Option<Verdict> {
+        let mut verdict = verdict(self.stops.as_mut()?, observation, decision)?;
+        if let Verdict::Stop {
+            why: StopWhy::Valve { broke, .. },
+        } = &mut verdict
+        {
+            if *broke {
+                self.broke = Some(decision.id.clone());
+            }
+            *broke |= self.broke.as_ref() == Some(&decision.id);
+        }
+        Some(verdict)
+    }
+    /// Drops the yields whose condition ended in this view, so none
+    /// revives at a later decision.
+    pub fn expire(&mut self, view: &PermittedView) {
+        if let Some(stops) = self.stops.as_mut() {
+            expire(stops, view, &stack_items(view));
         }
     }
-    /// Drops the yields whose condition ended in this view, as the client
-    /// does on every observation, so none revives at a later decision.
-    pub fn expire(&mut self, view: &PermittedView) {
-        if let Some(stops) = self.stops.as_mut().filter(|s| !s.yields.is_empty()) {
-            let items = stack_items(view);
-            let rules = &stops.rules;
-            stops
-                .yields
-                .retain(|y| yield_holds(&y.until, view, &items, rules));
+    /// Logs an accepted answer: one line per stack object, rule, step or
+    /// declaration this turn, counted.
+    pub fn record(&mut self, pass: PilotPass) {
+        let same = |a: &PilotPass, b: &PilotPass| match (&a.why, &b.why) {
+            (PilotWhy::Rule { key, .. }, PilotWhy::Rule { key: other, .. }) => key == other,
+            (PilotWhy::Rule { .. }, _) | (_, PilotWhy::Rule { .. }) => false,
+            (PilotWhy::Declare { attack, .. }, PilotWhy::Declare { attack: other, .. }) => {
+                attack == other
+            }
+            (PilotWhy::Declare { .. }, _) | (_, PilotWhy::Declare { .. }) => false,
+            _ => a.object == b.object && (a.object.is_some() || a.step == b.step),
+        };
+        self.passed.retain(|p| p.turn == pass.turn);
+        let times = (self.passed.iter().position(|p| same(p, &pass)))
+            .map_or(0, |at| self.passed.remove(at).times);
+        if self.passed.len() == LOGGED {
+            self.passed.remove(0);
         }
+        self.passed.push(PilotPass {
+            times: times + 1,
+            ..pass
+        });
+    }
+    /// What the seat's autopilot holds and decides at this observation;
+    /// None while it holds no stops.
+    pub fn status(&mut self, observation: Option<&Observation>) -> Option<PilotStatus> {
+        let open = observation.and_then(|observation| {
+            let decision =
+                (observation.decision.as_ref()).filter(|d| d.player == observation.view.viewer)?;
+            Some(PilotVerdict {
+                token: decision.id.clone(),
+                verdict: self.judge(observation, decision)?,
+            })
+        });
+        let stops = self.stops.as_mut()?;
+        let Some(observation) = observation else {
+            return Some(PilotStatus {
+                yields: stops.yields.clone(),
+                stack: vec![],
+                run: None,
+                open: None,
+                passed: self.passed.clone(),
+            });
+        };
+        let view = &observation.view;
+        let items = stack_items(view);
+        expire(stops, view, &items);
+        let run = items.last().and_then(|top| {
+            let key = top.key.as_ref()?;
+            let count = (items.iter().rev())
+                .take_while(|i| i.controller == top.controller && i.key.as_ref() == Some(key))
+                .count();
+            (count >= 2).then_some(count as u32)
+        });
+        Some(PilotStatus {
+            yields: stops.yields.clone(),
+            stack: (items.into_iter())
+                .map(|i| PilotStackEntry {
+                    id: i.id,
+                    key: i.key,
+                })
+                .collect(),
+            run,
+            open,
+            passed: (self.passed.iter())
+                .filter(|p| p.turn == view.turn.number)
+                .cloned()
+                .collect(),
+        })
+    }
+}
+
+/// Passes kept in the log per turn.
+const LOGGED: usize = 64;
+
+fn pick_slots(decision: &Decision<Viewer>) -> usize {
+    match &decision.shape {
+        Shape::Pick { slots, .. } => slots.len(),
+        _ => 0,
+    }
+}
+
+/// A log line for an answer at this observation: the top stack object's id
+/// and card as the seat sees them, else the step.
+fn logged(observation: &Observation, why: PilotWhy) -> PilotPass {
+    let view = &observation.view;
+    let declare = matches!(why, PilotWhy::Declare { .. });
+    let top = view.stack.last().filter(|_| !declare);
+    PilotPass {
+        turn: view.turn.number,
+        step: view.turn.step,
+        own: view.turn_owner == view.viewer,
+        object: top.and_then(item_id),
+        oracle: top.and_then(|e| {
+            (e.triggered.as_ref().and_then(|t| t.oracle_id.clone()))
+                .or_else(|| e.ability.as_ref().map(|a| a.oracle_id.clone()))
+                .or_else(|| {
+                    let spell = e.spell.as_ref()?;
+                    let object = view.objects.iter().find(|o| o.handle == *spell)?;
+                    Some(object.oracle_id.clone())
+                })
+        }),
+        why,
+        times: 0,
     }
 }
 
@@ -214,7 +354,7 @@ pub fn plan(
 }
 
 /// Mana the seat would lose as this step ends, as the view states it: the
-/// host never passes priority over it.
+/// host passes priority over it only when asked. The one pool notion.
 fn floating(observation: &Observation) -> bool {
     let view = &observation.view;
     view.players
@@ -223,7 +363,7 @@ fn floating(observation: &Observation) -> bool {
         .is_some_and(|player| !player.emptying_mana.is_empty())
 }
 
-/// table-choice.ts `offeredPass`: the pass of a one-choice priority pick.
+/// The pass of a one-choice priority pick.
 pub(crate) fn offered_pass(decision: &Decision<Viewer>) -> Option<Answer> {
     let Shape::Pick { slots, .. } = &decision.shape else {
         return None;
@@ -260,50 +400,115 @@ const COMBAT: [TurnStep; 6] = [
     TurnStep::EndCombat,
 ];
 
-/// priority-stops.ts `autoPass` without Full control (the client sends no
-/// stops under it), in its order: the safety valve, a holding yield, a
-/// matching rule, the stack rule, then an empty stack at a step with no
-/// stop (or its condition unmet, or idle).
-fn passes(stops: &mut PassStops, observation: &Observation, decision: &Decision<Viewer>) -> bool {
+/// The verdict on the seat's priority or combat declaration, with yields
+/// expired first. Priority, in order: Full control; a step without priority
+/// stops; the safety valve (another player's top object targets the seat or
+/// its objects: every yield ends but one chosen at this decision, unless a
+/// matching rule has Stop if targeted off); a holding yield; on a stack, a
+/// matching rule, then the stack rule; on an empty stack, the step and
+/// its condition. Idle skips ordinary stack and step stops only.
+fn verdict(
+    stops: &mut PassStops,
+    observation: &Observation,
+    decision: &Decision<Viewer>,
+) -> Option<Verdict> {
     let view = &observation.view;
     let items = stack_items(view);
+    expire(stops, view, &items);
+    match decision.reason {
+        Reason::Priority => {
+            offered_pass(decision)?;
+            Some(match priority(stops, view, &items, decision) {
+                Ok(why) => Verdict::Pass {
+                    why,
+                    floating: floating(observation),
+                },
+                Err(why) => Verdict::Stop { why },
+            })
+        }
+        Reason::Attackers | Reason::Blockers => Some(Verdict::Pass {
+            why: PilotWhy::Declare {
+                why: declare(stops, decision)?,
+                attack: matches!(decision.reason, Reason::Attackers),
+            },
+            floating: false,
+        }),
+        _ => None,
+    }
+}
+
+fn expire(stops: &mut PassStops, view: &PermittedView, items: &[Item]) {
     let rules = &stops.rules;
-    stops
-        .yields
-        .retain(|y| yield_holds(&y.until, view, &items, rules));
+    (stops.yields).retain(|y| yield_holds(&y.until, view, items, rules));
+}
+
+fn priority(
+    stops: &mut PassStops,
+    view: &PermittedView,
+    items: &[Item],
+    decision: &Decision<Viewer>,
+) -> Result<PilotWhy, StopWhy> {
+    if stops.full {
+        return Err(StopWhy::Full);
+    }
     let step = view.turn.step;
     if matches!(step, TurnStep::Untap | TurnStep::Cleanup) {
-        return false;
+        return Err(StopWhy::Always);
     }
-    if let Some(top) = view.stack.last() {
-        let item = items.last().expect("one item per entry");
-        let rule = matching_rule(item, view.viewer, &stops.rules);
-        if top.controller != view.viewer
-            && targets_viewer(top, view)
-            && rule.is_none_or(|r| r.stop_if_targeted)
-        {
-            stops.yields.retain(|y| y.at.as_ref() == Some(&decision.id));
-            return false;
+    let stop_or_idle = |why| {
+        if stops.idle && only_pass_offered(decision) {
+            Ok(PilotWhy::Idle)
+        } else {
+            Err(why)
         }
-        return !stops.yields.is_empty()
-            || rule.is_some()
-            || (stops.stack == StackRule::Others && top.controller == view.viewer);
+    };
+    if let (Some(top), Some(item)) = (view.stack.last(), items.last()) {
+        let rule = matching_rule(item, view.viewer, &stops.rules).cloned();
+        let (player, objects) = targets(top, view);
+        if top.controller != view.viewer
+            && (player || !objects.is_empty())
+            && rule.as_ref().is_none_or(|r| r.stop_if_targeted)
+        {
+            let held = stops.yields.len();
+            stops.yields.retain(|y| y.at.as_ref() == Some(&decision.id));
+            let broke = stops.yields.len() < held || rule.is_some();
+            return Err(StopWhy::Valve {
+                broke,
+                player,
+                objects,
+            });
+        }
+        if let Some(y) = stops.yields.first() {
+            return Ok(PilotWhy::Yield {
+                until: y.until.clone(),
+            });
+        }
+        if let Some(PassRule { key, whose, .. }) = rule {
+            return Ok(PilotWhy::Rule { key, whose });
+        }
+        if stops.stack == StackRule::Always || top.controller != view.viewer {
+            return stop_or_idle(StopWhy::Stack);
+        }
+        return Ok(PilotWhy::Own);
     }
-    if !stops.yields.is_empty() {
-        return true;
+    if let Some(y) = stops.yields.first() {
+        return Ok(PilotWhy::Yield {
+            until: y.until.clone(),
+        });
     }
     let own = view.turn_owner == view.viewer;
     if !(if own { &stops.own } else { &stops.others }).contains(&step) {
-        return true;
+        return Ok(PilotWhy::Step);
     }
     let attacks = !view.combat.is_empty();
     let block_on = matches!(
         step,
         TurnStep::DeclareBlockers | TurnStep::FirstStrikeDamage | TurnStep::CombatDamage
     );
+    let when_attacked = !own && block_on && stops.attacked;
     let met = if own {
         !block_on || attacks
-    } else if block_on && stops.attacked {
+    } else if when_attacked {
         view.combat.iter().any(|a| {
             a.defender == view.viewer
                 || a.planeswalker.as_ref().is_some_and(|p| {
@@ -315,7 +520,13 @@ fn passes(stops: &mut PassStops, observation: &Observation, decision: &Decision<
     } else {
         step == TurnStep::BeginningCombat || !COMBAT.contains(&step) || attacks
     };
-    !met || (stops.idle && only_pass_offered(decision))
+    if !met {
+        return Ok(PilotWhy::Condition);
+    }
+    if when_attacked {
+        return Err(StopWhy::Stop);
+    }
+    stop_or_idle(StopWhy::Stop)
 }
 
 fn only_pass_offered(decision: &Decision<Viewer>) -> bool {
@@ -330,10 +541,12 @@ fn only_pass_offered(decision: &Decision<Viewer>) -> bool {
     })
 }
 
-/// priority-stops.ts `declareNothing` without yields: no attackers or
-/// blockers when declaring none is legal and nothing can be declared, or
-/// attackers with no combat stop kept on the viewer's turn.
-fn declare_nothing(stops: &PassStops, decision: &Decision<Viewer>) -> Option<Answer> {
+/// An empty attack or block declaration, only where declaring none is
+/// legal (core's feasibility check: requirements, CR 508.1d): nothing can be
+/// declared; or, for attackers outside Full control, a turn-long yield or no
+/// combat stop kept on the seat's turn. Blocks are never skipped while a
+/// creature could block.
+fn declare(stops: &PassStops, decision: &Decision<Viewer>) -> Option<DeclareWhy> {
     let Shape::Pick { slots, rules } = &decision.shape else {
         return None;
     };
@@ -343,34 +556,43 @@ fn declare_nothing(stops: &PassStops, decision: &Decision<Viewer>) -> Option<Ans
     {
         return None;
     }
-    let nothing = slots.iter().all(|slot| slot.allowed.is_empty());
-    let skip = matches!(decision.reason, Reason::Attackers)
-        && !stops.own.iter().any(|step| COMBAT.contains(step));
-    (nothing || skip).then_some(Answer::Pick { picks })
+    if slots.iter().all(|slot| slot.allowed.is_empty()) {
+        return Some(DeclareWhy::None);
+    }
+    if !matches!(decision.reason, Reason::Attackers) || stops.full {
+        return None;
+    }
+    let turn_long = (stops.yields.iter())
+        .any(|y| matches!(y.until, YieldUntil::Turn { .. } | YieldUntil::Next { .. }));
+    if turn_long {
+        return Some(DeclareWhy::Yield);
+    }
+    (!stops.own.iter().any(|step| COMBAT.contains(step))).then_some(DeclareWhy::Stops)
 }
 
-/// A stack entry as the stops see it (priority-stops.ts `StackItem`).
+/// A stack entry as the stops see it: its id (the entry's handle, else its
+/// spell's), controller and trigger key.
 struct Item {
     id: Option<String>,
     controller: PlayerId,
     key: Option<TriggerKey>,
 }
+fn item_id(entry: &VisibleStackEntry) -> Option<String> {
+    (entry.handle.as_ref().map(|h| h.0.clone()))
+        .or_else(|| entry.spell.as_ref().map(|h| h.0.clone()))
+}
 fn stack_items(view: &PermittedView) -> Vec<Item> {
     view.stack
         .iter()
         .map(|e| Item {
-            id: e
-                .handle
-                .as_ref()
-                .map(|h| h.0.clone())
-                .or_else(|| e.spell.as_ref().map(|h| h.0.clone())),
+            id: item_id(e),
             controller: e.controller,
             key: trigger_key(e, view),
         })
         .collect()
 }
-/// priority-stops.ts `triggerKey`: a granted trigger's grantor or installer
-/// keys it only while that object is visible.
+/// An entry's trigger key: a granted trigger's grantor or installer keys it
+/// only while that object is visible.
 fn trigger_key(entry: &VisibleStackEntry, view: &PermittedView) -> Option<TriggerKey> {
     let t = entry.triggered.as_ref()?;
     let oracle_of = |handle: &ObjectHandle| {
@@ -409,7 +631,7 @@ fn trigger_key(entry: &VisibleStackEntry, view: &PermittedView) -> Option<Trigge
             change: *change,
         }),
         // The public label identifies the creating line, not a unique
-        // trigger on it. As in priority-stops.ts, offer no pass key.
+        // trigger on it: no pass key.
         VisibleTriggerAbility::Followup {} | VisibleTriggerAbility::Emblem { .. } => None,
     }
 }
@@ -425,9 +647,11 @@ fn matching_rule<'a>(item: &Item, viewer: PlayerId, rules: &'a [PassRule]) -> Op
             }
     })
 }
-/// priority-stops.ts `targetsOf`: targets only (CR 115), each resolved to
-/// its current object's controller, or a stack object's controller.
-fn targets_viewer(entry: &VisibleStackEntry, view: &PermittedView) -> bool {
+/// What of the seat's an entry targets (CR 115; untargeted harm never
+/// counts): the seat itself, and its objects by handle, each target
+/// resolved to its current object's controller or a stack object's
+/// controller (one that has left no longer counts).
+fn targets(entry: &VisibleStackEntry, view: &PermittedView) -> (bool, Vec<String>) {
     let viewer = view.viewer;
     let controls = |handle: &str| {
         view.objects
@@ -435,36 +659,44 @@ fn targets_viewer(entry: &VisibleStackEntry, view: &PermittedView) -> bool {
             .find(|o| o.handle.0 == handle)
             .map(|o| o.controller)
             .or_else(|| {
-                view.stack
-                    .iter()
-                    .find(|e| {
-                        e.handle.as_ref().is_some_and(|h| h.0 == handle)
-                            || e.spell.as_ref().is_some_and(|h| h.0 == handle)
-                    })
+                (view.stack.iter())
+                    .find(|e| item_id(e).as_deref() == Some(handle))
                     .map(|e| e.controller)
             })
             == Some(viewer)
     };
-    entry.player_targets.contains(&viewer)
-        || entry
-            .targets
-            .iter()
-            .filter_map(|t| t.current.as_ref())
-            .any(|h| controls(&h.0))
-        || entry
-            .stack_targets
-            .iter()
-            .filter_map(|t| t.current.as_ref())
-            .any(|h| controls(&h.0))
-        || entry.entity_targets.iter().any(|t| match t {
-            VisibleEntityTarget::Player { player } => *player == viewer,
-            VisibleEntityTarget::Object { object } => {
-                object.current.as_ref().is_some_and(|h| controls(&h.0))
+    let mut player = entry.player_targets.contains(&viewer);
+    let mut objects: Vec<String> = vec![];
+    let mut object = |handle: &str| {
+        if controls(handle) && !objects.iter().any(|o| o == handle) {
+            objects.push(handle.into());
+        }
+    };
+    for h in entry.targets.iter().filter_map(|t| t.current.as_ref()) {
+        object(&h.0);
+    }
+    for h in entry
+        .stack_targets
+        .iter()
+        .filter_map(|t| t.current.as_ref())
+    {
+        object(&h.0);
+    }
+    for t in &entry.entity_targets {
+        match t {
+            VisibleEntityTarget::Player { player: p } => player |= *p == viewer,
+            VisibleEntityTarget::Object { object: o } => {
+                if let Some(h) = o.current.as_ref() {
+                    object(&h.0);
+                }
             }
-        })
+        }
+    }
+    (player, objects)
 }
-/// priority-stops.ts `newSince`: where the items put on the stack since
-/// `covers` was taken begin.
+/// Where the items put on the stack since `covers` was taken begin: the
+/// stack still holding, in order, items from `covers` (some may have left),
+/// then new ones above them.
 fn new_since(covers: &[Option<String>], items: &[Item]) -> usize {
     let mut from = 0;
     for (i, item) in items.iter().enumerate() {
@@ -475,7 +707,10 @@ fn new_since(covers: &[Option<String>], items: &[Item]) -> usize {
     }
     items.len()
 }
-/// priority-stops.ts `yieldHolds`.
+/// Whether a yield still holds: this turn; until the seat's next turn; a
+/// non-empty stack; its object on the stack; or a run of its key on top.
+/// Another player's object put on the stack since, which no rule passes,
+/// ends a stack, object or run yield.
 fn yield_holds(
     until: &YieldUntil,
     view: &PermittedView,
@@ -509,52 +744,83 @@ mod tests {
     use super::*;
     use serde_json::Value;
 
-    /// The moments in packages/game/fixtures/pass-moments.json pass here as
-    /// they do in the client's `autoPass` (table-decisions.test.ts).
+    /// The host's verdicts on the moments in tests/pass-moments.json: rules,
+    /// the safety valve and a trigger-run yield; with mana in the pool it
+    /// holds a pass back until the seat asks, and logs what it answered.
     #[test]
-    fn host_passes_match_the_client_moments() {
+    fn host_verdicts_on_the_pass_moments() {
         let opening: Value = serde_json::from_str(include_str!(
             "../../game/fixtures/foundations-opening/opening-seat0.json"
         ))
         .unwrap();
         let moments: Value =
-            serde_json::from_str(include_str!("../../game/fixtures/pass-moments.json")).unwrap();
+            serde_json::from_str(include_str!("../tests/pass-moments.json")).unwrap();
         let mut observation: Observation =
             serde_json::from_value(opening["resume"]["state"]["observation"].clone()).unwrap();
-        observation.view.turn.step = TurnStep::End;
         observation.view.turn_owner = PlayerId(1);
         let opened = observation.decision.as_mut().unwrap();
         opened.reason = Reason::Priority;
+        opened.candidates[0] = Candidate::Action {
+            action: Action::ActivateMana {
+                object: ObjectHandle("land".into()),
+            },
+        };
         opened.candidates[1] = Candidate::Action {
             action: Action::Pass,
         };
-        let decision = opened.clone();
+        let token = opened.id.clone();
         for case in moments["cases"].as_array().unwrap() {
+            let name = case["name"].as_str().unwrap();
+            observation.view.turn.step =
+                serde_json::from_value(case["step"].clone()).unwrap_or(TurnStep::End);
+            observation.view.combat =
+                serde_json::from_value(case["combat"].clone()).unwrap_or_default();
             observation.view.stack = serde_json::from_value(case["stack"].clone()).unwrap();
             let mut stops: PassStops = serde_json::from_value(moments["stops"].clone()).unwrap();
-            stops.yields = serde_json::from_value(case.get("yields").cloned().unwrap_or_default())
-                .unwrap_or_default();
-            stops.rules = serde_json::from_value(case.get("rules").cloned().unwrap_or_default())
-                .unwrap_or_default();
-            let pass = passes(&mut stops.clone(), &observation, &decision);
-            assert_eq!(pass, case["pass"].as_bool().unwrap(), "{}", case["name"]);
-            // The same moment with mana in the seat's pool stays the seat's.
+            stops.idle = case["idle"] == true;
+            stops.yields = serde_json::from_value(case["yields"].clone()).unwrap_or_default();
+            stops.rules = serde_json::from_value(case["rules"].clone()).unwrap_or_default();
+            let pass = case["pass"].as_bool().unwrap();
             let mut pilot = Autopilot {
                 stops: Some(stops),
                 ..Autopilot::default()
             };
+            let status = pilot.status(Some(&observation)).unwrap();
+            let verdict = status.open.unwrap();
+            assert_eq!(verdict.token, token, "{name}");
+            let passes = matches!(
+                verdict.verdict,
+                Verdict::Pass {
+                    floating: false,
+                    ..
+                }
+            );
+            assert_eq!(passes, pass, "{name}");
+            if name.starts_with("Pass all") {
+                assert_eq!(status.run, Some(2), "{name}");
+            }
+            // With mana in the seat's pool the pass waits for the seat.
             let mut floating = observation.clone();
             let seat = floating.view.viewer;
             let player = floating.view.players.iter_mut().find(|p| p.player == seat);
             let mana = &mut player.unwrap().emptying_mana;
             mana.insert(Color::G, mtg_contracts::Quantity::from_u64(1));
-            assert_eq!(pilot.answer(&floating), None, "{}", case["name"]);
+            let held = pilot.status(Some(&floating)).unwrap().open.unwrap().verdict;
             assert_eq!(
-                pilot.answer(&observation).is_some(),
+                matches!(held, Verdict::Pass { floating: true, .. }),
                 pass,
-                "{}",
-                case["name"]
+                "{name}"
             );
+            assert_eq!(pilot.answer(&floating), None, "{name}");
+            pilot.asked = Some(token.clone());
+            let answered = pilot.answer(&floating);
+            assert_eq!(answered.is_some(), pass, "{name}");
+            if let Some((_, Some(logged))) = answered {
+                pilot.record(logged);
+                let passed = pilot.status(Some(&observation)).unwrap().passed;
+                assert_eq!(passed.len(), 1, "{name}");
+                assert_eq!(passed[0].times, 1, "{name}");
+            }
         }
     }
 }

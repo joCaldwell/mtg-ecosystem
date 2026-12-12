@@ -967,6 +967,7 @@ fn spell_values(
 ) -> Result<(Object, Characteristics), String> {
     let spell = Object {
         entry_selection: None,
+        completion_costs: None,
         controller: caster,
         zone: Zone::Stack,
         ..object.clone()
@@ -1258,6 +1259,9 @@ fn static_amount(
 ) -> Result<Option<Quantity>, String> {
     Ok(match amount {
         Amount::Fixed { value } => Some(value.clone()),
+        Amount::CostPayments { identity } => {
+            Some(history_query::payments(txn, source, identity, None)?)
+        }
         Amount::History { query } if query.static_read() => Some(txn.read_history(
             query,
             history_query::HistoryContext::for_controller(source.controller),

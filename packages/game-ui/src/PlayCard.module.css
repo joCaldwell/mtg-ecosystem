@@ -428,3 +428,17 @@ button.counters:hover .badge { border-color: rgb(255 255 255 / .6); }
 }
 .plan button:is(:hover, :focus-visible) { outline: 2px solid var(--game-text); }
 .plan svg { inline-size: 1.125rem; block-size: 1.125rem; padding: 2px; fill: currentColor; }
+
+/* The stack section (PlayStack). Its top object is a card at 7.5rem, ringed
+   in its controller's colour, with the accent ring outside while the viewer
+   holds priority; still being cast, a dashed ghost. */
+.slot[data-size='stack'] { --game-w: 7.5rem; }
+.slot[data-size='stack'] > .card:not([data-candidate]) { outline: 2px solid var(--game-seat, var(--game-seat-0)); outline-offset: 2px; }
+.slot[data-size='stack'] > .card[data-current]:not([data-candidate]) { box-shadow: 0 0 0 6px var(--game-dialog), 0 0 0 8px rgb(242 239 230 / .55); }
+.slot[data-casting] > .card { opacity: .72; }
+.slot[data-casting] > .card:not([data-candidate]) { outline-style: dashed; }
+/* A row is the section's width and the rows' height (PlayStack sets it). */
+.slot[data-size='row'] { --game-w: 100%; --game-h: var(--game-row-h, 2.375rem); flex: none; inline-size: 100%; transition: none; }
+.slot[data-size='row'] > .card { border-radius: .375rem; background: var(--game-panel-tile); box-shadow: none; outline-offset: -2px; }
+.slot[data-size='row'] > .card:hover { background: rgb(255 255 255 / .1); box-shadow: none; }
+.slot[data-size='row'] > .corner { inset-block-start: 50%; translate: 0 -50%; inline-size: 1.5rem; block-size: 1.5rem; }

@@ -1,5 +1,5 @@
 {
-  "stops": { "own": ["precombat_main"], "others": ["end"], "stack": "always", "attacked": false, "idle": false },
+  "stops": { "own": ["precombat_main"], "others": ["end", "declare_blockers"], "stack": "always", "attacked": true, "idle": false, "full": false },
   "key": { "origin": "intrinsic", "oracle": "o-tremors", "index": 0 },
   "cases": [
     {
@@ -9,7 +9,22 @@
       "pass": true
     },
     {
+      "name": "idle passes an opponent's spell with only mana and pass offered",
+      "stack": [{ "handle": "s0", "controller": 1, "cast_complete": true, "spell": "o9", "targets": [] }],
+      "idle": true,
+      "pass": true
+    },
+    {
+      "name": "idle keeps the attacked stop after blockers",
+      "step": "declare_blockers",
+      "combat": [{ "attacker": "o1", "defender": 0, "blocked": false, "blockers": [] }],
+      "stack": [],
+      "idle": true,
+      "pass": false
+    },
+    {
       "name": "the safety valve stops that trigger aimed at the viewer",
+      "idle": true,
       "stack": [{ "handle": "s1", "controller": 1, "cast_complete": true, "spell": null, "targets": [], "player_targets": [0], "triggered": { "handle": "t1", "oracle_id": "o-tremors", "ability": { "origin": "intrinsic", "index": 0 } } }],
       "rules": [{ "key": { "origin": "intrinsic", "oracle": "o-tremors", "index": 0 }, "whose": "anyone", "stop_if_targeted": true }],
       "pass": false

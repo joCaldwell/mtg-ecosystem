@@ -2,10 +2,12 @@
 //! recheck, APNAP draw order & simultaneous failed-draw losses, greatest-stat, X<=MV, and
 //! member-relative damage recipients. CR 107.1b, 111.2, 120.2-3, 121.2, 608.2b/c/h, 611.2c, 704.5b, 800.4a.
 use mtg_core::testkit::*;
-use mtg_witness::{check, exec, record, run, setup};
+use mtg_witness::{check, exec, record, run, run_cases, setup};
 
 mod batch_two;
 
+const SOFIA: &str = record!("a3fdb633-7fe9-4e72-a3a3-aa17b6f17864");
+const PRIMAL_MIGHT: &str = record!("58d7b8b3-ac47-4805-8259-4ba8e70d7dc3");
 const BEAST_WITHIN: &str = record!("7735eeba-693b-47e2-bd51-414379cf1016");
 const SWORDS: &str = record!("b1544f21-7e98-461b-aed5-e748b0168c52");
 const HEROIC_INTERVENTION: &str = record!("24882fa2-3fe9-4c1b-aa3d-0e6488b9db27");
@@ -19,6 +21,23 @@ const END_THE_FESTIVITIES: &str = record!("09618da4-6e2d-4047-96d7-0576c0754e7d"
 
 #[test]
 fn verb_operands_controllers_grants_draws_stats_and_damage() {
+    run_cases(&[
+        (
+            "Sofia gives Junk only to the destroyed permanent's last controller",
+            &[SOFIA],
+            "0H Commander Sofia Daguerre; 1>2B Isamaru, Hound of Konda; 0B Plains*4",
+            "play 0 pay=2..=5 prio; to_choice; t 1; settle",
+            "zone 1=G1; tok 2=1; subtypes T0=Junk; tok 0=0; tok 1=0; tok 3=0",
+        ),
+        (
+            "Primal Might without the second fighter keeps the bonus and deals no damage",
+            &[PRIMAL_MIGHT],
+            "0H Primal Might; 0B Grizzly Bears; 1B Grizzly Bears; 0B Forest*3",
+            "cast 0; x 2; t 1|-; pay 3..=5; settle",
+            "pt 1=4/4; dmg 1=0; pt 2=2/2; dmg 2=0",
+        ),
+    ]);
+
     // Beast Within mid-resolution concession (CR 800.4a) vs 3/3 Beast owned/controlled by seat 2.
     let mut g = setup(
         &[BEAST_WITHIN],
