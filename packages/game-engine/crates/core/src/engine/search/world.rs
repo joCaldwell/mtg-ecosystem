@@ -440,7 +440,7 @@ impl SampleBuildWork {
                     transforms: 0,
                     exile_permission: None,
                     face_down: false,
-                    copy: None,
+                    copy: super::projection::install_copy(history.copy.as_ref(), &self.mapping)?,
                     copy_ends: None,
                     deathtouch_damage: false,
                     exile_on_leave: false,
