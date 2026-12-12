@@ -676,8 +676,15 @@ impl Verb {
                     | Destination::OwnerHand
                     | Destination::Battlefield { .. },
             } => whole(what),
-            // CR 611.2c: one restriction per legal member.
-            Self::RestrictCombat {
+            // CR 502.3, 608.2b, 611.2c: one rule per legal member.
+            Self::InstallRule {
+                rule:
+                    InstallableRule::UntapSkip {
+                        affects: target, ..
+                    },
+                ..
+            }
+            | Self::RestrictCombat {
                 affects: CombatProhibitionScope::Target { target },
                 ..
             } => whole(target),
@@ -790,6 +797,8 @@ pub enum ContinuousKind {
 }
 
 impl ContinuousKind {
+    /// A grant to a counted pool follows the grant's duration. Only a
+    /// subtype change uses the bound pool's indefinite duration.
     pub fn of(what: &SetExpr, changes: &[Change]) -> Self {
         if Self::grants(changes) {
             return Self::Grant;

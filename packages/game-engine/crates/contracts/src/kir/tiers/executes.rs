@@ -674,21 +674,18 @@ fn skips_on_absent_target(node: &kir::Node) -> bool {
     kir::target_slots(&kir::Node::Do(verb)).is_empty()
 }
 
-/// CR 608.2b: a conditional skip reads the existing occurrence in full,
-/// with no target-dependent condition and no new announcement.
-fn conditional_skip(node: &kir::Node, count: usize) -> bool {
-    matches!(node, kir::Node::If { condition, then, otherwise: None }
-        if kir::target_free_condition(condition) && matches!(then.verb(), Some(kir::Verb::InstallRule {
-            rule: kir::InstallableRule::UntapSkip { affects: kir::SetExpr::Targets { slots }, next: true }, ..
-        }) if slots.iter().copied().eq(0..count as u32)))
-}
-
 /// One verb consumes the occurrence as a set. Later steps can read its
 /// result. A resolution payment can guard the batch when it reads no targets.
 fn batch_group_node(node: &kir::Node, count: usize) -> bool {
     match node {
         kir::Node::Do(verb) => verb.batches_targets(count),
-        kir::Node::If { .. } => conditional_skip(node, count),
+        // CR 608.2b: the condition cannot read an absent target. Its
+        // body must consume the same whole occurrence as an unguarded batch.
+        kir::Node::If {
+            condition,
+            then,
+            otherwise: None,
+        } if kir::target_free_condition(condition) => batch_group_node(then, count),
         kir::Node::Optional { chooser, node } if chooser.is_you() => {
             matches!(node.as_ref(), kir::Node::Do(verb @ kir::Verb::Destroy { .. }) if verb.batches_targets(count))
         }
@@ -758,8 +755,8 @@ fn validate_target_bindings(
         )) || !first.is_some_and(|node| node.batches_targets(1))
             || followup.is_some_and(|node| {
                 !(matches!(p.variable_target_count(), Some(kir::VariableTargetCount::X))
-                    && matches!(first.and_then(kir::Node::verb), Some(kir::Verb::Tap { .. }))
-                    && conditional_skip(node, 1))
+                    && matches!(node, kir::Node::If { .. })
+                    && batch_group_node(node, 1))
             })
             || targeted.next().is_some()
         {
