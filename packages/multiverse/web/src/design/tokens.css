@@ -132,10 +132,10 @@
   --on: var(--sel);
   --on-hover: #fffdf6;
   --on-ink: var(--bg);
-  /* A secondary button: a faint white fill (text 14.39:1 at worst on
-     --raised), brighter on hover (12.75:1). */
-  --button-bg: rgba(255, 255, 255, 0.04);
-  --button-bg-hover: rgba(255, 255, 255, 0.08);
+  /* Secondary button text on --raised has 13.57:1 contrast at rest
+     and 11.95:1 on hover. */
+  --button-bg: rgba(255, 255, 255, 0.06);
+  --button-bg-hover: var(--control-active);
   /* The selected tab keeps a neutral fill under the current location colour. */
   --tab-on-bg: rgba(255, 255, 255, 0.08);
 
