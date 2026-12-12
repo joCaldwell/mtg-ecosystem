@@ -1,15 +1,18 @@
-import type { Answer, AutopilotRequest, Decision, Observation, PassStops, PaymentAdviceResponse } from '@multiverse/game-server-sdk';
+import type { Answer, AutopilotRequest, AutopilotResult, Decision, Observation, PassStops, PaymentAdviceResponse } from '@multiverse/game-server-sdk';
 export type PlannedMana = NonNullable<NonNullable<AutopilotRequest['pay']>['plan']>[number];
 /** Core's judgement of the staged plan (view/src/pay_staged.rs). */
 export type StagedPayment = NonNullable<PaymentAdviceResponse['staged']>;
 export type PaymentProgress = StagedPayment['paid'];
-/** The seat's pass stops (none: the host passes nothing) and the payment to auto-pay. */
+/** The seat's pass stops (absent: kept), the payment to auto-pay and the
+ * decision to answer now by the host's verdict; none of them reads the
+ * host's status. */
 export interface AutopilotAsk {
-  readonly stops: { readonly [K in keyof PassStops]: PassStops[K] extends readonly (infer T)[] ? readonly T[] : PassStops[K] } | null;
+  readonly stops?: PassStops;
   readonly pay?: { readonly revision: string; readonly token: string; readonly plan?: PlannedMana[] };
+  readonly answer?: string;
 }
 
-export type { PaymentActivation, PaymentAdviceResponse } from '@multiverse/game-server-sdk';
+export type { AutopilotResult, PassStops, PaymentActivation, PaymentAdviceResponse, PilotPass, PilotStatus } from '@multiverse/game-server-sdk';
 
 type View = Observation['view'];
 export type PayShape = Extract<Decision['shape'], { shape: 'pay' }>;
@@ -104,11 +107,12 @@ export function adviceAt(read: AdviceRead | null, revision: string | null, token
 }
 
 /** Asks the host to answer for the seat (`POST /v1/matches/{id}/autopilot`):
- * it keeps the seat's pass stops (none under full control) and, with `pay`,
- * finishes the open payment by core's advice inside the host, so the whole
- * payment costs one round trip. True when the host started paying and the
- * payment moved past that decision; null without a session. */
-export type Pilot = (request: AutopilotAsk) => Promise<boolean | null>;
+ * it keeps the seat's pass stops, passes and declares by them, answers the
+ * asked decision by its verdict and, with `pay`, finishes the open payment
+ * by core's advice inside the host, so the whole payment costs one round
+ * trip. The result says whether the payment moved past that decision and
+ * the autopilot's status; null without a session. */
+export type Pilot = (request: AutopilotAsk, signal?: AbortSignal) => Promise<AutopilotResult | null>;
 
 /** A confirmed auto-pay: spell `stack`, the decision it started from and
  * the plan core advised, shown on the table while the host pays. */

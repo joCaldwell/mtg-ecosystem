@@ -128,6 +128,14 @@ impl VerbDesc for Modify {
                     };
                     walk.expect(object, &[RefKind::Object], "copy recipient")?;
                 }
+                // CR 608.2b: a missing input to one characteristic
+                // cannot suppress other changes to a different recipient.
+                if walk
+                    .required_target
+                    .is_some_and(|slot| !walk.out.target_slots.contains(&slot))
+                {
+                    return unaudited("optional target read only by a continuous change");
+                }
                 for change in changes {
                     walk.resolving_change(what, change)?;
                 }
