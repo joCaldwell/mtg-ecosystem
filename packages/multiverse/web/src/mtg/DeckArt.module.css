@@ -26,7 +26,7 @@
   display: grid;
   aspect-ratio: var(--art-aspect);
   padding-top: 0;
-  border: 1px solid transparent;
+  border: var(--clip-border);
   box-shadow: var(--edge);
   border-radius: var(--r-lg);
   overflow: hidden;
@@ -101,7 +101,7 @@
 .feature {
   display: grid;
   min-block-size: var(--art-feature-height, 16rem);
-  border: 1px solid transparent;
+  border: var(--clip-border);
   box-shadow: var(--edge);
   border-radius: var(--r-lg);
   overflow: clip;

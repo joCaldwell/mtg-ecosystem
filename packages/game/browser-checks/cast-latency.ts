@@ -21,7 +21,7 @@ import { chromium, type Response } from "@playwright/test";
 import type { Observation, SeatBootstrap } from "@multiverse/game-server-sdk";
 import { gameApplication } from "../server/index.ts";
 import { freePort, repository } from "./lib/product-session-fixture.ts";
-import { INSTALL_ENV, realDeck } from "./lib/real-deck.ts";
+import { INSTALL_ENV, installedBuild, realDeck } from "./lib/real-deck.ts";
 import type { GameIdentity, GameRecord } from "../shared/contracts.ts";
 import { schemaSha256, trackedSchema } from "../../game-server/sdk/scripts/protocol-schema.mjs";
 
@@ -30,7 +30,7 @@ const { values } = parseArgs({ options: { out: { type: "string" }, server: { typ
 const RTT = Number(values.rtt ?? 100);
 if (!values.out || !values.server) throw new Error("Pass --out DIR and --server <unpacked multiverse-server/multiverse-server>");
 const out = resolve(values.out); mkdirSync(out, { recursive: true });
-const packaged = resolve(values.server), native = join(packaged, "../bin/mtg-server");
+const packaged = resolve(values.server), buildRoot = installedBuild(packaged), native = join(buildRoot, "bin/mtg-server");
 const work = mkdtempSync(join(process.env.XDG_RUNTIME_DIR ?? "/tmp", "self-hosted-witness-"));
 const sha256 = (bytes: string | Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 const fileHash = (path: string) => sha256(readFileSync(path));
@@ -57,7 +57,7 @@ if (spawnSync(process.execPath, [join(repository, "packages/game-server/sdk/scri
 const sdkBuild = join(repository, "packages/game-server/sdk/dist/build.json");
 const PROTOCOL = JSON.parse(readFileSync(sdkBuild, "utf8")).schema_sha256 as string;
 check(PROTOCOL === schemaSha256(readFileSync(trackedSchema.protocol)), "web_sdk_protocol");
-const download = JSON.parse(readFileSync(join(packaged, "../build.json"), "utf8")) as { build: string; release: number; identity: GameIdentity; payload_sha256: string };
+const download = JSON.parse(readFileSync(join(buildRoot, "build.json"), "utf8")) as { build: string; release: number; identity: GameIdentity; payload_sha256: string };
 
 // The site bundle: the cached build when every input (each module Vite read,
 // the CSS they @import, web/, the config and the lock) hashes the same, else a
@@ -160,6 +160,8 @@ const browser = await browserLaunch;
 const summary: Record<string, unknown> = {};
 let server: ChildProcess | undefined;
 try {
+  // The first launch retires the flat catalog after selecting the build.
+  await Promise.all([profileRead, deckRead]);
   server = spawn(packaged, ["--site", site, "--data", serverData, "--name", "witness-box"],
     { cwd: work, env: Object.fromEntries(["PATH", "HOME", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"].flatMap(k => process.env[k] ? [[k, process.env[k]]] : [])), stdio: ["ignore", "pipe", "pipe"] });
   server.stdout!.setEncoding("utf8").on("data", (text: string) => output.push(...text.trim().split("\n")));

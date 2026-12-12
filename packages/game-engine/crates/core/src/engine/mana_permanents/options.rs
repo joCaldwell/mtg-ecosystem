@@ -229,7 +229,13 @@ fn mana_outputs(
         ManaProduction::ChooseDevotion {} => return Ok(vec![]),
         production => {
             let amount = match production {
-                ManaProduction::Choose { amount, .. } => amount.clone(),
+                ManaProduction::Choose { .. } if production.counter_removal_colors().is_some() => {
+                    return Ok(vec![]);
+                }
+                ManaProduction::Choose { amount, .. } => match amount.as_fixed() {
+                    Some(amount) => amount.clone(),
+                    None => txn.immediate_mana_count(player, Some(source), amount)?,
+                },
                 _ => Quantity::from(1),
             };
             let mut outputs = vec![];

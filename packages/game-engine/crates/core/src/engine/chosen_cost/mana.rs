@@ -357,6 +357,9 @@ fn chosen_funding_options(
                 amount,
                 source_chosen: false,
             } => {
+                let Some(amount) = amount.as_fixed() else {
+                    return Ok(None);
+                };
                 options.extend(colors.iter().map(|&color| FundingOption {
                     units: vec![(color, amount.clone())],
                     sacrifices_source,

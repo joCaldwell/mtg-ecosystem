@@ -422,7 +422,9 @@ async function buildIn(commit, out, { unpackTo, logFile } = {}) {
 # Multiverse Server: run the bundled server with the bundled Node runtime.
 set -eu
 here=$(dirname -- "$(readlink -f -- "$0")")
-exec "$here/bin/node" "$here/app/self-hosted-main.mjs" "$@"
+build="$here"
+if [ -L "$here/current" ]; then build="$here/current"; fi
+exec "$build/bin/node" "$build/app/self-hosted-main.mjs" "$here" "$@"
 `);
   for (const file of ['multiverse-server', 'bin/node', 'bin/mtg-server']) chmodSync(join(root, file), 0o755);
 
@@ -887,7 +889,7 @@ async function ship() {
   await runAsync('git', ['-C', repo, 'worktree', 'remove', '--force', tree]);
   rmSync(archive, { force: true });
   console.log(JSON.stringify(summary, null, 2));
-  say(`shipped in ${(timings.total / 1000).toFixed(1)}s; servers update with \`multiverse-server update\` (${tag})`);
+  say(`shipped in ${(timings.total / 1000).toFixed(1)}s; running servers update automatically (${tag})`);
 }
 
 await ({ build, publish, ship })[command]();

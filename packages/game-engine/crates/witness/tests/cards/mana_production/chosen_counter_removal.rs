@@ -272,7 +272,7 @@ fn fountain_zero_positive_policy_and_white_knight_reversal() {
         if idx == 0 {
             reject_forged(
                 br,
-                |s| s["frame"]["activation"]["order"]["counter_count"] = json!("0"),
+                |s| s["frame"]["activation"]["counter_count"] = json!("0"),
                 "",
             );
         }
@@ -309,4 +309,45 @@ fn fountain_zero_positive_policy_and_white_knight_reversal() {
             && underpaid.state.rules.pending_triggers.is_empty()
     );
     assert_recoverable((&underpaid).into());
+}
+
+const REEF: &str = record!("130a8cf5-1354-4d17-91c8-c073642eb3db");
+const BAKU: &str = record!("f73f8eca-55fe-418f-a244-29ef82cfc47c");
+const EXECUTIONER: &str = record!("6ff4ff67-ad08-447f-a112-1a071c1474a4");
+
+#[test]
+fn dreadship_reef_pays_one_after_announcing_x_and_splits_the_mana() {
+    let mut g = setup(
+        &[REEF],
+        "any; profile=mana-production; 0B Dreadship Reef; 0B Swamp*3; 0L Plains*12; 1L Island*12; 2L Swamp*12; 3L Mountain*12",
+    );
+    exec(
+        &mut g,
+        "use 0 pay=1; to_main 0; use 0 pay=2; to_main 0; chk ctr 0:storage=2; mana 0; req; pick 1; req; chk reason=CounterRemovalCost; num 2; req; chk reason=Mana; restore; recover; mana 1; pay -; req; chk reason=ManaColor; cols U,B; req; chk reason=Priority; chk mana 0=U:1,B:1; chk ctr 0:storage=0; chk tap 0=n; chk tap 1=y",
+    );
+}
+
+#[test]
+fn petalmane_baku_adds_x_mana_of_one_color() {
+    let mut g = setup(
+        &[BAKU, EXECUTIONER],
+        "any; profile=mana-production; 0B Petalmane Baku; 0H Hanged Executioner; 0B Plains*5; 0L Plains*12; 1L Island*12; 2L Swamp*12; 3L Mountain*12",
+    );
+    exec(
+        &mut g,
+        "play 1 pay=2..=4 prio; pass 4; opt y; settle_stack; chk ctr 0:ki=1",
+    );
+    // CR 106.1a: X = 0 adds no mana, so no color is chosen.
+    for (x, color, mana) in [
+        (0, "", "-"),
+        (1, "req; chk reason=ManaColor; col G; ", "G:1"),
+    ] {
+        exec(
+            &mut g.fork(),
+            &format!(
+                "mana 0; req; chk reason=CounterRemovalCost; num {x}; req; chk reason=Mana; mana 5; pay -; {color}req; chk reason=Priority; chk mana 0={mana}; chk ctr 0:ki={}",
+                1 - x
+            ),
+        );
+    }
 }
