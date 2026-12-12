@@ -31,6 +31,8 @@ enum SearchPhase {
         found: [ObjectId; 2],
     },
     Settle {
+        /// Top first for a library placement (CR 401.4). Other choices
+        /// are unordered sets, stored in canonical object order.
         found: Vec<ObjectId>,
     },
     Entry {
@@ -281,7 +283,7 @@ fn begin_search(
     if maximum == 0 {
         return txn.complete_search(task, chooser, maximum, vec![]);
     }
-    if !bounds.needs_choice() {
+    if !bounds.needs_choice(ordered_selection(search)) {
         return txn.complete_search(task, chooser, maximum, bounds.candidates);
     }
     txn.suspend_search(
@@ -359,6 +361,14 @@ fn search_request(
             let mut bounds = txn.search_bounds(chooser, search, progress.maximum)?;
             if let Some(group) = &search.group {
                 txn.grouped_search_offer(chooser, group, found, &mut bounds)?;
+            }
+            if ordered_selection(search) {
+                return Ok(Some(txn.order(
+                    chooser,
+                    Reason::OrderLibraryTop,
+                    objects(&bounds.candidates),
+                    bounds.maximum as u32,
+                )));
             }
             let reason = if search.from == SelectionZone::Library {
                 Reason::SearchLibrary
@@ -453,6 +463,11 @@ fn step_search(txn: &mut RulesTxn, task: Task, progress: SearchProgress) -> Resu
         }
     }
 }
+/// CR 401.4: an ordered selection names the new top card first. A
+/// library search that shuffles around a single find has no such order.
+fn ordered_selection(search: &SearchSpec) -> bool {
+    search.from == SelectionZone::Hand && search.to == Destination::OwnerLibraryTop
+}
 fn complete_search(
     txn: &mut RulesTxn,
     task: Task,
@@ -461,6 +476,9 @@ fn complete_search(
     found: Vec<ObjectId>,
 ) -> Result<(), String> {
     let search = txn.search_operands(&task)?.1.clone();
+    if ordered_selection(&search) {
+        return txn.route_found_cards(task, chooser, maximum, &search, found);
+    }
     let found = order_found_cards(txn, &search, found);
     if search.reveal && !found.is_empty() {
         txn.commit(
@@ -644,6 +662,15 @@ fn settle_found_cards(
             &answers.revealed,
             extra,
         )?
+    } else if ordered_selection(search) {
+        // CR 401.4: each occurrence prepends one card. Commit bottom
+        // first in the same batch so replacements share the prior state.
+        let occurrences = found
+            .iter()
+            .rev()
+            .map(|&object| ProposedEvent::PutOnTopOwnerLibrary { object })
+            .collect();
+        txn.commit_batch(cause, EventGroup::Simultaneous { occurrences })?
     } else {
         let to = match destination {
             Destination::OwnerHand => Zone::Hand { owner: player },
@@ -668,6 +695,18 @@ fn settle_found_cards(
         .collect::<Vec<_>>();
     if movements.len() != entering.len() + split_hand.len() {
         return Err("search movement invariant".into());
+    }
+    if ordered_selection(search) {
+        // CR 400.7, 614.6: only actual arrivals belong to this private order.
+        let top: Vec<_> = movements
+            .iter()
+            .rev()
+            .filter(|m| m.destination == (Zone::Library { owner: player }))
+            .map(|m| m.successor)
+            .collect();
+        if !top.is_empty() {
+            txn.remember_library_order(player, &top)?;
+        }
     }
     // CR 607.2a, 608.2c: each card this choice actually put into exile is
     // linked to the ability's source; one a replacement sent elsewhere is not.
@@ -839,7 +878,9 @@ fn validate_search(txn: &RulesTxn, task: &Task, progress: &SearchProgress) -> Re
     };
     let valid = match &progress.phase {
         SearchPhase::Pick { found } => {
-            bounds.as_ref().is_none_or(|bounds| bounds.needs_choice())
+            bounds
+                .as_ref()
+                .is_none_or(|bounds| bounds.needs_choice(ordered_selection(search)))
                 && (found.is_empty()
                     || (search.group.is_some()
                         && match &bounds {
@@ -869,7 +910,9 @@ fn validate_search(txn: &RulesTxn, task: &Task, progress: &SearchProgress) -> Re
             }
             !RulesTxn::search_enters(&search.to)
                 && lawful_answer(found)?
-                && found.windows(2).all(|w| w[0] < w[1])
+                && (ordered_selection(search)
+                    || (search.to != Destination::OwnerLibraryTop
+                        && found.windows(2).all(|w| w[0] < w[1])))
         }
         SearchPhase::Entry { found, answers } => {
             // Found cards stay in their origin zone until entry choices

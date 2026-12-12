@@ -28,7 +28,11 @@ impl SearchBounds {
     /// likewise asked whenever the hand holds a card the choice may leave,
     /// so no other seat learns whether a card matched (CR 402.3). A
     /// graveyard choice is asked only when it leaves something to decide.
-    pub fn needs_choice(&self) -> bool {
+    pub fn needs_choice(&self, ordered: bool) -> bool {
+        // CR 401.4: taking the entire hand still leaves its order to decide.
+        if ordered && self.maximum > 1 {
+            return true;
+        }
         if self.public {
             return self.minimum < self.candidates.len();
         }

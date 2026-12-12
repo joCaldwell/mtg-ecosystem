@@ -1199,6 +1199,13 @@ fn collect<'a>(
             let mill_wave = occurrences
                 .iter()
                 .all(|event| matches!(event, ProposedEvent::Mill { .. }));
+            // CR 401.4: a single instruction may place several cards
+            // at the top at once. The occurrence order fixes the result
+            // for each library. Mixed operations still conflict.
+            let top_wave = matches!(cause, BatchCause::Instruction { .. })
+                && occurrences
+                    .iter()
+                    .all(|event| matches!(event, ProposedEvent::PutOnTopOwnerLibrary { .. }));
             if !independent_footprints(occurrences.iter().map(|event| {
                 let (mut reads, mut writes) = access(event, game, entries);
                 if creation_wave
@@ -1230,8 +1237,8 @@ fn collect<'a>(
                 {
                     reads.remove(&FactKey::Life(*player));
                 }
-                if library_append {
-                    // Only the shared library append can overlap. Object
+                if library_append || top_wave {
+                    // Only the shared library placement can overlap. Object
                     // writes remain distinct and commander choices still apply.
                     reads.remove(&FactKey::Libraries);
                     writes.remove(&FactKey::Libraries);

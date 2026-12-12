@@ -3307,7 +3307,9 @@ pub(crate) fn chosen_cards(what: &ast::ObjectRef) -> Result<Option<ChosenCards>,
         return Err(reject("group_constraints"));
     }
     let count = match &*chosen.count {
-        ast::Amount::Fixed(n) => u32::try_from(n.value).ok().filter(|n| (1..=7).contains(n)),
+        ast::Amount::Fixed(n) => u32::try_from(n.value)
+            .ok()
+            .filter(|&n| n > 0 && (from == kir::SelectionZone::Hand || n <= 7)),
         _ => None,
     }
     .ok_or_else(|| reject("count"))?;
