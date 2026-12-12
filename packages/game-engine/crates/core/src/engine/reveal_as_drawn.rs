@@ -38,17 +38,21 @@ impl RulesTxn {
         &mut self,
         player: PlayerId,
     ) -> Result<(), String> {
-        match self.state.rules.frame {
-            Frame::RevealAsDrawn {
-                player: asked,
-                resume,
-                ..
-            } if asked == player => {
-                self.rules_mut().pending = None;
-                continue_draw(self, resume)
-            }
-            _ => Ok(()),
+        abandon(self, player)
+    }
+}
+
+fn abandon(txn: &mut RulesTxn, player: PlayerId) -> Result<(), String> {
+    match txn.state.rules.frame {
+        Frame::RevealAsDrawn {
+            player: asked,
+            resume,
+            ..
+        } if asked == player => {
+            txn.rules_mut().pending = None;
+            continue_draw(txn, resume)
         }
+        _ => Ok(()),
     }
 }
 

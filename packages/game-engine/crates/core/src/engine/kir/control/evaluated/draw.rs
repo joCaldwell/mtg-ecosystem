@@ -49,12 +49,11 @@ impl RulesTxn {
     #[inline]
     pub(super) fn draw_result(
         &mut self,
-        mut task: Task,
+        task: Task,
         actual: Option<&Actual>,
         controller_before: Option<PlayerId>,
     ) -> Result<(), String> {
-        record_draw(&mut task, actual, controller_before)?;
-        advance_draws(self, task)
+        draw_result(self, task, actual, controller_before)
     }
 
     /// CR 121.2: the sequence after its latest recorded attempt.
@@ -62,6 +61,16 @@ impl RulesTxn {
     pub(in crate::engine) fn advance_draws(&mut self, task: Task) -> Result<(), String> {
         advance_draws(self, task)
     }
+}
+
+fn draw_result(
+    txn: &mut RulesTxn,
+    mut task: Task,
+    actual: Option<&Actual>,
+    controller_before: Option<PlayerId>,
+) -> Result<(), String> {
+    record_draw(&mut task, actual, controller_before)?;
+    advance_draws(txn, task)
 }
 
 fn begin_draw_sequence(
