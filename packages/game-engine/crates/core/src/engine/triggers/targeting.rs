@@ -136,6 +136,7 @@ fn collect_target_drafts(
             continue;
         }
         let facts = Frozen {
+            name: None,
             facts: &target,
             token: txn.state.rules.tokens.contains_key(&subject.card),
             commander: None,

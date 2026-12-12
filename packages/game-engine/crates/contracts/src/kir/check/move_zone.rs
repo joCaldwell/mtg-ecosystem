@@ -250,9 +250,23 @@ impl Walk<'_, '_> {
             // CR 400.3, 608.2c, 700.1: "return A and B to their owners'
             // hands", "exile A and B": each battlefield part this audit
             // admits alone, moved in one event.
-            (SetExpr::Union { parts }, Destination::Exile { .. } | Destination::OwnerHand) => {
-                self.union_audit(parts, |part| self.audit_move(part, to))
-            }
+            (SetExpr::Union { parts }, Destination::Exile { .. } | Destination::OwnerHand) => self
+                .union_audit(parts, |part| {
+                    if let SetExpr::Matching {
+                        zone: ZoneExpr::Battlefield,
+                        filter,
+                    } = part
+                        && filter
+                            .0
+                            .iter()
+                            .any(|a| matches!(a, Atom::SharesValue { .. }))
+                    {
+                        let rest = self.comparison_terms(filter, false)?;
+                        self.audited_relative_filter(&self.without_source_exclusion(&rest)?)?;
+                        return Ok(Tiers::EXECUTES);
+                    }
+                    self.audit_move(part, to)
+                }),
             (
                 SetExpr::One {
                     object: Ref::Source,

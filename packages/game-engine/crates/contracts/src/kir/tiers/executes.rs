@@ -1964,6 +1964,11 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
         .filter(|condition| reads_linked(condition))
         .count();
     for ability in &d.triggered {
+        if let kir::EventPattern::BecomesTapped { object, .. } = ability.condition.pattern()
+            && object.0.iter().any(kir::Atom::shares_linked_name)
+        {
+            linked_reads += 1;
+        }
         if ability.condition.pattern().casts_source()
             && (ability.condition.once_each_turn()
                 || ability.condition.your_turn()

@@ -480,7 +480,20 @@ pub(super) fn pattern(
         let object = match tapped.what.as_ref() {
             what if crate::references::names_source(what) => Pred::source(),
             ast::ObjectRef::Variant29(host) => attached_host(card, host)?,
-            what => lower_event_filter(one(what).ok_or_else(|| fail("what"))?)?,
+            what => {
+                let printed = one(what).ok_or_else(|| fail("what"))?;
+                let mut plain = printed.clone();
+                let relation = shared_value(printed, &mut plain, |operand| {
+                    if super::linked_exile::read(operand) {
+                        Ok(SetExpr::LinkedExile {})
+                    } else {
+                        Err(fail("characteristicRelations"))
+                    }
+                })?;
+                let mut pred = lower_event_filter(&plain)?;
+                pred.0.extend(relation);
+                pred
+            }
         };
         let activator = match tapped.who.as_deref() {
             Some(who) => player_match(who).ok_or_else(|| fail("who"))?,

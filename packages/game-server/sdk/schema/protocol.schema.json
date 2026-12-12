@@ -1393,11 +1393,14 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 205.3d, 205.3m: at least one member shares a creature subtype\nwith the object being tested.",
+            "description": "At least one member has a value in common with the candidate.",
             "properties": {
               "atom": {
-                "const": "shares_creature_type_with",
+                "const": "shares_value",
                 "type": "string"
+              },
+              "characteristic": {
+                "$ref": "#/definitions/SharedCharacteristic"
               },
               "set": {
                 "$ref": "#/definitions/SetExpr"
@@ -1405,6 +1408,7 @@
             },
             "required": [
               "atom",
+              "characteristic",
               "set"
             ],
             "type": "object"
@@ -4046,6 +4050,15 @@
           }
         ]
       },
+      "SharedCharacteristic": {
+        "description": "Overlap of current values (CR 201.2a, 205.3m, 105.2c).",
+        "enum": [
+          "name",
+          "creature_type",
+          "color"
+        ],
+        "type": "string"
+      },
       "Stat": {
         "enum": [
           "power",
@@ -5483,11 +5496,14 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 205.3d, 205.3m: at least one member shares a creature subtype\nwith the object being tested.",
+            "description": "At least one member has a value in common with the candidate.",
             "properties": {
               "atom": {
-                "const": "shares_creature_type_with",
+                "const": "shares_value",
                 "type": "string"
+              },
+              "characteristic": {
+                "$ref": "#/definitions/SharedCharacteristic"
               },
               "set": {
                 "$ref": "#/definitions/SetExpr"
@@ -5495,6 +5511,7 @@
             },
             "required": [
               "atom",
+              "characteristic",
               "set"
             ],
             "type": "object"
@@ -14578,6 +14595,15 @@
           }
         ]
       },
+      "SharedCharacteristic": {
+        "description": "Overlap of current values (CR 201.2a, 205.3m, 105.2c).",
+        "enum": [
+          "name",
+          "creature_type",
+          "color"
+        ],
+        "type": "string"
+      },
       "SourceLabels": {
         "additionalProperties": false,
         "description": "CR702.3: defender is a static prohibition on declaring this creature as\nan attacker. Power and continuous-control eligibility do not override it.\nExact normalized source blocks and compiler index bindings, never executable text.",
@@ -18864,11 +18890,14 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 205.3d, 205.3m: at least one member shares a creature subtype\nwith the object being tested.",
+            "description": "At least one member has a value in common with the candidate.",
             "properties": {
               "atom": {
-                "const": "shares_creature_type_with",
+                "const": "shares_value",
                 "type": "string"
+              },
+              "characteristic": {
+                "$ref": "#/definitions/SharedCharacteristic"
               },
               "set": {
                 "$ref": "#/definitions/SetExpr"
@@ -18876,6 +18905,7 @@
             },
             "required": [
               "atom",
+              "characteristic",
               "set"
             ],
             "type": "object"
@@ -21693,6 +21723,15 @@
           }
         ]
       },
+      "SharedCharacteristic": {
+        "description": "Overlap of current values (CR 201.2a, 205.3m, 105.2c).",
+        "enum": [
+          "name",
+          "creature_type",
+          "color"
+        ],
+        "type": "string"
+      },
       "Stat": {
         "enum": [
           "power",
@@ -23468,11 +23507,14 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 205.3d, 205.3m: at least one member shares a creature subtype\nwith the object being tested.",
+            "description": "At least one member has a value in common with the candidate.",
             "properties": {
               "atom": {
-                "const": "shares_creature_type_with",
+                "const": "shares_value",
                 "type": "string"
+              },
+              "characteristic": {
+                "$ref": "#/definitions/SharedCharacteristic"
               },
               "set": {
                 "$ref": "#/definitions/SetExpr"
@@ -23480,6 +23522,7 @@
             },
             "required": [
               "atom",
+              "characteristic",
               "set"
             ],
             "type": "object"
@@ -34942,6 +34985,15 @@
           }
         ]
       },
+      "SharedCharacteristic": {
+        "description": "Overlap of current values (CR 201.2a, 205.3m, 105.2c).",
+        "enum": [
+          "name",
+          "creature_type",
+          "color"
+        ],
+        "type": "string"
+      },
       "Slot": {
         "additionalProperties": false,
         "properties": {
@@ -42310,11 +42362,14 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 205.3d, 205.3m: at least one member shares a creature subtype\nwith the object being tested.",
+            "description": "At least one member has a value in common with the candidate.",
             "properties": {
               "atom": {
-                "const": "shares_creature_type_with",
+                "const": "shares_value",
                 "type": "string"
+              },
+              "characteristic": {
+                "$ref": "#/definitions/SharedCharacteristic"
               },
               "set": {
                 "$ref": "#/definitions/SetExpr"
@@ -42322,6 +42377,7 @@
             },
             "required": [
               "atom",
+              "characteristic",
               "set"
             ],
             "type": "object"
@@ -53830,6 +53886,15 @@
             "type": "object"
           }
         ]
+      },
+      "SharedCharacteristic": {
+        "description": "Overlap of current values (CR 201.2a, 205.3m, 105.2c).",
+        "enum": [
+          "name",
+          "creature_type",
+          "color"
+        ],
+        "type": "string"
       },
       "Slot": {
         "additionalProperties": false,

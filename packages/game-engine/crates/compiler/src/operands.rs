@@ -2,6 +2,42 @@
 //! player, filter, amount, target) to its IR operand, or an explicit rejection.
 use super::*;
 
+/// CR 201.2a, 205.3m, 105.2c: compare one characteristic against a
+/// proved operand. Resolve the original node before lowering the copy.
+pub(crate) fn shared_value(
+    printed: &ast::ObjectFilter,
+    plain: &mut ast::ObjectFilter,
+    resolve: impl FnOnce(&ast::ObjectRef) -> Result<SetExpr, Failure>,
+) -> Result<Option<Atom>, Failure> {
+    let Some(relations) = &printed.characteristic_relations else {
+        return Ok(None);
+    };
+    let fail = || operand("filter", "characteristic_relations");
+    let [ast::CharacteristicRelation::SharedValue(shared)] = relations.as_slice() else {
+        return Err(fail());
+    };
+    let ast::CharacteristicOperand::Object(operand) = shared.with.as_ref() else {
+        return Err(fail());
+    };
+    let ast::CharacteristicOperandObjectWhat::ObjectRef(what) = operand.what.as_ref() else {
+        return Err(fail());
+    };
+    if shared.among.is_some() {
+        return Err(fail());
+    }
+    let characteristic = match shared.characteristic {
+        ast::SharedCharacteristic::Name => kir::SharedCharacteristic::Name,
+        ast::SharedCharacteristic::Color => kir::SharedCharacteristic::Color,
+        ast::SharedCharacteristic::CreatureType => kir::SharedCharacteristic::CreatureType,
+        _ => return Err(fail()),
+    };
+    plain.characteristic_relations = None;
+    Ok(Some(Atom::SharesValue {
+        characteristic,
+        set: resolve(what)?,
+    }))
+}
+
 /// CR 301.5, 303.4: "equipped/enchanted [noun]", the object this Equipment
 /// or Aura is attached to, of the printed card type ("permanent" names
 /// none, CR 110.1). A card type with no "card" or zone names a permanent

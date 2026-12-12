@@ -1364,7 +1364,7 @@ fn predicate_in_layer(filter: &Pred, layer: Layer) -> bool {
         Atom::Power { .. }
         | Atom::Toughness { .. }
         | Atom::Is { .. }
-        | Atom::SharesCreatureTypeWith { .. }
+        | Atom::SharesValue { .. }
         | Atom::ChosenValue { .. }
         | Atom::AttachedTo { .. }
         | Atom::History { .. } => false,
@@ -1479,7 +1479,7 @@ fn cda_pred(filter: &Pred, battlefield: bool) -> bool {
         | Atom::SourceChosenCreatureType {}
         | Atom::ChosenValue { .. }
         | Atom::CommanderOf { .. }
-        | Atom::SharesCreatureTypeWith { .. }
+        | Atom::SharesValue { .. }
         | Atom::AttachedTo { .. }
         | Atom::History { .. } => false,
     })
@@ -1724,7 +1724,7 @@ pub(crate) fn declaration_pred_valid(filter: &Pred) -> bool {
         | Atom::Equipped
         | Atom::Modified
         | Atom::ChosenValue { .. }
-        | Atom::SharesCreatureTypeWith { .. }
+        | Atom::SharesValue { .. }
         | Atom::AttachedTo { .. }
         | Atom::History { .. } => false,
     })

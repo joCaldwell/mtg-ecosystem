@@ -203,3 +203,47 @@ fn put_there_from_the_battlefield_this_turn() {
     }
     live.checked_recoverable();
 }
+
+/// CR 105.2c, 201.2a, 205.3m, 607.3, 608.2h, 702.73a.
+#[test]
+fn shared_characteristics() {
+    run_cases(&[
+        (
+            "names match across artifact copies only for the target’s controller",
+            &[
+                record!("dc29cb25-57f5-4cac-9764-efa644b41296"),
+                record!("dd6601c6-810d-4883-89d2-5d31419fb1cc"),
+            ],
+            "0H Legions to Ashes; 1B Sol Ring*2; 0H Relm's Sketching; 0B Island*4; 1H Relm's Sketching; 1B Island*4; 0B Plains*2; 0B Swamp; libs Island*6",
+            "play 3 t=1 pay=4..=7 check; to_main 1; play 8 t=1 pay=9..=12 check; to_main 0; chk tok 0=1; chk tok 1=1; play 0 t=1 pay=13..=15 prio; restore; settle",
+            "zone 1=E; zone 2=B; tok 0=1; tok 1=0",
+        ),
+        (
+            "each attacker counts other attackers sharing a type once",
+            &[
+                record!("a27445db-33f2-4571-98b5-83206b797484"),
+                record!("d50b1d2e-1825-432a-ab73-068fdc356f50"),
+            ],
+            "any; 0B Shared Animosity; 0B Grizzly Bears*2; 0B Universal Automaton; 0B Llanowar Elves; 0B Grizzly Bears",
+            "atk 1->1,2->1,3->1,4->1; order 0,1,2,3; req; restore; settle",
+            "pt 1=4/2; pt 2=4/2; pt 3=4/1; pt 4=2/1; pt 5=2/2",
+        ),
+        (
+            "sharing two colors still deals one hit",
+            &[
+                record!("5c208258-f987-4d41-8eee-62e188d47ffb"),
+                record!("d50b1d2e-1825-432a-ab73-068fdc356f50"),
+            ],
+            "any; 0H Cleansing Beam; 0B Mountain*5; 1B Yargle and Multani; 2B Yargle and Multani; 0B Colossal Dreadmaw; 0B Storm Crow; 0B Universal Automaton",
+            "play 0 t=6 pay=1..=5 prio; restore; settle",
+            "dmg 6=2; dmg 7=2; dmg 8=2; dmg 9=0; dmg 10=0",
+        ),
+        (
+            "linked name matches the frozen mana producer",
+            &[record!("e48f9fc7-72cf-4c3a-b3b3-d237edc01310")],
+            "0H Extraplanar Lens; 0B Island*4; 1B Island; 1B Mountain; libs Island*6",
+            "play 0 pay=1,2,3 prio; choice; t 4; choice; opt y; settle; restore; to_main 1; mana 5; mana 6; req",
+            "zone 4=E; mana 1=U:2,R:1; stack=0",
+        ),
+    ]);
+}
