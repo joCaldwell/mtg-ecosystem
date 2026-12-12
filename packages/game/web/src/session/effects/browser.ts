@@ -1,5 +1,5 @@
 import { GameClient, HttpError, ProtocolError, ViewMismatch, resolvePage, TransportError, parseClientConfig, parseSeatBootstrap, readClientConfig, prepareCommand, parsePreparedCommand, PROTOCOL_VERSION, type ClientConfig } from '@multiverse/game-server-sdk/browser';
-import type { Observation, StreamPage } from '@multiverse/game-server-sdk';
+import type { Observation, StreamPage, ResolvedPage } from '@multiverse/game-server-sdk';
 /** The protocol schema this bundle was built against: an SDK build constant, never server-supplied. */
 export { PROTOCOL_SCHEMA_SHA256 } from '@multiverse/game-server-sdk/browser';
 import { ReadSession, type SessionEffects } from '../controller.ts';
@@ -10,7 +10,7 @@ import { retryAfterMilliseconds } from '../retry.ts';
 
 /** A page with its view changes applied to `base`, or null when they do not
  *  reach the host's digest (the session then reads a full view). */
-export function resolved(base: Observation | null, page: StreamPage): Promise<StreamPage | null> {
+export function resolved(base: Observation | null, page: StreamPage): Promise<ResolvedPage | null> {
   return resolvePage(base, page).catch((error: unknown) => { if (error instanceof ViewMismatch) return null; throw error; });
 }
 

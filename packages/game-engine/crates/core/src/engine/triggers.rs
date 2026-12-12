@@ -6,11 +6,9 @@ mod invariants;
 mod order_reads;
 mod placement;
 mod witness;
-use crate::query::{self, ObjectFacts, Tri};
+use crate::query::{self, Attacked, ObjectFacts, Tri, player_in};
 use history_query::{HistoryFact, HistoryId};
-use mtg_contracts::kir::{
-    self, Atom, EventAmountRole, EventObjectRole, EventPattern, PlayerExpr, Pred, Ref,
-};
+use mtg_contracts::kir::{self, Atom, EventAmountRole, EventObjectRole, EventPattern, Pred, Ref};
 use std::borrow::Cow;
 
 mod grouping;
@@ -1796,8 +1794,10 @@ impl ObjectFacts for Frozen<'_> {
     fn controller_is_live(&self) -> Tri {
         self.live.into()
     }
-    fn attacking(&self) -> Tri {
-        Tri::Unknown
+    // Last-known facts record no combat (CR 506.4), so a frozen object
+    // never matches an attacking test.
+    fn attacked(&self) -> Option<Option<Attacked>> {
+        None
     }
     fn blocking(&self) -> Tri {
         Tri::Unknown
@@ -2036,20 +2036,6 @@ fn identity_holds(
             .any(|p| identity_holds(p, subject, identity)),
         _ => true,
     })
-}
-
-/// CR 109.5, 102.3, 800.4j: whether the event's player is in an event
-/// player expression. Each player also matches a turn without an active
-/// player; "you" and "an opponent" need that player.
-fn player_in(expr: &PlayerExpr, player: Option<PlayerId>, you: PlayerId) -> bool {
-    match expr {
-        PlayerExpr::EachPlayer => true,
-        expr if expr.is_opponents_of_you() => player.is_some_and(|p| p != you),
-        PlayerExpr::Is {
-            who: Ref::Controller { .. },
-        } => player == Some(you),
-        _ => false,
-    }
 }
 
 fn attack_defender_holds(

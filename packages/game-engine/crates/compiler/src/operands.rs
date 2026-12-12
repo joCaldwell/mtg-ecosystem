@@ -1155,7 +1155,7 @@ pub(crate) fn lower_filter_for(
         atoms.push(match status.as_str() {
             "tapped" => Atom::Tapped,
             "untapped" => Atom::Untapped,
-            "attacking" => Atom::Attacking,
+            "attacking" => Atom::Attacking { defender: None },
             "unblocked" => Atom::Unblocked,
             "modified" => Atom::Modified,
             "equipped" => Atom::Equipped,
@@ -1166,6 +1166,11 @@ pub(crate) fn lower_filter_for(
                 designation: kir::ObjectDesignation::Monstrous,
             },
             other => return Err(operand("filter", format!("status:{other}"))),
+        });
+    }
+    if let Some(defenders) = &filter.attacking {
+        atoms.push(Atom::Attacking {
+            defender: Some(attacked_player(defenders, you)?),
         });
     }
     match filter.non_token {
@@ -1220,6 +1225,30 @@ pub(crate) fn lower_filter_for(
         });
     }
     Ok(Pred(atoms))
+}
+
+/// CR 506.2, 508.1b: "attacking you" or "attacking one of your opponents":
+/// the one attacked player a filter names, from this binding's "you".
+fn attacked_player(
+    defenders: &[ast::CombatDefender],
+    you: &PlayerExpr,
+) -> Result<kir::AttackDefenderTest, Failure> {
+    let reject = |detail: &str| operand("filter", format!("attacking:{detail}"));
+    let [ast::CombatDefender::Player(defender)] = defenders else {
+        return Err(reject("defenders"));
+    };
+    let who = match &*defender.who {
+        ast::PlayerRef::You(_) => you.clone(),
+        ast::PlayerRef::AnOpponent(_) => PlayerExpr::opponents_of(you.clone()),
+        _ => return Err(reject("player")),
+    };
+    let test = kir::AttackDefenderTest {
+        player: Some(kir::AttackPlayerTest::Player { who }),
+        planeswalker_controller: None,
+    };
+    test.filter_readable()
+        .then_some(test)
+        .ok_or_else(|| reject("binding"))
 }
 
 /// CR 201.2, 201.6: "named <name>" and "not named <name>" compare the
@@ -1998,7 +2027,7 @@ fn lower_filter_at(filter: &ast::ObjectFilter, site: &FilterSite) -> Result<Pred
 }
 
 /// The filter terms a board set represents.
-const BOARD_FILTER_TERMS: [&str; 27] = [
+const BOARD_FILTER_TERMS: [&str; 28] = [
     "ring_bearer",
     "cls",
     "name",
@@ -2017,6 +2046,7 @@ const BOARD_FILTER_TERMS: [&str; 27] = [
     "multicolored",
     "control",
     "status",
+    "attacking",
     "non_token",
     "with_ability",
     "without_ability",
@@ -2936,7 +2966,7 @@ fn status_atom(status: &str) -> Result<Atom, Failure> {
     Ok(match status {
         "tapped" => Atom::Tapped,
         "untapped" => Atom::Untapped,
-        "attacking" => Atom::Attacking,
+        "attacking" => Atom::Attacking { defender: None },
         "blocking" => Atom::Blocking,
         "unblocked" => Atom::Unblocked,
         "modified" => Atom::Modified,

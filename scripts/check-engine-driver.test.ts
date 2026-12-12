@@ -36,7 +36,7 @@ test("plans: one feature shape, cache admission under the lock, harness suites i
     "check-cached-tests", "deck-harness-tests", "rework-sweep-tests", "review-diff-tests", "archive-cut-tests", "stage-deck-tests",
     "blocker-probe-tests", "documentation-tests"];
   assert.deepEqual(labels("check"), ["cache-preflight", ...guards, "format", "rust-check", "production-check"]);
-  assert.deepEqual(labels("gate"), ["cache-preflight", ...guards, "parser-typecheck", "archive-parser", "format", "clippy", "workspace-tests", "review-diff", "doc-tests", ...suites]);
+  assert.deepEqual(labels("gate"), ["cache-preflight", ...guards, "parser-typecheck", "archive-parser", "client-typecheck", "format", "clippy", "workspace-tests", "review-diff", "doc-tests", ...suites]);
   assert.deepEqual(labels("slow"), ["cache-preflight", ...guards, "production-check", ...suites, "slow-sim-tests", "full-recovery-tests"]);
   assert.deepEqual(labels("tooling"), [...suites, ...guards]);
   for (const [mode, plan] of Object.entries(engineCheckPlans)) {
@@ -331,6 +331,7 @@ test("gate selection: guards always run; Rust and other phases run only when the
   assert.deepEqual([...engine.run], [...guards, "clippy", "workspace-tests", "review-diff", "doc-tests", "rework-sweep-tests"]);
   assert.ok(gateSelection(["packages/oracle-parser/src/a.ts"]).run.has("archive-parser"));
   assert.ok(gateSelection(["scripts/test-inputs.py"]).run.has("frozen-input-store"));
+  assert.ok(gateSelection(["packages/game-server/sdk/schema/protocol.schema.json"]).run.has("client-typecheck"));
 
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "mtg-engine-selection-"));
   const git = (...args: string[]) => assert.equal(spawnSync("git", args, { cwd: directory }).status, 0);

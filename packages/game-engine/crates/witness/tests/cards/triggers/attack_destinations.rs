@@ -235,3 +235,51 @@ fn grouped_attacks_and_equipped_counts() {
         ),
     ]);
 }
+
+/// CR 506.2, 508.1b, 508.4: "attacking you" / "attacking one of your opponents" read the attacked
+/// player; a creature attacking a planeswalker attacks no player, and entrants count.
+#[test]
+fn attacking_whom() {
+    const ARACHNOGENESIS: &str = record!("b655bee5-52d3-467e-b16c-cfc2edf2b1a1");
+    const SURFER: &str = record!("22640b75-8db6-4264-a4aa-9174c159a228");
+    const IMPETUS: &str = record!("c8decfdf-1421-4649-acde-5215e7f08bb9");
+    let to = |n| Candidate::Player {
+        player: PlayerId(n),
+    };
+    // Seat 1 counts Surfer, a Bears and the Boar entering attacking it; not the Bears on its Jace
+    // nor the Boars attacking seats 2 and 3.
+    let mut g = setup(
+        &[ARACHNOGENESIS, SURFER, JACE],
+        "step=BeginCombat; 0B Stampede Surfer; 0B Grizzly Bears*2; 1B Jace Beleren; \
+         1H Arachnogenesis; 1B Forest*3; libs Island*6",
+    );
+    let [surfer, b0, b1, jace] = [0, 1, 2, 3].map(|i| g.obj(i));
+    declare(
+        &mut g,
+        &[
+            (surfer, to(1)),
+            (b0, to(1)),
+            (b1, Candidate::Object { object: jace }),
+        ],
+    );
+    exec(&mut g, "settle_stack; pass; play 4 pay=5,6,7 check");
+    check(&g, "tok 1:Spider Token=3");
+
+    // The enchanted Bears is not "other"; the one attacking Jace attacks no opponent.
+    let mut g = setup(
+        &[IMPETUS, JACE],
+        "0H Martial Impetus; 0B Plains*3; 0B Grizzly Bears*3; 1B Jace Beleren; libs Island*6",
+    );
+    exec(&mut g, "play 0 t=4 pay=1,2,3 check");
+    let [b0, b1, b2, jace] = [4, 5, 6, 7].map(|i| g.obj(i));
+    declare(
+        &mut g,
+        &[
+            (b0, to(1)),
+            (b1, to(2)),
+            (b2, Candidate::Object { object: jace }),
+        ],
+    );
+    exec(&mut g, "settle_stack");
+    check(&g, "pt 4=3/3; pt 5=3/3; pt 6=2/2");
+}

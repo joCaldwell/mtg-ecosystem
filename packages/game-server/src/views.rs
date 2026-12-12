@@ -5,7 +5,8 @@
 //! otherwise `ViewChanges` from its previous view plus the full view's digest
 //! (protocol.rs `Publication::ViewChanged`). A resume or a cursor older than
 //! the ring reads the latest full view (`latest`). Changes are computed from
-//! the two permitted views alone, so they never say more than the full view.
+//! the two permitted views alone. Best-effort animation events are supplied
+//! separately by core for this seat and included only in the live delta.
 use crate::protocol::{Publication, ViewChanges};
 use mtg_contracts::sha256;
 use serde_json::{Map, Value};
@@ -42,6 +43,7 @@ impl Encoded {
         next: &Value,
         canonical: &str,
         digest: &str,
+        events: Vec<mtg_core::VisibleTableEvent>,
     ) -> Result<Self, String> {
         let full: Arc<str> =
             format!(r#"{{"kind":"view_replaced","observation":{canonical}}}"#).into();
@@ -49,6 +51,7 @@ impl Encoded {
             Some(changes) => Some(
                 serde_json::to_string(&Publication::ViewChanged {
                     changes: Box::new(changes),
+                    events,
                     digest: digest.into(),
                 })
                 .map_err(|e| e.to_string())?,

@@ -60,7 +60,9 @@ pub enum BlockingSubject {
 /// CR 508.1b, 508.3a–e: the player or planeswalker that was actually
 /// attacked. The two branches are alternatives, each specific to its kind
 /// of destination. The planeswalker's controller is read at the event.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(
+    Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(deny_unknown_fields)]
 pub struct AttackDefenderTest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -69,7 +71,19 @@ pub struct AttackDefenderTest {
     pub planeswalker_controller: Option<PlayerExpr>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+impl AttackDefenderTest {
+    /// CR 506.2, 508.1b: a test an object filter answers from the live
+    /// combat record: an attacked player who is "you", an opponent of "you"
+    /// or any player. The attached player and the most-life seat are read
+    /// only at an attack declaration; no filter names a planeswalker.
+    pub fn filter_readable(&self) -> bool {
+        self.planeswalker_controller.is_none()
+            && matches!(&self.player, Some(AttackPlayerTest::Player { who })
+                if *who == PlayerExpr::EachPlayer || who.is_you() || who.is_opponents_of_you())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "test", rename_all = "snake_case", deny_unknown_fields)]
 pub enum AttackPlayerTest {
     Player {
@@ -1131,7 +1145,7 @@ fn event_atom(atom: &Atom, depth: usize, reads: ObjectReads) -> Result<(), KirEr
         | Atom::NotNamed { .. }
         | Atom::OwnedBy { .. }
         | Atom::SharesValue { .. }
-        | Atom::Attacking
+        | Atom::Attacking { .. }
         | Atom::Unblocked
         | Atom::Blocking
         | Atom::Counters { .. }

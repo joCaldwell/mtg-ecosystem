@@ -76,7 +76,7 @@ test('a view change applies to the current view; a digest mismatch reads a full 
   const base = original.state.observation, [one, two] = [1n, 2n].map(n => String(BigInt(original.next) + n)) as [string, string];
   const changed = { ...base, view: { ...base.view, priority: base.view.priority === 0 ? 1 : 0 } };
   const change = (cursor: string, digest: string): StreamPage => ({ protocol_version: 2, next: cursor, has_more: false,
-    entries: [{ cursor, publication: { kind: 'view_changed', changes: { view_set: { priority: changed.view.priority } }, digest } }] });
+    entries: [{ cursor, publication: { kind: 'view_changed', events: [{ kind: 'drawn', player: 1, count: '2' }], changes: { view_set: { priority: changed.view.priority } }, digest } }] });
   const pages = [change(one, await viewDigest(changed)), change(two, '0'.repeat(64))];
   let resumes = 0;
   const r = rig({ async resume() { return { ...structuredClone(original), next: resumes++ ? two : original.next }; },
@@ -88,6 +88,7 @@ test('a view change applies to the current view; a digest mismatch reads a full 
   assert.deepEqual(first.read.state.observation, base);
   assert.deepEqual(first.trail.map(step => step.cursor), [original.next, one, two]);
   assert.deepEqual(first.trail[1]!.observation, changed);
+  assert.deepEqual(first.trail.map(step => step.events), [[], [{ kind: 'drawn', player: 1, count: '2' }], []]);
   r.controller.stop();
 });
 

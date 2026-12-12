@@ -266,6 +266,8 @@ pub struct StoredViewData {
     #[serde(with = "shared_vec")]
     pub commanders: Arc<Vec<VisibleCommander>>,
     pub(in crate::engine) priority: Option<PlayerId>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(in crate::engine) passed: Vec<PlayerId>,
     #[serde(with = "shared_vec")]
     pub players: Arc<Vec<StoredPlayer>>,
     #[serde(with = "shared_vec")]
@@ -373,6 +375,7 @@ impl From<PermittedView> for StoredPermittedView {
             live_turn_order,
             commanders,
             priority,
+            passed,
             players,
             objects,
             stack,
@@ -416,6 +419,7 @@ impl From<PermittedView> for StoredPermittedView {
                 live_turn_order,
                 commanders: Arc::new(commanders),
                 priority,
+                passed,
                 players: Arc::new(stored_players),
                 objects: Arc::new(stored_objects),
                 stack: StoredStack::from_rows(
@@ -464,6 +468,7 @@ impl StoredPermittedView {
             live_turn_order,
             commanders,
             priority,
+            passed,
             players: _,
             objects: _,
             stack: _,
@@ -545,6 +550,7 @@ impl StoredPermittedView {
                 live_turn_order,
                 commanders,
                 priority,
+                passed,
                 players,
                 objects,
                 stack,
@@ -554,15 +560,17 @@ impl StoredPermittedView {
             standalone_charge: OnceLock::new(),
         }
     }
-    /// This view with its priority holder and turn replaced. Every shared
+    /// This view with its priority, passes and turn replaced. Every shared
     /// row collection, and the canonical bytes that follow one, stays shared.
     pub(in crate::engine) fn with_priority_and_turn(
         &self,
         priority: Option<PlayerId>,
+        passed: &[PlayerId],
         turn: TurnState,
     ) -> Self {
         let mut data = self.data.clone();
         data.priority = priority;
+        passed.clone_into(&mut data.passed);
         data.turn = turn;
         Self {
             data,
@@ -591,6 +599,7 @@ impl StoredPermittedView {
             live_turn_order,
             commanders,
             priority,
+            passed,
             players,
             objects,
             stack,
@@ -621,6 +630,7 @@ impl StoredPermittedView {
             live_turn_order: live_turn_order.clone(),
             commanders: commanders.as_ref().clone(),
             priority: *priority,
+            passed: passed.clone(),
             players: players
                 .iter()
                 .map(|r| r.0.value.clone().convert())
@@ -658,6 +668,7 @@ impl StoredPermittedView {
             live_turn_order,
             commanders,
             priority,
+            passed,
             players,
             objects,
             stack,
@@ -681,6 +692,7 @@ impl StoredPermittedView {
             live_turn_order: l,
             commanders: d,
             priority: p,
+            passed: passers,
             players: u,
             objects: r,
             stack: k,
@@ -712,6 +724,7 @@ impl StoredPermittedView {
             && l == live_turn_order
             && d.as_ref() == commanders
             && p == priority
+            && passers == passed
             && u.len() == players.len()
             && u.iter()
                 .zip(players)

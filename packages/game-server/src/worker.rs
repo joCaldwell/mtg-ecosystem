@@ -276,7 +276,11 @@ type PilotedAnswer = (
     Answer,
     Option<crate::protocol::PilotPass>,
 );
+type TableEvents = [Vec<mtg_core::VisibleTableEvent>; 4];
 pub struct Worker {
+    /// Live animation facts across a budget suspension. None skips an
+    /// oversized sequence until the next publication. Never recovered.
+    pending_events: Option<TableEvents>,
     identity: WorkerIdentity,
     decoder: crate::protocol::CommandDecoder,
     game: Game,
@@ -392,6 +396,7 @@ fn publications(
     after: &mut HostState,
     coherent: bool,
     terminal: Option<RulesResult>,
+    mut events: TableEvents,
 ) -> Result<Staged, String> {
     let mut output = Staged::default();
     if coherent {
@@ -415,7 +420,13 @@ fn publications(
             }
             let hash = sha256(text.as_bytes());
             if before.observation_hashes[index].as_ref() != Some(&hash) {
-                output.rows[index].push(Encoded::view(previous.view(index), &value, &text, &hash)?);
+                output.rows[index].push(Encoded::view(
+                    previous.view(index),
+                    &value,
+                    &text,
+                    &hash,
+                    std::mem::take(&mut events[index]),
+                )?);
                 after.observation_hashes[index] = Some(hash);
                 output.views[index] = Some(value);
             }
@@ -587,6 +598,7 @@ impl Worker {
             automation: None,
             last_automated: None,
             step_budget: STEP_BUDGET,
+            pending_events: Some(Default::default()),
             autopilot: Default::default(),
             catalog: kept.clone(),
             halted: false,
@@ -790,6 +802,7 @@ impl Worker {
             automation: None,
             last_automated: None,
             step_budget: STEP_BUDGET,
+            pending_events: Some(Default::default()),
             autopilot: Default::default(),
             catalog: kept.clone(),
             snapshot_sequence,
@@ -909,6 +922,10 @@ impl Worker {
         };
         match self.store.commit(self.store.generation(), transition) {
             Ok(CommitResult::Committed(head)) => {
+                if pubs.rows.iter().any(|rows| !rows.is_empty()) {
+                    // A lifecycle publication during suspension also ends the sequence.
+                    self.pending_events = Some(Default::default());
+                }
                 self.recent.apply(&self.host.viewer_cursors, pubs);
                 self.game = candidate;
                 self.host = host;
@@ -938,7 +955,15 @@ impl Worker {
             command_id: request.command_id.clone(),
             reason,
         };
-        let pubs = publications(&self.game, &self.recent, &self.host, &mut host, false, None)?;
+        let pubs = publications(
+            &self.game,
+            &self.recent,
+            &self.host,
+            &mut host,
+            false,
+            None,
+            Default::default(),
+        )?;
         self.commit(
             CandidateState {
                 game: self.game.fork(),
@@ -1106,7 +1131,15 @@ impl Worker {
             command_id: request.command_id.clone(),
             reason: RejectionReason::Cancelled,
         };
-        let pubs = publications(&self.game, &self.recent, &self.host, &mut host, false, None)?;
+        let pubs = publications(
+            &self.game,
+            &self.recent,
+            &self.host,
+            &mut host,
+            false,
+            None,
+            Default::default(),
+        )?;
         self.commit(
             CandidateState {
                 game: self.game.fork(),
@@ -1152,7 +1185,7 @@ impl Worker {
         let mut host = self.host.clone();
         debit(&mut host, elapsed);
         let mut candidate = self.game.fork();
-        let report = candidate.advance_with_report(Budget::new(QUANTUM));
+        let (report, events) = candidate.advance_with_table_events(Budget::new(QUANTUM));
         let expected_return = AdvanceStop::from_advance(report.advance);
         let execution_updates = process_facts(
             &mut host,
@@ -1161,6 +1194,24 @@ impl Worker {
             candidate.rule_boundary(),
         )?;
         let (coherent, terminal) = finish_advance(&mut host, &expected_return);
+        let mut pending = self.pending_events.replace(Default::default());
+        if let Some(buffers) = &mut pending {
+            for (buffer, suffix) in buffers.iter_mut().zip(events) {
+                // Keep a pathological resolution from growing a private queue
+                // across advances. Drop the whole animation, never a prefix.
+                if buffer.len() + suffix.len() > 1024 {
+                    pending = None;
+                    break;
+                }
+                buffer.extend(suffix);
+            }
+        }
+        let suspended = matches!(expected_return, AdvanceStop::Suspended);
+        let events = if coherent {
+            pending.take().unwrap_or_default()
+        } else {
+            Default::default()
+        };
         let pubs = match publications(
             &candidate,
             &self.recent,
@@ -1168,6 +1219,7 @@ impl Worker {
             &mut host,
             coherent,
             terminal,
+            events,
         ) {
             Ok(pubs) => pubs,
             Err(reason)
@@ -1191,6 +1243,7 @@ impl Worker {
                     &mut paused,
                     false,
                     None,
+                    Default::default(),
                 )?;
                 self.commit(
                     CandidateState {
@@ -1237,6 +1290,9 @@ impl Worker {
             None,
             now,
         )?;
+        if suspended {
+            self.pending_events = pending;
+        }
         Ok(self.host.phase.execution_status())
     }
     /// The seats this worker plays itself. Host configuration, set at start.
@@ -1668,7 +1724,15 @@ impl Worker {
         {
             return Ok(self.host.phase.execution_status());
         }
-        let pubs = publications(&self.game, &self.recent, &self.host, &mut host, false, None)?;
+        let pubs = publications(
+            &self.game,
+            &self.recent,
+            &self.host,
+            &mut host,
+            false,
+            None,
+            Default::default(),
+        )?;
         self.commit(
             CandidateState {
                 game: self.game.fork(),
@@ -2035,6 +2099,7 @@ impl ReplayCursor {
             &mut host,
             coherent,
             terminal,
+            Default::default(),
         )?;
         if execution_updates != record.execution_updates
             || host != record.after_host
@@ -2246,7 +2311,9 @@ mod tests {
                         turns.push(observation.view.turn.number);
                         view = Some(serde_json::to_value(observation).unwrap());
                     }
-                    Publication::ViewChanged { changes, digest } => {
+                    Publication::ViewChanged {
+                        changes, digest, ..
+                    } => {
                         let view = view.as_mut().unwrap();
                         crate::views::apply(view, &changes);
                         assert_eq!(mtg_contracts::digest(view).unwrap(), digest);

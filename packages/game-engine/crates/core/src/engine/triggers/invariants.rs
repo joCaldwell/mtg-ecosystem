@@ -2333,6 +2333,12 @@ fn reject_trigger_placement(
         return Err("rejected placement is not the top trigger".into());
     }
     let frozen_cast = top.kind.frozen_cast();
+    if let Some(events) = &mut txn.table_events {
+        use publish::table_events::{Beat, Exit};
+        events
+            .pending
+            .push(Beat::Depart(stack_id, Exit::Removed, None, None));
+    }
     txn.rules_mut().stack.pop();
     if let Some(cast) = frozen_cast {
         txn.retire_frozen_cast(cast);

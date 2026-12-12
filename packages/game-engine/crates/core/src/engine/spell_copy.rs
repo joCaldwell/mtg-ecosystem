@@ -1251,6 +1251,9 @@ fn place_spell_copies(
             .target_players
             .clone_from(&announcement.target_players);
         txn.rules_mut().stack.push(entry);
+        if let Some(events) = &mut txn.table_events {
+            events.pending.push(publish::table_events::Beat::Push(id));
+        }
         txn.stage_target_triggers()?;
         txn.finish_target_triggers(id)?;
         if matches!(template, CopyTemplate::Spell { .. }) {
