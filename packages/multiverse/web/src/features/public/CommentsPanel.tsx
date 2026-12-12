@@ -9,7 +9,8 @@ import { href, requestSignIn } from "../../app/routes.ts";
 import { useSession } from "../../app/Session.tsx";
 import { ago } from "../../domain/time.ts";
 import { Button, Checkbox, ConfirmDialog, ErrorLine, ErrorPanel, Loading, Menu, type MenuItem, Text, TextArea, useToast } from "../../ui/index.ts";
-import { Avatar, PostBody } from "../playgroups/post.tsx";
+import { Avatar } from "../../mtg/index.ts";
+import { PostBody } from "../playgroups/post.tsx";
 import { ReportDialog } from "../safety/SafetyMenu.tsx";
 import styles from "./CommentsPanel.module.css";
 
