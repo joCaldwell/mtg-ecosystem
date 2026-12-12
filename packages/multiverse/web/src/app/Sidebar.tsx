@@ -37,7 +37,7 @@ const NONE: ReadonlyMap<number, number> = new Map();
 export function Sidebar({ route, brand = true, collapsed = false, onToggle, toggleDisabled = false }: {
   route: Route; brand?: boolean; collapsed?: boolean; onToggle?: () => void; toggleDisabled?: boolean;
 }) {
-  const { waiting, inPlaygroups, deckWaiting: counts } = useInbox();
+  const { waiting, deckWaiting: counts } = useInbox();
   const deckWaiting = counts ?? NONE;
   const { session } = useSession();
   const { signOut, signingOut } = useSignOut();
@@ -82,7 +82,6 @@ export function Sidebar({ route, brand = true, collapsed = false, onToggle, togg
   const connected = (connections.data?.length ?? 0) > 0;
   const shownNav = NAV.filter(item => item.page === section
     || (item.page === "inbox" ? waiting > 0
-      : item.page === "playgroups" ? inPlaygroups
       : item.page === "memories" ? connected || hasMemories
       : item.page === "activity" ? connected || hasAgentActivity : true));
   const user = session.user;

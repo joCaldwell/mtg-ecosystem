@@ -8,7 +8,7 @@ import type { JoinPreview } from "../../api/client.ts";
 import { ApiError, errorWords, request } from "../../api/transport.ts";
 import { APP_TITLE, href, navigate, requestSignIn } from "../../app/routes.ts";
 import { useSession } from "../../app/Session.tsx";
-import { DeckPlate } from "../../mtg/index.ts";
+import { DeckArt } from "../../mtg/index.ts";
 import { Button, ButtonLink, EmptyState, ErrorLine, ErrorPanel, Loading } from "../../ui/index.ts";
 import { PublicShell } from "../public/PublicShell.tsx";
 import styles from "./Playgroups.module.css";
@@ -67,7 +67,7 @@ export function JoinPage({ code }: { code: string }) {
       : invite === null ? <Loading />
       : invite === "missing" ? <EmptyState heading="h1" icon="people" title="There is no invite at that link" />
       : <div className={styles.join}>
-        {invite.banner && <DeckPlate className={styles.joinPlate} cards={[invite.banner]} identity="" priority="high" named />}
+        {invite.banner && <DeckArt variant="banner" cards={[invite.banner]} priority="high" named />}
         <div className={styles.joinBody}>
           {invite.state === "member" ? <>
             <h1>{invite.name}</h1>
