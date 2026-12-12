@@ -36,7 +36,7 @@ Browser client contract for authorized game sessions, command journaling and nat
 
 `serve-client` requires numeric loopback, exact `Host`, absent or matching `Origin` and restrictive CSP (`nosniff`, `no-referrer`, frame denial).
 
-Provisioning procedure from repo root (use actual filenames/digests, a fresh `0700` private registry parent and `0600` seat files):
+Provision from the repo root with actual filenames and digests, a fresh `0700` private registry parent and `0600` seat files. Append the six asset paths from [pool-symbols.json](../packages/game-server/tools/pool-symbols.json) to the `export-client.ts` file list.
 
 ```sh
 sh scripts/engine-env.sh node packages/game-server/tools/client-artifacts.ts \

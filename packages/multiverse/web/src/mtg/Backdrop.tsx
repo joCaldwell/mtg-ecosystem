@@ -2,8 +2,8 @@ import { useState } from "react";
 import type { CreditedArt } from "../domain/art.ts";
 import styles from "./Backdrop.module.css";
 
-// Only licensed copies of the same illustration, keyed by catalog face and printing
-// (including face and printing, excluding cache timestamps). Keep the grant on file.
+// Only licensed copies of the same illustration, keyed by face and printing
+// without the cache timestamp. Keep the grant on file.
 const licensed = new Map<string, { src: string; artist: string; licenseRef: string }>();
 
 /** A bounded, sharp illustration over its own diffuse fill. The caller shows the credit. */

@@ -51,6 +51,9 @@ test("only exact catalog images reach the bucket and public art is immutable", a
   assert.equal(upstream.length, 0);
   assert.equal((await fetch(base + IMG_PATH)).status, 401);
   signedIn = true;
+  const privateArt = path.replace("/public/", "/private/");
+  assert.equal((await fetch(base + privateArt)).headers.get("cache-control"), "no-store");
+  assert.equal(reads.filter(k => k.startsWith("art/")).length, 2, "public bytes never warm the private cache");
 });
 
 test("a bucket miss falls back per account with bounded downloads and no private browser cache", async () => {

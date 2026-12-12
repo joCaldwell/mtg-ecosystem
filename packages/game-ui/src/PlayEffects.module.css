@@ -31,7 +31,7 @@
 .remove:hover { background: rgb(255 255 255 / .08); color: var(--game-text); }
 .remove:focus-visible { outline: 2px solid var(--game-accent); outline-offset: -2px; }
 .effect[data-active] { background: rgb(242 239 230 / .12); box-shadow: inset 0 0 0 1px rgb(242 239 230 / .45); }
-/* The source's art in its chip, the size of a log chip's art crop. */
+/* Match the size of a log chip. */
 .art.chipArt { flex: none; inline-size: 1.5rem; block-size: 1rem; aspect-ratio: auto; border-radius: 3px; }
 /* Keep the printed frame and credit visible even on a source chip. */
 .art {

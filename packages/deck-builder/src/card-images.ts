@@ -1,8 +1,6 @@
-/** Own-origin card images. The product serves exact Scryfall card images from
- * its own origin so a player's browser never tells a third party which cards
- * it is looking at, such as the private cards in a live game's hand. Only the
- * exact cards.scryfall.io image path shapes below are fetched; this is not a
- * general proxy.
+/** Only the offline sync populates the bucket. Filling a miss on demand
+ * would reveal earlier private requests through subsequent response times.
+ * The browser uses our origin for both catalog hits and server-side fallback.
  *
  * Image sizes and paths: https://scryfall.com/docs/api/images
  * "The direct file origins located at *.scryfall.io do not have rate limits"
@@ -67,7 +65,8 @@ function imageCatalog(db: Database, gate: Gate, offered: Offered, store: Promise
     if ((await pins).has(face)) return "store";
     if (!key.startsWith("art/front/")) return null;
     const source = scryfallImage(key, false);
-    if ((account !== null && offered(account, source)) || await gate(() => published(db, source, face.slice("front/".length, face.indexOf("@"))))) return "fallback";
+    const printing = face.slice("front/".length, face.indexOf("@"));
+    if ((account !== null && offered(account, source)) || await gate(() => published(db, source, printing))) return "fallback";
     return null;
   };
 }

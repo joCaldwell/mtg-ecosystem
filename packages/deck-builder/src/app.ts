@@ -876,7 +876,7 @@ export function createApp(db: Database, opts: AppOptions = {}) {
         const actor = await resolveActor(req, mode);
         logging.actor(actor);
         res.setHeader("Cache-Control", "no-store");
-        if (mode === "hosted") rateLimit("card_image", actor ? String(actor.user_id) : "ip/" + clientIp(req));
+        if (mode === "hosted") rateLimit("card_image", actor ? String(actor.user_id) : "ip/" + ipBucket(clientIp(req)));
         return await cardImages.serve(req, res, url, actor?.via === "ui" ? actor.user_id : null);
       }
       // Profile art printings come from Scryfall (profiles.ts); the wait stays
