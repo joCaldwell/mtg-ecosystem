@@ -324,7 +324,7 @@ fn check_response(
     let decision = txn
         .decision_for(player)?
         .ok_or("stale or unauthorized decision")?;
-    decision.shape.check(&answer)?;
+    decision.check(&answer)?;
     Ok(ValidatedResponse {
         executor: txn.executor.clone(),
         revision: decision_id,

@@ -2417,6 +2417,7 @@ mod tests {
                     Some(AutoPay {
                         expected_revision,
                         token: decision.id,
+                        plan: None,
                     }),
                 );
                 assert!(paying);

@@ -782,7 +782,7 @@ fn permanent_mana_step(txn: &mut RulesTxn, mut a: ManaActivation) -> Result<(), 
             };
         }
         Answer::Pay {
-            pay: PayAnswer::Activate { source },
+            pay: PayAnswer::Activate { source, .. },
         } if a.stage == ManaStage::Payment => {
             let object = input.mana_source(*source)?;
             txn.begin_payment_mana(

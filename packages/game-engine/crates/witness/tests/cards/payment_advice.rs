@@ -47,7 +47,7 @@ fn answer(g: &mut Game, view: &Observation, ans: Answer) {
 
 fn source_index(d: &Decision<Viewer>, src: &ObjectHandle) -> Option<u32> {
     let Shape::Pay {
-        step: PayStep::Produce { sources },
+        step: PayStep::Produce { sources, .. },
         ..
     } = &d.shape
     else {
@@ -58,7 +58,7 @@ fn source_index(d: &Decision<Viewer>, src: &ObjectHandle) -> Option<u32> {
             object: src.clone(),
         },
     })?;
-    sources.contains(&i).then_some(i)
+    sources.iter().any(|s| s.candidate == i).then_some(i)
 }
 
 fn source_named(view: &Observation, name: &str) -> ObjectHandle {
@@ -103,7 +103,7 @@ fn activate(g: &mut Game, mut view: Observation, step: &ActivationAdvice) -> Obs
         g,
         &view,
         Answer::Pay {
-            pay: PayAnswer::Activate { source },
+            pay: PayAnswer::activate(source),
         },
     );
     view = read(g, view.view.viewer.0);
@@ -268,7 +268,7 @@ fn payment_advice_plans_blood_moon_restricted_and_privacy() {
             &mut g,
             &view,
             Answer::Pay {
-                pay: PayAnswer::Activate { source },
+                pay: PayAnswer::activate(source),
             },
         );
         view = read(&mut g, 0);

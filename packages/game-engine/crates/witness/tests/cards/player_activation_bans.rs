@@ -64,7 +64,7 @@ fn planned(g: &Game, seat: u8, generic: u64) -> Option<Vec<String>> {
 
 fn payment_sources(d: &Decision<Rules>) -> Vec<ObjectId> {
     let Shape::Pay {
-        step: PayStep::Produce { sources },
+        step: PayStep::Produce { sources, .. },
         ..
     } = &d.shape
     else {
@@ -72,7 +72,7 @@ fn payment_sources(d: &Decision<Rules>) -> Vec<ObjectId> {
     };
     let mut out: Vec<_> = sources
         .iter()
-        .filter_map(|&i| match &d.candidates[i as usize] {
+        .filter_map(|s| match &d.candidates[s.candidate as usize] {
             Candidate::Action {
                 action: Action::ActivateMana { object },
             } => Some(*object),

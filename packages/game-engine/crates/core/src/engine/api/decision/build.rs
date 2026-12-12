@@ -135,6 +135,7 @@ fn decision(
         reason,
         candidates,
         shape,
+        cancel: false,
     }
 }
 fn public_candidate_order(
@@ -337,16 +338,23 @@ fn public_candidate_order(
         Shape::Pay {
             cost,
             pool,
-            step: PayStep::Produce { sources },
+            step:
+                PayStep::Produce {
+                    mut sources,
+                    equivalent,
+                },
         } => Shape::Pay {
             cost,
             pool,
             step: PayStep::Produce {
                 sources: {
-                    let mut sources: Vec<u32> = sources.iter().map(m).collect();
-                    sources.sort_unstable();
+                    for source in &mut sources {
+                        source.candidate = m(&source.candidate);
+                    }
+                    sources.sort_unstable_by_key(|source| source.candidate);
                     sources
                 },
+                equivalent,
             },
         },
         shape @ (Shape::Number { .. } | Shape::Pay { .. }) => shape,
@@ -589,7 +597,13 @@ fn payment_decision(
         (
             Reason::Mana { source },
             PayStep::Produce {
-                sources: (0..candidates.len() as u32).collect(),
+                sources: (0..candidates.len() as u32)
+                    .map(|candidate| ManaSource {
+                        candidate,
+                        options: vec![],
+                    })
+                    .collect(),
+                equivalent: false,
             },
             candidates,
         )

@@ -156,7 +156,7 @@ impl Driver {
                 game,
                 u64::MAX,
                 Answer::Pay {
-                    pay: PayAnswer::Activate { source },
+                    pay: PayAnswer::activate(source),
                 },
             );
         }

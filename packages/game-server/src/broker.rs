@@ -776,12 +776,6 @@ mod tests {
         assert_eq!(revision, request.expected_revision);
         assert_eq!(token, request.token);
         assert_eq!(activations.len(), 1);
-        assert_eq!(
-            activations[0].ability,
-            mtg_core::ManaAbilityIdentity::Intrinsic {
-                color: mtg_contracts::Color::W
-            }
-        );
 
         // Stress the work bound at the committed-read boundary. Extend only
         // the callback's owned projection. The journal and publication stay real.

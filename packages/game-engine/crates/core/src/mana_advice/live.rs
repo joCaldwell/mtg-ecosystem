@@ -36,6 +36,10 @@ pub enum PaymentAdvice {
 pub struct ActivationAdvice {
     pub source: ObjectHandle,
     pub ability: ManaAbilityIdentity,
+    /// Indices into the source's offered `ManaSource.options` and that
+    /// option's `outputs`, for `PayAnswer::Activate`.
+    pub option: u32,
+    pub output: Option<u32>,
     pub color: Option<Color>,
     pub pool_after: ManaPool,
 }
@@ -130,7 +134,7 @@ fn advice(catalog: &Catalog, observation: &Observation, limit: usize) -> Option<
             answer: Answer::Pay { pay },
         });
     }
-    let PayStep::Produce { sources } = step else {
+    let PayStep::Produce { sources, .. } = step else {
         return None;
     };
 
@@ -140,7 +144,7 @@ fn advice(catalog: &Catalog, observation: &Observation, limit: usize) -> Option<
     for index in sources {
         let Candidate::Action {
             action: Action::ActivateMana { object },
-        } = decision.candidates.get(*index as usize)?
+        } = decision.candidates.get(index.candidate as usize)?
         else {
             return None;
         };
@@ -189,6 +193,8 @@ fn advice(catalog: &Catalog, observation: &Observation, limit: usize) -> Option<
             Some(ActivationAdvice {
                 source: row.source,
                 ability: row.ability?,
+                option: 0,
+                output: None,
                 color: row.color,
                 pool_after: ManaPool {
                     unrestricted,

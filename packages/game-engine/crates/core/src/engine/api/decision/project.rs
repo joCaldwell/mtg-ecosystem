@@ -54,6 +54,7 @@ fn viewer_decision(txn: &RulesTxn, viewer: PlayerId) -> Result<Option<Decision<V
         reason,
         candidates,
         shape: decision.shape,
+        cancel: decision.cancel,
     }))
 }
 fn viewer_reason(

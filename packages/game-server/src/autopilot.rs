@@ -144,7 +144,7 @@ fn pay(
                         .next()
                         .filter(|_| stack == paying.stack)?;
                     let Shape::Pay {
-                        step: PayStep::Produce { sources },
+                        step: PayStep::Produce { sources, .. },
                         ..
                     } = &decision.shape
                     else {
@@ -152,7 +152,7 @@ fn pay(
                     };
                     let offered: Vec<u32> = sources
                         .iter()
-                        .copied()
+                        .map(|source| source.candidate)
                         .filter(|&index| {
                             matches!(decision.candidates.get(index as usize),
                                 Some(Candidate::Action { action: Action::ActivateMana { object } }) if *object == first.source)
@@ -163,7 +163,7 @@ fn pay(
                     };
                     paying.step = Some((first.source, first.ability, first.color));
                     Some(Answer::Pay {
-                        pay: PayAnswer::Activate { source: *source },
+                        pay: PayAnswer::activate(*source),
                     })
                 }
             }

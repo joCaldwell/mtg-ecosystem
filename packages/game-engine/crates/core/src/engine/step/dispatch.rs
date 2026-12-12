@@ -207,7 +207,7 @@ fn step_frame(txn: &mut RulesTxn, frame: Frame) -> Result<(), RuleError> {
                 .ok_or("missing accepted mana input")?;
             match &input.answer {
                 Answer::Pay {
-                    pay: PayAnswer::Activate { source },
+                    pay: PayAnswer::Activate { source, .. },
                 } => {
                     let object = input.mana_source(*source)?;
                     txn.begin_payment_mana(&input, object, Frame::Mana { cast })?;
