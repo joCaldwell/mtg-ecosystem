@@ -320,19 +320,66 @@ fn history_rejection(path: impl Into<String>) -> SearchRejection {
     SearchRejection::UnsupportedHistory(path.into())
 }
 
+// CR 400.2, 400.7, 402.3, 707.3: a frozen key has no incarnation.
+// Look back to the first public use of the printed values, including
+// upstream copies and ability gains. A second battlefield handle makes
+// that identity ambiguous, even if only one candidate remains now.
+#[derive(Default)]
+pub(super) struct CopyOrigins(BTreeMap<String, OriginHistory>);
+
+#[derive(Default)]
+struct OriginHistory {
+    first_use: Option<usize>,
+    permanent: Option<(usize, publish::StoredObjectHandle)>,
+    ambiguous: bool,
+}
+
+impl CopyOrigins {
+    pub(super) fn observe(&mut self, view: usize, row: &stored_history::StoredObject) {
+        if row.zone != Zone::Battlefield {
+            return;
+        }
+        let origin = self.0.entry(row.oracle_id.clone()).or_default();
+        match &origin.permanent {
+            None => origin.permanent = Some((view, row.handle.clone())),
+            Some((_, handle)) if *handle != row.handle => origin.ambiguous = true,
+            _ => {}
+        }
+        for printed in row
+            .copied_oracle_id
+            .iter()
+            .chain(row.gained_abilities.iter().map(|a| &a.oracle_id))
+        {
+            self.0
+                .entry(printed.clone())
+                .or_default()
+                .first_use
+                .get_or_insert(view);
+        }
+    }
+
+    fn public_handle(&self, printed: &str) -> Option<ObjectHandle> {
+        let origin = self.0.get(printed)?;
+        let (since, handle) = origin.permanent.as_ref()?;
+        (!origin.ambiguous && *since <= origin.first_use?).then(|| handle.into())
+    }
+}
+
 impl RulesTxn {
     #[inline]
     pub(super) fn project_sampled_world(
         &self,
         observation: &Observation,
+        origins: &CopyOrigins,
     ) -> Result<SampledWorldProjection, SearchRejection> {
-        project_sampled_world(self, observation)
+        project_sampled_world(self, observation, origins)
     }
 }
 
 fn project_sampled_world(
     txn: &RulesTxn,
     observation: &Observation,
+    origins: &CopyOrigins,
 ) -> Result<SampledWorldProjection, SearchRejection> {
     let rules = &txn.state.rules;
     let view = &observation.view;
@@ -382,27 +429,22 @@ fn project_sampled_world(
             Ok((object.id, &row.handle))
         })
         .collect::<Result<_, SearchRejection>>()?;
-    // CR 400.2, 406.3, 707.2: visibility to this seat alone (notably its
-    // hand) cannot link a printed origin to an assignment. Require a
-    // face-up public object for every key, including gained abilities.
+    // Oracle identity can rule out ambiguity, never substitute another
+    // card. The original handle must still name this exact public object.
     let project_copy = |values: &CopiedValues| {
         values.try_map_cards(|card| {
             rules
-                .objects
+                .cards
                 .get(card)
-                .filter(|o| {
-                    matches!(
-                        o.zone,
-                        Zone::Battlefield
-                            | Zone::Graveyard { .. }
-                            | Zone::Command { .. }
-                            | Zone::Exile
-                    ) && !o.face_down
-                        && o.exiled_face_down.is_none()
+                .and_then(|printed| origins.public_handle(&printed.oracle_id))
+                .filter(|handle| {
+                    visible.get(&handle.0).is_some_and(|object| {
+                        object.id.card == *card
+                            && object.zone == Zone::Battlefield
+                            && !object.face_down
+                    })
                 })
-                .and_then(|o| known_objects.get(&o.id).copied())
-                .cloned()
-                .ok_or_else(|| history_rejection("copy origin is not public"))
+                .ok_or_else(|| history_rejection("copy origin lacks public continuity"))
         })
     };
     for (i, row) in view.objects.iter().enumerate() {
@@ -649,7 +691,8 @@ mod tests {
             else {
                 panic!()
             };
-            g.project_sampled_world(&o).unwrap()
+            g.project_sampled_world(&o, &CopyOrigins::default())
+                .unwrap()
         };
         let snap = proj(&g);
         assert!(

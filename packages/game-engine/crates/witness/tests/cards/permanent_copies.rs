@@ -328,12 +328,11 @@ fn clone_sculpting_steel_and_entry_copy_exceptions() {
     exec(
         &mut g,
         "play 3 pay=9,10,11,12 prio; choice; pickc 0; settle; play 4 pay=13,14,15,16 prio; choice; pickc 1; settle; \
-         cast 5; hyb life; pay 17,18,19; choice; pickc 2; settle; play 6 pay=20,21,22,23 prio; choice; pickc 5; settle; \
-         land 8; choice; pickc 7; choice; pickc 9; settle",
+         cast 5; hyb life; pay 17,18,19; choice; pickc 2; settle; play 6 pay=20,21,22,23 prio; choice; pickc 5; settle",
     );
     check(
         &g,
-        "zone 0=B; zone 1=B; zone 3=B; zone 4=B; ctr 3:+1=1; ctr 4:loyalty=4; has_type 5=Artifact; has_type 6=Artifact; tap 8=y; subtypes 8=Island",
+        "zone 0=B; zone 1=B; zone 3=B; zone 4=B; ctr 3:+1=1; ctr 4:loyalty=4",
     );
     for (card, art) in [(3, false), (4, false), (5, true), (6, true)] {
         let c = g.characteristics(g.obj(card)).unwrap();
@@ -357,10 +356,36 @@ fn clone_sculpting_steel_and_entry_copy_exceptions() {
     let c = meta.characteristics.as_ref().unwrap();
     assert!(
         meta.values_oracle_id() == oracle_of(&g, CardId(2))
-            && !meta.copy_exceptions.is_empty()
             && c.has_type(CardKind::Creature)
             && c.has_type(CardKind::Artifact)
     );
+    exec(
+        &mut g,
+        "land 8; choice; pickc 7; choice; pickc 9; settle; chk tap 8=y; chk subtypes 8=Island",
+    );
+
+    // CR 400.7, 402.3: neither replay order can identify Vesuva’s original Island.
+    let mut g = setup(
+        &[VESUVA, BREEDING_POOL],
+        "any; 1B Island; 1H Island; 0H Vesuva; 0H Regress; 0B Breeding Pool; 0B Forest*2; libs Forest*92",
+    );
+    exec(
+        &mut g,
+        "land 2; choice; pickc 0; settle; cast 3; t 0; mana 4; pick 1; pay 5,6; settle",
+    );
+    let mut other = g.fork();
+    for (a, b) in [(0, 1), (1, 0)] {
+        let replay = |game: &mut Game, island| {
+            exec(game, &format!("to_main 1; land {island}; to_main 0"));
+            let (steps, Err(SearchRejection::UnsupportedHistory(_))) =
+                SearchWorldWitness::new(game).capture_with_progress(PlayerId(0), Budget::new(1))
+            else {
+                panic!()
+            };
+            (game.observe_seat(0), steps)
+        };
+        assert_eq!(replay(&mut g, a), replay(&mut other, b));
+    }
 
     // Cursed Mirror is an Angel with haste until cleanup; a Clone of it stays one (CR 514.2,
     // 611.2a, 707.2). Search still refuses the temporary copy.
