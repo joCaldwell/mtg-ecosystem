@@ -2131,7 +2131,7 @@ fn publish_actuals(
         &[]
     };
     if let Some(events) = &mut txn.table_events {
-        events.settled(before, cause, occurrences, &actuals, group.is_some());
+        events.settled(before, cause, occurrences, &actuals);
     }
     txn.collect_triggers(before, occurrences, &actuals, trigger_order)?;
     txn.collect_linked_returns();

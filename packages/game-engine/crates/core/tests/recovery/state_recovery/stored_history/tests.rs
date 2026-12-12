@@ -49,7 +49,7 @@ fn stored_history_preserves_ordered_values_and_persistent_stack() {
     let public = vec![first, unch, ch, rem, ret, reord, dup, uneq, other];
     assert_views(&push_all(&public), &public);
 
-    let row_s = r#"{"handle":"s","spell":"a","ability":null,"controller":0,"cast_complete":true,"targets":[{"announced":"old","current":null}],"entity_targets":[{"entity":"player","player":2}],"stack_targets":[{"announced":"s2","current":null}],"player_targets":[3]}"#;
+    let row_s = r#"{"handle":"s","spell":"a","ability":null,"controller":0,"cast_complete":true,"targets":[{"announced":"old","current":null,"legal":false}],"entity_targets":[{"entity":"player","player":2}],"stack_targets":[{"announced":"s2","current":null,"legal":false}],"player_targets":[3]}"#;
     let base = with(&pub_fix(), |v| v.stack = vec![j(row_s); 3]);
     let ch = with(&base, |v| v.stack[2].controller = PlayerId(2));
     let reord = with(&ch, |v| v.stack.reverse());

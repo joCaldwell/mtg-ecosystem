@@ -53,14 +53,14 @@ fn stack_publications_follow_the_committed_resolution() {
     exec(&mut g, "pass");
     let (_, events) = g.advance_with_table_events(Budget::unlimited());
     check(&g, "zone 0=H0; hand 1=1");
-    for seat in events {
+    for (viewer, seat) in events.into_iter().enumerate() {
         assert!(
             matches!(seat.as_slice(), [
             Resolving { .. },
-            Departed { outcome: Removed, destination: Some(Zone::Hand { owner: PlayerId(0) }), successor: None, .. },
+            Departed { outcome: Removed, destination: Some(Zone::Hand { owner: PlayerId(0) }), successor, .. },
             Drawn { player: PlayerId(1), count },
             Departed { outcome: Resolved, destination: Some(Zone::Graveyard { owner: PlayerId(1) }), .. }
-        ] if *count == 1.into()),
+        ] if *count == 1.into() && successor.is_some() == (viewer == 0)),
             "{seat:?}"
         );
     }

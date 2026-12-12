@@ -17,7 +17,7 @@ pub(in crate::engine) enum Exit {
 }
 
 pub(in crate::engine) enum Beat {
-    Simultaneous(Vec<Beat>),
+    PrivateOrder(Vec<Beat>),
     Push(StackId),
     Resolving(StackId, Vec<PlayerId>),
     Depart(StackId, Exit, Option<Zone>, Option<ObjectId>),
@@ -35,7 +35,6 @@ impl TableEvents {
         cause: &BatchCause,
         occurrences: &[OccurrenceResult],
         actuals: &[Vec<Actual>],
-        simultaneous: bool,
     ) {
         // CR 701.6a-b. Prevention leaves the target in place. Abilities
         // have a stack receipt but no movement facet.
@@ -78,7 +77,6 @@ impl TableEvents {
                 .iter()
                 .find(|s| s.kind.is_spell() && s.source == Some(object))
         };
-        let start = self.pending.len();
         for actual in actuals.iter().flatten() {
             if let Some(Facet::Draw {
                 player,
@@ -131,14 +129,30 @@ impl TableEvents {
                 self.pending.push(beat);
             }
         }
-        if simultaneous
-            && self.pending.len() > start + 1
-            && self.pending[start..]
-                .iter()
-                .any(|b| matches!(b, Beat::Move(Zone::Hand { .. } | Zone::Library { .. }, ..)))
-        {
+    }
+
+    // CR 401.4, 402.3. A random bottom order is an ordered batch with one
+    // settlement per card. Hide the order across those settlements as well
+    // as within simultaneous groups. Separate instructions keep their order.
+    pub(in crate::engine) fn finish_batch(&mut self, start: usize, group: &EventGroup) {
+        // A simultaneous search result can be one child of an ordered
+        // group that also shuffles the library.
+        fn has_simultaneous(group: &EventGroup) -> bool {
+            match group {
+                EventGroup::Occurrence { .. } => false,
+                EventGroup::Ordered { children } => children.iter().any(has_simultaneous),
+                EventGroup::Simultaneous { .. } => true,
+            }
+        }
+        let private = |beat: &Beat| match beat {
+            Beat::Move(_, Zone::Library { .. }, ..) => true,
+            Beat::Move(Zone::Hand { .. } | Zone::Library { .. }, ..)
+            | Beat::Move(_, Zone::Hand { .. }, ..) => has_simultaneous(group),
+            _ => false,
+        };
+        if self.pending.len() > start + 1 && self.pending[start..].iter().any(private) {
             let group = self.pending.split_off(start);
-            self.pending.push(Beat::Simultaneous(group));
+            self.pending.push(Beat::PrivateOrder(group));
         }
     }
 
@@ -146,13 +160,19 @@ impl TableEvents {
         for beat in self.pending.drain(..) {
             for (seat, events) in self.published.iter_mut().enumerate() {
                 let viewer = PlayerId(seat as u8);
-                if let Beat::Simultaneous(group) = &beat {
+                if let Beat::PrivateOrder(group) = &beat {
                     // CR 402.3. Use each viewer's already allocated handles, including
                     // ties and face-down arrivals. Never echo library or search order.
                     let mut rows: Vec<_> = group.iter().collect();
                     rows.sort_by_key(|row| match row {
-                        Beat::Move(_, _, _, id)
-                        | Beat::Counters(CounterChange {
+                        Beat::Move(_, Zone::Library { .. }, id, _) => {
+                            before.object_handle_id(viewer, *id).ok()
+                        }
+                        Beat::Move(_, _, previous, next) => after
+                            .object_handle_id(viewer, *next)
+                            .ok()
+                            .or_else(|| before.object_handle_id(viewer, *previous).ok()),
+                        Beat::Counters(CounterChange {
                             holder: CounterHolder::Object { object: id, .. },
                             ..
                         }) => after.object_handle_id(viewer, *id).ok(),
@@ -185,9 +205,11 @@ impl Beat {
         let old = |id| before.handle_for(seat, id).ok();
         let new = |id| after.handle_for(seat, id).ok();
         let stack = |id| before.stack_handle_for(seat, id).ok();
-        let hidden = |zone| matches!(zone, Zone::Hand { .. } | Zone::Library { .. });
+        // A hand handle is present only while this viewer can see the card.
+        // Never link a move to a transient search or look into a library.
+        let hidden = |zone| matches!(zone, Zone::Library { .. });
         Some(match *self {
-            Self::Simultaneous(_) => return None,
+            Self::PrivateOrder(_) => return None,
             Self::Push(id) => Event::Pushed {
                 handle: after.stack_handle_for(seat, id).ok()?,
             },
