@@ -372,7 +372,9 @@ impl SampleBuildWork {
             let object = ObjectId {
                 face: Default::default(),
                 card: id,
-                incarnation: 0,
+                // CR 400.7: reserve zero for an immediate battlefield
+                // predecessor. Only a verified public departure uses it.
+                incarnation: u32::from(super::projection::public_destination(row.zone)),
             };
             if let Some(v) = &row.visible {
                 self.mapping.insert(v.handle.0.clone(), object);
@@ -441,7 +443,7 @@ impl SampleBuildWork {
                     transforms: 0,
                     exile_permission: None,
                     face_down: false,
-                    copy: None,
+                    copy: super::projection::install_copy(history.copy.as_ref(), &self.mapping)?,
                     copy_ends: None,
                     deathtouch_damage: false,
                     exile_on_leave: false,
@@ -492,10 +494,25 @@ impl SampleBuildWork {
                 .collect::<Result<Vec<_>, _>>()?;
             self.game.rules_mut().graveyards[usize::from(player.player.0)] = pile;
         }
-        self.capture
-            .data()
-            .projection
-            .install_history(&mut self.game, &self.mapping)?;
+        // Only public graveyard handles can carry a grant. State validation
+        // checks exact coverage, rank and time against the sampled definitions.
+        let projection = &self.capture.data().projection;
+        for (handle, grant) in &projection.graveyard_grants {
+            let id = self
+                .mapping
+                .get(handle)
+                .ok_or_else(|| invariant("graveyard grant handle"))?;
+            let object = self
+                .game
+                .rules_mut()
+                .objects
+                .get_mut(&id.card)
+                .filter(|o| o.id == *id && matches!(o.zone, Zone::Graveyard { .. }))
+                .ok_or_else(|| invariant("graveyard grant incarnation"))?;
+            object.keyword_timestamp = Some(grant.timestamp);
+            object.keyword_rank = grant.rank;
+        }
+        projection.install_history(&mut self.game, &self.mapping)?;
         self.game.refresh_visibility().map_err(invariant)?;
         self.game.validate_state().map_err(invariant)?;
         let viewer = self.capture.data().context.observation.view.viewer;

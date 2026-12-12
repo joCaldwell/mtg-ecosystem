@@ -149,6 +149,14 @@ pub enum DistinctCharacteristic {
 }
 
 impl Amount {
+    /// CR 205.2a, 404.2: the union of card types in all public graveyards.
+    pub fn counts_graveyard_types(&self) -> bool {
+        matches!(self, Self::Distinct {
+            characteristic: DistinctCharacteristic::CardType,
+            set: SetExpr::Matching { zone: ZoneExpr::Graveyards, filter },
+        } if filter.0.is_empty())
+    }
+
     pub fn fixed(value: impl Into<Quantity>) -> Self {
         Self::Fixed {
             value: value.into(),

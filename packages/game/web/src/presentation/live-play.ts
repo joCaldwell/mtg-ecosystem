@@ -189,7 +189,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
         return source ? `Gained an activated ability from ${source.name}` : 'Gained an activated ability';
       }),
       c && (object.zone.zone === 'battlefield' || object.zone.zone === 'stack')
-        ? `Now: ${[c.kind, ...(c.additional_types ?? [])].join(' ')}${c.subtypes.length ? ` — ${c.subtypes.join(' ')}` : ''}` : null,
+        ? `Now: ${cardTypes(c).join(' ')}${c.subtypes.length ? ` — ${c.subtypes.join(' ')}` : ''}` : null,
       c?.all_creature_types ? 'All creature types' : null,
       object.attached_to ? `Attached to ${faceOf(byHandle.get(object.attached_to), printed, images).name}` : null,
       object.attached_player != null ? `Attached to ${name(object.attached_player)}` : null,
@@ -367,7 +367,9 @@ const words = (value: string) => value[0]!.toUpperCase() + value.slice(1).replac
 /** Keyword abilities as rules text: "Flying, first strike". */
 const keywordText = (keywords: readonly string[]) => keywords.length ? words(keywords.map((k) => k.replaceAll('_', ' ')).join(', ')) : null;
 /** Card types in the order type lines print them: "Artifact Creature". */
-const TYPE_ORDER = ['enchantment', 'artifact', 'land', 'creature', 'planeswalker', 'instant', 'sorcery'];
+const TYPE_ORDER = ['kindred', 'enchantment', 'artifact', 'land', 'creature', 'planeswalker', 'instant', 'sorcery'];
+const cardTypes = (c: NonNullable<VisibleObject['characteristics']>) =>
+  [c.kind, ...(c.additional_types ?? [])].sort((a, b) => TYPE_ORDER.indexOf(a) - TYPE_ORDER.indexOf(b));
 const COLOR_WORDS: Record<string, string> = { W: 'White', U: 'Blue', B: 'Black', R: 'Red', G: 'Green', C: 'Colorless' };
 const RESTRICTION_WORDS: Record<string, string> = {
   cant_attack: "Can't attack", cant_block: "Can't block", cant_be_blocked: "Can't be blocked", cant_attack_or_block: "Can't attack or block",
@@ -441,7 +443,7 @@ export function facesOf(object: VisibleObject | undefined, printed: ReadonlyMap<
   const c = object.characteristics;
   // Only what core states: no characteristics leaves the face blank.
   const typeLine = c ? `${[c.legendary ? 'Legendary' : null, c.basic ? 'Basic' : null, c.snow ? 'Snow' : null,
-    ...[c.kind, ...(c.additional_types ?? [])].sort((a, b) => TYPE_ORDER.indexOf(a) - TYPE_ORDER.indexOf(b)).map(words)].filter(Boolean).join(' ')}${
+    ...cardTypes(c).map(words)].filter(Boolean).join(' ')}${
     c.subtypes?.length ? ` — ${c.subtypes.join(' ')}` : ''}` : null;
   const stats = c && c.power !== null && c.toughness !== null ? `${c.power}/${c.toughness}` : c?.loyalty ?? null;
   if (object.face_down) {
@@ -497,7 +499,7 @@ function exceptedTypeLine(line: string, exceptions: CopyExceptions): string {
     const removed = new Set((e.remove_supertypes ?? []).map(spelled));
     words = words.filter((w) => !removed.has(w));
     const added = (e.add ?? []).map(spelled).filter((w) => !words.includes(w));
-    const at = words.findIndex((w) => !SUPERTYPES.has(w));
+    const at = words.findIndex((w) => !SUPERTYPES.has(w) && w !== 'Kindred');
     words.splice(at < 0 ? words.length : at, 0, ...added);
   }
   return [words.join(' '), ...subtypes].join(' — ');

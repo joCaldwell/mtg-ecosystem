@@ -1031,7 +1031,13 @@ fn frame_context(
         if task.has_library_choice() && labels.is_none() {
             return None;
         }
-        let instruction = if let Some(object) = candidate {
+        let instruction = if let (Reason::ChooseValue { .. }, Some(object)) = (reason, candidate) {
+            let handle = txn.handle_for(viewer, object).ok()?;
+            Some(DecisionInstruction {
+                source_block,
+                text: format!("Choose an option for {}.", handle.0),
+            })
+        } else if let Some(object) = candidate {
             let name = if task.publicly_reveals(object) {
                 txn.card_definition(object.card).ok()?.name.clone()
             } else {

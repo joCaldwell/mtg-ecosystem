@@ -16,15 +16,26 @@ impl VerbDesc for Modify {
             Verb::InstallReplacement {
                 rule: rule @ ReplacementRule::Move { .. },
                 until,
-            } => {
-                let slot = walk.audit_resolved_move(rule, until)?;
-                walk.expect(
-                    &Ref::Target { slot },
-                    &[RefKind::Object],
-                    "move replacement target",
-                )
-                .map(drop)
-            }
+            } => match walk.audit_resolved_move(rule, until)? {
+                MoveSubject::Target { target: slot } => walk
+                    .expect(
+                        &Ref::Target { slot },
+                        &[RefKind::Object],
+                        "move replacement target",
+                    )
+                    .map(drop),
+                MoveSubject::Captured { objects: step, .. } => walk
+                    .expect(
+                        &Ref::StepResult {
+                            step,
+                            role: StepRole::Objects,
+                        },
+                        &[RefKind::Pool],
+                        "move replacement damage result",
+                    )
+                    .map(drop),
+                MoveSubject::Matching { .. } => Ok(()),
+            },
             Verb::Attach { what, to } => {
                 walk.expect(what, &[RefKind::Object], "attachment")?;
                 walk.expect(to, &[RefKind::Object, RefKind::Pool], "attachment host")
@@ -107,7 +118,7 @@ impl VerbDesc for Modify {
                     walk.expect(object, &[RefKind::Object], "copy recipient")?;
                 }
                 for change in changes {
-                    walk.resolving_change(change)?;
+                    walk.resolving_change(what, change)?;
                 }
                 Ok(())
             }
@@ -263,7 +274,7 @@ impl VerbDesc for Modify {
 
 impl Walk<'_, '_> {
     /// The operands of one change of a resolving continuous effect.
-    fn resolving_change(&mut self, change: &Change) -> Result<(), KirError> {
+    fn resolving_change(&mut self, what: &SetExpr, change: &Change) -> Result<(), KirError> {
         match change {
             Change::PowerToughness { power, toughness } => {
                 for (delta, axis) in [(power, Stat::Power), (toughness, Stat::Toughness)] {
@@ -374,6 +385,27 @@ impl Walk<'_, '_> {
             // recipients the quoted ability, checked as a static's grant is
             // (`kir::statics`). Its recipients are fixed, so no filter
             // re-reads them; it has no saved mana row.
+            Change::GrantAbility { ability }
+                if matches!(
+                    what,
+                    SetExpr::LiveResult {
+                        zone: ResultZone::Exile,
+                        ..
+                    }
+                ) =>
+            {
+                match ability {
+                    GrantedAbility::Triggered(a)
+                        if super::super::statics::held_trigger_supported(
+                            a,
+                            FunctioningZone::Exile,
+                        ) =>
+                    {
+                        Ok(())
+                    }
+                    _ => kind("exiled card ability grant"),
+                }
+            }
             Change::GrantAbility {
                 ability: GrantedAbility::Activated(a),
             } if super::super::statics::granted_activated_supported(&Scope::Source, a) => Ok(()),
@@ -384,12 +416,34 @@ impl Walk<'_, '_> {
         }
     }
 
-    fn audit_resolved_move(&self, rule: &ReplacementRule, until: &Until) -> Result<u32, KirError> {
+    fn audit_resolved_move(
+        &self,
+        rule: &ReplacementRule,
+        until: &Until,
+    ) -> Result<MoveSubject<u32, u32>, KirError> {
         if self.env.context != Context::Spell || *until != Until::EndOfTurn {
             return unaudited("resolving move replacement context or duration");
         }
-        let Some(slot) = rule.battlefield_exile_target() else {
+        let Some(subject) = rule.battlefield_exile_subject() else {
             return unaudited("resolving move replacement scope or destination");
+        };
+        if let MoveSubject::Captured { objects: step, .. } = &subject
+            && !matches!(self.steps.get(*step as usize), Some(Some(producer))
+                if producer.signature.verb == EvaluatedVerb::Damage)
+        {
+            return unaudited("move replacement requires a damage result");
+        }
+        let slot = match subject {
+            MoveSubject::Target { target } => target,
+            MoveSubject::Matching { ref filter } | MoveSubject::Captured { ref filter, .. } => {
+                return if super::super::statics::declaration_pred_valid(filter)
+                    && !names_object(filter)
+                {
+                    Ok(subject)
+                } else {
+                    unaudited("move replacement filter")
+                };
+            }
         };
         let [target] = self.env.targets else {
             return unaudited("resolving move replacement needs one permanent target");
@@ -403,7 +457,7 @@ impl Walk<'_, '_> {
         {
             return unaudited("resolving move replacement needs one required permanent target");
         }
-        Ok(slot)
+        Ok(subject)
     }
 }
 
@@ -634,6 +688,7 @@ impl Walk<'_, '_> {
                 } => {
                     subtypes = Some(*op);
                     creature_subtypes(listed)
+                        || (listed.is_empty() && *op == ChangeOp::Set && *until == Until::EndOfTurn)
                 }
                 Change::AllCreatureTypes => true,
                 // CR 105.4: distinct colors, never colorless; a chosen set
@@ -750,6 +805,20 @@ impl Walk<'_, '_> {
         what: &SetExpr,
         keywords: &[KeywordAbility],
     ) -> Result<Tiers, KirError> {
+        // CR 113.6, 611.2c, 702.62a: only abilities functioning in
+        // exile and markers read there can affect a live exiled result.
+        if matches!(
+            what,
+            SetExpr::LiveResult {
+                zone: ResultZone::Exile,
+                ..
+            }
+        ) {
+            return match keywords {
+                [] | [KeywordAbility::Suspend] => Ok(Tiers::EXECUTES),
+                _ => unaudited("exiled card keywords"),
+            };
+        }
         // An empty list is a grant of quoted abilities alone.
         if !keywords.is_empty() && !crate::supported_temporary_keywords(keywords) {
             return unaudited("keyword grant targets");
@@ -1206,6 +1275,7 @@ impl Walk<'_, '_> {
                 object: Ref::Target { slot },
                 ..
             } if self.target_has_facts(*slot) => {}
+            Amount::Distinct { .. } if x.counts_graveyard_types() => {}
             _ => self.audit_verb_amount(x)?,
         }
         self.counted_pump_recipient(what)
@@ -1274,6 +1344,9 @@ impl<'a> Shape<'a> {
 }
 
 fn same_change_kind(a: &Change, b: &Change) -> bool {
+    if let (Change::GrantAbility { .. }, Change::GrantAbility { .. }) = (a, b) {
+        return a == b;
+    }
     std::mem::discriminant(a) == std::mem::discriminant(b)
 }
 
@@ -1352,7 +1425,10 @@ pub(super) fn grant_capabilities(keywords: &[KeywordAbility], out: &mut BTreeSet
     for keyword in keywords {
         if matches!(
             keyword,
-            KeywordAbility::Shroud | KeywordAbility::Fear | KeywordAbility::Intimidate
+            KeywordAbility::Shroud
+                | KeywordAbility::Fear
+                | KeywordAbility::Intimidate
+                | KeywordAbility::Suspend
         ) {
             out.extend(crate::intrinsic_keyword_capability(*keyword));
         }

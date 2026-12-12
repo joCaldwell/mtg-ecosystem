@@ -49,30 +49,7 @@ pub(super) fn lower(
 /// the object a pronoun names (CR 608.2c).
 fn recipients(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<SetExpr, Failure> {
     Ok(if is_set(what) {
-        let mut set = referent::board_set(cx, what)?;
-        if let SetExpr::Matching { filter, .. } = &mut set {
-            // CR 205.3m, 308.2: a controlled creature subtype proves creature
-            // membership here because the admitted engine has no Kindred type.
-            // A trailing source exclusion narrows that same set (CR 109.1).
-            let atoms = filter.0.as_slice();
-            let recipient = atoms
-                .strip_suffix(&[Atom::IsNot {
-                    object: Ref::Source,
-                }])
-                .unwrap_or(atoms);
-            if let [Atom::Subtype { subtype }, Atom::ControlledBy { player }] = recipient
-                && kir::is_creature_subtype(subtype)
-                && *player == PlayerExpr::you(cx.context)
-            {
-                filter.0.insert(
-                    0,
-                    Atom::Type {
-                        kind: CardKind::Creature,
-                    },
-                );
-            }
-        }
-        set
+        referent::board_set(cx, what)?
     } else if crate::references::names_source(what) && cx.context != Context::Spell {
         kir::SetExpr::source()
     } else if let Some(object) = attached_host(cx, what, TargetRequirement::Permanent)? {

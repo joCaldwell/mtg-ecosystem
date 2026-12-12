@@ -669,6 +669,7 @@ fn static_interference(
             | StaticRule::MaximumHandSize { .. }
             | StaticRule::AdditionalLandPlays { .. }
             | StaticRule::AdditionalTriggers { .. }
+            | StaticRule::LookPermission { .. }
             | StaticRule::PlayPermission { .. }
             | StaticRule::CastAsThoughFlash { .. }
             | StaticRule::Block { .. }

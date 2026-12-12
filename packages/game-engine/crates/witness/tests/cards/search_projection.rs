@@ -7,6 +7,7 @@ const OMEN_HAWKER: &str = record!("215fd0b4-5817-4335-a0ed-1694e44bde41");
 const ANCIENT_ZIGGURAT: &str = record!("0baabe39-72ae-47bd-a095-cbf7eb8a6361");
 const LIB: usize = 92;
 
+/// Assign the same number of Forests to each seat's hidden library.
 fn proposal(cap: &SearchCapture, forest: &str) -> WorldProposal {
     WorldProposal {
         proposal_version: formats::PROPOSAL_VERSION,
@@ -24,6 +25,18 @@ fn proposal(cap: &SearchCapture, forest: &str) -> WorldProposal {
         }),
         future_seed: [27; 32],
     }
+}
+
+/// Sample a seat-zero root with only the shared Forest libraries hidden.
+pub(super) fn sampled_root(live: &Game) -> (Game, RootHandleMap) {
+    let (world, budget) = (SearchWorldWitness::new(live), Budget::unlimited());
+    let cap = world.capture(PlayerId(0), budget).unwrap();
+    let proposal = proposal(&cap, oracle_id(&live.prepared.catalog, "Forest"));
+    let SampleBuildOutcome::Complete { game, root_map } = world.build(&cap, proposal, budget)
+    else {
+        panic!()
+    };
+    (game.test_game().fork(), root_map)
 }
 
 fn obs(sample: &SampledGame) -> Observation {

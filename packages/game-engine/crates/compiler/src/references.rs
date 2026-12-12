@@ -385,8 +385,14 @@ pub(crate) fn effects_read_cast_source() -> bool {
                 match entry.r#ref.as_ref() {
                     ResolvedRef::Source(_) => true,
                     ResolvedRef::EventObject(object) => {
+                        // Only the explicit event operand was proved as a
+                        // stack reference by the account (CR 707.10).
                         crate::resolution::object_role(&object.role)
                             == Some(mtg_contracts::kir::EventObjectRole::CastSpell)
+                            && !matches!(
+                                node.node,
+                                Owned::Object(ast::ObjectRef::TriggerEventObject(_))
+                            )
                     }
                     _ => false,
                 }

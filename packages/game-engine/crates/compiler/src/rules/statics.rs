@@ -148,7 +148,7 @@ pub(crate) fn characteristic_pt(
 /// CR 208.2a: the values a characteristic-defining ability can define.
 /// Each reads public facts continuously (CR 604.3); anything else rejects
 /// by name under `static:cda-pt:*`.
-fn cda_value(value: &ast::Amount) -> Result<Amount, Failure> {
+pub(super) fn cda_value(value: &ast::Amount) -> Result<Amount, Failure> {
     use ast::Amount as A;
     Ok(match value {
         A::Fixed(n) if n.value >= 0 => Amount::fixed(n.value),
@@ -463,6 +463,26 @@ pub(crate) fn lower_static(
             {
                 return host_filter_fold(is, &x.effect, site);
             }
+            if let S::Modify(modification) = &*x.effect
+                && !crate::references::in_quoted()
+            {
+                let mut remaining = Vec::new();
+                if take_graveyard_guard(&x.condition, &mut remaining) {
+                    let mut guard = None;
+                    for part in remaining {
+                        guard = and(guard, Some(condition(part)?));
+                    }
+                    let mut abilities = modify(modification, site)?;
+                    for ability in &mut abilities {
+                        let StaticEffect::Continuous { condition, .. } = &mut ability.effect else {
+                            return Err(gap("conditional:graveyard-grant"));
+                        };
+                        ability.functioning_zone = FunctioningZone::Graveyard;
+                        *condition = and(condition.take(), guard.clone());
+                    }
+                    return Ok(abilities);
+                }
+            }
             let guard = condition(&x.condition)?;
             let mut abilities = lower_static(&x.effect, site)?;
             for a in &mut abilities {
@@ -650,7 +670,7 @@ pub(crate) fn lower_static(
         S::RetainDamageDuringCleanup(_) => return Err(gap("retain-damage-during-cleanup")),
         S::PlayPermission(x) => cast_permission(&x.permission)?,
         S::PlayPermissionChoice(_) => return Err(gap("play-permission-choice")),
-        S::LookPermission(_) => return Err(gap("look-permission")),
+        S::LookPermission(x) => look_permission(&x.permission)?,
         S::CastRestriction(_) => return Err(gap("cast-restriction")),
         S::TargetChoiceRequirement(_) => return Err(gap("target-choice-requirement")),
         S::ActivationAsThoughHaste(_) => return Err(gap("activation-as-though-haste")),
@@ -713,12 +733,35 @@ pub(crate) fn lower_static(
         S::EntersWithCounters(x) => {
             if !crate::references::names_source(&x.what)
                 || x.additional.is_some()
-                || x.condition.is_some()
-                || x.condition_kind.is_some()
                 || x.bindings.is_some()
             {
                 return Err(gap("enters-with-counters"));
             }
+            let condition = match (x.condition.as_deref(), x.condition_kind) {
+                (None, None) => None,
+                (Some(clause), Some(ast::SentenceConditionKind::If))
+                    if x.multiplier.is_none() && matches!(&*x.count, ast::Amount::Fixed(_)) =>
+                {
+                    let (test, negate) = match clause {
+                        ast::Condition::Not(not) => (not.of.as_ref(), true),
+                        _ => (clause, false),
+                    };
+                    if !matches!(test, ast::Condition::WasCast(cast) if crate::compose::condition::own_hand_cast(cast))
+                    {
+                        return Err(gap("enters-with-counters:condition"));
+                    }
+                    let cast = kir::HistoryQuery::own_cast_from(HistoryZone::OwnHand)
+                        .compare(kir::Cmp::AtLeast, 1.into());
+                    Some(if negate {
+                        Cond::Not {
+                            condition: Box::new(cast),
+                        }
+                    } else {
+                        cast
+                    })
+                }
+                _ => return Err(gap("enters-with-counters:condition")),
+            };
             let kind = object_counter_kind(&x.counter.r#type)
                 .map_err(|_| gap("enters-with-counters:kind"))?;
             if matches!(&*x.count, ast::Amount::X(_)) && x.multiplier.is_none() {
@@ -778,7 +821,12 @@ pub(crate) fn lower_static(
             };
             ability(
                 Battlefield,
-                StaticEffect::EntersWithCounters { kind, count, per },
+                StaticEffect::EntersWithCounters {
+                    kind,
+                    count,
+                    per,
+                    condition,
+                },
             )
         }
         S::EntersWithCounterChoice(_) => return Err(gap("enters-with-counter-choice")),
@@ -1709,6 +1757,40 @@ fn names_source_subject(what: &ast::ObjectRef) -> bool {
     ) || crate::references::names_source(what)
 }
 
+/// CR 113.6b, 604.2: only a required conjunct can establish the zone
+/// where this static functions. Keep every other test for normal lowering.
+fn take_graveyard_guard<'a>(
+    clause: &'a ast::Condition,
+    remaining: &mut Vec<&'a ast::Condition>,
+) -> bool {
+    match clause {
+        ast::Condition::Conditions(group)
+            if group.condition == ast::ConditionConditionsCondition::AllOf
+                && !group.conditions.is_empty() =>
+        {
+            let mut found = false;
+            for part in &group.conditions {
+                found |= take_graveyard_guard(part, remaining);
+            }
+            found
+        }
+        ast::Condition::IsFilter(is)
+            if is.time.is_none()
+                && matches!(&*is.what, ast::ObjectRef::This(this) if this.noun == "card")
+                && crate::operands::present_fields(&is.filter) == ["zone"]
+                && is.filter.zone.as_deref().is_some_and(|z| {
+                    matches!(graveyard_zone(z), Ok(ZoneExpr::Graveyard { .. }))
+                }) =>
+        {
+            true
+        }
+        _ => {
+            remaining.push(clause);
+            false
+        }
+    }
+}
+
 fn static_leaf(path: &str, clause: &ast::Condition) -> Result<Option<Cond>, Failure> {
     match attached_to_source(path, clause)? {
         Some(cond) => Ok(Some(cond)),
@@ -2353,6 +2435,27 @@ fn untap_step_limit(x: &ast::StaticEffectUntapStepLimit) -> Result<StaticAbility
     ))
 }
 
+/// CR 401.5: a continuing private look at exactly the controller's top card.
+fn look_permission(permission: &ast::LookPermission) -> Result<StaticAbility, Failure> {
+    use ast::ObjectFilterZoneChangeHistoryFromZoneRefPosition::Top;
+    if !matches!(&*permission.who, ast::PlayerRef::You(_))
+        || permission.top_library_changes.is_none()
+        || !matches!(permission.what.as_slice(), [ast::ObjectRef::LibraryCards(cards)]
+            if cards.position == Top && one(&cards.count)
+                && cards.of.zone == ast::Zone::Library && cards.of.depth.is_none()
+                && cards.of.owner.as_deref() == Some(&ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::Your) && cards.of.position.is_none())
+    {
+        return Err(gap("look-permission:library-top"));
+    }
+    Ok(rule(
+        FunctioningZone::Battlefield,
+        StaticRule::LookPermission {
+            player: PlayerExpr::static_controller(),
+        },
+        None,
+    ))
+}
+
 fn cast_permission(permission: &ast::CardPlayInstruction) -> Result<StaticAbility, Failure> {
     // "from among cards in graveyards that were put there from libraries
     // this turn": no play-permission rule reads a pool of cards yet.
@@ -2361,7 +2464,7 @@ fn cast_permission(permission: &ast::CardPlayInstruction) -> Result<StaticAbilit
     }
     let ast::CardPlayInstruction {
         who,
-        action: ast::CardPlayInstructionAction::Cast,
+        action,
         what,
         from,
         from_among: None,
@@ -2382,6 +2485,40 @@ fn cast_permission(permission: &ast::CardPlayInstruction) -> Result<StaticAbilit
     else {
         return Err(gap("play-permission:qualifier"));
     };
+    if let Some(ast::CardPlayInstructionFrom::ZoneRef(origin)) = from.as_deref()
+        && origin.zone == ast::Zone::Library
+        && origin.depth.is_none()
+        && origin.owner.as_deref()
+            == Some(&ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::Your)
+        && origin.position == Some(ast::ObjectFilterZoneChangeHistoryFromZoneRefPosition::Top)
+        && matches!(&**who, ast::PlayerRef::You(_))
+        && timing.is_none()
+        && use_limit.is_none()
+        && guard.is_none()
+        && let ast::ObjectRef::Each(each) = &**what
+    {
+        let action = match action {
+            ast::CardPlayInstructionAction::Cast => kir::PlayAction::Cast,
+            ast::CardPlayInstructionAction::Play => kir::PlayAction::Play,
+        };
+        return Ok(rule(
+            FunctioningZone::Battlefield,
+            StaticRule::PlayPermission {
+                zone: kir::PlayZone::OwnLibraryTop,
+                affects: matching(&each.filter, action == kir::PlayAction::Cast)?,
+                action,
+                use_limit: None,
+            },
+            None,
+        ));
+    }
+    if matches!(from.as_deref(), Some(ast::CardPlayInstructionFrom::ZoneRef(zone)) if zone.zone == ast::Zone::Library)
+    {
+        return Err(gap("play-permission:library-scope"));
+    }
+    if *action != ast::CardPlayInstructionAction::Cast {
+        return Err(gap("play-permission:action"));
+    }
     if let Some(from) = from {
         use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
         let ast::CardPlayInstructionFrom::ZoneRef(from) = from.as_ref() else {

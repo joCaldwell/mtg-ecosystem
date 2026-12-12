@@ -10,6 +10,9 @@ pub struct FrameLink(pub usize);
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Casting {
+    /// CR 401.5: the only library tops the continuing look can show during announcement.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub look_tops: Vec<(PlayerId, ObjectId)>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sacrifices: Vec<ObjectId>,
     #[serde(default, skip_serializing_if = "AnnouncementOrigin::is_spell")]

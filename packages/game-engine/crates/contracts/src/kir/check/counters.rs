@@ -210,6 +210,9 @@ impl VerbDesc for Counters {
                 {
                     Ok(Tiers::EXECUTES)
                 }
+                Ref::BoundVar { .. } if counter.admitted() && *amount > Quantity::zero() => {
+                    Ok(Tiers::EXECUTES)
+                }
                 _ => unaudited("counter removal recipient or amount"),
             },
             _ => foreign(verb),
@@ -224,7 +227,7 @@ impl VerbDesc for Counters {
                 counter: CounterSelection::Chosen { .. },
                 ..
             } => Ok(()),
-            Verb::RemoveCounters { .. } => unaudited("counter removal needs a direct instruction"),
+            Verb::RemoveCounters { .. } => Ok(()),
             _ => nested_default(verb),
         }
     }

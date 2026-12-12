@@ -125,6 +125,9 @@ pub enum StaticEffect {
     EntersWithCounters {
         kind: CounterKind,
         count: Quantity,
+        /// CR 400.7d, 614.12: the cast of the incoming permanent spell.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        condition: Option<Cond>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         per: Option<SetExpr>,
     },
@@ -228,6 +231,10 @@ pub enum StaticRule {
         affects: Scope,
         cause: EventPattern,
         count: u32,
+    },
+    /// CR 401.5: privately look at the top card of this player's library.
+    LookPermission {
+        player: PlayerExpr,
     },
     /// CR 113.6m, 611.3: permit playing cards in the stated zone.
     PlayPermission {
@@ -1124,6 +1131,7 @@ impl StaticRule {
             Self::RestrictStackActions
             | Self::CostContribution { .. }
             | Self::MaximumHandSize { .. }
+            | Self::LookPermission { .. }
             | Self::AdditionalLandPlays { .. }
             | Self::ModifyQuantity { .. }
             | Self::PlayerRestriction(_)
@@ -1164,6 +1172,15 @@ impl StaticEffect {
                     },
                 ..
             } => Capability::GraveyardPlayPermissionV1,
+            Self::Rule {
+                rule:
+                    StaticRule::LookPermission { .. }
+                    | StaticRule::PlayPermission {
+                        zone: PlayZone::OwnLibraryTop,
+                        ..
+                    },
+                ..
+            } => Capability::LibraryTopPermissionV1,
             Self::Rule {
                 rule: StaticRule::RestrictStackActions,
                 condition: None,
@@ -1719,7 +1736,13 @@ fn action_scope_valid(scope: &Scope, d: &crate::Definition) -> bool {
 }
 
 fn declaration_scope_valid(scope: &Scope, d: &crate::Definition, kind: CardKind) -> bool {
-    action_scope_valid(scope, d) && creature_scope(scope, kind)
+    action_scope_valid(scope, d)
+        && match scope {
+            Scope::Source => kind == CardKind::Creature,
+            // CR 508.1a, 509.1a: declarations already require a creature.
+            // A restriction can name a bare subtype such as "Survivors".
+            Scope::Matching { .. } => scope.filter().is_some_and(|f| f.creature_filter(true)),
+        }
 }
 
 /// CR 301.5, 303.4: only an Aura or an Equipment is attached to an object,
@@ -2028,10 +2051,12 @@ fn replacement_scope_valid(scope: &Scope, d: &crate::Definition, changes: &[Chan
     }
 }
 
-fn creature_scope(scope: &Scope, kind: CardKind) -> bool {
+/// CR 208.3a, 308.2: a subtype grant or modifier can include kindred
+/// permanents. Power and toughness apply only while they are creatures.
+fn creature_type_scope(scope: &Scope, d: &crate::Definition) -> bool {
     match scope {
-        Scope::Source => kind == CardKind::Creature,
-        Scope::Matching { .. } => scope.filter().is_some_and(|f| f.only_creatures()),
+        Scope::Source => d.characteristics.can_have_creature_types(),
+        Scope::Matching { .. } => scope.filter().is_some_and(|f| f.creature_filter(true)),
     }
 }
 
@@ -2078,16 +2103,13 @@ pub fn granted_activated_supported(affects: &Scope, a: &crate::ActivatedAbility)
 /// reflexive trigger in its program (CR 603.7, 603.12; their creators are
 /// keyed by printed ability) are not granted.
 pub fn granted_triggered_supported(condition: Option<&Cond>, a: &crate::TriggeredAbility) -> bool {
-    condition.is_none()
-        && a.functioning_zone == crate::FunctioningZone::Battlefield
-        && held_trigger_supported(a)
+    condition.is_none() && held_trigger_supported(a, crate::FunctioningZone::Battlefield)
 }
 
 /// CR 114.4: an emblem's triggered ability functions in the command zone
 /// and is held as a granted one is, with the emblem as its source.
 pub fn emblem_triggered_supported(a: &crate::TriggeredAbility) -> bool {
-    a.functioning_zone == crate::FunctioningZone::Command
-        && held_trigger_supported(a)
+    held_trigger_supported(a, crate::FunctioningZone::Command)
         && a.condition.match_if().is_none()
         && !a.condition.pattern().alternatives().any(|event| {
             event.casts_source()
@@ -2144,14 +2166,17 @@ pub fn emblem_static_supported(a: &crate::StaticAbility) -> bool {
         }
 }
 
-/// A triggered ability held by an object that is not its printed source:
-/// no chapter, mode, intervening condition or turn limit, and an event a
-/// non-attachment source checks.
-fn held_trigger_supported(a: &crate::TriggeredAbility) -> bool {
-    !granted_program_creates_trigger(&a.program)
+/// CR 113.10a, 603.4: a held trigger lacks a printed ability index for
+/// turn limits. Only grants in exile support an intervening condition.
+pub(super) fn held_trigger_supported(
+    a: &crate::TriggeredAbility,
+    zone: crate::FunctioningZone,
+) -> bool {
+    a.functioning_zone == zone
+        && !granted_program_creates_trigger(&a.program)
         && a.chapter.is_none()
         && a.modal.is_none()
-        && a.condition.intervening_if().is_none()
+        && (zone == crate::FunctioningZone::Exile || a.condition.intervening_if().is_none())
         && !a.condition.once_each_turn()
         && !a.condition.your_turn()
         // CR 113.7a, 303.4: the source is the holder, never an Aura, so the
@@ -2207,6 +2232,37 @@ pub fn granted_mana_supported(
                 && !a.production.reads_source_chosen()
                 && super::mana_production_supported(&a.production)
     }
+}
+
+/// CR 113.6b, 611.3, 613.1f: the owner binds "you". Only read
+/// battlefield facts settled before the ability layer.
+fn graveyard_grant(affects: &Scope, changes: &[Change], condition: Option<&Cond>) -> bool {
+    fn guard(c: &Cond) -> bool {
+        match c {
+            Cond::All { conditions } => !conditions.is_empty() && conditions.iter().all(guard),
+            Cond::Exists {
+                set:
+                    SetExpr::Matching {
+                        zone: ZoneExpr::Battlefield,
+                        filter,
+                    },
+            } => entry_pred(filter),
+            _ => false,
+        }
+    }
+    matches!(affects, Scope::Matching { zone: ZoneExpr::Battlefield, member: None, filter }
+        if predicate_in_layer(filter, Layer::Ability)
+            && filter.0.contains(&Atom::ControlledBy { player: PlayerExpr::static_controller() }))
+        && condition.is_none_or(guard)
+        && changes.iter().all(|c| {
+            matches!(
+                c,
+                Change::AddKeywords { .. }
+                    | Change::GrantAbility {
+                        ability: GrantedAbility::Mana(_)
+                    }
+            )
+        })
 }
 
 impl crate::StaticAbility {
@@ -2305,8 +2361,16 @@ impl crate::StaticAbility {
                     invalid("entry-counters:unlinked-cost")
                 }
             }
-            StaticEffect::EntersWithCounters { kind, count, per } => {
+            StaticEffect::EntersWithCounters {
+                kind,
+                count,
+                per,
+                condition,
+            } => {
                 if on_battlefield
+                    && condition
+                        .as_ref()
+                        .is_none_or(|cond| per.is_none() && cond.entry_cast_test().is_some())
                     && kind.admitted()
                     && *count > Quantity::zero()
                     && per.as_ref().is_none_or(|set| {
@@ -2400,7 +2464,9 @@ impl crate::StaticAbility {
                             !removes
                         }
                 };
-                if !on_battlefield
+                let from_graveyard = self.functioning_zone == crate::FunctioningZone::Graveyard
+                    && graveyard_grant(affects, changes, condition.as_ref());
+                if !(on_battlefield || from_graveyard)
                     || !scope_ok
                     || condition.as_ref().is_some_and(|c| !condition_ok(c))
                 {
@@ -2486,7 +2552,7 @@ impl crate::StaticAbility {
                         // layers 1-5, the values a CDA may read (CR 604.3),
                         // so it never depends on a layer-7 result.
                         Change::PowerToughness { power, toughness } => {
-                            creature_scope(affects, kind)
+                            creature_type_scope(affects, definition)
                                 && [power, toughness].into_iter().all(|n| {
                                     n.as_fixed().is_some()
                                         || pt_modifier_amount(n)
@@ -2497,7 +2563,7 @@ impl crate::StaticAbility {
                             power: Some(power),
                             toughness: Some(toughness),
                         } => {
-                            (creature_scope(affects, kind) || animates)
+                            (creature_type_scope(affects, definition) || animates)
                                 && [power, toughness]
                                     .into_iter()
                                     .all(|n| n.as_fixed().is_some() || member_read(n))
@@ -2516,7 +2582,7 @@ impl crate::StaticAbility {
                                         | KeywordAbility::ProtectionFromEverything
                                         | KeywordAbility::ProtectionFromEachColor
                                         | KeywordAbility::Flanking => false,
-                                        _ => creature_scope(affects, kind),
+                                        _ => creature_type_scope(affects, definition),
                                     }
                                 })
                         }
@@ -2532,7 +2598,7 @@ impl crate::StaticAbility {
                         Change::Controller { .. } | Change::Copy { .. } => false,
                         Change::RemoveKeywords { keywords }
                         | Change::ForbidKeywords { keywords } => {
-                            removable_keywords(keywords) && creature_scope(affects, kind)
+                            removable_keywords(keywords) && creature_type_scope(affects, definition)
                         }
                         Change::RemoveAllAbilities { except_own_grants } => {
                             let grants = changes.iter().any(|c| {
@@ -2567,7 +2633,7 @@ impl crate::StaticAbility {
                             distinct(subtypes)
                                 && subtypes.iter().all(|s| is_creature_subtype(s))
                                 && !affects.is_set()
-                                && (creature_scope(affects, kind)
+                                && (creature_type_scope(affects, definition)
                                     || changes.iter().any(|c| {
                                         matches!(c, Change::SetCardTypes { kinds }
                                             if kinds.contains(&CardKind::Creature))
@@ -2601,7 +2667,7 @@ impl crate::StaticAbility {
                             subtypes,
                         } => {
                             !replaces
-                                && creature_scope(affects, kind)
+                                && creature_type_scope(affects, definition)
                                 && affects
                                     .filter()
                                     .is_none_or(|f| only_stable_creature_filter(&f))
@@ -2851,6 +2917,17 @@ impl crate::StaticAbility {
                             && scope_valid(affects, definition, Layer::Ability)
                             && super::events::check_additional_trigger_cause(cause).is_ok()
                     }
+                    StaticRule::LookPermission { player } => {
+                        on_battlefield
+                            && condition.is_none()
+                            && *player == PlayerExpr::static_controller()
+                    }
+                    StaticRule::PlayPermission {
+                        zone: PlayZone::OwnLibraryTop,
+                        affects: affects @ Scope::Matching { .. },
+                        action: PlayAction::Cast | PlayAction::Play,
+                        use_limit: None,
+                    } => on_battlefield && condition.is_none() && spell_scope(affects),
                     StaticRule::PlayPermission {
                         zone,
                         affects,

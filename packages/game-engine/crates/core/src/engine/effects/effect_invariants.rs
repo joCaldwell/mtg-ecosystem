@@ -195,7 +195,7 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                         Node::Do(Verb::InstallReplacement {
                             rule:
                                 rule @ mtg_contracts::kir::ReplacementRule::Move {
-                                    from: Some(from),
+                                    from,
                                     to,
                                     instead,
                                     ..
@@ -203,7 +203,7 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                             until: Until::EndOfTurn,
                         }),
                         ResolvedEffectKind::MoveReplacement {
-                            target,
+                            affects,
                             from: saved_from,
                             to: saved_to,
                             instead: saved_instead,
@@ -213,9 +213,32 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                             && from == saved_from
                             && to == saved_to
                             && instead == saved_instead
-                            && rule.battlefield_exile_target().is_some_and(|slot| {
-                                valid_move_replacement_target(txn, e, *target, slot)
-                            })
+                            && match (rule.battlefield_exile_subject(), affects) {
+                                (
+                                    Some(MoveSubject::Target { target: slot }),
+                                    MoveSubject::Target { target },
+                                ) => valid_move_replacement_target(txn, e, *target, slot),
+                                (
+                                    Some(MoveSubject::Matching { filter }),
+                                    MoveSubject::Matching { filter: saved },
+                                ) => &filter == saved && e.target_handles.is_empty(),
+                                (
+                                    Some(MoveSubject::Captured { filter, .. }),
+                                    MoveSubject::Captured {
+                                        objects,
+                                        filter: saved,
+                                    },
+                                ) => {
+                                    &filter == saved
+                                        && !objects.is_empty()
+                                        && valid_set_effect_targets(txn, e, objects)
+                                        && objects
+                                            .iter()
+                                            .enumerate()
+                                            .all(|(i, id)| valid_move_incarnation(txn, e, *id, i))
+                                }
+                                _ => false,
+                            }
                     }
                     (
                         Node::Do(Verb::Continuous {
@@ -686,13 +709,22 @@ fn valid_move_replacement_target(
     {
         return false;
     }
+    valid_move_incarnation(txn, effect, target, 0)
+}
+
+fn valid_move_incarnation(
+    txn: &RulesTxn,
+    effect: &ResolvedEffect,
+    target: ObjectId,
+    index: usize,
+) -> bool {
     if txn
         .current(target)
         .is_ok_and(|object| object.zone == Zone::Battlefield)
     {
         return (0..4).all(|viewer| {
             txn.object_handle_id(PlayerId(viewer), target)
-                == Ok(&effect.target_handles[viewer as usize])
+                == Ok(&effect.target_handles[index * 4 + viewer as usize])
         });
     }
     // CR 400.7: the alias persists when its incarnation leaves. The journal
@@ -964,6 +996,13 @@ fn valid_continuous_capture(
     what: &SetExpr,
     targets: &[ObjectId],
 ) -> bool {
+    let exiled = matches!(
+        what,
+        SetExpr::LiveResult {
+            zone: mtg_contracts::kir::ResultZone::Exile,
+            ..
+        }
+    );
     !targets.is_empty()
         && txn.valid_set_effect_targets(effect, targets)
         && targets.iter().all(|id| {
@@ -975,7 +1014,11 @@ fn valid_continuous_capture(
                 |current| {
                     id.incarnation < current.id.incarnation
                         || (current.id == *id
-                            && matches!(current.zone, Zone::Battlefield | Zone::Stack))
+                            && if exiled {
+                                current.zone == Zone::Exile && current.exiled_face_down.is_none()
+                            } else {
+                                matches!(current.zone, Zone::Battlefield | Zone::Stack)
+                            })
                 },
             )
         })
@@ -1000,6 +1043,7 @@ fn valid_continuous_capture(
             // CR 603.7c, 611.2c: the admitted delayed continuous effect
             // captures one event object. Replay proves its exact identity.
             SetExpr::Captured {} => targets.len() == 1,
+            SetExpr::LiveResult { .. } if exiled => true,
             // CR 115.3, 608.2b: distinct members of the announced group, at
             // most one per slot, or any number from a variable occurrence's
             // sole slot (CR 601.2c).

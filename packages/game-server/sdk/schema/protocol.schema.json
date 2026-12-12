@@ -1650,7 +1650,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 201.5: the referenced object itself. Only an event pattern\ncompares its object with a reference this way.",
+            "description": "CR 201.5, 400.7: the referenced object itself. For a move event,\na step's Objects projection denotes any one of those incarnations.",
             "properties": {
               "atom": {
                 "const": "is",
@@ -1741,7 +1741,8 @@
           "sorcery",
           "enchantment",
           "artifact",
-          "planeswalker"
+          "planeswalker",
+          "kindred"
         ],
         "type": "string"
       },
@@ -5702,7 +5703,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 201.5: the referenced object itself. Only an event pattern\ncompares its object with a reference this way.",
+            "description": "CR 201.5, 400.7: the referenced object itself. For a move event,\na step's Objects projection denotes any one of those incarnations.",
             "properties": {
               "atom": {
                 "const": "is",
@@ -6113,6 +6114,7 @@
               "self_spell_protection_v1",
               "stack_action_restriction_v1",
               "graveyard_play_permission_v1",
+              "library_top_permission_v1",
               "player_attachments_v1",
               "linked_zone_return_v1",
               "player_designation_v1",
@@ -6348,12 +6350,13 @@
           "sorcery",
           "enchantment",
           "artifact",
-          "planeswalker"
+          "planeswalker",
+          "kindred"
         ],
         "type": "string"
       },
       "CardTypeName": {
-        "description": "CR 205.2a: the card types a Commander object can have, including those\nno admitted object has (battle and kindred cards are rejected at\nadmission, so naming one matches nothing).",
+        "description": "CR 205.2a: the card types a Commander object can have, including those\nno admitted object has (battle cards are rejected at\nadmission, so naming one matches nothing).",
         "enum": [
           "artifact",
           "battle",
@@ -10425,7 +10428,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 113.10a, 603.1: a triggered ability; it functions on the\nbattlefield, and its source is the object that has it.",
+            "description": "CR 113.10a, 603.1: a triggered ability whose source is the\nobject that has it, in the ability's functioning zone.",
             "properties": {
               "ability": {
                 "$ref": "#/definitions/TriggeredAbility"
@@ -12879,10 +12882,11 @@
         ]
       },
       "PlayZone": {
-        "description": "CR 400.7, 611.2: zone from which a resolved play permission applies.",
+        "description": "CR 400.7, 611.2: zone from which a play permission applies.",
         "enum": [
           "exile",
-          "own_graveyard"
+          "own_graveyard",
+          "own_library_top"
         ],
         "type": "string"
       },
@@ -14808,6 +14812,17 @@
               "enters_with_counters": {
                 "additionalProperties": false,
                 "properties": {
+                  "condition": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/definitions/Cond"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "CR 400.7d, 614.12: the cast of the incoming permanent spell."
+                  },
                   "count": {
                     "$ref": "#/definitions/ExactQuantity"
                   },
@@ -15189,6 +15204,24 @@
               "affects",
               "cause",
               "count"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 401.5: privately look at the top card of this player's library.",
+            "properties": {
+              "player": {
+                "$ref": "#/definitions/PlayerExpr"
+              },
+              "rule": {
+                "const": "look_permission",
+                "type": "string"
+              }
+            },
+            "required": [
+              "rule",
+              "player"
             ],
             "type": "object"
           },
@@ -18862,7 +18895,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 201.5: the referenced object itself. Only an event pattern\ncompares its object with a reference this way.",
+            "description": "CR 201.5, 400.7: the referenced object itself. For a move event,\na step's Objects projection denotes any one of those incarnations.",
             "properties": {
               "atom": {
                 "const": "is",
@@ -18953,7 +18986,8 @@
           "sorcery",
           "enchantment",
           "artifact",
-          "planeswalker"
+          "planeswalker",
+          "kindred"
         ],
         "type": "string"
       },
@@ -23423,7 +23457,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 201.5: the referenced object itself. Only an event pattern\ncompares its object with a reference this way.",
+            "description": "CR 201.5, 400.7: the referenced object itself. For a move event,\na step's Objects projection denotes any one of those incarnations.",
             "properties": {
               "atom": {
                 "const": "is",
@@ -24132,12 +24166,13 @@
           "sorcery",
           "enchantment",
           "artifact",
-          "planeswalker"
+          "planeswalker",
+          "kindred"
         ],
         "type": "string"
       },
       "CardTypeName": {
-        "description": "CR 205.2a: the card types a Commander object can have, including those\nno admitted object has (battle and kindred cards are rejected at\nadmission, so naming one matches nothing).",
+        "description": "CR 205.2a: the card types a Commander object can have, including those\nno admitted object has (battle cards are rejected at\nadmission, so naming one matches nothing).",
         "enum": [
           "artifact",
           "battle",
@@ -28519,7 +28554,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 113.10a, 603.1: a triggered ability; it functions on the\nbattlefield, and its source is the object that has it.",
+            "description": "CR 113.10a, 603.1: a triggered ability whose source is the\nobject that has it, in the ability's functioning zone.",
             "properties": {
               "ability": {
                 "$ref": "#/definitions/TriggeredAbility"
@@ -30578,6 +30613,69 @@
           }
         ]
       },
+      "MoveSubject": {
+        "description": "CR 611.2c, 400.7: the class is read at each move. A damage result\nlimits membership to the incarnations hit by the indicated step.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "scope": {
+                "const": "target",
+                "type": "string"
+              },
+              "target": {
+                "$ref": "#/definitions/VisibleTarget"
+              }
+            },
+            "required": [
+              "scope",
+              "target"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "filter": {
+                "$ref": "#/definitions/Pred"
+              },
+              "scope": {
+                "const": "matching",
+                "type": "string"
+              }
+            },
+            "required": [
+              "scope",
+              "filter"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "filter": {
+                "$ref": "#/definitions/Pred"
+              },
+              "objects": {
+                "items": {
+                  "$ref": "#/definitions/VisibleTarget"
+                },
+                "type": "array"
+              },
+              "scope": {
+                "const": "captured",
+                "type": "string"
+              }
+            },
+            "required": [
+              "scope",
+              "objects",
+              "filter"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "Node": {
         "description": "Control over verbs. A node is performed in written order (CR 608.2c).",
         "oneOf": [
@@ -31576,10 +31674,11 @@
         ]
       },
       "PlayZone": {
-        "description": "CR 400.7, 611.2: zone from which a resolved play permission applies.",
+        "description": "CR 400.7, 611.2: zone from which a play permission applies.",
         "enum": [
           "exile",
-          "own_graveyard"
+          "own_graveyard",
+          "own_library_top"
         ],
         "type": "string"
       },
@@ -34861,6 +34960,17 @@
               "enters_with_counters": {
                 "additionalProperties": false,
                 "properties": {
+                  "condition": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/definitions/Cond"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "CR 400.7d, 614.12: the cast of the incoming permanent spell."
+                  },
                   "count": {
                     "$ref": "#/definitions/ExactQuantity"
                   },
@@ -35243,6 +35353,24 @@
               "affects",
               "cause",
               "count"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 401.5: privately look at the top card of this player's library.",
+            "properties": {
+              "player": {
+                "$ref": "#/definitions/PlayerExpr"
+              },
+              "rule": {
+                "const": "look_permission",
+                "type": "string"
+              }
+            },
+            "required": [
+              "rule",
+              "player"
             ],
             "type": "object"
           },
@@ -38398,6 +38526,9 @@
           {
             "additionalProperties": false,
             "properties": {
+              "affects": {
+                "$ref": "#/definitions/MoveSubject"
+              },
               "duration": {
                 "$ref": "#/definitions/VisibleDuration"
               },
@@ -38406,7 +38537,14 @@
                 "type": "string"
               },
               "from": {
-                "$ref": "#/definitions/ZoneExpr"
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/ZoneExpr"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "handle": {
                 "type": "string"
@@ -38417,9 +38555,6 @@
               "origin": {
                 "$ref": "#/definitions/VisibleEffectSource"
               },
-              "target": {
-                "$ref": "#/definitions/VisibleTarget"
-              },
               "to": {
                 "$ref": "#/definitions/ZoneExpr"
               }
@@ -38428,8 +38563,7 @@
               "effect",
               "handle",
               "origin",
-              "target",
-              "from",
+              "affects",
               "to",
               "instead",
               "duration"
@@ -41940,7 +42074,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 201.5: the referenced object itself. Only an event pattern\ncompares its object with a reference this way.",
+            "description": "CR 201.5, 400.7: the referenced object itself. For a move event,\na step's Objects projection denotes any one of those incarnations.",
             "properties": {
               "atom": {
                 "const": "is",
@@ -42649,12 +42783,13 @@
           "sorcery",
           "enchantment",
           "artifact",
-          "planeswalker"
+          "planeswalker",
+          "kindred"
         ],
         "type": "string"
       },
       "CardTypeName": {
-        "description": "CR 205.2a: the card types a Commander object can have, including those\nno admitted object has (battle and kindred cards are rejected at\nadmission, so naming one matches nothing).",
+        "description": "CR 205.2a: the card types a Commander object can have, including those\nno admitted object has (battle cards are rejected at\nadmission, so naming one matches nothing).",
         "enum": [
           "artifact",
           "battle",
@@ -47036,7 +47171,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 113.10a, 603.1: a triggered ability; it functions on the\nbattlefield, and its source is the object that has it.",
+            "description": "CR 113.10a, 603.1: a triggered ability whose source is the\nobject that has it, in the ability's functioning zone.",
             "properties": {
               "ability": {
                 "$ref": "#/definitions/TriggeredAbility"
@@ -49095,6 +49230,69 @@
           }
         ]
       },
+      "MoveSubject": {
+        "description": "CR 611.2c, 400.7: the class is read at each move. A damage result\nlimits membership to the incarnations hit by the indicated step.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "scope": {
+                "const": "target",
+                "type": "string"
+              },
+              "target": {
+                "$ref": "#/definitions/VisibleTarget"
+              }
+            },
+            "required": [
+              "scope",
+              "target"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "filter": {
+                "$ref": "#/definitions/Pred"
+              },
+              "scope": {
+                "const": "matching",
+                "type": "string"
+              }
+            },
+            "required": [
+              "scope",
+              "filter"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "filter": {
+                "$ref": "#/definitions/Pred"
+              },
+              "objects": {
+                "items": {
+                  "$ref": "#/definitions/VisibleTarget"
+                },
+                "type": "array"
+              },
+              "scope": {
+                "const": "captured",
+                "type": "string"
+              }
+            },
+            "required": [
+              "scope",
+              "objects",
+              "filter"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "Node": {
         "description": "Control over verbs. A node is performed in written order (CR 608.2c).",
         "oneOf": [
@@ -50093,10 +50291,11 @@
         ]
       },
       "PlayZone": {
-        "description": "CR 400.7, 611.2: zone from which a resolved play permission applies.",
+        "description": "CR 400.7, 611.2: zone from which a play permission applies.",
         "enum": [
           "exile",
-          "own_graveyard"
+          "own_graveyard",
+          "own_library_top"
         ],
         "type": "string"
       },
@@ -53425,6 +53624,17 @@
               "enters_with_counters": {
                 "additionalProperties": false,
                 "properties": {
+                  "condition": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/definitions/Cond"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "CR 400.7d, 614.12: the cast of the incoming permanent spell."
+                  },
                   "count": {
                     "$ref": "#/definitions/ExactQuantity"
                   },
@@ -53807,6 +54017,24 @@
               "affects",
               "cause",
               "count"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 401.5: privately look at the top card of this player's library.",
+            "properties": {
+              "player": {
+                "$ref": "#/definitions/PlayerExpr"
+              },
+              "rule": {
+                "const": "look_permission",
+                "type": "string"
+              }
+            },
+            "required": [
+              "rule",
+              "player"
             ],
             "type": "object"
           },
@@ -57239,6 +57467,9 @@
           {
             "additionalProperties": false,
             "properties": {
+              "affects": {
+                "$ref": "#/definitions/MoveSubject"
+              },
               "duration": {
                 "$ref": "#/definitions/VisibleDuration"
               },
@@ -57247,7 +57478,14 @@
                 "type": "string"
               },
               "from": {
-                "$ref": "#/definitions/ZoneExpr"
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/ZoneExpr"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "handle": {
                 "type": "string"
@@ -57258,9 +57496,6 @@
               "origin": {
                 "$ref": "#/definitions/VisibleEffectSource"
               },
-              "target": {
-                "$ref": "#/definitions/VisibleTarget"
-              },
               "to": {
                 "$ref": "#/definitions/ZoneExpr"
               }
@@ -57269,8 +57504,7 @@
               "effect",
               "handle",
               "origin",
-              "target",
-              "from",
+              "affects",
               "to",
               "instead",
               "duration"

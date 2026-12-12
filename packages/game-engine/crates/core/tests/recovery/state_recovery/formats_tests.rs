@@ -229,9 +229,35 @@ fn representatives() -> Vec<Game> {
 #[test]
 fn capture_shape_fingerprint_is_pinned_to_capture_version() {
     use crate::search_work::search::shared_history_tests as sh;
+    // Exercise both saved copy sites, including a distinct gained ability
+    // origin, without adding a copy card to the search catalog.
+    let block = sh::format_block_history_capture();
+    let mut sample: Value = j(&block);
+    let projection = &mut sample["projection"];
+    let history = projection["history"].as_array_mut().unwrap();
+    // Keep a detached departure alongside the public successors in the real block sample.
+    for row in &mut *history {
+        if let Some(appearance) = row.pointer_mut("/fact/appearance") {
+            appearance.as_object_mut().unwrap().remove("predecessor_of");
+        }
+    }
+    let participant = history
+        .iter_mut()
+        .filter_map(|row| row["fact"].get_mut("participant"))
+        .find(|p| p.get("object").is_some())
+        .unwrap();
+    let handle = participant["object"].as_str().unwrap().to_owned();
+    participant["copy"] = json!({"kind":"face_down"});
+    projection["graveyard_grants"] = json!({"0": {"timestamp": 1, "rank": 2}});
+    projection["battlefield"][handle]["copy"] = json!({
+        "kind":"card", "key":{"card":"origin","face":"back"},
+        "gained":[{"key":{"card":"grantor"},"index":0}],
+        "changes":[{"exception":"types","add":["artifact"]}]
+    });
     let raw = [
         sh::format_projection_capture(),
-        sh::format_block_history_capture(),
+        block,
+        canonical(&jval::<SearchCaptureData>(sample)).unwrap(),
         sh::format_completion_capture(),
     ];
     let s = raw.map(|wire| {
@@ -1262,7 +1288,21 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
     let (mc_games, last_rider) = mana_and_cost_games();
     let (sc_games, repl0) = spell_and_combat_games();
     let blk = crate::search_work::search::shared_history_tests::block_history_shape();
+    let mut looking = g4(
+        add_sa(
+            W,
+            "Sol Ring",
+            r#"{"functioning_zone":"battlefield","effect":{"rule":{"rule":{"rule":"look_permission","player":{"player":"is","who":{"ref":"controller","role":"static_controller"}}}}}}"#,
+        ),
+        "Grizzly Bears",
+        "0:Sol Ring;0:Forest",
+        "Island",
+    );
+    Driver::cast(&mut looking, CardId(0));
+    looking.req();
+    assert_restorable(&looking);
     let extra = [
+        looking,
         kc::suspended_control(),
         kc::suspended_computed_payment(),
         kc::suspended_counted_draw(),
@@ -1390,6 +1430,24 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
     let d = pass_to(&mut g, Reason::Attackers);
     g.reply(&d, d.attack(vec![(g.obj(0), PlayerId(2))]));
     out.push(g.snapshot().unwrap());
+
+    // CR 611.2c, 400.7: installed class and damage-set replacements.
+    let mut moves = snap(&installed_move_replacement_shape(false));
+    for subject in [
+        json!({"scope":"matching","filter":[{"atom":"type","kind":"creature"}]}),
+        json!({"scope":"captured","objects":[obj],"filter":[{"atom":"type","kind":"creature"}]}),
+    ] {
+        moves["state"]["effects"][0]["kind"]["affects"] = subject;
+        out.push(jstr(&moves));
+    }
+
+    let mut special = base.clone();
+    special["state"]["frame"] = json!({"stage":"special_action","payment":{
+        "kind":"turn_face_up","player":0,"object":obj,"stage":"mana",
+        "cost":{"generic":"1","colored":[]},"look_tops":[[0,obj]]
+    }});
+    chk_fr(&special["state"]["frame"]);
+    out.push(jstr(&special));
 
     // Sacrificed mana receipt
     fn visit_ce(v: &mut Value, f: &mut impl FnMut(&mut serde_json::Map<String, Value>)) -> bool {
@@ -1672,8 +1730,11 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
     let hist_s = r#"[{"id":{"actual":{"occurrence":{"batch":0,"path":[]},"member":0}},"turn":1,"combat":null,"player":0,"fact":{"fact":"life","gain":true,"amount":"2"}},{"id":{"actual":{"occurrence":{"batch":1,"path":[]},"member":0}},"turn":1,"combat":null,"player":0,"fact":{"fact":"created_token"}}]"#;
     ex["trace"]["records"] = json!([j::<TraceRecord>(rec_s)]);
     ex["state"]["history"]["records"] = j(hist_s);
-    ex["state"]["play_permission_uses"] =
-        json!([[{"permission": {"static": obj}, "count": 1}], [], [], []]);
+    let grant = json!({"static": {"source": obj, "key": {"card": obj.card}}});
+    ex["state"]["play_permission_uses"] = json!([[{"permission": grant, "count": 1}], [], [], []]);
+    ex["state"]["stack"][0]["play_permission"] = grant;
+    ex["state"]["stack"][0]["play_permission"]["static"]["selection"] =
+        json!({"chosen": "creature_type", "kind": "Bear"});
     (ex["state"]["monarch"], ex["state"]["stack"][0]["copy_of"]) = (json!(0), json!(0));
     let ce = |p, v: &str| json!({"passed": p, "observed": [{"read": "value", "value": v}]});
     ex["state"]["frames"][0]["frame"]["condition_check"] = ce(true, "2");

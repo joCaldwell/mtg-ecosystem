@@ -50,12 +50,23 @@ impl SearchWorldWitness {
         viewer: PlayerId,
         budget: Budget,
     ) -> Result<SearchCapture, SearchRejection> {
+        self.capture_with_progress(viewer, budget).1
+    }
+
+    /// Count the incomplete responses visible to the caller before capture ends.
+    pub fn capture_with_progress(
+        &self,
+        viewer: PlayerId,
+        budget: Budget,
+    ) -> (usize, Result<SearchCapture, SearchRejection>) {
         let mut outcome = self.root.capture_admitted_root(viewer, budget);
+        let mut resumes = 0;
         loop {
             match outcome {
-                CaptureOutcome::Complete(capture) => return Ok(capture),
-                CaptureOutcome::Rejected(reason) => return Err(reason),
+                CaptureOutcome::Complete(capture) => return (resumes, Ok(capture)),
+                CaptureOutcome::Rejected(reason) => return (resumes, Err(reason)),
                 CaptureOutcome::Incomplete { work, .. } => {
+                    resumes += 1;
                     outcome = self.root.resume_search_capture(work, budget);
                 }
             }

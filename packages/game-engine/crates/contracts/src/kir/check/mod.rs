@@ -1728,9 +1728,8 @@ impl<'a, 'e> Walk<'a, 'e> {
             // CR 105.2, 608.2h: an effect reads the colours of one public
             // event object, or of the permanents a battlefield set matches,
             // as it is applied; every object it reads is public (CR 400.2).
-            // Card and land types, other zones, pools, bound and step
-            // objects have no reader here; a pool or a bound object can hold
-            // a card no other seat sees.
+            // CR 404.2: card types are read only across all graveyards.
+            Amount::Distinct { set, .. } if amount.counts_graveyard_types() => self.set(set),
             Amount::Distinct {
                 set,
                 characteristic,
@@ -2129,6 +2128,8 @@ impl<'a, 'e> Walk<'a, 'e> {
     }
 
     fn history_query(&self, query: &HistoryQuery, candidate: bool) -> Result<(), KirError> {
+        // CR 608.2h, 903.8: this limits game history to the controller's
+        // retained command-zone cast total, available at resolution.
         query.check()?;
         if self.scan {
             return Ok(());
@@ -2161,9 +2162,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             HistoryWindow::CommittedCast if self.env.context != Context::Spell => {
                 scope("committed cast history requires a spell invocation")
             }
-            HistoryWindow::CastInProgress | HistoryWindow::Game => {
-                scope("history window outside resolution")
-            }
+            HistoryWindow::CastInProgress => scope("history window outside resolution"),
             _ => Ok(()),
         }
     }
@@ -3002,7 +3001,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 // chosen, so each option is a verb whose possibility the
                 // resolving evaluator reads (`optional_feasible`).
                 if !options.iter().all(|option| {
-                    matches!(option, Node::Do(verb) if verb.is_evaluated())
+                    matches!(option, Node::Do(verb) if verb.is_evaluated() || matches!(verb, Verb::RemoveCounters { .. }))
                         && super::optional_feasible(option)
                 }) {
                     return unaudited("instruction choice option without evaluated feasibility");
@@ -3031,11 +3030,36 @@ impl<'a, 'e> Walk<'a, 'e> {
                     {
                         return unaudited("live result choice");
                     }
+                } else if let SetExpr::Union { parts } = from {
+                    // CR 701.56a, 406.3: one selection across different
+                    // public zones. Only its own size supplies the bound.
+                    self.set(from)?;
+                    if !self.scan {
+                        for part in parts {
+                            match part {
+                                SetExpr::Matching {
+                                    zone: ZoneExpr::Battlefield,
+                                    ..
+                                } => self.audit_control_set(part)?,
+                                SetExpr::Matching {
+                                    zone: zone @ ZoneExpr::Exile,
+                                    filter,
+                                } => Self::audited_filter(zone, filter)?,
+                                _ => return unaudited("choice union needs public object sets"),
+                            }
+                        }
+                    }
                 } else {
                     self.control_set(from)?;
                 }
                 self.nonnegative_control_amount(minimum)?;
-                self.nonnegative_control_amount(maximum)?;
+                if matches!(from, SetExpr::Union { .. })
+                    && matches!(maximum, Amount::Count { set } if set == from)
+                {
+                    self.amount(maximum)?;
+                } else {
+                    self.nonnegative_control_amount(maximum)?;
+                }
                 let revealed = matches!(from, SetExpr::Revealed { .. });
                 if !self.scan {
                     if revealed && !chooser.is_you() {
@@ -3635,7 +3659,10 @@ impl<'a, 'e> Walk<'a, 'e> {
         {
             return Ok(());
         }
-        if !matches!(from, SetExpr::Matching { .. } | SetExpr::LiveResult { .. }) {
+        if !matches!(
+            from,
+            SetExpr::Matching { .. } | SetExpr::LiveResult { .. } | SetExpr::Union { .. }
+        ) {
             return unaudited("choice needs a current public object set");
         }
         // CR 608.2d: choose one member, or as many as remain if none do.
@@ -3653,15 +3680,13 @@ impl<'a, 'e> Walk<'a, 'e> {
         {
             return Ok(());
         }
-        // CR 608.2d, 800.4a: "any number" of the public battlefield set
-        // stays satisfiable as members leave; the kernel no longer offers a
-        // member that has left.
+        // CR 608.2d, 701.56a, 800.4a: "any number" stays satisfiable as members leave.
         if matches!(
             from,
             SetExpr::Matching {
                 zone: ZoneExpr::Battlefield,
                 ..
-            }
+            } | SetExpr::Union { .. }
         ) && minimum.as_fixed() == Some(&Quantity::zero())
             && matches!(maximum, Amount::Count { set } if set == from)
         {
@@ -3935,6 +3960,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             match atom {
                 // CR 110.5d, 506.3–4, 109.4: graveyard cards have no
                 // permanent status, combat participation, or controller.
+                Atom::Counters { .. } if *zone == ZoneExpr::Exile => battlefield_target_atom(atom, true, None)?,
                 Atom::Designated {..} | Atom::Tapped | Atom::Untapped | Atom::Attacking | Atom::Blocking | Atom::Counters { .. }
                 | Atom::Modified | Atom::ControlledBy { .. } if *zone != ZoneExpr::Battlefield => {
                     return unaudited("battlefield predicate outside the battlefield");

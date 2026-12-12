@@ -51,7 +51,7 @@ use super::*;
 /// | Trigger | Fields read |
 /// | --- | --- |
 /// | `deals-damage` | `what`, `combat`, `to` (required), `grouping` |
-/// | `attacks` | `what`, `whom` |
+/// | `attacks` | `what`, either `whom` or `alone` |
 /// | `attacks-and-isnt-blocked` | `what` |
 /// | `player-attacks` | `who`, `per`, `with`, `count`, `whom`, `whomPermanents`, `whomGrouping` |
 /// | `you-attack` | (none) |
@@ -88,7 +88,11 @@ pub(super) fn typed_fields(trigger: &ast::Trigger) -> Result<(), Failure> {
         T::Attacks(attack) => {
             // CR 508.3a/e: "one or more creatures attack a player"
             // needs a group of attackers for one defending seat.
-            reads(&["what", "whom"])?;
+            if attack.alone == Some(true) {
+                reads(&["what", "alone"])?;
+            } else {
+                reads(&["what", "whom"])?;
+            }
             shaped(&attack.what, Shape::Attacker)?;
         }
         T::AttacksAndIsntBlocked(attack) => {
@@ -708,6 +712,17 @@ pub(super) fn pattern(
                     permanent_recipient: None,
                 }))
             })
+        }
+        // CR 506.5, 508.3a: only one attacker in the whole declaration.
+        // A qualified attack must never fall back to an ordinary attack.
+        T::Attacks(attack) if attack.alone.is_some() => {
+            typed_fields(trigger)?;
+            let what = shaped(&attack.what, Shape::Attacker)?;
+            let attacker = lower_attack_subject(card, &what)?;
+            if !matches!(attacker.0.as_slice(), [Atom::Type { kind: CardKind::Creature }, Atom::ControlledBy { player }] if player.is_you()) {
+                return Err(trigger_field(name, "what"));
+            }
+            Ok(EventPattern::AttacksAlone { attacker })
         }
         T::Attacks(attack) => {
             let what = shaped(&attack.what, Shape::Attacker);

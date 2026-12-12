@@ -32,6 +32,29 @@ const TURN_TO_FROG: &str = record!("74c4c1e2-c50d-4c8f-889a-0d5674dc6d67");
 const PRISMATIC_OMEN: &str = record!("d90882ae-6572-4214-8d9c-0bdfb75f9be2");
 const ROGUES_PASSAGE: &str = record!("f29dc596-2121-4421-8463-15f6c2e8b9b3");
 
+/// CR 108.4a, 113.6b, 302.6, 605.3a: live grants from an owner's graveyard.
+#[test]
+fn graveyard_grants() {
+    const ANGER: &str = record!("eaabd151-2160-4bff-82c0-3fa88659be98");
+    const PORTAL: &str = record!("8d7e05ba-5406-4d5e-bb8f-a4a6f3b0eaa7");
+    run_cases(&[
+        (
+            "a stolen Anger dies, then a Mountain enables its owner's new creatures",
+            &[ANGER, LLANOWAR_ELVES],
+            "any; 0>1B Anger; 1B Grizzly Bears; 0H Murder; 0H Llanowar Elves*2; 0B Swamp*3; 0B Forest*2; 0H Mountain",
+            "play 2 t=0 pay=5..=7; play 3 pay=8; chk can_mana 3=n; land 10; settle; play 4 pay=9; mana 3; atk 4->1; req",
+            "zone 0=G0; no_kw 1=Haste; tap 3=y; tap 4=y",
+        ),
+        (
+            "the land uses its Portal grant to cover a green cost",
+            &[PORTAL, LLANOWAR_ELVES],
+            "any; 0B Riftstone Portal; 0G Riftstone Portal; 1B Island; 0H Llanowar Elves",
+            "chk mana_abils 0=C,G,W; chk mana_abils 2=U; cast 3; mana 0; pick 1; col G; finish; settle",
+            "tap 0=y; zone 3=B; mana 0=-",
+        ),
+    ]);
+}
+
 /// Core layer-4/6/7 ability loss, CDA removal, Humility, Archetype, and Blood Moon dependencies.
 #[test]
 fn ability_loss_layers_dependencies_and_land_types() {

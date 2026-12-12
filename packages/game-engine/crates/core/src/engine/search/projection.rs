@@ -12,6 +12,8 @@ use mtg_contracts::mana_spend::RestrictedMana;
 #[serde(deny_unknown_fields)]
 pub struct SampledWorldProjection {
     pub(super) battlefield: BTreeMap<String, BattlefieldHistory>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) graveyard_grants: BTreeMap<String, GraveyardGrant>,
     pub(super) players: [PlayerHistory; 4],
     pub(super) history: Vec<ProjectedHistoryRow>,
     pub(super) timestamp_count: u64,
@@ -34,9 +36,30 @@ pub(super) struct ProjectedHistoryRow {
 struct ProjectedAppearance {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     object: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    predecessor_of: Option<PublicSuccessor>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    copy: Option<CopiedValues<ObjectHandle>>,
     zone: Zone,
     controller: PlayerId,
     characteristics: Characteristics,
+}
+
+/// CR 400.7: the prior battlefield face and the *new* object's public handle.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PublicSuccessor {
+    handle: ObjectHandle,
+    prior_face: CardFace,
+}
+
+// CR 400.2: the stack is empty at admitted roots. No hidden zone, even
+// the viewer's own hand, can supply a successor.
+pub(super) fn public_destination(zone: Zone) -> bool {
+    matches!(
+        zone,
+        Zone::Graveyard { .. } | Zone::Command { .. } | Zone::Exile
+    )
 }
 
 /// CR 107.3m, 601.2b, 707.10: the public choices of the completing spell.
@@ -47,27 +70,60 @@ struct ProjectedCompletion {
     costs: CompletionCosts,
 }
 
+/// All visible assignments are complete before either objects or history
+/// are installed. Remap both through that same assignment.
+pub(super) fn install_copy(
+    copy: Option<&CopiedValues<ObjectHandle>>,
+    objects: &BTreeMap<String, ObjectId>,
+) -> Result<Option<CopiedValues>, SearchRejection> {
+    copy.map(|values| {
+        values.try_map_cards(|handle| {
+            objects
+                .get(&handle.0)
+                .map(|id| id.card)
+                .ok_or_else(|| invariant("copy origin missing from map"))
+        })
+    })
+    .transpose()
+}
+
 impl ProjectedAppearance {
     fn install(
         &self,
         objects: &BTreeMap<String, ObjectId>,
+        departure: Option<(&RulesTxn, Zone)>,
     ) -> Result<Box<HistoryAppearance>, SearchRejection> {
-        Ok(Box::new(HistoryAppearance {
-            object: self
-                .object
-                .as_ref()
-                .map(|handle| {
-                    objects
-                        .get(handle)
-                        .copied()
-                        .ok_or_else(|| invariant("history object missing from map"))
+        let assigned = |handle: &str| {
+            objects
+                .get(handle)
+                .copied()
+                .ok_or_else(|| invariant("history object missing from map"))
+        };
+        let object = match (&self.object, &self.predecessor_of, departure) {
+            (None, None, _) => None,
+            (Some(handle), None, None) => Some(assigned(handle)?),
+            (None, Some(link), Some((game, to)))
+                if self.zone == Zone::Battlefield && public_destination(to) =>
+            {
+                let next = assigned(&link.handle.0)?;
+                if next.incarnation != 1 || game.current(next).map_err(invariant)?.zone != to {
+                    return Err(invariant("invalid sampled departure successor"));
+                }
+                Some(ObjectId {
+                    card: next.card,
+                    incarnation: 0,
+                    face: link.prior_face,
                 })
-                .transpose()?,
+            }
+            _ => return Err(invariant("inconsistent history appearance link")),
+        };
+        Ok(Box::new(HistoryAppearance {
+            object,
             zone: self.zone,
             controller: self.controller,
             transforms: 0,
             face_down: false,
-            copy: None,
+            copy: install_copy(self.copy.as_ref(), objects)?,
             characteristics: self.characteristics.clone(),
         }))
     }
@@ -147,7 +203,7 @@ impl SampledWorldProjection {
                     paid_costs,
                 } => HistoryFact::Cast {
                     cast: Box::new(HistoryCastFacts {
-                        spell: spell.install(objects)?,
+                        spell: spell.install(objects, None)?,
                         from: *from,
                         step: *step,
                         active: *active,
@@ -184,7 +240,13 @@ impl SampledWorldProjection {
                 } => HistoryFact::Moved {
                     from: *from,
                     to: *to,
-                    appearance: appearance.install(objects)?,
+                    appearance: appearance.install(
+                        objects,
+                        match (from, to) {
+                            (Some(Zone::Battlefield), Some(to)) => Some((game, *to)),
+                            _ => None,
+                        },
+                    )?,
                     // Capture has no pending invocation and the departed
                     // spell incarnation has no sampled live identity.
                     completed_cast: None,
@@ -208,13 +270,13 @@ impl SampledWorldProjection {
                 } => {
                     let mut counterparts = counterparts
                         .iter()
-                        .map(|appearance| appearance.install(objects).map(|facts| *facts))
+                        .map(|appearance| appearance.install(objects, None).map(|facts| *facts))
                         .collect::<Result<Vec<_>, _>>()?;
                     // Sample IDs may have a different order than the live IDs.
                     counterparts.sort_by_key(|appearance| appearance.object);
                     HistoryFact::Declared {
                         role: *role,
-                        participant: participant.install(objects)?,
+                        participant: participant.install(objects, None)?,
                         defender: *defender,
                         counterparts,
                     }
@@ -224,7 +286,7 @@ impl SampledWorldProjection {
                     combat,
                     amount,
                 } => HistoryFact::Damaged {
-                    source: source.install(objects)?,
+                    source: source.install(objects, None)?,
                     combat: *combat,
                     amount: amount.clone(),
                 },
@@ -273,9 +335,19 @@ impl SampledWorldProjection {
     }
 }
 
+/// CR 613.7a,d,m: only public relative time and the owner's rank at arrival.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct GraveyardGrant {
+    pub(super) timestamp: u64,
+    pub(super) rank: u8,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct BattlefieldHistory {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) copy: Option<CopiedValues<ObjectHandle>>,
     pub(super) attached_to: Option<ObjectHandle>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) attached_player: Option<PlayerId>,
@@ -308,19 +380,66 @@ fn history_rejection(path: impl Into<String>) -> SearchRejection {
     SearchRejection::UnsupportedHistory(path.into())
 }
 
+// CR 400.2, 400.7, 402.3, 707.3: a frozen key has no incarnation.
+// Look back to the first public use of the printed values, including
+// upstream copies and ability gains. A second battlefield handle makes
+// that identity ambiguous, even if only one candidate remains now.
+#[derive(Default)]
+pub(super) struct CopyOrigins(BTreeMap<String, OriginHistory>);
+
+#[derive(Default)]
+struct OriginHistory {
+    first_use: Option<usize>,
+    permanent: Option<(usize, publish::StoredObjectHandle)>,
+    ambiguous: bool,
+}
+
+impl CopyOrigins {
+    pub(super) fn observe(&mut self, view: usize, row: &stored_history::StoredObject) {
+        if row.zone != Zone::Battlefield {
+            return;
+        }
+        let origin = self.0.entry(row.oracle_id.clone()).or_default();
+        match &origin.permanent {
+            None => origin.permanent = Some((view, row.handle.clone())),
+            Some((_, handle)) if *handle != row.handle => origin.ambiguous = true,
+            _ => {}
+        }
+        for printed in row
+            .copied_oracle_id
+            .iter()
+            .chain(row.gained_abilities.iter().map(|a| &a.oracle_id))
+        {
+            self.0
+                .entry(printed.clone())
+                .or_default()
+                .first_use
+                .get_or_insert(view);
+        }
+    }
+
+    fn public_handle(&self, printed: &str) -> Option<ObjectHandle> {
+        let origin = self.0.get(printed)?;
+        let (since, handle) = origin.permanent.as_ref()?;
+        (!origin.ambiguous && *since <= origin.first_use?).then(|| handle.into())
+    }
+}
+
 impl RulesTxn {
     #[inline]
     pub(super) fn project_sampled_world(
         &self,
         observation: &Observation,
+        origins: &CopyOrigins,
     ) -> Result<SampledWorldProjection, SearchRejection> {
-        project_sampled_world(self, observation)
+        project_sampled_world(self, observation, origins)
     }
 }
 
 fn project_sampled_world(
     txn: &RulesTxn,
     observation: &Observation,
+    origins: &CopyOrigins,
 ) -> Result<SampledWorldProjection, SearchRejection> {
     let rules = &txn.state.rules;
     let view = &observation.view;
@@ -346,6 +465,7 @@ fn project_sampled_world(
     }
 
     let mut battlefield = BTreeMap::new();
+    let mut graveyard_grants = BTreeMap::new();
     let mut times = BTreeSet::new();
     // Use only objects granted by this observation (CR 400.2, 708.5).
     // Face-down and linked hidden objects have no search permission.
@@ -360,6 +480,34 @@ fn project_sampled_world(
             ))
         })
         .collect::<Result<_, SearchRejection>>()?;
+    let known_objects: BTreeMap<_, _> = view
+        .objects
+        .iter()
+        .map(|row| {
+            let object = visible
+                .get(&row.handle.0)
+                .ok_or_else(|| invariant("visible root object"))?;
+            Ok((object.id, row))
+        })
+        .collect::<Result<_, SearchRejection>>()?;
+    // Oracle identity can rule out ambiguity, never substitute another
+    // card. The original handle must still name this exact public object.
+    let project_copy = |values: &CopiedValues| {
+        values.try_map_cards(|card| {
+            rules
+                .cards
+                .get(card)
+                .and_then(|printed| origins.public_handle(&printed.oracle_id))
+                .filter(|handle| {
+                    visible.get(&handle.0).is_some_and(|object| {
+                        object.id.card == *card
+                            && object.zone == Zone::Battlefield
+                            && !object.face_down
+                    })
+                })
+                .ok_or_else(|| history_rejection("copy origin lacks public continuity"))
+        })
+    };
     for (i, row) in view.objects.iter().enumerate() {
         if row.face_down
             || row.exiled_by.is_some()
@@ -381,14 +529,29 @@ fn project_sampled_world(
             || object.exile_on_leave
             || object.entry_haste
             || object.deathtouch_damage
-            // COR-28 cell 1, CR 707.2: the sampled world rebuilds no copy
-            // effect, so a game with one is refused until it does.
-            || object.copy.is_some()
+            // CR 514.2: a temporary copy also needs its cleanup transition.
             || object.copy_ends.is_some()
         {
             return Err(history_rejection(format!(
                 "observation.view.objects[{i}].state"
             )));
+        }
+        if matches!(row.zone, Zone::Graveyard { .. })
+            && ability_layers::graveyard_grantor(
+                txn.physical_definition(object.id.card).map_err(invariant)?,
+            )
+        {
+            let timestamp = object
+                .keyword_timestamp
+                .ok_or_else(|| invariant("missing graveyard grant time"))?;
+            times.insert(timestamp);
+            graveyard_grants.insert(
+                row.handle.0.clone(),
+                GraveyardGrant {
+                    timestamp,
+                    rank: object.keyword_rank,
+                },
+            );
         }
         if row.zone != Zone::Battlefield {
             continue;
@@ -422,6 +585,7 @@ fn project_sampled_world(
         battlefield.insert(
             row.handle.0.clone(),
             BattlefieldHistory {
+                copy: object.copy.as_ref().map(project_copy).transpose()?,
                 attached_to: row.attached_to.clone(),
                 attached_player: row.attached_player,
                 attachment_timestamp: object.attachment_timestamp,
@@ -441,6 +605,9 @@ fn project_sampled_world(
     // CR 613.7a,c,e,m: preserve relative order and the original APNAP
     // rank of simultaneous timestamps. Remove gaps caused by other ops.
     let ranks: BTreeMap<_, _> = times.into_iter().zip(1..).collect();
+    for grant in graveyard_grants.values_mut() {
+        grant.timestamp = ranks[&grant.timestamp];
+    }
     for object in battlefield.values_mut() {
         let rank = |time: u64| ranks[&time];
         object.keyword_timestamp = object.keyword_timestamp.map(rank);
@@ -463,19 +630,32 @@ fn project_sampled_world(
         .collect::<Vec<_>>()
         .try_into()
         .map_err(|_| invariant("projection seat count"))?;
-    let known_objects: BTreeMap<_, _> = view
-        .objects
-        .iter()
-        .map(|row| {
-            let handle = &row.handle.0;
-            (visible[handle].id, handle)
+    // CR 400.2, 400.7: only the immediately following incarnation in
+    // the recorded public destination can still be linked. Query the
+    // admitted, face-up front objects, never a card in a hidden zone.
+    let successor = |prior: ObjectId, to: Zone| {
+        if !public_destination(to) {
+            return None;
+        }
+        let next = ObjectId {
+            card: prior.card,
+            incarnation: prior.incarnation.checked_add(1)?,
+            face: CardFace::Front,
+        };
+        let row = known_objects.get(&next)?;
+        (row.zone == to).then(|| PublicSuccessor {
+            handle: row.handle.clone(),
+            prior_face: prior.face,
         })
-        .collect();
+    };
     let mut combats = BTreeMap::new();
     let mut history = Vec::new();
     for (i, row) in rules.history.records.iter().enumerate() {
         let project = |fact: &HistoryAppearance, kind: &str| {
-            let handle = fact.object.and_then(|id| known_objects.get(&id));
+            let handle = fact
+                .object
+                .and_then(|id| known_objects.get(&id))
+                .map(|row| &row.handle);
             // CR 400.2, 708.5: preserve only facts exposed in the
             // appearance's own zone. A departed incarnation never
             // links a historical public card to a hidden assignment.
@@ -489,8 +669,25 @@ fn project_sampled_world(
                     row.turn
                 )));
             }
+            let predecessor_of = match &row.fact {
+                HistoryFact::Moved {
+                    from: Some(Zone::Battlefield),
+                    to: Some(to),
+                    ..
+                } => fact.object.and_then(|prior| successor(prior, *to)),
+                _ => None,
+            };
+            // CR 608.2h: either link needs its own frozen copy values.
+            // A detached appearance retains only its characteristics.
+            let copy = if handle.is_some() || predecessor_of.is_some() {
+                fact.copy.as_ref().map(project_copy).transpose()?
+            } else {
+                None
+            };
             Ok(Box::new(ProjectedAppearance {
-                object: handle.map(|handle| (*handle).clone()),
+                object: handle.map(|handle| handle.0.clone()),
+                predecessor_of,
+                copy,
                 controller: fact.controller,
                 zone: fact.zone,
                 characteristics: fact.characteristics.clone(),
@@ -578,6 +775,7 @@ fn project_sampled_world(
     }
     Ok(SampledWorldProjection {
         battlefield,
+        graveyard_grants,
         players,
         history,
         timestamp_count: ranks.len() as u64,
@@ -608,7 +806,8 @@ mod tests {
             else {
                 panic!()
             };
-            g.project_sampled_world(&o).unwrap()
+            g.project_sampled_world(&o, &CopyOrigins::default())
+                .unwrap()
         };
         let snap = proj(&g);
         assert!(

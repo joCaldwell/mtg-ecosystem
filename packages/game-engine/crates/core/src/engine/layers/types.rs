@@ -52,6 +52,7 @@ pub(in crate::engine) fn set_card_types(
     // CR 205.1a: subtypes stay only with a correlated remaining card type.
     let keeps = |facts: &Characteristics, s: &str| match mtg_contracts::kir::subtype_card_type(s) {
         None => true,
+        Some(CardKind::Creature) => facts.can_have_creature_types(),
         Some(CardKind::Instant | CardKind::Sorcery) => {
             facts.has_type(CardKind::Instant) || facts.has_type(CardKind::Sorcery)
         }
@@ -67,7 +68,9 @@ pub(in crate::engine) fn set_card_types(
             facts.toughness = Some(printed.toughness.clone().unwrap_or_default());
         }
     } else {
-        facts.all_creature_types = false;
+        if !facts.can_have_creature_types() {
+            facts.all_creature_types = false;
+        }
         facts.power = None;
         facts.toughness = None;
     }
@@ -127,12 +130,12 @@ pub(in crate::engine) fn apply_type_change(
                 }
             }
         }
-        // CR 205.3d: only a creature can gain a creature type.
+        // CR 205.3d: creatures and kindreds can gain creature types.
         Change::Subtypes {
             op: ChangeOp::Add,
             family: SubtypeFamily::Creature,
             subtypes,
-        } if facts.has_type(CardKind::Creature) => {
+        } if facts.can_have_creature_types() => {
             for subtype in subtypes {
                 if !facts.subtypes.contains(subtype) {
                     facts.subtypes.push(subtype.clone());
@@ -152,8 +155,7 @@ pub(in crate::engine) fn apply_type_change(
                 }
             }
         }
-        // CR 205.3d: a noncreature recipient keeps no creature types.
-        Change::AllCreatureTypes if facts.has_type(CardKind::Creature) => {
+        Change::AllCreatureTypes if facts.can_have_creature_types() => {
             facts.all_creature_types = true
         }
         Change::SetCardTypes { kinds } => set_card_types(facts, kinds, printed),
@@ -166,12 +168,12 @@ pub(in crate::engine) fn apply_type_change(
                 set_card_types(facts, &remaining, printed);
             }
         }
-        // CR 205.1a, 205.3d: only a creature can have a creature type.
+        // CR 205.1a, 205.3d: replace the shared creature subtype family.
         Change::Subtypes {
             op: ChangeOp::Set,
             family: SubtypeFamily::Creature,
             subtypes,
-        } if facts.has_type(CardKind::Creature) => {
+        } if facts.can_have_creature_types() => {
             facts
                 .subtypes
                 .retain(|s| !mtg_contracts::kir::is_creature_subtype(s));
@@ -209,7 +211,7 @@ pub(in crate::engine) fn change_takes_effect(change: &Change, facts: &Characteri
             family: SubtypeFamily::Creature,
             ..
         }
-        | Change::AllCreatureTypes => facts.has_type(CardKind::Creature),
+        | Change::AllCreatureTypes => facts.can_have_creature_types(),
         Change::Subtypes {
             family: SubtypeFamily::Land,
             ..

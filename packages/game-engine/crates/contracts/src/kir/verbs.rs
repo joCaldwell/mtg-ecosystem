@@ -97,13 +97,14 @@ pub enum PlayAction {
     Cast,
 }
 
-/// CR 400.7, 611.2: zone from which a resolved play permission applies.
+/// CR 400.7, 611.2: zone from which a play permission applies.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum PlayZone {
     #[default]
     Exile,
     OwnGraveyard,
+    OwnLibraryTop,
 }
 
 /// CR 601.2i: an allowance is used when the authorized action completes.
@@ -370,8 +371,8 @@ pub enum GrantedAbility {
     Mana(crate::ManaAbility),
     /// CR 113.10a, 602.1: an activated ability that uses the stack.
     Activated(crate::ActivatedAbility),
-    /// CR 113.10a, 603.1: a triggered ability; it functions on the
-    /// battlefield, and its source is the object that has it.
+    /// CR 113.10a, 603.1: a triggered ability whose source is the
+    /// object that has it, in the ability's functioning zone.
     Triggered(crate::TriggeredAbility),
 }
 
@@ -835,6 +836,19 @@ impl ContinuousKind {
         until: &Until,
     ) -> Option<&'static str> {
         let kind = Self::of(what, changes);
+        // CR 611.2a, 400.7: a grant with no stated duration stays
+        // with the captured card until it leaves exile.
+        if kind == Self::Grant
+            && matches!(
+                what,
+                SetExpr::LiveResult {
+                    zone: super::ResultZone::Exile,
+                    ..
+                }
+            )
+        {
+            return (*until != Until::Indefinite).then_some("exile grant duration");
+        }
         if !kind.admits_until(until) {
             return Some(match kind {
                 Self::Control => "gain control duration",
@@ -1012,10 +1026,20 @@ pub enum ReplacementRule {
     },
 }
 
+/// CR 611.2c, 400.7: the class is read at each move. A damage result
+/// limits membership to the incarnations hit by the indicated step.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "scope", rename_all = "snake_case", deny_unknown_fields)]
+pub enum MoveSubject<T, C = Vec<T>> {
+    Target { target: T },
+    Matching { filter: Pred },
+    Captured { objects: C, filter: Pred },
+}
+
 impl ReplacementRule {
-    /// The resolving spell's one announced permanent, marked for exile this turn.
-    /// CR 614.1a and 700.4: this replaces the move, including a death.
-    pub fn battlefield_exile_target(&self) -> Option<u32> {
+    /// CR 614.1a, 700.4: an initial identity operand names a single
+    /// announced permanent or membership in an earlier step's object set.
+    pub fn battlefield_exile_subject(&self) -> Option<MoveSubject<u32, u32>> {
         let Self::Move {
             affects:
                 Scope::Matching {
@@ -1038,7 +1062,29 @@ impl ReplacementRule {
                 Atom::Is {
                     object: Ref::Target { slot },
                 },
-            ] => Some(*slot),
+            ] => Some(MoveSubject::Target { target: *slot }),
+            [
+                Atom::Is {
+                    object:
+                        Ref::StepResult {
+                            step,
+                            role: StepRole::Objects,
+                        },
+                },
+                rest @ ..,
+            ] => Some(MoveSubject::Captured {
+                objects: *step,
+                filter: Pred(rest.to_vec()),
+            }),
+            _ => Some(MoveSubject::Matching {
+                filter: filter.clone(),
+            }),
+        }
+    }
+
+    pub fn battlefield_exile_target(&self) -> Option<u32> {
+        match self.battlefield_exile_subject()? {
+            MoveSubject::Target { target } => Some(target),
             _ => None,
         }
     }

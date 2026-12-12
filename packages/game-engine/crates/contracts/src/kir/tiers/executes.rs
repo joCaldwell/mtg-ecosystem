@@ -1439,7 +1439,7 @@ fn triggered(d: &Definition, a: &TriggeredAbility) -> Result<(), String> {
                 Context::Triggered,
                 a.functioning_zone,
                 Some(&a.condition),
-                d.entry_trigger_reads_x(a),
+                d.trigger_reads_x(a),
                 false,
                 false,
                 false,
@@ -1517,7 +1517,7 @@ fn keyword(d: &Definition, k: KeywordAbility) -> bool {
         ),
         CardKind::Artifact | CardKind::Enchantment => matches!(k, K::Flash | K::Indestructible),
         CardKind::Land => k == K::Indestructible,
-        CardKind::Instant | CardKind::Sorcery | CardKind::Planeswalker => false,
+        CardKind::Instant | CardKind::Sorcery | CardKind::Planeswalker | CardKind::Kindred => false,
     }
 }
 
@@ -1974,16 +1974,20 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
                 || (c.kind != CardKind::Land && basic_land_color(s).is_some())
         })
         || c.subtypes.iter().collect::<BTreeSet<_>>().len() != c.subtypes.len()
-        || c.additional_types
-            .iter()
-            .any(|k| !matches!(k, CardKind::Artifact | CardKind::Enchantment) || *k == c.kind)
-        || c.additional_types.windows(2).any(|w| w[0] >= w[1])
-        // CR 205.2b, 305.9: an artifact land keeps Land as its primary kind.
-        || (!c.additional_types.is_empty()
-            && !matches!(
-                c.kind,
-                CardKind::Creature | CardKind::Artifact | CardKind::Land
-            ))
+        || (c.all_creature_types && !c.can_have_creature_types())
+        || match c.additional_types.as_slice() {
+            [] => false,
+            [CardKind::Kindred] => !c.kind.accepts_kindred(),
+            // CR 205.2b, 305.9: an artifact land keeps Land as primary.
+            extra => {
+                !matches!(
+                    c.kind,
+                    CardKind::Creature | CardKind::Artifact | CardKind::Land
+                ) || extra.iter().any(|k| {
+                    !matches!(k, CardKind::Artifact | CardKind::Enchantment) || *k == c.kind
+                }) || extra.windows(2).any(|w| w[0] >= w[1])
+            }
+        }
     {
         return cell("shell", "characteristics");
     }
@@ -2021,6 +2025,7 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
                 .all(|cost| cost.identity != crate::BUYBACK_COST)
     };
     let shell = match c.kind {
+        CardKind::Kindred => false,
         // CR 302, 208: a creature card has printed power and toughness.
         CardKind::Creature => {
             c.power.is_some()
@@ -2058,6 +2063,7 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
                         if let kir::StaticEffect::EntersWithCounters {
                             kind: kir::CounterKind::PlusOnePlusOne,
                             count,
+                            condition: None,
                             per,
                         } = &ability.effect
                         {
@@ -2513,7 +2519,11 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
         triggered(d, a)?;
     }
     for a in d.granted_triggered() {
-        triggered_mana_body(a)?;
+        if a.functioning_zone == FunctioningZone::Exile {
+            triggered(d, a)?;
+        } else {
+            triggered_mana_body(a)?;
+        }
     }
     mana_spent_triggers(d)?;
     Ok(())

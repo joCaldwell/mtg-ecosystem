@@ -63,9 +63,14 @@ pub(super) struct Card<'a> {
 }
 impl Card<'_> {
     /// CR 301.5, 303.4: an Equipment is attached as equipment and an Aura as
-    /// an enchantment; the reviewed host rows name a sole subtype.
+    /// an enchantment, including an Aura with kindred creature types.
     pub fn attaches_as(&self, kind: ast::ObjectRefVariant29Ref) -> bool {
-        self.subtypes == [attachment_subtype(kind)]
+        match kind {
+            ast::ObjectRefVariant29Ref::Enchanted => self
+                .kind
+                .supports_aura(self.additional_types, self.subtypes),
+            ast::ObjectRefVariant29Ref::Equipped => self.subtypes == ["Equipment"],
+        }
     }
     /// The attachment subtype among others (a Clue Equipment, a reconfigure
     /// creature), outside the reviewed sole-subtype rows.
@@ -1301,6 +1306,7 @@ fn compose_face(
     )?;
     let kind = types.kind;
     let noun = match kind {
+        CardKind::Kindred => return Err(invalid("source.type_line", "missing primary card type")),
         CardKind::Creature => "creature",
         CardKind::Planeswalker => "planeswalker",
         CardKind::Artifact => "artifact",
@@ -1808,7 +1814,7 @@ fn compose_face(
                                 .partition(|k| k.keyword == "changeling");
                             if changeling.len() != 1
                                 || !keywords::bare(&changeling[0])
-                                || kind != CardKind::Creature
+                                || !definition.characteristics.can_have_creature_types()
                             {
                                 return Err(unsupported("keyword", "keyword:changeling:source"));
                             }
@@ -1864,7 +1870,7 @@ fn compose_face(
                         return Ok(());
                     } else if let Some(cda) = rules::every_creature_type_cda(effect) {
                         cda?;
-                        if kind != CardKind::Creature {
+                        if !definition.characteristics.can_have_creature_types() {
                             return Err(unsupported("static", "static:cda-types:noncreature"));
                         }
                         definition.characteristics.all_creature_types = true;

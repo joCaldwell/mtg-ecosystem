@@ -80,6 +80,16 @@ impl RulesTxn {
         read_step_result(self, task, step)
     }
 
+    /// CR 120.8: the distinct permanent incarnations actually dealt damage.
+    #[inline]
+    pub(in crate::engine) fn damaged_objects(
+        &self,
+        task: &Task,
+        step: u32,
+    ) -> Result<Vec<ObjectId>, String> {
+        damaged_objects(self, task, step)
+    }
+
     /// A result set's recorded result with the verb that produced it, which
     /// a per-player `ForEach` body member also reads.
     #[inline]
@@ -507,6 +517,15 @@ fn result_seq(txn: &RulesTxn, task: &Task) -> Option<(Task, u32)> {
             _ => return None,
         }
     }
+}
+
+fn damaged_objects(txn: &RulesTxn, task: &Task, step: u32) -> Result<Vec<ObjectId>, String> {
+    Ok(txn
+        .read_step_result(task, step)?
+        .into_iter()
+        .flat_map(|r| &r.objects)
+        .map(|hit| hit.prior)
+        .collect())
 }
 
 fn read_step_result<'txn>(
@@ -1068,23 +1087,18 @@ fn nested_continuous_kind(
             Resolved::Absent(_) => return Ok(None),
         },
     };
-    // CR 400.7, 611.2c, 702.26e: only battlefield incarnations, or the
-    // spell a checked target names, present as the effect begins are
-    // captured. The set is fixed whatever the members are now: a
-    // creature-type addition applies to a member only while it is a
-    // creature (CR 205.3d, `layers/types.rs`).
-    // CR 400.7a, 400.7h: the spells an earlier cast step's cards became.
-    let stack_result = matches!(
-        what,
-        SetExpr::LiveResult {
-            zone: ResultZone::Stack,
-            ..
-        }
-    );
+    // CR 400.7, 611.2c, 702.26e: capture the current incarnation in
+    // the result zone, otherwise a present permanent or targeted spell.
     targets.retain(|target| {
-        txn.current(*target)
-            .is_ok_and(|o| o.present_on_battlefield() || (stack_result && o.zone == Zone::Stack))
-            || spell.is_some_and(|spell| spell.source == Some(*target))
+        txn.current(*target).is_ok_and(|o| match what {
+            SetExpr::LiveResult { zone, .. } => {
+                o.zone == RulesTxn::result_zone(*zone) && o.exiled_face_down.is_none()
+            }
+            _ => {
+                o.present_on_battlefield()
+                    || spell.is_some_and(|spell| spell.source == Some(*target))
+            }
+        })
     });
     // CR 701.47a: "If it isn't a [subtype], it becomes a [subtype]". The
     // checker admits creature-type additions alone only from amass's bound
@@ -1232,7 +1246,7 @@ fn nested_effect(txn: &mut RulesTxn, task: Task, verb: &Verb, block: u32) -> Res
             until,
         ),
         Verb::InstallReplacement { rule, until } => (
-            Vec::from_iter(txn.instruction_replacement(&frame, rule)?),
+            Vec::from_iter(txn.instruction_replacement(&frame, Some(&task), rule)?),
             until,
         ),
         Verb::InstallRule { rule, until } => (

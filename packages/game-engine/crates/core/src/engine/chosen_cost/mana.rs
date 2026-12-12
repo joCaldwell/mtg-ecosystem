@@ -217,9 +217,7 @@ fn funding_has_interference(txn: &RulesTxn) -> Result<bool, String> {
             ResolvedEffectKind::Continuous { targets, .. } => targets
                 .iter()
                 .any(|&target| txn.is_battlefield_object(target)),
-            ResolvedEffectKind::MoveReplacement { target, .. } => {
-                txn.is_battlefield_object(*target)
-            }
+            ResolvedEffectKind::MoveReplacement { .. } => true,
             _ => false,
         })
     {

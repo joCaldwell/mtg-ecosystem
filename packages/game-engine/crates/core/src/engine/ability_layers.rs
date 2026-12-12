@@ -33,7 +33,7 @@ use mtg_contracts::kir::{
     Layer, Scope, SpellAbilityGrant, SpellRuleGift, StaticRule, SubtypeFamily,
 };
 
-/// One static ability of one incarnation on the battlefield, or of one
+/// One static ability of one functioning object incarnation, or of one
 /// emblem in the command zone (CR 114.4).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(in crate::engine) struct StaticKey {
@@ -245,7 +245,25 @@ pub(in crate::engine) fn first_layer(changes: &[Change]) -> Option<Layer> {
     changes.iter().map(Change::layer).min()
 }
 
+/// CR 113.6b, 613.7a: the printed grant needs a timestamp even when
+/// its remaining condition is false. Other graveyard rules do not.
+pub(super) fn graveyard_grantor(definition: &Definition) -> bool {
+    definition.static_abilities.iter().any(|a| {
+        a.functioning_zone == FunctioningZone::Graveyard
+            && matches!(a.effect, StaticEffect::Continuous { .. })
+    })
+}
+
 impl RulesTxn {
+    #[inline]
+    pub(in crate::engine) fn indexed_statics<'a>(
+        &'a self,
+        sources: Option<&'a [CardId]>,
+        include_graveyard: bool,
+    ) -> impl Iterator<Item = (&'a Object, StaticKey, &'a StaticEffect)> + 'a {
+        indexed_statics(self, sources, include_graveyard)
+    }
+
     /// Every battlefield-functioning static of every battlefield source, with
     /// its index, before any existence check.
     #[inline]
@@ -253,7 +271,7 @@ impl RulesTxn {
         &'a self,
         sources: Option<&'a [CardId]>,
     ) -> impl Iterator<Item = (&'a Object, StaticKey, &'a StaticEffect)> + 'a {
-        indexed_battlefield_statics(self, sources)
+        indexed_statics(self, sources, false)
     }
 
     #[inline]
@@ -427,17 +445,37 @@ impl RulesTxn {
     }
 }
 
-fn indexed_battlefield_statics<'a>(
+fn indexed_statics<'a>(
     txn: &'a RulesTxn,
     sources: Option<&'a [CardId]>,
+    include_graveyard: bool,
 ) -> impl Iterator<Item = (&'a Object, StaticKey, &'a StaticEffect)> + 'a {
     let sources = sources.unwrap_or_else(|| txn.static_source_index());
-    txn.battlefield_static_sources(Some(sources))
-        .flat_map(move |source| {
-            txn.copiable_definition(source.id)
-                .into_iter()
-                .flat_map(|d| d.static_abilities.iter().enumerate())
-                .filter(|(_, a)| a.functioning_zone == FunctioningZone::Battlefield)
+    sources
+        .iter()
+        .filter_map(move |id| {
+            let source = txn.state.rules.objects.get(id)?;
+            let (zone, definition) = if source.present_on_battlefield() {
+                (
+                    FunctioningZone::Battlefield,
+                    txn.copiable_definition(source.id).ok()?,
+                )
+            } else if include_graveyard && matches!(source.zone, Zone::Graveyard { .. }) {
+                (
+                    FunctioningZone::Graveyard,
+                    txn.physical_definition(*id).ok()?,
+                )
+            } else {
+                return None;
+            };
+            Some((source, zone, definition))
+        })
+        .flat_map(move |(source, zone, definition)| {
+            definition
+                .static_abilities
+                .iter()
+                .enumerate()
+                .filter(move |(_, a)| a.functioning_zone == zone)
                 .map(move |(index, a)| {
                     (
                         source,
@@ -457,7 +495,7 @@ fn any_static_change(
 ) -> bool {
     let changes = |e: &StaticEffect| matches!(e, StaticEffect::Continuous { changes, .. } if changes.iter().any(&pred));
     // An unreadable emblem may change anything; its reader reports it.
-    txn.indexed_battlefield_statics(sources)
+    txn.indexed_statics(sources, true)
         .any(|(_, _, e)| changes(e))
         || txn
             .emblem_statics()

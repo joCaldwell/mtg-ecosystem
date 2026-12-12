@@ -296,6 +296,28 @@ fn continuous_durations_tiers_conditions_choices_reflexives_and_names() {
         },
     );
     let ct = target(TargetDomain::BattlefieldPermanent, true);
+    // Granted triggers have no printed index to record a once-per-turn use.
+    let mut a = crate::TriggeredAbility::suspend_upkeep(0);
+    let TriggerCondition::Event { once_each_turn, .. } = &mut a.condition;
+    *once_each_turn = true;
+    let limited = Node::Seq(vec![
+        k(r#"{"do":{"verb":"move","what":$T0,"to":{"to":"exile"}}}"#),
+        Node::Do(Verb::Continuous {
+            what: SetExpr::LiveResult {
+                step: 0,
+                zone: ResultZone::Exile,
+                filter: Pred::default(),
+            },
+            changes: vec![Change::GrantAbility {
+                ability: GrantedAbility::Triggered(a),
+            }],
+            until: Until::Indefinite,
+        }),
+    ]);
+    assert!(matches!(
+        check(&limited, &spell(&ct)),
+        Err(KirError::Type(_))
+    ));
     let mut env = spell(&ct);
     (env.context, env.source_zone) = (Context::Triggered, FZ::Graveyard);
     let bf = Env {
@@ -313,6 +335,10 @@ fn continuous_durations_tiers_conditions_choices_reflexives_and_names() {
         );
         check(&k(&tpl.replace("$W", "$T0").replace("$X", chg)), &env).unwrap();
     }
+    run_table(
+        r#"ua|{"do":{"verb":"continuous","what":$T0,"changes":[{"change":"subtypes","op":"add","family":"creature","subtypes":[]}],"until":"end_of_turn"}}"#,
+        &spell(&ct),
+    );
     let pt = target(TargetDomain::BattlefieldPermanent, false);
     let ab = trig(&pt, None);
     run_table(

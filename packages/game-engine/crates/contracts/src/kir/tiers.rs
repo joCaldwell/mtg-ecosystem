@@ -283,6 +283,7 @@ pub fn surface_tiers(capability: Capability) -> Tiers {
         | C::ExilePlayPermissionV1
         | C::ResolutionCastV1
         | C::GraveyardPlayPermissionV1
+        | C::LibraryTopPermissionV1
         | C::PlayerAttachmentsV1
         | C::LinkedZoneReturnV1
         | C::PlayerDesignationV1
@@ -392,7 +393,7 @@ fn definition_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
                 Context::Triggered,
                 a.functioning_zone,
                 Some(&a.condition),
-                d.entry_trigger_reads_x(a),
+                d.trigger_reads_x(a),
                 false,
                 false,
                 false,

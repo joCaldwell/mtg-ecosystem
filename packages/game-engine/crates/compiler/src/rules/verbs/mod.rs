@@ -860,7 +860,19 @@ fn pilot_x_binding(
         return Ok(Some(value));
     }
     let target_count = cx.program.targets.len();
-    let Ok(amount) = pilot_amount(cx, &binding.value) else {
+    // CR 404.2, 608.2h: a pump can bind X to the CDA's public set,
+    // read once as the effect begins.
+    let amount = if matches!(sentence.steps.as_slice(), [ast::Effect::Pump(_)])
+        && matches!(&*binding.value, ast::Amount::DistinctCount(x)
+            if x.characteristic == ast::AmountDistinctCountCharacteristic::CardType)
+    {
+        super::statics::cda_value(&binding.value)
+            .ok()
+            .filter(Amount::counts_graveyard_types)
+    } else {
+        pilot_amount(cx, &binding.value).ok()
+    };
+    let Some(amount) = amount else {
         return Err(original);
     };
     if cx.result_from.is_some() {
@@ -1733,7 +1745,19 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         }
         E::Variant52(e) => {
             reads_only(s, &["action", "who", "times"])?;
-            keyword_actions::lower(cx, e.action, &e.who, e.times.as_deref())
+            keyword_actions::lower(cx, e.action.as_str(), &e.who, e.times.as_deref(), |cx| {
+                keyword_actions::once(cx, e.action)
+            })
+        }
+        E::TimeTravel(e) => {
+            reads_only(s, &["who", "times"])?;
+            keyword_actions::lower(
+                cx,
+                "time-travel",
+                &e.who,
+                e.times.as_deref(),
+                keyword_actions::time_travel,
+            )
         }
         E::Fight(e) => {
             reads_only(s, &["a", "b"])?;
@@ -1902,7 +1926,7 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         }
         E::GainAbilities(e) => {
             reads_only(s, &["what", "abilities", "duration"])?;
-            gain_abilities::lower(cx, &e.what, &e.abilities, required(name, &e.duration)?)
+            gain_abilities::lower(cx, &e.what, &e.abilities, e.duration.as_deref())
         }
         E::Regenerate(e) => {
             reads_only(s, &["what"])?;
@@ -1969,7 +1993,6 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         | E::VillainousChoice(_)
         | E::PayCost(_)
         | E::GrantLookPermission(_)
-        | E::TimeTravel(_)
         | E::AssembleContraption(_)
         | E::ChaosEnsues(_)
         | E::Behold(_)

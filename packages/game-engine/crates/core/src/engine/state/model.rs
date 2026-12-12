@@ -85,7 +85,7 @@ pub struct Object {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(in crate::engine) keyword_timestamp: Option<u64>,
     /// CR 613.7m: the relative order of objects timestamped together, fixed
-    /// when the timestamp is assigned: the controller's APNAP position then.
+    /// when assigned by the controller's APNAP position (owner in a graveyard).
     #[serde(default, skip_serializing_if = "is_zero_rank")]
     pub(in crate::engine) keyword_rank: u8,
     #[serde(default, skip_serializing_if = "Option::is_none")]

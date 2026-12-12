@@ -310,7 +310,7 @@ pub enum ValueKind {
 }
 
 /// CR 205.2a: the card types a Commander object can have, including those
-/// no admitted object has (battle and kindred cards are rejected at
+/// no admitted object has (battle cards are rejected at
 /// admission, so naming one matches nothing).
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
@@ -362,7 +362,8 @@ impl CardTypeName {
             Self::Land => CardKind::Land,
             Self::Planeswalker => CardKind::Planeswalker,
             Self::Sorcery => CardKind::Sorcery,
-            Self::Battle | Self::Kindred => return None,
+            Self::Kindred => CardKind::Kindred,
+            Self::Battle => return None,
         })
     }
 

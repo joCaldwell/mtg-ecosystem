@@ -12,7 +12,7 @@ type Pred = NonNullable<Arm<'play_permission'>['filter']>;
 type Atom = Pred[number];
 type Ref = Extract<Atom, { atom: 'is' }>['object'];
 type PlayerExpr = Extract<Atom, { atom: 'controlled_by' }>['player'];
-type ZoneExpr = Arm<'move_replacement'>['from'];
+type ZoneExpr = Arm<'move_replacement'>['to'];
 type Destination = Arm<'move_replacement'>['instead'];
 type Requirement = Arm<'combat_prohibition'>['restriction'];
 type Change = Arm<'continuous'>['changes'][number];
@@ -156,7 +156,13 @@ function effectBody(effect: VisibleEffect, names: EffectNames, source: string): 
       return { text: `Doesn’t untap during its controller’s ${effect.next ? 'next ' : ''}untap step`, ...one(effect.target) };
     case 'move_replacement': {
       const text = moveReplacement(effect, source);
-      return { text: text ?? fallback('Replacement', source), ...one(effect.target) };
+      const scope = effect.affects;
+      const label = text ?? fallback('Replacement', source);
+      if (scope.scope === 'target') return { text: label, ...one(scope.target) };
+      const noun = nounPhrase(scope.filter, 'permanents', names, effect.origin.controller);
+      if (scope.scope === 'matching') return { text: label, affects: noun, table: true };
+      const cards = scope.objects.flatMap(target => target.current ? [target.current] : []);
+      return { text: label, affects: noun && `${noun} dealt damage this way`, cards };
     }
     case 'combat_prohibition': {
       const scope = effect.affects;
@@ -273,8 +279,8 @@ function stepName(step: Extract<Duration, { duration: 'until_step_of' }>['step']
  * affected set, not necessarily what was announced, so it names none. */
 function recipientOf(effect: VisibleEffect): Target | null {
   switch (effect.effect) {
-    case 'regeneration_shield': case 'activation_prohibition': case 'move_replacement': case 'untap_skip': case 'copy': return effect.target;
-    case 'combat_prohibition': return effect.affects.scope === 'target' ? effect.affects.target : null;
+    case 'regeneration_shield': case 'activation_prohibition': case 'untap_skip': case 'copy': return effect.target;
+    case 'move_replacement': case 'combat_prohibition': return effect.affects.scope === 'target' ? effect.affects.target : null;
     default: return null;
   }
 }
@@ -340,7 +346,7 @@ const YOU = new Set<string>(['spell_controller', 'ability_controller', 'static_c
 
 /** CR 614.1a: "If [it] would [move], [instead]". */
 function moveReplacement(effect: Arm<'move_replacement'>, source: string): string | null {
-  const when = moveEvent(effect.from, effect.to);
+  const when = moveEvent(effect.from ?? { zone: 'anywhere' }, effect.to);
   const instead = destination(effect.instead, source);
   return when && instead ? `If it would ${when}, ${instead} instead` : null;
 }
@@ -421,7 +427,8 @@ export function changeText(change: Change, names: EffectNames, all: readonly Cha
     case 'add_types':
       return change.kinds.length ? plural ? `are also ${list(change.kinds.map((kind) => PLURAL[kind]))}` : `is also ${list(change.kinds.map((kind) => article(kind)))}` : null;
     case 'subtypes': {
-      if (!change.subtypes.length) return null;
+      if (!change.subtypes.length) return change.op === 'set' && change.family === 'creature'
+        ? `${verb('loses', 'lose')} all creature types` : null;
       const family = change.family === 'creature' ? 'creature' : 'land';
       // Subtypes are not pluralized (Elf, Elves): several objects read "each".
       return change.op === 'add' ? `${verb('is', 'each is')} also ${article(change.subtypes.join(' '))}`
@@ -438,6 +445,8 @@ function playPermission(effect: Arm<'play_permission'>, names: EffectNames): str
   const who = effect.origin.controller;
   const verb = effect.action === 'play' ? 'play' : 'cast';
   const zone = effect.zone ?? 'exile';
+  const origin = zone === 'exile' ? 'exile' : zone === 'own_library_top'
+    ? `the top of ${own(who, names)} library` : `${own(who, names)} graveyard`;
   const filter = effect.filter?.length ? effect.filter : null;
   // Only cards still where the permission finds them count: one already
   // played or moved away is gone (CR 400.7), and with none left the
@@ -446,27 +455,27 @@ function playPermission(effect: Arm<'play_permission'>, names: EffectNames): str
   const subject = `${names.player(who)} may ${verb}`;
   if (effect.targets.length > 0 && !filter) {
     if (n === 0) return null;
-    // CR 400.7: the permitted player's own graveyard (core casting.rs).
+    // CR 400.7: an exact set keeps the original incarnations.
     return zone === 'exile' ? `${subject} ${n === 1 ? 'an exiled card' : `${n} exiled cards`}`
-      : `${subject} ${n === 1 ? 'a card' : `${n} cards`} from ${own(who, names)} graveyard`;
+      : `${subject} ${n === 1 ? 'a card' : `${n} cards`} from ${origin}`;
   }
   if (effect.targets.length === 0 && filter) {
     const noun = nounPhrase(filter, effect.action === 'cast' ? 'spells' : 'cards', names, who);
     if (!noun) return null;
-    return `${subject} ${noun} from ${zone === 'exile' ? 'exile' : `${own(who, names)} graveyard`}`;
+    return `${subject} ${noun} from ${origin}`;
   }
   return null;
 }
 
 const PLURAL: Record<CardKind, string> = {
   land: 'lands', creature: 'creatures', instant: 'instants', sorcery: 'sorceries',
-  enchantment: 'enchantments', artifact: 'artifacts', planeswalker: 'planeswalkers',
+  enchantment: 'enchantments', artifact: 'artifacts', planeswalker: 'planeswalkers', kindred: 'kindreds',
 };
 
 /** A plural noun phrase for a simple predicate ("green creatures", "instant
  * or sorcery spells"), or null for any atom it cannot say exactly. `base`
  * is the noun when no card type is named. */
-export function nounPhrase(pred: Pred, base: 'sources' | 'creatures' | 'spells' | 'spell' | 'cards', names: EffectNames, controller: number): string | null {
+export function nounPhrase(pred: Pred, base: 'sources' | 'creatures' | 'permanents' | 'spells' | 'spell' | 'cards', names: EffectNames, controller: number): string | null {
   const before: string[] = [], subtypes: string[] = [], after: string[] = [], kinds: CardKind[] = [];
   let either: readonly CardKind[] | null = null, token = false;
   for (const atom of pred) {
@@ -510,8 +519,8 @@ export function nounPhrase(pred: Pred, base: 'sources' | 'creatures' | 'spells' 
   const head = [...subtypes, ...(either !== null ? [alternatives(either)] : []), ...kinds];
   const last = kinds.at(-1);
   const noun = token ? [...head, 'tokens'].join(' ')
-    : (base === 'sources' || base === 'creatures') && last && either === null ? [...subtypes, ...kinds.slice(0, -1), PLURAL[last]].join(' ')
-    : base === 'sources' && either !== null && !kinds.length && !subtypes.length ? alternatives(either.map((kind) => PLURAL[kind]))
+    : (base === 'sources' || base === 'creatures' || base === 'permanents') && last && either === null ? [...subtypes, ...kinds.slice(0, -1), PLURAL[last]].join(' ')
+    : (base === 'sources' || base === 'permanents') && either !== null && !kinds.length && !subtypes.length ? alternatives(either.map((kind) => PLURAL[kind]))
     : [...head, base].join(' ');
   return [...before, noun, ...after].join(' ');
 }
