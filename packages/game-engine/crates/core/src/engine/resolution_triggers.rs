@@ -1284,7 +1284,7 @@ fn resolution_capture_members(txn: &RulesTxn, frame: &Resolving) -> Result<Vec<O
 
 /// CR 111.1, 603.7c, 607.3: read the exact ordered result of the producing
 /// instruction. Identity rows remain available after any members cease to exist.
-fn created_members_match(
+pub(super) fn created_members_match(
     txn: &RulesTxn,
     origin: &TokenOrigin,
     source: ObjectId,

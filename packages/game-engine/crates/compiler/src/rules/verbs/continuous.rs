@@ -141,6 +141,9 @@ fn objects(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<SetExpr, Failur
     if let Some(object) = attached_host(cx, what, TargetRequirement::Permanent)? {
         return Ok(SetExpr::One { object });
     }
+    if let Some(set) = card_result::battlefield_result(cx, what)? {
+        return Ok(set);
+    }
     if let Some(set) = referent::pronoun(cx, what)? {
         return Ok(set);
     }
