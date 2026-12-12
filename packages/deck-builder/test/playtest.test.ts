@@ -532,7 +532,6 @@ test("a permanent attaches to a player by hand, never with a host, and lets go a
   assert.deepEqual(on(), [2, null]);
   t.act({ type: "attach", id: ball, host: hawk });
   assert.deepEqual(on(), [undefined, hawk]);
-  // Undone, it is the player's again, until that player leaves.
   t.act({ type: "undo" });
   t.act({ type: "out", seat: 2 });
   assert.deepEqual(on(), [undefined, null]);
