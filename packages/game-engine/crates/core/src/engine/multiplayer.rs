@@ -235,7 +235,15 @@ fn begin_resolution(txn: &mut RulesTxn) -> Result<(), String> {
     }
     let stack = txn.top()?.clone();
     let condition_check = txn.check_resolution_condition(&stack)?;
-    let legal_targets = txn.announced_target_legality(&stack)?;
+    let mut legal_targets = txn.announced_target_legality(&stack)?;
+    // CR 608.2b: instructions index printed slots. Keep announcement and
+    // payment dense, inserting a hole only in the resolving frame.
+    let program = txn.program_for(&stack)?;
+    if program.uses_mixed_entity_targets()
+        && let Some(skipped) = program.omitted_target(legal_targets.len())?
+    {
+        legal_targets.insert(skipped, false);
+    }
     txn.rules_mut().frame = Frame::Resolve {
         frame: Resolving {
             procedure: None,

@@ -332,81 +332,100 @@ fn freeze_target_tuple(
             })
             .collect()
     }
-    fn next<T: Copy>(column: &[T], next: &mut usize) -> Result<(T, usize), String> {
-        let index = *next;
-        let value = column
+    fn at<T: Copy>(column: &[T], index: usize) -> Result<T, String> {
+        column
             .get(index)
             .copied()
-            .ok_or("missing announced target column")?;
-        *next += 1;
-        Ok((value, index))
+            .ok_or_else(|| "missing announced target column".into())
     }
-    let mut object = 0;
-    let mut player = 0;
-    let mut entity = 0;
-    let mut stack = 0;
     let count = entry.targets.len()
         + entry.player_targets.len()
         + entry.entity_targets.len()
         + entry.stack_targets.len();
     let mut targets = Vec::with_capacity(count);
-    for slot in 0..count {
-        let spec = target_spec_at(program, slot).ok_or("missing announced target spec")?;
-        let target = match spec.domain {
-            _ if !entry.entity_targets.is_empty() && program.uses_mixed_entity_targets() => {
-                let (entity, slot) = next(&entry.entity_targets, &mut entity)?;
-                AnnouncedTarget::Entity {
-                    entity,
-                    handles: handles(&entry.announced_entity_targets, slot)?,
-                }
-            }
-            TargetDomain::AnyPlayer | TargetDomain::OpponentPlayer => {
-                let (player, _) = next(&entry.player_targets, &mut player)?;
-                AnnouncedTarget::Player { player }
-            }
-            TargetDomain::AnyDamageTarget | TargetDomain::PlayerOrPlaneswalker => {
-                let (entity, slot) = next(&entry.entity_targets, &mut entity)?;
-                AnnouncedTarget::Entity {
-                    entity,
-                    handles: handles(&entry.announced_entity_targets, slot)?,
-                }
-            }
-            TargetDomain::Stack { .. } | TargetDomain::StackOrBattlefield
-                if !entry.stack_targets.is_empty() =>
-            {
-                let (stack, slot) = next(&entry.stack_targets, &mut stack)?;
+    for (_, column, index) in choices::target_bindings(program, count)? {
+        let target = match (column, entry.stack_targets.is_empty()) {
+            (TargetRoute::StackOrBattlefield, false) | (TargetRoute::Stack, _) => {
                 AnnouncedTarget::Stack {
-                    stack,
-                    handles: handles(&entry.announced_stack_targets, slot)?,
+                    stack: at(&entry.stack_targets, index)?,
+                    handles: handles(&entry.announced_stack_targets, index)?,
                 }
             }
-            TargetDomain::BattlefieldPermanent
-            | TargetDomain::ControlledBattlefieldPermanent
-            | TargetDomain::GraveyardCard { .. }
-            | TargetDomain::OwnGraveyardCreatureCard
-            | TargetDomain::OwnGraveyardCard
-            | TargetDomain::StackOrBattlefield => {
-                let (object, slot) = next(&entry.targets, &mut object)?;
+            (TargetRoute::Entity, _) => AnnouncedTarget::Entity {
+                entity: at(&entry.entity_targets, index)?,
+                handles: handles(&entry.announced_entity_targets, index)?,
+            },
+            (TargetRoute::Player, _) => AnnouncedTarget::Player {
+                player: at(&entry.player_targets, index)?,
+            },
+            (TargetRoute::StackOrBattlefield, true) | (TargetRoute::Object, _) => {
                 AnnouncedTarget::Object {
-                    object,
-                    handles: handles(&entry.announced_targets, slot)?,
+                    object: at(&entry.targets, index)?,
+                    handles: handles(&entry.announced_targets, index)?,
                 }
             }
-            _ => return Err("unsupported announced target column".into()),
         };
         targets.push(target);
     }
-    if (object, player, entity, stack)
-        != (
-            entry.targets.len(),
-            entry.player_targets.len(),
-            entry.entity_targets.len(),
-            entry.stack_targets.len(),
-        )
-    {
+    if targets.len() != count {
         return Err("unexpected announced target column".into());
     }
     Ok(targets)
+}
+
+/// CR 400.7, 608.2b: an announced target may have left its zone. Check
+/// identities and viewer handles for live rows without reapplying filters.
+pub(super) fn validate_mixed_tuple(
+    txn: &RulesTxn,
+    entry: &StackInstance,
+    program: &SpellProgram,
+) -> Result<(), String> {
+    let count = txn.bound_target_count(entry);
+    let targets = freeze_target_tuple(entry, program)?;
+    let limit = if entry.target_update.is_some() {
+        StackId(txn.state.rules.next_stack_id)
+    } else {
+        entry.id
+    };
+    for (i, target) in targets.iter().enumerate() {
+        let spec = target_spec_at(program, i, count).ok_or("missing mixed target specification")?;
+        if !txn.valid_tuple_target(target, spec, limit, true) {
+            return Err("snapshot mixed target slot invariant".into());
+        }
+        match target {
+            AnnouncedTarget::Entity {
+                entity: TargetEntity::Object { object },
+                handles,
+            } => {
+                if txn.current(*object).is_ok_and(|live| {
+                    let graveyard = spec.route() == Some(TargetRoute::Object)
+                        && !spec.domain.is_battlefield_permanent();
+                    if graveyard {
+                        !matches!(live.zone, Zone::Graveyard { .. })
+                    } else {
+                        live.zone != Zone::Battlefield
+                    }
+                }) || handles.iter().enumerate().any(|(v, h)| {
+                    txn.object_handle_id(PlayerId(v as u8), *object)
+                        .ok()
+                        .is_some_and(|actual| Some(actual) != h.as_ref())
+                }) {
+                    return Err("snapshot mixed entity target handle invariant".into());
+                }
+            }
+            AnnouncedTarget::Stack { stack, handles }
+                if *stack == entry.id
+                    || (txn.state.rules.stack.iter().any(|row| row.id == *stack)
+                        && handles.iter().enumerate().any(|(v, h)| {
+                            txn.stack_handle_id(PlayerId(v as u8), *stack).ok() != Some(h)
+                        })) =>
+            {
+                return Err("snapshot mixed stack target handle invariant".into());
+            }
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 fn check_tuple_domains(program: &SpellProgram) -> Result<(), String> {
@@ -512,7 +531,7 @@ fn valid_target_tuple(
             original,
         )
         && targets.iter().enumerate().all(|(slot, target)| {
-            let Some(spec) = target_spec_at(program, slot) else {
+            let Some(spec) = target_spec_at(program, slot, count) else {
                 return false;
             };
             txn.valid_tuple_target(
@@ -532,43 +551,32 @@ fn valid_tuple_target(
     upper_stack: StackId,
     mixed_entities: bool,
 ) -> bool {
-    if mixed_entities && !matches!(target, AnnouncedTarget::Entity { .. }) {
-        return false;
-    }
+    let route = spec.route();
     let known_object = |object: ObjectId| txn.state.rules.cards.contains_key(&object.card);
     match target {
         AnnouncedTarget::Object { object, handles } => {
-            matches!(
-                spec.domain,
-                TargetDomain::BattlefieldPermanent
-                    | TargetDomain::ControlledBattlefieldPermanent
-                    | TargetDomain::GraveyardCard { .. }
-                    | TargetDomain::OwnGraveyardCreatureCard
-                    | TargetDomain::OwnGraveyardCard
-                    | TargetDomain::StackOrBattlefield
-            ) && handles.len() == 4
+            !mixed_entities
+                && matches!(
+                    route,
+                    Some(TargetRoute::Object | TargetRoute::StackOrBattlefield)
+                )
+                && handles.len() == 4
                 && known_object(*object)
         }
         AnnouncedTarget::Player { player } => {
-            matches!(
-                spec.domain,
-                TargetDomain::AnyPlayer | TargetDomain::OpponentPlayer
-            ) && player.0 < 4
+            !mixed_entities && route == Some(TargetRoute::Player) && player.0 < 4
         }
         AnnouncedTarget::Entity { entity, handles } => {
-            let damage = matches!(
-                spec.domain,
-                TargetDomain::AnyDamageTarget | TargetDomain::PlayerOrPlaneswalker
-            );
+            let damage = route == Some(TargetRoute::Entity);
             handles.len() == 4
                 && match *entity {
                     TargetEntity::Player { player } => {
-                        (damage || mixed_entities && spec.domain.is_player())
+                        (damage || mixed_entities && route == Some(TargetRoute::Player))
                             && player.0 < 4
                             && handles.iter().all(Option::is_none)
                     }
                     TargetEntity::Object { object } => {
-                        (damage || mixed_entities && spec.domain.is_battlefield_permanent())
+                        (damage || mixed_entities && route == Some(TargetRoute::Object))
                             && known_object(object)
                             && handles.iter().all(Option::is_some)
                     }
@@ -576,8 +584,8 @@ fn valid_tuple_target(
         }
         AnnouncedTarget::Stack { stack, handles } => {
             matches!(
-                spec.domain,
-                TargetDomain::Stack { .. } | TargetDomain::StackOrBattlefield
+                route,
+                Some(TargetRoute::Stack | TargetRoute::StackOrBattlefield)
             ) && *stack < upper_stack
                 && handles.len() == 4
         }
@@ -722,7 +730,7 @@ fn validate_copy_choice(
             })
         })
         || progress.selected.iter().enumerate().any(|(index, target)| {
-            !target_spec_at(program, index % n).is_some_and(|spec| {
+            !target_spec_at(program, index % n, n).is_some_and(|spec| {
                 txn.valid_tuple_target(
                     target,
                     spec,
@@ -835,7 +843,8 @@ fn copy_slot_candidates(
     program: &SpellProgram,
     slot: usize,
 ) -> Result<Vec<Candidate<Rules>>, String> {
-    let spec = target_spec_at(program, slot).ok_or("missing copy target spec")?;
+    let spec = target_spec_at(program, slot, copy.announcement.targets.len())
+        .ok_or("missing copy target spec")?;
     target_alternatives(
         txn,
         spec,
@@ -943,35 +952,74 @@ fn changed_target(
     let Some(candidate) = candidate.filter(|candidate| **candidate != original.candidate()) else {
         return Ok(original);
     };
-    match (mixed, original, candidate) {
-        (_, AnnouncedTarget::Player { .. }, Candidate::Player { player }) => {
+    let route = match original {
+        AnnouncedTarget::Player { .. } => TargetRoute::Player,
+        AnnouncedTarget::Entity { .. } => TargetRoute::Entity,
+        _ if mixed => TargetRoute::StackOrBattlefield,
+        AnnouncedTarget::Object { .. } => TargetRoute::Object,
+        AnnouncedTarget::Stack { .. } => TargetRoute::Stack,
+    };
+    capture_target(txn, route, candidate)
+}
+
+/// CR 601.2c, 603.3d: validated picks retain the announcing viewer handles.
+pub(super) fn store_entity_tuple(txn: &mut RulesTxn, id: StackId) -> Result<(), String> {
+    let input = txn
+        .rules_mut()
+        .pending
+        .take()
+        .ok_or("missing target input")?;
+    txn.validate_pending(&input)?;
+    let picks = input.rows()?;
+    let routes: Vec<_> = choices::target_bindings(txn.program()?, picks.len())?
+        .map(|(_, column, _)| column)
+        .collect();
+    if routes.len() != picks.len() {
+        return Err("missing target occurrence".into());
+    }
+    let tuple = routes
+        .into_iter()
+        .zip(picks)
+        .map(|(route, candidate)| capture_target(txn, route, candidate))
+        .collect::<Result<Vec<_>, _>>()?;
+    let entry = txn
+        .rules_mut()
+        .stack
+        .last_mut()
+        .filter(|e| e.id == id)
+        .ok_or("missing invocation")?;
+    write_target_tuple(entry, &tuple);
+    Ok(())
+}
+
+fn capture_target(
+    txn: &mut RulesTxn,
+    route: TargetRoute,
+    candidate: &Candidate<Rules>,
+) -> Result<AnnouncedTarget, String> {
+    match (route, candidate) {
+        (TargetRoute::Player, Candidate::Player { player }) => {
             Ok(AnnouncedTarget::Player { player: *player })
         }
-        (_, AnnouncedTarget::Entity { .. }, Candidate::Player { player }) => {
-            Ok(AnnouncedTarget::Entity {
-                entity: TargetEntity::Player { player: *player },
-                handles: vec![None; 4],
-            })
-        }
-        (_, AnnouncedTarget::Entity { .. }, Candidate::Object { object }) => {
-            Ok(AnnouncedTarget::Entity {
-                entity: TargetEntity::Object { object: *object },
-                handles: txn
-                    .capture_trigger_source_handles(*object)?
-                    .into_iter()
-                    .map(Some)
-                    .collect(),
-            })
-        }
-        (_, AnnouncedTarget::Object { .. }, Candidate::Object { object })
-        | (true, AnnouncedTarget::Stack { .. }, Candidate::Object { object }) => {
+        (TargetRoute::Entity, Candidate::Player { player }) => Ok(AnnouncedTarget::Entity {
+            entity: TargetEntity::Player { player: *player },
+            handles: vec![None; 4],
+        }),
+        (TargetRoute::Entity, Candidate::Object { object }) => Ok(AnnouncedTarget::Entity {
+            entity: TargetEntity::Object { object: *object },
+            handles: txn
+                .capture_trigger_source_handles(*object)?
+                .into_iter()
+                .map(Some)
+                .collect(),
+        }),
+        (TargetRoute::Object | TargetRoute::StackOrBattlefield, Candidate::Object { object }) => {
             Ok(AnnouncedTarget::Object {
                 object: *object,
                 handles: txn.capture_trigger_source_handles(*object)?,
             })
         }
-        (_, AnnouncedTarget::Stack { .. }, Candidate::Stack { stack })
-        | (true, AnnouncedTarget::Object { .. }, Candidate::Stack { stack }) => {
+        (TargetRoute::Stack | TargetRoute::StackOrBattlefield, Candidate::Stack { stack }) => {
             Ok(AnnouncedTarget::Stack {
                 stack: *stack,
                 handles: (0..4)
@@ -979,7 +1027,7 @@ fn changed_target(
                     .collect::<Result<_, _>>()?,
             })
         }
-        _ => Err("invalid copy target".into()),
+        _ => Err("invalid target candidate".into()),
     }
 }
 fn copy_target_step(
@@ -998,7 +1046,7 @@ fn copy_target_step(
         .checked_mul(copy.count as usize)
         .ok_or("copy target resource limit")?;
     let slot = progress.selected.len() % n;
-    let mixed = target_spec_at(copy.program()?, slot)
+    let mixed = target_spec_at(copy.program()?, slot, n)
         .is_some_and(|spec| spec.domain == TargetDomain::StackOrBattlefield);
     let originals = if n > 1 && constrained(copy.program()?) {
         copy.announcement.targets
@@ -1316,12 +1364,12 @@ impl Copies<'_> {
     }
 }
 
-fn target_spec_at(program: &SpellProgram, slot: usize) -> Option<&TargetSpec> {
-    program.targets.get(slot).or_else(|| {
-        program
-            .variable_target_count()
-            .and_then(|_| program.targets.first())
-    })
+/// CR 707.10c: copies and retargeting keep precisely the chosen occurrences.
+fn target_spec_at(program: &SpellProgram, slot: usize, count: usize) -> Option<&TargetSpec> {
+    choices::target_bindings(program, count)
+        .ok()?
+        .nth(slot)
+        .map(|(spec, _, _)| spec)
 }
 
 fn distinct_slots(program: &SpellProgram, slot: usize, other: usize) -> bool {

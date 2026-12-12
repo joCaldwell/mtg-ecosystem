@@ -174,16 +174,6 @@ impl RulesTxn {
         hand_activation_source_payable(self, player, source)
     }
 
-    /// CR 602.2b, 601.2c: the announcement stage for an activation's first
-    /// target domain.
-    #[inline]
-    pub(super) fn activation_target_frame(
-        domain: &TargetDomain,
-        cast: Casting,
-    ) -> Result<Frame, String> {
-        activation_target_frame(domain, cast)
-    }
-
     // CR 606.3–4: track the permanent incarnation, across its abilities
     // and control changes. This payment never opens a mana window.
     #[inline]
@@ -514,20 +504,17 @@ fn hand_activation_source_payable(txn: &RulesTxn, player: PlayerId, source: Obje
             .get(&source.card)
             .is_some_and(|c| c.owner == player)
 }
-fn activation_target_frame(domain: &TargetDomain, cast: Casting) -> Result<Frame, String> {
-    Ok(match domain {
-        TargetDomain::AnyPlayer | TargetDomain::OpponentPlayer => Frame::PlayerTargets { cast },
-        TargetDomain::Stack { .. } => Frame::StackTargets { cast },
-        // CR 602.2b, 601.2c: a spell or permanent is chosen as a spell's is.
-        TargetDomain::ControlledBattlefieldPermanent
-        | TargetDomain::BattlefieldPermanent
-        | TargetDomain::GraveyardCard { .. }
-        | TargetDomain::OwnGraveyardCard
-        | TargetDomain::OwnGraveyardCreatureCard
-        | TargetDomain::StackOrBattlefield => Frame::Targets { cast },
-        TargetDomain::AnyDamageTarget
-        | TargetDomain::PlayerOrPlaneswalker
-        | TargetDomain::PlayerGraveyardCards { .. } => Frame::EntityTargets { cast },
+/// CR 601.2c, 602.2b: casts and activations use the selected program's routes.
+pub(super) fn target_frame(program: &SpellProgram, cast: Casting) -> Result<Frame, String> {
+    if program.uses_mixed_entity_targets() {
+        return Ok(Frame::EntityTargets { cast });
+    }
+    Ok(match program.targets.first().and_then(TargetSpec::route) {
+        Some(TargetRoute::Player) => Frame::PlayerTargets { cast },
+        Some(TargetRoute::Stack) => Frame::StackTargets { cast },
+        Some(TargetRoute::Object | TargetRoute::StackOrBattlefield) => Frame::Targets { cast },
+        Some(TargetRoute::Entity) => Frame::EntityTargets { cast },
+        None => return Err("missing independent announcement route".into()),
     })
 }
 fn loyalty_after_cost(
@@ -749,8 +736,8 @@ fn activated_announcement(txn: &mut RulesTxn, cast: Casting) -> Result<(), Strin
         Frame::AnnounceX { cast }
     } else if activated.cost.chosen_counter_removal().is_some() && entry.counter_removal.is_none() {
         Frame::AnnounceCounterRemoval { cast }
-    } else if let Some(target) = txn.program_for(entry)?.targets.first() {
-        RulesTxn::activation_target_frame(&target.domain, cast)?
+    } else if !txn.program_for(entry)?.targets.is_empty() {
+        stack_costs::target_frame(txn.program_for(entry)?, cast)?
     } else {
         return txn.continue_activation_after_targets(cast);
     };
@@ -911,12 +898,13 @@ fn validate_activated_entry(
             Frame::Fault { .. } | Frame::Finished { .. }
         ),
     };
-    let player_target_domain = program.targets.first().is_some_and(|t| {
-        matches!(
-            t.domain,
-            TargetDomain::AnyPlayer | TargetDomain::OpponentPlayer
-        )
-    });
+    let player_target_domain = !program.uses_mixed_entity_targets()
+        && program.targets.first().is_some_and(|t| {
+            matches!(
+                t.domain,
+                TargetDomain::AnyPlayer | TargetDomain::OpponentPlayer
+            )
+        });
     if source_handles.len() != 4
         || (!entry.targets.is_empty()
             && program.targets.first().is_none_or(|t| {
@@ -1262,8 +1250,8 @@ fn validate_stack_bindings(txn: &RulesTxn, entry: &StackInstance) -> Result<(), 
     let program = txn.program_for(entry)?;
     let stack_domain = program
         .targets
-        .first()
-        .is_some_and(|target| matches!(target.domain, TargetDomain::Stack { .. }));
+        .iter()
+        .any(|target| target.route() == Some(TargetRoute::Stack));
     let mixed = program
         .targets
         .first()
