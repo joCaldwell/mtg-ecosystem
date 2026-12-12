@@ -279,7 +279,7 @@ export const LOG_KINDS = [
   "draw", "mill", "reveal", "look", "land", "cast", "resolve", "move", "token", "shuffle", "face-down", "face-up", "foretell", "phase-out", "phase-in",
   "counter", "proliferate", "player-counter", "life", "designation", "day-night", "top-revealed", "mulligan", "keep",
   "opponents", "attack", "combat-damage", "commander-damage", "control", "defeat", "deck", "effect", "ability", "roll",
-  "block", "damage",
+  "block", "damage", "ring-bearer",
 ] as const;
 export type PlaytestLogKind = (typeof LOG_KINDS)[number];
 /** One thing that happened, as data; the client words it. Cards are oracle
@@ -1422,6 +1422,8 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
     }
     case "ring-bearer": {
       const holder = livePlayer(f, action.seat);
+      const previous = holder.ring_bearer ?? null;
+      if (previous === action.id) break;
       if (action.id === null) delete holder.ring_bearer;
       else {
         const obj = object(f, action.id);
@@ -1430,6 +1432,8 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
           throw new ServiceError("Choose a creature you control");
         holder.ring_bearer = obj.id;
       }
+      const marked = action.id ?? previous;
+      if (marked) log.push(...byVisibility(f, [marked], unknown, { kind: "ring-bearer", seat: action.seat, on: action.id !== null }));
       break;
     }
     case "temptations": {

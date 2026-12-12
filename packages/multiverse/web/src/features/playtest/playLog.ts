@@ -176,6 +176,7 @@ function sentence(session: Session, raw: LogEntry): LogPart[] {
       return d >= 0 ? line(`Marked ${d} damage on `) : line(`Removed ${-d} damage from `);
     }
     case "block": return entry.on === false ? line("Stopped blocking with ") : line("Blocked with ");
+    case "ring-bearer": return entry.on ? line("Chose ", " as Ring-bearer") : line("Cleared the Ring-bearer mark from ");
     case "proliferate":
       if (!entry.cards?.length && !entry.count) return [entry.on ? "Proliferated you" : "Proliferated nothing"];
       return line("Proliferated ", entry.on ? " and you" : "");

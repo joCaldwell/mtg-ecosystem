@@ -136,8 +136,8 @@ export function cardLabel(card: PlayCard, selected: boolean, count = 1, attacks:
     ...(card.counters ?? []).map((c) => `${c.value ?? ''} ${c.label}`.trim()),
     ...(card.marks ?? []).map((m) => `${m.label}${m.value !== undefined ? ` ${m.value}` : ''}`),
     card.manualStats ? `set to ${card.manualStats}` : null,
-    // Current state the host states, such as a spell's targets and X.
-    ...(card.facts ?? []),
+    // A preview fact can also be a mark, such as Ring-bearer. Speak it once.
+    ...(card.facts ?? []).filter((fact) => !card.marks?.some((m) => m.value === undefined && m.label === fact)),
   ].filter(Boolean).join(', ');
 }
 
