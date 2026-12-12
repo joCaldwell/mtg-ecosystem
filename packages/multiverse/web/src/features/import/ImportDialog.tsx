@@ -1,3 +1,4 @@
+import { useDestination } from "../../app/Folders.tsx";
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { api, errorWords, type DeckCategory, type Envelope, type ImportDiff } from "../../api/client.ts";
 import { navigate } from "../../app/routes.ts";
@@ -9,10 +10,11 @@ import { importName, hasImportChanges } from "../../domain/import.ts";
 import styles from "./ImportDialog.module.css";
 
 /** Both entry points share the preview and apply steps (§12). */
-export function ImportDialog({ deckId = null, onClose, onApplied }: {
-  deckId?: number | null; onClose: () => void; onApplied?: (result: Envelope) => void;
+export function ImportDialog({ folder, deckId = null, onClose, onApplied }: {
+  folder?: string; deckId?: number | null; onClose: () => void; onApplied?: (result: Envelope) => void;
 }) {
   const { toast } = useToast();
+  const destination = useDestination(folder);
   const formId = useId();
   const [name, setName] = useState("");
   const [category, setCategory] = useState<DeckCategory>("theorycrafted");
@@ -53,6 +55,7 @@ export function ImportDialog({ deckId = null, onClose, onApplied }: {
         deckId: deckId ?? created.current, name: importName(name, diff), category, paste, note,
       }, id => { created.current = id; setName(importName(name, diff)); });
       const id = result.state.deck.id;
+      if (deckId === null) await destination.file(id);
       onApplied?.(result); onClose();
       if (deckId === null) navigate({ page: "deck", deckId: id });
       const { applied, log_id } = result.import;
@@ -101,6 +104,7 @@ export function ImportDialog({ deckId = null, onClose, onApplied }: {
           <Field label="Deck name (optional)"><TextField value={name} placeholder="Use commander name" disabled={busy || created.current !== null} onChange={e => setName(e.target.value)} /></Field>
           <Field label="Lifecycle"><Select options={DECK_CATEGORY_OPTIONS.filter(o => o.value !== "archived").map(({ value, label }) => ({ value, label }))} value={category} disabled={busy || created.current !== null} onChange={value => setCategory(value as DeckCategory)} /></Field>
         </div>}
+        {deckId === null && destination.field}
         <Field label="List to import" className={styles.source}><TextArea ref={textarea} data-autofocus value={paste} rows={12} disabled={busy} onChange={e => setPaste(e.target.value)} placeholder="Paste your deck list…" className={styles.paste} /></Field>
         <details className={styles.formats}><summary>Formats</summary><Text as="p" tone="muted" size="sm">Moxfield: Export → Copy Plain Text includes the commander. Archidekt text exports and quantity-and-name lists also work. Sideboard and Maybeboard go to the maybe list. Paste up to 5,000 lines.</Text></details>
       </form>}

@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { api, errorWords, type DeckSummary } from "../../api/client.ts";
+import { useFolders } from "../../app/Folders.tsx";
+import { useState } from "react";
 import { Button, Dialog, ErrorLine, Select } from "../../ui/index.ts";
 
 /** Chooses the deck a seat plays: this test's deck (a mirror) or another of
@@ -14,19 +14,10 @@ export function SeatDeckDialog({ seatName, current, chosen, busy, onPlay, onClos
   onPlay: (deckId: number) => void;
   onClose: () => void;
 }) {
-  const [decks, setDecks] = useState<Pick<DeckSummary, "id" | "name">[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const { decks, folderOf } = useFolders();
   const [value, setValue] = useState(String(chosen ?? current.id));
-  useEffect(() => {
-    const abort = new AbortController();
-    void api.listDecks().then(
-      (list) => { if (!abort.signal.aborted) setDecks(list); },
-      (e) => { if (!abort.signal.aborted) setError(`Couldn't load your other decks. ${errorWords(e)}`); },
-    );
-    return () => abort.abort();
-  }, []);
-  const options = [current, ...(decks ?? []).filter((deck) => deck.id !== current.id)]
-    .map((deck) => ({ value: String(deck.id), label: deck.name }));
+  const options = [current, ...(decks.data ?? []).filter((deck) => deck.id !== current.id)]
+    .map((deck) => ({ value: String(deck.id), label: deck.name, detail: folderOf(deck.id)?.name }));
   return (
     <Dialog title={`${seatName} plays`} onClose={onClose} busy={busy}
       footer={<>
@@ -34,7 +25,7 @@ export function SeatDeckDialog({ seatName, current, chosen, busy, onPlay, onClos
         <Button variant="primary" disabled={busy || !value} onClick={() => onPlay(Number(value))}>Deal</Button>
       </>}>
       <Select aria-label="Deck" data-autofocus options={options} value={value} onChange={setValue} />
-      {error && <ErrorLine>{error}</ErrorLine>}
+      {decks.error && <ErrorLine>{decks.error}</ErrorLine>}
     </Dialog>
   );
 }

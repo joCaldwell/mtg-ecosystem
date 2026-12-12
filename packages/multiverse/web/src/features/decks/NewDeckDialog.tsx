@@ -1,3 +1,4 @@
+import { useDestination } from "../../app/Folders.tsx";
 import { useEffect, useId, useState, type FormEvent } from "react";
 import { errorWords, type CardData } from "../../api/client.ts";
 import { Button, Dialog, ErrorLine, Field, Text, TextField } from "../../ui/index.ts";
@@ -7,7 +8,8 @@ import styles from "./NewDeckDialog.module.css";
 
 /** Creates a deck and opens it. The commander comes first and names the deck;
  *  the name stays editable, and a deck can start without one. */
-export function NewDeckDialog({ onClose }: { onClose: () => void }) {
+export function NewDeckDialog({ folder, onClose }: { folder?: string; onClose: () => void }) {
+  const destination = useDestination(folder);
   const formId = useId();
   const [commander, setCommander] = useState<CardData | null>(null);
   const [withoutCommander, setWithoutCommander] = useState(false);
@@ -32,7 +34,7 @@ export function NewDeckDialog({ onClose }: { onClose: () => void }) {
     setBusy(true);
     setError(null);
     try {
-      await startDeck(name.trim(), commander?.oracle_id);
+      await startDeck(name.trim(), commander?.oracle_id, destination.file);
       onClose();
     } catch (err) {
       setError(`Couldn't create this deck. ${errorWords(err)}`);
@@ -67,6 +69,7 @@ export function NewDeckDialog({ onClose }: { onClose: () => void }) {
         {naming && <Field label="Deck name">
           <TextField name="name" required pattern={".*\\S.*"} autoFocus disabled={busy} value={name} onChange={(e) => setName(e.target.value)} autoComplete="off" />
         </Field>}
+        {naming && destination.field}
         {clash ? <ErrorLine action={{ label: `Use “${nextFreeName(name.trim(), taken)}”`, onAction: () => setName(nextFreeName(name.trim(), taken)) }}>
           You already have a deck with this name.</ErrorLine>
           : error && <ErrorLine>{error}</ErrorLine>}
