@@ -37,7 +37,7 @@ function published(db: Database, source: string, printing: string) {
 
 function imageCatalog(db: Database, gate: Gate, offered: Offered, store: Promise<Store | null>) {
   let current: Set<string> | undefined, revision: string | undefined;
-  let pins: Promise<Set<string>> | undefined, expires = 0;
+  let pins: Set<string> | undefined, refresh: Promise<void> | undefined, expires = 0;
   async function gameFaces() {
     const bucket = await store;
     if (!bucket) return new Set<string>();
@@ -58,11 +58,16 @@ function imageCatalog(db: Database, gate: Gate, offered: Offered, store: Promise
       return current.has(face);
     });
     if (known) return "store";
-    if (!pins || expires < Date.now()) {
-      expires = Date.now() + 3600_000;
-      pins = gameFaces().catch(() => { expires = Date.now() + 60_000; return new Set<string>(); });
+    // Only the first read waits. A reseed replaces the last validated
+    // catalog atomically, and a transient failure keeps that catalog usable.
+    if (!refresh && Date.now() >= expires) {
+      refresh = gameFaces().then(faces => {
+        pins = faces;
+        expires = Date.now() + 3600_000;
+      }, () => { expires = Date.now() + 60_000; }).finally(() => { refresh = undefined; });
     }
-    if ((await pins).has(face)) return "store";
+    if (!pins) await refresh;
+    if (pins?.has(face)) return "store";
     if (!key.startsWith("art/front/")) return null;
     const source = scryfallImage(key, false);
     const printing = face.slice("front/".length, face.indexOf("@"));
