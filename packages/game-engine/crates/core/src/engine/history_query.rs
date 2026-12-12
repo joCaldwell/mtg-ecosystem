@@ -314,6 +314,38 @@ impl HistoryLedger {
         })
     }
 
+    /// CR 400.7j: public confirmation of one exact successor, optionally
+    /// tied to the occurrence retained by a resolving step.
+    pub(super) fn confirms_entry(
+        &self,
+        turn: u64,
+        producer: &mtg_contracts::kir::Verb,
+        owner: PlayerId,
+        successor: ObjectId,
+        event: Option<&OccurrenceId>,
+    ) -> bool {
+        use mtg_contracts::kir::{SetExpr, Verb};
+        let from = match producer {
+            Verb::Search { .. } => Zone::Library { owner },
+            Verb::Move {
+                what: SetExpr::LiveResult { .. },
+                ..
+            } => Zone::Exile,
+            Verb::Move {
+                what: SetExpr::One { .. },
+                ..
+            } => Zone::Graveyard { owner },
+            _ => return false,
+        };
+        self.records.iter().rev().any(|row| {
+            row.turn == turn
+                && matches!(&row.id, HistoryId::Actual(id) if event.is_none_or(|e| *e == id.occurrence))
+                && matches!(&row.fact, HistoryFact::Moved {
+                    from: Some(zone), to: Some(Zone::Battlefield), appearance, ..
+                } if *zone == from && appearance.object == Some(successor))
+        })
+    }
+
     /// The committed cast identified by this exact battlefield entry.
     pub(super) fn completed_cast(&self, member: &EventId, change: &MoveOutcome) -> Option<StackId> {
         if change.from != Zone::Stack || change.destination != Zone::Battlefield {

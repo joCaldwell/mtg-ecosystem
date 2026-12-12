@@ -659,9 +659,8 @@ struct Walk<'a, 'e> {
     /// CR 608.2d: object choices taken from the controller's graveyard,
     /// whose cards may be put onto the battlefield.
     graveyard_pools: Vec<u32>,
-    /// Variables of enclosing object `Choose` nodes with fixed bounds of
-    /// one: each names at most one object (CR 608.2d).
-    single_choices: Vec<u32>,
+    /// Singleton choices binding one side of this attachment (CR 608.2d).
+    attachment_choices: Vec<u32>,
     /// Inspected variables whose cards are the controller's own library
     /// cards: an inspection of their library's top, or a choice among one.
     /// The controller is then the owner who orders them (CR 401.4).
@@ -702,6 +701,7 @@ struct Walk<'a, 'e> {
 }
 
 struct StepProducer {
+    battlefield_producer: bool,
     /// Numeric control results have no verb or object projection.
     signature: Option<&'static VerbSignature>,
     result_zone: Option<ResultZone>,
@@ -719,9 +719,10 @@ struct StepProducer {
 }
 
 impl StepProducer {
-    fn of(node: &Node) -> Option<Self> {
+    fn of(node: &Node, earlier: &[Node]) -> Option<Self> {
         if node.projects_number() {
             return Some(Self {
+                battlefield_producer: false,
                 signature: None,
                 result_zone: None,
                 singleton_move: false,
@@ -738,6 +739,7 @@ impl StepProducer {
             single_departure,
         } = verb_desc(verb).step(verb);
         Some(Self {
+            battlefield_producer: battlefield_producer(verb, earlier),
             signature: Some(signature),
             result_zone,
             singleton_move,
@@ -913,7 +915,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             player_group: None,
             permanent_choices: vec![],
             graveyard_pools: vec![],
-            single_choices: vec![],
+            attachment_choices: vec![],
             own_library: vec![],
             player_filter: false,
             filter_members: Vec::new(),
@@ -946,7 +948,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             player_group: None,
             permanent_choices: vec![],
             graveyard_pools: vec![],
-            single_choices: vec![],
+            attachment_choices: vec![],
             own_library: vec![],
             player_filter: false,
             filter_members: Vec::new(),
@@ -1003,6 +1005,60 @@ impl<'a, 'e> Walk<'a, 'e> {
                 .filter
                 .as_ref()
                 .is_some_and(PermanentFilter::is_unqualified_creature))
+    }
+
+    fn step_projection(&self, step: u32, role: StepRole) -> Result<&StepProducer, KirError> {
+        let Some(Some(producer)) = self.steps.get(step as usize) else {
+            return scope(format!("step {step} has no dominating projection"));
+        };
+        if self.member_steps {
+            return scope("a player member reads an earlier step only as its result set");
+        }
+        if !self.direct_sequence_member
+            || !producer
+                .signature
+                .map_or(role == StepRole::Amount, |s| s.projections.contains(&role))
+        {
+            return scope(format!("step {step} does not supply {role:?} here"));
+        }
+        if self.player_group.is_some()
+            && !(role == StepRole::Amount
+                && producer
+                    .signature
+                    .is_some_and(|s| s.verb == EvaluatedVerb::Discard))
+        {
+            return scope("a player member reads only its own settled discard amount");
+        }
+        Ok(producer)
+    }
+
+    /// CR 400.7j, 608.2c: only this direct operand may read a search
+    /// successor. Recursion into other sets and amounts uses the ordinary
+    /// reference walk. Creation grants must capture the whole fresh batch.
+    fn battlefield_recipient(&mut self, what: &SetExpr) -> Result<(), KirError> {
+        let SetExpr::LiveResult {
+            step,
+            zone: ResultZone::Battlefield,
+            filter,
+        } = what
+        else {
+            return self.set(what);
+        };
+        if self.scan {
+            return self.set(what);
+        }
+        let producer = self.step_projection(*step, StepRole::Objects)?;
+        if !filter.0.is_empty()
+            || producer.result_zone != Some(ResultZone::Battlefield)
+            || !producer.battlefield_producer
+            || (producer
+                .signature
+                .is_some_and(|s| s.verb == EvaluatedVerb::CreateTokens)
+                && *step as usize + 1 != self.steps.len())
+        {
+            return unaudited("live battlefield recipient");
+        }
+        Ok(())
     }
 
     fn reference(&mut self, reference: &Ref) -> Result<RefKind, KirError> {
@@ -1164,26 +1220,14 @@ impl<'a, 'e> Walk<'a, 'e> {
                 }
             }
             Ref::StepResult { step, role } => {
-                let Some(Some(producer)) = self.steps.get(*step as usize) else {
-                    return scope(format!("step {step} has no dominating projection"));
-                };
-                if self.member_steps {
-                    return scope("a player member reads an earlier step only as its result set");
-                }
-                if !self.direct_sequence_member
-                    || !producer
-                        .signature
-                        .map_or(*role == StepRole::Amount, |s| s.projections.contains(role))
+                let producer = self.step_projection(*step, *role)?;
+                // CR 401.2: a generic pool reads the prior objects, never
+                // the public successors a library search supplies.
+                if producer
+                    .signature
+                    .is_some_and(|s| s.verb == EvaluatedVerb::Search)
                 {
-                    return scope(format!("step {step} does not supply {role:?} here"));
-                }
-                if self.player_group.is_some()
-                    && !(*role == StepRole::Amount
-                        && producer
-                            .signature
-                            .is_some_and(|s| s.verb == EvaluatedVerb::Discard))
-                {
-                    return scope("a player member reads only its own settled discard amount");
+                    return unaudited("search result outside a live battlefield recipient");
                 }
                 match role {
                     StepRole::Objects => RefKind::Pool,
@@ -2508,7 +2552,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             );
             self.tempting = false;
             checked?;
-            self.steps.push(StepProducer::of(node));
+            self.steps.push(StepProducer::of(node, &nodes[..index]));
             self.decisions
                 .push(super::decided_step(node).map(|(_, path)| !path.is_empty()));
             Ok(())
@@ -3141,7 +3185,12 @@ impl<'a, 'e> Walk<'a, 'e> {
                     },
                 body,
             } => {
-                self.control_player(chooser, true)?;
+                let attachment = node.attachment_operands();
+                if let Some((what, to)) = attachment {
+                    self.attachment_choice(*var, chooser, from, what, to)?;
+                } else {
+                    self.control_player(chooser, true)?;
+                }
                 // CR 608.2c: an earlier step's live result is read as the
                 // choice is offered (core `live_result`); a spell's own
                 // steps have no source permanent to act for.
@@ -3212,21 +3261,27 @@ impl<'a, 'e> Walk<'a, 'e> {
                 if permanents {
                     self.permanent_choices.push((*var, from.clone()));
                 }
-                let single = minimum == maximum && minimum.as_fixed() == Some(&Quantity::from(1));
-                if single {
-                    self.single_choices.push(*var);
+                let binding_attachment = attachment.is_some();
+                if binding_attachment {
+                    self.attachment_choices.push(*var);
                 }
                 let own = matches!(from, SetExpr::Revealed { var: pool, .. }
                     if self.own_library.contains(pool));
                 if own {
                     self.own_library.push(*var);
                 }
-                let result = self.nested(body, true);
+                // A single attachment choice only binds an operand of
+                // this action. Its host can read the enclosing token step.
+                let result = if binding_attachment {
+                    self.control_body(body, true)
+                } else {
+                    self.nested(body, true)
+                };
                 if own {
                     self.own_library.pop();
                 }
-                if single {
-                    self.single_choices.pop();
+                if binding_attachment {
+                    self.attachment_choices.pop();
                 }
                 if permanents {
                     self.permanent_choices.pop();
@@ -3378,6 +3433,20 @@ impl<'a, 'e> Walk<'a, 'e> {
                     return unaudited("unsupported required resolution payment");
                 }
                 match payment {
+                    ResolutionCost::RemovePlayerCounters {
+                        counter: crate::kir::PlayerCounterKind::Energy,
+                        amount,
+                    } if *amount > Quantity::zero()
+                        && payer.is_you()
+                        && reflexive.is_none()
+                        && matches!(
+                            node,
+                            Node::IfPays {
+                                required: false,
+                                x: None,
+                                ..
+                            }
+                        ) => {}
                     ResolutionCost::PayLife { amount } => {
                         self.nonnegative_control_amount(amount)?
                     }

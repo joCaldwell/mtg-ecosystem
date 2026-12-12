@@ -182,15 +182,18 @@ impl RulesTxn {
     }
 }
 
-struct ModePaymentBudget {
-    action: ChosenCostAction,
+/// CR 601.2g–h: mana abilities must leave enough objects for the
+/// enclosing payment. Tap costs also need those objects untapped.
+struct PaymentBudget {
+    needs_untapped: bool,
     eligible: Vec<ObjectId>,
     required: usize,
 }
 
-impl ModePaymentBudget {
+impl PaymentBudget {
     fn consumes(&self, action: ChosenCostAction, id: ObjectId) -> bool {
-        (action == ChosenCostAction::Sacrifice || action == self.action)
+        (action == ChosenCostAction::Sacrifice
+            || (self.needs_untapped && action == ChosenCostAction::Tap))
             && self.eligible.binary_search(&id).is_ok()
     }
 
@@ -216,20 +219,35 @@ impl ModePaymentBudget {
     }
 }
 
-fn mode_payment_budget(txn: &RulesTxn, frame: &Frame) -> Result<Option<ModePaymentBudget>, String> {
+fn outer_payment_budget(txn: &RulesTxn, frame: &Frame) -> Result<Option<PaymentBudget>, String> {
     let Frame::Mana { cast } = txn.underlying_mana_frame(frame)? else {
         return Ok(None);
     };
-    if !cast.origin.is_spell() {
-        return Ok(None);
-    }
-    let Some((cost, eligible)) = txn.mode_payment_objects(txn.top()?)? else {
-        return Ok(None);
-    };
-    let mut budget = ModePaymentBudget {
-        action: cost.action,
-        eligible,
-        required: cost.count as usize,
+    let entry = txn.top()?;
+    let mut budget = if cast.origin.is_spell() {
+        let Some((cost, eligible)) = txn.mode_payment_objects(entry)? else {
+            return Ok(None);
+        };
+        PaymentBudget {
+            needs_untapped: cost.action == ChosenCostAction::Tap,
+            eligible,
+            required: cost.count as usize,
+        }
+    } else {
+        // CR 601.2g–h, 602.2b: even another mana ability's chosen
+        // sacrifice must leave the exact source available for exile.
+        // Tapping it for mana is legal unless the outer cost needs {T}.
+        let Some(terms) = txn
+            .stack_cost_terms(entry)
+            .filter(|cost| cost.has_source_object_cost(ChosenCostAction::EXILE_FROM_BATTLEFIELD))
+        else {
+            return Ok(None);
+        };
+        PaymentBudget {
+            needs_untapped: terms.taps_source(),
+            eligible: vec![entry.source_id()?],
+            required: 1,
+        }
     };
     // A nested mana payment must also leave the payers already committed
     // to its unfinished parent activations free for those activations.
@@ -261,11 +279,55 @@ fn mode_payment_budget(txn: &RulesTxn, frame: &Frame) -> Result<Option<ModePayme
 
 fn can_reserve_intrinsic_tap(txn: &RulesTxn, source: ObjectId) -> Result<bool, String> {
     Ok(
-        mode_payment_budget(txn, &txn.state.rules.frame)?.is_none_or(|mut budget| {
+        outer_payment_budget(txn, &txn.state.rules.frame)?.is_none_or(|mut budget| {
             budget.reserve(ChosenCostAction::Tap, source);
             budget.available()
         }),
     )
+}
+
+/// CR 118.3, 601.2g–h, 605.3a. The live balance already reflects paid
+/// activations. Leave enough for every still unpaid enclosing cost.
+pub(super) fn check_energy_budget<'a>(
+    txn: &'a RulesTxn,
+    mut frame: &'a Frame,
+    player: PlayerId,
+    price: &Quantity,
+) -> Result<(), String> {
+    let mut required = price.clone();
+    loop {
+        match frame {
+            Frame::ManaAbility { activation } => {
+                if activation.player == player
+                    && activation.paid.is_none()
+                    && let Some(amount) = activation.ability.costs.energy()
+                {
+                    required.add(amount);
+                }
+                frame = txn.saved_frame(activation.resume)?;
+            }
+            Frame::ManaSourceChoice { resume, .. } => frame = txn.saved_frame(*resume)?,
+            Frame::Mana { cast } if !cast.origin.is_spell() => {
+                let entry = txn.top()?;
+                if entry.controller == player
+                    && let Some(amount) =
+                        txn.stack_cost_terms(entry).and_then(ActivationCost::energy)
+                {
+                    required.add(amount);
+                }
+                break;
+            }
+            _ => break,
+        }
+    }
+    if !txn.can_pay_counters(
+        player,
+        mtg_contracts::kir::PlayerCounterKind::Energy,
+        &required,
+    ) {
+        return Err("energy reserved for an enclosing payment".into());
+    }
+    Ok(())
 }
 
 fn validate_permanent_mana_costs(
@@ -316,27 +378,30 @@ fn validate_permanent_mana_costs(
         }
         frame => frame,
     };
-    if let Some(budget) = remaining_mode_budget(txn, frame, source, &a.costs)? {
+    if let Some(amount) = a.costs.energy() {
+        check_energy_budget(txn, frame, player, amount)?;
+    }
+    if let Some(budget) = remaining_payment_budget(txn, frame, source, &a.costs)? {
         if !budget.available() {
-            return Err("mana source would consume a mode-cost payer".into());
+            return Err("mana source would consume a reserved payer".into());
         }
         if let Some(cost) = a.costs.chosen() {
             let eligible = txn.eligible_cost_objects(player, source, cost, a.taps_source())?;
             if !can_finish_mana_cohort(&budget, cost, &eligible, &[]) {
-                return Err("mana cost would consume a mode-cost payer".into());
+                return Err("mana cost would consume a reserved payer".into());
             }
         }
     }
     Ok(())
 }
 
-fn remaining_mode_budget(
+fn remaining_payment_budget(
     txn: &RulesTxn,
     frame: &Frame,
     source: ObjectId,
     terms: &ActivationCost,
-) -> Result<Option<ModePaymentBudget>, String> {
-    Ok(mode_payment_budget(txn, frame)?.map(|mut budget| {
+) -> Result<Option<PaymentBudget>, String> {
+    Ok(outer_payment_budget(txn, frame)?.map(|mut budget| {
         budget.reserve_source(
             source,
             terms.taps_source(),
@@ -347,7 +412,7 @@ fn remaining_mode_budget(
 }
 
 fn can_finish_mana_cohort(
-    budget: &ModePaymentBudget,
+    budget: &PaymentBudget,
     cost: &ChosenObjectCost,
     eligible: &[ObjectId],
     prefix: &[ObjectId],
@@ -386,7 +451,7 @@ fn next_mana_cost_objects(
     )?;
     let resume = txn.saved_frame(activation.resume)?;
     if let Some(budget) =
-        remaining_mode_budget(txn, resume, activation.source, &activation.ability.costs)?
+        remaining_payment_budget(txn, resume, activation.source, &activation.ability.costs)?
     {
         let eligible =
             txn.eligible_cost_objects(activation.player, activation.source, cost, tap)?;
@@ -854,13 +919,13 @@ fn bound_mana_payment(
             return Err("unpayable chosen mana cost".into());
         }
         if let Some(mut budget) =
-            remaining_mode_budget(txn, txn.saved_frame(a.resume)?, a.source, &a.ability.costs)?
+            remaining_payment_budget(txn, txn.saved_frame(a.resume)?, a.source, &a.ability.costs)?
         {
             for &object in &selection.selected {
                 budget.reserve(cost.action, object);
             }
             if !budget.available() {
-                return Err("chosen mana cost would consume a mode-cost payer".into());
+                return Err("chosen mana cost would consume a reserved payer".into());
             }
         }
     } else if !selection.selected.is_empty() {
@@ -974,6 +1039,7 @@ fn settle_mana_ability(
         chosen_sacrifice: None,
         written_taps: vec![],
         counter_removal: None,
+        energy_payment: None,
         ability: a.slot.identity(),
         cost_events: vec![],
         kept: false,
@@ -989,6 +1055,26 @@ fn settle_mana_ability(
         .collect::<Result<Vec<_>, String>>()?;
     let history = rules_txn.state.rules.history.clone();
     let (occurrences, journal) = rules_txn.with_actual_journal(|txn| payment.settle(txn, order))?;
+    if let Some(amount) = a.ability.costs.energy() {
+        // CR 107.14. Retain the exact debit, separate from the source tap.
+        let mut debits = journal.actuals.iter().filter_map(|actual| {
+            let change = actual.counters()?;
+            let mut spent = change.previous.clone();
+            spent.subtract(&change.current);
+            (change.holder == (CounterHolder::Player { player:a.player })
+                && matches!(&change.counter, mtg_contracts::kir::CounterKind::Named { name } if name == "energy")
+                && spent == *amount && change.placed_by.is_empty()
+                && journal.events.contains(&actual.id)).then_some(actual.id.clone())
+        });
+        let event = debits.next().ok_or("missing energy debit")?;
+        if debits.next().is_some() {
+            return Err("duplicate energy debit".into());
+        }
+        receipt.energy_payment = Some(PaidEnergy {
+            amount: amount.clone(),
+            event,
+        });
+    }
     if let Some(count) = selection.counter_count {
         let cost = a
             .ability

@@ -135,6 +135,9 @@ function renderSteps(structs: Map<string, StepField[]>, unions: Map<string, Step
     if (name === "ManaProductionScaledSymbol") result.push(
       'walk.fact(path, PrintedCarrier::Symbol(PrintedSymbol::OneMana(&self.symbol)));'
     );
+    if (name === "CostEnergy") result.push(
+      'walk.fact(path, PrintedCarrier::Symbol(PrintedSymbol::Energy(&self.amount)));'
+    );
     if (name === "EffectGetCounters") result.push(
       'if self.counter.r#type == "energy" { walk.fact(path, PrintedCarrier::Symbol(PrintedSymbol::Energy(&self.count))); }'
     );

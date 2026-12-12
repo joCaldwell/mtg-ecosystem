@@ -505,3 +505,65 @@ fn zur_puts_pacifism_onto_a_chosen_creature() {
     exec(&mut g, "recover; pickc 8; to Main2; recover");
     check(&g, "zone 5=B; ctrl 5=0; attach 5=8; shuffles 0=1");
 }
+
+/// CR 400.7j, 608.2c, 611.2c, 614.6: only actual arrivals and creations.
+#[test]
+fn battlefield_results() {
+    const PASSAGE: &str = record!("0c85b8f7-0bd0-4680-9ec5-d4b110460a54");
+    const GROWTH: &str = record!("acd81d2c-e438-44db-86eb-32fc9cb3fd8f");
+    const BOND: &str = record!("62cca25f-3bf7-4b67-97d5-280bf2544722");
+    const PORTAL: &str = record!("0214805d-d207-42da-a25f-2a8e1990904e");
+    const APPRENTICE: &str = record!("7f268b15-ac92-4e98-821b-78d15d9285d9");
+    const PROCESSION: &str = record!("7246d45b-2185-4cdd-981b-5419b7d52bce");
+    run_cases(&[
+        (
+            "the fourth land counts itself after shuffle",
+            &[PASSAGE],
+            "empty; 0B Fabled Passage; 0B Forest*3; 0L Swamp; 0L Grizzly Bears",
+            "mana 1; act 0; choice; chk private 0=2; recover; pickc 4; settle",
+            "zone 4=B; tap 4=n; tap 1=y; shuffles 0=1",
+        ),
+        (
+            "no recipient after failing to find",
+            &[PASSAGE],
+            "empty; 0B Fabled Passage; 0B Forest*4; 0L Forest",
+            "mana 1; act 0; choice; pickc -; settle",
+            "tap 1=y; zone 5=L0; shuffles 0=1",
+        ),
+        (
+            "animate the found land and keep its land types",
+            &[GROWTH],
+            "empty; 0H Rampaging Growth; 0B Forest*4; 0L Swamp",
+            "play 0 pay=1..=4 prio; choice; pickc 5; settle; restore",
+            "pt 5=4/3; has_type 5=Land; has_type 5=Creature; subtypes 5=Swamp,Insect; has_kw 5=reach; has_kw 5=haste; no_pt 1=y",
+        ),
+        (
+            "the reanimated creature keeps haste after entry history rotates",
+            &[BOND],
+            "0H Bond of Revival; 0G Grizzly Bears; 0B Swamp*5; libs Forest*5",
+            "play 0 t=1 pay=2..=6; chk has_kw 1=haste; to_main 2; restore",
+            "zone 1=B; has_kw 1=haste",
+        ),
+        (
+            "exile and return replace the incarnation and its earlier grant",
+            &[BOND, PORTAL],
+            "0H Bond of Revival; 0G Grizzly Bears; 0B Swamp*5; 0H Justiciar's Portal; 0B Plains*2; 0B Grizzly Bears; libs Forest*5",
+            "play 0 t=1 pay=2..=6; play 7 t=1 pay=8,9; restore",
+            "zone 1=B; inc 1=3; kw 1=first strike; kw 10=-",
+        ),
+        (
+            "both replacement-created tokens gain haste separately from flying",
+            &[APPRENTICE, PROCESSION],
+            "0B Loyal Apprentice; 0B! Isamaru, Hound of Konda; 0B Anointed Procession; 0H Lightning Bolt; 0B Mountain; libs Forest*5",
+            "to BeginCombat; settle; chk tok 0=2; chk has_kw T0=haste; chk has_kw T1=haste; restore; play 3 t=T0 pay=4; restore; chk has_kw T1=haste; next_turn",
+            "tok 0=1; kw T1=flying",
+        ),
+        (
+            "losing the commander before resolution stops the grant and creation",
+            &[APPRENTICE],
+            "0B Loyal Apprentice; 0B! Isamaru, Hound of Konda; 0H Lightning Bolt; 0B Mountain; libs Forest*5",
+            "to BeginCombat; chk stack=1; play 2 t=1 pay=3 prio; choice; flag dest; settle",
+            "zone 1=G0; tok 0=0",
+        ),
+    ]);
+}

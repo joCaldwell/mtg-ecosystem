@@ -674,6 +674,7 @@ enum BatchAuthority<'a> {
     TransferCounters,
     PlaceCounters,
     PlaceMainPhaseLore,
+    ScalarPayment,
     BoundPayment(&'a [Option<activation_payment::BoundCostTerm>]),
     RemoveCounters,
     /// CR 614.1c, 614.12: the entry replacements chosen for each entrant
@@ -784,7 +785,8 @@ fn access(
             }
             (reads, BTreeSet::from([FactKey::TokenAllocation]))
         }
-        ProposedEvent::GivePlayerCounters { player, .. } => {
+        ProposedEvent::GivePlayerCounters { player, .. }
+        | ProposedEvent::RemovePlayerCounters { player, .. } => {
             let keys = BTreeSet::from([FactKey::PlayerCounters(*player)]);
             (keys.clone(), keys)
         }

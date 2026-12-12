@@ -126,8 +126,10 @@ $.state.frame.activation {ability,decision_id,paid,player,receipts,resume,slot,s
 $.state.frame.activation {ability,decision_id,paid,player,receipts,resume,source,stage}
 $.state.frame.activation.ability {costs,production,riders,source_block}
 $.state.frame.activation.ability {costs,production,source_block}
+$.state.frame.activation.ability.costs[] {amount,counter,term}
 $.state.frame.activation.ability.costs[] {cost,term}
 $.state.frame.activation.ability.costs[] {term}
+$.state.frame.activation.ability.costs[].amount: string
 $.state.frame.activation.ability.costs[].cost {action,another,count,filter,subject}
 $.state.frame.activation.ability.costs[].cost {amount,kind}
 $.state.frame.activation.ability.costs[].cost {colored,generic}
@@ -145,6 +147,7 @@ $.state.frame.activation.ability.costs[].cost.kind {counter,name}
 $.state.frame.activation.ability.costs[].cost.kind.counter: string
 $.state.frame.activation.ability.costs[].cost.kind.name: string
 $.state.frame.activation.ability.costs[].cost.subject: string
+$.state.frame.activation.ability.costs[].counter: string
 $.state.frame.activation.ability.costs[].term: string
 $.state.frame.activation.ability.production {amount,colors,mana}
 $.state.frame.activation.ability.production {condition,mana,original,replacement}
@@ -224,6 +227,7 @@ $.state.frame.activation.order.selected[].card: number
 $.state.frame.activation.order.selected[].incarnation: number
 $.state.frame.activation.order.spending {}
 $.state.frame.activation.paid {ability,chosen_sacrifice,cost_events,credits,ledger,player,sacrifice_handles,sacrificed,source,spent}
+$.state.frame.activation.paid {ability,cost_events,credits,energy_payment,own_tap,own_tap_facts,player,sacrificed,source,spent}
 $.state.frame.activation.paid {ability,cost_events,credits,kept,own_tap,own_tap_facts,player,sacrificed,source,spent}
 $.state.frame.activation.paid {ability,cost_events,credits,own_tap,own_tap_facts,player,sacrificed,source,spent}
 $.state.frame.activation.paid {ability,cost_events,credits,player,sacrificed,source,spent,written_taps}
@@ -279,6 +283,13 @@ $.state.frame.activation.paid.cost_events[].occurrence {batch,path}
 $.state.frame.activation.paid.cost_events[].occurrence.batch: number
 $.state.frame.activation.paid.cost_events[].occurrence.path[]: number
 $.state.frame.activation.paid.credits: []
+$.state.frame.activation.paid.energy_payment {amount,event}
+$.state.frame.activation.paid.energy_payment.amount: string
+$.state.frame.activation.paid.energy_payment.event {member,occurrence}
+$.state.frame.activation.paid.energy_payment.event.member: number
+$.state.frame.activation.paid.energy_payment.event.occurrence {batch,path}
+$.state.frame.activation.paid.energy_payment.event.occurrence.batch: number
+$.state.frame.activation.paid.energy_payment.event.occurrence.path[]: number
 $.state.frame.activation.paid.kept: bool
 $.state.frame.activation.paid.ledger {records}
 $.state.frame.activation.paid.ledger.records[] {combat,fact,id,player,turn}
@@ -1411,6 +1422,7 @@ $.state.frame.task.iterations: []
 $.state.frame.task.path: []
 $.state.frame.task.path[]: number
 $.state.frame.task.resume: number
+$.state.frame.task.stage {amount,payer,stage}
 $.state.frame.task.stage {at,last,players,progress,result,settled_counts,stage,total}
 $.state.frame.task.stage {candidates,chooser,maximum,minimum,stage}
 $.state.frame.task.stage {captured,progress,stage}
@@ -1423,6 +1435,7 @@ $.state.frame.task.stage {player,pool,progress,sampling,stage}
 $.state.frame.task.stage {progress,search,stage}
 $.state.frame.task.stage {record,remaining,stage}
 $.state.frame.task.stage {stage}
+$.state.frame.task.stage.amount: string
 $.state.frame.task.stage.at: number
 $.state.frame.task.stage.candidates[]: number
 $.state.frame.task.stage.captured {chooser,phase,pool}
@@ -4845,6 +4858,7 @@ $.trace.records[].record.batch.group.children[].occurrences[].player: number
 $.trace.records[].record.batch.group.children[].occurrences[].proposal: string
 $.trace.records[].record.batch.group.children[].proposed {action,proposal}
 $.trace.records[].record.batch.group.children[].proposed {activation,buckets,player,proposal,source}
+$.trace.records[].record.batch.group.children[].proposed {amount,counter,player,proposal}
 $.trace.records[].record.batch.group.children[].proposed {amount,player,proposal}
 $.trace.records[].record.batch.group.children[].proposed {controller,count,proposal,source,spec}
 $.trace.records[].record.batch.group.children[].proposed {cost,object,proposal}
@@ -4896,6 +4910,7 @@ $.trace.records[].record.batch.group.children[].proposed.cost.counters.counter.n
 $.trace.records[].record.batch.group.children[].proposed.cost.generic: string
 $.trace.records[].record.batch.group.children[].proposed.cost.term: string
 $.trace.records[].record.batch.group.children[].proposed.count: number
+$.trace.records[].record.batch.group.children[].proposed.counter: string
 $.trace.records[].record.batch.group.children[].proposed.countering: number
 $.trace.records[].record.batch.group.children[].proposed.destination {zone}
 $.trace.records[].record.batch.group.children[].proposed.destination.zone: string
@@ -5963,6 +5978,7 @@ $.trace.records[].record.batch.occurrences[].id.path: []
 $.trace.records[].record.batch.occurrences[].id.path[]: number
 $.trace.records[].record.batch.occurrences[].proposed {action,proposal}
 $.trace.records[].record.batch.occurrences[].proposed {activation,buckets,player,proposal,source}
+$.trace.records[].record.batch.occurrences[].proposed {amount,counter,player,proposal}
 $.trace.records[].record.batch.occurrences[].proposed {amount,player,proposal}
 $.trace.records[].record.batch.occurrences[].proposed {attacks,proposal}
 $.trace.records[].record.batch.occurrences[].proposed {blocks,player,proposal}
@@ -6102,6 +6118,7 @@ $.trace.records[].record.batch.occurrences[].proposed.cost.counters.counter.name
 $.trace.records[].record.batch.occurrences[].proposed.cost.generic: string
 $.trace.records[].record.batch.occurrences[].proposed.cost.term: string
 $.trace.records[].record.batch.occurrences[].proposed.count: number
+$.trace.records[].record.batch.occurrences[].proposed.counter: string
 $.trace.records[].record.batch.occurrences[].proposed.countering: number
 $.trace.records[].record.batch.occurrences[].proposed.counters[] {amount,counter}
 $.trace.records[].record.batch.occurrences[].proposed.counters[].amount: string

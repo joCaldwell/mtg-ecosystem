@@ -163,6 +163,7 @@ fn advice(catalog: &Catalog, observation: &Observation, limit: usize) -> Option<
             .add(&bucket.amount);
     }
     let mut planner = Planner {
+        energy: Quantity::zero(),
         catalog,
         view,
         reserved: &[],
@@ -301,6 +302,7 @@ fn mana_only_cast(
             CostTerm::TapSource
             | CostTerm::Object { .. }
             | CostTerm::PayLife { .. }
+            | CostTerm::RemovePlayerCounters { .. }
             | CostTerm::RemoveSourceCounters { .. }
             | CostTerm::PlaceCounters { .. }
             | CostTerm::Loyalty { .. } => true,
@@ -396,6 +398,7 @@ fn source<'a>(
         return Some(None);
     }
     Some(Some(Source {
+        energy: Quantity::zero(),
         object_index,
         ability,
         handle: &object.handle,

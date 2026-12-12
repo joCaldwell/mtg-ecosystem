@@ -23,6 +23,9 @@ export function checkFrame(s: Pick<PlaytestSession, "cards">, f: Frame): void {
       o.id !== id ||
       !s.cards[o.oracle_id] ||
       (o.attached_to && !f.zones.battlefield.includes(o.attached_to)) ||
+      // A player it is attached to is a live seat, never with a host.
+      (o.attached_player !== undefined && (!onField || o.attached_to !== null || o.attached_player > seats ||
+        (o.attached_player > 0 && f.opponents[o.attached_player - 1]!.defeated_turn !== null))) ||
       // Seats exist; a board-only seat owns only tokens; the controller is
       // the last seat given control, or else the owner, as off the
       // battlefield; a face-down permanent sits with the creatures (CR

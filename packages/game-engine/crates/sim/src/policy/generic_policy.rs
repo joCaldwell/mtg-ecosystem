@@ -476,6 +476,7 @@ impl Strategy<'_> {
                 None,
                 &[],
                 &[mana_policy::FundingQuote {
+                    reserved_energy: None,
                     cost,
                     reserved: &[],
                 }],
@@ -1404,11 +1405,13 @@ impl Strategy<'_> {
             let mut quotes = Vec::with_capacity(2);
             if let Some((due, reserved)) = &modified {
                 quotes.push(mana_policy::FundingQuote {
+                    reserved_energy: None,
                     cost: due,
                     reserved,
                 });
             }
             quotes.push(mana_policy::FundingQuote {
+                reserved_energy: None,
                 cost: &total,
                 reserved: &[],
             });
@@ -2346,6 +2349,7 @@ impl Strategy<'_> {
                     exclude,
                     &[],
                     &[mana_policy::FundingQuote {
+                        reserved_energy: terms.energy(),
                         cost: &a.announced_cost(choices, x),
                         reserved: &[],
                     }],
@@ -2383,6 +2387,7 @@ impl Strategy<'_> {
         self.memory.mana_plan = plan;
         self.memory.hybrid_choices = hybrid;
         self.memory.planned_x = x;
+        self.memory.payment.reserved_energy = terms.energy().cloned();
         self.memory.payment.exclude = (tap || sac).then(|| o.handle.clone());
         self.memory.payment.announced_cost = Some(cost);
         self.memory.payment.action = Some(PaymentAction::Activate(o.handle.clone(), ability));

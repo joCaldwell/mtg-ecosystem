@@ -777,6 +777,7 @@ macro_rules! may_fields {
     ($step:expr, $effect:ident => $fields:expr, $other:expr) => {{
         use ast::Effect as E;
         match $step {
+            E::Attach($effect) => $fields,
             E::CardType($effect) => $fields,
             E::Choice($effect) => $fields,
             E::CopyCard($effect) => $fields,
@@ -1245,13 +1246,30 @@ impl Site<'_> {
                 condition,
                 unless,
             } => {
+                // CR 608.2b-c: "if it's ... attach ... to it" reads
+                // the same announced permanent the action would affect.
+                let action = match &*node {
+                    Node::Optional { node, .. } => &**node,
+                    action => action,
+                };
+                let own = action.attachment_operands().map(|_| OwnRead {
+                    moved_before: source_moved,
+                    read: std::cell::Cell::new(None),
+                });
                 let condition = self.condition(
                     path,
                     condition,
                     Some((siblings, uses_result)),
-                    None,
+                    own.as_ref(),
                     source_moved,
                 )?;
+                if let Some(slot) = own.and_then(|own| own.read.get())
+                    && (*unless
+                        || negates_target(&condition, slot, false)
+                        || !matches!(action.attachment_operands(), Some((_, Ref::Target { slot: host })) if host == slot))
+                {
+                    return reject("condition:target_branch_scope");
+                }
                 Node::If {
                     condition: if *unless {
                         Cond::Not {
@@ -2000,6 +2018,7 @@ fn payment(costs: &[ast::Cost], x: Option<kir::Amount>) -> Result<ResolutionCost
                 }
             })
         }
+        ast::Cost::Energy(pay) if x.is_none() => super::costs::energy(pay),
         ast::Cost::PayLife(life) if life.multiplier.is_none() => Ok(ResolutionCost::PayLife {
             amount: kir::Amount::Fixed {
                 value: fixed_positive_amount(&life.amount)?,
@@ -2514,14 +2533,16 @@ pub(super) fn keeps_objects(node: &Node) -> bool {
         Node::UnlessPays { payment, node, .. } | Node::IfPays { payment, node, .. } => {
             matches!(
                 payment,
-                ResolutionCost::Mana { .. } | ResolutionCost::PayLife { .. }
+                ResolutionCost::Mana { .. }
+                    | ResolutionCost::PayLife { .. }
+                    | ResolutionCost::RemovePlayerCounters { .. }
             ) && keeps_objects(node)
         }
         _ => false,
     }
 }
 
-/// An "instead" condition's read of its own announced target, now.
+/// A condition reading the announced target its branch acts on, now.
 pub(super) struct OwnRead {
     /// Whether an earlier instruction or step may have moved an object.
     moved_before: bool,
@@ -2597,6 +2618,7 @@ fn may_move(node: &Node) -> bool {
             ResolutionCost::Mana { .. }
             | ResolutionCost::TapSource
             | ResolutionCost::PayLife { .. }
+            | ResolutionCost::RemovePlayerCounters { .. }
             | ResolutionCost::RemoveSourceCounters { .. }
             | ResolutionCost::PlaceCounters { .. }
             | ResolutionCost::Loyalty { .. } => false,

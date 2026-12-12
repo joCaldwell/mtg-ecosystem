@@ -20,7 +20,7 @@
 //!             `chk <expectation>`
 //!
 //! Expectations (`;` separated; `<c>` may be a card id or `T0`/`T-1` for tokens):
-//!   `life <s>=<N>`, `poison <s>=<N>`, `zone <c>=<B|H0..H3|G0..G3|L0..L3|C0..C3|E|S|gone>`, `pt <c>=<P>/<T>`,
+//!   `life <s>=<N>`, `poison|energy <s>=<N>`, `zone <c>=<B|H0..H3|G0..G3|L0..L3|C0..C3|E|S|gone>`, `pt <c>=<P>/<T>`,
 //!   `ctr <c>:<kind>=<N>`, `tap <c>=<y|n>`, `dmg <c>=<N>`, `ctrl <c>=<s>`, `inc <c>=<N>`,
 //!   `attach <c>=<t|p0|->`, `phased <c>=<y|n>`, `hand <s>=<N>`, `gy <s>=<N>`, `lib <s>=<N>`, `exile=<N>`,
 //!   `stack=<N>`, `triggers=<N>`, `tok <s>[:<Name>]=<N>`, `kw <c>=<k1,k2|->`, `has_kw <c>=<k>`, `no_kw <c>=<k>`,
@@ -1053,13 +1053,14 @@ fn check_one(g: &Game, raw: &str) {
             let seat = parse_u8(arg);
             assert_eq!(g.life(seat), Quantity::from(parse_i64(rhs)), "{raw}");
         }
-        "poison" => {
-            let seat = usize::from(parse_u8(arg));
-            assert_eq!(
-                g.state.rules.players[seat].poison_counters,
-                Quantity::from(parse_i64(rhs)),
-                "{raw}"
-            );
+        "poison" | "energy" => {
+            let player = &g.state.rules.players[usize::from(parse_u8(arg))];
+            let balance = if key == "energy" {
+                &player.energy_counters
+            } else {
+                &player.poison_counters
+            };
+            assert_eq!(*balance, Quantity::from(parse_i64(rhs)), "{raw}");
         }
         "zone" => {
             let card = resolve_card(g, arg);

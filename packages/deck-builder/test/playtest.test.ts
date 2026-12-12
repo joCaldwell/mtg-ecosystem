@@ -524,6 +524,21 @@ test("a seat is marked out by hand in one undoable step: its tokens go, your per
   assert.deepEqual([seat(t, 2).defeated_turn, f.objects[soldier]?.owner, f.objects[ball].controller, f.objects[hawk].attacking], [null, 2, 2, 2]);
 });
 
+test("a permanent attaches to a player by hand, never with a host, and lets go as it leaves the battlefield or the player leaves the game", () => {
+  const t = table(["id-ball", "id-squadron-hawk"], 2);
+  const [ball, hawk] = field(t, "id-ball", "id-squadron-hawk");
+  const on = () => { const o = t.view.session.frame.objects[ball]!; return [o.attached_player, o.attached_to]; };
+  t.act({ type: "attach", id: ball, host: null, player: 2 });
+  assert.deepEqual(on(), [2, null]);
+  t.act({ type: "attach", id: ball, host: hawk });
+  assert.deepEqual(on(), [undefined, hawk]);
+  t.act({ type: "undo" });
+  t.act({ type: "out", seat: 2 });
+  assert.deepEqual(on(), [undefined, null]);
+  t.act({ type: "attach", id: ball, host: null, player: 0 });
+  t.act({ type: "move", ids: [ball], zone: "graveyard" });
+  assert.deepEqual(on(), [undefined, null]);
+});
 test("control and tokens for opponents: owners never change, and tokens leaving the battlefield cease to exist", () => {
   const t = table(["id-squadron-hawk"], 3);
   const [hawk] = field(t, "id-squadron-hawk");

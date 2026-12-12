@@ -13,11 +13,7 @@ impl VerbDesc for MoveZone {
             return StepFacts::default();
         };
         StepFacts {
-            result_zone: match to {
-                Destination::Exile { .. } => Some(ResultZone::Exile),
-                Destination::Battlefield { .. } => Some(ResultZone::Battlefield),
-                _ => None,
-            },
+            result_zone: move_result_zone(to),
             singleton_move: matches!(what, SetExpr::One { .. }),
             ..StepFacts::default()
         }

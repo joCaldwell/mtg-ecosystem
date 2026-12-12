@@ -1144,6 +1144,9 @@ fn still_offered(txn: &RulesTxn, task: &Task) -> Result<bool, String> {
         // a time; one that has left the game since the choice began is
         // passed over, not offered. A single pick offers its current
         // candidates as a whole.
+        (Stage::Ask(AskKind::Pick { .. }), node) if node.attachment_operands().is_some() => {
+            execution::current_pick(txn, task, node)
+        }
         (Stage::Ask(AskKind::Pick { remaining, .. }), node) if task.object_pick(node).is_none() => {
             Ok(remaining
                 .last()

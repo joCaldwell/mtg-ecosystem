@@ -3,6 +3,7 @@ use super::*;
 use crate::{FunctioningZone as FZ, Instruction, PermanentFilter, SpellProgram, SpellTiming};
 
 const SUBS: &str = r#"
+$FIND|{"do":{"verb":"search","player":$YS,"search":{"filter":[{"atom":"type","kind":"land"},{"atom":"basic"}],"maximum":{"amount":"fixed","value":"1"},"to":{"to":"battlefield","controller":$YS,"tapped":true}}}}
 $YS|{"player":"is","who":{"ref":"controller","role":"spell_controller"}}
 $YT|{"player":"is","who":{"ref":"controller","role":"ability_controller"}}
 $OS|{"player":"opponents_of","of":{"player":"is","who":{"ref":"controller","role":"spell_controller"}}}
@@ -166,7 +167,11 @@ ua|{"do":{"verb":"destroy","what":{"set":"matching","zone":{"zone":"battlefield"
 ua|{"do":{"verb":"destroy","what":{"set":"matching","zone":{"zone":"battlefield"},"filter":[{"atom":"controlled_by","player":{"player":"each_player"}}]}}}
 scope|{"do":{"verb":"destroy","what":{"set":"matching","zone":{"zone":"battlefield"},"filter":[{"atom":"mana_value","cmp":"at_most","value":{"amount":"var","of":{"ref":"announced_x"}}}]}}}
 scope|{"do":{"verb":"destroy","what":{"set":"matching","zone":{"zone":"battlefield"},"filter":[{"atom":"controlled_by","player":$YT}]}}}
-ex|{"do":{"verb":"search","player":$YS,"search":{"filter":[{"atom":"type","kind":"land"},{"atom":"basic"}],"maximum":{"amount":"fixed","value":"1"},"to":{"to":"battlefield","controller":$YS,"tapped":true}}}}
+ex|{"seq":[$FIND,{"do":{"verb":"untap","what":{"set":"live_result","zone":"battlefield","step":0}}}]}
+ua|{"seq":[$FIND,{"do":{"verb":"phase_out","what":{"set":"live_result","zone":"battlefield","step":0}}}]}
+ua|{"seq":[$FIND,{"do":{"verb":"put_counters","parts":[{"on":{"set":"pool","pool":{"ref":"step_result","step":0,"role":"objects"}},"counter":{"counter":"plus_one_plus_one"},"amount":{"amount":"fixed","value":"1"}}]}}]}
+ua|{"seq":[$FIND,{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"count","set":{"set":"pool","pool":{"ref":"step_result","step":0,"role":"objects"}}}}}]}
+ua|{"seq":[$FIND,{"do":{"verb":"untap","what":{"set":"matching","zone":{"zone":"battlefield"},"filter":[{"atom":"is_not","object":{"ref":"step_result","step":0,"role":"objects"}}]}}}]}
 ex|{"do":{"verb":"search","player":$YS,"search":{"filter":[{"atom":"type","kind":"land"},{"atom":"basic"}],"maximum":{"amount":"fixed","value":"1"},"to":{"to":"owner_hand"}}}}
 ex|{"do":{"verb":"partition_library_top","player":$YS,"amount":{"amount":"fixed","value":"2"},"destination":"graveyard"}}
 type|{"choose":{"var":0,"chooser":{"by":"vote","starting":$YS},"domain":{"domain":"words","words":["a"]},"body":$G1S}}
@@ -567,7 +572,7 @@ err|open|{"cond":"all","conditions":[]}
             && copies(&perm) == BTreeSet::from([Capability::PermanentCopyTokensV1])
     );
     let lw: Node = k(
-        r#"{"seq":[{"do":{"verb":"create_tokens","controller":$YT,"count":{"amount":"fixed","value":"1"},"token":{"token":"creature","spec":{"colors":[],"subtypes":["Germ"],"power":"0","toughness":"0","keywords":[]}}}},{"choose":{"var":0,"chooser":{"by":"decision","player":$YT},"domain":{"domain":"objects","set":{"set":"live_result","step":0,"zone":"battlefield","filter":[]},"minimum":{"amount":"fixed","value":"1"},"maximum":{"amount":"fixed","value":"1"}},"body":{"do":{"verb":"attach","what":{"ref":"source"},"to":{"ref":"bound_var","id":0}}}}}]}"#,
+        r#"{"seq":[{"do":{"verb":"create_tokens","controller":$YT,"count":{"amount":"fixed","value":"1"},"token":{"token":"creature","spec":{"colors":[],"subtypes":["Germ"],"power":"0","toughness":"0","keywords":[]}}}},{"choose":{"var":0,"chooser":{"by":"decision","player":{"player":"controller_of","object":{"ref":"source"}}},"domain":{"domain":"objects","set":{"set":"live_result","step":0,"zone":"battlefield","filter":[]},"minimum":{"amount":"fixed","value":"1"},"maximum":{"amount":"fixed","value":"1"}},"body":{"do":{"verb":"attach","what":{"ref":"source"},"to":{"ref":"bound_var","id":0}}}}}]}"#,
     );
     assert!(
         check(&lw, &env)

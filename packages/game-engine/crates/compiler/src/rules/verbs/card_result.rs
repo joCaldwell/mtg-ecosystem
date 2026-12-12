@@ -8,7 +8,8 @@
 //! characteristic tests on draws reject.
 //! CR 400.7j, 608.2c: a pronoun immediately following a public move names
 //! the actual new incarnation when the block account resolved it to that
-//! move's result; one following token creation names every token that
+//! move's result. A found land stays bound across the shuffle. A
+//! pronoun following token creation names every token that
 //! step created. An explicit "exiled this way" names
 //! the unique earlier exile in its sequence. A singular mention needs a
 //! single-object producer.
@@ -30,6 +31,16 @@ fn bare_permanent_filter(filter: &ast::ObjectFilter) -> bool {
         ["types"] => matches!(filter.types.as_deref(), Some([kind]) if kind == "creature"),
         _ => false,
     }
+}
+
+/// A land result needs a land-producing step, proved at its recipient.
+pub(crate) fn land_mention(object: &ast::ObjectRef) -> Option<bool> {
+    let ast::ObjectRef::That(mention) = object else {
+        return None;
+    };
+    (present_fields(&mention.filter) == ["types"]
+        && matches!(mention.filter.types.as_deref(), Some([kind]) if kind == "land"))
+    .then_some(mention.plural.is_some())
 }
 
 /// A direct result mention, classified by printed number and noun.
@@ -144,6 +155,93 @@ pub(super) fn step_result(
         },
     };
     Ok(Some((set, produced.slot)))
+}
+
+/// CR 400.7j, 608.2c: a permanent named by the block account, even
+/// across a shuffle or after the preceding moves joined into one Seq.
+pub(super) fn battlefield_result(
+    cx: &mut StepCx<'_>,
+    object: &ast::ObjectRef,
+) -> Result<Option<SetExpr>, Failure> {
+    let Some(path) = crate::references::objects_step(object) else {
+        return Ok(None);
+    };
+    let instructions = &cx.program.instructions;
+    let (index, member) = if let Some(index) = crate::references::instruction_of(&path) {
+        (index, None)
+    } else if let Some((index, member)) = crate::references::member_enclosing(&path) {
+        (index, Some(member))
+    } else {
+        return Ok(None);
+    };
+    let Some((producer, after)) = instructions
+        .get(index..)
+        .and_then(|tail| tail.split_first())
+    else {
+        return Ok(None);
+    };
+    if index < cx.floor.instructions || producer.source_block() != cx.source_block {
+        return Ok(None);
+    }
+    let (verb, step, earlier) = match (producer, member) {
+        (
+            Instruction::Kernel {
+                node: kir::Node::Seq(nodes),
+                ..
+            },
+            Some(at),
+        ) if at + 1 == nodes.len() => (nodes[at].verb(), at, &nodes[..at]),
+        (_, None) => (producer.verb(), 0, &[][..]),
+        _ => return Ok(None),
+    };
+    let Some(verb) = verb else { return Ok(None) };
+    if !kir::battlefield_producer(verb, earlier) {
+        return Ok(None);
+    }
+    // A search run consumes the printed move and emits its own shuffle.
+    // No unrelated instruction may intervene.
+    match (verb, after) {
+        (Verb::Search { player, .. }, [shuffle])
+            if shuffle.source_block() == cx.source_block
+                && matches!(shuffle.verb(), Some(Verb::Shuffle { player: actor }) if actor == player) =>
+            {}
+        (Verb::Move { .. } | Verb::CreateTokens { .. }, []) => {}
+        _ => return Ok(None),
+    }
+    let single = match verb {
+        Verb::CreateTokens { count, .. } => count.as_fixed() == Some(&Quantity::from(1)),
+        _ => true,
+    };
+    let plural = match object {
+        ast::ObjectRef::It(_) => false,
+        ast::ObjectRef::Them(_) => true,
+        ast::ObjectRef::That(mention)
+            if present_fields(&mention.filter) == ["cls"]
+                && (mention.filter.cls == Some(ast::ObjectFilterCls::Permanent)
+                    || (mention.filter.cls == Some(ast::ObjectFilterCls::Token)
+                        && matches!(verb, Verb::CreateTokens { .. }))) =>
+        {
+            mention.plural.is_some()
+        }
+        _ if matches!(verb, Verb::Search { search, .. }
+            if search.filter.0.contains(&Atom::Type { kind: CardKind::Land })) =>
+        {
+            land_mention(object).ok_or_else(|| operand("result", "battlefield_noun"))?
+        }
+        _ => return Err(operand("result", "battlefield_noun")),
+    };
+    if single == plural {
+        return Err(operand("result", "movement_cardinality"));
+    }
+    if cx.result_from.is_some_and(|prior| prior != index) {
+        return Err(operand("result", "multiple_projections"));
+    }
+    cx.result_from = Some(index);
+    Ok(Some(SetExpr::LiveResult {
+        step: u32::try_from(step).map_err(|_| operand("result", "member_index"))?,
+        zone: kir::ResultZone::Battlefield,
+        filter: Pred::default(),
+    }))
 }
 
 /// CR 611.2c, 608.2c: a grant's "they" ("They gain haste until end of
@@ -362,14 +460,7 @@ impl Produced {
                     selected: false,
                 });
             }
-            Verb::Move {
-                to: Destination::Exile { .. },
-                what,
-            } => (Read::Live(kir::ResultZone::Exile), what),
-            Verb::Move {
-                to: Destination::Battlefield { .. },
-                what,
-            } => (Read::Live(kir::ResultZone::Battlefield), what),
+            Verb::Move { what, to } => (Read::Live(kir::move_result_zone(to)?), what),
             // CR 111.1: the tokens the step created, however many a
             // replacement made (CR 614.1).
             Verb::CreateTokens { count, .. } => {

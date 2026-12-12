@@ -1,5 +1,5 @@
 use super::*;
-use mtg_contracts::kir::{ChoiceDomain, ColorsValue, Stat, ValueDomain};
+use mtg_contracts::kir::{self, ChoiceDomain, ColorsValue, Stat, ValueDomain};
 
 impl RulesTxn {
     #[inline]
@@ -267,6 +267,14 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                                 announced_x.as_ref(),
                             )
                             && txn.valid_continuous_capture(e, what, targets)
+                            && match what {
+                                SetExpr::LiveResult {
+                                    step,
+                                    zone: kir::ResultZone::Battlefield,
+                                    ..
+                                } => battlefield_capture(txn, e, root, *step, targets),
+                                _ => true,
+                            }
                             && (!changes
                                 .iter()
                                 .any(|c| matches!(c, Change::Controller { .. }))
@@ -990,6 +998,72 @@ fn captured_by_sibling(txn: &RulesTxn, effect: &ResolvedEffect, targets: &[Objec
         })
 }
 
+/// CR 400.7j, 611.2c: reconstruct the producing sibling, never today's
+/// set. A guarded action's child is part of its durable address.
+fn battlefield_capture(
+    txn: &RulesTxn,
+    effect: &ResolvedEffect,
+    root: &Node,
+    step: u32,
+    targets: &[ObjectId],
+) -> bool {
+    let origin = &effect.origin;
+    let mut path = origin.path.clone();
+    let nodes = loop {
+        let Some(reader) = path.pop() else {
+            return false;
+        };
+        match root.performed_once_at(&path) {
+            Some(Node::Seq(nodes)) if step < reader => break nodes,
+            Some(
+                Node::If { .. }
+                | Node::Optional { .. }
+                | Node::IfPays { .. }
+                | Node::UnlessPays { .. },
+            ) => {}
+            _ => return false,
+        }
+    };
+    let Some((producer, child)) = nodes.get(step as usize).and_then(kir::step_producer_verb) else {
+        return false;
+    };
+    path.push(step);
+    path.extend(child);
+    if !kir::battlefield_producer(producer, &nodes[..step as usize])
+        || root.performed_once_at(&path).is_none()
+    {
+        return false;
+    }
+    if let Verb::CreateTokens { token, .. } = producer {
+        return resolution_triggers::created_members_match(
+            txn,
+            &tokens::TokenOrigin {
+                stack_id: origin.stack_id,
+                key: origin.source_key,
+                instruction: origin.cursor,
+                path,
+            },
+            origin.source,
+            origin.controller,
+            token,
+            targets,
+        );
+    }
+    let [successor] = targets else { return false };
+    if successor.incarnation == 0 {
+        return false;
+    }
+    let rules = &txn.state.rules;
+    let owner = rules.cards[&successor.card].owner;
+    // History rotates after the previous turn. Replay or the committed
+    // snapshot digest binds older arrivals to their original invocation.
+    let turn = effect.duration.turn;
+    turn < rules.turn.number.saturating_sub(1)
+        || rules
+            .history
+            .confirms_entry(turn, producer, owner, *successor, None)
+}
+
 fn valid_continuous_capture(
     txn: &RulesTxn,
     effect: &ResolvedEffect,
@@ -1044,6 +1118,19 @@ fn valid_continuous_capture(
             // captures one event object. Replay proves its exact identity.
             SetExpr::Captured {} => targets.len() == 1,
             SetExpr::LiveResult { .. } if exiled => true,
+            SetExpr::LiveResult {
+                zone: kir::ResultZone::Battlefield,
+                ..
+            } => {
+                targets.windows(2).all(|pair| pair[0] < pair[1])
+                    && targets.iter().enumerate().all(|(index, &id)| {
+                        // Retired handles are authenticated by replay. An
+                        // active handle belongs to this exact incarnation.
+                        txn.current(id).is_err()
+                            || (txn.zone(id) == Some(Zone::Battlefield)
+                                && valid_move_incarnation(txn, effect, id, index))
+                    })
+            }
             // CR 115.3, 608.2b: distinct members of the announced group, at
             // most one per slot, or any number from a variable occurrence's
             // sole slot (CR 601.2c).

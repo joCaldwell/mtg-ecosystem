@@ -1463,6 +1463,7 @@ impl ModeCost {
             [CostTerm::TapSource] => refuse("tap_source"),
             [CostTerm::Object { .. }] => refuse("object_source"),
             [CostTerm::PayLife { .. }] => refuse("pay_life"),
+            [CostTerm::RemovePlayerCounters { .. }] => refuse("remove_player_counters"),
             [CostTerm::RemoveSourceCounters { .. }] => refuse("remove_source_counters"),
             [CostTerm::Loyalty { .. }] => refuse("loyalty"),
             _ => refuse("multiple"),
@@ -3008,7 +3009,15 @@ impl Definition {
                 }
             } else if terms.has_source_object_cost(ChosenCostAction::Discard) {
                 Capability::DiscardSourceCostV1
-            } else if terms.has_source_object_cost(ChosenCostAction::EXILE_FROM_GRAVEYARD) {
+            } else if terms.exiles_source() {
+                if ability.functioning_zone == FunctioningZone::Battlefield {
+                    if terms.taps_source() {
+                        set.insert(Capability::TapSourceCostV1);
+                    }
+                    if terms.mana().is_some() {
+                        set.insert(Capability::ManaActivationCostV1);
+                    }
+                }
                 Capability::ExileSourceCostV1
             } else if terms.tap_life_sacrifice() {
                 set.extend([

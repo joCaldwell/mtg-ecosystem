@@ -10,6 +10,7 @@
 //! the players who actually drew (CR 101.4, 121.2c, 608.2e).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
+mod attach;
 mod execution;
 mod inspect;
 mod queries;
@@ -270,8 +271,8 @@ enum AskKind {
     ObjectPayment {
         payer: PlayerId,
     },
-    #[serde(rename = "life")]
-    PayLife {
+    #[serde(rename = "scalar_payment")]
+    ScalarPayment {
         payer: PlayerId,
         amount: Quantity,
     },
@@ -663,7 +664,7 @@ impl Task {
             | Stage::Ask(AskKind::PickPlayers { chooser, .. }) => Some(chooser),
             Stage::Ask(AskKind::OptionalDraws { ref remaining, .. })
             | Stage::Ask(AskKind::Vote { ref remaining, .. }) => remaining.first().copied(),
-            Stage::Ask(AskKind::PayLife { payer, .. })
+            Stage::Ask(AskKind::ScalarPayment { payer, .. })
             | Stage::Ask(AskKind::ObjectPayment { payer }) => Some(payer),
         }
     }

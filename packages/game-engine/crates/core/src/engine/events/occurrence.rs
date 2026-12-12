@@ -675,6 +675,23 @@ fn apply_occurrence_leaf(
                 movement,
             )?
         }
+        ProposedEvent::RemovePlayerCounters {
+            player,
+            counter,
+            amount,
+        } => {
+            if !matches!(
+                authority,
+                BatchAuthority::BoundPayment(_) | BatchAuthority::ScalarPayment
+            ) || !_txn.can_pay_counters(*player, *counter, amount)
+            {
+                return Err("unpayable player counter cost".into());
+            }
+            _txn.rules_mut().players[player.0 as usize]
+                .energy_counters
+                .subtract(amount);
+            EventFacts::default()
+        }
         ProposedEvent::GivePlayerCounters {
             player,
             poison,

@@ -543,9 +543,8 @@ fn reviewed_stack_activation(a: &crate::ActivatedAbility) -> bool {
         && a.restriction.is_none()
         && !crate::cycling::typecycling_activation(a)
         && !crate::cycling::hand_discard_draw_activation(a)
-        && !a
-            .cost
-            .has_source_object_cost(ChosenCostAction::EXILE_FROM_GRAVEYARD)
+        && !a.cost.exiles_source()
+        && a.cost.energy().is_none()
         && a.cost.removed_counters().is_none()
         && (a.cost.life().is_none() || a.cost.tap_life_sacrifice())
         && a.cost.chosen().is_none_or(|cost| {

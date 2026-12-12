@@ -594,6 +594,23 @@ const SEARCH: VerbSignature = VerbSignature {
     distribution: Distribution::CollectThenSimultaneous,
     ..SHUFFLE
 };
+const SEARCH_ENTRY: VerbSignature = VerbSignature {
+    projections: &[StepRole::Objects],
+    object_result_read: ObjectUse::ActOnLiveIncarnation,
+    ..SEARCH
+};
+
+impl SearchSpec {
+    /// CR 400.7j, 701.23: one public arrival. Hand and graveyard choices,
+    /// grouped finds and split destinations have no such projection.
+    pub fn battlefield_result(&self) -> bool {
+        self.from == SelectionZone::Library
+            && matches!(self.to, Destination::Battlefield { .. })
+            && self.group.is_none()
+            && self.maximum.as_fixed() == Some(&Quantity::from(1))
+    }
+}
+
 const PARTITION_LIBRARY: VerbSignature = VerbSignature {
     verb: EvaluatedVerb::PartitionLibrary,
     slots: SEARCH.slots,
@@ -963,7 +980,12 @@ impl Verb {
             Self::Counter { what } => Some((&COUNTER, Evaluated::Counter { what })),
             Self::Shuffle { player } => Some((&SHUFFLE, Evaluated::Shuffle { player })),
             Self::Search { player, search } => {
-                Some((&SEARCH, Evaluated::Search { player, search }))
+                let signature = if search.battlefield_result() {
+                    &SEARCH_ENTRY
+                } else {
+                    &SEARCH
+                };
+                Some((signature, Evaluated::Search { player, search }))
             }
             Self::PartitionLibraryTop {
                 player,
@@ -1299,6 +1321,60 @@ impl PerformedRejection {
     }
 }
 
+/// CR 400.7j: a singleton stays at most one through a return from exile.
+fn singleton_movement(what: &SetExpr, earlier: &[Node]) -> bool {
+    match what {
+        SetExpr::One {
+            object:
+                Ref::Target { .. }
+                | Ref::Source
+                | Ref::EventObject {
+                    role: EventObjectRole::ZoneChangeSuccessor,
+                },
+        } => true,
+        SetExpr::LiveResult {
+            step,
+            zone: ResultZone::Exile,
+            ..
+        } => matches!(
+            earlier.get(*step as usize).and_then(step_producer_verb),
+            Some((
+                Verb::Move {
+                    what: SetExpr::One { .. },
+                    to: Destination::Exile { .. }
+                },
+                _
+            ))
+        ),
+        _ => false,
+    }
+}
+
+/// CR 400.7j, 611.2c, 701.7: origins that can prove a complete
+/// battlefield capture after resolution. The token controller is retained
+/// as the creating effect's controller. Search keeps its own admission.
+pub fn battlefield_producer(verb: &Verb, earlier: &[Node]) -> bool {
+    match verb {
+        Verb::Search { search, .. } => search.battlefield_result(),
+        Verb::Move { what, to } => {
+            move_result_zone(to) == Some(ResultZone::Battlefield)
+                && singleton_movement(what, earlier)
+        }
+        Verb::CreateTokens { controller, .. } => controller.is_you(),
+        _ => false,
+    }
+}
+
+/// CR 400.7j, 614.6: the public successor zone of a plain move.
+/// Eligibility to read that successor is checked separately.
+pub fn move_result_zone(to: &Destination) -> Option<ResultZone> {
+    match to {
+        Destination::Exile { .. } => Some(ResultZone::Exile),
+        Destination::Battlefield { .. } => Some(ResultZone::Battlefield),
+        _ => None,
+    }
+}
+
 /// CR 603.12, 603.12a: the action `node` performs, when "When you do"
 /// may read it as the trigger event: the ability controller's own direct
 /// or optional action whose result amount counts how much of it happened.
@@ -1330,10 +1406,7 @@ pub fn performed_producer(node: &Node) -> Result<&Verb, PerformedRejection> {
         Verb::CreateTokens { controller, .. } => controller.is_you(),
         Verb::Mill { player, .. } | Verb::Sacrifice { player, .. } => player.is_you(),
         // CR 608.2c: the resolving ability's controller moves it.
-        Verb::Move {
-            to: Destination::Exile { .. } | Destination::Battlefield { .. },
-            ..
-        } => true,
+        Verb::Move { to, .. } if move_result_zone(to).is_some() => true,
         _ => return Err(PerformedRejection::Verb),
     };
     if own {
@@ -1391,6 +1464,8 @@ pub fn optional_feasible(node: &Node) -> bool {
             otherwise: None,
             ..
         } => optional_feasible(then),
+        // CR 608.2d, 701.3: core tests both resolved objects together.
+        node if node.attachment_operands().is_some() => true,
         // CR 707.10: the copier is live and the copied object is present.
         Node::Do(Verb::CopyStackObject { .. }) => true,
         // CR 608.2d: removal requires the chosen object to have the counters.

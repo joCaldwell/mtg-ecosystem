@@ -7,6 +7,8 @@ use super::*;
 use crate::step_shape::{PlainMove, is_evaluated, plain_move, reads_x};
 
 mod add_phases;
+mod attach;
+pub(crate) use attach::attach_to_result;
 pub(crate) mod card_result;
 mod choose_object;
 mod coin;
@@ -1762,6 +1764,10 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
                 keyword_actions::time_travel,
             )
         }
+        E::Attach(e) => {
+            reads_only(s, &["who", "what", "to"])?;
+            attach::lower(cx, e)
+        }
         E::Fight(e) => {
             reads_only(s, &["a", "b"])?;
             keyword_actions::fight(cx, &e.a, &e.b)
@@ -1994,7 +2000,6 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         | E::Variant32(_)
         | E::BecomeStatus(_)
         | E::SetDayNight(_)
-        | E::Attach(_)
         | E::Unattach(_)
         | E::OptionalGroup(_)
         | E::RepeatProcess(_)

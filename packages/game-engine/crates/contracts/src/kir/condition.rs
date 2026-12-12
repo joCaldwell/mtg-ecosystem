@@ -828,10 +828,10 @@ fn committed_cast<'a>(
 
 fn departure_role(pattern: &EventPattern, role: super::EventObjectRole) -> Result<(), KirError> {
     require(
-        matches!(
+        (matches!(
             role,
             super::EventObjectRole::Died | super::EventObjectRole::LeftBattlefield
-        ) && pattern.supplies_object(role)
+        ) && pattern.supplies_object(role))
             || pattern.may_supply_object(role),
         "departure_role",
     )

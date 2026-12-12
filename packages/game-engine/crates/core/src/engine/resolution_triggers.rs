@@ -1332,7 +1332,7 @@ fn resolution_capture_members(txn: &RulesTxn, frame: &Resolving) -> Result<Vec<O
 
 /// CR 111.1, 603.7c, 607.3: read the exact ordered result of the producing
 /// instruction. Identity rows remain available after any members cease to exist.
-fn created_members_match(
+pub(super) fn created_members_match(
     txn: &RulesTxn,
     origin: &TokenOrigin,
     source: ObjectId,
@@ -1859,9 +1859,7 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
                 else {
                     return Err("reflexive trigger is missing performed evidence".into());
                 };
-                use mtg_contracts::kir::{
-                    Atom, Destination, EventObjectRole, EventPattern, Ref, SetExpr, Verb,
-                };
+                use mtg_contracts::kir::{Atom, EventObjectRole, EventPattern, Ref, SetExpr, Verb};
                 let Node::Seq(nodes) = txn.resolution_trigger_root(row)? else {
                     return Err("reflexive trigger without its sequence".into());
                 };
@@ -1893,24 +1891,16 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
                 let Some(movement) = movement else {
                     continue;
                 };
-                let expected = match verb {
-                    Verb::Move {
-                        to: Destination::Exile { .. },
-                        ..
-                    } => Zone::Exile,
-                    Verb::Move {
-                        to: Destination::Battlefield { .. },
-                        ..
-                    } => Zone::Battlefield,
-                    _ => return Err("reflexive movement without a result zone".into()),
-                };
                 let Verb::Move {
                     what: SetExpr::One { object },
-                    ..
+                    to,
                 } = verb
                 else {
                     return Err("reflexive movement without its producer".into());
                 };
+                let expected = RulesTxn::result_zone(
+                    kir::move_result_zone(to).ok_or("reflexive movement without a result zone")?,
+                );
                 let matching_subject = match object {
                     Ref::Source => movement.previous == row.card_source()?,
                     Ref::EventObject {

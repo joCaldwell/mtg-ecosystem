@@ -1046,6 +1046,7 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
                 | E::GetEmblem(_)
                 | E::AdditionalLandPlays(_)
                 | E::Amass(_)
+                | E::Attach(_)
                 | E::Become(_)
                 | E::UntapStepSuppression(_)
                 | E::Cant(_)
@@ -1309,6 +1310,7 @@ fn admitted_cost(cost: &ast::Cost) -> bool {
             | C::Blight(_)
             | C::Exile(_)
             | C::Mana(_)
+            | C::Energy(_)
             | C::PayLife(_)
             | C::PutCounters(_)
             | C::RemoveCounters(_)
@@ -1737,11 +1739,28 @@ struct Walker<'a> {
     out: Vec<RefEntry>,
 }
 
+/// CR 700.2, 706.3a–b: a mode or a die result has its own list of
+/// instructions. Results from a different row cannot be antecedents.
+fn instruction_scope(path: &str) -> (&str, &str) {
+    let (mode, local) = mode_split(path);
+    if let Some((_, row)) = local.rsplit_once("/table/rows/")
+        && let Some((_, rest)) = index(row)
+    {
+        return path.split_at(path.len() - rest.len());
+    }
+    (mode, local)
+}
+
 /// CR 700.2: whether the objects of an instruction at `at` can be what
 /// `path`'s reference names: an instruction in another mode of the same
 /// modal choice cannot, even when that mode ran first.
 fn in_scope(at: &str, path: &str) -> bool {
-    let (mode, _) = mode_split(at);
+    let (mode, _) = instruction_scope(at);
+    if mode.contains("/table/rows/") {
+        return path
+            .strip_prefix(mode)
+            .is_some_and(|rest| rest.starts_with('/'));
+    }
     let Some(options) = mode.rfind("/options/") else {
         return true;
     };
@@ -2281,7 +2300,8 @@ fn refs(
 /// sentence, or a later step of its sentence. Within one mode the order is
 /// the mode's own sentences' (CR 700.2, 608.2c).
 fn after(step: &str, path: &str) -> bool {
-    let ((step_mode, step_local), (path_mode, path_local)) = (mode_split(step), mode_split(path));
+    let ((step_mode, step_local), (path_mode, path_local)) =
+        (instruction_scope(step), instruction_scope(path));
     if !step_mode.is_empty() && step_mode == path_mode {
         return after(step_local, path_local);
     }
@@ -4219,8 +4239,7 @@ impl<'a> Walker<'a> {
         }
         // Later pronouns may name what this instruction introduced, or the
         // new object a moved one became (CR 400.7).
-        // A mode's sentence is an instruction of its own (CR 700.2).
-        let (_, local) = mode_split(path);
+        let (_, local) = instruction_scope(path);
         if !local.is_empty()
             && step_of(local) == Some(local)
             && let Some(produced) = effect.and_then(evidence::produced)
@@ -4862,7 +4881,7 @@ fn spans(
 /// | a mana symbol (`{2}`, `{G}`, `{C}`, `{S}`, `{X}`, hybrid `{W/B}`, `{2/U}`, Phyrexian `{U/P}`) | one entry of a `symbols` array, spelled as printed |
 /// | one plain mana symbol opening a spent-to-cast condition | that condition's color and minimum of one |
 /// | `{T}` | a `tap-self` cost |
-/// | `{E}` | one unit of a fixed `get-counters` energy count |
+/// | `{E}` | one unit of a fixed energy award or payment |
 /// | "two" … "ten" before a symbol | that many of it ("Add six {G}") |
 ///
 /// An "… instead" sentence folded onto a self-replacement step prints its
@@ -5045,6 +5064,37 @@ fn spent_mana_symbol(check: Option<turn_facts::Check>, symbol: &str) -> bool {
     };
     value == Quantity::from(1)
         && ingest::mana_cost(symbol).is_ok_and(|cost| cost.colored == [color])
+}
+
+/// CR 107.14. Prove the whole Pay clause independently of any award.
+pub(super) fn energy_clause(term: &str, cost: &ast::CostEnergy) -> bool {
+    let Some(body) = term.strip_prefix("Pay ") else {
+        return false;
+    };
+    let ast::Amount::Fixed(n) = cost.amount.as_ref() else {
+        return false;
+    };
+    let Some((word, rest)) = body.split_once("{E}") else {
+        return false;
+    };
+    let count = if word.is_empty() {
+        if !rest.trim_start_matches("{E}").is_empty() {
+            return false;
+        }
+        1 + (rest.len() / 3) as u64
+    } else {
+        let Ok(factor) = symbol_factor(word) else {
+            return false;
+        };
+        if !rest.is_empty()
+            || factor == 1
+            || !word.trim_end().bytes().all(|b| b.is_ascii_alphabetic())
+        {
+            return false;
+        }
+        factor
+    };
+    u64::try_from(n.value) == Ok(count)
 }
 
 /// An exact printed count word immediately before a symbol. For non-ASCII
