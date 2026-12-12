@@ -552,9 +552,9 @@ impl Walker<'_> {
         {
             return Ok(false);
         }
-        // CR 700.2: another mode's objects are not this mode's.
-        let (option, _) = mode_split(path);
-        let (at_option, _) = mode_split(at);
+        // CR 700.2, 706.3a: only the chosen mode or row supplies objects.
+        let (option, _) = instruction_scope(path);
+        let (at_option, _) = instruction_scope(at);
         if !at_option.is_empty() && at_option != option {
             return Ok(false);
         }
@@ -580,6 +580,15 @@ impl Walker<'_> {
             {
                 return Ok(false);
             }
+        }
+        // CR 701.3a: the two sides of "attach ... to it" cannot
+        // name each other. Resolve the host from the preceding discourse.
+        if anaphor.it
+            && let Some(step) = path.strip_suffix("/to")
+            && at.strip_prefix(step) == Some("/what")
+            && matches!(self.paths.effect(step), Some(ast::Effect::Attach(_)))
+        {
+            return Ok(false);
         }
         // "It deals 3 damage to target opponent and 3 damage to …": a
         // recipient is not a later instruction's damage source "it"; "that
@@ -863,6 +872,12 @@ impl Walker<'_> {
                         if each.filter.cls == Some(ast::ObjectFilterCls::Spell)
                 );
         }
+        // CR 608.2f: "its controller" names the member of this loop.
+        if let Some(step) = at.strip_suffix("/each") {
+            return matches!(self.paths.effect(step), Some(ast::Effect::ForEach(_)))
+                && matches!(self.paths.object(at), Some(ast::ObjectRef::Each(_)))
+                && path.strip_prefix(step) == Some("/effects/0/steps/0/who/of");
+        }
         // CR 120.3, 608.2h: an instruction whose damage source is "each"
         // object is dealt by every member, each with its own amount and
         // recipients, so its other operands read the member dealing it.
@@ -938,8 +953,8 @@ impl Walker<'_> {
         grouped: bool,
     ) -> Proof<Option<Referent>> {
         let path = anaphor.path;
-        let (_, at_local) = mode_split(at);
-        let (_, path_local) = mode_split(path);
+        let (_, at_local) = instruction_scope(at);
+        let (_, path_local) = instruction_scope(path);
         // "Where X is ..." defines an amount of its own sentence's
         // instructions, which have not acted yet.
         let binding = path_local.split('/').nth(3) == Some("bindings");

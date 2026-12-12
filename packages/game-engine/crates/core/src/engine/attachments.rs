@@ -277,17 +277,18 @@ fn aura_enchants_player(definition: &Definition) -> bool {
 }
 fn attachment_legal(txn: &RulesTxn, source: ObjectId, target: ObjectId) -> Result<bool, String> {
     let definition = txn.copiable_definition(source)?;
-    // CR 301.5, 301.5c: Equipment attaches only to a creature, and an Equipment
-    // that's also a creature can't equip.
-    if definition.characteristics.subtypes == ["Equipment"] {
-        return Ok(!txn
-            .structural_characteristics(source)?
-            .has_type(CardKind::Creature)
-            && txn
-                .structural_characteristics(target)?
-                .has_type(CardKind::Creature));
+    // CR 301.5c, 303.4d: neither a creature nor a permanent that
+    // lost its attachment subtype can attach (no reconfigure admitted).
+    let current = txn.structural_characteristics(source)?;
+    if current.has_type(CardKind::Creature) {
+        return Ok(false);
     }
-    if definition.characteristics.has_supported_aura_subtypes() {
+    if current.has_subtype("Equipment") {
+        return Ok(txn
+            .structural_characteristics(target)?
+            .has_type(CardKind::Creature));
+    }
+    if current.has_subtype("Aura") && definition.characteristics.has_supported_aura_subtypes() {
         return txn.enchant_allows(definition, target, txn.current(source)?.controller);
     }
     Ok(false)
@@ -336,7 +337,11 @@ fn validate_attachment_state(txn: &RulesTxn) -> Result<(), String> {
         if usize::from(o.keyword_rank) >= txn.state.rules.players.len() {
             return Err("snapshot timestamp rank invariant".into());
         }
-        if o.keyword_timestamp.is_some() != (o.zone == Zone::Battlefield)
+        let needs_timestamp = o.zone == Zone::Battlefield
+            || matches!(o.zone, Zone::Graveyard { .. })
+                && ability_layers::graveyard_grantor(txn.physical_definition(o.id.card)?);
+        if o.keyword_timestamp.is_some() != needs_timestamp
+            || (o.zone != Zone::Battlefield && o.battlefield_entry_timestamp.is_some())
             || o.keyword_timestamp.is_some_and(|t| !timestamps.contains(t))
             || o.battlefield_entry_timestamp.is_some() != o.battlefield_entry_turn.is_some()
             || o.battlefield_entry_timestamp
@@ -500,7 +505,8 @@ fn creature_restrictions_with_sources<'a>(
             R::CantBlock => Some(CreatureRestriction::CantBlock),
             R::CantAttackOrBlock => Some(CreatureRestriction::CantAttackOrBlock),
             R::CantBeBlocked => Some(CreatureRestriction::CantBeBlocked),
-            R::AttackEachCombat
+            R::Designated(_)
+            | R::AttackEachCombat
             | R::AttackAsThoughNoDefender
             | R::AssignCombatDamageWithToughness
             | R::AdditionalBlocks(_)

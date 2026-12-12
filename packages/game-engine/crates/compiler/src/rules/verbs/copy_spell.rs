@@ -23,11 +23,7 @@ pub(super) fn lower(
         None => false,
         Some(_) => return Err(step("copy-stack-object", "retarget_chooser")),
     };
-    let count = kir::Amount::fixed(i64::from(
-        fixed_count(&effect.count)
-            .filter(|count| *count > 0)
-            .ok_or_else(|| step("copy-stack-object", "count"))?,
-    ));
+    let count = pilot_amount(cx, &effect.count)?;
     let node = kir::Node::Do(Verb::CopyStackObject {
         what,
         copier: copier.clone(),

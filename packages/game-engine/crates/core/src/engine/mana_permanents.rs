@@ -240,6 +240,9 @@ testkit_fields! {
         /// CR 118.3, 605.3b: production reads the exact settled cost.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub counter_removal: Option<PaidCounterRemoval>,
+        /// CR 107.14, 734.1. The payer and ability slot belong to this receipt.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub energy_payment: Option<PaidEnergy>,
         /// CR 605.3a: the ability this receipt's activation used.
         pub ability: ManaAbilityIdentity<ObjectId, crate::EffectKey>,
         /// CR 734.1: every actual its costs published. A reversal removes
@@ -255,6 +258,15 @@ testkit_fields! {
         pub ledger: LedgerDelta,
     }
 
+}
+
+testkit_fields! {
+    #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct PaidEnergy {
+        pub amount: Quantity,
+        pub event: EventId,
+    }
 }
 
 testkit_fields! {
@@ -450,6 +462,22 @@ fn validate_mana_receipt_ability(
     txn: &RulesTxn,
     receipt: &ManaActivationReceipt,
 ) -> Result<(), String> {
+    let printed = txn.mana_receipt_printed_ability(receipt);
+    if receipt.energy_payment.as_ref().map(|p| &p.amount)
+        != printed.as_ref().and_then(|a| a.costs.energy())
+        || receipt.energy_payment.as_ref().is_some_and(|paid| {
+            receipt.player != receipt.source.controller
+                || receipt.source.tapped
+                || receipt.cost_events.len() != 2
+                || !receipt.cost_events.contains(&paid.event)
+                || receipt.own_tap.as_ref().is_none_or(|tap| {
+                    tap.occurrence == paid.event.occurrence
+                        || tap.occurrence.batch != paid.event.occurrence.batch
+                })
+        })
+    {
+        return Err("mana receipt energy payment mismatch".into());
+    }
     let named = match receipt.ability {
         ManaAbilityIdentity::Intrinsic { color } => {
             receipt.source.characteristics.has_type(CardKind::Land)

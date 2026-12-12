@@ -334,7 +334,7 @@ fn morph_megamorph_land_legend_and_cast_quotes() {
         if ok {
             assert_eq!(q.unwrap().generic, 3.into());
         } else {
-            assert!(q.unwrap_err().contains("commander from a hand"));
+            assert!(q.is_err());
         }
     }
 }

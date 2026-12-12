@@ -282,7 +282,7 @@ fn step_order(txn: &RulesTxn, task: &Task) -> Result<Vec<(u32, u32)>, String> {
     let mut member = None;
     for &index in &task.path {
         let iteration = match txn.node_at(&prefix)?.0 {
-            Node::ForEach { .. } if distributed && prefix.path.is_empty() => {
+            Node::ForEach { .. } if distributed => {
                 member = iterations.next();
                 if players
                     && member.is_some_and(|ordinal| {
@@ -331,6 +331,10 @@ fn step_order(txn: &RulesTxn, task: &Task) -> Result<Vec<(u32, u32)>, String> {
     // just performed and precedes the next pass.
     if let Stage::Repeat { iteration, .. } = task.stage {
         order.extend([(0, iteration), (u32::MAX, 0)]);
+    }
+    // A completion follows every descendant of this action.
+    if matches!(task.stage, Stage::FinishAction { .. }) {
+        order.push((u32::MAX, 0));
     }
     Ok(order)
 }
@@ -458,14 +462,20 @@ fn validate_step_address(txn: &RulesTxn, task: &Task) -> Result<(), String> {
                 {
                     return Err("invalid chosen value binding".into());
                 }
-                let bound = if matches!(kind, kir::ValueDomain::Colors { .. }) {
+                let bound = if matches!(kind, kir::ValueDomain::CounterKind) {
+                    if !matches!(task.bindings.get(var),Some(Binding::Value(kir::ChosenValue::CounterKind{counter})) if prefix.movable_kinds(txn)?.contains(counter))
+                    {
+                        return Err("invalid counter selection".into());
+                    }
+                    kir::RefKind::CounterKind
+                } else if matches!(kind, kir::ValueDomain::Colors { .. }) {
                     kir::RefKind::ChosenColors
                 } else {
                     kir::RefKind::ChosenValue
                 };
                 scope.insert(*var, bound);
             }
-            Node::Choose {
+            node @ Node::Choose {
                 var,
                 chooser,
                 domain:
@@ -474,6 +484,18 @@ fn validate_step_address(txn: &RulesTxn, task: &Task) -> Result<(), String> {
                     },
                 ..
             } => {
+                // CR 608.2d: a bound attachment or host came from the
+                // legal pairs, even after the question was answered.
+                if node.attachment_operands().is_some() {
+                    let Some(Binding::Objects(chosen)) = task.bindings.get(var) else {
+                        return Err("missing attachment binding".into());
+                    };
+                    if !matches!(chosen.as_slice(), [id] if super::super::attach::pick(txn, &prefix, node)?
+                        .is_some_and(|(_, candidates)| candidates.contains(id)))
+                    {
+                        return Err("invalid attachment binding".into());
+                    }
+                }
                 // CR 608.2d: a random pick takes at most its fixed count.
                 if matches!(chooser, kir::ChoiceBy::Random { .. })
                     && !matches!(task.bindings.get(var), Some(Binding::Objects(objects))
@@ -502,6 +524,10 @@ fn validate_step_address(txn: &RulesTxn, task: &Task) -> Result<(), String> {
                     return Err("invalid payment X binding".into());
                 }
                 scope.insert(*var, kir::RefKind::Number);
+            }
+            Node::Perform { actor, .. } => {
+                task.action_parent(txn)?.ok_or("unbound keyword action")?;
+                scope.insert(*actor, kir::RefKind::Player);
             }
             Node::Inspect { var, source, .. } => {
                 scope.insert(*var, kir::RefKind::Inspected);
@@ -538,7 +564,9 @@ fn validate_step_address(txn: &RulesTxn, task: &Task) -> Result<(), String> {
                     && objects.iter().collect::<BTreeSet<_>>().len() == objects.len()
             }
             Some(Binding::Value(value)) => {
-                kind == if matches!(value, kir::ChosenValue::Colors { .. }) {
+                kind == if matches!(value, kir::ChosenValue::CounterKind { .. }) {
+                    kir::RefKind::CounterKind
+                } else if matches!(value, kir::ChosenValue::Colors { .. }) {
                     kir::RefKind::ChosenColors
                 } else {
                     kir::RefKind::ChosenValue
@@ -673,6 +701,7 @@ fn validate_saved_step_results(
         }
         txn.validate_result(result, first_batch, signature.verb)?;
         if let Some(verb) = node.verb() {
+            validate_battlefield_result(txn, &address, verb, result)?;
             let group = kir::group_movement_player(verb).or_else(|| match verb {
                 Verb::Draw { player, .. }
                     if *player == PlayerExpr::EachPlayer || player.is_opponents_of_you() =>
@@ -690,6 +719,135 @@ fn validate_saved_step_results(
         {
             validate_member_discard(txn, &address, domain, result)?;
         }
+    }
+    Ok(())
+}
+
+/// CR 400.7j, 611.2c: a saved arrival must have settled, and a
+/// continuous step reports exactly the identities it captured.
+fn validate_battlefield_result(
+    txn: &RulesTxn,
+    task: &Task,
+    verb: &Verb,
+    result: &StepResult,
+) -> Result<(), String> {
+    let rules = &txn.state.rules;
+    let count = result.objects.len();
+    match verb {
+        Verb::Search { search, .. } => {
+            if !search.battlefield_result()
+                || count > 1
+                || result.players.len() != count
+                || result.objects.iter().any(|o| {
+                    o.public_card.is_some()
+                        || o.last_known.is_some()
+                        || result.players != [o.controller_before]
+                        || rules.cards[&o.prior.card].owner != o.controller_before
+                })
+            {
+                return Err("invalid searched battlefield result".into());
+            }
+        }
+        Verb::Move {
+            what,
+            to: Destination::Battlefield { .. },
+        } => match what {
+            SetExpr::LiveResult {
+                step,
+                zone: ResultZone::Exile,
+                ..
+            } => {
+                let earlier = txn.read_step_result(task, *step)?;
+                for object in &result.objects {
+                    if !earlier.is_some_and(|prior| {
+                        prior.objects.iter().any(|member| {
+                            member.destination == Some(Zone::Exile)
+                                && member.successor == Some(object.prior)
+                        })
+                    }) {
+                        return Err("return outside its exiled result".into());
+                    }
+                }
+            }
+            SetExpr::One {
+                object: Ref::Target { .. } | Ref::Source | Ref::EventObject { .. },
+            } => {
+                if count > 1 {
+                    return Err("multiple arrivals for one move".into());
+                }
+            }
+            _ => return Ok(()),
+        },
+        Verb::Continuous {
+            what:
+                SetExpr::LiveResult {
+                    zone: ResultZone::Battlefield,
+                    ..
+                },
+            until,
+            ..
+        } => return validate_captured_result(txn, task, until, result),
+        _ => return Ok(()),
+    }
+    if result.events.len() != count || result.amount != Some(Quantity::from(count as i64)) {
+        return Err("invalid battlefield arrival count".into());
+    }
+    for (event, object) in result.events.iter().zip(&result.objects) {
+        let successor = object.successor.ok_or("missing battlefield successor")?;
+        let owner = rules.cards[&object.prior.card].owner;
+        if object.destination != Some(Zone::Battlefield)
+            || !rules
+                .history
+                .confirms_entry(rules.turn.number, verb, owner, successor, Some(event))
+        {
+            return Err("unconfirmed step arrival".into());
+        }
+    }
+    Ok(())
+}
+
+/// CR 611.2c: a continuous instruction reports its exact captured set.
+fn validate_captured_result(
+    txn: &RulesTxn,
+    task: &Task,
+    until: &Until,
+    result: &StepResult,
+) -> Result<(), String> {
+    let frame = txn.kernel_root()?;
+    let rules = &txn.state.rules;
+    let capture = rules
+        .effects
+        .iter()
+        .chain(&rules.pending_effects)
+        .find(|effect| {
+            effect.origin.stack_id == frame.stack_id
+                && effect.origin.cursor == frame.cursor
+                && effect.origin.path == task.path
+        });
+    let matches = match capture.map(|effect| &effect.kind) {
+        Some(ResolvedEffectKind::Continuous { targets, .. }) => targets
+            .iter()
+            .copied()
+            .eq(result.objects.iter().map(|o| o.prior)),
+        // A bound can already have ended during the same resolution.
+        None => matches!(until, Until::AsLongAs { .. }),
+        _ => false,
+    };
+    if !matches
+        || result.objects.is_empty()
+        || result.amount != Some(Quantity::from(result.objects.len() as i64))
+        || !result.events.is_empty()
+        || !result.players.is_empty()
+        || result
+            .objects
+            .iter()
+            .any(|o| o.public_card.is_some() || o.last_known.is_some())
+        || !result
+            .objects
+            .windows(2)
+            .all(|pair| pair[0].prior < pair[1].prior)
+    {
+        return Err("invalid captured battlefield result".into());
     }
     Ok(())
 }
@@ -829,6 +987,7 @@ fn validate_result(
             | EvaluatedVerb::Mill
             | EvaluatedVerb::ExileLibraryTop
             | EvaluatedVerb::Move
+            | EvaluatedVerb::Search
             | EvaluatedVerb::Destroy
     );
     let rules = &txn.state.rules;

@@ -160,14 +160,34 @@ pub enum CardKind {
     Enchantment,
     Artifact,
     Planeswalker,
+    Kindred,
 }
 impl CardKind {
-    /// CR 205.2a: every card type the engine represents, in declaration
-    /// order. Kindred and battle cards are rejected at
-    /// admission, so a counted set of card types (Tarmogoyf's) is complete
-    /// over these. Representing another type adds a variant, which
-    /// [`CardKind::card_type_index`] then fails to compile without.
-    pub const CARD_TYPES: [CardKind; 7] = [
+    /// CR 308.1: a kindred card uses its other type for casting and resolution.
+    pub fn accepts_kindred(self) -> bool {
+        matches!(
+            self,
+            Self::Artifact | Self::Enchantment | Self::Instant | Self::Sorcery
+        )
+    }
+
+    /// CR 303.4, 205.3h,m: the Aura and optional Curse subtypes,
+    /// independent of a kindred enchantment's creature types.
+    pub fn supports_aura(self, additional: &[Self], subtypes: &[String]) -> bool {
+        let kindred = additional.contains(&Self::Kindred);
+        let mut types = subtypes
+            .iter()
+            .map(String::as_str)
+            .filter(|s| !kindred || !kir::is_creature_subtype(s));
+        self == Self::Enchantment
+            && types.next() == Some("Aura")
+            && matches!(types.next(), None | Some("Curse"))
+            && types.next().is_none()
+    }
+
+    /// CR 205.2a: all admitted card types in declaration order. Battle
+    /// remains outside the admitted set.
+    pub const CARD_TYPES: [CardKind; 8] = [
         Self::Land,
         Self::Creature,
         Self::Instant,
@@ -175,6 +195,7 @@ impl CardKind {
         Self::Enchantment,
         Self::Artifact,
         Self::Planeswalker,
+        Self::Kindred,
     ];
 
     /// This card type's position in [`CardKind::CARD_TYPES`]. Exhaustive,
@@ -188,6 +209,7 @@ impl CardKind {
             Self::Enchantment => 4,
             Self::Artifact => 5,
             Self::Planeswalker => 6,
+            Self::Kindred => 7,
         }
     }
 }
@@ -267,15 +289,11 @@ impl Characteristics {
         value
     }
 
-    /// CR 303.4, 205.3h: Aura supplies the attachment rule. Curse is an
-    /// additional printed subtype with no intrinsic rule.
+    /// CR 303.4, 205.3c,h,m: creature types on a kindred Aura are
+    /// independent of its enchantment subtypes.
     pub fn has_supported_aura_subtypes(&self) -> bool {
-        self.kind == CardKind::Enchantment
-            && match self.subtypes.as_slice() {
-                [aura] => aura == "Aura",
-                [aura, curse] => aura == "Aura" && curse == "Curse",
-                _ => false,
-            }
+        self.kind
+            .supports_aura(&self.additional_types, &self.subtypes)
     }
 
     fn is_attachment(&self) -> bool {
@@ -315,13 +333,15 @@ impl Characteristics {
         self.kind == kind || self.additional_types.contains(&kind)
     }
 
-    /// Whether `subtype` is one of this object's subtypes. An object that
-    /// is every creature type has each CR 205.3m creature type while it is a
-    /// creature (CR 205.3d: kindred is not an admitted card type).
+    /// CR 205.3d,m, 308.2: creatures and kindreds share creature types.
+    pub fn can_have_creature_types(&self) -> bool {
+        self.has_type(CardKind::Creature) || self.has_type(CardKind::Kindred)
+    }
+
     pub fn has_subtype(&self, subtype: &str) -> bool {
         self.subtypes.iter().any(|s| s == subtype)
             || (self.all_creature_types
-                && self.has_type(CardKind::Creature)
+                && self.can_have_creature_types()
                 && kir::is_creature_subtype(subtype))
     }
 }
@@ -626,6 +646,7 @@ pub enum Capability {
     /// CR 608.2g, 305.2a: cast or play cards while an instruction resolves.
     ResolutionCastV1,
     GraveyardPlayPermissionV1,
+    LibraryTopPermissionV1,
     PlayerAttachmentsV1,
     LinkedZoneReturnV1,
     PlayerDesignationV1,
@@ -863,7 +884,7 @@ pub struct PermanentFilter {
 
 impl PermanentFilter {
     /// The explicit type alternatives must require a creature (CR 601.2c).
-    /// The compiler makes the implied type of a creature subtype explicit.
+    /// A subtype alone may also name a kindred permanent (CR 308.2).
     pub fn requires_creature(&self) -> bool {
         self.types == [CardKind::Creature]
     }
@@ -888,6 +909,9 @@ pub enum CreaturePowerFilter {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CreatureToken {
+    /// CR 111.3, 707.2: the static abilities printed in the recipe.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub static_abilities: Vec<StaticAbility>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub additional_types: Vec<CardKind>,
     pub colors: Vec<Color>,
@@ -928,7 +952,11 @@ impl CreatureToken {
         if !matches!(
             self.additional_types.as_slice(),
             [] | [CardKind::Artifact] | [CardKind::Enchantment]
-        ) || (!self.additional_types.is_empty()
+        ) || self.static_abilities.iter().any(|ability|!matches!(ability,
+            StaticAbility{functioning_zone:FunctioningZone::Battlefield,effect:StaticEffect::Rule{
+                rule:kir::StaticRule::CostContribution{contribution},condition:None,
+            }} if contribution.valid()
+        )) || (!self.additional_types.is_empty()
             && self.subtypes.iter().any(|s| {
                 unsupported_rules_subtype(s) || matches!(s.as_str(), "Aura" | "Equipment")
             }))
@@ -1435,6 +1463,7 @@ impl ModeCost {
             [CostTerm::TapSource] => refuse("tap_source"),
             [CostTerm::Object { .. }] => refuse("object_source"),
             [CostTerm::PayLife { .. }] => refuse("pay_life"),
+            [CostTerm::RemovePlayerCounters { .. }] => refuse("remove_player_counters"),
             [CostTerm::RemoveSourceCounters { .. }] => refuse("remove_source_counters"),
             [CostTerm::Loyalty { .. }] => refuse("loyalty"),
             _ => refuse("multiple"),
@@ -1831,6 +1860,9 @@ pub struct ActivatedAbility {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ActivationKeyword {
+    Crew,
+    /// Named alongside Crew by a contribution, never an admitted activation.
+    Saddle,
     Equip,
     Cycling,
 }
@@ -2534,9 +2566,20 @@ impl Definition {
             })
     }
 
+    /// CR 107.3a/i, 601.2b: a spell's own cast trigger shares its X.
+    /// Only printed triggers are checked against this definition.
+    pub(crate) fn trigger_reads_x(&self, ability: &TriggeredAbility) -> bool {
+        self.entry_trigger_reads_x(ability)
+            || (matches!(
+                self.characteristics.kind,
+                CardKind::Instant | CardKind::Sorcery
+            ) && self.cost_announces_x()
+                && ability.functioning_zone == FunctioningZone::Stack
+                && ability.condition.pattern().casts_source())
+    }
+
     /// CR 107.3m: an ability that triggers when this permanent enters reads
-    /// the X of the spell that became it as it resolved. Any other entry,
-    /// and every other triggered ability, has no announced X.
+    /// the X of the spell that became it as it resolved.
     /// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
     pub fn entry_trigger_reads_x(&self, ability: &TriggeredAbility) -> bool {
         self.cost_announces_x()
@@ -2798,6 +2841,9 @@ impl Definition {
             set.insert(Capability::PlayerAttachmentsV1);
         }
         match self.characteristics.kind {
+            // CR 308.1: no independent cast capability. Admission rejects
+            // Kindred as a primary type.
+            CardKind::Kindred => {}
             CardKind::Land => {
                 set.insert(Capability::LandPlayV1);
                 if self.characteristics.basic {
@@ -2963,7 +3009,15 @@ impl Definition {
                 }
             } else if terms.has_source_object_cost(ChosenCostAction::Discard) {
                 Capability::DiscardSourceCostV1
-            } else if terms.has_source_object_cost(ChosenCostAction::EXILE_FROM_GRAVEYARD) {
+            } else if terms.exiles_source() {
+                if ability.functioning_zone == FunctioningZone::Battlefield {
+                    if terms.taps_source() {
+                        set.insert(Capability::TapSourceCostV1);
+                    }
+                    if terms.mana().is_some() {
+                        set.insert(Capability::ManaActivationCostV1);
+                    }
+                }
                 Capability::ExileSourceCostV1
             } else if terms.tap_life_sacrifice() {
                 set.extend([
@@ -3209,6 +3263,7 @@ fn trigger_capabilities(ability: &TriggeredAbility) -> Vec<Capability> {
             object,
             activator: None,
             untapped: false,
+            ..
         } if *object == Pred::source() => Capability::SourceTapTriggerV1,
         E::Attacks { .. }
         | E::AttackDeclaration { .. }

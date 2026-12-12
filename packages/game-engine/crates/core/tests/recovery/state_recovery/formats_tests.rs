@@ -229,9 +229,35 @@ fn representatives() -> Vec<Game> {
 #[test]
 fn capture_shape_fingerprint_is_pinned_to_capture_version() {
     use crate::search_work::search::shared_history_tests as sh;
+    // Exercise both saved copy sites, including a distinct gained ability
+    // origin, without adding a copy card to the search catalog.
+    let block = sh::format_block_history_capture();
+    let mut sample: Value = j(&block);
+    let projection = &mut sample["projection"];
+    let history = projection["history"].as_array_mut().unwrap();
+    // Keep a detached departure alongside the public successors in the real block sample.
+    for row in &mut *history {
+        if let Some(appearance) = row.pointer_mut("/fact/appearance") {
+            appearance.as_object_mut().unwrap().remove("predecessor_of");
+        }
+    }
+    let participant = history
+        .iter_mut()
+        .filter_map(|row| row["fact"].get_mut("participant"))
+        .find(|p| p.get("object").is_some())
+        .unwrap();
+    let handle = participant["object"].as_str().unwrap().to_owned();
+    participant["copy"] = json!({"kind":"face_down"});
+    projection["graveyard_grants"] = json!({"0": {"timestamp": 1, "rank": 2}});
+    projection["battlefield"][handle]["copy"] = json!({
+        "kind":"card", "key":{"card":"origin","face":"back"},
+        "gained":[{"key":{"card":"grantor"},"index":0}],
+        "changes":[{"exception":"types","add":["artifact"]}]
+    });
     let raw = [
         sh::format_projection_capture(),
-        sh::format_block_history_capture(),
+        block,
+        canonical(&jval::<SearchCaptureData>(sample)).unwrap(),
         sh::format_completion_capture(),
     ];
     let s = raw.map(|wire| {
@@ -940,6 +966,30 @@ fn spell_and_combat_games() -> (Vec<Game>, Game) {
     assert_eq!(g.req().reason, Reason::ResolveEntityChoice);
     out.push(g);
 
+    // CR 107.14. Suspended scalar offer and the paid mana output choice.
+    let term = json!({"term":"remove_player_counters","counter":"energy","amount":"1"});
+    let award = j::<Value>(energy);
+    let payment = json!({"op":"kernel","source_block":0,"node":{"if_pays":{
+        "payer":award["node"]["do"]["player"], "payment":term,
+        "node":{"do":{"verb":"draw","player":award["node"]["do"]["player"],"amount":{"amount":"fixed","value":"1"}}}
+    }}});
+    let mut cat = edit_sp(W, "Unsummon", |p| {
+        (p.targets, p.instructions) = (vec![], vec![j(energy), jval(payment)]);
+    });
+    patch_def(&mut cat, "Sol Ring", |r| {
+        let ability = &mut r.mana_abilities[0];
+        ability.costs.0.push(jval(term));
+        ability.production = mtg_contracts::ManaProduction::AnyColor;
+    });
+    let mut g = g4(cat, "Unsummon", "0:Island;0:Sol Ring", "Forest");
+    cast_res(&mut g, 0, None, &[1]);
+    assert_eq!(g.req().reason, Reason::OptionalEffect);
+    out.push(g.fork());
+    g.answer_optional(false);
+    act_mana(&mut g, 2);
+    assert!(matches!(g.req().reason, Reason::ManaColor { .. }));
+    out.push(g);
+
     // Activation orders (ability & mana)
     let mut cat = qty_repl_cat();
     let act_ab_j = r#"{"cost":[{"term":"tap_source"},{"term":"object","cost":{"subject":"chosen","action":"sacrifice","filter":[{"atom":"type","kind":"creature"}],"count":1,"another":false}}],"functioning_zone":"battlefield","program":{"timing":"instant","functioning_zone":"stack","targets":[],"resolution":"instructions","instructions":[{"op":"kernel","source_block":0,"node":{"do":{"verb":"draw","player":{"player":"is","who":{"ref":"controller","role":"ability_controller"}},"amount":{"amount":"fixed","value":"1"}}}}]}}"#;
@@ -1262,7 +1312,21 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
     let (mc_games, last_rider) = mana_and_cost_games();
     let (sc_games, repl0) = spell_and_combat_games();
     let blk = crate::search_work::search::shared_history_tests::block_history_shape();
+    let mut looking = g4(
+        add_sa(
+            W,
+            "Sol Ring",
+            r#"{"functioning_zone":"battlefield","effect":{"rule":{"rule":{"rule":"look_permission","player":{"player":"is","who":{"ref":"controller","role":"static_controller"}}}}}}"#,
+        ),
+        "Grizzly Bears",
+        "0:Sol Ring;0:Forest",
+        "Island",
+    );
+    Driver::cast(&mut looking, CardId(0));
+    looking.req();
+    assert_restorable(&looking);
     let extra = [
+        looking,
         kc::suspended_control(),
         kc::suspended_computed_payment(),
         kc::suspended_counted_draw(),
@@ -1304,6 +1368,110 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
 fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 7]) -> Vec<String> {
     let (base, obj) = (snap(mid), mid.obj(0));
     let mut out = vec![];
+
+    // Snapshot a suspended object action, its completion, a paid tap group
+    // and the event role on the resulting trigger (CR 701.50, 702.122).
+    let mut cat = edit_def(W, "Darksteel Relic", |d| {
+        d.characteristics.subtypes = vec!["Vehicle".into()];
+        d.characteristics.power = Some(5.into());
+        d.characteristics.toughness = Some(5.into());
+        d.activated.push(j(r#"{"cost":[{"cost":{"action":"tap","another":true,"count":1,"filter":[{"atom":"type","kind":"creature"}],"minimum_power":3,"subject":"chosen"},"term":"object"}],"functioning_zone":"battlefield","keyword":"crew","program":{"functioning_zone":"stack","instructions":[{"node":{"do":{"changes":[{"change":"add_types","kinds":["artifact","creature"]}],"until":"end_of_turn","verb":"continuous","what":{"object":{"ref":"source"},"set":"one"}}},"op":"kernel","source_block":1}],"resolution":"instructions","targets":[],"timing":"instant"}}"#));
+    });
+    patch_def(&mut cat, "Grizzly Bears", |d| {
+        d.static_abilities.push(j(r#"{"effect":{"rule":{"rule":{"contribution":{"abilities":["crew"],"value":{"amount":"2","value":"power_plus"}},"rule":"cost_contribution"}}},"functioning_zone":"battlefield"}"#));
+        d.triggered.push(j(r#"{"condition":{"event":{"pattern":{"event":"enters","object":[{"atom":"is","object":{"ref":"source"}}]}}},"functioning_zone":"battlefield","program":{"functioning_zone":"stack","instructions":[{"node":{"perform":{"action":"connive","actor":0,"body":{"seq":[{"do":{"amount":{"amount":"fixed","value":"1"},"player":{"player":"is","who":{"id":0,"ref":"bound_var"}},"verb":"draw"}},{"do":{"amount":{"amount":"fixed","value":"1"},"player":{"player":"is","who":{"id":0,"ref":"bound_var"}},"verb":"discard"}},{"do":{"parts":[{"amount":{"amount":"count","set":{"filter":[{"atom":"not_type","kind":"land"}],"set":"result","step":1}},"counter":{"counter":"plus_one_plus_one"},"on":{"object":{"ref":"event_object","role":"entered"},"set":"one"}}],"verb":"put_counters"}}]},"object":{"ref":"event_object","role":"entered"}}},"op":"kernel","source_block":0}],"resolution":"instructions","targets":[],"timing":"instant"}}"#));
+        d.triggered.push(j(r#"{"condition":{"event":{"pattern":{"event":"becomes_tapped","object":[{"atom":"is","object":{"ref":"source"}}],"payment":{"keyword":"crew","source":[{"atom":"type","kind":"artifact"},{"atom":"subtype","subtype":"Vehicle"}]}}}},"functioning_zone":"battlefield","program":{"functioning_zone":"stack","instructions":[{"node":{"do":{"changes":[{"change":"power_toughness","power":{"amount":"fixed","value":"1"},"toughness":{"amount":"fixed","value":"1"}}],"until":"end_of_turn","verb":"continuous","what":{"object":{"ref":"event_object","role":"ability_source"},"set":"one"}}},"op":"kernel","source_block":1}],"resolution":"instructions","targets":[],"timing":"instant"}}"#));
+    });
+    let mut g = g4(
+        cat,
+        "Grizzly Bears",
+        "0:Darksteel Relic;0:Forest;0:Forest",
+        "Grizzly Bears",
+    );
+    cast_res(&mut g, 0, None, &[2, 3]);
+    pass_round(&mut g);
+    req1(&mut g);
+    out.push(g.snapshot().unwrap());
+    pick0(&mut g);
+    req1(&mut g);
+    act_ab(&mut g, 1, 0);
+    pick_obj(&mut g, 0);
+    ans(
+        &mut g,
+        Answer::Pick {
+            picks: vec![vec![]],
+        },
+    );
+    req1(&mut g);
+    out.push(g.snapshot().unwrap());
+
+    // CR 122.5: counter-kind choice, suspended credit and signed result.
+    let mut cat = qty_repl_cat();
+    patch_def(&mut cat, "Darksteel Relic", |d| {
+        d.activated.push(j(r#"{"cost":[{"cost":{"colored":[],"generic":"1"},"term":"mana"},{"term":"tap_source"}],"functioning_zone":"battlefield","program":{"functioning_zone":"stack","instructions":[{"node":{"choose":{"body":{"do":{"amount":"1","counter":{"chosen":{"var":0}},"from":{"ref":"target","slot":0},"to":{"ref":"target","slot":1},"verb":"transfer_counters"}},"chooser":{"by":"decision","player":{"player":"is","who":{"ref":"controller","role":"ability_controller"}}},"domain":{"domain":"value","kind":{"value":"counter_kind"}},"var":0}},"op":"kernel","source_block":1}],"resolution":"instructions","targets":[{"chooser":"controller","domain":"controlled_battlefield_permanent","filter":{"non_colors":[],"non_types":[],"opponent":false,"types":[]},"selection_id":"line:1:8","slot":0,"stage":"announcement"},{"announcement":{"distinct_from":[0]},"chooser":"controller","domain":"battlefield_permanent","filter":{"non_colors":[],"non_types":[],"opponent":false,"types":[]},"selection_id":"line:1:15","slot":1,"stage":"announcement"}],"timing":"main_phase"}}"#))
+    });
+    let mut g = g4(
+        cat,
+        "",
+        "0:Darksteel Relic;0:Grizzly Bears;0:Forest",
+        "Forest",
+    );
+    let source = g.state.rules.objects.get_mut(&CardId(0)).unwrap();
+    source.plus_one_counters = 1.into();
+    act_ab(&mut g, 0, 0);
+    let d = g.req();
+    g.reply(&d, d.targets(vec![g.obj(0), g.obj(1)]));
+    Driver::pay(&mut g, &[2]);
+    pass_round(&mut g);
+    pick0(&mut g);
+    out.push(g.snapshot().unwrap());
+    pick0(&mut g);
+    // Retain each suspended boundary through completion of the mixed batch.
+    while matches!(g.advance(Budget::new(1)), Advance::Suspended { .. }) {
+        out.push(g.snapshot().unwrap());
+    }
+
+    // CR 508.1d: retain the public weights with the attack decision.
+    let mut g = Game::new(step_p(
+        add_sa(
+            W,
+            "Darksteel Relic",
+            r#"{"functioning_zone":"battlefield","effect":{"rule":{"rule":{"rule":"declaration_limit","declaration":"attack","maximum":1}}}}"#,
+        ),
+        TurnStep::BeginningCombat,
+        "0:Grizzly Bears;0:Darksteel Relic",
+        None,
+    ));
+    let marks = &mut g
+        .state
+        .rules
+        .objects
+        .get_mut(&CardId(0))
+        .unwrap()
+        .designations;
+    marks.monstrous = true;
+    marks.goaders.push(PlayerId(1));
+    let d = pass_to(&mut g, Reason::Attackers);
+    g.reply(&d, d.attack(vec![(g.obj(0), PlayerId(2))]));
+    out.push(g.snapshot().unwrap());
+
+    // CR 611.2c, 400.7: installed class and damage-set replacements.
+    let mut moves = snap(&installed_move_replacement_shape(false));
+    for subject in [
+        json!({"scope":"matching","filter":[{"atom":"type","kind":"creature"}]}),
+        json!({"scope":"captured","objects":[obj],"filter":[{"atom":"type","kind":"creature"}]}),
+    ] {
+        moves["state"]["effects"][0]["kind"]["affects"] = subject;
+        out.push(jstr(&moves));
+    }
+
+    let mut special = base.clone();
+    special["state"]["frame"] = json!({"stage":"special_action","payment":{
+        "kind":"turn_face_up","player":0,"object":obj,"stage":"mana",
+        "cost":{"generic":"1","colored":[]},"look_tops":[[0,obj]]
+    }});
+    chk_fr(&special["state"]["frame"]);
+    out.push(jstr(&special));
 
     // Sacrificed mana receipt
     fn visit_ce(v: &mut Value, f: &mut impl FnMut(&mut serde_json::Map<String, Value>)) -> bool {
@@ -1586,8 +1754,11 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
     let hist_s = r#"[{"id":{"actual":{"occurrence":{"batch":0,"path":[]},"member":0}},"turn":1,"combat":null,"player":0,"fact":{"fact":"life","gain":true,"amount":"2"}},{"id":{"actual":{"occurrence":{"batch":1,"path":[]},"member":0}},"turn":1,"combat":null,"player":0,"fact":{"fact":"created_token"}}]"#;
     ex["trace"]["records"] = json!([j::<TraceRecord>(rec_s)]);
     ex["state"]["history"]["records"] = j(hist_s);
-    ex["state"]["play_permission_uses"] =
-        json!([[{"permission": {"static": obj}, "count": 1}], [], [], []]);
+    let grant = json!({"static": {"source": obj, "key": {"card": obj.card}}});
+    ex["state"]["play_permission_uses"] = json!([[{"permission": grant, "count": 1}], [], [], []]);
+    ex["state"]["stack"][0]["play_permission"] = grant;
+    ex["state"]["stack"][0]["play_permission"]["static"]["selection"] =
+        json!({"chosen": "creature_type", "kind": "Bear"});
     (ex["state"]["monarch"], ex["state"]["stack"][0]["copy_of"]) = (json!(0), json!(0));
     let ce = |p, v: &str| json!({"passed": p, "observed": [{"read": "value", "value": v}]});
     ex["state"]["frames"][0]["frame"]["condition_check"] = ce(true, "2");

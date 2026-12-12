@@ -283,6 +283,7 @@ pub fn surface_tiers(capability: Capability) -> Tiers {
         | C::ExilePlayPermissionV1
         | C::ResolutionCastV1
         | C::GraveyardPlayPermissionV1
+        | C::LibraryTopPermissionV1
         | C::PlayerAttachmentsV1
         | C::LinkedZoneReturnV1
         | C::PlayerDesignationV1
@@ -308,13 +309,16 @@ pub fn surface_tiers(capability: Capability) -> Tiers {
 /// CR 601.2h, 118.8: only a printed additional cost of one chosen object
 /// names a cost object.
 pub(crate) fn spell_cost_object(p: &SpellProgram) -> bool {
-    p.printed_cost_object().is_some_and(|cost| cost.count == 1)
+    p.printed_cost_object()
+        .is_some_and(crate::ChosenObjectCost::single_object)
 }
 
 /// CR 602.2b, 118.8: an activation's cost records exactly one object when it
 /// sacrifices, discards, exiles, reveals, taps or returns one chosen object.
 pub(crate) fn activation_cost_object(a: &crate::ActivatedAbility) -> bool {
-    a.cost.chosen().is_some_and(|cost| cost.count == 1)
+    a.cost
+        .chosen()
+        .is_some_and(crate::ChosenObjectCost::single_object)
 }
 
 /// Review of a definition’s checked execution paths, independent of its
@@ -389,7 +393,7 @@ fn definition_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
                 Context::Triggered,
                 a.functioning_zone,
                 Some(&a.condition),
-                d.entry_trigger_reads_x(a),
+                d.trigger_reads_x(a),
                 false,
                 false,
                 false,
@@ -539,9 +543,8 @@ fn reviewed_stack_activation(a: &crate::ActivatedAbility) -> bool {
         && a.restriction.is_none()
         && !crate::cycling::typecycling_activation(a)
         && !crate::cycling::hand_discard_draw_activation(a)
-        && !a
-            .cost
-            .has_source_object_cost(ChosenCostAction::EXILE_FROM_GRAVEYARD)
+        && !a.cost.exiles_source()
+        && a.cost.energy().is_none()
         && a.cost.removed_counters().is_none()
         && (a.cost.life().is_none() || a.cost.tap_life_sacrifice())
         && a.cost.chosen().is_none_or(|cost| {

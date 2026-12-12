@@ -188,6 +188,9 @@ fn check_picks(slots: &[Slot], rules: &[JointRule], picks: &[Vec<u32>]) -> Resul
     }
     for rule in rules {
         let satisfied = match rule {
+            JointRule::Maximize { edges } => {
+                crate::assignment::can_maximize(slots, rules, edges, picks, slots.len())
+            }
             JointRule::Distinct { slots } => {
                 let mut seen = BTreeSet::new();
                 slots.iter().all(|slot| {

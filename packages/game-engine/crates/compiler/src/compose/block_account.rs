@@ -1024,16 +1024,26 @@ fn admitted_ability(ability: &ast::Ability) -> bool {
 fn admitted_effect(effect: &ast::Effect) -> bool {
     use ast::Effect as E;
     match effect {
+        E::Variant76(e) => matches!(
+            e.effect,
+            ast::EffectVariant76Effect::Support | ast::EffectVariant76Effect::Monstrosity
+        ),
         E::Variant25(change) => matches!(change.effect, ast::EffectVariant25Effect::Transform),
         E::CreateReplacement(replacement) => crate::rules::move_exile(replacement).is_ok(),
         E::Variant53(status) => matches!(status.effect, ast::EffectVariant53Effect::BecomeMonarch),
         E::Variant37(phase) => phase.effect == ast::EffectVariant37Effect::PhaseOut,
         _ => matches!(
             effect,
-            E::AddMana(_)
+            E::Explore(_)
+                | E::Connive(_)
+                | E::DoubleCounters(_)
+                | E::MoveCounters(_)
+                | E::Goad(_)
+                | E::AddMana(_)
                 | E::GetEmblem(_)
                 | E::AdditionalLandPlays(_)
                 | E::Amass(_)
+                | E::Attach(_)
                 | E::Become(_)
                 | E::UntapStepSuppression(_)
                 | E::Cant(_)
@@ -1098,6 +1108,7 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
                 | E::Shuffle(_)
                 | E::ShuffleIntoLibrary(_)
                 | E::Simultaneous(_)
+                | E::TimeTravel(_)
                 | E::Variant52(_)
                 | E::Variant99(_)
                 | E::Variant104(_)
@@ -1152,7 +1163,8 @@ fn admitted_static(effect: &ast::StaticEffect) -> bool {
     use ast::StaticEffect as S;
     matches!(
         effect,
-        S::AdditionalLandPlays(_)
+        S::CrewContribution(_)
+            | S::AdditionalLandPlays(_)
             | S::AdditionalTriggers(_)
             | S::AlternativeCost(_)
             | S::AsEnters(_)
@@ -1171,6 +1183,7 @@ fn admitted_static(effect: &ast::StaticEffect) -> bool {
             | S::EntryCopy(_)
             | S::Group(_)
             | S::Modify(_)
+            | S::LookPermission(_)
             | S::PlayPermission(_)
             | S::PlayerAbilities(_)
             | S::PlayerCombatRule(_)
@@ -1192,6 +1205,12 @@ fn admitted_trigger(trigger: &ast::Trigger) -> bool {
     }
     use ast::Trigger as T;
     match trigger {
+        T::BecomesStatus(t) => t.status == ast::TriggerBecomesStatusStatus::Monstrous,
+        T::Recipient(t) => t.trigger == ast::TriggerRecipientTrigger::Crews,
+        T::Variant34(t) => matches!(
+            t.trigger,
+            ast::TriggerVariant34Trigger::Explores | ast::TriggerVariant34Trigger::Connives
+        ),
         T::Variant25(_) => true,
         T::Variant33(change) => {
             matches!(change.trigger, ast::TriggerVariant33Trigger::TurnedFaceUp)
@@ -1283,6 +1302,7 @@ fn admitted_cost(cost: &ast::Cost) -> bool {
             | C::Blight(_)
             | C::Exile(_)
             | C::Mana(_)
+            | C::Energy(_)
             | C::PayLife(_)
             | C::PutCounters(_)
             | C::RemoveCounters(_)
@@ -1711,11 +1731,28 @@ struct Walker<'a> {
     out: Vec<RefEntry>,
 }
 
+/// CR 700.2, 706.3a–b: a mode or a die result has its own list of
+/// instructions. Results from a different row cannot be antecedents.
+fn instruction_scope(path: &str) -> (&str, &str) {
+    let (mode, local) = mode_split(path);
+    if let Some((_, row)) = local.rsplit_once("/table/rows/")
+        && let Some((_, rest)) = index(row)
+    {
+        return path.split_at(path.len() - rest.len());
+    }
+    (mode, local)
+}
+
 /// CR 700.2: whether the objects of an instruction at `at` can be what
 /// `path`'s reference names: an instruction in another mode of the same
 /// modal choice cannot, even when that mode ran first.
 fn in_scope(at: &str, path: &str) -> bool {
-    let (mode, _) = mode_split(at);
+    let (mode, _) = instruction_scope(at);
+    if mode.contains("/table/rows/") {
+        return path
+            .strip_prefix(mode)
+            .is_some_and(|rest| rest.starts_with('/'));
+    }
     let Some(options) = mode.rfind("/options/") else {
         return true;
     };
@@ -1898,6 +1935,9 @@ fn trigger_object_mentions(trigger: &ast::Trigger, at: &str) -> Vec<(String, Eve
         T::Sacrifices(_) => &[("what", Role::Sacrificed)],
         T::Cast(_) | T::Copy(_) => &[("what", Role::CastSpell)],
         T::TapsForMana(_) => &[("what", Role::ManaProducer)],
+        T::Recipient(t) if t.trigger == ast::TriggerRecipientTrigger::Crews => {
+            &[("recipient", Role::AbilitySource)]
+        }
         T::Attacks(_) => &[("what", Role::Attacked)],
         T::PlayerAttacks(attack)
             if attack.per == ast::TriggerPlayerAttacksPer::Attacker && attack.with.is_some() =>
@@ -2112,17 +2152,11 @@ fn refs(
     // CR 107.3m: an entering permanent's replacement effect or
     // enters-the-battlefield trigger that refers to X uses the X of the spell
     // that became it.
-    let entering = match kind {
-        "static" => static_effect.is_some_and(enters_replacement),
-        "triggered" => {
-            matches!(trigger, Some(ast::Trigger::Enters(_)))
-                && matches!(
-                    object_evidence::reference(paths, "/trigger/what"),
-                    Some(object_evidence::Reference::Source)
-                )
-        }
-        _ => false,
-    };
+    // CR 107.3i: the spell's own cast trigger shares its announced X.
+    let self_event = matches!(
+        object_evidence::reference(paths, "/trigger/what"),
+        Some(object_evidence::Reference::Source)
+    );
     let counter_x = match typed {
         ast::Ability::Activated(block) => block
             .costs
@@ -2138,7 +2172,13 @@ fn refs(
                 .strip_prefix("/costs/")
                 .is_some_and(|cost| cost.parse::<usize>().is_ok())
         }),
-        _ => permanent && x_cost && entering,
+        "static" => permanent && x_cost && static_effect.is_some_and(enters_replacement),
+        "triggered" if self_event && x_cost => match trigger {
+            Some(ast::Trigger::Enters(_)) => permanent,
+            Some(ast::Trigger::Cast(_)) => !permanent,
+            _ => false,
+        },
+        _ => false,
     };
     let payment_x = match (
         typed,
@@ -2252,7 +2292,8 @@ fn refs(
 /// sentence, or a later step of its sentence. Within one mode the order is
 /// the mode's own sentences' (CR 700.2, 608.2c).
 fn after(step: &str, path: &str) -> bool {
-    let ((step_mode, step_local), (path_mode, path_local)) = (mode_split(step), mode_split(path));
+    let ((step_mode, step_local), (path_mode, path_local)) =
+        (instruction_scope(step), instruction_scope(path));
     if !step_mode.is_empty() && step_mode == path_mode {
         return after(step_local, path_local);
     }
@@ -3320,11 +3361,19 @@ impl<'a> Walker<'a> {
             _ => None,
         });
         if matches!(amount, Some(ast::Amount::ThatMuch(_))) {
-            let producer = self.quantity_antecedent(path)?;
-            self.refer(
-                path.to_owned(),
-                step_result(producer, StepResultRole::Quantity),
-            );
+            if let Some(at) = path.strip_suffix("/instead/0/amount/of")
+                && let Some(ast::Effect::SelfReplacement(replacement)) = self.paths.effect(at)
+                && super::control::doubled_damage(replacement).is_some()
+            {
+                // CR 614.15: the original amount, before any damage is dealt.
+                self.evaluated(path.to_owned());
+            } else {
+                let producer = self.quantity_antecedent(path)?;
+                self.refer(
+                    path.to_owned(),
+                    step_result(producer, StepResultRole::Quantity),
+                );
+            }
         }
         let amount_x = matches!(amount, Some(ast::Amount::X(_)))
             || tree.nodes(&format!("{path}/amount")).any(|node| {
@@ -3444,6 +3493,22 @@ impl<'a> Walker<'a> {
                     } else {
                         self.refer(path.to_owned(), source());
                     }
+                }
+                // CR 601.2i, 707.10: the explicit cast-event operand of
+                // "copy it" names this spell's stack invocation. Permanent
+                // spells have separate copy resolution rules (CR 707.10f).
+                Reference::Object(ObjectRef::TriggerEventObject(object))
+                    if !self.permanent
+                        && object.event == ast::ObjectRefTriggerEventObjectEvent::Cast
+                        && matches!(self.trigger, Some(ast::Trigger::Cast(_)))
+                        && self.source_event_role() == Some(EventObjectRole::CastSpell)
+                        && matches!(
+                            path.strip_suffix("/what")
+                                .and_then(|step| self.paths.effect(step)),
+                            Some(ast::Effect::CopyStackObject(_))
+                        ) =>
+                {
+                    self.refer(path.to_owned(), event_object(EventObjectRole::CastSpell));
                 }
                 // CR 115.4: "any target" is a target.
                 Reference::Object(object @ (ObjectRef::Target(_) | ObjectRef::AnyTarget(_))) => {
@@ -3629,6 +3694,21 @@ impl<'a> Walker<'a> {
                         .map(|(step, _)| step)
                         .collect();
                     let reference = match (selected.as_slice(), cost) {
+                        ([step], None)
+                            if event == ast::ObjectRelationEventResultEvent::Sacrifice
+                                && self.named.iter().any(|(name, at)| {
+                                    at == *step
+                                        && matches!(
+                                            name,
+                                            Named::TriggerRole {
+                                                role: EventObjectRole::Sacrificed,
+                                                ..
+                                            }
+                                        )
+                                }) =>
+                        {
+                            event_object(EventObjectRole::Sacrificed)
+                        }
                         ([step], None) => {
                             if !step.starts_with("/costs/")
                                 && !step_of(step).is_some_and(|s| {
@@ -4151,8 +4231,7 @@ impl<'a> Walker<'a> {
         }
         // Later pronouns may name what this instruction introduced, or the
         // new object a moved one became (CR 400.7).
-        // A mode's sentence is an instruction of its own (CR 700.2).
-        let (_, local) = mode_split(path);
+        let (_, local) = instruction_scope(path);
         if !local.is_empty()
             && step_of(local) == Some(local)
             && let Some(produced) = effect.and_then(evidence::produced)
@@ -4229,6 +4308,9 @@ impl<'a> Walker<'a> {
     /// CR 614.1a: the consequence refers to the exact subject of the proposed move.
     fn installed_move_target(&self, path: &str) -> Option<ResolvedRef> {
         let subject = self.paths.installed_move_subject(path)?;
+        if matches!(self.paths.object(&subject), Some(ast::ObjectRef::Filter(_))) {
+            return Some(bound_var(&subject));
+        }
         self.out.iter().find_map(|entry| match entry {
             RefEntry::Ref(row)
                 if row.path == subject && matches!(row.r#ref.as_ref(), ResolvedRef::Target(_)) =>
@@ -4294,10 +4376,23 @@ impl<'a> Walker<'a> {
 }
 
 /// The one self-replacement step of a sentence's effect.
-fn self_replacement(sentence: &ast::Sentence) -> Option<usize> {
-    one_step(sentence, |step| {
-        matches!(step, ast::Effect::SelfReplacement(_))
-    })
+fn self_replacement(sentence: &ast::Sentence) -> Option<String> {
+    let mut paths = sentence
+        .steps
+        .iter()
+        .enumerate()
+        .filter_map(|(j, step)| match step {
+            ast::Effect::SelfReplacement(_) => Some(format!("steps/{j}")),
+            ast::Effect::CreateReflexiveTrigger(trigger)
+                if let [body] = trigger.effects.as_slice() =>
+            {
+                let k = one_step(body, |step| matches!(step, ast::Effect::SelfReplacement(_)))?;
+                Some(format!("steps/{j}/effects/0/steps/{k}"))
+            }
+            _ => None,
+        });
+    let path = paths.next()?;
+    paths.next().is_none().then_some(path)
 }
 
 /// Clause pieces of `text` at `separator` (followed by a space or the end)
@@ -4551,6 +4646,7 @@ fn spans(
                     matches!(
                         sentence,
                         "You may choose new targets for the copy."
+                            | "You may choose new targets for the copies."
                             | "You may choose a new target for the copy."
                     ) && effects.get(kept_len - 1).is_some_and(|before| {
                         one_step(before, |step| {
@@ -4603,7 +4699,7 @@ fn spans(
                 {
                     // CR 614.1a, 614.6: "... instead" completes the
                     // self-replacement step of the sentence before it.
-                    folded.push((a, b, vec![format!("/effects/{}/steps/{j}", kept.len() - 1)]));
+                    folded.push((a, b, vec![format!("/effects/{}/{j}", kept.len() - 1)]));
                 } else if let Some((i, j, k)) = kept_len
                     .checked_sub(1)
                     .filter(|_| sentence.starts_with("If "))
@@ -4777,7 +4873,7 @@ fn spans(
 /// | a mana symbol (`{2}`, `{G}`, `{C}`, `{S}`, `{X}`, hybrid `{W/B}`, `{2/U}`, Phyrexian `{U/P}`) | one entry of a `symbols` array, spelled as printed |
 /// | one plain mana symbol opening a spent-to-cast condition | that condition's color and minimum of one |
 /// | `{T}` | a `tap-self` cost |
-/// | `{E}` | one unit of a fixed `get-counters` energy count |
+/// | `{E}` | one unit of a fixed energy award or payment |
 /// | "two" … "ten" before a symbol | that many of it ("Add six {G}") |
 ///
 /// An "… instead" sentence folded onto a self-replacement step prints its
@@ -4960,6 +5056,37 @@ fn spent_mana_symbol(check: Option<turn_facts::Check>, symbol: &str) -> bool {
     };
     value == Quantity::from(1)
         && ingest::mana_cost(symbol).is_ok_and(|cost| cost.colored == [color])
+}
+
+/// CR 107.14. Prove the whole Pay clause independently of any award.
+pub(super) fn energy_clause(term: &str, cost: &ast::CostEnergy) -> bool {
+    let Some(body) = term.strip_prefix("Pay ") else {
+        return false;
+    };
+    let ast::Amount::Fixed(n) = cost.amount.as_ref() else {
+        return false;
+    };
+    let Some((word, rest)) = body.split_once("{E}") else {
+        return false;
+    };
+    let count = if word.is_empty() {
+        if !rest.trim_start_matches("{E}").is_empty() {
+            return false;
+        }
+        1 + (rest.len() / 3) as u64
+    } else {
+        let Ok(factor) = symbol_factor(word) else {
+            return false;
+        };
+        if !rest.is_empty()
+            || factor == 1
+            || !word.trim_end().bytes().all(|b| b.is_ascii_alphabetic())
+        {
+            return false;
+        }
+        factor
+    };
+    u64::try_from(n.value) == Ok(count)
 }
 
 /// An exact printed count word immediately before a symbol. For non-ASCII
@@ -5210,7 +5337,6 @@ mod tests {
 
         for row in [
             r#"{"kind":"spell","effects":[{"steps":[$D]}]}|"#,
-            r#"{"kind":"spell","effects":[{"steps":[{"effect":"connive","what":{"ref":"this","noun":"creature"}}]}]}|vocabulary:effect=connive"#,
             r#"{"kind":"activated","costs":[{"cost":"tap-self"}],"effects":[{"steps":[$D]}]}|"#,
             r#"{"kind":"activated","costs":[{"cost":"untap-self"}],"effects":[{"steps":[$D]}]}|vocabulary:cost=untap-self"#,
             r#"{"kind":"spell","effects":[{"steps":[$D],"condition":{"condition":"you-do"},"otherwise":{"on":"condition-false","steps":[$D]}}]}|"#,

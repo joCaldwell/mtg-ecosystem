@@ -135,9 +135,10 @@ impl RulesTxn {
     pub(in crate::engine) fn instruction_replacement(
         &self,
         frame: &Resolving,
+        task: Option<&crate::engine::kir::Task>,
         rule: &mtg_contracts::kir::ReplacementRule,
     ) -> Result<Option<ResolvedEffectKind>, String> {
-        instruction_replacement(self, frame, rule)
+        instruction_replacement(self, frame, task, rule)
     }
 
     #[inline]
@@ -770,6 +771,7 @@ fn live_effect_keys(txn: &RulesTxn) -> Vec<EffectKey> {
 fn instruction_replacement(
     txn: &RulesTxn,
     frame: &Resolving,
+    task: Option<&crate::engine::kir::Task>,
     rule: &mtg_contracts::kir::ReplacementRule,
 ) -> Result<Option<ResolvedEffectKind>, String> {
     use mtg_contracts::kir::ReplacementRule;
@@ -781,25 +783,47 @@ fn instruction_replacement(
         ReplacementRule::Move {
             from, to, instead, ..
         } => {
-            let slot = rule
-                .battlefield_exile_target()
-                .ok_or("unchecked move replacement")? as usize;
-            if frame.legal_targets.get(slot) != Some(&true) {
-                return Ok(None);
-            }
-            let entry = txn.entry(frame.stack_id)?;
-            let target = *txn
-                .bound_object_target(entry, slot)
-                .ok_or("missing move replacement target")?;
-            Ok(txn
-                .current(target)
-                .is_ok_and(Object::present_on_battlefield)
-                .then(|| ResolvedEffectKind::MoveReplacement {
-                    target,
-                    from: from.clone().expect("audited move origin"),
-                    to: to.clone(),
-                    instead: instead.clone(),
-                }))
+            let affects = match rule
+                .battlefield_exile_subject()
+                .ok_or("unchecked move replacement")?
+            {
+                MoveSubject::Target { target } => {
+                    let slot = target as usize;
+                    if frame.legal_targets.get(slot) != Some(&true) {
+                        return Ok(None);
+                    }
+                    let target = *txn
+                        .bound_object_target(txn.entry(frame.stack_id)?, slot)
+                        .ok_or("missing move replacement target")?;
+                    if !txn
+                        .current(target)
+                        .is_ok_and(Object::present_on_battlefield)
+                    {
+                        return Ok(None);
+                    }
+                    MoveSubject::Target { target }
+                }
+                MoveSubject::Matching { filter } => MoveSubject::Matching { filter },
+                MoveSubject::Captured {
+                    objects: step,
+                    filter,
+                } => {
+                    // CR 120.8, 400.7: actual damage after prevention, never
+                    // the intended recipients or their later incarnations.
+                    let objects =
+                        txn.damaged_objects(task.ok_or("missing damage sequence")?, step)?;
+                    if objects.is_empty() {
+                        return Ok(None);
+                    }
+                    MoveSubject::Captured { objects, filter }
+                }
+            };
+            Ok(Some(ResolvedEffectKind::MoveReplacement {
+                affects,
+                from: from.clone(),
+                to: to.clone(),
+                instead: instead.clone(),
+            }))
         }
     }
 }
@@ -811,7 +835,7 @@ fn install_replacement(
     until: &Until,
     source_block: u32,
 ) -> Result<(), String> {
-    match txn.instruction_replacement(&frame, rule)? {
+    match txn.instruction_replacement(&frame, None, rule)? {
         Some(kind) => txn.commit_resolved_effect(frame, kind, until, source_block),
         None => txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None }),
     }

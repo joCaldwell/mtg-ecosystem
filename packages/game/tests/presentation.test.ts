@@ -5,7 +5,7 @@ import type { PresentationArtifact } from '../generated/presentation.d.ts';
 import opening from '../fixtures/foundations-opening/opening-seat0.json' with { type: 'json' };
 import presentation from '../fixtures/foundations-opening/presentation.json' with { type: 'json' };
 import { decisionSurface } from '../web/src/decisions/controls.ts';
-import { decisionImage, livePlayModel, ownOriginImages, printedSources, stackAliases } from '../web/src/presentation/live-play.ts';
+import { decisionImage, facesOf, livePlayModel, ownOriginImages, printedSources, stackAliases } from '../web/src/presentation/live-play.ts';
 
 const resume = opening.resume as SeatResume;
 const metadata = presentation as PresentationArtifact;
@@ -84,6 +84,11 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   obj.zone = { zone: 'battlefield' };
   const findCard = (m: NonNullable<ReturnType<typeof livePlayModel>>) => m.battlefield.flat().flatMap(l => l.cards).find(c => c.id === obj.handle)!;
   assert.ok(decisionImage(findCard(livePlayModel(fd, metadata, route)!), printed.get(obj.oracle_id))?.startsWith('/api/card-images/'));
+  // CR 308.1: the execution type is primary, but Kindred prints first.
+  const kindred = facesOf({ ...obj, oracle_id: '', characteristics: {
+    ...obj.characteristics!, kind: 'enchantment', additional_types: ['kindred'], subtypes: ['Treefolk', 'Aura'], legendary: false, basic: false, snow: false,
+  } }, new Map(), route);
+  assert.equal(kindred.face.typeLine, 'Kindred Enchantment — Treefolk Aura');
   obj.face_down = true; obj.characteristics = null;
   const hidden = findCard(livePlayModel(fd, metadata, route)!);
   assert.deepEqual(hidden.face, { name: 'Face-down', typeLine: null, stats: null });

@@ -15,7 +15,13 @@ pub(super) struct Library;
 impl VerbDesc for Library {
     fn step(&self, verb: &Verb) -> StepFacts {
         StepFacts {
-            result_zone: matches!(verb, Verb::ExileLibraryTop { .. }).then_some(ResultZone::Exile),
+            result_zone: match verb {
+                Verb::ExileLibraryTop { .. } => Some(ResultZone::Exile),
+                Verb::Search { search, .. } if search.battlefield_result() => {
+                    Some(ResultZone::Battlefield)
+                }
+                _ => None,
+            },
             ..StepFacts::default()
         }
     }
@@ -377,7 +383,8 @@ impl Walk<'_, '_> {
                     .iter()
                     .try_for_each(Self::library_card_filter)?;
             }
-            Atom::Tapped
+            Atom::Designated { .. }
+            | Atom::Tapped
             | Atom::Untapped
             | Atom::Attacking
             | Atom::Blocking

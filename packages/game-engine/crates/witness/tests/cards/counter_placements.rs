@@ -112,7 +112,7 @@ fn saga_main_phase_lore_uses_active_player_and_keeps_chapter_crossings() {
     let mut trig = mtg_witness::lower(NEST).triggered.remove(0);
     trig.condition = TriggerCondition::on(EventPattern::CountersPlaced {
         object: Pred::default(),
-        counter: CounterKind::Lore,
+        counter: Some(CounterKind::Lore),
         placer: Some(PlayerExpr::you(Context::Triggered)),
         per_counter: false,
     });

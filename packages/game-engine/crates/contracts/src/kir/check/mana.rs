@@ -318,6 +318,9 @@ pub fn immediate_mana_payment_supported(ability: &ManaAbility) -> bool {
     if !costs.validate_terms(FunctioningZone::Battlefield, true) {
         return false;
     }
+    if costs.energy().is_some() && !ability.hybrid_mana.is_empty() {
+        return false;
+    }
     if !costs.taps_source() && costs.removed_counters().is_some() {
         return costs.0.len() == 1
             && costs.chosen_counter_removal().is_none()
@@ -486,6 +489,7 @@ pub fn mana_ability_tiers(a: &ManaAbility) -> Result<Tiers, KirError> {
             && a.spend_restriction.is_none()
             && a.costs.mana().is_none()
             && a.hybrid_mana.is_empty()
+            && a.costs.energy().is_none()
             && a.costs.life().is_none()
             && a.riders.is_empty()
         {

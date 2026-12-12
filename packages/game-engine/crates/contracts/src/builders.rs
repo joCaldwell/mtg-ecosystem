@@ -615,3 +615,20 @@ impl TriggeredAbility {
         block.is_some_and(|block| *self == Self::flanking(block))
     }
 }
+
+impl kir::Change {
+    /// CR 702.62a: gaining suspend in exile gives the card the keyword
+    /// and both triggers. Only a printed suspend cost allows hand exile.
+    pub fn suspend_grant(block: u32) -> Vec<Self> {
+        let trigger = |a| Self::GrantAbility {
+            ability: kir::GrantedAbility::Triggered(a),
+        };
+        vec![
+            Self::AddKeywords {
+                keywords: vec![KeywordAbility::Suspend],
+            },
+            trigger(TriggeredAbility::suspend_upkeep(block)),
+            trigger(TriggeredAbility::suspend_last_counter(block)),
+        ]
+    }
+}

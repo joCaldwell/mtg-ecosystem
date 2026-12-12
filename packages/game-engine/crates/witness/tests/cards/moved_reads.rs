@@ -26,10 +26,10 @@ fn moved_object_lki_reads_and_copied_sacrifice_fact() {
             "zone 1=H1; tok 0=6",
         ),
         (
-            "Twincast's Fling copy deals the sacrificed Bears' 3 power",
+            "an opponent's Twincast copy of Fling deals the sacrificed Bears' 3 power",
             &[FLING, TWINCAST],
-            "any; seed=11; empty; 0H Fling; 0H Twincast; 0B Grizzly Bears; 0B Glorious Anthem; 0B Mountain*2; 0B Island*2",
-            "cast 0; t p1; pay 4,5; pickc 2; req; recover; cast 1; t s0; pay 6,7; choice; pickp 0; req; recover; settle",
+            "any; seed=11; empty; 0H Fling; 1H Twincast; 0B Grizzly Bears; 0B Glorious Anthem; 0B Mountain*2; 1B Island*2",
+            "cast 0; t p1; pay 4,5; pickc 2; req; recover; pass; cast 1; t s0; pay 6,7; choice; pickp 0; req; recover; settle",
             "life 0=37; life 1=37",
         ),
     ]);

@@ -6,6 +6,17 @@ use payments::{AnnouncementCompleted, AnnouncementPayment};
 use std::borrow::Cow;
 
 impl RulesTxn {
+    /// CR 107.14, 118.3. Only the live payer's energy can fund this cost.
+    #[inline]
+    pub(super) fn can_pay_counters(
+        &self,
+        player: PlayerId,
+        counter: mtg_contracts::kir::PlayerCounterKind,
+        amount: &Quantity,
+    ) -> bool {
+        can_pay_counters(self, player, counter, amount)
+    }
+
     #[inline]
     pub(super) fn payment_order_label(&self, order: &[u8]) -> Option<String> {
         payment_order_label_impl(self, order)
@@ -40,6 +51,17 @@ impl RulesTxn {
     ) -> Result<(), String> {
         check_cost_term(self, player, source, term)
     }
+}
+
+fn can_pay_counters(
+    txn: &RulesTxn,
+    player: PlayerId,
+    counter: mtg_contracts::kir::PlayerCounterKind,
+    amount: &Quantity,
+) -> bool {
+    counter == mtg_contracts::kir::PlayerCounterKind::Energy
+        && *amount > Quantity::zero()
+        && txn.player_counter_total(player, Some(counter)) >= *amount
 }
 
 fn payment_order_label_impl(txn: &RulesTxn, order: &[u8]) -> Option<String> {
@@ -154,6 +176,11 @@ fn check_cost_term(
         CostTerm::TapSource if !txn.source_tap_payable(player, source)? => {
             Err(ILLEGAL_ORDER.into())
         }
+        CostTerm::RemovePlayerCounters { counter, amount }
+            if !txn.can_pay_counters(player, *counter, amount) =>
+        {
+            Err(ILLEGAL_ORDER.into())
+        }
         CostTerm::PayLife { amount } if !txn.can_pay_life(player, amount)? => {
             Err(ILLEGAL_ORDER.into())
         }
@@ -184,7 +211,7 @@ fn check_cost_term(
                 ChosenCostAction::EXILE_FROM_GRAVEYARD => {
                     txn.graveyard_activation_source_payable(player, source)
                 }
-                ChosenCostAction::Sacrifice => txn
+                ChosenCostAction::EXILE_FROM_BATTLEFIELD | ChosenCostAction::Sacrifice => txn
                     .current(source)
                     .is_ok_and(|o| o.present_on_battlefield() && o.controller == player),
                 ChosenCostAction::Exile { .. }
@@ -222,6 +249,7 @@ fn payment_order_label<'a>(
             Some(match term {
                 CostTerm::Mana { .. } => return None,
                 CostTerm::TapSource => "Tap this permanent".into(),
+                CostTerm::RemovePlayerCounters { amount, .. } => format!("Pay {amount} energy"),
                 CostTerm::PayLife { amount } => format!("Pay {amount} life"),
                 CostTerm::RemoveSourceCounters { .. } => {
                     "Remove counters from this permanent".into()
@@ -305,6 +333,82 @@ pub(super) struct BoundCostTerm {
 }
 
 impl BoundCostTerm {
+    /// CR 602.2b, 702.122b. Only this chosen term can qualify the actual taps.
+    pub(super) fn bind_contributions(
+        &self,
+        txn: &RulesTxn,
+        cause: &BatchCause,
+        events: &mut [OccurrenceResult],
+    ) -> Result<(), String> {
+        let Some(cost) = self
+            .term
+            .chosen_object()
+            .filter(|c| c.minimum_power.is_some())
+        else {
+            return Ok(());
+        };
+        let BatchCause::AbilityActivation {
+            stack_id,
+            player,
+            source,
+            ability,
+            ..
+        } = cause
+        else {
+            return Err("total power outside activation".into());
+        };
+        let entry = txn.entry(*stack_id)?;
+        let program = txn.entry_activated(entry)?;
+        if self.player != *player
+            || self.source != *source
+            || entry.controller != *player
+            || entry.source != Some(*source)
+            || entry.kind.activated() != Some(*ability)
+            || entry.copy_of.is_some()
+            || program.cost.chosen() != Some(cost)
+            || self.selected.len() != events.len()
+        {
+            return Err("unbound total power payment".into());
+        }
+        let label = program.keyword.ok_or("missing contribution label")?;
+        for (&object, event) in self.selected.iter().zip(events) {
+            if event.proposed != (ProposedEvent::Tap { object })
+                || event.actual.object != Some(object)
+                || event.actual.tapped != Some(true)
+            {
+                return Err("missing contribution tap".into());
+            }
+            let before = event
+                .before
+                .objects
+                .iter()
+                .find(|f| f.object == object)
+                .ok_or("missing pre-tap facts")?;
+            let member = EventId {
+                occurrence: event.id.clone(),
+                member: 0,
+            };
+            event.actual.contribution = Some(Box::new(chosen_cost::contribution::bind(
+                txn, before, label, *stack_id, member,
+            )?));
+        }
+        Ok(())
+    }
+    pub(super) fn player_debit(
+        &self,
+    ) -> Option<(
+        PlayerId,
+        ObjectId,
+        mtg_contracts::kir::PlayerCounterKind,
+        &Quantity,
+    )> {
+        match &self.term {
+            CostTerm::RemovePlayerCounters { counter, amount } => {
+                Some((self.player, self.source, *counter, amount))
+            }
+            _ => None,
+        }
+    }
     pub(super) fn pays_source_counters(&self) -> bool {
         matches!(
             self.term,
@@ -330,6 +434,13 @@ impl BoundCostTerm {
                         .map(|&o| object_cost_event(txn, player, o, cost.action))
                         .collect::<Result<_, _>>()?,
                 });
+            }
+            CostTerm::RemovePlayerCounters { counter, amount } => {
+                ProposedEvent::RemovePlayerCounters {
+                    player,
+                    counter: *counter,
+                    amount: amount.clone(),
+                }
             }
             CostTerm::PayLife { amount } => life_cost_event(player, amount.clone()),
             CostTerm::RemoveSourceCounters { cost } => ProposedEvent::PayCounterCost {
@@ -509,7 +620,7 @@ impl BoundPayment {
             }
         }
         // A cast admits at most one spell term and one graveyard term.
-        // Activations admit at most five nonmana terms. A Phyrexian
+        // Activations admit at most six nonmana terms (two with energy). A Phyrexian
         // payment combines its symbols into at most one additional term.
         debug_assert!(self.terms.len() < u8::BITS as usize);
         let mut permutations_in_order = vec![];
@@ -859,11 +970,14 @@ fn complete_stack_payment(
     // Capture the same layered facts used to bind the cohort, before
     // a source tap can affect them. Departures retain positional facts.
     let tap_facts = match chosen {
-        Some((term, cost)) if cost.action == ChosenCostAction::Tap => term
-            .selected
-            .iter()
-            .map(|&id| txn.object_before(id))
-            .collect::<Result<Vec<_>, _>>()?,
+        Some((term, cost))
+            if cost.action == ChosenCostAction::Tap && cost.minimum_power.is_none() =>
+        {
+            term.selected
+                .iter()
+                .map(|&id| txn.object_before(id))
+                .collect::<Result<Vec<_>, _>>()?
+        }
         _ => vec![],
     };
     let occurrences = payment.settle(txn, order)?;

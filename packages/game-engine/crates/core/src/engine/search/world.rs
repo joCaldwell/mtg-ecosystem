@@ -202,6 +202,7 @@ impl SampleBuildWork {
                 .get_mut(row.player.0 as usize)
                 .ok_or_else(|| invariant("public player"))?;
             p.life = row.life.clone();
+            p.energy_counters = row.energy_counters.clone();
             p.upkeeps = history.upkeeps;
             p.mana = history.mana.clone();
             p.restricted_mana = history.restricted_mana.clone();
@@ -372,7 +373,9 @@ impl SampleBuildWork {
             let object = ObjectId {
                 face: Default::default(),
                 card: id,
-                incarnation: 0,
+                // CR 400.7: reserve zero for an immediate battlefield
+                // predecessor. Only a verified public departure uses it.
+                incarnation: u32::from(super::projection::public_destination(row.zone)),
             };
             if let Some(v) = &row.visible {
                 self.mapping.insert(v.handle.0.clone(), object);
@@ -437,10 +440,11 @@ impl SampleBuildWork {
                     loyalty_counters: history.loyalty_counters,
                     loyalty_used_turn: history.loyalty_used_turn,
                     counters: history.counters,
+                    designations: history.designations,
                     transforms: 0,
                     exile_permission: None,
                     face_down: false,
-                    copy: None,
+                    copy: super::projection::install_copy(history.copy.as_ref(), &self.mapping)?,
                     copy_ends: None,
                     deathtouch_damage: false,
                     exile_on_leave: false,
@@ -491,10 +495,25 @@ impl SampleBuildWork {
                 .collect::<Result<Vec<_>, _>>()?;
             self.game.rules_mut().graveyards[usize::from(player.player.0)] = pile;
         }
-        self.capture
-            .data()
-            .projection
-            .install_history(&mut self.game, &self.mapping)?;
+        // Only public graveyard handles can carry a grant. State validation
+        // checks exact coverage, rank and time against the sampled definitions.
+        let projection = &self.capture.data().projection;
+        for (handle, grant) in &projection.graveyard_grants {
+            let id = self
+                .mapping
+                .get(handle)
+                .ok_or_else(|| invariant("graveyard grant handle"))?;
+            let object = self
+                .game
+                .rules_mut()
+                .objects
+                .get_mut(&id.card)
+                .filter(|o| o.id == *id && matches!(o.zone, Zone::Graveyard { .. }))
+                .ok_or_else(|| invariant("graveyard grant incarnation"))?;
+            object.keyword_timestamp = Some(grant.timestamp);
+            object.keyword_rank = grant.rank;
+        }
+        projection.install_history(&mut self.game, &self.mapping)?;
         self.game.refresh_visibility().map_err(invariant)?;
         self.game.validate_state().map_err(invariant)?;
         let viewer = self.capture.data().context.observation.view.viewer;
@@ -580,14 +599,13 @@ impl RootHandleMap {
             object.granted_abilities = grants.into_iter().map(|(_, offered)| offered).collect();
         }
         for player in &mut renamed.view.players {
-            for handle in &mut player.graveyard {
+            for handle in player.graveyard.iter_mut().chain(&mut player.exile) {
                 *handle = rename(handle)?;
             }
         }
-        renamed
-            .view
-            .objects
-            .sort_by(|a, b| a.handle.0.cmp(&b.handle.0));
+        // CR 404.2, 406.3: exile is ordered for display by the viewer's
+        // handles. The graveyard has its own rules order.
+        RulesTxn::order_view_objects(&mut renamed.view);
         let captured = map
             .captured
             .decision

@@ -432,7 +432,11 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
         return { id: `host-${id}`, label: n > 1 ? `${label} (${n})` : label, detail: single.attached_to === id ? "Attached" : undefined,
           disabled: single.attached_to === id, onSelect: () => act({ type: "attach", id: single.id, host: id }) };
       }) });
-      if (single.attached_to) items.push({ id: "detach", label: "Detach", onSelect: () => act({ type: "attach", id: single.id, host: null }) });
+      items.push({ id: "attach-player", label: "Attach to player", items: players.map(({ seat, name: who }) => ({
+        id: `attach-player-${seat}`, label: who, detail: single.attached_player === seat ? "Attached" : undefined,
+        disabled: single.attached_player === seat, onSelect: () => act({ type: "attach", id: single.id, host: null, player: seat }) })) });
+      if (single.attached_to || single.attached_player !== undefined)
+        items.push({ id: "detach", label: "Detach", onSelect: () => act({ type: "attach", id: single.id, host: null }) });
     }
     if (single?.role === "commander") items.push({ id: "tax", label: "Commander tax", detail: `+${single.cast_count * 2}`, items: [
       { id: "tax-add", label: "Add a cast", keepOpen: true, onSelect: () => taxStep(single.id, 1) },

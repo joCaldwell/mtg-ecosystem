@@ -128,7 +128,7 @@ fn collect_pass(
     // Visit the newly disclosed group as a block. Substituting its members
     // into the object table's slots would expose their former private IDs
     // through the positions of already public observers.
-    let turned_face_up = matches!(&witness, TriggerEventWitness::TurnedFaceUp { .. });
+    let source_status = matches!(&witness, TriggerEventWitness::BecameStatus { .. });
     enum Holder<'a> {
         Card(&'a Object),
         Emblem(&'a emblems::Emblem),
@@ -140,7 +140,7 @@ fn collect_pass(
         .values()
         .filter(|object| !public_order.contains(&object.id))
         .chain(wave)
-        .filter(|o| !turned_face_up || Some(o.id) == subject)
+        .filter(|o| !source_status || Some(o.id) == subject)
         .map(Holder::Card);
     // CR 114.4: each emblem observes from the command zone.
     let emblems = observers
@@ -148,7 +148,7 @@ fn collect_pass(
         .rules
         .emblems
         .iter()
-        .filter(|_| !turned_face_up)
+        .filter(|_| !source_status)
         .map(Holder::Emblem);
     for holder in objects.chain(emblems) {
         let (object, you, abilities) = match holder {
@@ -170,16 +170,7 @@ fn collect_pass(
                     }
                     // CR 702.62a, 108.4a: a face-up exiled card observes
                     // through its exile abilities under its owner.
-                    Zone::Exile
-                        if object.exiled_face_down.is_none()
-                            && observers
-                                .copiable_definition(object.id)?
-                                .triggered
-                                .iter()
-                                .any(|ability| {
-                                    ability.functioning_zone == FunctioningZone::Exile
-                                }) =>
-                    {
+                    Zone::Exile if object.exiled_face_down.is_none() => {
                         observers
                             .state
                             .rules
@@ -700,9 +691,19 @@ fn pattern_holds(
         // CR 106.6, 603.7a: only spending the unit raises it.
         EventPattern::ManaSpent { .. } => false,
         EventPattern::CounterThreshold { .. } | EventPattern::CountersPlaced { .. } => {
-            matches!(&witness, TriggerEventWitness::CounterChanged { change, holder, .. }
+            // CR 603.2c: "one or more counters" of any kind is one
+            // occurrence per recipient. Only an earlier matching placement
+            // in this same occurrence can have satisfied the pattern.
+            matches!(&witness, TriggerEventWitness::CounterChanged { member, change, holder, .. }
                 if counter_pattern_holds(pattern, change, &observers.frozen_event_fact(holder),
-                    you, &identity))
+                    you, &identity)
+                    && !(matches!(pattern, EventPattern::CountersPlaced { counter: None, .. })
+                        && before.is_some_and(|context| context.members.iter()
+                            .take_while(|other| other.id != *member)
+                            .filter_map(Actual::counters)
+                            .any(|earlier| earlier.holder == change.holder
+                                && counter_pattern_holds(pattern, earlier,
+                                    &observers.frozen_event_fact(holder), you, &identity)))))
         }
         EventPattern::Enters { object: pred } => {
             enters && {
@@ -760,9 +761,12 @@ fn pattern_holds(
             object: pred,
             activator: None,
             untapped,
+            payment,
         } => {
-            matches!(&witness, TriggerEventWitness::Tapped { object: tapped, untapped: changed }
-            if changed == untapped && holds(
+            matches!(&witness, TriggerEventWitness::Tapped { object: tapped, untapped: changed,payment:paid }
+            if changed == untapped && tap_payment_holds(payment.as_ref(),paid.as_deref(),|filter,source|{
+                holds(filter,Some(&observers.frozen_event_fact(source)),you,source.object,&identity)
+            }) && holds(
                 pred,
                 Some(&observers.frozen_event_fact(tapped)),
                 you,
@@ -770,9 +774,12 @@ fn pattern_holds(
                 &identity,
             ))
         }
-        EventPattern::TurnedFaceUp { object: pred } => {
-            matches!(&witness, TriggerEventWitness::TurnedFaceUp { object: turned, .. }
-            if observers.current(*turned).is_ok_and(|t| {
+        EventPattern::BecomesStatus {
+            object: pred,
+            status: expected,
+        } => {
+            matches!(&witness, TriggerEventWitness::BecameStatus { object: turned,status, .. }
+            if expected==status && observers.current(*turned).is_ok_and(|t| {
                 holds(pred, Some(&observers.object_facts(t)), you, *turned, &identity)
             }))
         }
@@ -851,9 +858,14 @@ fn pattern_holds(
             matches!(&witness, TriggerEventWitness::CardDrawn { player: drawing, .. }
                 if player_in(player, Some(*drawing), you))
         }
-        EventPattern::PlayerKeywordAction { player, action } => {
-            matches!(&witness, TriggerEventWitness::KeywordAction { player: actor, action: actual, .. }
-                if action == actual && player_in(player, Some(*actor), you))
+        EventPattern::KeywordAction { subject, action } => {
+            matches!(&witness, TriggerEventWitness::KeywordAction { player: actor, action: actual,participant, .. }
+            if action == actual && match (subject,participant.as_deref()) {
+                (kir::ActionSubject::Player(player),None)=>player_in(player,Some(*actor),you),
+                (kir::ActionSubject::Object(pred),Some(object)) =>
+                    holds(pred,Some(&observers.frozen_event_fact(object)),you,object.object,&identity),
+                _=>false,
+            })
         }
         EventPattern::StepBegins { .. } => step_pattern_holds(pattern, witness, you),
         EventPattern::DealsDamage {

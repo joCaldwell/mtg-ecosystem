@@ -234,10 +234,12 @@ fn bare_spell(filter: &ast::ObjectFilter) -> bool {
     ) && crate::operands::present_fields(filter) == ["cls"]
 }
 
-/// The two subjects proved for an exile-on-move replacement (CR 614.1a).
+/// The subjects proved for an exile-on-move replacement (CR 614.1a).
 pub(crate) enum MoveExile<'a> {
     CastSpell,
     BattlefieldTarget(&'a ast::ObjectRef),
+    Matching(&'a ast::ObjectFilter),
+    DealtThisWay(&'a ast::ObjectFilter),
 }
 
 pub(crate) fn move_exile(
@@ -340,10 +342,27 @@ pub(crate) fn move_exile(
         ast::ObjectRef::That(that) if that.plural.is_none() => {
             Ok(MoveExile::BattlefieldTarget(what))
         }
-        ast::ObjectRef::Filter(filter) if filter.filter.damage_history.is_some() => {
-            Err("move_subject:damage_result")
+        ast::ObjectRef::Filter(f)
+            if crate::operands::fixed_count(&f.count) == Some(1)
+                && f.up_to.is_none()
+                && f.group_constraints.is_none()
+                && f.random.is_none() =>
+        {
+            match f.filter.damage_history.as_deref() {
+                None => Ok(MoveExile::Matching(&f.filter)),
+                Some(ast::DamageHistoryPredicate::Recipient(hit))
+                    if hit.damage.is_none()
+                        && hit.source.is_none()
+                        && matches!(
+                            &*hit.window,
+                            ast::PlayerFilterDamageHistoryWindow::Event(_)
+                        ) =>
+                {
+                    Ok(MoveExile::DealtThisWay(&f.filter))
+                }
+                _ => Err("move_subject:damage_result"),
+            }
         }
-        ast::ObjectRef::Filter(_) => Err("move_subject:characteristics"),
         ast::ObjectRef::It(_) => Err("move_subject:conditional"),
         _ => Err("move_subject"),
     }
@@ -353,34 +372,74 @@ pub(super) fn lower_move_exile(
     cx: &mut StepCx<'_>,
     effect: &ast::EffectCreateReplacement,
 ) -> Result<Instruction, Failure> {
-    let what = match move_exile(effect).map_err(|code| step("create-replacement", code))? {
+    let subject = move_exile(effect).map_err(|code| step("create-replacement", code))?;
+    if !matches!(subject, MoveExile::CastSpell) {
+        uncounted(cx)?;
+        if cx.context != Context::Spell {
+            return Err(step("create-replacement", "move_context"));
+        }
+    }
+    let mut producer = None;
+    let filter = match subject {
         MoveExile::CastSpell => return lower_graveyard_exile(cx),
-        MoveExile::BattlefieldTarget(what) => what,
+        MoveExile::Matching(filter) => crate::operands::lower_declaration_filter(filter)?,
+        MoveExile::DealtThisWay(filter) => {
+            // CR 608.2c: only the immediately preceding damage action in
+            // this same block can supply the unqualified "this way".
+            let previous = cx
+                .program
+                .instructions
+                .get(cx.floor.instructions..)
+                .and_then(<[Instruction]>::last)
+                .filter(|i| i.source_block() == cx.source_block);
+            if !matches!(
+                previous.and_then(Instruction::verb),
+                Some(Verb::Damage { .. })
+            ) {
+                return Err(step("create-replacement", "move_subject:damage_result"));
+            }
+            let mut residual = filter.clone();
+            residual.damage_history = None;
+            let mut pred = crate::operands::lower_declaration_filter(&residual)?;
+            pred.0.insert(
+                0,
+                Atom::Is {
+                    object: Ref::StepResult {
+                        step: 0,
+                        role: kir::StepRole::Objects,
+                    },
+                },
+            );
+            let Instruction::Kernel { node, .. } =
+                cx.program.instructions.pop().expect("checked damage");
+            producer = Some(node);
+            pred
+        }
+        MoveExile::BattlefieldTarget(what) => {
+            let [spec] = cx.program.targets.as_slice() else {
+                return Err(step("create-replacement", "move_subject:multiple_slots"));
+            };
+            if spec.announcement.optional
+                || !matches!(
+                    spec.domain,
+                    TargetDomain::BattlefieldPermanent
+                        | TargetDomain::ControlledBattlefieldPermanent
+                )
+            {
+                return Err(step("create-replacement", "move_subject:target"));
+            }
+            let object = referent::permanent(cx, what)
+                .map_err(|_| step("create-replacement", "move_subject:ambiguous"))?;
+            if object != (Ref::Target { slot: spec.slot }) {
+                return Err(step("create-replacement", "move_subject:target"));
+            }
+            Pred(vec![Atom::Is { object }])
+        }
     };
-    uncounted(cx)?;
-    if cx.context != Context::Spell {
-        return Err(step("create-replacement", "move_context"));
-    }
-    let [spec] = cx.program.targets.as_slice() else {
-        return Err(step("create-replacement", "move_subject:multiple_slots"));
-    };
-    if spec.announcement.optional
-        || !matches!(
-            spec.domain,
-            TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent
-        )
-    {
-        return Err(step("create-replacement", "move_subject:target"));
-    }
-    let object = referent::permanent(cx, what)
-        .map_err(|_| step("create-replacement", "move_subject:ambiguous"))?;
-    if object != (Ref::Target { slot: spec.slot }) {
-        return Err(step("create-replacement", "move_subject:target"));
-    }
-    Ok(cx.act(Verb::InstallReplacement {
+    let verb = Verb::InstallReplacement {
         rule: kir::ReplacementRule::Move {
             affects: kir::Scope::Matching {
-                filter: Pred(vec![Atom::Is { object }]),
+                filter,
                 member: None,
                 zone: kir::ZoneExpr::Battlefield,
             },
@@ -389,7 +448,14 @@ pub(super) fn lower_move_exile(
             instead: Destination::Exile { counters: vec![] },
         },
         until: kir::Until::EndOfTurn,
-    }))
+    };
+    Ok(match producer {
+        Some(node) => Instruction::Kernel {
+            node: kir::Node::Seq(vec![node, kir::Node::Do(verb)]),
+            source_block: cx.source_block,
+        },
+        None => cx.act(verb),
+    })
 }
 
 /// The replacement sentence folds into the immediately preceding cast:
