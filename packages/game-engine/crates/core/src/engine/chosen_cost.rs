@@ -14,6 +14,17 @@ pub(super) use mana::{ChosenFunding, FundingVerdict};
 pub(in crate::engine) struct PaidObject {
     before: ObjectBefore,
     outcome: CostOutcome,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    attack: Option<PaidAttack>,
+}
+
+/// CR 506.4, 702.49c: the combat record of an attacking creature just
+/// before a cost removed it from combat, read by "attacking the same".
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(in crate::engine) struct PaidAttack {
+    pub(in crate::engine) defender: AttackDefender,
+    pub(in crate::engine) defender_removed: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -183,8 +194,25 @@ impl RulesTxn {
         &mut self,
         occurrences: Vec<OccurrenceResult>,
         tap_facts: Vec<ObjectBefore>,
+        attacks: &[(ObjectId, PaidAttack)],
     ) -> Result<(), String> {
-        record_chosen_payment(self, occurrences, tap_facts)
+        record_chosen_payment(self, occurrences, tap_facts, attacks)
+    }
+
+    /// CR 506.4: each selected attacking creature's record before payment.
+    #[inline]
+    pub(super) fn chosen_cost_attacks(&self, selected: &[ObjectId]) -> Vec<(ObjectId, PaidAttack)> {
+        chosen_cost_attacks(self, selected)
+    }
+
+    /// CR 702.49c, 506.4c, 508.4a: the defender the one paid creature was
+    /// attacking, unless its planeswalker had left combat.
+    #[inline]
+    pub(in crate::engine) fn paid_cost_attack(
+        &self,
+        entry: &StackInstance,
+    ) -> Option<AttackDefender> {
+        paid_cost_attack(self, entry)
     }
 
     /// CR 701.20a: a card revealed to pay a cost stays revealed from
@@ -806,10 +834,39 @@ fn chosen_cost_payable(
             && valid_selection_prefix(selected, &eligible)
     })
 }
+fn chosen_cost_attacks(txn: &RulesTxn, selected: &[ObjectId]) -> Vec<(ObjectId, PaidAttack)> {
+    txn.state
+        .rules
+        .combat
+        .iter()
+        .filter(|attack| selected.contains(&attack.attacker))
+        .map(|attack| {
+            let defender = AttackDefender {
+                player: attack.defender,
+                planeswalker: attack.planeswalker,
+            };
+            let defender_removed = attack.defender_removed;
+            (
+                attack.attacker,
+                PaidAttack {
+                    defender,
+                    defender_removed,
+                },
+            )
+        })
+        .collect()
+}
+fn paid_cost_attack(txn: &RulesTxn, entry: &StackInstance) -> Option<AttackDefender> {
+    paid_object(txn, entry)?
+        .attack
+        .filter(|attack| !attack.defender_removed)
+        .map(|attack| attack.defender)
+}
 fn record_chosen_payment(
     txn: &mut RulesTxn,
     occurrences: Vec<OccurrenceResult>,
     mut tap_facts: Vec<ObjectBefore>,
+    attacks: &[(ObjectId, PaidAttack)],
 ) -> Result<(), String> {
     let paid = occurrences
         .into_iter()
@@ -854,7 +911,15 @@ fn record_chosen_payment(
                 .map(|index| tap_facts.swap_remove(index))
                 .or_else(|| event.before.objects.into_iter().find(|o| o.object == id))
                 .ok_or("missing chosen-object payment facts")?;
-            Ok(PaidObject { before, outcome })
+            let attack = attacks
+                .iter()
+                .find(|(attacker, _)| *attacker == id)
+                .map(|(_, attack)| *attack);
+            Ok(PaidObject {
+                before,
+                outcome,
+                attack,
+            })
         })
         .collect::<Result<Vec<_>, _>>()?;
     txn.rules_mut()
@@ -1136,9 +1201,10 @@ fn validate_paid_objects(
             return Err("unexpected contribution evidence".into());
         }
         let payer = payer.unwrap_or_else(|| paid_by(cost, object));
+        let filter = paid_filter(&cost.filter, object)?;
         if cost.action == Sacrifice {
             // CR 608.2h: the permanent's characteristics just before payment.
-            txn.validate_sacrificed_fact(&object.before, &cost.filter)?;
+            txn.validate_sacrificed_fact(&object.before, &filter)?;
             if cost.another && is_source(object)? {
                 return Err("snapshot chosen-object filter invariant".into());
             }
@@ -1156,13 +1222,26 @@ fn validate_paid_objects(
             live: true,
         };
         if ((cost.another || reserve_source_tap && cost.action == Tap) && is_source(object)?)
-            || !crate::query::matches_pred(&facts, payer, &cost.filter).is_yes()
+            || !crate::query::matches_pred(&facts, payer, &filter).is_yes()
         {
             return Err("snapshot chosen-object filter invariant".into());
         }
         txn.validate_paid_object(payer, object, cost.action)?;
     }
     Ok(())
+}
+/// CR 506.4: a paid creature's combat atoms are its recorded attack; the
+/// rest of the filter is checked against its last facts.
+fn paid_filter(filter: &Pred, object: &PaidObject) -> Result<Pred, String> {
+    let (combat, rest): (Vec<_>, Vec<_>) = filter
+        .0
+        .iter()
+        .cloned()
+        .partition(|atom| matches!(atom, Atom::Attacking | Atom::Unblocked));
+    if !combat.is_empty() && object.attack.is_none() {
+        return Err("snapshot paid attack invariant".into());
+    }
+    Ok(Pred(rest))
 }
 fn validate_paid_object(
     txn: &RulesTxn,

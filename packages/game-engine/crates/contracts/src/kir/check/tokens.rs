@@ -139,14 +139,22 @@ impl Walk<'_, '_> {
 
     /// CR 508.4, 506.3: the entrant's controller chooses its defender as it
     /// enters, or the effect names a player its executor reads as the step
-    /// is performed, or an object whose present attack it attacks like (CR
-    /// 506.4c); with none, it doesn't attack.
+    /// is performed, or the cost-moved object whose paid attack it attacks
+    /// like (CR 702.49c, 506.4c); with none, it doesn't attack.
     pub(super) fn audit_attack_entry(
         &self,
         attacking: Option<&AttackEntry>,
     ) -> Result<(), KirError> {
         match attacking {
-            None | Some(AttackEntry::Chosen) | Some(AttackEntry::SameAs { .. }) => Ok(()),
+            None
+            | Some(AttackEntry::Chosen)
+            | Some(AttackEntry::SameAs {
+                object:
+                    Ref::CostResult {
+                        role: StepRole::Objects,
+                    },
+            }) => Ok(()),
+            Some(AttackEntry::SameAs { .. }) => unaudited("attack like"),
             Some(AttackEntry::Player { player }) => {
                 let player = PlayerExpr::Is { who: *player };
                 match player {

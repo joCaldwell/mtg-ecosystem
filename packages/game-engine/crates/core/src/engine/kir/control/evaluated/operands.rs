@@ -809,9 +809,9 @@ fn evaluated_players(
 }
 
 /// CR 508.4a: a named player that denotes nothing gives no attack. CR
-/// 508.4, 506.4c: "the same as" another creature reads its combat record;
-/// one not attacking, or whose planeswalker was removed from combat, gives
-/// none.
+/// 702.49c, 506.4c: "the same as" the creature a cost returned reads its
+/// recorded attack; one not attacking, or whose planeswalker was removed
+/// from combat, gives none.
 fn evaluated_entry_attack(
     txn: &RulesTxn,
     task: &Task,
@@ -831,21 +831,15 @@ fn evaluated_entry_attack(
                 Resolved::Absent(_) => None,
             }
         }
-        Some(AttackEntry::SameAs { object }) => match txn.evaluated_object(task, object)? {
-            Resolved::Present(object) => txn
-                .state
-                .rules
-                .combat
-                .iter()
-                .find(|attack| attack.attacker == object && !attack.defender_removed)
-                .and_then(|attack| {
-                    defender(AttackDefender {
-                        player: attack.defender,
-                        planeswalker: attack.planeswalker,
-                    })
-                }),
-            Resolved::Absent(_) => None,
-        },
+        Some(AttackEntry::SameAs {
+            object: Ref::CostResult {
+                role: StepRole::Objects,
+            },
+        }) => {
+            let entry = txn.entry(txn.kernel_root()?.stack_id)?;
+            txn.paid_cost_attack(entry).and_then(defender)
+        }
+        Some(AttackEntry::SameAs { .. }) => return Err("unaudited attack-like object".into()),
     })
 }
 fn measured_player(

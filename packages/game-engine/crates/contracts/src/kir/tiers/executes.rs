@@ -1213,10 +1213,7 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
     if a.program.instructions.iter().any(is_entry_effect_move) {
         return cell("activated", "entry_effect_move_requires_graveyard_source");
     }
-    if a.functioning_zone == FunctioningZone::Hand {
-        if !hand_discard_activation(a) {
-            return cell("activated", "hand");
-        }
+    if a.functioning_zone == FunctioningZone::Hand && hand_discard_activation(a) {
         return program(
             &a.program,
             Context::Activated,
@@ -1225,15 +1222,18 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
             false,
         );
     }
-    if a.functioning_zone != FunctioningZone::Battlefield
-        || !matches!(
-            d.characteristics.kind,
-            CardKind::Creature
-                | CardKind::Artifact
-                | CardKind::Enchantment
-                | CardKind::Land
-                | CardKind::Planeswalker
-        )
+    // CR 113.6, 602.2a: any other hand ability (CR 702.49a's ninjutsu among
+    // them) is checked as a permanent's is, from its hand source.
+    if a.functioning_zone != FunctioningZone::Hand
+        && (a.functioning_zone != FunctioningZone::Battlefield
+            || !matches!(
+                d.characteristics.kind,
+                CardKind::Creature
+                    | CardKind::Artifact
+                    | CardKind::Enchantment
+                    | CardKind::Land
+                    | CardKind::Planeswalker
+            ))
     {
         return cell("activated", "source");
     }

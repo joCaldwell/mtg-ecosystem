@@ -153,6 +153,13 @@ impl RulesTxn {
         settle_entry_attack(self, entrant, token, attack)
     }
 
+    /// CR 509.1h: `object` names an attacking creature no creature was
+    /// declared to block, from the declare blockers step until combat ends.
+    #[inline]
+    pub(super) fn unblocked_attacker(&self, object: impl Fn(ObjectId) -> bool) -> bool {
+        unblocked_attacker(self, object)
+    }
+
     /// CR 508.4, 508.8: the entrant is an attacking creature this combat.
     #[inline]
     pub(super) fn enter_attacking(&mut self, attacker: ObjectId, defender: AttackDefender) {
@@ -666,6 +673,20 @@ fn settle_entry_attack(
             Some(defender)
         }
     })
+}
+fn unblocked_attacker(txn: &RulesTxn, object: impl Fn(ObjectId) -> bool) -> bool {
+    matches!(
+        txn.state.rules.turn.step,
+        TurnStep::DeclareBlockers
+            | TurnStep::FirstStrikeDamage
+            | TurnStep::CombatDamage
+            | TurnStep::EndCombat
+    ) && txn
+        .state
+        .rules
+        .combat
+        .iter()
+        .any(|attack| !attack.blocked && object(attack.attacker))
 }
 /// CR 508.4: an entrant is attacking but never "attacked", so no
 /// declaration is recorded. CR 508.4d, 506.3d: one entering after blockers

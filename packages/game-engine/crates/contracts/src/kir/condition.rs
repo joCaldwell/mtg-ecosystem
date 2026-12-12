@@ -947,6 +947,7 @@ fn facts_pred(filter: &Pred, depth: usize, subject: Subject) -> bool {
             | Atom::Tapped
             | Atom::Untapped
             | Atom::Attacking
+            | Atom::Unblocked
             | Atom::Blocking
             | Atom::Token
             | Atom::NotToken
@@ -994,7 +995,7 @@ fn facts_pred(filter: &Pred, depth: usize, subject: Subject) -> bool {
 pub(crate) fn object_facts_pred(filter: &Pred) -> bool {
     fn combat(filter: &Pred) -> bool {
         filter.0.iter().any(|atom| match atom {
-            Atom::Attacking | Atom::Blocking => true,
+            Atom::Attacking | Atom::Unblocked | Atom::Blocking => true,
             Atom::AnyOf { alternatives } => alternatives.iter().any(combat),
             _ => false,
         })

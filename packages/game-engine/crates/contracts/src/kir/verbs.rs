@@ -195,8 +195,10 @@ pub enum AttackEntry {
     Chosen,
     /// The player `player` names ("attacking that player").
     Player { player: Ref },
-    /// The player or planeswalker `object` is attacking, as last known
-    /// (CR 702.49c); none if it is no longer attacking anything (CR 506.4c).
+    /// The player or planeswalker `object` was attacking when a cost moved
+    /// it, read from the paid-cost facts (CR 702.49c); none if it was not
+    /// attacking anything (CR 506.4c) or that defender is gone (CR 508.4a,
+    /// 506.3c).
     SameAs { object: Ref },
 }
 

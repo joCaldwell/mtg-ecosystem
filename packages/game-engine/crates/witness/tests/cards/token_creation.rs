@@ -298,3 +298,19 @@ fn tokens_enter_tapped_and_attacking() {
         "tok 0:Soldier Token=2; ctr 1:quest=1; life 1=33",
     );
 }
+
+const BEARS: &str = record!("14c8f55d-d177-4c25-a931-ebeb9e6062a0");
+const NINJA_OF_THE_DEEP_HOURS: &str = record!("1f3c2b00-0000-4ae1-9650-9553accac52e");
+
+/// CR 702.49a, c: after no blocks, ninjutsu returns the unblocked Bears
+/// and puts the revealed Ninja onto the battlefield tapped and attacking
+/// the same player. It deals the only combat damage, and its trigger draws.
+#[test]
+fn ninjutsu_swaps_in_for_an_unblocked_attacker() {
+    run(
+        &[BEARS, NINJA_OF_THE_DEEP_HOURS],
+        "any; 0B Grizzly Bears; 0H Ninja of the Deep Hours; 0B Island*2",
+        "atk 0->1; blk -; act 1; pay 2,3; req; pickc 0; restore; settle; chk tap 1=y; to_choice; opt y; to PostcombatMain",
+        "zone 0=H0; zone 1=B; hand 0=2; life 1=38",
+    );
+}

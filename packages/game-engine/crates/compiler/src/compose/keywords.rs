@@ -374,6 +374,7 @@ const NAMED: &[&str] = &[
     "improvise",
     "cycling",
     "typecycling",
+    "ninjutsu",
     "flashback",
     "morph",
     "megamorph",
@@ -510,8 +511,9 @@ pub(super) fn admit(keyword: &mut ast::KeywordInstance) -> Result<(), Failure> {
     }
     let allowed: &[&str] = match name {
         "kicker" | "multikicker" | "buyback" | "evoke" | "echo" | "entwine" | "escalate"
-        | "overload" | "unearth" | "encore" | "dash" | "escape" | "cycling" | "flashback"
-        | "morph" | "megamorph" | "outlast" | "spectacle" | "disturb" | "foretell" => &["cost"],
+        | "overload" | "unearth" | "encore" | "dash" | "escape" | "cycling" | "ninjutsu"
+        | "flashback" | "morph" | "megamorph" | "outlast" | "spectacle" | "disturb"
+        | "foretell" => &["cost"],
         "enchant" if keyword.enchant_player.is_some() => &["enchantPlayer"],
         "enchant" | "affinity" | "landwalk" => &["filter"],
         "equip" if keyword.filter.is_none() => &["cost"],
@@ -1199,6 +1201,72 @@ pub(super) fn cycling(
                 cost: ObjectCost::Source {
                     action: ChosenCostAction::Discard,
                 },
+            },
+        ]),
+        program,
+    })
+}
+
+/// CR 702.49a: "Ninjutsu [cost]" means "[Cost], Reveal this card from your
+/// hand, Return an unblocked attacking creature you control to its owner's
+/// hand: Put this card onto the battlefield from your hand tapped and
+/// attacking." CR 702.49c: it attacks what the returned creature attacked.
+/// It functions only from hand (CR 113.6) at instant speed (CR 602.5).
+pub(super) fn ninjutsu(
+    keyword: &ast::KeywordInstance,
+    block: u32,
+    text: &str,
+) -> Result<ActivatedAbility, Failure> {
+    use kir::{Atom, Destination, Pred, Ref, SetExpr, StepRole, Verb};
+    let mana = keyword_mana(keyword, "Ninjutsu", text)?;
+    let mut program = SpellProgram::instructions(SpellTiming::Instant);
+    program.instructions.push(Instruction::act(
+        Verb::Move {
+            what: SetExpr::One {
+                object: Ref::Source,
+            },
+            to: Destination::Battlefield {
+                controller: kir::PlayerExpr::you(Context::Activated),
+                tapped: true,
+                counters: vec![],
+                attacking: Some(kir::AttackEntry::SameAs {
+                    object: Ref::CostResult {
+                        role: StepRole::Objects,
+                    },
+                }),
+            },
+        },
+        block,
+    ));
+    Ok(ActivatedAbility {
+        keyword: None,
+        x_mana: 0,
+        hybrid_mana: vec![],
+        modal: None,
+        cost_changes: vec![],
+        functioning_zone: FunctioningZone::Hand,
+        restriction: None,
+        cost: ActivationCost(vec![
+            CostTerm::Mana { cost: mana },
+            CostTerm::Object {
+                cost: ObjectCost::Source {
+                    action: ChosenCostAction::Reveal,
+                },
+            },
+            CostTerm::Object {
+                cost: ObjectCost::Chosen(mtg_contracts::ChosenObjectCost {
+                    action: ChosenCostAction::ReturnToHand,
+                    filter: Pred(vec![
+                        Atom::Type {
+                            kind: CardKind::Creature,
+                        },
+                        Atom::Attacking,
+                        Atom::Unblocked,
+                    ]),
+                    count: 1,
+                    minimum_power: None,
+                    another: false,
+                }),
             },
         ]),
         program,

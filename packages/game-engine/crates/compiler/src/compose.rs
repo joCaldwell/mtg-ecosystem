@@ -1638,6 +1638,12 @@ fn compose_face(
                                 .push(keywords::cycling(one, label, text)?);
                             labels.activated.push(label);
                         }
+                        [one] if one.keyword == "ninjutsu" => {
+                            definition
+                                .activated
+                                .push(keywords::ninjutsu(one, label, text)?);
+                            labels.activated.push(label);
+                        }
                         [one] if one.keyword == "typecycling" => {
                             definition
                                 .activated

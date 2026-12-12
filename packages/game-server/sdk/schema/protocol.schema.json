@@ -1481,6 +1481,20 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 509.1h: an attacking creature with no creatures declared as\nblockers for it, from the declare blockers step until combat ends\n(CR 508.4d, 506.3d: one put onto the battlefield attacking after\nblockers are declared is unblocked too).",
+            "properties": {
+              "atom": {
+                "const": "unblocked",
+                "type": "string"
+              }
+            },
+            "required": [
+              "atom"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "properties": {
               "atom": {
                 "const": "token",
@@ -3622,7 +3636,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 601.2h, 602.2b, 608.2h: the actual single selected object\nsacrificed to pay an activation cost, its payer, or the number paid.",
+            "description": "CR 601.2h, 602.2b, 608.2h: the actual single selected object a cost\nmoved (sacrificed, discarded, exiled or returned) or otherwise paid\nwith, its payer, or the number paid.",
             "properties": {
               "ref": {
                 "const": "cost_result",
@@ -5552,6 +5566,20 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 509.1h: an attacking creature with no creatures declared as\nblockers for it, from the declare blockers step until combat ends\n(CR 508.4d, 506.3d: one put onto the battlefield attacking after\nblockers are declared is unblocked too).",
+            "properties": {
+              "atom": {
+                "const": "unblocked",
+                "type": "string"
+              }
+            },
+            "required": [
+              "atom"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "properties": {
               "atom": {
                 "const": "token",
@@ -5861,7 +5889,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "The player or planeswalker `object` is attacking, as last known\n(CR 702.49c); none if it is no longer attacking anything (CR 506.4c).",
+            "description": "The player or planeswalker `object` was attacking when a cost moved\nit, read from the paid-cost facts (CR 702.49c); none if it was not\nattacking anything (CR 506.4c) or that defender is gone (CR 508.4a,\n506.3c).",
             "properties": {
               "attack": {
                 "const": "same_as",
@@ -13866,7 +13894,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 601.2h, 602.2b, 608.2h: the actual single selected object\nsacrificed to pay an activation cost, its payer, or the number paid.",
+            "description": "CR 601.2h, 602.2b, 608.2h: the actual single selected object a cost\nmoved (sacrificed, discarded, exiled or returned) or otherwise paid\nwith, its payer, or the number paid.",
             "properties": {
               "ref": {
                 "const": "cost_result",
@@ -19046,6 +19074,20 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 509.1h: an attacking creature with no creatures declared as\nblockers for it, from the declare blockers step until combat ends\n(CR 508.4d, 506.3d: one put onto the battlefield attacking after\nblockers are declared is unblocked too).",
+            "properties": {
+              "atom": {
+                "const": "unblocked",
+                "type": "string"
+              }
+            },
+            "required": [
+              "atom"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "properties": {
               "atom": {
                 "const": "token",
@@ -21357,7 +21399,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 601.2h, 602.2b, 608.2h: the actual single selected object\nsacrificed to pay an activation cost, its payer, or the number paid.",
+            "description": "CR 601.2h, 602.2b, 608.2h: the actual single selected object a cost\nmoved (sacrificed, discarded, exiled or returned) or otherwise paid\nwith, its payer, or the number paid.",
             "properties": {
               "ref": {
                 "const": "cost_result",
@@ -23627,6 +23669,20 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 509.1h: an attacking creature with no creatures declared as\nblockers for it, from the declare blockers step until combat ends\n(CR 508.4d, 506.3d: one put onto the battlefield attacking after\nblockers are declared is unblocked too).",
+            "properties": {
+              "atom": {
+                "const": "unblocked",
+                "type": "string"
+              }
+            },
+            "required": [
+              "atom"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "properties": {
               "atom": {
                 "const": "token",
@@ -23936,7 +23992,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "The player or planeswalker `object` is attacking, as last known\n(CR 702.49c); none if it is no longer attacking anything (CR 506.4c).",
+            "description": "The player or planeswalker `object` was attacking when a cost moved\nit, read from the paid-cost facts (CR 702.49c); none if it was not\nattacking anything (CR 506.4c) or that defender is gone (CR 508.4a,\n506.3c).",
             "properties": {
               "attack": {
                 "const": "same_as",
@@ -33930,7 +33986,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 601.2h, 602.2b, 608.2h: the actual single selected object\nsacrificed to pay an activation cost, its payer, or the number paid.",
+            "description": "CR 601.2h, 602.2b, 608.2h: the actual single selected object a cost\nmoved (sacrificed, discarded, exiled or returned) or otherwise paid\nwith, its payer, or the number paid.",
             "properties": {
               "ref": {
                 "const": "cost_result",
@@ -42582,6 +42638,20 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 509.1h: an attacking creature with no creatures declared as\nblockers for it, from the declare blockers step until combat ends\n(CR 508.4d, 506.3d: one put onto the battlefield attacking after\nblockers are declared is unblocked too).",
+            "properties": {
+              "atom": {
+                "const": "unblocked",
+                "type": "string"
+              }
+            },
+            "required": [
+              "atom"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "properties": {
               "atom": {
                 "const": "token",
@@ -42891,7 +42961,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "The player or planeswalker `object` is attacking, as last known\n(CR 702.49c); none if it is no longer attacking anything (CR 506.4c).",
+            "description": "The player or planeswalker `object` was attacking when a cost moved\nit, read from the paid-cost facts (CR 702.49c); none if it was not\nattacking anything (CR 506.4c) or that defender is gone (CR 508.4a,\n506.3c).",
             "properties": {
               "attack": {
                 "const": "same_as",
@@ -52966,7 +53036,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 601.2h, 602.2b, 608.2h: the actual single selected object\nsacrificed to pay an activation cost, its payer, or the number paid.",
+            "description": "CR 601.2h, 602.2b, 608.2h: the actual single selected object a cost\nmoved (sacrificed, discarded, exiled or returned) or otherwise paid\nwith, its payer, or the number paid.",
             "properties": {
               "ref": {
                 "const": "cost_result",

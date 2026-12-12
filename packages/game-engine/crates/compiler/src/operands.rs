@@ -1138,6 +1138,7 @@ pub(crate) fn lower_filter_for(
             "tapped" => Atom::Tapped,
             "untapped" => Atom::Untapped,
             "attacking" => Atom::Attacking,
+            "unblocked" => Atom::Unblocked,
             "modified" => Atom::Modified,
             "goaded" => Atom::Designated {
                 designation: kir::ObjectDesignation::Goaded,
@@ -2873,6 +2874,7 @@ fn status_atom(status: &str) -> Result<Atom, Failure> {
         "untapped" => Atom::Untapped,
         "attacking" => Atom::Attacking,
         "blocking" => Atom::Blocking,
+        "unblocked" => Atom::Unblocked,
         "modified" => Atom::Modified,
         "goaded" => Atom::Designated {
             designation: kir::ObjectDesignation::Goaded,

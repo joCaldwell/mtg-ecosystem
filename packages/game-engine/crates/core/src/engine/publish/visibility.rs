@@ -1262,7 +1262,7 @@ fn visible_to(txn: &RulesTxn, viewer: PlayerId, object: &Object) -> bool {
             && entry.cast_from == object.zone
             && matches!(entry.cast_from, Zone::Hand { owner } if owner == entry.controller)
             && matches!(&entry.kind, StackKind::Activated { ability: ActivatedAbilityIdentity::Printed { index }, .. }
-                    if txn.card_definition(object.id.card).is_ok_and(|d| d.activated.get(*index as usize).is_some_and(hand_discard_activation)))
+                    if txn.card_definition(object.id.card).is_ok_and(|d| d.activated.get(*index as usize).is_some_and(|a| a.functioning_zone == FunctioningZone::Hand)))
     }) {
         return true;
     }

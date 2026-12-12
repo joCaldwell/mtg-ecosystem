@@ -976,17 +976,22 @@ fn validate_activated_entry(
             .as_ref()
             .ok_or("missing hand activation source facts")?;
         // CR 602.2b, 601.2h: the source card is the cost, so an unpaid
-        // entry keeps it in place and a paid entry has moved it away.
+        // entry keeps it in place and a paid entry has moved it away; a
+        // revealed one (CR 701.20b, 702.49a) stays in hand.
+        let reveals = activated
+            .cost
+            .has_source_object_cost(ChosenCostAction::Reveal);
         let shape = if activated
             .cost
             .has_source_object_cost(ChosenCostAction::EXILE_FROM_GRAVEYARD)
         {
             activated.functioning_zone == FunctioningZone::Graveyard
-        } else if activated
-            .cost
-            .has_source_object_cost(ChosenCostAction::Discard)
+        } else if reveals
+            || activated
+                .cost
+                .has_source_object_cost(ChosenCostAction::Discard)
         {
-            hand_discard_activation(activated)
+            activated.functioning_zone == FunctioningZone::Hand
         } else {
             // CR 113.6m, 702.84a: a graveyard move of its own card pays mana;
             // the card stays until resolution.
@@ -1004,6 +1009,7 @@ fn validate_activated_entry(
                 ))
             || (entry.paid.is_some()
                 && !activated.moves_own_graveyard_card()
+                && !reveals
                 && txn.current(entry.source_id()?).is_ok())
         {
             return Err("snapshot hand activation cost/source invariant".into());

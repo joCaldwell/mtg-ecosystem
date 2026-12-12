@@ -28,8 +28,8 @@ impl RulesTxn {
     /// phased-out permanent is treated as though it does not exist (CR
     /// 702.26b) and an object that changed zones is a new one (CR 400.7).
     #[inline]
-    fn move_member_present(&self, object: ObjectId, graveyard: bool) -> bool {
-        move_member_present(self, object, graveyard)
+    fn move_member_present(&self, object: ObjectId, origin: MoveOrigin) -> bool {
+        move_member_present(self, object, origin)
     }
 
     #[inline]
@@ -37,11 +37,11 @@ impl RulesTxn {
         move_event_successor_present(self, id)
     }
 
-    /// Whether the step's members are graveyard cards rather than
-    /// permanents, by the audited `what`.
+    /// Whether the step's members are permanents, graveyard cards or its
+    /// hand source card, by the audited `what`.
     #[inline]
-    fn moves_graveyard_cards(&self, task: &Task, what: &SetExpr) -> Result<bool, String> {
-        moves_graveyard_cards(self, task, what)
+    fn move_origin(&self, task: &Task, what: &SetExpr) -> Result<MoveOrigin, String> {
+        move_origin(self, task, what)
     }
 
     /// CR 400.7, 608.2b-c, 608.2h: the live incarnations `what` names as
@@ -159,13 +159,20 @@ fn move_zone(txn: &RulesTxn, object: ObjectId, to: &Destination) -> Result<Zone,
         }
     })
 }
-fn move_member_present(txn: &RulesTxn, object: ObjectId, graveyard: bool) -> bool {
+/// The zone a move step's members are read in.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MoveOrigin {
+    Battlefield,
+    Graveyard,
+    Hand,
+}
+fn move_member_present(txn: &RulesTxn, object: ObjectId, origin: MoveOrigin) -> bool {
     txn.current(object).is_ok_and(|o| {
         o.id == object
-            && if graveyard {
-                matches!(o.zone, Zone::Graveyard { .. })
-            } else {
-                o.present_on_battlefield()
+            && match origin {
+                MoveOrigin::Battlefield => o.present_on_battlefield(),
+                MoveOrigin::Graveyard => matches!(o.zone, Zone::Graveyard { .. }),
+                MoveOrigin::Hand => matches!(o.zone, Zone::Hand { .. }),
             }
     })
 }
@@ -174,6 +181,26 @@ fn move_event_successor_present(txn: &RulesTxn, id: ObjectId) -> bool {
         row.present_on_battlefield()
             || (matches!(row.zone, Zone::Graveyard { .. })
                 && !txn.state.rules.tokens.contains_key(&id.card))
+    })
+}
+fn move_origin(txn: &RulesTxn, task: &Task, what: &SetExpr) -> Result<MoveOrigin, String> {
+    // CR 113.6, 400.7, 702.49a: an ability that functions from its card's
+    // hand moves that card only while it is the same object there.
+    if let SetExpr::One {
+        object: Ref::Source,
+    } = what
+        && txn
+            .entry(txn.kernel_root()?.stack_id)?
+            .source_facts
+            .as_ref()
+            .is_some_and(|fact| matches!(fact.zone, Zone::Hand { .. }))
+    {
+        return Ok(MoveOrigin::Hand);
+    }
+    Ok(if moves_graveyard_cards(txn, task, what)? {
+        MoveOrigin::Graveyard
+    } else {
+        MoveOrigin::Battlefield
     })
 }
 fn moves_graveyard_cards(txn: &RulesTxn, task: &Task, what: &SetExpr) -> Result<bool, String> {
@@ -341,7 +368,7 @@ fn move_members(
     if let Some(spell) = stack_spell_target(txn, txn.kernel_root()?, what)? {
         return Ok(Resolved::Present(vec![spell.source_id()?]));
     }
-    let graveyard = txn.moves_graveyard_cards(task, what)?;
+    let origin = txn.move_origin(task, what)?;
     let frame = txn.kernel_root()?;
     let objects = match what {
         // CR 608.2c-d: the objects an enclosing choice named; one that
@@ -405,8 +432,8 @@ fn move_members(
         objects
             .into_iter()
             .filter(|id| {
-                !(graveyard && txn.state.rules.tokens.contains_key(&id.card))
-                    && txn.move_member_present(*id, graveyard)
+                !(origin == MoveOrigin::Graveyard && txn.state.rules.tokens.contains_key(&id.card))
+                    && txn.move_member_present(*id, origin)
             })
             .collect(),
     ))
@@ -888,7 +915,7 @@ fn surviving_move_members(
     what: &SetExpr,
     objects: &[ObjectId],
 ) -> Result<Vec<ObjectId>, String> {
-    let graveyard = txn.moves_graveyard_cards(task, what)?;
+    let origin = txn.move_origin(task, what)?;
     let spell = stack_spell_target(txn, txn.kernel_root()?, what)?.and_then(|spell| spell.source);
     let captured = match what {
         SetExpr::One {
@@ -925,7 +952,7 @@ fn surviving_move_members(
                 SetExpr::One {
                     object: Ref::Target { .. },
                 } if spell.is_some() => spell == Some(*o),
-                _ => txn.move_member_present(*o, graveyard),
+                _ => txn.move_member_present(*o, origin),
             }) && txn.is_live(txn.state.rules.cards[&o.card].owner)
         })
         .collect())

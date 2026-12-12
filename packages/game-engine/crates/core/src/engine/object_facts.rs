@@ -197,6 +197,11 @@ impl ObjectFacts for DerivedObject<'_> {
             .any(|attack| attack.attacker == self.object.id)
             .into()
     }
+    fn unblocked(&self) -> Tri {
+        self.game
+            .unblocked_attacker(|attacker| attacker == self.object.id)
+            .into()
+    }
     fn blocking(&self) -> Tri {
         self.game
             .state

@@ -241,7 +241,9 @@ impl Walk<'_, '_> {
             ) if self.env.context == Context::Activated => Ok(Tiers::EXECUTES),
             // CR 113.6m, 400.7, 110.2a: an ability functioning from its
             // card's graveyard moves that card, as the same object, to its
-            // owner's hand or onto the battlefield under its controller.
+            // owner's hand or onto the battlefield under its controller;
+            // one functioning from its hand puts it onto the battlefield
+            // (CR 702.49a).
             (
                 SetExpr::One {
                     object: Ref::Source,
@@ -257,8 +259,10 @@ impl Walk<'_, '_> {
                     counters,
                     ..
                 },
-            ) if self.env.source_zone == FunctioningZone::Graveyard
-                && controller.is_you()
+            ) if matches!(
+                self.env.source_zone,
+                FunctioningZone::Graveyard | FunctioningZone::Hand
+            ) && controller.is_you()
                 && counters.is_empty() =>
             {
                 Ok(Tiers::EXECUTES)

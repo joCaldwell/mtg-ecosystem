@@ -1101,6 +1101,7 @@ fn event_atom(atom: &Atom, depth: usize, reads: ObjectReads) -> Result<(), KirEr
         | Atom::OwnedBy { .. }
         | Atom::SharesCreatureTypeWith { .. }
         | Atom::Attacking
+        | Atom::Unblocked
         | Atom::Blocking
         | Atom::Counters { .. }
         | Atom::Modified
