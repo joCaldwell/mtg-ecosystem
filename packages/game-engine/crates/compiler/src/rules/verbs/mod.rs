@@ -1193,6 +1193,7 @@ pub(crate) fn append_spell_effects(
                                 count: Amount::fixed(1),
                                 token: kir::TokenSpec::Creature {
                                     spec: mtg_contracts::CreatureToken {
+                                        static_abilities: vec![],
                                         additional_types: vec![],
                                         colors: vec![Color::B],
                                         subtypes: vec![subtype.name().into(), "Army".into()],

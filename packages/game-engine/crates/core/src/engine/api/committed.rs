@@ -11,6 +11,8 @@ use super::super::*;
 #[serde(default, deny_unknown_fields)]
 pub struct EventFacts {
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub(in crate::engine) contribution: Option<Box<chosen_cost::contribution::Contribution>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub movement: Option<MoveOutcome>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub movements: Vec<MoveOutcome>,

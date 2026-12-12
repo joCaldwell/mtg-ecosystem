@@ -380,7 +380,7 @@ fn valid_activation_facts(
         && rules.history.records.iter().any(|record| {
             record.id == history_query::HistoryId::Activation(activation.stack_id)
                 && record.player == activation.player
-                && matches!(record.fact, history_query::HistoryFact::Activated { from } if from == activation.from)
+                && matches!(record.fact, history_query::HistoryFact::Activated { from,.. } if from == activation.from)
         }))
 }
 

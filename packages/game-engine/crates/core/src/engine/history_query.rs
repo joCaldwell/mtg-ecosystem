@@ -72,6 +72,8 @@ pub enum HistoryFact {
     },
     Activated {
         from: Zone,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        payment: Option<Box<chosen_cost::contribution::TotalPowerPayment>>,
     },
     TargetUpdate {
         update: Box<spell_copy::TargetUpdate>,
@@ -719,8 +721,15 @@ fn validate_history(txn: &RulesTxn) -> Result<(), String> {
                 seen.insert((&record.id, 0))
                     && spell_copy::valid_target_update(txn, *id, record.player, update)?
             }
-            (HistoryId::Activation(id), HistoryFact::Activated { .. }) => {
-                id.0 < rules.next_stack_id && seen.insert((&record.id, 0))
+            (HistoryId::Activation(id), HistoryFact::Activated { from, payment }) => {
+                id.0 < rules.next_stack_id
+                    && seen.insert((&record.id, 0))
+                    && match payment {
+                        Some(payment) => {
+                            *from == Zone::Battlefield && payment.valid(txn, *id, record.player)?
+                        }
+                        None => true,
+                    }
             }
             (
                 HistoryId::Declaration(id),
@@ -1326,7 +1335,7 @@ fn history_matches(
                     || !matches!(record.id, HistoryId::Cast(id) if Some(id) == context.cast))
                 && appearance_holds(spell, &cast.spell)
         }
-        (HistoryEvent::Activate { from }, HistoryFact::Activated { from: actual }) => {
+        (HistoryEvent::Activate { from }, HistoryFact::Activated { from: actual, .. }) => {
             zone_matches(*from, Some(*actual), actor)
         }
         (

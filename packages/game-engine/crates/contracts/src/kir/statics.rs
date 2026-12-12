@@ -163,9 +163,37 @@ pub enum StaticEffect {
     },
 }
 
+/// CR 609.4a, 702.122a: an alternative reading of this permanent's
+/// power only for payment of a labelled total-power tap cost.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CostContribution {
+    pub abilities: Vec<crate::ActivationKeyword>,
+    pub value: ContributionValue,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "value", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ContributionValue {
+    PowerPlus { amount: Quantity },
+    Toughness,
+}
+impl CostContribution {
+    pub fn valid(&self) -> bool {
+        use crate::ActivationKeyword::{Crew, Saddle};
+        matches!(self.abilities.as_slice(), [Crew] | [Crew, Saddle])
+            && match &self.value {
+                ContributionValue::PowerPlus { amount } => *amount > Quantity::zero(),
+                ContributionValue::Toughness => true,
+            }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "rule", rename_all = "snake_case", deny_unknown_fields)]
 pub enum StaticRule {
+    CostContribution {
+        contribution: CostContribution,
+    },
     Combat {
         affects: Scope,
         requirement: CombatRequirement,
@@ -1094,6 +1122,7 @@ impl StaticRule {
             | Self::ModifyDamage { event, .. }
             | Self::DamageCantBePrevented { event } => event.scopes().collect(),
             Self::RestrictStackActions
+            | Self::CostContribution { .. }
             | Self::MaximumHandSize { .. }
             | Self::AdditionalLandPlays { .. }
             | Self::ModifyQuantity { .. }
@@ -2702,6 +2731,9 @@ impl crate::StaticAbility {
                         })
                 };
                 let supported = match rule {
+                    StaticRule::CostContribution { contribution } => {
+                        on_battlefield && condition.is_none() && contribution.valid()
+                    }
                     StaticRule::Combat {
                         affects,
                         requirement: CombatRequirement::Designated(designation),

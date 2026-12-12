@@ -113,3 +113,25 @@ fn crew_checks_total_power_uses_stack_and_obeys_summoning_sickness() {
         }
     }
 }
+
+const CARAVAN: &str = record!("c1eb530c-dd36-40ae-8617-6bb6969565e1");
+
+#[test]
+fn crew_contributions_leave_actual_power_unchanged() {
+    mtg_witness::run_cases(&[
+        (
+            "power bonus",
+            &[CARAVAN, record!("8576201b-186d-4e28-97d4-deb344f14436")],
+            "any; 0B Cultivator's Caravan; 0B Hotshot Mechanic; libs Forest*8",
+            "act 0; pickc 1; pick -; req; recover; settle",
+            "tap 1=y; pt 0=5/5; pt 1=2/1",
+        ),
+        (
+            "toughness instead of power",
+            &[CARAVAN, record!("b42bdf54-9055-405c-87e6-0912dbe2bd68")],
+            "any; 0B Cultivator's Caravan; 0B Giant Ox; libs Forest*8",
+            "act 0; pickc 1; pick -; req; recover; settle",
+            "tap 1=y; pt 0=5/5; pt 1=0/6",
+        ),
+    ]);
+}

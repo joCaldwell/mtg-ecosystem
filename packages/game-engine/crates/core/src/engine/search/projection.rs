@@ -172,7 +172,10 @@ impl SampledWorldProjection {
                     HistoryFact::Discarded { cycled: *cycled }
                 }
                 ProjectedHistoryFact::CreatedToken {} => HistoryFact::CreatedToken {},
-                ProjectedHistoryFact::Activated { from } => HistoryFact::Activated { from: *from },
+                ProjectedHistoryFact::Activated { from } => HistoryFact::Activated {
+                    from: *from,
+                    payment: None,
+                },
                 ProjectedHistoryFact::Moved {
                     from,
                     to,
@@ -521,7 +524,7 @@ fn project_sampled_world(
             HistoryFact::CountersPlaced { .. }
             | HistoryFact::Sacrificed { .. }
             | HistoryFact::TargetUpdate { .. } => continue,
-            HistoryFact::Activated { from } => ProjectedHistoryFact::Activated { from: *from },
+            HistoryFact::Activated { from, .. } => ProjectedHistoryFact::Activated { from: *from },
             HistoryFact::Moved {
                 from,
                 to,

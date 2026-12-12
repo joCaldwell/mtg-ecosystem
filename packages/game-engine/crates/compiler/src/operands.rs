@@ -2164,7 +2164,6 @@ pub(crate) fn lower_creature_token(
     // recipe rejects under the modifier's name.
     for (field, present) in [
         ("name", name.is_some()),
-        ("abilities", abilities.is_some()),
         ("attacking", attacking.is_some()),
         ("attacking_defender", attacking_defender.is_some()),
         ("blocking", blocking.is_some()),
@@ -2250,7 +2249,28 @@ pub(crate) fn lower_creature_token(
         })
         .collect::<Result<Vec<_>, _>>()?
         .concat();
+    let mut static_abilities = vec![];
+    for grant in abilities.iter().flatten() {
+        let ast::GainedAbility::Quoted(quoted) = grant else {
+            return Err(operand("token", "abilities"));
+        };
+        let ast::Ability::Static(ability) = &*quoted.ability else {
+            return Err(operand("token", "abilities"));
+        };
+        let ast::StaticEffect::CrewContribution(x) = &*ability.effect else {
+            return Err(operand("token", "abilities"));
+        };
+        let contribution = crate::rules::cost_contribution(x, true)?;
+        static_abilities.push(mtg_contracts::StaticAbility {
+            functioning_zone: mtg_contracts::FunctioningZone::Battlefield,
+            effect: kir::StaticEffect::Rule {
+                rule: kir::StaticRule::CostContribution { contribution },
+                condition: None,
+            },
+        });
+    }
     let token = CreatureToken {
+        static_abilities,
         additional_types,
         colors,
         subtypes: subtypes.clone(),

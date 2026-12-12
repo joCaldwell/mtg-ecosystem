@@ -355,6 +355,40 @@ pub(crate) fn kicked_entry_counters(
     .then_some(counters)
 }
 
+/// CR 609.4a, 702.122a. The quoted self is the created token (CR 111.3),
+/// while a card's self-reference is supplied by the block account.
+pub(crate) fn cost_contribution(
+    x: &ast::StaticEffectCrewContribution,
+    token: bool,
+) -> Result<kir::CostContribution, Failure> {
+    use ast::{
+        StaticEffectCrewContributionActionsItem as Action,
+        StaticEffectCrewContributionValue as Value,
+    };
+    use mtg_contracts::ActivationKeyword::{Crew, Saddle};
+    let source = if token {
+        matches!(&*x.what,ast::ObjectRef::This(this) if matches!(this.noun.as_str(),"token"|"creature"))
+    } else {
+        crate::references::names_source(&x.what)
+    };
+    if !source {
+        return Err(gap("crew-contribution:source"));
+    }
+    let abilities = match x.actions.as_slice() {
+        [Action::Crew] => vec![Crew],
+        [Action::Crew, Action::Saddle] | [Action::Saddle, Action::Crew] => vec![Crew, Saddle],
+        _ => return Err(gap("crew-contribution:actions")),
+    };
+    let value = match &*x.value {
+        Value::Toughness(_) => kir::ContributionValue::Toughness,
+        Value::PowerPlus(plus) if plus.amount > 0 => kir::ContributionValue::PowerPlus {
+            amount: plus.amount.into(),
+        },
+        _ => return Err(gap("crew-contribution:value")),
+    };
+    Ok(kir::CostContribution { abilities, value })
+}
+
 pub(crate) fn lower_static(
     effect: &ast::StaticEffect,
     site: &StaticSite<'_>,
@@ -750,7 +784,13 @@ pub(crate) fn lower_static(
         S::EntersWithCounterChoice(_) => return Err(gap("enters-with-counter-choice")),
         S::AttachmentLimit(_) => return Err(gap("attachment-limit")),
         S::PlayerCombatRule(x) => rule(FunctioningZone::Battlefield, declaration_limit(x)?, None),
-        S::CrewContribution(_) => return Err(gap("crew-contribution")),
+        S::CrewContribution(x) => rule(
+            Battlefield,
+            StaticRule::CostContribution {
+                contribution: cost_contribution(x, false)?,
+            },
+            None,
+        ),
     };
     Ok(vec![one])
 }
