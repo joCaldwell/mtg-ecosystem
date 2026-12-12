@@ -94,7 +94,7 @@ export function LiveBar({ turn, round = null, owner, step, own, setup, firstStri
   readonly passed?: LivePassed | null | undefined;
   /** Why the table stopped although something would have passed, such as
    * "Targets your Isamaru". */
-  readonly notice?: { readonly text: string; readonly media?: ReactNode } | null | undefined;
+  readonly notice?: { readonly text: string; readonly media?: ReactNode; readonly quiet?: boolean } | null | undefined;
   /** Full control: every priority stops. */
   readonly full?: boolean | undefined;
   /** Ends Full control this turn: the chip is then its button. */
@@ -200,7 +200,7 @@ export function LiveBar({ turn, round = null, owner, step, own, setup, firstStri
         <div className={styles.act}>
           <span className={styles.primary}><Primary primary={primary} full={!!full} /></span>
           <span className={styles.notes}>
-            {notice && <TableBarChip tone="warn" media={notice.media} title={notice.text}><span className={styles.clip}>{notice.text}</span></TableBarChip>}
+            {notice && <TableBarChip tone={notice.quiet ? undefined : 'warn'} media={notice.media} title={notice.text}><span className={styles.clip}>{notice.text}</span></TableBarChip>}
             {chip}
           </span>
         </div>

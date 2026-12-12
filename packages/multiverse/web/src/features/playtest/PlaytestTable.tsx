@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { CountPrompt, effectBoard, GameSurface, HotkeySheet, PlayEffects, PlayTable, TableActionGroup, TableActionNote, TableActions, TableKeep, TableMulligan, TableSetAside } from "@multiverse/game-ui";
+import { CountPrompt, effectBoard, GameSurface, HotkeySheet, PlayEffects, PlayTable, TableAction, TableActionGroup, TableActionNote, TableActions, TableKeep, TableMulligan, TableSetAside } from "@multiverse/game-ui";
 import type { DeckState, PlaytestAction, PlaytestView, Zone } from "../../api/client.ts";
 import { useTokenPrintings } from "../../api/useTokenPrintings.ts";
 import { faceOf } from "../../domain/table.ts";
@@ -409,6 +409,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
       <div className={styles.area}>
         <PlayTable key={game}
           label="Playtest table"
+          stackAction={f.zones.stack.length ? <TableAction disabled={busy} onClick={() => play.resolve([f.zones.stack.at(-1)!])}>Resolve top</TableAction> : undefined}
           rollNotice={rollNotice}
           model={model}
           adapter={play.adapter}

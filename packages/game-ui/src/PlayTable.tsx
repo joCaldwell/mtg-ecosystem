@@ -8,6 +8,7 @@ import { PlayCounterPanel } from './PlayCounters.tsx';
 import { PlayCardView, PlayFaceView, preloadFaces } from './PlayCard.tsx';
 import { PlaySeatView } from './PlaySeat.tsx';
 import { PlayEffectTip } from './PlayEffects.tsx';
+import { PlayStack, PlayStackArrows, type PlayStackOrder } from './PlayStack.tsx';
 import { PlayIcon } from './PlayIcon.tsx';
 import { PlayMenu } from './PlayMenu.tsx';
 import { PlayManaPoolView } from './PlayMana.tsx';
@@ -42,8 +43,11 @@ export interface PlayTableProps {
   /** A short prompt: under the opening hand, or in play in its own row
    * between the battlefield and the hand, so it never covers a card. */
   prompt?: ReactNode;
-  /** Keep the stack lane in the fit and layout even while empty. */
-  reserveStack?: boolean;
+  /** Objects the viewer is putting on the stack in an order they choose:
+   * shown above the stack's top, first to resolve first. */
+  stackOrder?: PlayStackOrder | null | undefined;
+  /** A control in the stack section's header, such as "Resolve top". */
+  stackAction?: ReactNode;
   /** A host panel over the table, such as a zone viewer. */
   overlay?: ReactNode;
   /** The pile the overlay belongs to: it opens beside that pile. */
@@ -84,7 +88,7 @@ interface MenuState {
  * panel, hover preview, card menu and side drawer. The host supplies the
  * model and decides what every gesture means. */
 export function PlayTable({ model: given, adapter: host, settings, selected, onSelectionChange, onHoverChange, alternate = false, renderText,
-  label = 'Table', reserveStack, prompt, overlay, overlayAnchor, overlayPlacement = 'pile', onOverlayDismiss, dockHeight = 320, drawer, focus, onFocusChange, highlight, rollNotice, onTableMenu }: PlayTableProps) {
+  label = 'Table', stackOrder, stackAction, prompt, overlay, overlayAnchor, overlayPlacement = 'pile', onOverlayDismiss, dockHeight = 320, drawer, focus, onFocusChange, highlight, rollNotice, onTableMenu }: PlayTableProps) {
   // The table as this viewer may see and use it: each card by its own seat.
   const view = useMemo(() => viewerModel(host, given), [host, given]);
   const model = view.model, actable = view.actable;
@@ -103,6 +107,8 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   const setDragging = useCallback((ids: readonly string[] | null, stack: readonly string[] | null = null) =>
     setDrag(ids ? { ids, stack } : null), []);
   const [over, setOver] = useState<string | null>(null);
+  // The stack object pointed at or focused in the drawer: its arrows show.
+  const [pointed, setPointed] = useState<string | null>(null);
   useEffect(() => { if (!dragging) setOver(null); }, [dragging]);
   const [menu, setMenu] = useState<MenuState | null>(null);
   /** The counter panel: the card it shows, the cards it steps and the card element it sits beside. */
@@ -369,11 +375,9 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     if (!box) return null;
     const split = candidateSplit(adapter);
     const rows = (shownSeat?.seat.battlefield ?? model.battlefield).map((row) => row.map((lane) => fitLane(lane.cards, split)));
-    if (reserveStack && model.stack) rows[0] = [...(rows[0] ?? []), { ...fitLane([]), slots: 2 }];
-    else if (model.stack?.cards.length) rows[0] = [...(rows[0] ?? []), fitLane(model.stack.cards, split)];
     return fitCards({ ...box, rows, hand: model.hand.cards.length, opening, seats: seats.map(({ seat }) => ({ out: Boolean(seat.out) })),
       prompt: prompted ? promptHeight : 0, rowSetting: settings.rows ?? 'auto' });
-  }, [box, model, adapter, opening, seats, shownSeat, prompted, promptHeight, settings.rows, reserveStack]);
+  }, [box, model, adapter, opening, seats, shownSeat, prompted, promptHeight, settings.rows]);
   const sizing = (fit ? {
     '--game-card-w': `${fit.card}px`, '--game-hand-w': `${fit.hand}px`, '--game-hand-step': `${fit.handStep}px`,
   } : {}) as CSSProperties;
@@ -514,11 +518,14 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   if (board) matTone.current = board.tone ?? 1;
   const [front = [], ...rest] = board?.battlefield ?? model.battlefield;
   const stack = model.stack;
+  // The stack shows in the drawer while it holds anything, open or not.
+  const stacked = !opening && stack && (stack.cards.length > 0 || (stackOrder?.cards.length ?? 0) > 0) ? stack : null;
+  const aside = Boolean(drawer?.open || stacked);
   const counterCard = counters ? cards.get(counters.id) : undefined;
   const hand = <HandView hand={model.hand} scroll={fit?.handScroll ?? false} inPlay={!opening} />;
   return <PlayContext.Provider value={context}>
     <div ref={root} tabIndex={-1} className={`${surface.surface} ${styles.table}`} role="region" aria-label={label} data-play-table=""
-      data-dragging={dragging ? '' : undefined} data-drawer={drawer?.open || undefined} data-highlight={highlight ? '' : undefined}
+      data-dragging={dragging ? '' : undefined} data-drawer={aside || undefined} data-highlight={highlight ? '' : undefined}
       onPointerOver={pointerOver}
       onContextMenu={(e) => {
         // Cards, piles and seats open their own menus; controls keep theirs.
@@ -540,7 +547,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
         }
         else if (!e.defaultPrevented && moveFocus(e.currentTarget, e.target as HTMLElement, e.key)) e.preventDefault();
       }}>
-      <div ref={layout} className={styles.layout} style={sizing} data-reveal={model.handReveal ?? 'peek'} data-seats={seats.length > 0 || undefined} data-prompt={prompted || undefined}>
+      <div ref={layout} className={styles.layout} style={sizing} data-play-layout="" data-reveal={model.handReveal ?? 'peek'} data-seats={seats.length > 0 || undefined} data-prompt={prompted || undefined}>
         {/* The last shown seat's colour stays while the felt fades back. */}
         <div className={styles.felt} aria-hidden="true" data-play-felt="" data-seat={board ? '' : undefined}
           style={{ '--game-seat': `var(--game-seat-${matTone.current})` } as CSSProperties} />
@@ -555,12 +562,9 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
           {prompt && <div className={styles.openingPrompt}>{prompt}</div>}
         </div> : <>
           <Battlefield seat={board}>
-            {joinRows([[...front.map((lane) => ({ lane, stack: false })), ...(stack && (reserveStack || stack.cards.length > 0) ? [{ lane: stack, stack: true }] : [])],
-              ...rest.map((row) => row.map((lane) => ({ lane, stack: false })))], fit?.rows ?? (settings.rows === 2 ? 2 : 3))
-              .map((row, r) => <div key={r} className={styles.row} data-play-row="" data-reserved={reserveStack || undefined}>
-                {row.map(({ lane, stack: isStack }, i) => isStack
-                  ? <LaneView key="stack" lane={lane} zone={lane.id} stack gap={fit?.gaps[r]?.[i]} />
-                  : <LaneView key={lane.id} lane={lane} seat={board?.id} gap={fit?.gaps[r]?.[i]} />)}
+            {joinRows([front, ...rest], fit?.rows ?? (settings.rows === 2 ? 2 : 3))
+              .map((row, r) => <div key={r} className={styles.row} data-play-row="">
+                {row.map((lane, i) => <LaneView key={lane.id} lane={lane} seat={board?.id} gap={fit?.gaps[r]?.[i]} />)}
               </div>)}
           </Battlefield>
           {prompted && <div ref={promptRef} className={styles.prompt} data-play-prompt="">{prompt}</div>}
@@ -595,15 +599,18 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
         {overlay && <div ref={overlayRef} className={styles.overlay} data-play-overlay="" data-dock={overlayPlacement === 'dock' || undefined}
           style={overlayBox ?? { opacity: 0 }}>{overlay}</div>}
       </div>
-      {drawer?.open && <aside id={drawer.id} className={styles.drawer} aria-label={drawer.title} data-bare={drawer.bare || undefined}
+      {aside && <aside id={drawer?.open ? drawer.id : undefined} className={styles.drawer} aria-label={drawer?.open ? drawer.title : 'Stack'}
+        data-bare={!drawer?.open || drawer.bare || undefined}
         // In play it ends with the felt, over the hand's shelf (as .handRow sizes it).
         style={fit && !opening ? { '--game-felt-end': `calc(${fit.hand}px * 1.396 + 1.75rem)` } as CSSProperties : undefined}>
-        {!drawer.bare && <header className={styles.drawerHead}>
+        {stacked && <PlayStack zone={stacked} order={stackOrder} action={stackAction} onPoint={setPointed} />}
+        {drawer?.open && !drawer.bare && <header className={styles.drawerHead}>
           <h2>{drawer.title}</h2>
           <button type="button" className={styles.close} aria-label={`Close ${drawer.title}`} onClick={drawer.onClose}><PlayIcon name="close" /></button>
         </header>}
-        <div className={styles.drawerBody} data-fill={drawer.fill || undefined}>{drawer.content}</div>
+        {drawer?.open && <div className={styles.drawerBody} data-fill={drawer.fill || undefined}>{drawer.content}</div>}
       </aside>}
+      {stacked && <PlayStackArrows table={root} cards={stacked.cards} pointed={pointed} />}
       {tip && tipEffects && <div ref={tipRef} className={styles.tip} style={tipBox ?? { opacity: 0 }}><PlayEffectTip effects={tipEffects} /></div>}
       {live && dock && overlayPlacement !== 'card' && !dragging && !menu && !counters && <PlayPreview key={live.id} card={live} dock={dock} alternate={alternate}
         textOnly={settings.textCards} effects={model.effects} offers={adapter.candidate?.(live.id)?.offers} onHold={hold}
@@ -730,21 +737,17 @@ function Battlefield({ children, seat }: { children: ReactNode; seat?: PlaySeat 
   </div>;
 }
 
-function LaneView({ lane, zone = 'battlefield', stack = false, gap = FIT.slotGap, seat }: {
-  lane: PlayLane; zone?: string; stack?: boolean;
+function LaneView({ lane, zone = 'battlefield', gap = FIT.slotGap, seat }: {
+  lane: PlayLane; zone?: string;
   /** The shown seat whose board this lane is on. */
   seat?: string | undefined;
   /** The fitted gap between slots; below FIT.slotGap the cards overlap. */
   gap?: number | undefined;
 }) {
-  const drop = useDrop(stack ? { zone } : { zone, lane: lane.id, ...(seat ? { seat } : {}) }, true);
+  const drop = useDrop({ zone, lane: lane.id, ...(seat ? { seat } : {}) }, true);
   const { adapter } = usePlay();
   const groups = groupCards(lane.cards, candidateSplit(adapter));
   useSlide(drop.ref, groups.map(({ ids }) => ids[0]).join(' '));
-  useLayoutEffect(() => {
-    const lane = drop.ref.current;
-    if (stack && lane) lane.scrollLeft = lane.scrollWidth;
-  }, [stack, lane.cards.length]);
   // Tapping part of a stack splits its slot (and untapping merges it),
   // replacing the focused card's node: focus follows the card to its new slot.
   const focused = useRef<string | null>(null);
@@ -760,7 +763,7 @@ function LaneView({ lane, zone = 'battlefield', stack = false, gap = FIT.slotGap
   });
   const shift = Math.min(0, gap - FIT.slotGap);
   return <div ref={drop.ref} className={styles.lane} role="group" aria-label={lane.label} data-play-lane=""
-    data-stack={stack || undefined} data-overlap={shift < 0 || undefined}
+    data-overlap={shift < 0 || undefined}
     style={shift < 0 ? { '--game-lane-shift': `${shift}px` } as CSSProperties : undefined} {...drop.state} {...drop.handlers}
     onFocus={(e) => { focused.current = (e.target as HTMLElement).closest<HTMLElement>('[data-play-card]')?.dataset.playId ?? null; }}
     onBlur={(e) => {
