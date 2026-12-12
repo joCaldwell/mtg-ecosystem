@@ -203,7 +203,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     // own. A ready copy the engine offers (attack, {T} ability) still parts
     // through game-ui candidateSplit.
     const { handle: _, tapped: _t, mana_ability_used: _m, entered_this_turn: _e, attack_ready: _a, zone: _z, ...rest } = object;
-    const stackKey = object.zone.zone === 'battlefield' && !object.attached_to && !attached.length && !object.face_down
+    const stackKey = object.zone.zone === 'battlefield' && !object.attached_to && object.attached_player == null && !attached.length && !object.face_down
       ? JSON.stringify([rest, attack ? attackLabel(attack) : null, blocking.get(object.handle) ?? null, facts.filter((fact) => fact !== ENTERED)]) : null;
     return {
       id: object.handle,
