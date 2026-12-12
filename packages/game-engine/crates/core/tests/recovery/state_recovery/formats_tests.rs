@@ -712,7 +712,7 @@ fn chosen_counter_removal_offer() -> Game {
 }
 
 fn chosen_mana_counter_removal_offer() -> Game {
-    let sa = r#"{"functioning_zone":"battlefield","effect":{"enters_with_counters":{"kind":{"counter":"named","name":"storage"},"count":"3"}}}"#;
+    let sa = r#"{"functioning_zone":"battlefield","effect":{"enters_with_counters":{"affects":{"scope":"source"},"kind":{"counter":"named","name":"storage"},"amount":{"amount":"fixed","value":"3"}}}}"#;
     let rm = r#"{"term":"remove_source_counters","cost":{"kind":{"counter":"named","name":"storage"},"amount":{"minimum":"0"}}}"#;
     let pr = r#"{"mana":"repeated","symbols":["G"],"count":{"amount":"var","of":{"ref":"cost_result","role":"amount"}}}"#;
     let cat = edit_def(W, "Yavimaya Coast", |l| {

@@ -2233,14 +2233,14 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
                         }
                         if let kir::StaticEffect::EntersWithCounters {
                             kind: kir::CounterKind::PlusOnePlusOne,
-                            count,
+                            affects: kir::Scope::Source,
+                            amount,
                             condition: None,
-                            per,
                         } = &ability.effect
                         {
-                            if per.is_some() {
+                            let Some(count) = amount.as_fixed() else {
                                 return true;
-                            }
+                            };
                             entry_toughness.add(count);
                         }
                     }

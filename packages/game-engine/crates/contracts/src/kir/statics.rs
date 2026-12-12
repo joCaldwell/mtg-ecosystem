@@ -121,15 +121,15 @@ pub enum StaticEffect {
     RevealOrEnterTapped {
         filter: Pred,
     },
-    /// CR 122.6, 614.1c: the placement is part of the modified entry.
+    /// CR 122.6, 614.1c–d, 614.12: the source's own entry or a group
+    /// of entrants matched by an existing permanent. One placement per kind.
     EntersWithCounters {
+        affects: Scope,
         kind: CounterKind,
-        count: Quantity,
+        amount: Amount,
         /// CR 400.7d, 614.12: the cast of the incoming permanent spell.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         condition: Option<Cond>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        per: Option<SetExpr>,
     },
     /// CR 107.3m, 122.6: X comes from the resolving permanent spell.
     EntersWithAnnouncedXCounters {
@@ -1319,11 +1319,15 @@ pub(super) fn player_is_bound(player: &PlayerExpr) -> bool {
         || matches!(player, PlayerExpr::EachPlayer)
 }
 
-/// CR 614.12: these predicates read prospective permanent types and
-/// control, including unions of printed types.
+/// CR 614.12: entry tap and counter replacements read prospective
+/// permanent types, subtypes, identity and control.
 pub fn entry_tap_filter(filter: &Pred) -> bool {
     filter.0.iter().all(|atom| match atom {
-        Atom::Type { .. } => true,
+        Atom::Type { .. }
+        | Atom::IsNot {
+            object: Ref::Source,
+        } => true,
+        Atom::Subtype { subtype } | Atom::NotSubtype { subtype } => !subtype.is_empty(),
         Atom::AnyType { kinds } => !kinds.is_empty(),
         Atom::ControlledBy { player } => player_is_bound(player),
         Atom::AnyOf { alternatives } => {
@@ -1331,6 +1335,42 @@ pub fn entry_tap_filter(filter: &Pred) -> bool {
         }
         _ => false,
     })
+}
+
+/// CR 306.5b, 614.12: printed loyalty additions are reviewed only for
+/// entrants required to be planeswalkers on every branch of the filter.
+pub fn entry_counter_kind(kind: &CounterKind, affects: &Scope) -> bool {
+    fn planeswalkers(filter: &Pred) -> bool {
+        filter.0.iter().any(|atom| match atom {
+            Atom::Type {
+                kind: CardKind::Planeswalker,
+            } => true,
+            Atom::AnyType { kinds } => kinds.as_slice() == [CardKind::Planeswalker],
+            Atom::AnyOf { alternatives } => {
+                !alternatives.is_empty() && alternatives.iter().all(planeswalkers)
+            }
+            _ => false,
+        })
+    }
+    kind.admitted()
+        || (*kind == CounterKind::Loyalty
+            && matches!(affects, Scope::Matching { filter, .. } if planeswalkers(filter)))
+}
+
+/// CR 107.3, 614.12: a defined value reads the common prior battlefield.
+/// A multiplier scales a counted set, never another multiplier.
+fn entry_amount(amount: &Amount) -> bool {
+    let counted = |a: &Amount| {
+        matches!(a, Amount::Count { set: set @ SetExpr::Matching { .. } }
+        if condition_set(set) && !graveyard_other(set))
+    };
+    match amount {
+        Amount::Fixed { value } => *value > Quantity::zero(),
+        Amount::Count { .. } => counted(amount),
+        Amount::Times { factor, of } => *factor > Quantity::zero() && counted(of),
+        Amount::Greatest { .. } | Amount::Total { .. } => cost_amount(amount),
+        _ => false,
+    }
 }
 
 fn predicate_in_layer(filter: &Pred, layer: Layer) -> bool {
@@ -2493,22 +2533,27 @@ impl crate::StaticAbility {
                 }
             }
             StaticEffect::EntersWithCounters {
+                affects,
                 kind,
-                count,
-                per,
+                amount,
                 condition,
             } => {
-                if on_battlefield
-                    && condition
+                let fixed = matches!(amount, Amount::Fixed { .. });
+                let scope = match affects {
+                    Scope::Source => condition
                         .as_ref()
-                        .is_none_or(|cond| per.is_none() && cond.entry_cast_test().is_some())
-                    && kind.admitted()
-                    && *count > Quantity::zero()
-                    && per.as_ref().is_none_or(|set| {
-                        matches!(set, SetExpr::Matching { .. })
-                            && condition_set(set)
-                            && !graveyard_other(set)
-                    })
+                        .is_none_or(|c| fixed && c.entry_cast_test().is_some()),
+                    Scope::Matching {
+                        filter,
+                        member: None,
+                        zone: ZoneExpr::Battlefield,
+                    } => fixed && condition.is_none() && entry_tap_filter(filter),
+                    _ => false,
+                };
+                if on_battlefield
+                    && scope
+                    && entry_counter_kind(kind, affects)
+                    && entry_amount(amount)
                 {
                     Ok(())
                 } else {

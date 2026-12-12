@@ -1264,6 +1264,10 @@ fn static_amount(
             history_query::HistoryContext::for_controller(source.controller),
         )?),
         Amount::Count { set } => Some((txn.static_count(source, set, types)? as i64).into()),
+        Amount::Times { factor, of } => txn.static_amount(source, of, types)?.map(|mut value| {
+            value.multiply(factor);
+            value
+        }),
         // CR 122.1: counters of one kind on the source; a count of all
         // kinds is rejected at validation (`kir::statics`).
         Amount::CountersOn {
