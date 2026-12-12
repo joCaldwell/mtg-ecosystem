@@ -405,3 +405,20 @@ fn x_only_mana_pays_costs_with_x_and_x_spells_trigger() {
     let d = super::evasion::attack(&mut g, &[1]);
     assert_eq!(super::evasion::offered(&g, &d)[&6], Vec::<u32>::new());
 }
+
+#[test]
+fn x_only_mana_pays_an_opponents_unless_pays_x() {
+    // CR 106.6, 107.3: Esper Sentinel's {X} is a cost with {X}, though its
+    // controller's creature sets X and the payer pays it during resolution.
+    let mut g = setup(
+        &[super::where_x::ESPER_SENTINEL, ROSHEEN, SOL_RING],
+        "any; 1B Esper Sentinel; 0B Rosheen Meanderer; 0B Plains; 0H Sol Ring; libs Island*6",
+    );
+    let hand1 = g.hand_cards(1).len();
+    exec(
+        &mut g,
+        "mana 1; cast 3; pay 2; to_choice; chk reason=0:OptionalEffect; opt y; finish; settle",
+    );
+    check(&g, "zone 3=B");
+    assert_eq!(g.hand_cards(1).len(), hand1);
+}

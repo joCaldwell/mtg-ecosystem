@@ -443,7 +443,8 @@ fn announced_mana_use(txn: &RulesTxn, stack: &StackInstance) -> Result<ManaUse, 
     Ok(if stack.kind.is_spell() {
         ManaUse::Spell {
             spell: txn.derived_characteristics_with_sources(stack.source_id()?, None)?,
-            // CR 107.3b: only the printed mana cost carries the spell's {X}.
+            // CR 107.3b: only the printed mana cost carries the spell's {X};
+            // additional and alternative costs with {X} do not compile.
             x_cost: txn.stack_definition(stack)?.announces_x() && stack.play_cost.is_printed(),
         }
     } else {

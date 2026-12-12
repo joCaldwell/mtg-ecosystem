@@ -133,6 +133,10 @@ pub struct ManaRequirement {
     pub colored: Vec<Color>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hybrid_mana: Vec<ColorHybridSymbol>,
+    /// CR 106.6, 107.3: the printed cost has an {X}, whoever chose it and
+    /// whatever it is; `generic` holds its amount.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub contains_x: bool,
 }
 
 impl ManaRequirement {
@@ -166,6 +170,7 @@ impl From<ManaCost> for ManaRequirement {
             },
             colored: cost.colored,
             hybrid_mana: vec![],
+            contains_x: false,
         }
     }
 }

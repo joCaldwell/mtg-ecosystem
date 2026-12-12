@@ -173,7 +173,24 @@ fn printed_hybrid(
 
 /// CR 106.6, 702.37e, 702.143a: a special action's cost is paid by neither
 /// a spell nor an ability, so it spends mana as a resolution payment does.
-const SPECIAL_ACTION_USE: payments::ManaUse = payments::ManaUse::Resolution { x_cost: false };
+/// CR 107.3: only a manifested card's own mana cost can have an {X}; keyword
+/// costs with one do not compile.
+fn special_action_use(
+    txn: &RulesTxn,
+    payment: &SpecialPayment,
+) -> Result<payments::ManaUse, String> {
+    let x_cost = matches!(
+        payment.kind,
+        SpecialActionKind::TurnFaceUp {
+            route: FaceUpRoute::ManaCost
+        }
+    ) && txn
+        .physical_definition(payment.object.card)?
+        .characteristics
+        .mana_cost_x
+        > 0;
+    Ok(payments::ManaUse::Resolution { x_cost })
+}
 
 impl RulesTxn {
     /// The mana cost `player` pays for the special action `kind` on `object`.
@@ -392,7 +409,7 @@ fn special_action_request(
         payment.due(),
         None,
         payment.stage == SpecialStage::Mana,
-        SPECIAL_ACTION_USE,
+        special_action_use(txn, &payment)?,
     )
 }
 fn abandon_special_action(txn: &mut RulesTxn, payment: &SpecialPayment) -> Result<(), String> {
@@ -440,8 +457,11 @@ fn special_action_step(txn: &mut RulesTxn, mut payment: SpecialPayment) -> Resul
             SpecialStage::Mana,
         ) => {
             // CR 119.4: life and mana are both payable as payment begins.
-            if !txn.can_pay_for(payment.player, &payment.due(), SPECIAL_ACTION_USE)?
-                || !txn.can_pay_life(payment.player, &payment.life())?
+            if !txn.can_pay_for(
+                payment.player,
+                &payment.due(),
+                special_action_use(txn, &payment)?,
+            )? || !txn.can_pay_life(payment.player, &payment.life())?
             {
                 if *undo_mana {
                     return txn.abandon_special_action(&payment);
@@ -465,7 +485,7 @@ fn special_action_step(txn: &mut RulesTxn, mut payment: SpecialPayment) -> Resul
             txn.validate_spending(
                 payment.player,
                 &due,
-                SPECIAL_ACTION_USE,
+                special_action_use(txn, &payment)?,
                 unrestricted,
                 restricted,
             )?;
@@ -538,8 +558,11 @@ fn validate_special_payment(txn: &RulesTxn, payment: &SpecialPayment) -> Result<
         || payment.cost.generic.is_negative()
         || payment.receipts.iter().any(|r| r.player != payment.player)
         || (payment.stage == SpecialStage::Spend
-            && !(txn.can_pay_for(payment.player, &payment.due(), SPECIAL_ACTION_USE)?
-                && txn.can_pay_life(payment.player, &payment.life())?))
+            && !(txn.can_pay_for(
+                payment.player,
+                &payment.due(),
+                special_action_use(txn, &payment)?,
+            )? && txn.can_pay_life(payment.player, &payment.life())?))
     {
         return Err("special action payment invariant".into());
     }

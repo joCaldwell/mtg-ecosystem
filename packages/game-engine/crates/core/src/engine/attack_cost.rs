@@ -41,7 +41,9 @@ pub struct AttackPayment {
 }
 
 /// CR 106.6, 508.1j: a cost to attack is paid by no spell or ability, so it
-/// spends mana as a resolution payment does.
+/// spends mana as a resolution payment does. The locked total keeps no
+/// symbols, so mana spendable only on {X} costs is refused here even for a
+/// tax printed as {X} (CR 107.3).
 const ATTACK_USE: payments::ManaUse = payments::ManaUse::Resolution { x_cost: false };
 
 fn is_free(cost: &ManaCost) -> bool {

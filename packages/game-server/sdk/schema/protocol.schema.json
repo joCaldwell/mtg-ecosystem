@@ -12464,6 +12464,10 @@
             },
             "type": "array"
           },
+          "contains_x": {
+            "description": "CR 106.6, 107.3: the printed cost has an {X}, whoever chose it and\nwhatever it is; `generic` holds its amount.",
+            "type": "boolean"
+          },
           "generic": {
             "$ref": "#/definitions/Amount"
           },
@@ -31841,6 +31845,10 @@
               "$ref": "#/definitions/Color"
             },
             "type": "array"
+          },
+          "contains_x": {
+            "description": "CR 106.6, 107.3: the printed cost has an {X}, whoever chose it and\nwhatever it is; `generic` holds its amount.",
+            "type": "boolean"
           },
           "generic": {
             "$ref": "#/definitions/Amount"
@@ -51460,6 +51468,10 @@
               "$ref": "#/definitions/Color"
             },
             "type": "array"
+          },
+          "contains_x": {
+            "description": "CR 106.6, 107.3: the printed cost has an {X}, whoever chose it and\nwhatever it is; `generic` holds its amount.",
+            "type": "boolean"
           },
           "generic": {
             "$ref": "#/definitions/Amount"

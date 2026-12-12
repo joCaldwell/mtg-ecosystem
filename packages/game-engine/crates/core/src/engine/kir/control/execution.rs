@@ -1504,7 +1504,7 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
                             player,
                             &locked,
                             payments::ManaUse::Resolution {
-                                x_cost: matches!(node, Node::IfPays { x: Some(_), .. }),
+                                x_cost: cost.contains_x,
                             },
                         )?
                         || txn
