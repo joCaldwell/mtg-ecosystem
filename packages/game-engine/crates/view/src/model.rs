@@ -86,6 +86,10 @@ pub enum Candidate<S: Space> {
     CreatureType {
         kind: mtg_contracts::kir::CreatureType,
     },
+    /// CR 122.5: a kind present on the permanent supplying a counter.
+    CounterKind {
+        counter: mtg_contracts::kir::CounterKind,
+    },
     /// CR 205.2a: one card type a value choice names.
     CardType {
         kind: mtg_contracts::kir::CardTypeName,

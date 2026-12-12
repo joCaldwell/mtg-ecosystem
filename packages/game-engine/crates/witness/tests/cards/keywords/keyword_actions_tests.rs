@@ -16,6 +16,104 @@ const JIN_GITAXIAS: &str = record!("f5daadc1-98ff-480a-82bb-fe7bfaa7b60e");
 const THRABEN_GARGOYLE: &str = record!("9b5cf592-8385-4115-b27a-98f42bdf6329");
 
 #[test]
+fn object_keyword_actions() {
+    run_cases(&[
+        (
+            "only the first resolving activation makes the permanent monstrous",
+            &[record!("e3c8cdf7-a26a-45eb-9498-99b618cfba99")],
+            "any; 0B Fleecemane Lion; 0B Forest*8; 0B Plains*2; libs Forest*8",
+            "act 0; pay 1..=4,9; act 0; pay 5..=8,10; settle; recover",
+            "ctr 0:+1=1; has_kw 0=hexproof; has_kw 0=indestructible",
+        ),
+        (
+            "becoming monstrous triggers each player's land sacrifice",
+            &[record!("0cdc86c4-8c68-4ba6-8165-511f32156a4c")],
+            "any; 0B Ember Swallower; 0B Mountain*7; 1B Forest*2; libs Forest*8",
+            "act 0; pay 1..=7; choice; recover; pickc 1,2,3; req; pickc 8,9; settle_order",
+            "ctr 0:+1=3; gy 0=3; gy 1=2",
+        ),
+        (
+            "support targets other creatures and rewards placing counters on an opponent's creature",
+            &[record!("fb084141-cb80-479e-b5d4-114c1f31eb6c")],
+            "any; 0H Generous Patron; 0B Forest*3; 0B Grizzly Bears; 1B Grizzly Bears; libs Forest*8",
+            "cast 0; pay 1..=3; choice; chk offer_objs=4,5; recover; t 4,5; settle",
+            "pt 4=3/3; pt 5=3/3; hand 0=1",
+        ),
+        (
+            "explore shows the nonland until the choice and completes once",
+            &[
+                record!("52714c3c-6821-44dd-88ba-813554df9914"),
+                record!("d80562c2-cf90-43a4-9721-28da40fdfeed"),
+            ],
+            "any; 0H Grizzly Bears; 0B Forest*2; 0B Path of Discovery; 0B Wildgrowth Walker; libs Grizzly Bears*8",
+            "cast 0; pay 1,2; choice; chk reason=0:OptionalEffect; chk ctr 0:+1=1; recover; opt y; settle",
+            "gy 0=1; ctr 4:+1=1; life 0=43",
+        ),
+        (
+            "the explorer's new controller reveals and places, not the Path controller",
+            &[
+                record!("52714c3c-6821-44dd-88ba-813554df9914"),
+                record!("634d6357-af76-4e25-8c63-81522bc726f5"),
+                record!("fb084141-cb80-479e-b5d4-114c1f31eb6c"),
+            ],
+            "any; 0H Grizzly Bears; 0B Forest*2; 0B Path of Discovery; 0B Generous Patron; 1H Turn Against; 1B Mountain*5; libs Grizzly Bears*8",
+            "cast 0; pay 1,2; pass 5; cast 5; t 0; pay 6..=10; choice; chk reason=1:OptionalEffect; recover; opt y; settle",
+            "ctrl 0=1; ctr 0:+1=1; gy 1=2; hand 0=0",
+        ),
+        (
+            "the explorer's temporary controller leaves after placing the counter",
+            &[
+                record!("52714c3c-6821-44dd-88ba-813554df9914"),
+                record!("634d6357-af76-4e25-8c63-81522bc726f5"),
+                record!("d80562c2-cf90-43a4-9721-28da40fdfeed"),
+            ],
+            "any; 0H Grizzly Bears; 0B Forest*2; 0B Path of Discovery; 0B Wildgrowth Walker; 1H Turn Against; 1B Mountain*5; libs Grizzly Bears*8",
+            "cast 0; pay 1,2; pass 5; cast 5; t 0; pay 6..=10; choice; chk reason=1:OptionalEffect; concede 1; req; recover; settle",
+            "ctrl 0=0; ctr 0:+1=1; ctr 4:+1=1; life 0=43",
+        ),
+        (
+            "an absent explorer completes using its last battlefield appearance",
+            &[
+                record!("52714c3c-6821-44dd-88ba-813554df9914"),
+                record!("d80562c2-cf90-43a4-9721-28da40fdfeed"),
+                record!("837182db-1bf3-4a2c-bd01-1af9d9873561"),
+            ],
+            "any; 0H Grizzly Bears; 0B Forest*2; 0B Path of Discovery; 0B Wildgrowth Walker; 0H Unsummon; 0B Island; libs Forest*8",
+            "cast 0; pay 1,2; pass 4; req; cast 5; t 0; pay 6; settle; recover",
+            "zone 0=H0; hand 0=2; ctr 4:+1=1; life 0=43",
+        ),
+        (
+            "connive counts the committed nonland discard",
+            &[record!("838c4831-7d5c-4025-92b3-46eee59d6b34")],
+            "any; 0H Raffine's Informant; 0H Grizzly Bears; 0B Plains*2; libs Forest*8",
+            "cast 0; pay 2,3; choice; chk reason=0:ResolveDiscard; recover; pickc 1; settle",
+            "ctr 0:+1=1; zone 1=G0; hand 0=1",
+        ),
+        (
+            "an illegal destination leaves the original counter on the artifact",
+            &[
+                record!("10d366cb-b92f-401c-a88e-60b267bd8ae5"),
+                record!("d27bb97d-286b-4947-8d7b-443e4df93319"),
+                record!("837182db-1bf3-4a2c-bd01-1af9d9873561"),
+            ],
+            "any; 0H Weapon Rack; 0B Island*6; 0B Nesting Grounds; 0B Grizzly Bears; 0H Unsummon; libs Forest*8",
+            "play 0 pay=1..=4; act 7; t 0 | 8; pay 5; cast 9; t 8; pay 6; settle",
+            "zone 8=H0; ctr 0:+1=3",
+        ),
+        (
+            "double reads each prior balance before the batch",
+            &[
+                record!("7bd36106-04fe-481f-b16e-e076dcbb183b"),
+                record!("fb084141-cb80-479e-b5d4-114c1f31eb6c"),
+            ],
+            "any; 0H Kalonian Hydra; 0H Generous Patron; 0B Forest*5; 0B Grizzly Bears; libs Forest*8",
+            "play 0 pay=2..=6; to_main 1; to_main 0; cast 1; pay 2..=4; choice; t 7; settle; atk 0->1; settle_stack",
+            "ctr 0:+1=8; ctr 7:+1=2; ctr 1:+1=0",
+        ),
+    ]);
+}
+
+#[test]
 fn investigate_and_fight_bounce_scenarios() {
     run_cases(&[(
         "investigate clue token sacrifices and draws",
@@ -224,7 +322,7 @@ fn proliferate_permanent_player_poison_loss_and_contagion_engine_double_pass() {
     for kind in ["poison", "energy"] {
         assert!(g.state.rules.history.records.iter().any(|r| matches!(
             &r.fact,
-            mtg_core::HistoryFact::CountersPlaced { change, route, holder: None }
+            mtg_core::HistoryFact::CountersPlaced { change, route, holder: None, action: None }
             if change.holder == (CounterHolder::Player { player: PlayerId(1) })
                 && change.placed_by == [PlayerId(0)] && change.delta() == 1.into()
                 && matches!(&change.counter, mtg_contracts::kir::CounterKind::Named { name } if name == kind)

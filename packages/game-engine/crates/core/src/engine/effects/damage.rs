@@ -281,6 +281,13 @@ fn expire_at_step_start(
     let seats = txn.state.rules.players.len() as u8;
     let distance = |p: PlayerId| (p.0 + seats - previous_owner.0 + seats - 1) % seats;
     let boundary = distance(owner);
+    // CR 701.15a, 800.4m: each dated goad ends at its own next turn,
+    // even while phased out or if that turn would have been skipped.
+    if new_turn {
+        for o in txn.rules_mut().objects.values_mut() {
+            o.designations.goaders.retain(|p| distance(*p) > boundary);
+        }
+    }
     let live: [bool; 4] = std::array::from_fn(|p| txn.is_live(PlayerId(p as u8)));
     let mut ended = vec![];
     txn.rules_mut().effects.retain(|effect| {
@@ -673,7 +680,7 @@ fn apply_effect_event(
                     | ResolvedEffectKind::PreventDamage { .. }),
                 ) => {
                     *source_block == effect.origin.source_block
-                        && txn.instruction_replacement(frame, rule)?.as_ref() == Some(kind)
+                        && txn.instruction_replacement(frame, member, rule)?.as_ref() == Some(kind)
                 }
                 (
                     Instruction::Kernel {

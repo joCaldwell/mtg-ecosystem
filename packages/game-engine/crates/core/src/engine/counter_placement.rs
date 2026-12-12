@@ -24,6 +24,10 @@ struct PlayerCounterPlacement {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CounterPlacementTransaction {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transfer: Option<Box<CounterTransfer>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action: Option<Box<ActionBinding>>,
     pub members: Vec<CounterPlacementMember>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     players: Vec<PlayerCounterPlacement>,
@@ -151,18 +155,6 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(super) fn remove_counters(
-        &mut self,
-        frame: Resolving,
-        from: &mtg_contracts::kir::Ref,
-        counter: &CounterKind,
-        amount: &Quantity,
-        source_block: u32,
-    ) -> Result<(), String> {
-        remove_counters(self, frame, from, counter, amount, source_block)
-    }
-
-    #[inline]
     pub(super) fn has_player_counters(&self, player: PlayerId) -> bool {
         has_player_counters(self, player)
     }
@@ -274,9 +266,10 @@ impl RulesTxn {
     #[inline]
     pub(super) fn finish_counter_batch<'a>(
         &mut self,
+        occurrences: &[OccurrenceResult],
         actuals: impl IntoIterator<Item = &'a Actual>,
     ) -> Result<(), String> {
-        finish_counter_batch(self, actuals)
+        finish_counter_batch(self, occurrences, actuals)
     }
 
     #[inline]
@@ -484,7 +477,17 @@ fn begin_counter_transaction(
     cause: BatchCause,
     kernel: Option<FrameLink>,
 ) -> Result<(), String> {
+    let action = match kernel.map(|k| txn.saved_frame(k)).transpose()? {
+        Some(Frame::Kernel { task }) => task.placement_action().cloned().map(Box::new),
+        _ => None,
+    };
+    let transfer = match kernel.map(|k| txn.saved_frame(k)).transpose()? {
+        Some(Frame::Kernel { task }) => task.pending_transfer().cloned().map(Box::new),
+        _ => None,
+    };
     let transaction = CounterPlacementTransaction {
+        transfer,
+        action,
         members,
         players,
         cause,
@@ -545,23 +548,20 @@ fn annihilation(o: &Object) -> Option<ProposedEvent> {
     )
 }
 /// CR 400.7, 608.2b, 609.3: remove as many as possible from the exact
-/// source or legal target, while that incarnation exists on the
-/// battlefield or in exile (CR 702.62a).
-fn counter_removal(
+/// source, legal target or bound object while that incarnation exists
+/// on the battlefield or in exile (CR 701.56a, 702.62a).
+pub(super) fn counter_removal(
     txn: &RulesTxn,
-    frame: &Resolving,
+    task: &kir::Task,
     from: &mtg_contracts::kir::Ref,
     counter: &CounterKind,
     amount: &Quantity,
 ) -> Result<Option<ProposedEvent>, String> {
-    let entry = txn.entry(frame.stack_id)?;
-    let object = match from {
-        mtg_contracts::kir::Ref::Source => entry.source,
-        mtg_contracts::kir::Ref::Target { slot } => txn
-            .bound_object_target(entry, *slot as usize)
-            .filter(|_| frame.legal_targets.get(*slot as usize) == Some(&true))
-            .copied(),
-        _ => return Err("invalid counter removal recipient".into()),
+    let ids = txn.control_objects(task, &mtg_contracts::kir::SetExpr::One { object: *from })?;
+    let object = match ids.as_slice() {
+        [] => None,
+        [object] => Some(*object),
+        _ => return Err("counter removal needs one object".into()),
     };
     let recipient = object
         .and_then(|object| txn.current(object).ok())
@@ -582,36 +582,28 @@ fn authorize_counter_removal(
     cause: &BatchCause,
     group: &EventGroup,
 ) -> Result<(), String> {
-    let Frame::Resolve { frame } = &txn.state.rules.frame else {
+    use mtg_contracts::kir::{Node, Verb};
+    let Frame::Kernel { task } = &txn.state.rules.frame else {
         return Err("counter removal requires a resolving instruction".into());
     };
-    txn.validate_resolving(frame)?;
-    let instruction = txn.counter_instruction(frame)?;
-    let kernel!(RemoveCounters { from, counter, amount } @ block) = instruction else {
+    let (frame, node, block) = txn.active_kernel_node()?;
+    let Node::Do(Verb::RemoveCounters {
+        from,
+        counter,
+        amount,
+    }) = node
+    else {
         return Err("missing counter removal instruction".into());
     };
     let EventGroup::Occurrence { proposed } = group else {
         return Err("counter removal requires one occurrence".into());
     };
-    if *cause != txn.instruction_cause(frame, *block)?
-        || counter_removal(txn, frame, from, counter, amount)?.as_ref() != Some(proposed)
+    if *cause != txn.instruction_cause(frame, block)?
+        || counter_removal(txn, task, from, counter, amount)?.as_ref() != Some(proposed)
     {
         return Err("counter removal must match its recipient and instruction".into());
     }
     Ok(())
-}
-fn remove_counters(
-    txn: &mut RulesTxn,
-    frame: Resolving,
-    from: &mtg_contracts::kir::Ref,
-    counter: &CounterKind,
-    amount: &Quantity,
-    source_block: u32,
-) -> Result<(), String> {
-    let actual = counter_removal(txn, &frame, from, counter, amount)?
-        .map(|proposal| txn.commit(proposal, txn.instruction_cause(&frame, source_block)?))
-        .transpose()?;
-    txn.finish_instruction(frame, InstructionOutcome::Effect { actual })
 }
 fn has_player_counters(txn: &RulesTxn, player: PlayerId) -> bool {
     txn.existing_player_counters(player, &Quantity::from(1))
@@ -802,7 +794,15 @@ fn validate_counter_allocations(
         if **frame != *txn.kernel_root()? {
             return Err("kernel counter placement outside its invocation".into());
         }
+        if let Frame::Kernel { task } = txn.saved_frame(kernel)?
+            && (task.pending_transfer().is_some() || tx.transfer.is_some())
+        {
+            return task.validate_transfer(txn, tx);
+        }
         return txn.validate_kernel_counters(tx, kernel);
+    }
+    if tx.action.is_some() || tx.transfer.is_some() {
+        return Err("action placement outside kernel".into());
     }
     let block = match txn.counter_instruction(frame)? {
         kernel!(GiveCounters { player, counter, amount: fixed!(amount) } @ source_block) => {
@@ -830,6 +830,11 @@ fn counter_placement_group(
     txn: &RulesTxn,
     tx: &CounterPlacementTransaction,
 ) -> Result<Option<EventGroup>, String> {
+    if let Some(transfer) = &tx.transfer {
+        return Ok(Some(EventGroup::Simultaneous {
+            occurrences: transfer.leaves().into(),
+        }));
+    }
     let uses_existing_counters = match tx.kernel {
         Some(kernel) => txn.kernel_places_existing_counters(kernel)?,
         None => false,
@@ -898,11 +903,21 @@ fn authorize_counter_batch(
 }
 fn finish_counter_batch<'a>(
     txn: &mut RulesTxn,
+    occurrences: &[OccurrenceResult],
     actuals: impl IntoIterator<Item = &'a Actual>,
 ) -> Result<(), String> {
     let tx = txn.counter_transaction()?;
     let frame = tx.frame.as_ref().clone();
     let kernel = tx.kernel;
+    if let Some(transfer) = tx.transfer.clone() {
+        let Some(resume) = kernel else {
+            return Err("transfer requires kernel".into());
+        };
+        let Frame::Kernel { task } = txn.saved_frame(resume)?.clone() else {
+            return Err("missing transfer task".into());
+        };
+        return task.finish_transfer(txn, *transfer, occurrences, actuals.into_iter());
+    }
     txn.finish_counter_placement(frame, kernel, actuals)
 }
 fn finish_counter_placement<'a>(
@@ -931,7 +946,7 @@ fn counter_placement_step(txn: &mut RulesTxn) -> Result<(), String> {
         txn.commit_batch(tx.cause.clone(), group)?;
         Ok(())
     } else {
-        txn.finish_counter_batch(std::iter::empty())
+        txn.finish_counter_batch(&[], std::iter::empty())
     }
 }
 fn validate_counter_placement_state(txn: &RulesTxn) -> Result<(), String> {

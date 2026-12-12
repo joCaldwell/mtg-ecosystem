@@ -30,14 +30,15 @@ impl RulesTxn {
         tap_witness(self, object, untapped)
     }
 
-    // CR 702.37e, 708.8: observe the source after it is turned face up,
+    // CR 701.37, 702.37e, 708.8: observe the source after its change,
     // with the abilities it now has. Entry abilities do not trigger.
     #[inline]
-    pub(super) fn source_face_up_witness(
+    pub(super) fn source_status_witness(
         &self,
+        status: mtg_contracts::kir::ObjectStatus,
         object: ObjectId,
     ) -> Result<Option<TriggerEventWitness>, String> {
-        source_face_up_witness(self, object)
+        source_status_witness(self, status, object)
     }
 
     /// The witness a creation, entry or movement member offers matching:
@@ -139,6 +140,7 @@ fn tap_witness(
         return Ok(None);
     }
     Ok(Some(TriggerEventWitness::Tapped {
+        payment: None,
         object: Box::new(txn.object_before(object)?),
         untapped,
     }))
@@ -168,13 +170,14 @@ fn tap_observed(txn: &RulesTxn) -> Result<bool, String> {
     Ok(false)
 }
 
-fn source_face_up_witness(
+fn source_status_witness(
     txn: &RulesTxn,
+    status: mtg_contracts::kir::ObjectStatus,
     object: ObjectId,
 ) -> Result<Option<TriggerEventWitness>, String> {
     let current = txn.current(object)?;
     Ok((current.present_on_battlefield()
-        && !current.face_down
+        && (status!=mtg_contracts::kir::ObjectStatus::FaceUp || !current.face_down)
         && txn
             .object_triggered_abilities(object)?
             .into_iter()
@@ -183,9 +186,9 @@ fn source_face_up_witness(
                     .condition
                     .pattern()
                     .alternatives()
-                    .any(|pattern| matches!(pattern, EventPattern::TurnedFaceUp { .. }))
+                    .any(|pattern| matches!(pattern, EventPattern::BecomesStatus {status:expected,..} if *expected==status))
             }))
-    .then_some(TriggerEventWitness::TurnedFaceUp {
+    .then_some(TriggerEventWitness::BecameStatus {status,
         object,
         controller: current.controller,
     }))
@@ -264,7 +267,9 @@ fn collect_triggers(
         let mut taps = members
             .iter()
             .filter_map(|member| match member.facet(FacetKind::TapStatus) {
-                Some(Facet::TapStatus { object, tapped, .. }) => Some((*object, !*tapped)),
+                Some(Facet::TapStatus { object, tapped, .. }) => {
+                    Some((*object, !*tapped, &member.id))
+                }
                 _ => None,
             })
             .peekable();
@@ -328,7 +333,9 @@ fn collect_triggers(
                 for row in &declared {
                     let attacker = row.attacker.object;
                     // Consume only the declaration's CR 508.1f taps.
-                    if taps.next_if_eq(&(attacker, false)).is_some()
+                    if taps
+                        .next_if(|&(object, untapped, _)| object == attacker && !untapped)
+                        .is_some()
                         && tap_observed
                         && let Some(tap) = txn.tap_witness(attacker, false)?
                     {
@@ -382,7 +389,21 @@ fn collect_triggers(
             ProposedEvent::ChangeFace {
                 object,
                 change: mtg_contracts::kir::FaceChange::RevealFront,
-            } => txn.source_face_up_witness(*object)?.into_iter().collect(),
+            } => txn
+                .source_status_witness(mtg_contracts::kir::ObjectStatus::FaceUp, *object)?
+                .into_iter()
+                .collect(),
+            ProposedEvent::DesignateObject {
+                object,
+                designation,
+                ..
+            } => txn
+                .source_status_witness(
+                    mtg_contracts::kir::ObjectStatus::Designated(*designation),
+                    *object,
+                )?
+                .into_iter()
+                .collect(),
             // CR 603.2b/503.1a/504.1/117.5: collect at the actual
             // boundary; EnterStep still owns the normal draw/replacement.
             // Stabilization/APNAP placement follows those entry actions.
@@ -430,12 +451,31 @@ fn collect_triggers(
                     member: member.id.clone(),
                 });
             }
-            if let Some(Facet::KeywordAction { player, action }) =
-                member.facet(FacetKind::KeywordAction)
+            if let Some(Facet::KeywordAction {
+                player,
+                action,
+                completion,
+            }) = member.facet(FacetKind::KeywordAction)
             {
                 witnesses.push(TriggerEventWitness::KeywordAction {
                     player: *player,
                     action: *action,
+                    // CR 603.10, 608.2h. Test the completed action against the
+                    // current incarnation or its last battlefield appearance.
+                    participant: completion
+                        .as_ref()
+                        .map(|done| {
+                            let start = &done.binding.participant;
+                            if txn
+                                .current(start.object)
+                                .is_ok_and(|o| o.present_on_battlefield())
+                            {
+                                txn.object_before(start.object).map(Box::new)
+                            } else {
+                                Ok(Box::new(start.clone()))
+                            }
+                        })
+                        .transpose()?,
                     controller_at_match: *player,
                     member: member.id.clone(),
                 });
@@ -444,8 +484,16 @@ fn collect_triggers(
         // Creation, entry and movement match their facets, never the
         // outcome or batch cause.
         witnesses.extend(members.iter().filter_map(RulesTxn::actual_witness));
-        for (object, untapped) in taps.filter(|_| tap_observed) {
-            witnesses.extend(txn.tap_witness(object, untapped)?);
+        for (object, untapped, member) in taps.filter(|_| tap_observed) {
+            let Some(mut tap) = txn.tap_witness(object, untapped)? else {
+                continue;
+            };
+            if let Some(proof) = &occurrence.actual.contribution
+                && let TriggerEventWitness::Tapped { payment, .. } = &mut tap
+            {
+                *payment = Some(Box::new(proof.witness(txn, member)?));
+            }
+            witnesses.push(tap);
         }
         // CR 119.9, 120.3f: each source's positive life gain is its own
         // life-gain event; lifelink gains arrive grouped by source.
@@ -651,7 +699,7 @@ fn collect_triggers(
                         | TriggerEventWitness::DamageDealt { .. }
                         | TriggerEventWitness::Tapped { .. }
                         | TriggerEventWitness::ManaProduced { .. }
-                        | TriggerEventWitness::TurnedFaceUp { .. }
+                        | TriggerEventWitness::BecameStatus { .. }
                         | TriggerEventWitness::LifeGained { .. }
                         | TriggerEventWitness::Discarded { .. }
                         | TriggerEventWitness::Milled { .. }

@@ -83,7 +83,7 @@ pub(super) fn lower(cx: &mut StepCx<'_>, exile: &ast::EffectExile) -> Result<Ins
     }
     uncounted(cx)?;
     if let Some(counters) = counters {
-        return spell_with_counters(cx, what, optional.is_some(), counters);
+        return with_counters(cx, what, optional.is_some(), counters);
     }
     // CR 608.2c-d: cards of your hand chosen as the step resolves; only a
     // linked producer's exile is admitted (CR 607.2a).
@@ -110,22 +110,15 @@ pub(super) fn lower(cx: &mut StepCx<'_>, exile: &ast::EffectExile) -> Result<Ins
     })
 }
 
-/// CR 608.2n, 122.6: "Exile [this spell] with N [kind] counters on it"
-/// moves the resolving spell itself, entering exile with the counters.
-fn spell_with_counters(
+/// CR 608.2n, 400.7e, 122.6: the resolving spell or the card the
+/// dying permanent became enters exile with the counters.
+fn with_counters(
     cx: &mut StepCx<'_>,
     what: &ast::ObjectRef,
     optional: bool,
     counters: &[ast::EffectExileCountersItem],
 ) -> Result<Instruction, Failure> {
-    // CR 608.2n: "exile [this spell] with N counters on it" moves the
-    // resolving spell itself.
-    if cx.context != Context::Spell
-        || optional
-        || counters.is_empty()
-        || !matches!(what, ast::ObjectRef::SelfObject(_))
-            && !matches!(what, ast::ObjectRef::This(this) if this.noun == "spell")
-    {
+    if optional || counters.is_empty() {
         return Err(step("exile", "exiled_state"));
     }
     let counters = counters
@@ -140,10 +133,20 @@ fn spell_with_counters(
             })
         })
         .collect::<Result<_, Failure>>()?;
-    Ok(cx.act(Verb::Move {
-        what: SetExpr::source(),
-        to: Destination::Exile { counters },
-    }))
+    let to = Destination::Exile { counters };
+    let what = if cx.context == Context::Spell
+        && (matches!(what, ast::ObjectRef::SelfObject(_))
+            || matches!(what, ast::ObjectRef::This(this) if this.noun == "spell"))
+    {
+        SetExpr::source()
+    } else if cx.event_is_source
+        && let Some(object) = referent::successor(cx, what, &to)?
+    {
+        SetExpr::One { object }
+    } else {
+        return Err(step("exile", "exiled_state"));
+    };
+    Ok(cx.act(Verb::Move { what, to }))
 }
 
 fn exile_object(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Instruction, Failure> {

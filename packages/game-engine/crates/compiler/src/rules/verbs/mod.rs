@@ -370,6 +370,12 @@ fn pilot_object(cx: &mut StepCx<'_>, object: &ast::ObjectRef) -> Result<Ref, Fai
                 role: kir::StepRole::Objects,
             })
         }
+        ast::ObjectRef::Related(_)
+            if crate::references::object(object).and_then(|r| r.event_object_role())
+                == Some(kir::EventObjectRole::Sacrificed) =>
+        {
+            referent::resolve(cx, object)
+        }
         _ => Err(operand("object", variant(object))),
     }
 }
@@ -857,7 +863,19 @@ fn pilot_x_binding(
         return Ok(Some(value));
     }
     let target_count = cx.program.targets.len();
-    let Ok(amount) = pilot_amount(cx, &binding.value) else {
+    // CR 404.2, 608.2h: a pump can bind X to the CDA's public set,
+    // read once as the effect begins.
+    let amount = if matches!(sentence.steps.as_slice(), [ast::Effect::Pump(_)])
+        && matches!(&*binding.value, ast::Amount::DistinctCount(x)
+            if x.characteristic == ast::AmountDistinctCountCharacteristic::CardType)
+    {
+        super::statics::cda_value(&binding.value)
+            .ok()
+            .filter(Amount::counts_graveyard_types)
+    } else {
+        pilot_amount(cx, &binding.value).ok()
+    };
+    let Some(amount) = amount else {
         return Err(original);
     };
     if cx.result_from.is_some() {
@@ -1190,6 +1208,7 @@ pub(crate) fn append_spell_effects(
                                 count: Amount::fixed(1),
                                 token: kir::TokenSpec::Creature {
                                     spec: mtg_contracts::CreatureToken {
+                                        static_abilities: vec![],
                                         additional_types: vec![],
                                         colors: vec![Color::B],
                                         subtypes: vec![subtype.name().into(), "Army".into()],
@@ -1699,9 +1718,49 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
             reads_only(s, &["each", "effects", "processing"])?;
             for_each::lower(cx, &e.each, &e.effects)
         }
+        E::Goad(e) => {
+            reads_only(s, &["what"])?;
+            let on = if is_set(&e.what) {
+                pilot_board_set(cx, &e.what, None)?
+            } else {
+                SetExpr::target(printed_target(cx, &e.what, TargetRequirement::Permanent)?)
+            };
+            Ok(cx.act(Verb::DesignateObjects {
+                on,
+                designation: kir::ObjectDesignation::Goaded,
+            }))
+        }
+        E::Variant76(e) if e.effect == ast::EffectVariant76Effect::Monstrosity => {
+            reads_only(s, &["amount"])?;
+            keyword_actions::monstrosity(cx, &e.amount)
+        }
+        E::Explore(e) => {
+            reads_only(s, &["what", "times"])?;
+            keyword_actions::explore(cx, &e.what, e.times.as_deref())
+        }
+        E::Connive(e) => {
+            reads_only(s, &["what", "amount"])?;
+            keyword_actions::connive(cx, &e.what, e.amount.as_deref())
+        }
+        E::Variant76(e) if e.effect == ast::EffectVariant76Effect::Support => {
+            reads_only(s, &["amount"])?;
+            keyword_actions::support(cx, &e.amount)
+        }
         E::Variant52(e) => {
             reads_only(s, &["action", "who", "times"])?;
-            keyword_actions::lower(cx, e.action, &e.who, e.times.as_deref())
+            keyword_actions::lower(cx, e.action.as_str(), &e.who, e.times.as_deref(), |cx| {
+                keyword_actions::once(cx, e.action)
+            })
+        }
+        E::TimeTravel(e) => {
+            reads_only(s, &["who", "times"])?;
+            keyword_actions::lower(
+                cx,
+                "time-travel",
+                &e.who,
+                e.times.as_deref(),
+                keyword_actions::time_travel,
+            )
         }
         E::Fight(e) => {
             reads_only(s, &["a", "b"])?;
@@ -1710,6 +1769,14 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         E::GetCounters(e) => {
             reads_only(s, &["who", "counter", "count"])?;
             counters::player(cx, &e.who, &e.counter, &e.count)
+        }
+        E::DoubleCounters(e) => {
+            reads_only(s, &["counter", "on"])?;
+            counters::double(cx, e)
+        }
+        E::MoveCounters(e) => {
+            reads_only(s, &["counter", "count", "from", "to"])?;
+            counters::transfer(cx, e)
         }
         E::RemoveCounters(e) => {
             reads_only(s, &["from", "counter", "count"])?;
@@ -1743,6 +1810,7 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         E::AddPhases(phases) => add_phases::lower(cx, phases),
         E::Sacrifice(action) => sacrifice::lower(cx, action),
         E::Damage(action) => damage::lower(cx, action),
+        E::SelfReplacement(action) => damage::replacement(cx, action),
         E::PutCounters(action) => counters::lower(cx, action),
         E::Exile(action) => exile::lower(cx, action),
         E::ReturnToHand(action) => return_to_hand::lower(cx, action),
@@ -1861,7 +1929,7 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         }
         E::GainAbilities(e) => {
             reads_only(s, &["what", "abilities", "duration"])?;
-            gain_abilities::lower(cx, &e.what, &e.abilities, required(name, &e.duration)?)
+            gain_abilities::lower(cx, &e.what, &e.abilities, e.duration.as_deref())
         }
         E::Regenerate(e) => {
             reads_only(s, &["what"])?;
@@ -1923,13 +1991,11 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         | E::SetDayNight(_)
         | E::Attach(_)
         | E::Unattach(_)
-        | E::SelfReplacement(_)
         | E::OptionalGroup(_)
         | E::RepeatProcess(_)
         | E::VillainousChoice(_)
         | E::PayCost(_)
         | E::GrantLookPermission(_)
-        | E::TimeTravel(_)
         | E::AssembleContraption(_)
         | E::ChaosEnsues(_)
         | E::Behold(_)
@@ -1938,7 +2004,6 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         | E::Incubate(_)
         | E::Earthbend(_)
         | E::Airbend(_)
-        | E::Goad(_)
         | E::UnlockDoor(_)
         | E::LockOrUnlockDoor(_)
         | E::Endure(_)
@@ -1951,8 +2016,6 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         | E::Blight(_)
         | E::Amass(_)
         | E::Variant76(_)
-        | E::Explore(_)
-        | E::Connive(_)
         | E::ShufflePile(_)
         | E::SeparatePiles(_)
         | E::ChoosePile(_)
@@ -1966,9 +2029,7 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         | E::RemoveFromCombat(_)
         | E::Fateseal(_)
         | E::PutSticker(_)
-        | E::DoubleCounters(_)
         | E::PutCountersOf(_)
-        | E::MoveCounters(_)
         | E::DistributeCounters(_)
         | E::ExchangeControl(_)
         | E::ExchangeLifeTotals(_)

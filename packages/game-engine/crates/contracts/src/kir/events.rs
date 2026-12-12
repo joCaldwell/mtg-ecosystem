@@ -14,6 +14,14 @@
 use super::*;
 use crate::BeginningStep;
 
+/// CR 602.2b, 702.122b: the ability whose cost a tap paid.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TapPayment {
+    pub keyword: crate::ActivationKeyword,
+    pub source: Pred,
+}
+
 /// CR 115.1: the kind of stack object that announced a target.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -72,7 +80,7 @@ pub enum AttackPlayerTest {
     MostLife,
 }
 
-/// A keyword action a player performs (CR 701.1). Scry is CAP-102.
+/// A completed keyword action (CR 701.1).
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
 )]
@@ -80,6 +88,22 @@ pub enum AttackPlayerTest {
 pub enum KeywordAction {
     /// CR 701.25a.
     Surveil,
+    Explore,
+    Connive,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ActionSubject {
+    Player(PlayerExpr),
+    Object(Pred),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ObjectStatus {
+    FaceUp,
+    Designated(ObjectDesignation),
 }
 
 /// One event an ordinary triggered ability triggers on (CR 603.2).
@@ -98,7 +122,8 @@ pub enum EventPattern {
     /// A placement supplies one occurrence, or one per counter placed.
     CountersPlaced {
         object: Pred,
-        counter: CounterKind,
+        /// None groups all kinds placed on the same holder in one occurrence.
+        counter: Option<CounterKind>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         placer: Option<PlayerExpr>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -121,12 +146,14 @@ pub enum EventPattern {
         /// Never set together with `untapped`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         activator: Option<PlayerExpr>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        payment: Option<TapPayment>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         untapped: bool,
     },
     /// CR 702.37e, 708.8: a face-down permanent is turned face up. It is
     /// matched on its face-up characteristics.
-    TurnedFaceUp { object: Pred },
+    BecomesStatus { object: Pred, status: ObjectStatus },
     /// CR 508.3a: a creature is declared as an attacker. It is matched on its
     /// facts immediately before the declaration.
     Attacks {
@@ -257,8 +284,8 @@ pub enum EventPattern {
     /// CR 701.25c-d: a player completes a keyword action, once the process
     /// completes even if some or all of it was impossible. An instruction
     /// of 0 is no event.
-    PlayerKeywordAction {
-        player: PlayerExpr,
+    KeywordAction {
+        subject: ActionSubject,
         action: KeywordAction,
     },
     /// CR 603.6c, 603.2: a card moves between zones other than the
@@ -357,7 +384,11 @@ impl EventPattern {
             | Self::Enters { object }
             | Self::Dies { object }
             | Self::BecomesTapped { object, .. }
-            | Self::TurnedFaceUp { object }
+            | Self::KeywordAction {
+                subject: ActionSubject::Object(object),
+                ..
+            }
+            | Self::BecomesStatus { object, .. }
             | Self::Attacks {
                 attacker: object, ..
             }
@@ -407,7 +438,10 @@ impl EventPattern {
             | Self::Draws { .. }
             | Self::GainsLife { .. }
             | Self::CoinFlip { .. }
-            | Self::PlayerKeywordAction { .. } => {}
+            | Self::KeywordAction {
+                subject: ActionSubject::Player(_),
+                ..
+            } => {}
         }
     }
 
@@ -482,7 +516,7 @@ impl EventPattern {
             | Self::Enters { .. }
             | Self::Dies { .. }
             | Self::BecomesTapped { .. }
-            | Self::TurnedFaceUp { .. }
+            | Self::BecomesStatus { .. }
             | Self::Cast { .. }
             | Self::Copy { .. }
             | Self::Activates { .. }
@@ -494,7 +528,7 @@ impl EventPattern {
             | Self::Discards { .. }
             | Self::Mills { .. }
             | Self::CoinFlip { .. }
-            | Self::PlayerKeywordAction { .. }
+            | Self::KeywordAction { .. }
             | Self::LandPlayed { .. }
             | Self::Moves { .. }
             | Self::LeavesBattlefield { .. } => false,
@@ -526,7 +560,7 @@ impl EventPattern {
             } => "taps_for_mana",
             Self::BecomesTapped { untapped: true, .. } => "becomes_untapped",
             Self::BecomesTapped { .. } => "becomes_tapped",
-            Self::TurnedFaceUp { .. } => "turned_face_up",
+            Self::BecomesStatus { .. } => "becomes_status",
             Self::Attacks { .. } => "attacks",
             Self::AttackDeclaration { .. } => "attack_declaration",
             Self::AttacksAlone { .. } => "attacks_alone",
@@ -543,7 +577,7 @@ impl EventPattern {
             Self::Discards { .. } => "discards",
             Self::Mills { .. } => "mills",
             Self::CoinFlip { .. } => "coin_flip",
-            Self::PlayerKeywordAction { .. } => "player_keyword_action",
+            Self::KeywordAction { .. } => "keyword_action",
             Self::LandPlayed { .. } => "land_played",
             Self::Moves { .. } => "moves",
             Self::LeavesBattlefield { .. } => "leaves_battlefield",
@@ -595,7 +629,14 @@ impl EventPattern {
     pub fn object_role_predicate(&self, role: EventObjectRole) -> Option<&Pred> {
         use EventObjectRole as Role;
         match (self, role) {
-            (Self::Enters { object }, Role::Entered)
+            (
+                Self::BecomesTapped {
+                    payment: Some(TapPayment { source: object, .. }),
+                    ..
+                },
+                Role::AbilitySource,
+            )
+            | (Self::Enters { object }, Role::Entered)
             | (Self::Dies { object }, Role::Died)
             | (Self::LeavesBattlefield { object, .. }, Role::LeftBattlefield)
             | (Self::Sacrifices { object, .. }, Role::Sacrificed)
@@ -684,7 +725,8 @@ impl EventPattern {
                     | Role::Damaged
                     | Role::Attacked
                     | Role::CombatCounterpart
-                    | Role::ManaProducer,
+                    | Role::ManaProducer
+                    | Role::AbilitySource,
                 ) => true,
                 _ => false,
             })
@@ -787,7 +829,10 @@ impl EventPattern {
                         }
                         | Self::IsDealtDamage { .. }
                         | Self::GainsLife { .. }
-                        | Self::CountersPlaced { .. }
+                        | Self::CountersPlaced {
+                            counter: Some(_),
+                            ..
+                        }
                 )
             }),
         }
@@ -820,7 +865,11 @@ impl EventPattern {
             | Self::CountersPlaced { object, .. }
             | Self::Dies { object }
             | Self::BecomesTapped { object, .. }
-            | Self::TurnedFaceUp { object }
+            | Self::KeywordAction {
+                subject: ActionSubject::Object(object),
+                ..
+            }
+            | Self::BecomesStatus { object, .. }
             | Self::BecomesTarget { object, .. }
             | Self::Sacrifices { object, .. }
             | Self::Discards { card: object, .. }
@@ -858,7 +907,10 @@ impl EventPattern {
             | Self::Draws { .. }
             | Self::GainsLife { .. }
             | Self::CoinFlip { .. }
-            | Self::PlayerKeywordAction { .. }
+            | Self::KeywordAction {
+                subject: ActionSubject::Player(_),
+                ..
+            }
             | Self::Grouped { .. }
             | Self::AnyOf { .. } => None,
         }
@@ -916,12 +968,6 @@ impl EventPattern {
                     player: PlayerExpr::opponents(Context::Triggered),
                 },
             ]),
-        }
-    }
-    /// "When this permanent is turned face up" (CR 702.37e, 708.8).
-    pub fn self_turned_face_up() -> Self {
-        Self::TurnedFaceUp {
-            object: Pred::source(),
         }
     }
 }
@@ -997,6 +1043,7 @@ fn event_atom(atom: &Atom, depth: usize, reads: ObjectReads) -> Result<(), KirEr
         | Atom::NotBasic
         | Atom::Color { .. }
         | Atom::NotColor { .. }
+        | Atom::Designated { .. }
         | Atom::Tapped
         | Atom::Untapped
         | Atom::Token
@@ -1087,6 +1134,30 @@ fn event_pred(pred: &Pred, depth: usize, reads: ObjectReads) -> Result<(), KirEr
     pred.0
         .iter()
         .try_for_each(|atom| event_atom(atom, depth, reads))
+}
+
+/// Apply the same host evidence rules to the event object and the
+/// ability source whose cost caused the tap (CR 301.5, 303.4, 702.122b).
+fn check_event_object(object: &Pred, attachment: bool, reads: ObjectReads) -> Result<(), KirError> {
+    event_pred(object, 0, reads)?;
+    if !attachment && mentions(object, Ref::AttachedTo) {
+        return Err(KirError::Scope(
+            "attached-to event object without a host".into(),
+        ));
+    }
+    // A snapshot records no historical host, so recovery can prove
+    // that an object was the host but never that it was not.
+    if any_atom(object, &|a| {
+        matches!(
+            a,
+            Atom::IsNot {
+                object: Ref::AttachedTo
+            }
+        )
+    }) {
+        return Err(KirError::Unaudited("event object excludes the host".into()));
+    }
+    Ok(())
 }
 
 /// CR 603.2: admit an event pattern. Its object predicate uses only the
@@ -1254,12 +1325,18 @@ fn check_event_branches(
         }
         // CR 606.4: positive loyalty costs also place counters. Their kind
         // is authorized by the loyalty path, outside ordinary counter verbs.
-        EventPattern::CountersPlaced { counter, .. }
-            if !counter.admitted() && *counter != CounterKind::Loyalty =>
-        {
+        EventPattern::CountersPlaced {
+            counter: Some(counter),
+            ..
+        } if !counter.admitted() && *counter != CounterKind::Loyalty => {
             return Err(KirError::Unaudited("counter placement kind".into()));
         }
         EventPattern::CountersPlaced {
+            per_counter: true,
+            counter: None,
+            ..
+        }
+        | EventPattern::CountersPlaced {
             per_counter: true,
             placer: Some(_),
             ..
@@ -1284,6 +1361,11 @@ fn check_event_branches(
         }
         _ => {}
     }
+    if let EventPattern::KeywordAction { subject, action } = pattern
+        && matches!(subject, ActionSubject::Player(_)) != (*action == KeywordAction::Surveil)
+    {
+        return Err(KirError::Scope("keyword action subject".into()));
+    }
     let players: &[&PlayerExpr] = match pattern {
         EventPattern::Cast { caster, .. } => &[caster],
         EventPattern::Copy { copier, .. } => &[copier],
@@ -1300,7 +1382,10 @@ fn check_event_branches(
         | EventPattern::Discards { player, .. }
         | EventPattern::Mills { player, .. }
         | EventPattern::CoinFlip { player, .. }
-        | EventPattern::PlayerKeywordAction { player, .. }
+        | EventPattern::KeywordAction {
+            subject: ActionSubject::Player(player),
+            ..
+        }
         | EventPattern::LandPlayed { player, .. } => &[player],
         EventPattern::BecomesTarget { by, .. } => &[by],
         EventPattern::CountersPlaced {
@@ -1390,7 +1475,9 @@ fn check_event_branches(
         event_pred(other, 0, ObjectReads::default())?;
         if mentions(other, Ref::Source)
             || mentions(other, Ref::AttachedTo)
-            || any_atom(other, &|a| matches!(a, Atom::Tapped | Atom::Untapped))
+            || any_atom(other, &|a| {
+                matches!(a, Atom::Designated { .. } | Atom::Tapped | Atom::Untapped)
+            })
         {
             return Err(KirError::Unaudited("blocking pair creature".into()));
         }
@@ -1421,19 +1508,14 @@ fn check_event_branches(
             pattern,
             EventPattern::Enters { .. } | EventPattern::Attacks { .. }
         );
-        event_pred(
+        check_event_object(
             object,
-            0,
+            attachment,
             ObjectReads {
                 commander,
                 linked_type,
             },
         )?;
-        if !attachment && mentions(object, Ref::AttachedTo) {
-            return Err(KirError::Scope(
-                "attached-to event object without a host".into(),
-            ));
-        }
         // CR 601.2i: a spell is never this permanent or its host.
         if matches!(
             pattern,
@@ -1459,21 +1541,10 @@ fn check_event_branches(
                 | EventPattern::Blocks { .. }
                 | EventPattern::BecomesBlocked { .. }
                 | EventPattern::BlockingPair { .. }
-        ) && any_atom(object, &|a| matches!(a, Atom::Tapped | Atom::Untapped))
-        {
-            return Err(KirError::Unaudited("event status atom".into()));
-        }
-        // A snapshot records no historical host, so recovery can prove
-        // that an object was the host but never that it was not.
-        if any_atom(object, &|a| {
-            matches!(
-                a,
-                Atom::IsNot {
-                    object: Ref::AttachedTo
-                }
-            )
+        ) && any_atom(object, &|a| {
+            matches!(a, Atom::Designated { .. } | Atom::Tapped | Atom::Untapped)
         }) {
-            return Err(KirError::Unaudited("event object excludes the host".into()));
+            return Err(KirError::Unaudited("event status atom".into()));
         }
         // CR 701.9a, 109.1: a discarded card in a graveyard or exile has
         // printed characteristics only: no controller, status or token
@@ -1520,6 +1591,19 @@ fn check_event_branches(
                 .into(),
             ));
         }
+        if let EventPattern::BecomesTapped {
+            payment: Some(payment),
+            activator,
+            untapped,
+            ..
+        } = pattern
+        {
+            if *untapped || activator.is_some() || payment.keyword != crate::ActivationKeyword::Crew
+            {
+                return Err(KirError::Unaudited("tap payment".into()));
+            }
+            check_event_object(&payment.source, attachment, ObjectReads::default())?;
+        }
         // CR 106.12a: only a tap pays a mana ability's cost.
         if matches!(
             pattern,
@@ -1532,8 +1616,11 @@ fn check_event_branches(
             return Err(KirError::Unaudited("untapped mana producer".into()));
         }
         // CR 702.37e: the collector observes only the source turning face up.
-        if matches!(pattern, EventPattern::TurnedFaceUp { .. }) && *object != Pred::source() {
-            return Err(KirError::Unaudited("turned-face-up object".into()));
+        if let EventPattern::BecomesStatus { status, .. } = pattern
+            && (*object != Pred::source()
+                || *status == ObjectStatus::Designated(ObjectDesignation::Goaded))
+        {
+            return Err(KirError::Unaudited("source status transition".into()));
         }
     }
     Ok(())

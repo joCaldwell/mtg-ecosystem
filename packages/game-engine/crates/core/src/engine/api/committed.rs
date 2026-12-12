@@ -11,6 +11,8 @@ use super::super::*;
 #[serde(default, deny_unknown_fields)]
 pub struct EventFacts {
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub(in crate::engine) contribution: Option<Box<chosen_cost::contribution::Contribution>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub movement: Option<MoveOutcome>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub movements: Vec<MoveOutcome>,
@@ -19,6 +21,10 @@ pub struct EventFacts {
     /// CR 701.25c-d: the keyword action `player` completed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub keyword_action: Option<mtg_contracts::kir::KeywordAction>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub completion: Option<Box<CompletedAction>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub placement_action: Option<Box<ActionBinding>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub creation: Option<TokenCreation>,
     #[serde(skip_serializing_if = "Option::is_none")]

@@ -194,7 +194,7 @@ fn simultaneous_occurrences_lifelink_damage_groups_and_entry_placement() {
     };
     let ctr = EventPattern::CountersPlaced {
         object: Pred::default(),
-        counter: CounterKind::PlusOnePlusOne,
+        counter: Some(CounterKind::PlusOnePlusOne),
         placer: None,
         per_counter: false,
     };

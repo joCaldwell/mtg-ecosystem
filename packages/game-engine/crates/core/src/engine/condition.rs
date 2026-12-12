@@ -630,6 +630,26 @@ impl Walk<'_, '_, '_> {
                 txn.current(read.source)
                     .is_ok_and(|o| o.phased_out.is_none()),
             ),
+            (
+                CondCtx::Static { source, .. },
+                Cond::Satisfies {
+                    object: Ref::Source,
+                    ..
+                },
+            ) => Some(source.designations.monstrous),
+            (
+                CondCtx::Resolution { .. },
+                Cond::Satisfies {
+                    object: Ref::Source,
+                    ..
+                },
+            ) => {
+                let id = txn.entry(txn.kernel_root()?.stack_id)?.source_id()?;
+                Some(
+                    txn.current(id)
+                        .is_ok_and(|o| o.present_on_battlefield() && o.designations.monstrous),
+                )
+            }
             (CondCtx::Static { source, types }, Cond::Exists { set }) => {
                 Some(txn.static_count(source, set, *types)? > 0)
             }
@@ -782,6 +802,25 @@ impl Walk<'_, '_, '_> {
                 query::matches_pred(&txn.object_facts(txn.current(*source)?), *player, filter)
                     == Tri::Yes,
             ),
+            // CR 603.12, 608.2h: use the same last battlefield appearance
+            // as the resolving ability's characteristic amounts.
+            (
+                CondCtx::Resolution { .. },
+                Cond::Satisfies {
+                    object:
+                        Ref::EventObject {
+                            role: role @ mtg_contracts::kir::EventObjectRole::Sacrificed,
+                        },
+                    filter,
+                },
+            ) => {
+                let entry = txn.entry(txn.kernel_root()?.stack_id)?;
+                let facts = entry.kind.event_binding()?.measured_object(txn, *role);
+                facts.map(|facts| {
+                    query::matches_pred(&txn.frozen_event_fact(&facts), entry.controller, filter)
+                        == Tri::Yes
+                })
+            }
             // CR 608.2h: the bound target incarnation (never its successor,
             // CR 400.7), read as it is now while it exists, otherwise from
             // the facts the step that moved it recorded just before the

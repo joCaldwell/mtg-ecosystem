@@ -803,7 +803,7 @@ pub(super) fn crew(
         }),
     });
     Ok(ActivatedAbility {
-        keyword: None,
+        keyword: Some(ActivationKeyword::Crew),
         x_mana: 0,
         hybrid_mana: vec![],
         modal: None,
@@ -942,6 +942,7 @@ pub(super) fn token_equipment(
                 count: kir::Amount::fixed(1),
                 token: kir::TokenSpec::Creature {
                     spec: CreatureToken {
+                        static_abilities: vec![],
                         additional_types: vec![],
                         colors,
                         subtypes: subtypes.into_iter().map(str::to_owned).collect(),
@@ -1875,6 +1876,7 @@ fn enchant_phrase(domain: &TargetDomain, filter: &PermanentFilter) -> Option<Str
                 CardKind::Enchantment => "enchantment",
                 CardKind::Land => "land",
                 CardKind::Planeswalker => "planeswalker",
+                CardKind::Kindred => "kindred",
                 CardKind::Instant | CardKind::Sorcery => return None,
             }
             .to_owned(),
@@ -1952,11 +1954,11 @@ fn enchant_phrase(domain: &TargetDomain, filter: &PermanentFilter) -> Option<Str
             .map(|c| color(c).map(|c| format!("non{c}")))
             .collect::<Option<Vec<_>>>()?,
     );
-    // CR 205.3d: a creature subtype alone names a creature ("Giant").
+    // CR 109.2, 308.2: “Giant” and “Giant creature” have different scopes.
     match (subtypes.as_slice(), nouns.as_slice()) {
         ([], _) => {}
         ([subtype], [creature]) if creature == "creature" && kir::is_creature_subtype(subtype) => {
-            nouns = vec![subtype.clone()];
+            nouns = vec![format!("{subtype} {creature}")];
         }
         ([subtype], []) => nouns = vec![subtype.clone()],
         _ => return None,
@@ -2905,6 +2907,7 @@ pub(super) fn triggered(
                     count: kir::Amount::fixed(i64::from(n)),
                     token: kir::TokenSpec::Creature {
                         spec: CreatureToken {
+                            static_abilities: vec![],
                             additional_types: vec![],
                             colors: vec![Color::W, Color::B],
                             subtypes: vec!["Spirit".into()],

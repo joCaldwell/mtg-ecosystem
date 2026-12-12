@@ -380,7 +380,7 @@ fn valid_activation_facts(
         && rules.history.records.iter().any(|record| {
             record.id == history_query::HistoryId::Activation(activation.stack_id)
                 && record.player == activation.player
-                && matches!(record.fact, history_query::HistoryFact::Activated { from } if from == activation.from)
+                && matches!(record.fact, history_query::HistoryFact::Activated { from,.. } if from == activation.from)
         }))
 }
 
@@ -438,7 +438,7 @@ fn valid_cast_facts(txn: &RulesTxn, cast: &CastOccurrence) -> Result<bool, Strin
             .cards
             .get(&cast.spell.object.card)
             .is_some_and(|c| c.owner == cast.spell.owner)
-        && (matches!(cast.cast_from, Zone::Hand { owner } | Zone::Command { owner } | Zone::Graveyard { owner } if owner == cast.spell.owner)
+        && (matches!(cast.cast_from, Zone::Hand { owner } | Zone::Command { owner } | Zone::Graveyard { owner } | Zone::Library { owner } if owner == cast.spell.owner)
             || cast.cast_from == Zone::Exile)
         && (!cast.priority_paid_exile || cast.cast_from == Zone::Exile)
         && cast.x.as_ref().is_none_or(|x| !x.is_negative())
@@ -922,13 +922,22 @@ fn validate_trigger_branch(
         TriggerEventWitness::KeywordAction {
             player,
             action,
+            participant,
             controller_at_match,
             ..
         } => {
+            if let Some(facts) = participant {
+                txn.validate_fact_identity(facts)?;
+            }
             *controller_at_match == controller
                 && txn.state.rules.original_seating.contains(player)
-                && matches!(pattern, EventPattern::PlayerKeywordAction { player: expected, action: printed }
-                        if printed == action && player_in(expected, Some(*player), controller))
+                && matches!(pattern, EventPattern::KeywordAction { subject, action: printed }
+                if printed == action && match (subject,participant.as_deref()) {
+                    (kir::ActionSubject::Player(expected), None)=>player_in(expected,Some(*player),controller),
+                    (kir::ActionSubject::Object(pred), Some(object))=>object.zone==Zone::Battlefield
+                        && holds(pred,Some(&frozen(object)),controller,object.object,&identity(object.object)),
+                    _=>false,
+                })
                 && death_controller.is_none()
         }
         // CR 119.9: replay proves the actual gain and its turn count.
@@ -1306,7 +1315,7 @@ fn validate_trigger_branch(
                         && evidence.source == facts.object
                         && evidence.tap.as_ref().is_some_and(|tap| tap < member)
                         && matches!(pattern, EventPattern::BecomesTapped {
-                            object: pred, activator: Some(who), untapped: false,
+                            object: pred, activator: Some(who), untapped: false,payment:None,
                         } if player_in(who, Some(evidence.activator), controller)
                             && holds(pred, Some(&frozen(facts)), controller, facts.object,
                                 &identity(facts.object)))
@@ -1317,7 +1326,11 @@ fn validate_trigger_branch(
                     .iter()
                     .all(|bucket| bucket.amount > Quantity::zero())
         }
-        TriggerEventWitness::Tapped { object, untapped } => {
+        TriggerEventWitness::Tapped {
+            object,
+            untapped,
+            payment,
+        } => {
             txn.validate_fact_identity(object)?;
             object.zone == Zone::Battlefield
                 && object.tapped != *untapped
@@ -1328,18 +1341,21 @@ fn validate_trigger_branch(
                     .original_seating
                     .contains(&object.controller)
                 && matches!(pattern, EventPattern::BecomesTapped {
-                        object: pred, activator: None, untapped: expected,
-                    } if expected == untapped
+                        object: pred, activator: None, untapped: expected,payment:required,
+                    } if expected == untapped && tap_payment_holds(required.as_ref(),payment.as_deref(),|filter,facts|{
+                            holds(filter,Some(&frozen(facts)),controller,facts.object,&identity(facts.object))
+                        })
                         && holds(pred, Some(&frozen(object)), controller, object.object,
                             &identity(object.object)))
                 && death_controller.is_none()
         }
-        TriggerEventWitness::TurnedFaceUp {
+        TriggerEventWitness::BecameStatus {
+            status,
             object,
             controller: at_turn,
         } => {
-            matches!(pattern, EventPattern::TurnedFaceUp { object: pred }
-                    if pred.is_ref(Ref::Source) && identity_holds(pred, *object, &identity(*object)))
+            matches!(pattern, EventPattern::BecomesStatus { object: pred,status:expected }
+                    if expected==status && pred.is_ref(Ref::Source) && identity_holds(pred, *object, &identity(*object)))
                 && Some(*object) == source
                 && *at_turn == controller
                 && death_controller.is_none()
@@ -1552,12 +1568,13 @@ fn check_trigger_occurrence(
             TriggerEventWitness::KeywordAction {
                 player,
                 action,
+                participant,
                 member,
                 ..
             },
         ) => {
             return checked_history_occurrence(txn, id, member, *player, |fact| {
-                matches!(fact, HistoryFact::KeywordAction { action: recorded } if recorded == action)
+                matches!(fact, HistoryFact::KeywordAction { action: recorded,completion } if recorded == action && completion.as_ref().map(|c|c.binding.participant.object)==participant.as_ref().map(|p|p.object))
             });
         }
         (
@@ -1630,6 +1647,9 @@ fn check_trigger_occurrence(
                 .first()
                 .is_some_and(|member| member.id.occurrence == *id)
                 && id.batch < txn.state.rules.next_batch_id
+        }
+        (TriggerOccurrenceId::Batch(id), TriggerEventWitness::Tapped{payment:Some(proof),object,untapped})=>{
+            !untapped && proof.valid(txn,id,object)
         }
         (TriggerOccurrenceId::Batch(id), w) => {
             !matches!(

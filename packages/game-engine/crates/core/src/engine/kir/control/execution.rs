@@ -169,6 +169,11 @@ fn validate_kernel_task(txn: &RulesTxn, task: &Task, depth: usize) -> Result<(),
         {
             txn.validate_moves(task, progress)
         }
+        (Stage::Step(StepProgress::Transfer { .. }), Node::Do(Verb::TransferCounters { .. }))
+            if txn.specialist_resumes(depth) =>
+        {
+            Ok(())
+        }
         // A specialist transaction holds this saved task as its parent.
         (Stage::Step(StepProgress::Damage { .. } | StepProgress::Counters { .. }), Node::Do(_))
             if txn.specialist_resumes(depth) =>
@@ -188,13 +193,33 @@ fn validate_kernel_task(txn: &RulesTxn, task: &Task, depth: usize) -> Result<(),
             let instruction =
                 &txn.program_for(txn.entry(root.stack_id)?)?.instructions[root.cursor as usize];
             for outcome in outcomes {
-                txn.validate_counter_outcome(root, instruction, outcome)?;
+                txn.validate_counter_outcome(root, root.cursor, instruction, outcome)?;
             }
             Ok(())
         }
         (Stage::AwaitProcedure, Node::Do(verb))
             if depth < txn.state.rules.frames.len() && txn.procedure_child(depth, verb) =>
         {
+            Ok(())
+        }
+        (Stage::FinishAction { binding }, Node::Perform { .. }) => {
+            // The action itself may already have changed the participant's
+            // counters and characteristics. Authenticate the original actor
+            // and incarnation independently of those mutable facts.
+            txn.validate_fact_identity(&binding.participant)?;
+            let current = task.participant(txn)?;
+            if binding.origin != current.origin
+                || binding.role != current.role
+                || binding.action != current.action
+                || binding.participant.zone != Zone::Battlefield
+                || binding.participant.object != current.participant.object
+                // CR 701.44a–b, 800.4a. A change of control cannot reassign
+                // an action in progress. The child binding and any placement
+                // record authenticate the actor independently of current control.
+                || !txn.state.rules.original_seating.contains(&binding.participant.controller)
+            {
+                return Err("invalid suspended action".into());
+            }
             Ok(())
         }
         (Stage::Run, _) => Ok(()),
@@ -362,13 +387,23 @@ fn validate_kernel_task(txn: &RulesTxn, task: &Task, depth: usize) -> Result<(),
                 == remaining.len() + selected.len()
             && !remaining.is_empty()
             && selected.len() < *maximum
-            && (task.single_pick().is_some() || selected.len() + remaining.len() > *minimum) =>
+            && (task.object_pick(node).is_some()
+                || selected.len() + remaining.len() > *minimum) =>
         {
             if txn.control_players(task, named)? != [*chooser] {
                 return Err("kernel choice differs from its chooser".into());
             }
             let permitted = txn.control_objects(task, from)?;
-            if task.single_pick().is_some()
+            if matches!(from, SetExpr::Union { .. }) {
+                if *minimum != 0
+                    || *maximum != remaining.len()
+                    || !selected.is_empty()
+                    || permitted.iter().any(|object| !remaining.contains(object))
+                {
+                    return Err("kernel choice differs from its public set".into());
+                }
+            } else if *minimum == 1
+                && *maximum == 1
                 && (admitted_minimum.as_fixed() != Some(&Quantity::from_u64(1))
                     || admitted_maximum.as_fixed() != Some(&Quantity::from_u64(1)))
             {
@@ -474,14 +509,25 @@ fn validate_kernel_task(txn: &RulesTxn, task: &Task, depth: usize) -> Result<(),
 fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
     let (node, block) = txn.node_at(&task)?;
     let node = node.clone();
-    if let Some((chooser, remaining)) = task.single_pick() {
+    if task.pending_action().is_some() {
+        let completion = Box::new(task.completion(txn)?);
+        let actual = txn.commit(
+            ProposedEvent::CompleteAction { completion },
+            txn.instruction_cause(txn.kernel_root()?, block)?,
+        )?;
+        txn.kernel_results()?.push(InstructionOutcome::Effect {
+            actual: Some(actual),
+        });
+        return txn.return_kernel(task.resume);
+    }
+    if let Some((chooser, remaining, minimum, maximum)) = task.object_pick(&node) {
         let offered =
             txn.is_live(chooser) && remaining.iter().any(|object| txn.current(*object).is_ok());
         let pending = txn.rules_mut().pending.take();
         if !offered {
             return txn.return_kernel(task.resume);
         }
-        let object = pending.ok_or("missing required object choice")?.object()?;
+        let objects = pending.ok_or("missing public object choice")?.objects()?;
         let Node::Choose {
             var,
             domain: ChoiceDomain::Objects { set: from, .. },
@@ -490,10 +536,16 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
         else {
             return Err("missing choose node".into());
         };
-        if !remaining.contains(&object) || !txn.control_objects(&task, from)?.contains(&object) {
-            return Err("invalid required object choice".into());
+        let permitted = txn.control_objects(&task, from)?;
+        if !(minimum..=maximum).contains(&objects.len())
+            || objects.iter().collect::<BTreeSet<_>>().len() != objects.len()
+            || objects
+                .iter()
+                .any(|o| !remaining.contains(o) || !permitted.contains(o))
+        {
+            return Err("invalid public object choice".into());
         }
-        return txn.choose_next(task, *var, chooser, Vec::new(), vec![object], 1, 1);
+        return txn.choose_next(task, *var, chooser, Vec::new(), objects, minimum, maximum);
     }
     match &task.stage {
         Stage::Step(StepProgress::Search { search: progress }) => {
@@ -590,17 +642,23 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
         if !txn.is_live(chooser) {
             return txn.return_kernel(task.resume);
         }
-        let input = input.ok_or("missing value decision")?;
         if let Node::Choose {
             domain: ChoiceDomain::Instructions { options },
             ..
         } = &node
         {
+            // CR 609.3: if no option remains, resume the enclosing
+            // sequence or iteration without requiring an answer.
+            let possible = txn.possible_options(&task, options)?;
+            if possible.is_empty() {
+                return txn.return_kernel(task.resume);
+            }
+            let input = input.ok_or("missing value decision")?;
             let Candidate::Instruction { index } = input.one()? else {
                 return Err("expected an instruction option".into());
             };
             // CR 608.2d: the answer is one of the options offered.
-            if !txn.possible_options(&task, options)?.contains(index) {
+            if !possible.contains(index) {
                 return Err("instruction option not possible".into());
             }
             let child = task.child(u32::from(*index) + 1);
@@ -615,6 +673,7 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
         else {
             return Err("missing value choice node".into());
         };
+        let input = input.ok_or("missing value decision")?;
         let value = if let ValueDomain::Colors { .. } = kind {
             ChosenValue::Colors {
                 colors: input.colors()?,
@@ -622,6 +681,13 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
         } else {
             match input.one()? {
                 Candidate::CreatureType { kind } => ChosenValue::CreatureType { kind: *kind },
+                Candidate::CounterKind { counter }
+                    if task.movable_kinds(txn)?.contains(counter) =>
+                {
+                    ChosenValue::CounterKind {
+                        counter: counter.clone(),
+                    }
+                }
                 Candidate::CardType { kind } => ChosenValue::CardType { kind: *kind },
                 _ => return Err("expected a chosen value".into()),
             }
@@ -807,6 +873,7 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
                 txn.choose_next(task, var, player, remaining, selected, minimum, maximum)?;
             }
             Stage::Run
+            | Stage::FinishAction { .. }
             | Stage::AwaitProcedure
             | Stage::Step(_)
             | Stage::Repeat { .. }
@@ -822,6 +889,17 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
         return Ok(());
     }
     match &node {
+        Node::Perform { actor, .. } => {
+            let binding = Box::new(task.participant(txn)?);
+            let mut body = task
+                .child(0)
+                .with_player(*actor, binding.participant.controller)?;
+            task.stage = Stage::FinishAction { binding };
+            body.resume = txn.save_frame(Frame::Kernel {
+                task: Box::new(task),
+            });
+            txn.install_kernel(body);
+        }
         Node::Seq(nodes) => {
             txn.schedule(task.resume, (0..nodes.len() as u32).map(|i| task.child(i)))?
         }
@@ -882,11 +960,9 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
             txn.install_kernel(task);
         }
         Node::ForEach {
-            var,
             over: Domain::Players { .. },
-            body,
             ..
-        } if task.path.is_empty() && mtg_contracts::kir::distributes_player_actions(*var, body) => {
+        } if txn.player_action_scope(&task.child(0))?.is_some() => {
             // CR 608.2e: schedule the actions, then bind each player when
             // the action is evaluated. A Seq child advances the action
             // address only after its earlier siblings have completed.
@@ -998,6 +1074,15 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
             // CR 608.2d: with no possible option, the choice does nothing.
             if let ChoiceDomain::Instructions { options } = domain
                 && txn.possible_options(&task, options)?.is_empty()
+            {
+                return txn.return_kernel(task.resume);
+            }
+            if matches!(
+                domain,
+                ChoiceDomain::Value {
+                    kind: ValueDomain::CounterKind
+                }
+            ) && task.movable_kinds(txn)?.is_empty()
             {
                 return txn.return_kernel(task.resume);
             }
@@ -1237,6 +1322,27 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
             let frame = txn.begin_evaluated_procedure(task)?;
             txn.begin_spell_copies(frame)?;
         }
+        Node::Do(Verb::DesignateObjects { .. }) => {
+            if let Some((cause, group)) = txn.designation_batch()? {
+                txn.commit_batch(cause, group)?;
+            }
+            txn.kernel_results()?
+                .push(InstructionOutcome::Effect { actual: None });
+            return txn.return_kernel(task.resume);
+        }
+        Node::Do(Verb::TransferCounters { .. }) => return task.start_transfer(txn, block),
+        Node::Do(Verb::RemoveCounters {
+            from,
+            counter,
+            amount,
+        }) => {
+            let actual = counter_placement::counter_removal(txn, &task, from, counter, amount)?
+                .map(|event| txn.commit(event, txn.instruction_cause(txn.kernel_root()?, block)?))
+                .transpose()?;
+            txn.kernel_results()?
+                .push(InstructionOutcome::Effect { actual });
+            txn.return_kernel(task.resume)?;
+        }
         Node::Do(verb) if verb.is_evaluated() => {
             txn.evaluate_step(task, verb, block)?;
         }
@@ -1384,6 +1490,14 @@ fn performable(txn: &RulesTxn, task: &Task, node: &Node) -> Result<bool, String>
                 .into_iter()
                 .any(|player| txn.is_live(player))
                 && txn.copy_operand_present(txn.kernel_root()?, *what)?
+        }
+        Node::Do(Verb::RemoveCounters {
+            from,
+            counter,
+            amount,
+        }) => {
+            matches!(counter_placement::counter_removal(txn, task, from, counter, amount)?,
+                Some(ProposedEvent::RemoveCounters { counters, .. }) if counters[0].amount == *amount)
         }
         Node::Do(verb) if verb.is_evaluated() => txn.evaluated_performable(task, verb)?,
         // CR 701.20a: revealing cards already looked at is possible exactly

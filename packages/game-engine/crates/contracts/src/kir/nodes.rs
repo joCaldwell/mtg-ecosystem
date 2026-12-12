@@ -256,6 +256,8 @@ pub enum ChoiceDomain {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "value", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ValueDomain {
+    /// CR 122.5: existing kinds that the enclosed transfer can move.
+    CounterKind,
     /// CR 205.3m: one creature type.
     CreatureType,
     /// CR 205.2a: one card type among `among`; "a permanent type" is the
@@ -281,6 +283,7 @@ impl ValueDomain {
     /// The kind a player names; a coin or a die is never named.
     pub fn kind(&self) -> Option<ValueKind> {
         match self {
+            Self::CounterKind => Some(ValueKind::CounterKind),
             Self::CreatureType => Some(ValueKind::CreatureType),
             Self::CardType { .. } => Some(ValueKind::CardType),
             Self::Colors { .. } => Some(ValueKind::Colors),
@@ -295,6 +298,7 @@ impl ValueDomain {
 )]
 #[serde(rename_all = "snake_case")]
 pub enum ValueKind {
+    CounterKind,
     CreatureType,
     CardType,
     /// CR 105.4: one or more of the five colors.
@@ -306,7 +310,7 @@ pub enum ValueKind {
 }
 
 /// CR 205.2a: the card types a Commander object can have, including those
-/// no admitted object has (battle and kindred cards are rejected at
+/// no admitted object has (battle cards are rejected at
 /// admission, so naming one matches nothing).
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
@@ -358,7 +362,8 @@ impl CardTypeName {
             Self::Land => CardKind::Land,
             Self::Planeswalker => CardKind::Planeswalker,
             Self::Sorcery => CardKind::Sorcery,
-            Self::Battle | Self::Kindred => return None,
+            Self::Kindred => CardKind::Kindred,
+            Self::Battle => return None,
         })
     }
 
@@ -387,6 +392,9 @@ impl CardTypeName {
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(tag = "value", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ChosenValue {
+    CounterKind {
+        counter: CounterKind,
+    },
     CreatureType {
         kind: CreatureType,
     },
@@ -424,12 +432,13 @@ impl ChosenValue {
                     alternatives: vec![Pred::default()],
                 },
             },
-            (Self::Colors { .. }, _) => return None,
+            (Self::CounterKind { .. } | Self::Colors { .. }, _) => return None,
         })
     }
 
     pub fn kind(&self) -> ValueKind {
         match self {
+            Self::CounterKind { .. } => ValueKind::CounterKind,
             Self::CreatureType { .. } => ValueKind::CreatureType,
             Self::CardType { .. } => ValueKind::CardType,
             Self::Colors { .. } => ValueKind::Colors,
@@ -439,6 +448,9 @@ impl ChosenValue {
     /// Whether the answer is in `domain`.
     pub fn within(&self, domain: &ValueDomain) -> bool {
         match (self, domain) {
+            (Self::CounterKind { counter }, ValueDomain::CounterKind) => {
+                counter.admitted() || *counter == CounterKind::Loyalty
+            }
             (Self::CreatureType { .. }, ValueDomain::CreatureType) => true,
             (Self::CardType { kind }, ValueDomain::CardType { among }) => among.contains(kind),
             (Self::Colors { colors }, &ValueDomain::Colors { minimum, maximum }) => {
@@ -504,6 +516,14 @@ pub enum InspectVisibility {
 pub enum Node {
     Do(Verb),
     Seq(Vec<Node>),
+    /// CR 701.44, 701.50: bind the participant's controller while carrying
+    /// out the body, then publish its completion even if no step succeeded.
+    Perform {
+        actor: u32,
+        object: Ref,
+        action: KeywordAction,
+        body: Box<Node>,
+    },
     If {
         condition: Cond,
         then: Box<Node>,
@@ -675,6 +695,7 @@ macro_rules! node_children {
             | Node::UnlessPays { node, .. }
             | Node::IfPays { node, .. }
             | Node::ForEach { body: node, .. }
+            | Node::Perform { body: node, .. }
             | Node::Inspect { body: node, .. }
             | Node::Repeat { body: node, .. } => visit(node)?,
             Node::Delayed { program, .. } | Node::Reflexive { program, .. } => {
@@ -875,6 +896,7 @@ impl Node {
             } if index > 0 => options.get(index as usize - 1),
             Self::ForEach { body, .. }
             | Self::Choose { body, .. }
+            | Self::Perform { body, .. }
             | Self::Inspect { body, .. }
             | Self::Optional { node: body, .. }
             | Self::UnlessPays { node: body, .. }
@@ -886,6 +908,14 @@ impl Node {
             }
             _ => None,
         }
+    }
+
+    /// CR 608.2e-f: a single token batch can follow another action in
+    /// a sequence. Each player's quantity reads the same settled results.
+    pub fn distributes_tokens(&self) -> bool {
+        matches!(self, Self::ForEach { var, over: Domain::Players { .. }, body }
+            if matches!(body.as_ref(), Self::Do(Verb::CreateTokens { .. }))
+                && distributes_player_actions(*var, body))
     }
 
     /// The node at `path` beneath this one, by [`Node::child`].
@@ -928,7 +958,10 @@ impl Node {
                     var,
                     over: Domain::Players { .. },
                     body,
-                } => depth == 0 && distributes_player_actions(*var, body),
+                } => {
+                    depth == 0 && distributes_player_actions(*var, body)
+                        || depth == 1 && matches!(self, Self::Seq(_)) && node.distributes_tokens()
+                }
                 Self::ForEach {
                     var,
                     over: Domain::Objects { .. },
@@ -1047,6 +1080,7 @@ impl Node {
             | Self::If { .. }
             | Self::ForEach { .. }
             | Self::Choose { .. }
+            | Self::Perform { .. }
             | Self::Inspect { .. }
             | Self::UnlessPays { .. }
             | Self::IfPays { .. }

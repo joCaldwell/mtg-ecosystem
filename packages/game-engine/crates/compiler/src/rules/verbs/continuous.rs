@@ -431,7 +431,17 @@ pub(super) fn modify(
             M::Types(m) if types.is_none() => {
                 let mut change = (*m.change).clone();
                 let mut changes = vec![];
-                let all = grants_all_types(&change);
+                use ast::TypeChangeCardTypesOperation as Op;
+                if change.card_types.is_none() && all_creature_types(&change, Op::Remove) {
+                    // CR 205.3m, 613.1d: replace the whole family after changeling.
+                    types = Some(vec![Change::Subtypes {
+                        op: ChangeOp::Set,
+                        family: SubtypeFamily::Creature,
+                        subtypes: vec![],
+                    }]);
+                    continue;
+                }
+                let all = all_creature_types(&change, Op::Add);
                 if all {
                     change.subtypes = None;
                 }
@@ -555,15 +565,15 @@ pub(super) fn modify(
     })
 }
 
-fn grants_all_types(change: &ast::TypeChange) -> bool {
+fn all_creature_types(change: &ast::TypeChange, op: ast::TypeChangeCardTypesOperation) -> bool {
     matches!(
         change,
         ast::TypeChange { subtypes: Some(subtypes), chosen_subtype: None, supertypes: None, .. }
             if matches!(subtypes.as_slice(), [ast::TypeChangeSubtypesItem {
                 family: ast::SubtypeFamily::Creature,
-                operation: ast::TypeChangeCardTypesOperation::Add,
+                operation,
                 types,
-            }] if matches!(&**types, ast::TypeChangeSubtypesItemTypes::All(all) if all.basic.is_none()))
+            }] if *operation == op && matches!(&**types, ast::TypeChangeSubtypesItemTypes::All(all) if all.basic.is_none()))
     )
 }
 
@@ -576,7 +586,7 @@ pub(super) fn all_types_with_setter(
     *setter.what == *what
         && setter.duration.as_deref() == Some(duration)
         && matches!(modifiers, [ast::ResolvingCharacteristicModifier::Types(types)]
-            if types.change.card_types.is_none() && grants_all_types(&types.change))
+            if types.change.card_types.is_none() && all_creature_types(&types.change, ast::TypeChangeCardTypesOperation::Add))
 }
 
 // CR 611.2c-d, 613.4b: read one fixed or shared resolution value and keep

@@ -149,6 +149,14 @@ pub enum DistinctCharacteristic {
 }
 
 impl Amount {
+    /// CR 205.2a, 404.2: the union of card types in all public graveyards.
+    pub fn counts_graveyard_types(&self) -> bool {
+        matches!(self, Self::Distinct {
+            characteristic: DistinctCharacteristic::CardType,
+            set: SetExpr::Matching { zone: ZoneExpr::Graveyards, filter },
+        } if filter.0.is_empty())
+    }
+
     pub fn fixed(value: impl Into<Quantity>) -> Self {
         Self::Fixed {
             value: value.into(),
@@ -265,6 +273,10 @@ impl Amount {
     /// changes ("double its power").
     pub fn is_recipient_signed_stat(&self, axis: Stat) -> bool {
         matches!(self, Self::SignedStatOf { object: Ref::Recipient, stat } if *stat == axis)
+    }
+    /// CR 701.10e: number of these counters already on each placement recipient.
+    pub fn reads_recipient_balance(&self, kind: &CounterKind) -> bool {
+        matches!(self, Self::CountersOn { object: Ref::Recipient, counter: Some(counter) } if counter == kind)
     }
     /// The magnitude of a signed delta and whether it is negated.
     pub fn sign_split(&self) -> (bool, &Self) {

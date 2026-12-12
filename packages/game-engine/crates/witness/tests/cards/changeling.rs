@@ -40,3 +40,46 @@ fn changeling_applies_to_tribal_statics_entries_and_equipment() {
     let c = g.characteristics(g.obj(2)).unwrap();
     assert!(c.all_creature_types && c.has_subtype("Sliver") && c.has_subtype("Bear"));
 }
+
+/// CR 109.2, 205.2a, 308, 608.2h, 613.1d: kindred cards use their
+/// other type's rules but share creature types in every zone.
+#[test]
+fn kindred_subtypes_and_card_types() {
+    run(
+        &[
+            record!("997d2f38-5a50-451e-bd48-e36dcb24d967"),
+            record!("bdb3ca68-ec1f-4e16-81cc-d23f8f52c728"),
+        ],
+        "any; 0B Boggart Shenanigans*2; 0H Naturalize; 0B Forest*2",
+        "play 2 t=1 pay=3,4 prio; choice; t p1; choice; opt y; settle",
+        "zone 1=G0; life 1=39",
+    );
+
+    // A land in another graveyard, then Kindred and Instant in response.
+    // Bolt adds only Creature afterwards. The CDA changes, the +3/+3 stays.
+    run(
+        &[
+            record!("51d7bd70-0874-41d4-94bc-c3e14c968668"),
+            record!("45900b2f-f6a9-4c42-9642-008f3c1cf6dd"),
+            record!("f07b821c-bbc1-4def-b009-6c03689478d0"),
+        ],
+        "any; 0B Altar of the Goyf; 0B Tarmogoyf; 1G Forest; 0H Tarfire; 0H Lightning Bolt; 0B Mountain*2; 1B Grizzly Bears",
+        "chk no_kw 0=Trample; chk has_kw 1=Trample; atk 1->1; req; chk stack=1; cast 3; t p1; pay 5; settle_stack; chk pt 1=6/7; play 4 t=7 pay=6",
+        "life 1=38; zone 3=G0; pt 1=7/8",
+    );
+
+    let mut g = run(
+        &[
+            WOODLAND_CHANGELING,
+            record!("d6911456-42cb-4b23-a560-dc98784530f5"),
+        ],
+        "any; 0B Woodland Changeling; 0B Glorious Anthem*2; 0H Nameless Inversion; 0B Swamp*2; libs Forest*4",
+        "play 3 t=0 pay=4,5",
+        "pt 0=7/1; subtypes 0=-",
+    );
+    assert!(g.characteristics(g.obj(3)).unwrap().has_subtype("Elf"));
+    assert!(!g.characteristics(g.obj(0)).unwrap().has_subtype("Elf"));
+    exec(&mut g, "next_turn");
+    check(&g, "pt 0=4/4; subtypes 0=Shapeshifter");
+    assert!(g.characteristics(g.obj(0)).unwrap().has_subtype("Elf"));
+}

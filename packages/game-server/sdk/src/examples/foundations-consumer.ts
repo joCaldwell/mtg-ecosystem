@@ -1,4 +1,5 @@
 /** A real seat consumer for the finite pass/draw policy; no trusted engine APIs. */
+import { weightedPicks } from '../assignment.ts';
 import {
   GameClient, HttpError, ProtocolError, TransportError, PROTOCOL_VERSION, resolvePage,
   type CommandEnvelope, type Observation, type Answer, type Shape,
@@ -100,6 +101,7 @@ export function minimumPick(shape: Shape): Answer | undefined {
   const times = (candidate: number): number => picks.flat().filter(i => i === candidate).length;
   const legal = shape.rules.every(rule => {
     switch (rule.rule) {
+      case 'maximize': return weightedPicks(shape, picks) !== null;
       case 'distinct': {
         const seen = rule.slots.flatMap(slot => picks[slot] ?? []);
         return rule.slots.every(slot => slot < picks.length) && new Set(seen).size === seen.length;
@@ -121,6 +123,11 @@ export function foundationsPolicy(observation: Observation, viewer: number): Ans
   if (request === null) return null;
   if (request.player !== viewer) throw new ConsumerFailure('foreign_observation');
   const shape = request.shape;
+  if (shape.shape === 'pick' && shape.rules.some(rule => rule.rule === 'maximize')) {
+    const picks = weightedPicks(shape, shape.slots.map(() => []), true);
+    if (!picks) throw new ConsumerFailure('unexpected_request');
+    return { answer: 'pick', picks };
+  }
   if (!['priority', 'commander_return', 'opening_hand'].includes(request.reason.reason)) {
     const answer = minimumPick(shape);
     if (answer === undefined) throw new ConsumerFailure('unexpected_request');

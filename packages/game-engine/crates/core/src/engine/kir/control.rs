@@ -13,6 +13,7 @@ use super::*;
 mod execution;
 mod inspect;
 mod queries;
+mod transfer;
 use mtg_contracts::kir::{
     ChoiceBy, ChoiceDomain, ChosenValue, Cond, CreatureType, Domain, ManaRequirement,
     ResolutionCost, Resolved, StepDecision, ValueDomain, ValueKind,
@@ -217,6 +218,9 @@ enum Stage {
     #[default]
     Run,
     AwaitProcedure,
+    FinishAction {
+        binding: Box<ActionBinding>,
+    },
     Complete {
         outcomes: Vec<InstructionOutcome>,
         results: StepResults,
@@ -328,6 +332,102 @@ where
 }
 
 impl Task {
+    fn participant(&self, txn: &RulesTxn) -> Result<ActionBinding, String> {
+        let (Node::Perform { object, action, .. }, _) = txn.node_at(self)? else {
+            return Err("missing keyword action node".into());
+        };
+        let entry = txn.entry(txn.kernel_root()?.stack_id)?;
+        let participant = match object {
+            Ref::Source => txn.source_facts(entry)?,
+            Ref::EventObject { role } => entry
+                .kind
+                .event_binding()?
+                .measured_object(txn, *role)
+                .ok_or("missing action participant")?,
+            _ => return Err("unsupported action participant".into()),
+        };
+        if participant.zone != Zone::Battlefield {
+            return Err("keyword action requires battlefield facts".into());
+        }
+        Ok(ActionBinding {
+            origin: txn.step_instance(self)?,
+            action: *action,
+            role: *object,
+            participant,
+        })
+    }
+
+    pub(in crate::engine) fn pending_action(&self) -> Option<&ActionBinding> {
+        match &self.stage {
+            Stage::FinishAction { binding } => Some(binding),
+            _ => None,
+        }
+    }
+
+    pub(in crate::engine) fn completion(&self, txn: &RulesTxn) -> Result<CompletedAction, String> {
+        let binding = self
+            .pending_action()
+            .ok_or("missing pending keyword action")?;
+        let placements = txn
+            .state
+            .rules
+            .history
+            .records
+            .iter()
+            .filter_map(|record| match (&record.id, &record.fact) {
+                (
+                    history_query::HistoryId::Actual(id),
+                    history_query::HistoryFact::CountersPlaced {
+                        action: Some(parent),
+                        ..
+                    },
+                ) if parent.as_ref() == binding => Some(id.clone()),
+                _ => None,
+            })
+            .collect();
+        Ok(CompletedAction {
+            binding: binding.clone(),
+            placements,
+        })
+    }
+
+    /// The suspended parent proves the exact action and actor of this child.
+    fn action_parent<'a>(&self, txn: &'a RulesTxn) -> Result<Option<&'a ActionBinding>, String> {
+        let mut parent = self.clone();
+        parent.path.clear();
+        for &index in &self.path {
+            if let (Node::Perform { actor, .. }, _) = txn.node_at(&parent)? {
+                let origin = txn.step_instance(&parent)?;
+                let binding = txn
+                    .state
+                    .rules
+                    .frames
+                    .iter()
+                    .find_map(|frame| match frame {
+                        Frame::Kernel { task } => {
+                            task.pending_action().filter(|b| b.origin == origin)
+                        }
+                        _ => None,
+                    })
+                    .ok_or("missing suspended keyword action")?;
+                if bound_player(self, *actor)? != binding.participant.controller {
+                    return Err("keyword action actor mismatch".into());
+                }
+                return Ok(Some(binding));
+            }
+            parent.path.push(index);
+        }
+        Ok(None)
+    }
+
+    pub(in crate::engine) fn placement_action(&self) -> Option<&ActionBinding> {
+        if let Stage::Step(StepProgress::Counters { action, .. }) = &self.stage {
+            action.as_deref()
+        } else {
+            None
+        }
+    }
+
     /// The node address this task performs in its root instruction
     /// (`Node::at`); a durable result records it as its origin.
     pub(in crate::engine) fn path(&self) -> &[u32] {
@@ -359,15 +459,33 @@ impl Task {
         Ok(task)
     }
 
-    fn single_pick(&self) -> Option<(PlayerId, &[ObjectId])> {
+    // CR 608.2d, 701.56a: show all candidates for a required pick or
+    // a cross-zone selection. Single-zone optional picks remain successive.
+    fn object_pick(&self, node: &Node) -> Option<(PlayerId, &[ObjectId], usize, usize)> {
         match &self.stage {
             Stage::Ask(AskKind::Pick {
                 chooser,
                 remaining,
-                minimum: 1,
-                maximum: 1,
-                ..
-            }) => Some((*chooser, remaining)),
+                selected,
+                minimum,
+                maximum,
+            }) if selected.is_empty()
+                && ((*minimum == 1 && *maximum == 1)
+                    || (*minimum == 0
+                        && *maximum == remaining.len()
+                        && matches!(
+                            node,
+                            Node::Choose {
+                                domain: ChoiceDomain::Objects {
+                                    set: SetExpr::Union { .. },
+                                    ..
+                                },
+                                ..
+                            }
+                        ))) =>
+            {
+                Some((*chooser, remaining, *minimum, *maximum))
+            }
             _ => None,
         }
     }
@@ -385,10 +503,10 @@ impl Task {
             _ => None,
         }
     }
-    /// CR 608.2d: a required choice of exactly one object, whose whole
+    /// CR 608.2d: a choice of one or any number of objects, whose
     /// public offer is the remaining candidates still present.
-    pub(in crate::engine) fn has_single_object_choice(&self) -> bool {
-        self.single_pick().is_some()
+    pub(in crate::engine) fn has_public_object_choice(&self, node: &Node) -> bool {
+        self.object_pick(node).is_some()
     }
     pub(in crate::engine) fn has_library_choice(&self) -> bool {
         self.private_library_prefix().is_some() || self.search_progress().is_some()
@@ -450,8 +568,39 @@ impl Task {
         }
     }
 
-    pub(in crate::engine) fn candidate(&self) -> Option<ObjectId> {
-        if self.single_pick().is_some() {
+    pub(in crate::engine) fn candidate(&self, node: &Node) -> Option<ObjectId> {
+        // When every option acts on the same bound object, identify
+        // that recipient even after restoring the pending decision.
+        if let (
+            Stage::Ask(AskKind::Value { .. }),
+            Node::Choose {
+                domain: ChoiceDomain::Instructions { options },
+                ..
+            },
+        ) = (&self.stage, node)
+        {
+            let recipient = |option: &Node| match option.verb()? {
+                Verb::RemoveCounters { from, .. } => Some(*from),
+                verb => match verb.sole_counter_part()?.on {
+                    SetExpr::One { object } => Some(object),
+                    _ => None,
+                },
+            };
+            let object @ Ref::BoundVar { id } = recipient(options.first()?)? else {
+                return None;
+            };
+            let Binding::Objects(objects) = self.bindings.get(&id)? else {
+                return None;
+            };
+            let [current] = objects.as_slice() else {
+                return None;
+            };
+            return options
+                .iter()
+                .all(|option| recipient(option) == Some(object))
+                .then_some(*current);
+        }
+        if self.object_pick(node).is_some() {
             return None;
         }
         if let Stage::Ask(AskKind::Pick { remaining, .. }) = &self.stage {
@@ -471,6 +620,7 @@ impl Task {
             Stage::Step(StepProgress::Plays { ref play }) => Some(play.chooser),
             Stage::Step(StepProgress::Moves { controller, .. }) => controller,
             Stage::Run
+            | Stage::FinishAction { .. }
             | Stage::AwaitProcedure
             | Stage::Complete { .. }
             | Stage::Step(_)
@@ -490,7 +640,7 @@ impl Task {
 
 impl RulesTxn {
     /// CR 608.2d: a player chooses among the options it is possible to
-    /// perform; each option is an evaluated verb (`kir::check`), judged by
+    /// perform; each option is a checked verb, judged by
     /// the same feasibility as an optional instruction.
     #[inline]
     fn possible_options(&self, task: &Task, options: &[Node]) -> Result<Vec<u8>, String> {
@@ -509,10 +659,7 @@ impl RulesTxn {
 fn possible_options(txn: &RulesTxn, task: &Task, options: &[Node]) -> Result<Vec<u8>, String> {
     let mut possible = Vec::new();
     for (index, option) in options.iter().enumerate() {
-        let Node::Do(verb) = option else {
-            return Err("instruction option is not an evaluated verb".into());
-        };
-        if txn.evaluated_performable(task, verb)? {
+        if txn.performable(task, option)? {
             possible.push(u8::try_from(index).map_err(|_| "too many options")?);
         }
     }

@@ -200,6 +200,18 @@ fn validate_fact_counters(fact: &ObjectBefore) -> Result<(), String> {
 }
 
 fn validate_fact_identity(txn: &RulesTxn, fact: &ObjectBefore) -> Result<(), String> {
+    let seats = txn.state.rules.players.len();
+    if !fact.designations.valid(fact.zone, seats)
+        || !fact.effective_designations.valid(fact.zone, seats)
+        || fact.designations.monstrous != fact.effective_designations.monstrous
+        || !fact
+            .designations
+            .goaders
+            .iter()
+            .all(|p| fact.effective_designations.goaders.contains(p))
+    {
+        return Err("captured object designations".into());
+    }
     RulesTxn::validate_fact_counters(fact)?;
     txn.validate_characteristic_identity(
         CopiableView::Fact {
@@ -352,8 +364,8 @@ fn validate_characteristic_identity(
             return Err("historical type or color outside admitted static changes".into());
         }
     if base.subtypes != c.subtypes {
-        // CR 205.3d: an object has creature types only while it is a creature.
-        if !c.has_type(CardKind::Creature)
+        // CR 205.3d,m: creature types require a creature or kindred.
+        if !c.can_have_creature_types()
                 || c.subtypes.iter().any(|s| {
                     !base.subtypes.contains(s)
                         && !vocabulary().any(|change| {
@@ -373,6 +385,7 @@ fn validate_characteristic_identity(
     // type, and a resolved creature-subtype replacement can remove it.
     if base.all_creature_types != c.all_creature_types {
         let gained = c.all_creature_types
+            && c.can_have_creature_types()
             && vocabulary().any(|change| matches!(change, Change::AllCreatureTypes));
         let lost = !c.all_creature_types && creature_subtypes_set();
         if !gained && !lost {
@@ -394,6 +407,8 @@ fn frozen_damage_source_matches(
     current: ObjectBefore,
 ) -> bool {
     ObjectBefore {
+        designations: frozen.designations.clone(),
+        effective_designations: frozen.effective_designations.clone(),
         transforms: frozen.transforms,
         face_down: frozen.face_down,
         characteristics: frozen.characteristics.clone(),

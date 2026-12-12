@@ -583,6 +583,17 @@ impl Checker<'_> {
     fn satisfies(&self, object: &Ref, filter: &Pred) -> Result<bool, KirError> {
         require(!filter.0.is_empty(), "satisfies")?;
         match (self.site, object) {
+            // CR 701.37b: a persistent marker independent of continuous layers.
+            (CondSite::Static, Ref::Source)
+                if matches!(
+                    filter.0.as_slice(),
+                    [Atom::Designated {
+                        designation: ObjectDesignation::Monstrous
+                    }]
+                ) =>
+            {
+                Ok(false)
+            }
             // CR 506.4, 110.5, 208.1: the source's own facts. At a trigger's
             // match the source may have left the battlefield.
             // CR 702.62b: and its own counters of one kind, read live in
@@ -768,6 +779,23 @@ impl Checker<'_> {
     }
 }
 
+impl Cond {
+    /// CR 400.7d, 614.12: only a fixed entry placement reads this cast
+    /// test. The ordinary entry site has no completing spell binding.
+    pub fn entry_cast_test(&self) -> Option<(&HistoryQuery, bool)> {
+        let (test, positive) = match self {
+            Cond::Not { condition } => (condition.as_ref(), false),
+            _ => (self, true),
+        };
+        let Cond::Compare { left, cmp, right } = test else {
+            return None;
+        };
+        let (query, value) = committed_cast(left, *cmp, right)?;
+        (*query == HistoryQuery::own_cast_from(HistoryZone::OwnHand) && *value == Quantity::from(1))
+            .then_some((query, positive))
+    }
+}
+
 /// A committed-cast comparison, the only form a committed-cast query has.
 fn committed_cast<'a>(
     left: &'a Amount,
@@ -901,7 +929,8 @@ fn facts_pred(filter: &Pred, depth: usize, subject: Subject) -> bool {
             }
             // The frozen departure domain is limited to characteristics.
             _ if subject == Subject::Departure => false,
-            Atom::Tapped
+            Atom::Designated { .. }
+            | Atom::Tapped
             | Atom::Untapped
             | Atom::Attacking
             | Atom::Blocking
@@ -995,6 +1024,7 @@ fn permanent_atom(atom: &Atom) -> bool {
         | Atom::NotColor { .. }
         | Atom::Token
         | Atom::NotToken
+        | Atom::Designated { .. }
         | Atom::Tapped
         | Atom::Untapped
         | Atom::Keyword {

@@ -863,6 +863,12 @@ impl Walker<'_> {
                         if each.filter.cls == Some(ast::ObjectFilterCls::Spell)
                 );
         }
+        // CR 608.2f: "its controller" names the member of this loop.
+        if let Some(step) = at.strip_suffix("/each") {
+            return matches!(self.paths.effect(step), Some(ast::Effect::ForEach(_)))
+                && matches!(self.paths.object(at), Some(ast::ObjectRef::Each(_)))
+                && path.strip_prefix(step) == Some("/effects/0/steps/0/who/of");
+        }
         // CR 120.3, 608.2h: an instruction whose damage source is "each"
         // object is dealt by every member, each with its own amount and
         // recipients, so its other operands read the member dealing it.

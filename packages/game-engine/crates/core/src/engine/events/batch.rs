@@ -325,6 +325,9 @@ fn facts(
             objects.extend(target.and_then(AttachmentHost::object));
         }
         match event {
+            ProposedEvent::CompleteAction { completion } => {
+                players.insert(completion.binding.participant.controller);
+            }
             ProposedEvent::Mill {
                 player,
                 cards: looked,
@@ -595,6 +598,7 @@ fn facts(
                 objects.insert(*object);
             }
             ProposedEvent::Untap { object }
+            | ProposedEvent::DesignateObject { object, .. }
             | ProposedEvent::ChangeFace { object, .. }
             | ProposedEvent::Tap { object }
             | ProposedEvent::Move { object, .. } => {
@@ -1060,11 +1064,19 @@ fn commit_batch_inner(
                 resolving_spell,
                 entry_effects,
             }
+        } else if events.iter().any(|e|matches!(e,ProposedEvent::DesignateObject{..})){
+            if !txn.designation_batch()?.is_some_and(|(bound,expected)|bound==cause && expected==group){
+                return Err("unbound designation batch".into());
+            }
+            BatchAuthority::DesignateObjects
         } else if cause == BatchCause::PrecombatMainLore {
             if txn.main_phase_lore_group()?.as_ref() != Some(&group) {
                 return Err("unauthorized precombat main lore placement".into());
             }
             BatchAuthority::PlaceMainPhaseLore
+        } else if matches!(&txn.state.rules.frame,Frame::CounterPlacement{transaction} if transaction.transfer.is_some()) {
+            txn.authorize_counter_batch(&cause,&group)?;
+            BatchAuthority::TransferCounters
         } else if placing
             || events.iter().any(|e| {
                 matches!(
@@ -1318,6 +1330,11 @@ fn apply_group(
             }
             if txn.state.rules.timestamps != common.state.rules.timestamps {
                 txn.reject_simultaneous_timestamp_order()?;
+            }
+            if let (BatchAuthority::BoundPayment(terms), [term]) = (authority, path.as_slice())
+                && let Some(Some(proof)) = terms.get(*term as usize)
+            {
+                proof.bind_contributions(&common, cause, &mut out[offset..])?;
             }
             let group = GroupId {
                 batch,

@@ -43,6 +43,11 @@ pub fn pick_feasible(
     let total: usize = picks.iter().map(Vec::len).sum();
     for r in rules {
         match r {
+            JointRule::Maximize { edges } => {
+                if !crate::assignment::can_maximize(slots, rules, edges, picks, i) {
+                    return false;
+                }
+            }
             JointRule::Total { min, max } => {
                 let free: usize = slots[i..]
                     .iter()

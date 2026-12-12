@@ -844,6 +844,27 @@ pub(crate) fn announced_decider(step: &ast::Effect) -> Option<(&ast::PlayerRef, 
     Some((chooser, copy))
 }
 
+/// CR 614.15: "twice that much ... instead" scales the original
+/// instruction before damage. Its source, target selection and every
+/// other qualifier must be identical.
+pub(crate) fn doubled_damage(replacement: &ast::EffectSelfReplacement) -> Option<&ast::Effect> {
+    let sides = instead(replacement).ok()?;
+    let ([original @ ast::Effect::Damage(first)], [ast::Effect::Damage(second)]) =
+        (sides.original.as_slice(), sides.alternatives.as_slice())
+    else {
+        return None;
+    };
+    if sides.choice
+        || !matches!(second.amount.as_ref(), ast::Amount::Twice(n)
+        if matches!(n.of.as_ref(), ast::Amount::ThatMuch(_)))
+    {
+        return None;
+    }
+    let mut retained = (**second).clone();
+    retained.amount = first.amount.clone();
+    (retained == **first).then_some(*original)
+}
+
 /// A self-replacement's printed sides, and whether its controller chooses
 /// the alternative ("you may [Y] instead").
 struct Instead<'e> {
@@ -2557,6 +2578,8 @@ fn may_move(node: &Node) -> bool {
             | V::GiveCounters { .. }
             | V::PutCounters { .. }
             | V::AddExistingCounters { .. }
+            | V::DesignateObjects { .. }
+            | V::TransferCounters { .. }
             | V::RemoveCounters { .. }
             | V::GrantPlay { .. }
             | V::AddMana { .. }

@@ -13,8 +13,9 @@ pub struct CaptureWork {
     state_token: Arc<()>,
     viewer: PlayerId,
     query: Option<Box<Work>>,
-    data: Option<Box<SearchCaptureData>>,
-    action_cursor: usize,
+    context: Option<Box<CapturedSearchContext>>,
+    own_knowledge: Vec<OwnKnowledgeAction>,
+    origins: projection::CopyOrigins,
     history_cursor: usize,
     object_cursor: usize,
     seen_public: BTreeSet<(PlayerId, String)>,
@@ -135,8 +136,9 @@ fn capture_admitted_root(txn: &RulesTxn, viewer: PlayerId, budget: Budget) -> Ca
             state_token: txn.state_token.clone(),
             viewer,
             query: Some(Box::new(query)),
-            data: None,
-            action_cursor: 0,
+            context: None,
+            own_knowledge: vec![],
+            origins: projection::CopyOrigins::default(),
             history_cursor: 0,
             object_cursor: 0,
             seen_public: BTreeSet::new(),
@@ -175,52 +177,27 @@ fn capture_unit(
         match txn.resume_work(*query, Budget::new(1)) {
             QueryResult::Incomplete { work, .. } => w.query = Some(Box::new(work)),
             QueryResult::Complete(QueryValue::SearchContext(context)) => {
-                let config = txn
-                    .prepared
-                    .match_config()
-                    .ok_or_else(|| invariant("capture pod"))?;
-                w.data = Some(Box::new(SearchCaptureData {
-                    capture_version: crate::formats::CAPTURE_VERSION,
-                    projection: txn.project_sampled_world(&context.observation)?,
-                    profile: PublicSearchProfile {
-                        reconstruction_schema: SEARCH_RECONSTRUCTION.into(),
-                        information_policy: SEARCH_INFORMATION.into(),
-                        engine_build_id: build_id().into(),
-                        catalog_digest: txn.prepared.catalog_digest.clone(),
-                        rules_digest: RULES_SHA256.into(),
-                        commander_policy_digest: policy_digest(&config.profile)
-                            .map_err(invariant)?,
-                        match_profile: config.profile.clone(),
-                        decks: config.decks.clone(),
-                        starting_player: config.starting_player,
-                    },
-                    context: CapturedSearchContext {
-                        observation: context.observation,
-                        permitted_history: context.permitted_history,
-                    },
-                    own_knowledge: vec![],
-                    known_bottom: vec![],
-                    known_hands: vec![],
-                    known_library_tops: vec![],
+                w.context = Some(Box::new(CapturedSearchContext {
+                    observation: context.observation,
+                    permitted_history: context.permitted_history,
                 }));
             }
             _ => return Err(invariant("capture observation query failed")),
         }
         return Ok(None);
     }
-    let data = w
-        .data
-        .as_mut()
-        .ok_or_else(|| invariant("capture payload"))?;
     if let Some(action) = txn.state.knowledge.visibility[w.viewer.0 as usize]
         .own_knowledge
-        .get(w.action_cursor)
+        .get(w.own_knowledge.len())
     {
-        data.own_knowledge.push(action.clone());
-        w.action_cursor += 1;
+        w.own_knowledge.push(action.clone());
         return Ok(None);
     }
-    if let Some(view) = data.context.permitted_history.stored(w.history_cursor) {
+    let context = w
+        .context
+        .as_ref()
+        .ok_or_else(|| invariant("capture payload"))?;
+    if let Some(view) = context.permitted_history.stored(w.history_cursor) {
         if view.viewer != w.viewer {
             return Err(SearchRejection::UnsupportedHistory(
                 "foreign viewer history".into(),
@@ -233,6 +210,7 @@ fn capture_unit(
                     w.history_cursor, w.object_cursor
                 )));
             }
+            w.origins.observe(w.history_cursor, object);
             w.object_cursor += 1;
             if object.owner != w.viewer
                 && !matches!(object.zone, Zone::Hand { .. } | Zone::Library { .. })
@@ -252,6 +230,36 @@ fn capture_unit(
         }
         return Ok(None);
     }
+    // Resolve all copy keys only after the same budgeted history walk,
+    // even if the physical original is currently hidden (CR 402.3).
+    let context = w
+        .context
+        .take()
+        .ok_or_else(|| invariant("capture completion"))?;
+    let config = txn
+        .prepared
+        .match_config()
+        .ok_or_else(|| invariant("capture pod"))?;
+    let mut data = SearchCaptureData {
+        capture_version: crate::formats::CAPTURE_VERSION,
+        projection: txn.project_sampled_world(&context.observation, &w.origins)?,
+        profile: PublicSearchProfile {
+            reconstruction_schema: SEARCH_RECONSTRUCTION.into(),
+            information_policy: SEARCH_INFORMATION.into(),
+            engine_build_id: build_id().into(),
+            catalog_digest: txn.prepared.catalog_digest.clone(),
+            rules_digest: RULES_SHA256.into(),
+            commander_policy_digest: policy_digest(&config.profile).map_err(invariant)?,
+            match_profile: config.profile.clone(),
+            decks: config.decks.clone(),
+            starting_player: config.starting_player,
+        },
+        context: *context,
+        own_knowledge: std::mem::take(&mut w.own_knowledge),
+        known_bottom: vec![],
+        known_hands: vec![],
+        known_library_tops: vec![],
+    };
     let view = &data.context.observation.view;
     let own = view
         .players
@@ -314,10 +322,6 @@ fn capture_unit(
     // Sealed actual origin proves the history was reachable. This finite
     // constraint projection preserves its future-relevant identities and
     // positions; it does not claim a proposed root has a ChaCha setup seed.
-    let data = w
-        .data
-        .take()
-        .ok_or_else(|| invariant("capture completion"))?;
     // The identity covers the complete ordered history without allocating
     // an unbounded canonical Value/string for it. Each view was hashed at
     // its own budgeted cursor. The domain/version pins this composition.
@@ -333,7 +337,7 @@ fn capture_unit(
     let id = capture_identity(&data, &history_digest, true).map_err(invariant)?;
     let sampler_identity = capture_identity(&data, &history_digest, false).map_err(invariant)?;
     Ok(Some(SearchCapture {
-        data: Arc::new(*data),
+        data: Arc::new(data),
         id,
         sampler_identity,
     }))

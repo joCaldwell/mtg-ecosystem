@@ -8,12 +8,12 @@
  {"variant": "StaticEffect::EnterAsCopy", "item": "CAP-73"},
  {"variant": "Verb::AddPhases", "item": "CAP-82"},
  {"variant": "InstallableRule::UntapSkip", "item": "CAP-83"},
+ {"variant": "StaticRule::LookPermission", "item": "CAP-104"},
  {"variant": "StaticRule::PlayerKeywords", "item": "CAP-104"},
  {"variant": "Verb::CreateEmblem", "item": "CAP-104"},
  {"variant": "Verb::CopyCard", "item": "CAP-76"},
  {"variant": "Destination::ExileLinkedToSource", "item": "CAP-97"},
  {"variant": "Atom::SourceChosenCreatureType", "item": "CAP-98"},
  {"variant": "EventPattern::Activates", "item": "CAP-101"},
- {"variant": "EventPattern::Mills", "item": "CAP-101"},
- {"variant": "EventPattern::PlayerKeywordAction", "item": "CAP-101"}
+ {"variant": "EventPattern::Mills", "item": "CAP-101"}
 ]

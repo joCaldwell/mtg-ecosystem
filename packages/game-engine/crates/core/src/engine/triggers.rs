@@ -311,9 +311,7 @@ testkit_fields! {
     }
 }
 
-/// CR 205.3m, 903.3: the creature types a player's commanders have. Only a
-/// creature has creature types (kindred is not an admitted card type); one
-/// that is every creature type has each of them (CR 702.73a).
+/// CR 205.3m, 308.2, 903.3: creature types shared with commanders.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CreatureTypeSet {
@@ -325,7 +323,7 @@ pub struct CreatureTypeSet {
 
 impl CreatureTypeSet {
     pub(crate) fn add(&mut self, c: &Characteristics) {
-        if !c.has_type(CardKind::Creature) {
+        if !c.can_have_creature_types() {
             return;
         }
         self.every |= c.all_creature_types;
@@ -564,7 +562,7 @@ impl EventBinding {
         pattern.alternatives().any(|event| match event {
             EventPattern::CountersPlaced {
                 counter, placer, ..
-            } if *counter == change.counter => {
+            } if counter.as_ref().is_none_or(|kind| *kind == change.counter) => {
                 let matched = change
                     .placed_by
                     .iter()
@@ -971,6 +969,8 @@ pub enum TriggerEventWitness {
     KeywordAction {
         player: PlayerId,
         action: mtg_contracts::kir::KeywordAction,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        participant: Option<Box<ObjectBefore>>,
         controller_at_match: PlayerId,
         member: EventId,
     },
@@ -1052,11 +1052,14 @@ pub enum TriggerEventWitness {
     /// CR 701.26a-b: a permanent's tap status changed in one direction; its
     /// facts are read as it is after the change.
     Tapped {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        payment: Option<Box<chosen_cost::contribution::TapWitness>>,
         object: Box<ObjectBefore>,
         untapped: bool,
     },
-    /// CR 702.37e, 708.8: the source was turned face up under `controller`.
-    TurnedFaceUp {
+    /// CR 701.37, 702.37e, 708.8: the source changed status.
+    BecameStatus {
+        status: mtg_contracts::kir::ObjectStatus,
         object: ObjectId,
         controller: PlayerId,
     },
@@ -1273,7 +1276,7 @@ impl TriggerEventWitness {
             }),
             Self::Tapped { object, .. } => Some(object.object),
             Self::TokenEntered { object }
-            | Self::TurnedFaceUp { object, .. }
+            | Self::BecameStatus { object, .. }
             | Self::PermanentLeftGame { object, .. } => Some(*object),
             Self::CreatureAttacked { attacker, .. } | Self::AttackerUnblocked { attacker, .. } => {
                 Some(attacker.object)
@@ -1286,11 +1289,11 @@ impl TriggerEventWitness {
             | Self::BlockedByCreature { blocker: o, .. }
             | Self::PermanentDamaged { recipient: o, .. } => Some(o.object),
             Self::Discarded { movement, .. } => Some(movement.previous),
+            Self::KeywordAction { participant, .. } => participant.as_ref().map(|p| p.object),
             Self::LandPlayed { movement, .. } => Some(movement.successor),
             Self::LifeGained { .. }
             | Self::Milled { .. }
             | Self::CoinFlip { .. }
-            | Self::KeywordAction { .. }
             | Self::Grouped { .. }
             | Self::AttackDeclared { .. }
             | Self::StepBegan { .. }
@@ -1379,6 +1382,13 @@ impl TriggerEventWitness {
             ) => entrant,
             (Self::SpellCast { cast }, Role::CastSpell) => &cast.spell,
             (Self::SpellCopied { copy }, Role::CastSpell) => &copy.spell,
+            (
+                Self::Tapped {
+                    payment: Some(payment),
+                    ..
+                },
+                Role::AbilitySource,
+            ) => &payment.source,
             (Self::ManaProduced { production, .. }, Role::ManaProducer) => {
                 production.producer_at_tap.as_deref()?
             }
@@ -1447,6 +1457,7 @@ impl TriggerEventWitness {
 
     fn bound_facts(&self) -> Option<&ObjectBefore> {
         match self {
+            Self::KeywordAction { participant, .. } => participant.as_deref(),
             Self::CounterChanged { holder, .. } => Some(holder),
             Self::ManaProduced { .. } => self.object_evidence(EventObjectRole::ManaProducer)?.facts,
             Self::Entered { entrant, .. } => Some(entrant),
@@ -1645,6 +1656,9 @@ impl ObjectFacts for Frozen<'_> {
     fn phased_out(&self) -> bool {
         false
     }
+    fn designated(&self, designation: mtg_contracts::kir::ObjectDesignation) -> Tri {
+        self.facts.effective_designations.has(designation).into()
+    }
     fn tapped(&self) -> bool {
         self.facts.tapped
     }
@@ -1709,6 +1723,18 @@ pub(in crate::engine) fn cast_zone_holds(
 ) -> bool {
     let at = |zone| history_query::zone_matches(zone, Some(origin), you);
     from.is_none_or(at) && not_from.is_none_or(|zone| !at(zone))
+}
+
+/// CR 702.122b. A qualified tap must match the paid ability and its
+/// source using the same event predicate reader as the contributor.
+fn tap_payment_holds<'a>(
+    required: Option<&kir::TapPayment>,
+    paid: Option<&'a chosen_cost::contribution::TapWitness>,
+    matches: impl FnOnce(&Pred, &'a ObjectBefore) -> bool,
+) -> bool {
+    required.is_none_or(|pattern| {
+        paid.is_some_and(|p| p.keyword == pattern.keyword && matches(&pattern.source, &p.source))
+    })
 }
 
 /// CR 601.2i, 202.3e, 708.2: use the spell's frozen appearance and the
@@ -1810,7 +1836,7 @@ fn counter_pattern_holds(
             counter,
             threshold,
             increasing,
-        } if change.crosses(*threshold, *increasing) => (object, counter),
+        } if change.crosses(*threshold, *increasing) => (object, Some(counter)),
         EventPattern::CountersPlaced {
             object,
             counter,
@@ -1823,11 +1849,12 @@ fn counter_pattern_holds(
                     .is_none_or(|who| player_in(who, Some(player), you))
             }) =>
         {
-            (object, counter)
+            (object, counter.as_ref())
         }
         _ => return false,
     };
-    change.counter == *counter && holds(pred, Some(facts), you, facts.facts.object, identity)
+    counter.is_none_or(|kind| change.counter == *kind)
+        && holds(pred, Some(facts), you, facts.facts.object, identity)
 }
 
 pub(super) fn predicate_holds(

@@ -31,6 +31,21 @@ fn sample(shape: &Shape, seed: &mut u64) -> Answer {
             let cnt = |c: &u32| picks.iter().flatten().filter(|i| *i == c).count();
             let in_r = |a: u32, b: u32, v: usize| (a as usize..=b as usize).contains(&v);
             let ok = rules.iter().all(|r| match r {
+                J::Maximize { edges } => {
+                    let chosen =
+                        |e: &mtg_view::WeightedPick| picks[e.slot as usize].contains(&e.candidate);
+                    let score = edges
+                        .iter()
+                        .filter(|e| chosen(e))
+                        .map(|e| i64::from(e.weight))
+                        .sum::<i64>();
+                    score
+                        == mtg_view::maximum_weight(
+                            edges.iter().filter(|e| e.free || chosen(e)),
+                            rules,
+                            &vec![vec![]; slots.len()],
+                        )
+                }
                 J::Distinct { slots } => {
                     let mut seen = BTreeSet::new();
                     slots

@@ -58,9 +58,24 @@ pub enum SlotRole {
     HybridSymbol { index: u32 },
 }
 
+/// One allowed edge in a one-pick-per-slot assignment (CR 508.1d).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WeightedPick {
+    pub slot: u32,
+    pub candidate: u32,
+    pub weight: u32,
+    pub free: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "rule", rename_all = "snake_case", deny_unknown_fields)]
 pub enum JointRule {
+    /// CR 508.1c–d: maximize the sum over a capacity-constrained assignment.
+    /// A paid edge competes only if the submitted answer elected to pay it.
+    Maximize {
+        edges: Vec<WeightedPick>,
+    },
     Distinct {
         slots: Vec<u32>,
     },

@@ -43,10 +43,11 @@ impl RulesTxn {
     pub(super) fn validate_counter_outcome(
         &self,
         frame: &Resolving,
+        cursor: u32,
         instruction: &Instruction,
         outcome: &InstructionOutcome,
     ) -> Result<(), String> {
-        validate_counter_outcome(self, frame, instruction, outcome)
+        validate_counter_outcome(self, frame, cursor, instruction, outcome)
     }
 }
 
@@ -170,13 +171,48 @@ fn authorize_counter(txn: &RulesTxn, cause: &BatchCause, group: &EventGroup) -> 
 fn validate_counter_outcome(
     txn: &RulesTxn,
     frame: &Resolving,
+    cursor: u32,
     instruction: &Instruction,
     outcome: &InstructionOutcome,
 ) -> Result<(), String> {
     match outcome {
         InstructionOutcome::Kernel { outcomes } => {
             for outcome in outcomes {
-                txn.validate_counter_outcome(frame, instruction, outcome)?;
+                txn.validate_counter_outcome(frame, cursor, instruction, outcome)?;
+            }
+        }
+        InstructionOutcome::CounterTransfer { receipt } => {
+            let origin = &receipt.transfer.origin;
+            let Instruction::Kernel { node, .. } = instruction;
+            let Some(mtg_contracts::kir::Node::Do(Verb::TransferCounters {
+                from,
+                to,
+                counter,
+                amount,
+            })) = node.at(&origin.path)
+            else {
+                return Err("missing retained transfer instruction".into());
+            };
+            let entry = txn.entry(frame.stack_id)?;
+            let bound = |operand: &mtg_contracts::kir::Ref| match operand {
+                mtg_contracts::kir::Ref::Source => entry.source,
+                mtg_contracts::kir::Ref::Target { slot }
+                    if frame.legal_targets.get(*slot as usize) == Some(&true) =>
+                {
+                    txn.bound_object_target(entry, *slot as usize).copied()
+                }
+                _ => None,
+            };
+            if !receipt.valid()
+                || receipt.destination.batch >= txn.state.rules.next_batch_id
+                || origin.stack != frame.stack_id
+                || origin.instruction != cursor
+                || amount != &receipt.transfer.credit.amount
+                || bound(from) != Some(receipt.transfer.from)
+                || bound(to) != Some(receipt.transfer.credit.object)
+                || matches!(counter,mtg_contracts::kir::CounterSelection::Named(kind) if *kind!=receipt.transfer.credit.counter)
+            {
+                return Err("invalid retained transfer".into());
             }
         }
         InstructionOutcome::CounterPlacements { events } => {
