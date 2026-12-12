@@ -377,15 +377,9 @@ fn collect_reflexive_step(txn: &mut RulesTxn, task: &Task, step: u32) -> Result<
         .ok_or("missing reflexive trigger producer")
         .and_then(|node| kir::performed_producer(node).map_err(|rejection| rejection.detail()))?;
     let to = match verb {
-        Verb::Move {
-            to: kir::Destination::Exile { .. },
-            ..
-        } => Some(Zone::Exile),
-        Verb::Move {
-            to: kir::Destination::Battlefield { .. },
-            ..
-        } => Some(Zone::Battlefield),
-        Verb::Move { .. } => return Err("reflexive movement without a result zone".into()),
+        Verb::Move { to, .. } => Some(RulesTxn::result_zone(
+            kir::move_result_zone(to).ok_or("reflexive movement without a result zone")?,
+        )),
         _ => None,
     };
     let Some(result) = txn.read_step_result(task, step)? else {

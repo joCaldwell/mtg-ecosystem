@@ -607,10 +607,14 @@ fn settle_found_cards(
     } else {
         found.iter().map(|o| (*o, None)).collect()
     };
+    let mut result = search.battlefield_result().then(|| StepResult {
+        amount: Some(Quantity::zero()),
+        ..StepResult::default()
+    });
     if entering.is_empty() && split_hand.is_empty() {
         return txn.complete_evaluated(
             task,
-            None,
+            result,
             [InstructionOutcome::SetMoved { movements: vec![] }],
         );
     }
@@ -681,7 +685,20 @@ fn settle_found_cards(
             txn.remember_revealed_hand(player, &revealed)?;
         }
     }
-    txn.complete_evaluated(task, None, [InstructionOutcome::SetMoved { movements }])
+    // CR 400.7j, 401.2, 614.6: only the chosen card that actually
+    // entered. No pre-move facts or other cards from the library.
+    if let Some(result) = &mut result {
+        for occurrence in &batch.occurrences {
+            if let Some(movement) = &occurrence.actual.movement
+                && movement.destination == Zone::Battlefield
+                && found.contains(&movement.previous)
+            {
+                result.events.push(occurrence.id.clone());
+                result.record_move(player, movement, None, None);
+            }
+        }
+    }
+    txn.complete_evaluated(task, result, [InstructionOutcome::SetMoved { movements }])
 }
 fn search_entry_question(
     txn: &RulesTxn,

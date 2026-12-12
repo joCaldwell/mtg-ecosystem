@@ -103,6 +103,8 @@ impl VerbDesc for Modify {
                         ],
                         "object",
                     )?;
+                } else if matches!(Shape::of(changes), Shape::Setter | Shape::Grant(_)) {
+                    walk.battlefield_recipient(what)?;
                 } else {
                     walk.set(what)?;
                 }
@@ -809,8 +811,16 @@ impl Walk<'_, '_> {
             }
             return Ok(());
         }
-        self.audit_continuous_objects(what)?;
-        Ok(())
+        if matches!(
+            what,
+            SetExpr::LiveResult {
+                zone: ResultZone::Battlefield,
+                ..
+            }
+        ) {
+            return Ok(());
+        }
+        self.audit_continuous_objects(what)
     }
 
     /// An announced spell, or a spell or permanent (CR 109.2-b).
@@ -913,6 +923,10 @@ impl Walk<'_, '_> {
             {
                 Ok(Tiers::EXECUTES)
             }
+            SetExpr::LiveResult {
+                zone: ResultZone::Battlefield,
+                ..
+            } => Ok(Tiers::EXECUTES),
             // CR 400.7h, 400.7a: the spells an earlier resolution cast of
             // this sequence put onto the stack, and the permanents each
             // becomes.

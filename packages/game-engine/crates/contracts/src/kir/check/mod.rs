@@ -698,6 +698,7 @@ struct Walk<'a, 'e> {
 }
 
 struct StepProducer {
+    battlefield_producer: bool,
     signature: &'static VerbSignature,
     result_zone: Option<ResultZone>,
     singleton_move: bool,
@@ -714,7 +715,7 @@ struct StepProducer {
 }
 
 impl StepProducer {
-    fn of(node: &Node) -> Option<Self> {
+    fn of(node: &Node, earlier: &[Node]) -> Option<Self> {
         let (verb, _) = signatures::step_producer_verb(node)?;
         let signature = signatures::producer_signature(verb)?;
         let StepFacts {
@@ -723,6 +724,7 @@ impl StepProducer {
             single_departure,
         } = verb_desc(verb).step(verb);
         Some(Self {
+            battlefield_producer: battlefield_producer(verb, earlier),
             signature,
             result_zone,
             singleton_move,
@@ -987,6 +989,51 @@ impl<'a, 'e> Walk<'a, 'e> {
                 .is_some_and(PermanentFilter::is_unqualified_creature))
     }
 
+    fn step_projection(&self, step: u32, role: StepRole) -> Result<&StepProducer, KirError> {
+        let Some(Some(producer)) = self.steps.get(step as usize) else {
+            return scope(format!("step {step} has no dominating projection"));
+        };
+        if self.member_steps {
+            return scope("a player member reads an earlier step only as its result set");
+        }
+        if !self.direct_sequence_member || !producer.signature.projections.contains(&role) {
+            return scope(format!("step {step} does not supply {role:?} here"));
+        }
+        if self.player_group.is_some()
+            && !(role == StepRole::Amount && producer.signature.verb == EvaluatedVerb::Discard)
+        {
+            return scope("a player member reads only its own settled discard amount");
+        }
+        Ok(producer)
+    }
+
+    /// CR 400.7j, 608.2c: only this direct operand may read a search
+    /// successor. Recursion into other sets and amounts uses the ordinary
+    /// reference walk. Creation grants must capture the whole fresh batch.
+    fn battlefield_recipient(&mut self, what: &SetExpr) -> Result<(), KirError> {
+        let SetExpr::LiveResult {
+            step,
+            zone: ResultZone::Battlefield,
+            filter,
+        } = what
+        else {
+            return self.set(what);
+        };
+        if self.scan {
+            return self.set(what);
+        }
+        let producer = self.step_projection(*step, StepRole::Objects)?;
+        if !filter.0.is_empty()
+            || producer.result_zone != Some(ResultZone::Battlefield)
+            || !producer.battlefield_producer
+            || (producer.signature.verb == EvaluatedVerb::CreateTokens
+                && *step as usize + 1 != self.steps.len())
+        {
+            return unaudited("live battlefield recipient");
+        }
+        Ok(())
+    }
+
     fn reference(&mut self, reference: &Ref) -> Result<RefKind, KirError> {
         if self.scan {
             self.reads.insert(*reference);
@@ -1146,20 +1193,11 @@ impl<'a, 'e> Walk<'a, 'e> {
                 }
             }
             Ref::StepResult { step, role } => {
-                let Some(Some(producer)) = self.steps.get(*step as usize) else {
-                    return scope(format!("step {step} has no dominating projection"));
-                };
-                if self.member_steps {
-                    return scope("a player member reads an earlier step only as its result set");
-                }
-                if !self.direct_sequence_member || !producer.signature.projections.contains(role) {
-                    return scope(format!("step {step} does not supply {role:?} here"));
-                }
-                if self.player_group.is_some()
-                    && !(*role == StepRole::Amount
-                        && producer.signature.verb == EvaluatedVerb::Discard)
-                {
-                    return scope("a player member reads only its own settled discard amount");
+                let producer = self.step_projection(*step, *role)?;
+                // CR 401.2: a generic pool reads the prior objects, never
+                // the public successors a library search supplies.
+                if producer.signature.verb == EvaluatedVerb::Search {
+                    return unaudited("search result outside a live battlefield recipient");
                 }
                 match role {
                     StepRole::Objects => RefKind::Pool,
@@ -2443,7 +2481,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 node,
                 !(final_followup || own_effect || reads_own_effect || tokens),
             )?;
-            self.steps.push(StepProducer::of(node));
+            self.steps.push(StepProducer::of(node, &nodes[..index]));
             self.decisions
                 .push(super::decided_step(node).map(|(_, path)| !path.is_empty()));
             Ok(())
