@@ -199,11 +199,11 @@ fn face_account(source: &SourceFace, face: &ParseResult) -> Result<Proof<FaceAcc
     let typed_blocks = &typed;
     for (block, (typed, line)) in typed.iter().zip(&face.lines).enumerate() {
         super::probe::at_block(block);
+        // CR 603.2c, 508.1m: this filter qualifies the declaration. It
+        // introduces no individual attacker into the body's discourse.
         if let ast::Ability::Triggered(ability) = typed
             && matches!(ability.trigger.as_ref(), ast::Trigger::Attacks(attack) if attack.grouping.is_some())
         {
-            // A grouped attack needs a defending-seat group before its body
-            // can refer to the attackers. Report the unread event field first.
             super::events::typed_fields(&ability.trigger)?;
         }
         // CR 106.6: a mana ability's spending rider in one of the exact
@@ -1950,7 +1950,7 @@ fn trigger_object_mentions(trigger: &ast::Trigger, at: &str) -> Vec<(String, Eve
         T::Recipient(t) if t.trigger == ast::TriggerRecipientTrigger::Crews => {
             &[("recipient", Role::AbilitySource)]
         }
-        T::Attacks(_) => &[("what", Role::Attacked)],
+        T::Attacks(attack) if attack.grouping.is_none() => &[("what", Role::Attacked)],
         T::PlayerAttacks(attack)
             if attack.per == ast::TriggerPlayerAttacksPer::Attacker && attack.with.is_some() =>
         {
