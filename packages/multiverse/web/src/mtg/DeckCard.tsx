@@ -1,4 +1,4 @@
-import { createContext, useContext, type ReactNode } from "react";
+import { createContext, useContext, type HTMLAttributes, type ReactNode } from "react";
 import { creditedArt, type ArtFacts } from "../domain/art.ts";
 import { Icon, Segmented, useLocalStorage, useNearView } from "../ui/index.ts";
 import { ColorIdentity } from "./ColorIdentity.tsx";
@@ -33,9 +33,9 @@ function GalleryArt({ cards, load }: { cards: readonly ArtFacts[]; load: boolean
 }
 
 /** The name link covers the tile. Commander links, owner and actions stay interactive above it. */
-export function DeckCard({ name, href, art, identity, commanders, lineage, actions, children }: {
+export function DeckCard({ name, href, art, identity, commanders, lineage, actions, children, drag }: {
   name: string; href: string; art: readonly ArtFacts[]; identity: string; commanders: ReactNode;
-  lineage?: ReactNode; actions?: ReactNode; children?: ReactNode;
+  drag?: HTMLAttributes<HTMLLIElement>; lineage?: ReactNode; actions?: ReactNode; children?: ReactNode;
 }) {
   const [ref, near] = useNearView<HTMLLIElement>();
   const view = useContext(Layout);
@@ -43,7 +43,7 @@ export function DeckCard({ name, href, art, identity, commanders, lineage, actio
   const title = <h2 className={styles.name}><a className={styles.link} href={href}>{name}</a></h2>;
   const leader = <div className={styles.commander}>{commanders}</div>;
   const fork = lineage && <div className={styles.lineage}>{view !== "plate" && <Icon name="fork" />}{lineage}</div>;
-  return <li ref={ref} className={styles.tile}>
+  return <li {...drag} ref={ref} className={styles.tile}>
     {view === "plate" ? <>
       <DeckPlate cards={art} identity={identity} load={near} />
       {title}{leader}{fork}

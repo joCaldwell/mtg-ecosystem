@@ -1,3 +1,4 @@
+import { useFolders } from "../../app/Folders.tsx";
 // The deck's identity and its vital signs (contract §5.1): the commander's art
 // art, the name, who may edit it, one line of facts and the counts that open
 // their corresponding panels.
@@ -21,6 +22,8 @@ export function DeckHeader({ compact = false, review }: { compact?: boolean; rev
   const { run } = useDeck();
   const ui = useDeckUi();
   const { deck, computed, checks, cards } = state;
+  const { folderOf, layout, edit } = useFolders();
+  const moveDeck = () => edit({ kind: "move", deck: deck.id });
   const readOnly = deck.category === "archived";
   const [draft, setDraft] = useState<string | null>(null);
   const [confirmArchive, setConfirmArchive] = useState(false);
@@ -79,6 +82,7 @@ export function DeckHeader({ compact = false, review }: { compact?: boolean; rev
 
   const moreItems: MenuItem[] = [
     { id: "fork", label: "Fork", icon: "fork", onSelect: () => ui.openDialog("fork") },
+    { id: "folder", label: "Move to folder", icon: "folder", onSelect: moveDeck },
     { id: "compare", label: "Compare", icon: "compare", onSelect: () => ui.openDialog("compare") },
     ...(!readOnly ? [{ id: "import", label: "Import", icon: "import" as const, onSelect: () => ui.openDialog("import") }] : []),
     { id: "export", label: "Export", icon: "export", onSelect: () => ui.openDialog("export") },
@@ -133,6 +137,10 @@ export function DeckHeader({ compact = false, review }: { compact?: boolean; rev
               <p>Only you can change lifecycle. Agent edits to the brief and power target always need approval.</p>
             </Explainer>
           </div>
+          {!compact && layout.folders.length > 0 && <Button variant="ghost" size="sm" className={styles.folder}
+            icon={<Icon name="folder" />} onClick={moveDeck} title="Move to folder">
+            <span>{folderOf(deck.id)?.name ?? "Unfiled"}</span>
+          </Button>}
           {compact && review}
         </div>
 

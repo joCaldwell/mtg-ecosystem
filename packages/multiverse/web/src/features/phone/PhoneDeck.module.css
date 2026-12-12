@@ -82,3 +82,4 @@
   white-space: nowrap;
 }
 .reviewInbox:hover { background: var(--button-bg-hover); }
+.named button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
