@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode, type RefObject } from "react";
+import { useEffect, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from "react";
 import {
   TableAction, TableBar, TableBarBack, TableBarButton, TableBarIcon, TableBarLabel, TableBarPrimary, TableBarRule, TableMenu, TableSteps,
   useTableMenu, type TableMenuItem,
@@ -9,7 +9,7 @@ import { artCredit, creditedArt } from "../../domain/art.ts";
 import { Chevron } from "../../ui/index.ts";
 import { STEPS, nextTurn, passed, stepBack, stepForward, stepTo, type TrackToggles } from "./phaseTrack.ts";
 import type { DayNight } from "./playAdapter.ts";
-import { allKept, openingOf, opponentsOf, ownedIds, seatName } from "./playModel.ts";
+import { ownedIds, seatName } from "./playModel.ts";
 import styles from "./PlaytestBar.module.css";
 
 export interface TableSettings {
@@ -53,8 +53,6 @@ export interface TableBarProps {
   deckRevision: number;
   /** The seat whose side the table shows. */
   side: number;
-  /** Every deck has kept: the table is played. */
-  live: boolean;
   busy: boolean;
   status: "saved" | "saving" | "failed";
   error: string | null;
@@ -87,18 +85,16 @@ export function PlaytestBar(p: TableBarProps) {
   const v = p.view, s = v.session, f = s.frame;
   const mine = p.side ? { seat: p.side } : {};
   const library = ownedIds(v, "library", p.side).length;
-  const seated = (f.opponents?.length ?? 0) > 0;
-  const attacking = f.zones.battlefield.some((id) => f.objects[id]?.attacking != null);
   // The step is the active seat's: an opponent's turn wears its colour and name.
   const active = f.active ?? 0;
-  const seat = p.live && p.won === null && active > 0 ? active : 0;
+  const seat = p.won === null && active > 0 ? active : 0;
 
-  const track = useTrack({ ...p, seat, attacking: seated ? attacking : null });
+  const track = useTrack({ ...p, seat });
   const slots = p.won !== null ? { center: <>
     <span className={styles.won}><TableBarIcon name="trophy" />Won on turn {p.won}</span>
     <TableBarRule />
     <TableBarPrimary keys={["⇧", "N"]} disabled={p.busy} onClick={p.onNewGame}>New game</TableBarPrimary>
-  </> } : p.live ? track : { center: <Opening view={v} side={p.side} /> };
+  </> } : track;
 
   return <BarShell seat={seat} identity={<Identity deckId={s.deck_id} name={s.deck_name} commanders={p.commanders} />}
     {...slots} end={<>
@@ -120,13 +116,13 @@ export function PlaytestBar(p: TableBarProps) {
         aria-pressed={p.drawer === "effects"} onClick={() => p.onDrawer(p.drawer === "effects" ? null : "effects")} />
       <TableBarRule />
       <Settings {...p} />
-      <GameMenu {...p} disabled={!p.live || p.busy} mine={mine} library={library} />
+      <GameMenu {...p} disabled={p.busy} mine={mine} library={library} />
     </>} />;
 }
 
 /** The turn: its number before its steps, Next turn after. Right-click
  * holds what stepping does. */
-function useTrack(p: TableBarProps & { seat: number; attacking: boolean | null }) {
+function useTrack(p: TableBarProps & { seat: number }) {
   const f = p.view.session.frame, phase = f.phase ?? "main";
   const [at, setAt] = useState<{ x: number; y: number } | null>(null);
   const point = useRef<HTMLSpanElement>(null);
@@ -148,13 +144,14 @@ function useTrack(p: TableBarProps & { seat: number; attacking: boolean | null }
     { kind: "separator", id: "rule" },
     { kind: "check", id: "untap", label: "Untap all on Untap", checked: t.untap, onToggle: () => p.onToggles({ ...t, untap: !t.untap }) },
     { kind: "check", id: "draw", label: "Draw on Draw", checked: t.draw, onToggle: () => p.onToggles({ ...t, draw: !t.draw }) },
+    { kind: "check", id: "tap-attackers", label: "Tap attackers", checked: t.tapAttackers, onToggle: () => p.onToggles({ ...t, tapAttackers: !t.tapAttackers }) },
     { kind: "check", id: "skip", label: "Skip Upkeep and End", checked: t.skip, onToggle: () => p.onToggles({ ...t, skip: !t.skip }) },
   ];
   return {
     lead: <div className={styles.turnRow} onContextMenu={openMenu}>
       {p.seat > 0 && <><span className={styles.who}>{seatName(p.view, p.seat)}</span><TableBarRule className={styles.narrowHidden} /></>}
       <DayNightMark value={(f.day_night ?? "neither") as DayNight} />
-      <TableBarLabel>Turn <b>{f.turn}</b></TableBarLabel>
+      <TableBarLabel>{f.turn ? <>Turn <b>{f.turn}</b></> : <b>Opening hand</b>}</TableBarLabel>
     </div>,
     center: <div className={styles.turnRow} onContextMenu={openMenu}>
       <TableSteps label="Steps of the turn" onStep={(id) => step(id as typeof phase)} steps={STEPS.map((x) => ({
@@ -165,12 +162,6 @@ function useTrack(p: TableBarProps & { seat: number; attacking: boolean | null }
     trail: <div className={styles.turnRow} onContextMenu={openMenu}>
       <TableBarRule className={styles.narrowHidden} />
       <TableBarPrimary keys={["N"]} disabled={p.busy} onClick={() => p.act(nextTurn(t))}>Next turn</TableBarPrimary>
-      {/* With opponents at the table, Combat damage keeps its place after
-          Next turn, so nothing moves when attackers appear. */}
-      {p.attacking !== null && <span className={styles.combat} data-idle={!p.attacking || undefined} inert={!p.attacking}>
-        <button type="button" className={styles.chip} disabled={p.busy || !p.attacking} aria-hidden={!p.attacking || undefined}
-          onClick={() => p.act({ type: "combat-damage" })}>Combat damage</button>
-      </span>}
       <span ref={point} className={styles.point} style={at ? { left: at.x, top: at.y } : undefined} />
       <TableMenu label="Steps" items={items} open={at !== null} anchor={at ? point.current : null} enter={enter} align="start"
         onClose={() => setAt(null)} restore={() => opener.current} />
@@ -182,25 +173,6 @@ function useTrack(p: TableBarProps & { seat: number; attacking: boolean | null }
 function DayNightMark({ value }: { value: DayNight }) {
   if (value === "neither") return null;
   return <span className={styles.dayNight} data-state={value}><TableBarIcon name={value === "day" ? "sun" : "moon"} />{value === "day" ? "Day" : "Night"}</span>;
-}
-
-/** Before the table is played: the shown side's opening hand, or how many
- * seats are still choosing. */
-function Opening({ view, side }: { view: PlaytestView; side: number }) {
-  const opening = openingOf(view, side);
-  if (opening?.stage === "playing" && !allKept(view)) {
-    const seats = [0, ...opponentsOf(view).map((_, i) => i + 1)].filter((seat) => openingOf(view, seat));
-    const kept = seats.filter((seat) => openingOf(view, seat)?.stage === "playing").length;
-    return <div className={styles.opening}>
-      <TableBarLabel><b>Opening hands</b></TableBarLabel><TableBarRule />
-      <TableBarLabel><b>{kept}</b> of {seats.length} kept</TableBarLabel>
-    </div>;
-  }
-  // The mulligans and any bottom choice sit under the hand.
-  return <div className={styles.opening}>
-    {side > 0 && <span className={styles.who} style={{ "--seat": `var(--game-seat-${side})` } as CSSProperties}>{seatName(view, side)}</span>}
-    <TableBarLabel><b>Opening hand</b></TableBarLabel>
-  </div>;
 }
 
 /** Silent while saved. "Saving…" only once a save is slow; a failed save is a
@@ -263,18 +235,11 @@ const DAY_NIGHT: { value: DayNight; label: ReactNode }[] = [
 ];
 
 const RULES: readonly { value: Mode; label: string }[] = [{ value: "commander", label: "Commander" }, { value: "practice", label: "Practice" }];
-/** The table's mulligan rule, changeable until your hand is kept: Settings
- * and the opening row set it the same way. A change redeals every hand still
- * choosing, so the rule already in force does nothing; a pending save
- * ignores presses rather than disabling the option, which would drop the
- * menu's focus. */
 function chooseRule(view: PlaytestView, busy: boolean, act: (action: PlaytestAction) => void, value: string) {
   const next: Mode = value === "practice" ? "practice" : "commander";
   if (!busy && next !== view.session.frame.opening.mode) act({ type: "mode", mode: next });
 }
 
-/** The mulligan rule at the start of the opening row: the rule in force, and
- * a menu of the two. */
 export function RuleMenu({ view, busy, act, className }: {
   view: PlaytestView; busy: boolean; act: (action: PlaytestAction) => void; className: string;
 }) {
@@ -292,12 +257,12 @@ export function RuleMenu({ view, busy, act, className }: {
 function Settings(p: TableBarProps) {
   const m = useTableMenu();
   const day = (p.view.session.frame.day_night ?? "neither") as DayNight;
-  const started = p.view.session.frame.opening.stage === "playing";
+  const kept = p.view.session.frame.opening.stage === "playing";
   const mode = p.view.session.frame.opening.mode;
   return <>
     <TableBarButton icon="gear" label="Settings" {...m.trigger} />
     <TableMenu label="Settings" {...m.menu} variant="settings" items={[
-      { kind: "radio", id: "mulligans", label: "Mulligans", value: mode, disabled: started, options: RULES,
+      { kind: "radio", id: "mulligans", label: "Mulligans", value: mode, disabled: kept, options: RULES,
         onChange: (value) => chooseRule(p.view, p.busy, p.act, value) },
       { kind: "separator", id: "rule-mulligans" },
       { kind: "radio", id: "cards", label: "Cards", value: p.settings.textCards ? "text" : "images",
@@ -315,7 +280,7 @@ function Settings(p: TableBarProps) {
         onToggle: () => p.onSettings({ ...p.settings, effectMarks: !p.settings.effectMarks }) },
       // Day and night are the game's, not a player's (CR 732.1). Like the
       // rule above, a pending save ignores presses rather than dropping focus.
-      { kind: "radio", id: "day", label: "Day / night", value: day, options: DAY_NIGHT, disabled: !started,
+      { kind: "radio", id: "day", label: "Day / night", value: day, options: DAY_NIGHT,
         onChange: (value) => { if (!p.busy) p.onDayNight(value as DayNight); } },
       { kind: "separator", id: "rule" },
       { kind: "action", id: "hotkeys", label: "Keyboard shortcuts", keys: ["?"], onSelect: () => p.onDialog("hotkeys") },
