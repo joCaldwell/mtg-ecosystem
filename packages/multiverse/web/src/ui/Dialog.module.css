@@ -14,6 +14,11 @@
   box-shadow: var(--elevation-2);
 }
 
+/* Keep secondary actions visible on modals and sheets without changing navigation. */
+.dialog:not(.drawer) {
+  --ghost-bg: var(--button-bg);
+}
+
 .dialog[open] {
   display: flex;
   animation: dialog-in var(--enter) var(--ease-out);

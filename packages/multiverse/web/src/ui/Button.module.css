@@ -50,9 +50,9 @@
   right: calc(-1 * var(--s-2));
 }
 
-/* A Toolbar sets --ghost-ink and --ghost-hover for the glass behind it. */
+/* Dialogs lift ghost actions. Toolbars set their ink and hover over glass. */
 .ghost {
-  background: none;
+  background: var(--ghost-bg, none);
   box-shadow: none;
   color: var(--ghost-ink, var(--muted));
 }
