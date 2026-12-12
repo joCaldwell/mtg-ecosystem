@@ -75,7 +75,7 @@ impl RulesTxn {
         source: &Object,
         target: ObjectId,
     ) -> Result<bool, String> {
-        declaration_matches(self, filter, Holder::of(source), target)
+        declaration_matches(self, filter, source, target)
     }
 
     /// `declaration_matches` for a rule held by `holder`, a permanent or a
@@ -87,7 +87,7 @@ impl RulesTxn {
         holder: Holder,
         target: ObjectId,
     ) -> Result<bool, String> {
-        declaration_matches(self, filter, holder, target)
+        holder_matches(self, filter, holder, target)
     }
 
     /// CR 509.1b, 611.2c: a combat filter against `target`'s values and
@@ -146,7 +146,7 @@ impl RulesTxn {
         source: &Object,
         target: ObjectId,
     ) -> Result<bool, String> {
-        declaration_scope(self, scope, Holder::of(source), target)
+        declaration_scope(self, scope, source, target)
     }
 
     /// `declaration_scope` for a rule held by `holder`.
@@ -157,7 +157,7 @@ impl RulesTxn {
         holder: Holder,
         target: ObjectId,
     ) -> Result<bool, String> {
-        declaration_scope(self, scope, holder, target)
+        holder_scope(self, scope, holder, target)
     }
 
     /// CR 502.3: the permanents the active player untaps in this untap
@@ -855,6 +855,15 @@ fn static_atom(
 fn declaration_matches(
     txn: &RulesTxn,
     filter: &Pred,
+    source: &Object,
+    target: ObjectId,
+) -> Result<bool, String> {
+    holder_matches(txn, filter, Holder::of(source), target)
+}
+
+fn holder_matches(
+    txn: &RulesTxn,
+    filter: &Pred,
     holder: Holder,
     target: ObjectId,
 ) -> Result<bool, String> {
@@ -975,6 +984,15 @@ fn action_scope_matches(
 }
 
 fn declaration_scope(
+    txn: &RulesTxn,
+    scope: &Scope,
+    source: &Object,
+    target: ObjectId,
+) -> Result<bool, String> {
+    holder_scope(txn, scope, Holder::of(source), target)
+}
+
+fn holder_scope(
     txn: &RulesTxn,
     scope: &Scope,
     holder: Holder,
