@@ -1,4 +1,4 @@
-/* Printings as art tiles; the chosen one takes the one hairline ring, brighter. */
+/* Preview each printing in the shape used on the profile. */
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 13rem), 1fr)); gap: var(--s-3); padding: 0; margin: 0; list-style: none; }
 .option {
   display: grid;
@@ -14,7 +14,10 @@
   cursor: pointer;
 }
 .option img { inline-size: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: var(--r-md); }
+.grid[data-slot="avatar"] { grid-template-columns: repeat(auto-fill, minmax(min(100%, 9rem), 1fr)); }
+.grid[data-slot="avatar"] .option { justify-items: center; text-align: center; }
+.grid[data-slot="avatar"] img { aspect-ratio: 1; border-radius: var(--r-pill); max-width: 7rem; }
 .option:hover { background: var(--raised); color: var(--text); }
-.option[aria-pressed="true"] { background: var(--raised); color: var(--text); box-shadow: inset 0 0 0 1px var(--line-strong); }
+.option[aria-pressed="true"] { background: var(--on); color: var(--on-ink); --faint: var(--on-ink); }
 .caption { display: grid; font-size: var(--text-sm); }
 .caption span { color: var(--faint); font-size: var(--text-xs); }

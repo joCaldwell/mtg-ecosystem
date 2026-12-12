@@ -27,9 +27,6 @@ const before = (await api(`/api/decks/${deckId}`)).state, settings = await api('
 async function open(width) {
   const vp = VIEWPORTS[width], context = await newContext(browser, { origin, vp, user: 1, frozenNow: '2026-10-20T17:00:00Z', notes: { blocked: new Set(), imageFailures: new Set() } });
   const page = await context.newPage(), watch = watchPage(page); page.setDefaultTimeout(12000);
-  // The standalone deck fixture has no game service. Supply empty playability lists.
-  await page.route('**/api/games/playable', route => route.fulfill({ json: { sha256: '0'.repeat(64), oracle_ids: [] } }));
-  await page.route('**/api/games/playable/decks', route => route.fulfill({ json: { sha256: '0'.repeat(64), deck_ids: [] } }));
   return { vp, context, page, watch };
 }
 const value = control => control.getAttribute('data-value');
@@ -161,6 +158,12 @@ try {
     await page.goto(origin + '/decks'); await settle(page, watch);
     for (const category of ['archived', 'paper', 'theorycrafted', 'all']) {
       await choose(session, combo('Lifecycle'), category);
+      // Clearing the filter restores the initially folded archive. Count its links too.
+      if (category === 'all') {
+        const main = page.getByRole('main');
+        await main.getByRole('button', { name: /^Archived/, expanded: false }).click();
+        await main.getByRole('button', { name: /^Archived/, expanded: true }).waitFor();
+      }
       const ids = await page.locator('main ul a[href^="/deck/"]').evaluateAll(els => els.map(el => Number(el.getAttribute('href').split('/')[2])));
       assert.deepEqual([...new Set(ids)].sort((a, b) => a - b), decks.filter(deck => category === 'all' || deck.category === category).map(deck => deck.id).sort((a, b) => a - b), `Lifecycle ${category}`);
     }
@@ -204,9 +207,14 @@ try {
     // The deck: toolbar choices, and the card panel's writes.
     await page.goto(origin + `/deck/${deckId}`); await settle(page, watch);
     // The visible word beside a control is its label: it opens and closes it.
-    const groupLabel = page.locator('label').filter({ hasText: 'Group' }).getByText('Group', { exact: true });
-    await groupLabel.click(); assert.equal(await expanded(combo('Group the list')), true, 'The label opens it');
-    await groupLabel.click(); assert.equal(await expanded(combo('Group the list')), false, 'The label closes it');
+    const groupLabel = page.locator('label').filter({ hasText: /^Group/, has: combo('Group the list') });
+    const position = await groupLabel.evaluate(label => {
+      const rect = label.getBoundingClientRect();
+      return { x: (label.control.getBoundingClientRect().left - rect.left) / 2, y: rect.height / 2 };
+    });
+    const clickLabel = () => groupLabel.click({ position });
+    await clickLabel(); assert.equal(await expanded(combo('Group the list')), true, 'The label opens it');
+    await clickLabel(); assert.equal(await expanded(combo('Group the list')), false, 'The label closes it');
     // Scrolling the page under an open list carries the list with its trigger.
     if (width < 1100) {
       const trigger = combo('Group the list');

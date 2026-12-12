@@ -64,7 +64,7 @@
 [data-view="cover"] { gap: var(--s-6); }
 [data-view="cover"] .tile {
   isolation: isolate; justify-content: flex-end; padding: var(--s-6);
-  min-height: clamp(15rem, 21vw, 25rem);
+  width: 100%; aspect-ratio: 4 / 3; min-height: min-content;
 }
 [data-view="cover"] .art { position: absolute; inset: 0; z-index: -2; }
 [data-view="cover"] .tile::before {
@@ -79,6 +79,7 @@
   position: absolute; left: var(--s-5); top: var(--s-5); border-radius: var(--r-pill);
   background: var(--glass); backdrop-filter: var(--glass-filter); padding: var(--s-3) var(--s-4);
 }
+[data-view="cover"] .meta:empty { display: none; }
 [data-view="cover"] .meta { margin-top: var(--s-5); color: var(--text); }
 [data-view="cover"] .credit {
   left: var(--s-5); bottom: auto; top: calc(var(--s-5) + 2rem);

@@ -12,7 +12,7 @@ import styles from "./DeckArt.module.css";
  * credits the card too, where nothing beside the art names it (a profile banner). */
 export function DeckArt({ cards, identity, variant = "strip", load = true, priority, named = false, children }: {
   cards: readonly ArtFacts[] | null | undefined; identity?: string;
-  variant?: "strip" | "editor" | "backdrop" | "feature";
+  variant?: "strip" | "editor" | "backdrop" | "feature" | "banner";
   load?: boolean; priority?: "auto" | "high"; named?: boolean; children?: ReactNode;
 }) {
   const art = creditedArt(cards);

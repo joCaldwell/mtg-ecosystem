@@ -66,6 +66,8 @@ const laneGeometry = (page) => page.evaluate(() => {
     })),
   };
 });
+/** An optimistic table update can appear before the saved version advances. */
+const savedAction = page => page.waitForResponse(r => r.url().endsWith("/playtest/actions") && r.ok());
 async function dragFromHand(page, id, x, y) {
   const from = await page.locator(`[data-play-hand] [data-play-id="${id}"]`).first().boundingBox();
   assert.ok(from, `hand card ${id}`);
@@ -75,7 +77,7 @@ async function dragFromHand(page, id, x, y) {
   await page.mouse.move(x, y, { steps: 10 });
   await page.mouse.move(x + 2, y, { steps: 2 });
   await page.waitForTimeout(80);
-  await page.mouse.up();
+  await Promise.all([savedAction(page), page.mouse.up()]);
   await page.locator(`[data-play-field] [data-play-id="${id}"]`).waitFor({ timeout: 5000 });
 }
 
@@ -117,7 +119,7 @@ try {
     await panel.waitFor();
     const at = await panel.boundingBox();
     assert.ok(at.x + at.width <= box.x, "with more cards to its right, the panel opens on the left");
-    const stepDone = page.waitForResponse((r) => r.url().includes("/playtest/actions") && r.ok());
+    const stepDone = savedAction(page);
     await panel.getByRole("button", { name: "Add one: +1/+1 counters" }).click();
     await stepDone;
     assert.equal((await api("GET")).session.frame.objects[target].counters.p1p1, 3);
@@ -201,7 +203,7 @@ try {
     await drawPrompt.waitFor({ state: "detached" });
     await strip.waitFor();
     assert.equal(await strip.locator('[data-place="bottom"] [data-look]').count(), 1);
-    const doneWrite = page.waitForResponse((r) => r.url().includes("/playtest/actions") && r.ok());
+    const doneWrite = savedAction(page);
     await strip.getByRole("button", { name: "Done", exact: true }).click();
     await doneWrite;
     await strip.waitFor({ state: "detached" });
