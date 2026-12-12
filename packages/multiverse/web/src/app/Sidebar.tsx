@@ -194,7 +194,7 @@ export function Sidebar({ route, brand = true, collapsed = false, onToggle, togg
       ]} />}
       {user && <div className={styles.account}>
         <a href={publicPage ? href({ page: "user", handle: user.handle }) : href({ page: "settings" })} className={styles.person}
-          aria-label={user.handle} title={publicPage ? "Your public profile" : "Settings"}>
+          aria-label={collapsed ? user.handle : undefined} title={publicPage ? "Your public profile" : "Settings"}>
           <Avatar art={user.avatar ?? user.default_avatar} name={user.display_name} />
           <span className={styles.label}>{user.handle}</span>
         </a>
