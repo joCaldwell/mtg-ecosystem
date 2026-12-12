@@ -4698,6 +4698,8 @@ fn spans(
                     folded.push((a, b, owner));
                 } else if let Some(i) = kept.len().checked_sub(1).filter(|&i| {
                     (sentence.starts_with("If that mana is spent")
+                        || sentence.starts_with("If this mana is spent")
+                        || sentence.starts_with("If you spend this mana")
                         || sentence.starts_with("When that mana is spent")
                         || sentence.starts_with("When you spend this mana"))
                         && effects.get(i).is_some_and(|sentence| {
@@ -4705,9 +4707,10 @@ fn spans(
                                 Some(ast::Effect::AddMana(mana)) if mana.riders.is_some())
                         })
                 }) {
-                    // CR 106.6: "If that mana is spent on …" ("When that
-                    // mana is spent …", "When you spend this mana …") is
-                    // the rider of the mana the sentence before it adds.
+                    // CR 106.6: "If that mana is spent on …" ("If this
+                    // mana is spent …", "If you spend this mana …", "When
+                    // that mana is spent …", "When you spend this mana …")
+                    // is the rider of the mana the sentence before it adds.
                     folded.push((a, b, vec![format!("/effects/{i}/steps/0/riders")]));
                 } else if !kept.is_empty()
                     && matches!(

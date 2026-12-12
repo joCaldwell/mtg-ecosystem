@@ -599,13 +599,10 @@ fn apply_entry_replacements(
     for (kind, count) in modifiers.counters {
         counters.entry(kind.clone()).or_default().add(count);
     }
-    // CR 400.7d, 707.10: only the spell that became this permanent
-    // supplies its choices. A spell copy has choices without a cast.
-    if let Some(id) = modifiers.resolving_spell {
-        let spell = txn.entry(id)?;
-        if spell.source == Some(previous)
-            && spell.kind.is_spell()
-            && txn.stack_entry_complete(spell)
+    // CR 400.7d, 707.10: only the cast spell that became this permanent
+    // supplies its choices and riders. A spell copy has neither.
+    if let Some(spell) = resolving_cast(txn, previous, modifiers)? {
+        if txn.stack_entry_complete(spell)
             && spell
                 .selected_additional_costs
                 .as_ref()
@@ -614,6 +611,27 @@ fn apply_entry_replacements(
             entrant.completion_costs = Some(Box::new(
                 history_query::CompletedSpell::from_entry(txn, spell)?.costs,
             ));
+        }
+        // CR 106.6a, 614.12: each rider of the mana spent to cast it is
+        // read now with the entrant as Source, once per unit.
+        for row in &spell.mana_entry_counters {
+            let mut count = match &row.amount {
+                mtg_contracts::kir::Amount::History { query } => txn.read_history(
+                    query,
+                    history_query::HistoryContext {
+                        source: Some(entrant.id),
+                        ..history_query::HistoryContext::for_controller(entrant.controller)
+                    },
+                )?,
+                amount => amount
+                    .as_fixed()
+                    .cloned()
+                    .ok_or("unsupported entry-counter rider amount")?,
+            };
+            count.multiply(&row.units);
+            if count > Quantity::zero() {
+                counters.entry(row.kind.clone()).or_default().add(&count);
+            }
         }
     }
     own_entry_statics(
@@ -746,12 +764,7 @@ fn own_entry_statics(
                     let (query, positive) = condition
                         .entry_cast_test()
                         .ok_or("invalid entry counter condition")?;
-                    let cast = modifiers
-                        .resolving_spell
-                        .map(|id| txn.entry(id))
-                        .transpose()?
-                        .filter(|spell| spell.source == Some(previous) && spell.kind.is_spell())
-                        .map(|spell| spell.id);
+                    let cast = resolving_cast(txn, previous, modifiers)?.map(|spell| spell.id);
                     let observed = txn.read_history(
                         query,
                         history_query::HistoryContext {
@@ -795,6 +808,19 @@ fn own_entry_statics(
             .add(&1.into());
     }
     Ok(())
+}
+/// CR 400.7d, 608.3: the spell whose resolution makes `previous` enter.
+/// Only it supplies its cast's facts; any other entry has none.
+fn resolving_cast<'a>(
+    txn: &'a RulesTxn,
+    previous: ObjectId,
+    modifiers: &EntryModifiers,
+) -> Result<Option<&'a StackInstance>, String> {
+    Ok(modifiers
+        .resolving_spell
+        .map(|id| txn.entry(id))
+        .transpose()?
+        .filter(|spell| spell.kind.is_spell() && spell.source == Some(previous)))
 }
 fn entry_counters(
     txn: &RulesTxn,

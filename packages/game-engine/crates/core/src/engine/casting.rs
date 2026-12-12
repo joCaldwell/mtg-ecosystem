@@ -1346,6 +1346,7 @@ fn begin_spell_announcement(
         announced_targets: vec![vec![]; 4],
         paid: None,
         mana_uncounterable: false,
+        mana_entry_counters: Vec::new(),
         play_cost,
         cast_children: vec![],
         departure: StackDeparture::Unchanged,
