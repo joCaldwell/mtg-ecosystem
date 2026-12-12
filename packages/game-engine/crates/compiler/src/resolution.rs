@@ -98,15 +98,19 @@ fn non_mana_activation(trigger: &ast::Trigger, condition: &ast::Condition) -> bo
         && crate::operands::present_fields(&is.filter).len() == 2
 }
 
-/// CR 508.1h: an attack-cost static in the exact form its lowerer reads
-/// whole ("unless their controller pays ... for each creature they control
-/// that's attacking you"); its payer and count name the affected creatures'
-/// controller, so the account omits the rule subtree.
+/// CR 508.1h: the cost lowerer proves the payer and count together. Keep
+/// the affected set and any enclosing condition in the ordinary account.
 pub(super) fn closed_attack_cost(ability: &ast::Ability) -> Option<&'static str> {
     let ast::Ability::Static(block) = ability else {
         return None;
     };
-    let ast::StaticEffect::CombatRule(effect) = block.effect.as_ref() else {
+    let (effect, path) = match block.effect.as_ref() {
+        ast::StaticEffect::Conditional(guard) if guard.otherwise.is_none() => {
+            (guard.effect.as_ref(), "/effect/effect/rule")
+        }
+        effect => (effect, "/effect/rule"),
+    };
+    let ast::StaticEffect::CombatRule(effect) = effect else {
         return None;
     };
     let ast::CombatRule::DeclarationCost(rule) = effect.rule.as_ref() else {
@@ -114,7 +118,7 @@ pub(super) fn closed_attack_cost(ability: &ast::Ability) -> Option<&'static str>
     };
     crate::rules::attack_cost(&effect.what, rule)
         .is_ok()
-        .then_some("/effect/rule")
+        .then_some(path)
 }
 
 /// CR 106.6: the riders of a mana ability's spending restriction that the

@@ -3590,6 +3590,19 @@ impl<'a> Walker<'a> {
                     };
                     self.named.push((named, path.to_owned()));
                 }
+                // CR 509.1b: the source measured by this blocker's power
+                // comparison is the only singular antecedent of "it".
+                Reference::Object(ObjectRef::It(_))
+                    if path == "/effect/rule/attackers"
+                        && tree.nodes("/effect").any(|node| {
+                            matches!(node,
+                                AbilityNode::StaticEffect(ast::StaticEffect::CombatRule(effect))
+                                    if crate::rules::source_blocker_power(&effect.what, &effect.rule).is_some())
+                        }) =>
+                {
+                    self.refer(path.to_owned(), source());
+                    names_source = true;
+                }
                 // CR 702.33d: "if it was kicked" asks of the source, the
                 // permanent the kicked spell became.
                 Reference::Object(ObjectRef::It(_))

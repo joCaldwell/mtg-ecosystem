@@ -1878,6 +1878,45 @@ fn prohibition(action: &ast::CantAction) -> Result<CombatRequirement, Failure> {
     })
 }
 
+/// CR 509.1b, 611.3a: the sole singular referent of "can't block it" is
+/// the creature whose power bounds the class of blockers. Complement the
+/// strict exclusion so the permitted comparison keeps equality and sign.
+pub(crate) fn source_blocker_power(
+    what: &ast::ObjectRef,
+    rule: &ast::CombatRule,
+) -> Option<kir::Cmp> {
+    use ast::PropertyConstraintProperty::Power;
+    let ast::CombatRule::BlockingFilter(filter) = rule else {
+        return None;
+    };
+    let ast::ObjectRef::Each(each) = what else {
+        return None;
+    };
+    let [property] = each.filter.properties.as_deref()? else {
+        return None;
+    };
+    let ast::Amount::Attribute(value) = property.comparison.value.as_ref() else {
+        return None;
+    };
+    if filter.condition.is_some()
+        || filter.condition_kind.is_some()
+        || filter.mode != ast::CombatRuleBlockerFilterMode::Exclude
+        || !matches!(*filter.attackers, ast::ObjectRef::It(_))
+        || each.filter.types.as_deref() != Some(&["creature".to_owned()])
+        || crate::operands::present_fields(&each.filter) != ["types", "properties"]
+        || property.property != Power
+        || value.attribute != Power
+        || !matches!(&*value.of, ast::ObjectRef::This(this) if this.noun == "creature")
+    {
+        return None;
+    }
+    match property.comparison.op {
+        ast::ComparisonOp::Lt => Some(kir::Cmp::AtLeast),
+        ast::ComparisonOp::Gt => Some(kir::Cmp::AtMost),
+        _ => None,
+    }
+}
+
 fn combat_rule(what: &ast::ObjectRef, value: &ast::CombatRule) -> Result<StaticAbility, Failure> {
     use ast::CombatRule as C;
     let (requirement, condition) = match value {
@@ -1941,6 +1980,27 @@ fn combat_rule(what: &ast::ObjectRef, value: &ast::CombatRule) -> Result<StaticA
             });
         }
         C::BlockingFilter(x) => {
+            if crate::references::names_source(&x.attackers)
+                && let Some(cmp) = source_blocker_power(what, value)
+            {
+                return Ok(rule(
+                    FunctioningZone::Battlefield,
+                    StaticRule::Block {
+                        affects: Scope::Source,
+                        restriction: kir::BlockRestriction::Blockers {
+                            only: true,
+                            filter: Pred(vec![Atom::Power {
+                                cmp,
+                                value: kir::Amount::SignedStatOf {
+                                    object: kir::Ref::Recipient,
+                                    stat: kir::Stat::Power,
+                                },
+                            }]),
+                        },
+                    },
+                    None,
+                ));
+            }
             return declaration_rule(what, x.condition.as_deref(), x.condition_kind, || {
                 Ok(kir::BlockRestriction::Attackers {
                     only: x.mode == ast::CombatRuleBlockerFilterMode::Only,
