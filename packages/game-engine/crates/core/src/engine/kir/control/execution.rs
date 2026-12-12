@@ -213,7 +213,10 @@ fn validate_kernel_task(txn: &RulesTxn, task: &Task, depth: usize) -> Result<(),
                 || binding.action != current.action
                 || binding.participant.zone != Zone::Battlefield
                 || binding.participant.object != current.participant.object
-                || binding.participant.controller != current.participant.controller
+                // CR 701.44a–b, 800.4a. A change of control cannot reassign
+                // an action in progress. The child binding and any placement
+                // record authenticate the actor independently of current control.
+                || !txn.state.rules.original_seating.contains(&binding.participant.controller)
             {
                 return Err("invalid suspended action".into());
             }

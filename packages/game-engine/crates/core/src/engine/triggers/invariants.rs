@@ -1331,7 +1331,9 @@ fn validate_trigger_branch(
                     .contains(&object.controller)
                 && matches!(pattern, EventPattern::BecomesTapped {
                         object: pred, activator: None, untapped: expected,payment:required,
-                    } if expected == untapped && required.as_ref().is_none_or(|expected|payment.as_ref().is_some_and(|p|p.matches(expected)))
+                    } if expected == untapped && tap_payment_holds(required.as_ref(),payment.as_deref(),|filter,facts|{
+                            holds(filter,Some(&frozen(facts)),controller,facts.object,&identity(facts.object))
+                        })
                         && holds(pred, Some(&frozen(object)), controller, object.object,
                             &identity(object.object)))
                 && death_controller.is_none()

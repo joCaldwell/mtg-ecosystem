@@ -1583,12 +1583,17 @@ fn check_event_branches(
             untapped,
             ..
         } = pattern
-            && (*untapped
-                || activator.is_some()
-                || payment.keyword != crate::ActivationKeyword::Crew
-                || !matches!(payment.source.0.as_slice(),[Atom::Subtype{subtype}] if subtype=="Vehicle"))
         {
-            return Err(KirError::Unaudited("tap payment".into()));
+            if *untapped || activator.is_some() || payment.keyword != crate::ActivationKeyword::Crew
+            {
+                return Err(KirError::Unaudited("tap payment".into()));
+            }
+            event_pred(&payment.source, 0, ObjectReads::default())?;
+            if !attachment && mentions(&payment.source, Ref::AttachedTo) {
+                return Err(KirError::Scope(
+                    "payment source refers to absent host".into(),
+                ));
+            }
         }
         // CR 106.12a: only a tap pays a mana ability's cost.
         if matches!(

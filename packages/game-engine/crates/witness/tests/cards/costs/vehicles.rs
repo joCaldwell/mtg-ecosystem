@@ -127,6 +127,17 @@ fn crew_contributions_leave_actual_power_unchanged() {
             "tap 1=y; pt 0=5/5; pt 1=2/1",
         ),
         (
+            "activation survives a change to its source before departure",
+            &[
+                CARAVAN,
+                record!("8576201b-186d-4e28-97d4-deb344f14436"),
+                record!("a7e97fa9-4b72-4548-b854-5be5f18a6f1a"),
+            ],
+            "any; 0B Cultivator's Caravan; 0B Hotshot Mechanic; 0H Disenchant; 0B Plains; libs Forest*8",
+            "act 0; pickc 1; pick -; req; mana 0; col W; cast 2; t 0; pay 3; pass 4; req; recover; settle",
+            "zone 0=G0; tap 1=y; stack=0",
+        ),
+        (
             "toughness instead of power",
             &[CARAVAN, record!("b42bdf54-9055-405c-87e6-0912dbe2bd68")],
             "any; 0B Cultivator's Caravan; 0B Giant Ox; libs Forest*8",

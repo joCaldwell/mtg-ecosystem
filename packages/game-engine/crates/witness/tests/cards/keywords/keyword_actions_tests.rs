@@ -61,6 +61,17 @@ fn object_keyword_actions() {
             "ctrl 0=1; ctr 0:+1=1; gy 1=2; hand 0=0",
         ),
         (
+            "the explorer's temporary controller leaves after placing the counter",
+            &[
+                record!("52714c3c-6821-44dd-88ba-813554df9914"),
+                record!("634d6357-af76-4e25-8c63-81522bc726f5"),
+                record!("d80562c2-cf90-43a4-9721-28da40fdfeed"),
+            ],
+            "any; 0H Grizzly Bears; 0B Forest*2; 0B Path of Discovery; 0B Wildgrowth Walker; 1H Turn Against; 1B Mountain*5; libs Grizzly Bears*8",
+            "cast 0; pay 1,2; pass 5; cast 5; t 0; pay 6..=10; choice; chk reason=1:OptionalEffect; concede 1; req; recover; settle",
+            "ctrl 0=0; ctr 0:+1=1; ctr 4:+1=1; life 0=43",
+        ),
+        (
             "an absent explorer completes using its last battlefield appearance",
             &[
                 record!("52714c3c-6821-44dd-88ba-813554df9914"),

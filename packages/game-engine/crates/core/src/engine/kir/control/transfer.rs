@@ -3,6 +3,48 @@
 use super::*;
 use mtg_contracts::kir::{CounterKind, CounterSelection};
 
+impl RulesTxn {
+    #[inline]
+    pub(in crate::engine) fn revalidate_transfer_departure(&mut self) -> Result<(), String> {
+        revalidate_transfer_departure(self)
+    }
+}
+
+/// CR 122.5, 800.4a. A replacement choice saves the running instruction
+/// before either leg commits. Drop that retry or the kind prompt together
+/// with its answer when the transfer can no longer happen.
+fn revalidate_transfer_departure(txn: &mut RulesTxn) -> Result<(), String> {
+    let Some(task) = txn.active_kernel_task() else {
+        return Ok(());
+    };
+    let impossible = match task.stage {
+        Stage::Ask(AskKind::Value { .. }) => {
+            matches!(
+                txn.node_at(task)?.0,
+                Node::Choose {
+                    domain: ChoiceDomain::Value {
+                        kind: ValueDomain::CounterKind
+                    },
+                    ..
+                }
+            ) && task.movable_kinds(txn)?.is_empty()
+        }
+        Stage::Run => {
+            matches!(
+                txn.node_at(task)?.0,
+                Node::Do(Verb::TransferCounters { .. })
+            ) && task.selected_transfer(txn)?.is_none()
+        }
+        _ => false,
+    };
+    if impossible {
+        let resume = task.resume;
+        txn.rules_mut().pending = None;
+        txn.return_kernel(resume)?;
+    }
+    Ok(())
+}
+
 impl Task {
     fn transfers(&self, txn: &RulesTxn) -> Result<Vec<CounterTransfer>, String> {
         let (

@@ -270,7 +270,9 @@ pub(super) fn validate_receipt(
         return Ok(false);
     };
     Ok((entry.copy_of.is_some() || first.activation == entry.id)
-        && entry.source_facts.as_ref() == Some(&payment.source)
+        // CR 113.7a, 608.2h. The stack updates last known characteristics
+        // on departure. Only the source incarnation is fixed at activation.
+        && entry.source == Some(payment.source.object)
         && entry.program_key()? == payment.key
         && entry.kind.activated() == Some(payment.ability)
         && entry.kind.grantor_key() == payment.grantor
@@ -289,7 +291,7 @@ pub(super) fn validate_receipt(
 pub struct TapWitness {
     activation: StackId,
     member: EventId,
-    keyword: ActivationKeyword,
+    pub(in crate::engine) keyword: ActivationKeyword,
     pub(in crate::engine) source: ObjectBefore,
 }
 impl Contribution {
@@ -314,9 +316,6 @@ impl Contribution {
     }
 }
 impl TapWitness {
-    pub(in crate::engine) fn matches(&self, expected: &mtg_contracts::kir::TapPayment) -> bool {
-        self.keyword==expected.keyword && expected.source.0.iter().all(|atom|matches!(atom,Atom::Subtype{subtype} if self.source.characteristics.has_subtype(subtype)))
-    }
     pub(in crate::engine) fn valid(
         &self,
         txn: &RulesTxn,

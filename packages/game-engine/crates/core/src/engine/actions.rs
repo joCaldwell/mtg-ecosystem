@@ -926,6 +926,7 @@ fn revalidate_actions_departure(txn: &mut RulesTxn) -> Result<(), String> {
     {
         txn.rules_mut().pending = None;
     }
+    txn.revalidate_transfer_departure()?;
     txn.revalidate_search_departure()
 }
 fn validate_actions_state(txn: &RulesTxn) -> Result<(), String> {

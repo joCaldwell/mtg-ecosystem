@@ -773,7 +773,9 @@ fn pattern_holds(
             payment,
         } => {
             matches!(&witness, TriggerEventWitness::Tapped { object: tapped, untapped: changed,payment:paid }
-            if changed == untapped && payment.as_ref().is_none_or(|expected|paid.as_ref().is_some_and(|p|p.matches(expected))) && holds(
+            if changed == untapped && tap_payment_holds(payment.as_ref(),paid.as_deref(),|filter,source|{
+                holds(filter,Some(&observers.frozen_event_fact(source)),you,source.object,&identity)
+            }) && holds(
                 pred,
                 Some(&observers.frozen_event_fact(tapped)),
                 you,

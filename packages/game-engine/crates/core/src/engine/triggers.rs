@@ -1712,6 +1712,18 @@ pub(in crate::engine) fn cast_zone_holds(
     from.is_none_or(at) && not_from.is_none_or(|zone| !at(zone))
 }
 
+/// CR 702.122b. A qualified tap must match the paid ability and its
+/// source using the same event predicate reader as the contributor.
+fn tap_payment_holds<'a>(
+    required: Option<&kir::TapPayment>,
+    paid: Option<&'a chosen_cost::contribution::TapWitness>,
+    matches: impl FnOnce(&Pred, &'a ObjectBefore) -> bool,
+) -> bool {
+    required.is_none_or(|pattern| {
+        paid.is_some_and(|p| p.keyword == pattern.keyword && matches(&pattern.source, &p.source))
+    })
+}
+
 /// CR 601.2i, 202.3e, 708.2: use the spell's frozen appearance and the
 /// mana value of the committed cast, including announced X.
 fn cast_spell_holds(
