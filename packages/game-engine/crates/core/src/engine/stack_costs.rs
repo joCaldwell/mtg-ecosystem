@@ -640,6 +640,7 @@ fn announce_ability(
         counter_removal: None,
         death_controller: None,
         chosen_payment: vec![],
+        paid_costs: None,
         effect_source_handles: vec![],
         source_facts: { Some(txn.object_before(object)?) },
         entity_targets: vec![],
@@ -1138,6 +1139,43 @@ fn validate_stack_bindings(txn: &RulesTxn, entry: &StackInstance) -> Result<(), 
         return Err("spending rider requires a paid spell".into());
     }
     txn.validate_paid_chosen_cost(entry)?;
+    if let Some(costs) = &entry.paid_costs {
+        // CR 707.10. Copies can retain announced choices, but paid nothing.
+        if entry.paid.is_none()
+            || entry.copy_of.is_some()
+            || txn.is_spell_copy(entry)
+            || matches!(entry.kind, StackKind::Triggered { .. })
+            || (costs.convoked_by.is_empty() && costs.sacrificed.is_empty())
+            || (!costs.convoked_by.is_empty()
+                && (!entry.kind.is_spell() || !txn.stack_definition(entry)?.convoke))
+        {
+            return Err("invalid stack payment receipt".into());
+        }
+        let source_sacrifice = txn
+            .stack_cost_terms(entry)
+            .is_some_and(|cost| cost.has_source_object_cost(ChosenCostAction::Sacrifice));
+        let chosen = txn
+            .invocation_sacrifice(entry)
+            .map_or(0, |(_, count, _)| count as usize);
+        if costs.sacrificed.len() != chosen + usize::from(source_sacrifice)
+            || source_sacrifice
+                && !costs
+                    .sacrificed
+                    .iter()
+                    .any(|row| Some(row.object) == entry.source)
+        {
+            return Err("invalid sacrificed payment subjects".into());
+        }
+        for rows in [&costs.convoked_by, &costs.sacrificed] {
+            let mut seen = BTreeSet::new();
+            for row in rows {
+                if !seen.insert(row.object) || row.handles.iter().any(Option::is_none) {
+                    return Err("invalid paid permanent".into());
+                }
+                txn.check_issued_object_handles(row.object, &row.handles)?;
+            }
+        }
+    }
     // CR 601.2a, 702.34a, 903.8: a spell is cast by its owner from that
     // owner's own hand, from the command zone as that owner's commander,
     // or from that owner's own graveyard with a supported permission. No other

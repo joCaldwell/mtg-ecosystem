@@ -131,6 +131,11 @@ fn cost_ordering_changes_kresh_capture_coalesces_bears_and_replays_replacement()
         let d = g.expect_decision(0, Reason::OrderCosts);
         let ans = d.pick_one(&Candidate::CostTerm { order }).unwrap();
         g.reply(&d, ans);
+        exec(&mut g, "req");
+        let view = g.observe_seat(0).view;
+        assert!(
+            matches!(view.stack[0].paid_costs.as_ref().unwrap().sacrificed.as_slice(), [ring] if ring.name.as_deref() == Some("Sol Ring"))
+        );
         exec(&mut g, "settle; recover; chk hand 0=1");
         assert_eq!(g.state.rules.graveyards[0], pile.map(|c| g.obj(c)));
     }

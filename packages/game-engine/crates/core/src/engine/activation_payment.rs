@@ -986,7 +986,62 @@ fn complete_stack_payment(
         Some((term, _)) => txn.chosen_cost_attacks(&term.selected),
         None => vec![],
     };
+    // CR 601.2h, 602.2b, 701.21a, 702.51a. Retain the battlefield
+    // incarnation only for costs that can use it. Improvise also taps
+    // permanents, but never names them as convoking creatures.
+    let convoke = cast
+        .tap_payment
+        .as_ref()
+        .is_some_and(|taps| !taps.is_empty())
+        && txn.stack_definition(&stack)?.convoke;
+    let sacrifices = payment.terms.iter().any(|bound| match &bound.term {
+        CostTerm::Object {
+            cost: ObjectCost::Source { action },
+        } => *action == ChosenCostAction::Sacrifice,
+        CostTerm::Object {
+            cost: ObjectCost::Chosen(cost),
+        } => cost.action == ChosenCostAction::Sacrifice,
+        _ => false,
+    });
+    let before = (convoke || sacrifices).then(|| txn.pre_event());
     let occurrences = payment.settle(txn, order)?;
+    if let Some(before) = before {
+        let mut receipt = StackPaymentReceipt::default();
+        // BoundPayment settles one occurrence per fixed mana action before
+        // ordered nonmana terms. A separate tap cost cannot join convoke.
+        for (index, paid) in occurrences.iter().enumerate() {
+            let (object, rows) = match paid.proposed {
+                ProposedEvent::Tap { object }
+                    if convoke
+                        && index < payment.fixed.len()
+                        && paid.actual.tapped == Some(true) =>
+                {
+                    (object, &mut receipt.convoked_by)
+                }
+                ProposedEvent::Sacrifice { object, .. }
+                    if matches!(paid.actual.action, Some(ZoneAction::Sacrifice { .. })) =>
+                {
+                    (object, &mut receipt.sacrificed)
+                }
+                _ => continue,
+            };
+            // CR 400.7, 708.2a. Use public names before the move so even a
+            // token can be named later. Never read a hidden printing.
+            let names = before.object_names(before.current(object)?)?;
+            rows.push(PaidPermanent {
+                object,
+                handles: before.issued_object_handles(object),
+                name: (!names.is_empty()).then(|| names.join(" // ")),
+            });
+        }
+        if !receipt.convoked_by.is_empty() || !receipt.sacrificed.is_empty() {
+            txn.rules_mut()
+                .stack
+                .last_mut()
+                .ok_or("missing paid invocation")?
+                .paid_costs = Some(Box::new(receipt));
+        }
+    }
     if let Some(removal) = &stack.counter_removal
         && removal.count > Quantity::zero()
     {

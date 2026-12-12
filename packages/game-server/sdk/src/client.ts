@@ -26,7 +26,7 @@ export { HttpError, TransportError } from './transport.ts';
 import { ROUTES } from '../generated/routes.ts';
 export { ProtocolError, counter, PROTOCOL_VERSION, PROTOCOL_SCHEMA_SHA256 } from './validation.ts';
 export type { CommandEnvelope, Answer, PayAnswer, ExactQuantity } from '../generated/command.js';
-export type { StreamPage, StreamEntry, ViewChanges, VisibleTableEvent, VisibleStackOutcome, Observation, DecisionContext, DecisionSource, Decision, Shape, Candidate, Action, Reason, Publication, ExecutionStatus, RulesResult, DecimalU64Counter } from '../generated/stream.js';
+export type { StreamPage, StreamEntry, ViewChanges, VisibleTableEvent, VisibleStackOutcome, VisiblePaidCosts, VisiblePaidObject, Observation, DecisionContext, DecisionSource, Decision, Shape, Candidate, Action, Reason, Publication, ExecutionStatus, RulesResult, DecimalU64Counter } from '../generated/stream.js';
 export type { SubmissionResult, RejectionReason } from '../generated/submission.js';
 export type { CommandExecution, CommandExecutionStatus } from '../generated/execution.js';
 export type { PublicManifest, Catalog, Decklist, DeckEntry } from '../generated/manifest.js';
