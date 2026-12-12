@@ -62,3 +62,47 @@ fn keyword_triggers_prowess_bushido_and_afterlife() {
         );
     }
 }
+
+const FATHOM_MAGE: &str = record!("93d0e129-e3b5-4aff-9e50-f34771ed00ff");
+const GYRE_SAGE: &str = record!("e3aa16cf-079b-4737-9ffd-7bfdffef0cb2");
+const ENCHANTMENTIZE: &str = record!("c1ad6624-ec54-48ce-b874-528a62e593a9");
+
+// CR 702.100a, 603.4: the entrant is compared at the trigger and again on
+// resolution, as it last existed once it leaves (CR 608.2h).
+#[test]
+fn fathom_mage_evolves_from_a_bigger_entrant_and_draws() {
+    for script in [
+        "pass 4; req; chk ctr 0:+1=1; chk pt 0=2/2",
+        "play 4 t=1 pay=5 prio; pass 4; req; chk zone 1=H0; pass 4; req; chk ctr 0:+1=1",
+    ] {
+        let mut g = setup(
+            &[FATHOM_MAGE],
+            "0B Fathom Mage; 0H Grizzly Bears; 0B Forest*2; 0H Unsummon; 0B Island",
+        );
+        exec(
+            &mut g,
+            "play 1 pay=2,3 prio; pass 4; req; chk stack=1; restore",
+        );
+        exec(&mut g, script);
+        // Unsummon or the returned entrant, plus the drawn card.
+        exec(&mut g, "pass 4; opt y; settle; chk hand 0=2");
+    }
+}
+
+// CR 702.100a, 603.4: a pump in response fails the recheck. CR 702.100c:
+// a noncreature evolve permanent never evolves.
+#[test]
+fn gyre_sage_fails_the_recheck_and_never_evolves_as_a_noncreature() {
+    run(
+        &[GYRE_SAGE],
+        "0B Gyre Sage; 0H Grizzly Bears; 0H Giant Growth; 0B Forest*3",
+        "play 1 pay=3,4 prio; pass 4; play 2 t=0 pay=5 prio; pass 4; req; chk pt 0=4/5; settle",
+        "ctr 0:+1=0; zone 1=B",
+    );
+    run(
+        &[GYRE_SAGE, ENCHANTMENTIZE],
+        "0B Gyre Sage; 0H Enchantmentize; 0H Grizzly Bears; 0B Island*4; 0B Forest*2",
+        "play 1 t=0 pay=3..=6 check; play 2 pay=7,8 check",
+        "ctr 0:+1=0; zone 2=B",
+    );
+}

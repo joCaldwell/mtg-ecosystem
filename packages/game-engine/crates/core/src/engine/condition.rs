@@ -318,7 +318,9 @@ impl Walk<'_, '_, '_> {
             Cond::Satisfies {
                 object: Ref::EventObject { role },
                 filter,
-            } if let CondCtx::Trigger(read) = self.ctx => {
+            } if let CondCtx::Trigger(read) = self.ctx
+                && triggers::frozen_role(*role) =>
+            {
                 // CR 109.5, 400.7: "other than this" names the trigger's
                 // source incarnation, even after either has changed zones.
                 let identity = |r: &Ref| (*r == Ref::Source).then_some(read.source);
@@ -748,6 +750,37 @@ impl Walk<'_, '_, '_> {
                 let players = self.read_players(players)?;
                 Some(denoted.iter().any(|player| players.contains(player)))
             }
+            // CR 603.4, 608.2h: a live event object as it is now, or as it
+            // last existed, against bounds read from the source the same way.
+            // Both checks measure again; an unbound role is unsatisfied.
+            (
+                CondCtx::Trigger(read),
+                Cond::Satisfies {
+                    object: Ref::EventObject { role },
+                    filter,
+                },
+            ) => {
+                let Some(facts) = read.binding.measured_object(txn, *role) else {
+                    return Ok(Some(false));
+                };
+                let source = trigger_source_facts(txn, read);
+                let absent = Resolved::Absent(mtg_contracts::kir::AbsentReason::NotPerformed);
+                match filter.measured(&mut |value| {
+                    Ok::<_, String>(Some(
+                        source_bound(source.as_ref().map(|s| &s.characteristics), value)
+                            .map_or_else(|| absent.clone(), Resolved::Present),
+                    ))
+                })? {
+                    Resolved::Present(filter) => Some(triggers::holds(
+                        &filter,
+                        Some(&txn.frozen_event_fact(&facts)),
+                        read.controller,
+                        facts.object,
+                        &|r: &Ref| (*r == Ref::Source).then_some(read.source),
+                    )),
+                    Resolved::Absent(_) => None,
+                }
+            }
             // CR 506.4, 110.5: the source's own facts. At a trigger's match
             // its current facts; as it resolves, current facts or the facts
             // it last had on the battlefield (CR 608.2h). A phased-out
@@ -954,6 +987,47 @@ impl Walk<'_, '_, '_> {
                 ..HistoryContext::for_controller(self.ctx.you(self.txn)?)
             },
         )
+    }
+}
+
+/// CR 608.2h: the trigger source's facts on the battlefield (or in exile,
+/// CR 702.62a) now, or as it last existed there once it resolves.
+fn trigger_source_facts(txn: &RulesTxn, read: &TriggerRead<'_>) -> Option<ObjectBefore> {
+    match txn.current(read.source) {
+        Ok(o) if o.present_on_battlefield() || o.zone == Zone::Exile => {
+            txn.object_before(read.source).ok()
+        }
+        _ => (read.stage == TriggerStage::Resolution
+            && read.last_known.object == read.source
+            && read.last_known.zone == Zone::Battlefield)
+            .then(|| read.last_known.clone()),
+    }
+}
+
+/// CR 107.1b, 208.3: a bound the checker admits for a measured event
+/// object: fixed, or the source's power or toughness (negative read as zero
+/// unless signed), or their sum. Absent when the source has no such stat.
+fn source_bound(source: Option<&Characteristics>, value: &Amount) -> Option<Quantity> {
+    let stat = |stat: &Stat| match stat {
+        Stat::Power => source?.power.clone(),
+        Stat::Toughness => source?.toughness.clone(),
+        Stat::ManaValue => None,
+    };
+    match value {
+        Amount::Fixed { value } => Some(value.clone()),
+        Amount::SignedStatOf {
+            object: Ref::Source,
+            stat: s,
+        } => stat(s),
+        Amount::StatOf {
+            object: Ref::Source,
+            stat: s,
+        } => stat(s).map(|q| if q.is_negative() { Quantity::zero() } else { q }),
+        Amount::Sum { terms } => terms.iter().try_fold(Quantity::zero(), |mut total, term| {
+            total.add(&source_bound(source, term)?);
+            Some(total)
+        }),
+        _ => None,
     }
 }
 
