@@ -978,7 +978,7 @@ fn commit_batch_inner(
                         attacking: recipe_attacking,
                         ..
                     } if *value == proposed && recipe_tapped == tapped
-                        && txn.step_entry_attacks(performing, recipe_attacking.as_ref()).is_ok_and(|a| a.contains(attacking))
+                        && txn.step_entry_attack(performing, recipe_attacking.as_ref()).is_ok_and(|a| a == *attacking)
                         && recipe_exceptions == exceptions
                 )
         }) {
@@ -992,37 +992,60 @@ fn commit_batch_inner(
         }
     }
 
-    // CR 508.4, 506.3: a recipe entrant attacks exactly as a step creating
-    // tokens determines, for one of its members (CR 608.2c); a specified
+    // CR 508.4, 506.3: recipe entrants attack exactly as the step creating
+    // them determines; a player action's members each give their own
+    // creations, compared as an exact multiset (CR 608.2c). A specified
     // defender that is gone is the entry gate's to refuse, the same on
     // every path.
-    for event in &events {
-        let ProposedEvent::CreateTokens {
-            spec: TokenCreationSpec::Recipe { .. },
-            attacking,
-            ..
-        } = event
-        else {
-            continue;
-        };
+    let entrants: Vec<_> = events
+        .iter()
+        .filter_map(|event| match event {
+            ProposedEvent::CreateTokens {
+                controller,
+                spec: TokenCreationSpec::Recipe { .. },
+                attacking,
+                ..
+            } => Some((*controller, *attacking)),
+            _ => None,
+        })
+        .collect();
+    if !entrants.is_empty() {
         let matches = match cause {
             BatchCause::Instruction { .. } => {
                 let (node, _) = txn.resolving_node(txn.kernel_root()?)?;
                 let mut specified = false;
                 node.any_verb(&mut |verb| match verb {
                     mtg_contracts::kir::Verb::CreateTokens {
+                        controller,
+                        count,
                         token: mtg_contracts::kir::TokenSpec::Recipe(_),
                         attacking: step,
                         ..
                     } => {
                         specified |= step.is_some();
-                        txn.step_entry_attacks(performing, step.as_ref())
-                            .is_ok_and(|a| a.contains(attacking))
+                        match txn
+                            .member_entry_attacks(performing, (controller, count, step.as_ref()))
+                        {
+                            Ok(Some(mut expected)) => {
+                                entrants.len() == expected.len()
+                                    && entrants.iter().all(|entrant| {
+                                        expected
+                                            .iter()
+                                            .position(|made| made == entrant)
+                                            .map(|at| expected.swap_remove(at))
+                                            .is_some()
+                                    })
+                            }
+                            Ok(None) => txn
+                                .step_entry_attack(performing, step.as_ref())
+                                .is_ok_and(|a| entrants.iter().all(|(_, attack)| *attack == a)),
+                            Err(_) => false,
+                        }
                     }
                     _ => false,
-                }) || (attacking.is_none() && !specified)
+                }) || (!specified && entrants.iter().all(|(_, attack)| attack.is_none()))
             }
-            _ => attacking.is_none(),
+            _ => entrants.iter().all(|(_, attack)| attack.is_none()),
         };
         if !matches {
             return Err("token entry attack differs from its step".into());
