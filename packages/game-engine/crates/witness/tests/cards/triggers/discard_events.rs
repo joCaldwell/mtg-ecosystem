@@ -1,5 +1,5 @@
 //! Cycle & filtered discard triggers: cycle observers, actual journal ZoneAction/HistoryFact,
-//! cleanup land discard, first-cycle-each-turn history gate, and account rejection.
+//! cleanup land discard, first-cycle-each-turn history gate, and source exclusion.
 //! CR 603.2, 603.10, 701.9a, 702.29a/d.
 use super::*;
 use mtg_witness::{check, exec, record, setup};
@@ -12,7 +12,13 @@ const VALIANT_RESCUER: &str = record!("c9de9f0b-bf07-4171-b54d-69033424a212");
 
 #[test]
 fn discard_and_cycling_triggers_observers_filters_and_first_each_turn() {
-    crate::account_rejects(HORROR, "account:other:context");
+    mtg_witness::run_cases(&[(
+        "cycling a namesake triggers the battlefield observer once and the cycled card never",
+        &[HORROR],
+        "0B Horror of the Broken Lands; 0H Horror of the Broken Lands; 0B Swamp; libs Island*6",
+        "act 1; pay 2; req; chk stack=2; restore; settle",
+        "pt 0=6/5; zone 1=G0; hand 0=1",
+    )]);
 
     // Cycling another Fox triggers own Fox (+1/+1) and opp Stoic Champion (+2/+2), not cycled Fox in GY.
     let mut g = setup(

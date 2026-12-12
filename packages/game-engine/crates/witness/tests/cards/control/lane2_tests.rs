@@ -93,7 +93,12 @@ fn decimate_grouped_destruction_and_distant_melody_type_choice_rl_and_policy() {
     exec(&mut g, "settle; recover; chk hand 0=2");
 
     // Kwain rejects at block account; seeded Develop sim resolves Distant Melody and finishes with validated responses.
-    crate::account_rejects(KWAIN, "account:player_result:unsupported_producer");
+    let result = mtg_compiler::compile_frozen_witness(mtg_witness::CURRENT_MANIFEST, KWAIN);
+    assert!(
+        matches!(&result, mtg_compiler::CompileResult::Unsupported { path, reason }
+        if path == "account" && reason == "account:player_result:unsupported_producer"),
+        "{result:?}"
+    );
     let mut g = Board::from_catalog((*cat).clone(), "lane2-policy-witness")
         .seed([47; 32])
         .hand(0, "Distant Melody")

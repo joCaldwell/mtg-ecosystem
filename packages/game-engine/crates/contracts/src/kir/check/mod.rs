@@ -230,6 +230,18 @@ pub(super) fn audit_target_predicate(
     }
     if graveyard {
         for atom in &filter.0 {
+            // CR 400.7e, 603.3d: only a death supplies the graveyard
+            // incarnation to exclude when announcing a target.
+            if let Atom::IsNot {
+                object:
+                    Ref::EventObject {
+                        role: EventObjectRole::ZoneChangeSuccessor,
+                    },
+            } = atom
+                && event.is_some_and(|e| e.pattern().supplies_object(EventObjectRole::Died))
+            {
+                continue;
+            }
             if !mana_value_at_most_announced_x(atom) {
                 Walk::library_card_filter(&Pred(vec![atom.clone()]))?;
             }
