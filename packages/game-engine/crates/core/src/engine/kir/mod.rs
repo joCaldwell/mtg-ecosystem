@@ -17,7 +17,7 @@
 use super::*;
 use history_query::HistoryContext;
 use mtg_contracts::kir::{
-    Amount, Atom, Destination, Node, PlayerExpr, Pred, Ref, SetExpr, Verb, ZoneExpr,
+    Amount, Atom, Destination, Node, PlayerExpr, Pred, Ref, Resolved, SetExpr, Verb, ZoneExpr,
 };
 
 mod control;
@@ -349,20 +349,63 @@ fn kernel_set(
     zone: &ZoneExpr,
     filter: &Pred,
 ) -> Result<(Vec<ObjectId>, bool), String> {
-    let graveyards = match zone {
-        ZoneExpr::Battlefield | ZoneExpr::Exile => false,
-        ZoneExpr::Graveyards => true,
-        _ => return Err("kernel set zone has no audited evaluation".into()),
+    let objects = match resolved_kernel_set(txn, frame, None, zone, filter)? {
+        Resolved::Present(objects) => objects,
+        Resolved::Absent(_) => Vec::new(),
     };
+    Ok((objects, *zone == ZoneExpr::Graveyards))
+}
+
+/// The query predicate itself handles "you" and "your opponents".
+/// Resolve other top-level controller terms in the instruction's frame.
+fn named_controller(atom: &Atom) -> Option<&PlayerExpr> {
+    match atom {
+        Atom::ControlledBy { player }
+            if !player.is_you()
+                && !player.is_opponents_of_you()
+                && *player != PlayerExpr::EachPlayer =>
+        {
+            Some(player)
+        }
+        _ => None,
+    }
+}
+
+/// CR 608.2b,h: both direct and evaluated instructions read controllers
+/// once per set. Preserve a missing player for dependent evaluated amounts.
+fn resolved_kernel_set(
+    txn: &RulesTxn,
+    frame: &Resolving,
+    task: Option<&Task>,
+    zone: &ZoneExpr,
+    filter: &Pred,
+) -> Result<Resolved<Vec<ObjectId>>, String> {
+    if !matches!(
+        zone,
+        ZoneExpr::Battlefield | ZoneExpr::Exile | ZoneExpr::Graveyards
+    ) {
+        return Err("kernel set zone has no audited evaluation".into());
+    }
     unbound_values(filter)?;
     let entry = txn.entry(frame.stack_id)?;
     let you = entry.controller;
     // CR 608.2b,h: an illegal target supplies no information. Otherwise
     // read current or last-known facts once, before visiting candidates.
+    let mut controllers: Option<Vec<PlayerId>> = None;
     let mut comparison = None;
     let mut excluded = Vec::new();
     let mut event = None;
     for atom in &filter.0 {
+        if let Some(player) = named_controller(atom) {
+            let players = match control::denoted_players_in_frame(txn, frame, task, player)? {
+                Resolved::Present(players) => players,
+                Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
+            };
+            match &mut controllers {
+                Some(seen) => seen.retain(|p| players.contains(p)),
+                None => controllers = Some(players),
+            }
+        }
         if let Atom::SharesValue {
             characteristic,
             set,
@@ -375,7 +418,7 @@ fn kernel_set(
             let facts = match object {
                 Ref::Target { slot } => {
                     if frame.legal_targets.get(*slot as usize) != Some(&true) {
-                        return Ok((vec![], graveyards));
+                        return Ok(Resolved::Present(vec![]));
                     }
                     txn.kernel_target_facts(frame, *slot)?
                         .object()
@@ -437,13 +480,15 @@ fn kernel_set(
         })
         .collect();
     let bound;
-    let filter = if !histories.is_empty() || other || comparison.is_some() {
+    let filter = if !histories.is_empty() || other || comparison.is_some() || controllers.is_some()
+    {
         let mut resolved = filter.clone();
         resolved.0.retain(|a| {
-            !matches!(
-                a,
-                Atom::History { .. } | Atom::SharesValue { .. } | Atom::IsNot { .. }
-            )
+            named_controller(a).is_none()
+                && !matches!(
+                    a,
+                    Atom::History { .. } | Atom::SharesValue { .. } | Atom::IsNot { .. }
+                )
         });
         bound = resolved;
         &bound
@@ -454,6 +499,9 @@ fn kernel_set(
     for object in txn.state.rules.objects.values() {
         // CR 406.3: a public choice never inspects a face-down exiled card.
         if excluded.contains(&object.id)
+            || controllers
+                .as_ref()
+                .is_some_and(|players| !players.contains(&object.controller))
             || object.exiled_face_down.is_some()
             || !crate::query::matches_zone_pred(&txn.object_facts(object), you, zone, filter)
                 .is_yes()
@@ -483,7 +531,7 @@ fn kernel_set(
             objects.push(object.id);
         }
     }
-    Ok((objects, graveyards))
+    Ok(Resolved::Present(objects))
 }
 fn kernel_players(
     txn: &RulesTxn,

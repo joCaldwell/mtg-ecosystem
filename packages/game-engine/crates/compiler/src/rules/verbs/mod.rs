@@ -209,14 +209,7 @@ fn printed_target(
     requirement: TargetRequirement,
 ) -> Result<u32, Failure> {
     let controller = match crate::operands::target_occurrence(what) {
-        Ok((printed, ..)) if printed.control == Some(ast::ObjectFilterControl::ThatPlayer) => {
-            Some(referent::filter_controller(cx, printed)?)
-        }
-        Ok((printed, ..)) => printed
-            .controlled_by
-            .as_deref()
-            .map(|who| pilot_player(cx, who))
-            .transpose()?,
+        Ok((printed, ..)) => printed_controller(cx, printed, None)?,
         Err(_) => None,
     };
     // CR 601.2c: "that player" in a per-player pick is the pick's player.
@@ -445,33 +438,55 @@ fn measured_properties(
         .collect()
 }
 
+/// CR 608.2c,h: resolve the player on the printed occurrence before
+/// copying the remaining terms. Target and board filters audit it separately.
+fn printed_controller(
+    cx: &mut StepCx<'_>,
+    printed: &ast::ObjectFilter,
+    relative: Option<&PlayerExpr>,
+) -> Result<Option<PlayerExpr>, Failure> {
+    let Some(who) = printed.controlled_by.as_deref() else {
+        return (printed.control == Some(ast::ObjectFilterControl::ThatPlayer))
+            .then(|| referent::filter_controller(cx, printed))
+            .transpose();
+    };
+    if printed.control.is_some() {
+        return Err(operand("filter", "controlled_by"));
+    }
+    if let (ast::PlayerRef::They(_), Some(subject)) = (who, relative) {
+        return Ok(Some(subject.clone()));
+    }
+    pilot_player(cx, who).map(Some)
+}
+
+/// CR 608.2h: a board query without its own relative subject may name
+/// only an announced player, an event player, or the enclosing pick's player.
+/// Relative actions keep their own member and group bindings.
+fn named_board_filter(cx: &mut StepCx<'_>, printed: &ast::ObjectFilter) -> Result<Pred, Failure> {
+    let filter = pilot_filter_relative(cx, printed, None)?;
+    for atom in &filter.0 {
+        if let Atom::ControlledBy { player } = atom
+            && !player.is_target()
+            && !player.is_event_player()
+            && !matches!(player, PlayerExpr::Is { who: Ref::BoundVar { id } } if cx.pick_player == Some(*id))
+        {
+            return Err(operand("filter", "controlled_by"));
+        }
+    }
+    Ok(filter)
+}
+
 fn pilot_filter_relative(
     cx: &mut StepCx<'_>,
-    filter: &ast::ObjectFilter,
+    printed: &ast::ObjectFilter,
     relative_player: Option<&PlayerExpr>,
 ) -> Result<Pred, Failure> {
-    let printed = filter;
-    let mut filter = filter.clone();
-    let controller = match filter.control {
-        // CR 608.2c: "that player controls", the player the block account
-        // resolved the printed filter's word to.
-        Some(ast::ObjectFilterControl::ThatPlayer) => {
-            filter.control = None;
-            Some(referent::filter_controller(cx, printed)?)
-        }
-        // The account answers for the printed node, not the copy.
-        _ => {
-            filter.controlled_by = None;
-            printed
-                .controlled_by
-                .as_deref()
-                .map(|who| match (who, relative_player) {
-                    (ast::PlayerRef::They(_), Some(player)) => Ok(player.clone()),
-                    _ => pilot_player(cx, who),
-                })
-                .transpose()?
-        }
-    };
+    let controller = printed_controller(cx, printed, relative_player)?;
+    let mut filter = printed.clone();
+    if controller.is_some() {
+        filter.control = None;
+        filter.controlled_by = None;
+    }
     let relation = shared_value(printed, &mut filter, |what| {
         let object = referent::resolve(cx, what)?;
         Ok(SetExpr::One { object })
@@ -580,14 +595,39 @@ fn graveyard_filter(
     Ok(Some(SetExpr::Matching { zone, filter }))
 }
 
+/// CR 608.2h: a set naming another object or a controller needs the
+/// step's references. Keep the ordinary "for each" rules for plain filters.
+fn board_for_each(
+    cx: &mut StepCx<'_>,
+    filter: &ast::ObjectFilter,
+    factor: &ast::Amount,
+) -> Result<Amount, Failure> {
+    if filter.characteristic_relations.is_some() {
+        pilot_each_filter(cx, filter, factor, None)
+    } else if filter.controlled_by.is_some() {
+        per_count(factor, named_board_count(cx, filter)?)
+    } else {
+        lower_for_each(filter, factor, cx.context)
+    }
+}
+
+fn named_board_count(cx: &mut StepCx<'_>, of: &ast::ObjectFilter) -> Result<Amount, Failure> {
+    lower_count_with(of, cx.context, None, |filter| {
+        named_board_filter(cx, filter)
+    })
+}
+
 fn pilot_each_filter(
     cx: &mut StepCx<'_>,
     filter: &ast::ObjectFilter,
     factor: &ast::Amount,
     subject: Option<&PlayerExpr>,
 ) -> Result<Amount, Failure> {
+    per_count(factor, pilot_count(cx, filter, subject)?)
+}
+
+fn per_count(factor: &ast::Amount, count: Amount) -> Result<Amount, Failure> {
     let factor = fixed_positive_amount(factor)?;
-    let count = pilot_count(cx, filter, subject)?;
     Ok(if factor == Quantity::from(1) {
         count
     } else {

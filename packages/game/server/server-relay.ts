@@ -6,7 +6,7 @@ import { gunzipSync } from "node:zlib";
 import type { ApplicationPorts, ApplicationUpgrade } from "@mtg-ecosystem/deck-builder/application";
 import type { GameIdentity, GameServerAdapters, NativeGameAdapter } from "../shared/contracts.ts";
 import { acceptWebSocket, refuseUpgrade, type WebSocketPeer } from "./websocket.ts";
-import { CLOSE, parseHello, RELAY_LIMITS, validRemoteSeat, type Hello, type RelayOperation, type ServerRelease } from "./relay-protocol.ts";
+import { CLOSE, parseHello, RELAY_LIMITS, validRemoteSeat, type Hello, type RelayOperation, type ServerRelease, type SiteMessage } from "./relay-protocol.ts";
 
 interface Connection {
   server: string;
@@ -15,7 +15,7 @@ interface Connection {
   hello?: Hello;
   greeted?: boolean;
   adapter?: NativeGameAdapter;
-  pending: Map<number, { resolve(value: unknown): void; reject(error: Error): void }>;
+  pending: Map<number, { op: RelayOperation; resolve(value: unknown): void; reject(error: Error): void }>;
   next: number;
   heard: number;
   tokens: number;
@@ -27,6 +27,8 @@ export interface ServerRelayOptions {
   /** The published download a server needs when this site launches no game
    * on its identity; null until one is published. */
   release?: ServerRelease | null;
+  /** Read this host's persisted live games under the site SQL reservation. */
+  updateBlocked(server: string, user: number): boolean;
   /** A server finished its hello; its games can resume. */
   online?(server: string): void;
   now?: () => number;
@@ -61,11 +63,25 @@ export function createServerRelay(ports: ApplicationPorts, options: ServerRelayO
     for (const waiter of connection.pending.values()) waiter.reject(failure());
     connection.pending.clear();
   };
+  // Recovery may not have sent any ensure yet. The saved records and
+  // outstanding operations together cover both sides of a launch or stop.
+  function offer(connection: Connection, hello: Hello): SiteMessage {
+    const required = !qualified(hello);
+    const waiting_for_games = required && !!options.release && (options.updateBlocked(connection.server, connection.user)
+      || [...connection.pending.values()].some(({ op }) => op === "admit" || op === "ensure" || op === "stop"));
+    return { type: "update", required, waiting_for_games, release: required && !waiting_for_games ? options.release ?? null : null };
+  }
   const heartbeat = setInterval(() => void (async () => {
     for (const connection of [...connections]) {
       if (now() - connection.heard > limits.silence_ms) { connection.peer.close(1001, "silent"); continue; }
       // Removing a server revokes its key; an open connection learns it here.
-      if (connection.hello && !await ports.sql(() => ports.servers.exists(connection.server))) { connection.peer.close(CLOSE.revoked, "removed"); continue; }
+      const hello = connection.hello;
+      if (hello) {
+        const update = await ports.sql(() => !ports.servers.exists(connection.server) ? false :
+          !qualified(hello) && options.release ? offer(connection, hello) : null);
+        if (update === false) { connection.peer.close(CLOSE.revoked, "removed"); continue; }
+        if (update) connection.peer.send(JSON.stringify(update));
+      }
       connection.peer.send(JSON.stringify({ type: "ping" }));
     }
   })().catch(() => {}), limits.heartbeat_ms);
@@ -83,7 +99,7 @@ export function createServerRelay(ports: ApplicationPorts, options: ServerRelayO
       };
       signal.addEventListener("abort", abort, { once: true });
       const settle = <T>(done: (value: T) => void) => (value: T) => { signal.removeEventListener("abort", abort); connection.pending.delete(id); done(value); };
-      connection.pending.set(id, { resolve: settle(resolve), reject: settle(reject) });
+      connection.pending.set(id, { op, resolve: settle(resolve), reject: settle(reject) });
       if (!connection.peer.send(JSON.stringify({ type: "request", id, op, args }))) connection.pending.get(id)?.reject(failure());
     });
   }
@@ -125,8 +141,8 @@ export function createServerRelay(ports: ApplicationPorts, options: ServerRelayO
       connection.greeted = true;
       const hello = parseHello(message);
       if (!hello) return connection.peer.close(CLOSE.protocol, "hello");
-      return void ports.sql(() => { ports.servers.connected(connection.server, hello.server_version); return ports.servers.exists(connection.server); }).then(exists => {
-        if (!exists) return connection.peer.close(CLOSE.revoked, "removed");
+      return void ports.sql(() => { ports.servers.connected(connection.server, hello.server_version); return ports.servers.exists(connection.server) ? offer(connection, hello) : null; }).then(update => {
+        if (!update) return connection.peer.close(CLOSE.revoked, "removed");
         if (!connection.peer.open) return;
         const others = [...online.values()].filter(c => c.user === connection.user && c.server !== connection.server).length;
         if (others >= limits.servers_per_owner) return connection.peer.close(CLOSE.limit, "servers");
@@ -137,8 +153,7 @@ export function createServerRelay(ports: ApplicationPorts, options: ServerRelayO
         if (previous) { previous.peer.close(CLOSE.replaced, "replaced"); drop(previous); }
         // The Servers page reads Update required from this same build; a
         // server forgets any offer it saved when told none is required.
-        const required = !qualified(hello);
-        connection.peer.send(JSON.stringify({ type: "update", required, release: required ? options.release ?? null : null }));
+        connection.peer.send(JSON.stringify(update));
         options.online?.(connection.server);
       }, () => connection.peer.close(1011, "unavailable"));
     }

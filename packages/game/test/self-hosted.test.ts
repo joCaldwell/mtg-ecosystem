@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
+import { promisify } from "node:util";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -12,7 +13,7 @@ import { OWNER } from "../../deck-builder/test/actors.ts";
 import { gameApplication } from "../server/index.ts";
 import { runBridge } from "../server/self-hosted-bridge.ts";
 import { parseHello, RELAY_LIMITS, validRemoteSeat, type ServerRelease } from "../server/relay-protocol.ts";
-import { installRelease, payloadDigest, readArchive, verifyInstall, verifyPackage } from "../server/self-hosted-update.ts";
+import { installRelease, payloadDigest, prepareInstall, readArchive, verifyInstall, verifyPackage } from "../server/self-hosted-update.ts";
 import type { GameIdentity, GameRecord, GameServersView, NativeGameAdapter, NativeGameStatus } from "../shared/contracts.ts";
 
 const identity: GameIdentity = { catalog_sha256: "b".repeat(64), profile: "fixture", engine_build_id: "fixture-engine", server_build_id: "fixture-server" };
@@ -60,10 +61,10 @@ async function fixture(limits: Partial<Record<keyof typeof RELAY_LIMITS, number>
   app.startApplication();
   const relay = new URL("/api/servers/relay", base); relay.protocol = "ws:";
   const bridges = new Set<AbortController>();
-  const logs: string[] = [], updates: [boolean, ServerRelease | null][] = [];
+  const logs: string[] = [], updates: [boolean, ServerRelease | null, boolean][] = [];
   function connect(bridgeKey = key, adapter = local) {
     const stop = new AbortController(); bridges.add(stop);
-    const done = runBridge({ relay, key: bridgeKey, adapter, human_origin: HUMAN, server_version: "0.1.0", platform: "Linux x64", log: line => logs.push(line), payload_sha256: null, update: (required, release) => updates.push([required, release]),
+    const done = runBridge({ relay, key: bridgeKey, adapter, human_origin: HUMAN, server_version: "0.1.0", platform: "Linux x64", log: line => logs.push(line), payload_sha256: null, update: (required, release, waiting) => updates.push([required, release, waiting]),
       revoked: async () => (await fetch(base + "/api/servers/pairing", { headers: { Authorization: `Bearer ${bridgeKey}` } })).status === 401 }, stop.signal);
     return { stop: () => { stop.abort(); return done; }, done };
   }
@@ -188,7 +189,10 @@ test("think time runs on the site's clock, whatever the server's clock says", as
 });
 
 test("the Servers view shows status and games; pause, restart and remove act on one server", async () => {
-  const f = await fixture();
+  const release = { build: "a".repeat(40), release: 100, bytes: 123, sha256: "d".repeat(64),
+    url: "https://github.com/joCaldwell/mtg-ecosystem/releases/download/server-aaaaaaaaaaaa/multiverse-server-linux-x64.tar.gz" };
+  const site = { qualified: true, release };
+  const f = await fixture({ heartbeat_ms: 50 }, site);
   try {
     const view = async () => await f.api("/api/games/servers").then(r => r.json()) as GameServersView;
     const other = f.pair("Laptop");
@@ -226,8 +230,14 @@ test("the Servers view shows status and games; pause, restart and remove act on 
     assert.ok(f.stops.filter(r => r === "shutdown").length > shutdowns);
     await until(async () => (await den()).status === "online" && f.record(id).state === "active", "back after restart");
 
-    // Removing a server ends its games, a paused one included, with no result.
+    // The relay withholds the download during play, then offers it without
+    // a reconnect once the seats stop. A paused game can stay on disk.
+    site.qualified = false;
+    await until(() => f.updates.at(-1)?.[2] === true, "update on hold");
+    assert.deepEqual(f.updates.at(-1), [true, null, true]);
     await f.api(`/api/games/servers/${f.server.id}/pause`, { method: "POST", body: "{}" });
+    await until(() => !!f.updates.at(-1)?.[1], "update offered");
+    assert.deepEqual(f.updates.at(-1), [true, release, false]);
     assert.equal((await f.api(`/api/servers/${f.server.id}`, { method: "DELETE" })).status, 200);
     await until(() => f.record(id).state === "interrupted", "removal ends the paused game");
     assert.equal(f.record(id).outcome, null);
@@ -286,15 +296,22 @@ const sha = (bytes: string | Buffer) => createHash("sha256").update(bytes).diges
 function pack(dir: string, name: string, build: string, release: number, marker: string, tamper?: (root: string) => void, tarArgs: string[] = []) {
   const root = join(dir, name, "multiverse-server");
   mkdirSync(join(root, "bin"), { recursive: true });
-  writeFileSync(join(root, "marker"), marker); writeFileSync(join(root, "bin/mtg-server"), `engine ${marker}`);
-  const files = ["bin/mtg-server", "marker"].map(path => ({ path, sha256: sha(readFileSync(join(root, path))) }));
+  mkdirSync(join(root, "app"));
+  writeFileSync(join(root, "marker"), marker);
+  writeFileSync(join(root, "multiverse-server"), "launcher", { mode: 0o755 });
+  writeFileSync(join(root, "bin/mtg-server"), `engine ${marker}`, { mode: 0o755 });
+  writeFileSync(join(root, "bin/node"), `#!/bin/sh\nexec "${process.execPath}" "$@"\n`, { mode: 0o755 });
+  writeFileSync(join(root, "app/self-hosted-main.mjs"), marker === "old"
+    ? 'process.on("disconnect", () => process.exit()); process.send({type:"offer", release:JSON.parse(process.argv[2])});'
+    : 'console.log(process.cwd()); process.send({type:"offer", release:null});');
+  const files = ["bin/mtg-server", "marker", "multiverse-server", "bin/node", "app/self-hosted-main.mjs"].map(path => ({ path, sha256: sha(readFileSync(join(root, path))) }));
   writeFileSync(join(root, "build.json"), JSON.stringify({ build, release, identity, payload_sha256: payloadDigest(files), node: "26.11.1", files }));
   tamper?.(root);
   execFileSync("tar", ["--format=ustar", ...tarArgs, "-czf", join(dir, `${name}.tgz`), "-C", join(dir, name), "multiverse-server"]);
   return readFileSync(join(dir, `${name}.tgz`));
 }
 
-test("an update installs only a newer download whose checksum the site gave and whose files match build.json", async () => {
+test("the supervisor verifies the offered archive and restarts in place with the previous build intact", async () => {
   const dir = mkdtempSync(join(tmpdir(), "mv-update-"));
   const build = "d".repeat(40);
   const archives = new Map<string, Buffer>([
@@ -309,23 +326,34 @@ test("an update installs only a newer download whose checksum the site gave and 
   await new Promise<void>(resolve => http.listen(0, "127.0.0.1", resolve));
   const address = http.address(); assert.ok(address && typeof address !== "string");
   const offer = (name: string) => ({ build, release: 2_000, url: `http://127.0.0.1:${address.port}/${name}.tar.gz`, sha256: sha(archives.get(name)!), bytes: archives.get(name)!.length });
-  const old = pack(dir, "installed", "c".repeat(40), 1_000, "old");
+  pack(dir, "installed", "c".repeat(40), 1_000, "old");
   const root = join(dir, "multiverse-server");
   execFileSync("tar", ["-xzf", join(dir, "installed.tgz"), "-C", dir]);
-  assert.ok(old.length > 0);
-  const current = verifyInstall(root);
+  const current = verifyInstall(root), inode = statSync(root).ino, launcher = statSync(join(root, "multiverse-server")).ino;
+  prepareInstall(root, root, current);
+  const active = join(root, "current");
   try {
     const good = offer("good");
     for (const [wrong, why] of [[{ sha256: "0".repeat(64) }, /does not match/], [{ bytes: good.bytes - 1 }, /larger/], [{ build: "e".repeat(40) }, /different build/],
       [{ release: 1_000 }, /not newer/], [offer("link"), /link or special/], [offer("extra"), /does not list/], [offer("edited"), /marker does not match/],
       [offer("dotdot"), /unexpected path/], [offer("gnu"), /corrupt tar header|link or special/]] as const) {
-      await assert.rejects(installRelease(root, current, { ...good, ...wrong }, AbortSignal.timeout(5_000), () => {}), why);
-      assert.equal(readFileSync(join(root, "marker"), "utf8"), "old");
+      await assert.rejects(installRelease(root, current, { ...good, ...wrong }, AbortSignal.timeout(5_000)), why);
+      assert.equal(readFileSync(join(active, "marker"), "utf8"), "old");
     }
-    assert.equal(await installRelease(root, current, good, AbortSignal.timeout(5_000), () => {}), null);
-    assert.equal(readFileSync(join(root, "marker"), "utf8"), "new");
-    assert.equal(verifyInstall(root).release, 2_000);
-    assert.ok(!existsSync(join(dir, ".multiverse-server-previous")) && !existsSync(join(dir, ".multiverse-server-dddddddddddd")));
+    // Use a separate foreground supervisor with its cwd inside the install.
+    const run = join(dir, "run.mjs");
+    writeFileSync(run, `
+      import { supervise } from "${new URL("../server/self-hosted-supervisor.ts", import.meta.url)}";
+      import { verifyInstall } from "${new URL("../server/self-hosted-update.ts", import.meta.url)}";
+      import { realpathSync } from "node:fs";
+      process.exitCode = await supervise(process.cwd(), realpathSync("current"), verifyInstall("current"), "update.json");
+    `);
+    const { stdout } = await promisify(execFile)(process.execPath, [run, JSON.stringify(good)], { cwd: root, timeout: 10_000 });
+    assert.ok(stdout.split("\n").includes(root));
+    assert.equal(statSync(root).ino, inode);
+    assert.equal(statSync(join(root, "multiverse-server")).ino, launcher);
+    assert.equal(verifyInstall(active).release, 2_000);
+    assert.equal(verifyInstall(join(root, "builds", current.build)).release, 1_000);
     // publish reads the same build.json from the archive's bytes.
     assert.equal(verifyPackage(readArchive(archives.get("good")!)).build, build);
   } finally { http.close(); rmSync(dir, { recursive: true, force: true }); }

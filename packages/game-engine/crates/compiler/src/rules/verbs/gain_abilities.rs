@@ -144,7 +144,7 @@ pub(super) fn lower(
 
 fn object_recipient(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<SetExpr, Failure> {
     Ok(if is_set(what) {
-        lower_board_set(what, cx.context)?
+        referent::board_set(cx, what)?
     } else if crate::references::names_source(what) && cx.context != Context::Spell {
         SetExpr::source()
     } else if let Some(set) = card_result::counted_group(cx, what) {
