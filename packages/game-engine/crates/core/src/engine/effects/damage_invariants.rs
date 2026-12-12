@@ -203,6 +203,12 @@ fn validate_fact_counters(fact: &ObjectBefore) -> Result<(), String> {
 }
 
 fn validate_fact_identity(txn: &RulesTxn, fact: &ObjectBefore) -> Result<(), String> {
+    history_query::validate_receipt(
+        txn,
+        fact.object,
+        fact.zone,
+        fact.completion_costs.as_deref(),
+    )?;
     let seats = txn.state.rules.players.len();
     if !fact.designations.valid(fact.zone, seats)
         || !fact.effective_designations.valid(fact.zone, seats)

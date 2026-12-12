@@ -360,6 +360,7 @@ fn new_zone_object(
 ) -> Object {
     Object {
         entry_selection: None,
+        completion_costs: None,
         id,
         controller,
         default_controller: controller,
@@ -598,6 +599,23 @@ fn apply_entry_replacements(
     for (kind, count) in modifiers.counters {
         counters.entry(kind.clone()).or_default().add(count);
     }
+    // CR 400.7d, 707.10: only the spell that became this permanent
+    // supplies its choices. A spell copy has choices without a cast.
+    if let Some(id) = modifiers.resolving_spell {
+        let spell = txn.entry(id)?;
+        if spell.source == Some(previous)
+            && spell.kind.is_spell()
+            && txn.stack_entry_complete(spell)
+            && spell
+                .selected_additional_costs
+                .as_ref()
+                .is_some_and(|costs| !costs.is_empty())
+        {
+            entrant.completion_costs = Some(Box::new(
+                history_query::CompletedSpell::from_entry(txn, spell)?.costs,
+            ));
+        }
+    }
     own_entry_statics(
         txn,
         previous,
@@ -672,7 +690,6 @@ fn own_entry_statics(
                         ..
                     }
                     | StaticEffect::EntersWithAnnouncedXCounters { .. }
-                    | StaticEffect::EntersWithCostCounters { .. }
                     | StaticEffect::ChooseOnEntry { .. }
             )
         })
@@ -725,7 +742,7 @@ fn own_entry_statics(
             } => {
                 if let Some(condition) = condition {
                     // CR 400.7d, 614.12: only this entrant's spell can
-                    // supply a cast. A copy that was never cast has no row.
+                    // supply a cast. Spell copies carry choices without a cast.
                     let (query, positive) = condition
                         .entry_cast_test()
                         .ok_or("invalid entry counter condition")?;
@@ -739,6 +756,7 @@ fn own_entry_statics(
                         query,
                         history_query::HistoryContext {
                             cast,
+                            entrant: Some(entrant),
                             ..history_query::HistoryContext::for_controller(entrant.controller)
                         },
                     )?;
@@ -762,30 +780,6 @@ fn own_entry_statics(
                     .transpose()?
                     .and_then(|spell| spell.x.clone())
                     .unwrap_or_default();
-                (kind, count)
-            }
-            StaticEffect::EntersWithCostCounters {
-                kind,
-                count,
-                identity,
-                per_payment,
-            } => {
-                let selected = modifiers
-                    .resolving_spell
-                    .map(|id| txn.entry(id))
-                    .transpose()?
-                    .filter(|spell| txn.stack_entry_complete(spell))
-                    .and_then(|spell| spell.selected_additional_costs.as_ref());
-                let times = selected
-                    .into_iter()
-                    .flatten()
-                    .filter(|cost| *cost == identity)
-                    .count();
-                let times = if *per_payment { times } else { times.min(1) };
-                let mut count = count.clone();
-                count.multiply(&Quantity::from(
-                    i64::try_from(times).map_err(|_| "entry cost count exceeds selection limit")?,
-                ));
                 (kind, count)
             }
             _ => continue,

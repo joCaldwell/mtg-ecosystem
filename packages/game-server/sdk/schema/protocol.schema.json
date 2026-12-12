@@ -1191,6 +1191,24 @@
         "oneOf": [
           {
             "additionalProperties": false,
+            "description": "CR 400.7d, 607.2i: payments of this source's linked repeatable cost.",
+            "properties": {
+              "amount": {
+                "const": "cost_payments",
+                "type": "string"
+              },
+              "identity": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "amount",
+              "identity"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "properties": {
               "amount": {
                 "const": "history",
@@ -5600,6 +5618,24 @@
       },
       "Amount": {
         "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "CR 400.7d, 607.2i: payments of this source's linked repeatable cost.",
+            "properties": {
+              "amount": {
+                "const": "cost_payments",
+                "type": "string"
+              },
+              "identity": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "amount",
+              "identity"
+            ],
+            "type": "object"
+          },
           {
             "additionalProperties": false,
             "properties": {
@@ -16420,40 +16456,6 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 400.7d, 614.12: read one declared cost on the spell this\npermanent resolves from. Other entries have no payment to read.",
-            "properties": {
-              "enters_with_cost_counters": {
-                "additionalProperties": false,
-                "properties": {
-                  "count": {
-                    "$ref": "#/definitions/ExactQuantity"
-                  },
-                  "identity": {
-                    "type": "string"
-                  },
-                  "kind": {
-                    "$ref": "#/definitions/CounterKind"
-                  },
-                  "per_payment": {
-                    "type": "boolean"
-                  }
-                },
-                "required": [
-                  "kind",
-                  "count",
-                  "identity",
-                  "per_payment"
-                ],
-                "type": "object"
-              }
-            },
-            "required": [
-              "enters_with_cost_counters"
-            ],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
             "properties": {
               "continuous": {
                 "additionalProperties": false,
@@ -19346,6 +19348,24 @@
     "definitions": {
       "Amount": {
         "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "CR 400.7d, 607.2i: payments of this source's linked repeatable cost.",
+            "properties": {
+              "amount": {
+                "const": "cost_payments",
+                "type": "string"
+              },
+              "identity": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "amount",
+              "identity"
+            ],
+            "type": "object"
+          },
           {
             "additionalProperties": false,
             "properties": {
@@ -24213,6 +24233,24 @@
       },
       "Amount": {
         "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "CR 400.7d, 607.2i: payments of this source's linked repeatable cost.",
+            "properties": {
+              "amount": {
+                "const": "cost_payments",
+                "type": "string"
+              },
+              "identity": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "amount",
+              "identity"
+            ],
+            "type": "object"
+          },
           {
             "additionalProperties": false,
             "properties": {
@@ -37895,40 +37933,6 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 400.7d, 614.12: read one declared cost on the spell this\npermanent resolves from. Other entries have no payment to read.",
-            "properties": {
-              "enters_with_cost_counters": {
-                "additionalProperties": false,
-                "properties": {
-                  "count": {
-                    "$ref": "#/definitions/ExactQuantity"
-                  },
-                  "identity": {
-                    "type": "string"
-                  },
-                  "kind": {
-                    "$ref": "#/definitions/CounterKind"
-                  },
-                  "per_payment": {
-                    "type": "boolean"
-                  }
-                },
-                "required": [
-                  "kind",
-                  "count",
-                  "identity",
-                  "per_payment"
-                ],
-                "type": "object"
-              }
-            },
-            "required": [
-              "enters_with_cost_counters"
-            ],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
             "properties": {
               "continuous": {
                 "additionalProperties": false,
@@ -44007,6 +44011,24 @@
       },
       "Amount": {
         "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "CR 400.7d, 607.2i: payments of this source's linked repeatable cost.",
+            "properties": {
+              "amount": {
+                "const": "cost_payments",
+                "type": "string"
+              },
+              "identity": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "amount",
+              "identity"
+            ],
+            "type": "object"
+          },
           {
             "additionalProperties": false,
             "properties": {
@@ -57731,40 +57753,6 @@
             },
             "required": [
               "enters_with_announced_x_counters"
-            ],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "description": "CR 400.7d, 614.12: read one declared cost on the spell this\npermanent resolves from. Other entries have no payment to read.",
-            "properties": {
-              "enters_with_cost_counters": {
-                "additionalProperties": false,
-                "properties": {
-                  "count": {
-                    "$ref": "#/definitions/ExactQuantity"
-                  },
-                  "identity": {
-                    "type": "string"
-                  },
-                  "kind": {
-                    "$ref": "#/definitions/CounterKind"
-                  },
-                  "per_payment": {
-                    "type": "boolean"
-                  }
-                },
-                "required": [
-                  "kind",
-                  "count",
-                  "identity",
-                  "per_payment"
-                ],
-                "type": "object"
-              }
-            },
-            "required": [
-              "enters_with_cost_counters"
             ],
             "type": "object"
           },

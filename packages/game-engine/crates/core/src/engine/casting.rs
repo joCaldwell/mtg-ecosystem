@@ -797,6 +797,7 @@ fn proposal_values<'a>(
 ) -> Result<std::borrow::Cow<'a, Characteristics>, String> {
     let spell = Object {
         entry_selection: None,
+        completion_costs: None,
         id: ObjectId { face, ..object.id },
         controller: player,
         face_down: face_down.then_some(FaceDown::Cast),

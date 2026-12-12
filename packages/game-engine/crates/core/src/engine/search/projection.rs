@@ -370,6 +370,8 @@ pub(super) struct BattlefieldHistory {
         skip_serializing_if = "mtg_view::ObjectDesignations::is_empty"
     )]
     pub(super) designations: mtg_view::ObjectDesignations,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) completion_costs: Option<Box<CompletionCosts>>,
     pub(super) battlefield_entry_turn: Option<u64>,
     pub(super) keyword_timestamp: Option<u64>,
     pub(super) keyword_rank: u8,
@@ -624,6 +626,7 @@ fn project_sampled_world(
                 attachment_timestamp: object.attachment_timestamp,
                 battlefield_entry_timestamp: object.battlefield_entry_timestamp,
                 designations: object.designations.clone(),
+                completion_costs: object.completion_costs.clone(),
                 battlefield_entry_turn: object.battlefield_entry_turn,
                 keyword_timestamp: object.keyword_timestamp,
                 keyword_rank: object.keyword_rank,

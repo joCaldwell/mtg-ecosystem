@@ -276,6 +276,9 @@ pub enum EventGroup {
 pub struct ObjectBefore {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub entry_selection: Option<EntrySelection>,
+    /// CR 400.7d, 607.2i: choices of the spell that became this permanent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub completion_costs: Option<Box<history_query::CompletionCosts>>,
     /// CR 701.27a: the object's transform count (`Object::transforms`).
     #[serde(default, skip_serializing_if = "state::is_zero_count")]
     pub transforms: u32,
@@ -383,6 +386,7 @@ impl ObjectBefore {
             designations,
             effective_designations: _,
             entry_selection,
+            completion_costs,
             transforms,
             face_down,
             copy,
@@ -421,6 +425,7 @@ impl ObjectBefore {
         Object {
             designations,
             entry_selection,
+            completion_costs,
             hideaway,
             exiled_face_down,
             phased_out,
