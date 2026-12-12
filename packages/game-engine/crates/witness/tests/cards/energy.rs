@@ -39,7 +39,7 @@ fn energy_payments() {
                 record!("68e1f7e0-a9b3-437f-8086-0c0cb85f2880"),
             ],
             "any; 0B Conversion Apparatus; 0B Krark-Clan Ironworks; 0H Colossal Dreadmaw; 0B Island*3; libs Forest*5",
-            "use 0 pay=3..=5; to_main 1; to_main 0; chk energy 0=3; cast 2; mana 0; pick 1; req; recover; chk energy 0=0; pick 1; req; chk mana 0=W:2,U:1; mana 1; pickc 0; req; recover; chk zone 0=G0; finish_undo; req; recover",
+            "use 0 pay=3..=5; to_main 1; to_main 0; chk energy 0=3; cast 2; mana 0; pick 1; req; recover; chk energy 0=0; cols W,W,U; req; chk mana 0=W:2,U:1; mana 1; pickc 0; req; recover; chk zone 0=G0; finish_undo; req; recover",
             "mana 0=-; energy 0=3; zone 0=B; tap 0=n; zone 2=H0",
         ),
         (

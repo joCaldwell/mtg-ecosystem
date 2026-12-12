@@ -5,8 +5,8 @@ import { useInbox } from "../../app/Inbox.tsx";
 import { useIsPhone } from "../../app/breakpoints.ts";
 import { APP_TITLE, href, navigate } from "../../app/routes.ts";
 import { ago } from "../../domain/time.ts";
-import { Avatar, DeckCard, DeckGrid, DeckPlate } from "../../mtg/index.ts";
-import { Button, ButtonLink, ConfirmDialog, EmptyState, ErrorLine, ErrorPanel, Loading, Menu, type MenuItem, Page, Stack, Tabs, Text, TextArea, useToast } from "../../ui/index.ts";
+import { Avatar, DeckCard, DeckGrid, DeckArt } from "../../mtg/index.ts";
+import { Button, ButtonLink, ConfirmDialog, EmptyState, ErrorLine, ErrorPanel, Loading, Menu, type MenuItem, Page, Stack, Tabs, Text, TextArea, Toolbar, ToolbarSeparator, useToast } from "../../ui/index.ts";
 import { ReportDialog, type ReportTarget } from "../safety/SafetyMenu.tsx";
 import { InviteDialog } from "./InviteDialog.tsx";
 import { PlaygroupDialog } from "./PlaygroupDialog.tsx";
@@ -62,19 +62,21 @@ function Group({ group, reload }: { group: Playgroup; reload: () => void }) {
     { id: "leave", label: "Leave playgroup…", tone: "cut", separated: true, onSelect: () => setOpen("leave") },
   ];
   const others = group.members.length - 1;
-  return <>
-    <section className={`${styles.hero} ${group.banner ? "" : styles.plain}`} aria-labelledby="playgroup-title">
-      {group.banner && <DeckPlate cards={[group.banner]} identity="" priority="high" named />}
-      <div className={styles.who}>
-        <h1 id="playgroup-title">{group.name}</h1>
-        <p className={styles.meta}>{group.members.length === 1 ? "1 member" : `${group.members.length} members`}, {group.is_owner ? "yours" : `run by ${group.owner}`}</p>
-        <div className={styles.acts}>
-          {/* Play seats one person against bots; it can't seat the group yet, so the label says so. */}
-          <ButtonLink size={size} variant="primary" href={href({ page: "play" })}>Play vs bots</ButtonLink>
-          <Button size={size} onClick={() => setOpen("invite")}>Invite</Button>
-          <Menu icon="more" label="More" size={size} align="end" items={menu} />
-        </div>
-      </div>
+  const identity = <div className={styles.who}>
+    <h1 id="playgroup-title">{group.name}</h1>
+    <p className={styles.meta}>{others ? `${group.members.length} members` : "1 member"} · {group.is_owner ? "You own this group" : `Hosted by ${group.owner}`}</p>
+    <Toolbar label="Playgroup actions" className={styles.actions}>
+      <Button size={size} variant="primary" onClick={() => setOpen("invite")}>Invite</Button>
+      <ButtonLink size={size} variant="ghost" href={href({ page: "play" })}>Play vs bots</ButtonLink>
+      <ToolbarSeparator />
+      <Menu icon="more" label="More" variant="ghost" size={size} align="end" items={menu} />
+    </Toolbar>
+  </div>;
+  return <div className={styles.detail}>
+    <section className={styles.hero} aria-labelledby="playgroup-title">
+      {group.banner ? <DeckArt variant="banner" cards={[group.banner]} priority="high" named>
+        <div className={styles.fade}>{identity}</div>
+      </DeckArt> : identity}
     </section>
     <div className={styles.body}>
       <div>
@@ -89,7 +91,7 @@ function Group({ group, reload }: { group: Playgroup; reload: () => void }) {
               you={group.members.find(m => m.you)?.handle} />)}</ul>}
         </> : group.decks.length === 0
           ? <EmptyState icon="decks" title="No playgroup decks yet" />
-          : <DeckGrid>{group.decks.map(d => <DeckCard key={d.slug} name={d.name} href={href({ page: "shared", slug: d.slug })}
+          : <DeckGrid view="panorama">{group.decks.map(d => <DeckCard key={d.slug} name={d.name} href={href({ page: "shared", slug: d.slug })}
             art={d.commander_art} identity={d.color_identity} commanders={d.commander_art.map(c => c.name).join(" + ") || <Text tone="faint">No commander yet</Text>}>
             {d.card_count !== 100 && <span data-wide>{d.card_count} of 100</span>}
             <span data-end>{d.owner}</span>
@@ -129,7 +131,7 @@ function Group({ group, reload }: { group: Playgroup; reload: () => void }) {
     </ConfirmDialog>}
     {open && typeof open === "object" && "report" in open && <ReportDialog target={open.report} onClose={() => setOpen(null)}
       onReported={() => { setOpen(null); toast("Reported. An admin will review it."); }} />}
-  </>;
+  </div>;
 }
 
 function Composer({ group, onPosted }: { group: Playgroup; onPosted: () => void }) {

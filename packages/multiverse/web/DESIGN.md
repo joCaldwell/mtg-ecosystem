@@ -28,7 +28,7 @@ Kind: Architecture.
 - Narrow screens and touch tablets use touch targets; the sheet is the touch form.
 - The black rail pairs icons with labels, highlights the current row and keeps ivory counts. Deck shortcuts follow, with the avatar, handle and sign-out action at the foot. A phone has a top bar (mark, section, Inbox count) and bottom tabs: Home, Decks, Browse, Groups, Play.
 - Single-level folders, their order and expansion are private owner preferences shared by the rail and My decks. Search reveals collapsed matches temporarily. Filing any deck, including an archived one, leaves its data and sharing unchanged. Removing a folder keeps its decks.
-- Nav order: Home, My decks, Browse, Playgroups, Play, Inbox, Memories, Activity, Settings, then decks. Playgroups shows once you are in one or invited; Inbox while something waits; Memories and Activity once an agent is connected or they hold something; the open page keeps its item. Signed out, the rail is Home, Browse, Play and Sign in.
+- Nav order: Home, My decks, Browse, Playgroups, Play, Inbox, Memories, Activity, Settings, then decks. Playgroups is always visible when signed in; Inbox shows while something waits; Memories and Activity once an agent is connected or they hold something; the open page keeps its item. Signed out, the rail is Home, Browse, Play and Sign in.
 - Deck panel views follow the same rule: Memories with an agent or content; Power, Checks and History once the deck holds more than its commander.
 - Direct sign-in, registration and private links use a full-screen glass form over credited art. In-page actions open the same form in a centered dialog. Agents are reached only from Settings ▸ Connections and a deck's More ▸ Work with an AI agent.
 
@@ -63,11 +63,11 @@ Stored, credited card art only (`cards.scryfall.io/art_crop/` with nonblank arti
 
 - **Home** scales credited art behind the selected deck and fades it into the page. Only signed-in owners see deck stats. Visitors choose from public decks.
 - **Plate** (`DeckPlate`): art in a mat at its own size (at most 626px wide), never upscaled, dimmed or faded; the mat is the deck's identity colours at `--plate-mat` over the surface, with one hairline; the artist sits in a glass pill.
-- **Deck cards**: My decks and profiles share 4:3 covers with titles over commander art. Browse keeps the title and price below a wide crop. Each remembers its own compact view. Playgroups use plates. Keep agent state off cards.
+- **Deck cards**: My decks and profiles share 4:3 covers with titles over commander art. Browse keeps the title and price below a wide crop. Each remembers its own compact view. Playgroups use the Browse layout. Keep agent state off cards.
 - **Public deck page**: a side column of borderless cover with the name over its fade, "Rowan Ellis's deck", one facts line (identity, cards, bracket, price), thesis and actions, beside the list grouped by type. On a phone the list follows the lead and long groups fold to their first rows.
 - **Deck editor**: the header keeps the editor's structure (title row, add bar and filters, list, tabbed panel): the serif name, the commander, one facts line (identity, price, power) and unboxed counts of cards and checks on a gold-to-black fade, with the commander's art at native size on the right fading into it; it folds to one sans line as the list scrolls. The phone deck uses a plate head.
 - **Profiles** keep a wide banner undimmed behind a glass name panel. Without a banner the identity stands alone.
-- **Plate heads** (playgroup, join link): the plate (at most 440px, 320px on a tablet, full width on a phone) beside a serif name, one facts line in commas, then actions. Without a banner the name stands alone.
+- **Playgroup banners**: borderless credited art, a fade under the name and a glass toolbar with Invite first. Without art the name and actions stand alone. Invite previews show the same banner above the details.
 - **Playgroups**: the list is rows between rules (thumbnail, name, facts). The feed, composer and members sit open between rules; the composer is one growing field with Post beside it.
 - **Settings**: sections between rules under sentence-case heads; Connections always links Memories and Activity under "Agent work", even while the rail hides them.
 - `DeckArt` keeps the bands behind content: editor, feature, backdrop and strip.

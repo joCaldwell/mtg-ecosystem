@@ -929,6 +929,7 @@ fn facts_pred(filter: &Pred, depth: usize, subject: Subject) -> bool {
             | Atom::NotLegendary
             | Atom::Basic
             | Atom::NotBasic
+            | Atom::ManaCostX {}
             | Atom::Color { .. }
             | Atom::NotColor { .. } => true,
             Atom::AnyType { kinds } => !kinds.is_empty(),
@@ -1043,6 +1044,7 @@ fn permanent_atom(atom: &Atom) -> bool {
         | Atom::NotLegendary
         | Atom::Basic
         | Atom::NotBasic
+        | Atom::ManaCostX {}
         | Atom::Named { .. }
         | Atom::NotNamed { .. }
         | Atom::Color { .. }

@@ -1,5 +1,5 @@
+import { useState } from "react";
 import { useFolders } from "../../app/Folders.tsx";
-import { lazy, Suspense, useState, type ReactNode } from "react";
 import { api, errorWords, type DeckSummary } from "../../api/client.ts";
 import { useQuery } from "../../api/useQuery.ts";
 import { useSession } from "../../app/Session.tsx";
@@ -15,35 +15,27 @@ import { HomeShowcase } from "./HomeShowcase.tsx";
 import { RecentlyShared } from "./RecentlyShared.tsx";
 import styles from "./HomePage.module.css";
 
-const PlaygroupDialog = lazy(() => import("../playgroups/index.ts").then(m => ({ default: m.PlaygroupDialog })));
-
-type HomeDialog = "new" | "import" | "playgroup";
+type HomeDialog = "new" | "import";
 
 export function HomePage() {
   const { decks } = useFolders();
   const [dialog, setDialog] = useState<HomeDialog | null>(null);
   const live = decks.data?.filter(deck => deck.category !== "archived")
     .sort((a, b) => parseServerTime(b.edited_at) - parseServerTime(a.edited_at)).slice(0, 4);
-  const hosted = useSession().session.mode === "hosted";
   const onImport = () => setDialog("import");
   const onNew = () => setDialog("new");
-  const onPlaygroup = hosted ? () => setDialog("playgroup") : undefined;
   return <Page width="full">
     {decks.error ? <ErrorPanel title="Couldn't load your decks" onRetry={decks.reload}>{decks.error}</ErrorPanel> : decks.loading || !decks.data ? <Loading />
-      : live?.length ? <MyDecks decks={live} onNew={onNew} onImport={onImport} onPlaygroup={onPlaygroup} />
-      : <FirstDeck first={decks.data.length === 0} onImport={onImport} create={<>
-        <Button variant="primary" onClick={onNew}>New deck</Button>
-        {onPlaygroup && <Button variant="ghost" onClick={onPlaygroup}>New playgroup</Button>}
-      </>} />}
+      : live?.length ? <MyDecks decks={live} onNew={onNew} onImport={onImport} />
+      : <FirstDeck first={decks.data.length === 0} onImport={onImport} onNew={onNew} />}
     {decks.data && <RecentlyShared />}
     {dialog === "new" && <NewDeckDialog onClose={() => setDialog(null)} />}
     {dialog === "import" && <ImportDialog onClose={() => setDialog(null)} />}
-    {dialog === "playgroup" && <Suspense fallback={null}><PlaygroupDialog onClose={() => setDialog(null)} /></Suspense>}
   </Page>;
 }
 
 /** No live decks (none yet, or all archived): the first step is choosing a commander. */
-function FirstDeck({ first, onImport, create }: { first: boolean; onImport: () => void; create: ReactNode }) {
+function FirstDeck({ first, onImport, onNew }: { first: boolean; onImport: () => void; onNew: () => void }) {
   const { session } = useSession();
   const { toast } = useToast();
   const [busy, setBusy] = useState(false);
@@ -56,16 +48,15 @@ function FirstDeck({ first, onImport, create }: { first: boolean; onImport: () =
           setBusy(false);
         });
       }} />
-      <div className={styles.actions}><Button icon={<Icon name="import" />} onClick={onImport}>Import a list</Button>{create}</div>
+      <div className={styles.actions}><Button icon={<Icon name="import" />} onClick={onImport}>Import a list</Button><Button variant="primary" onClick={onNew}>New deck</Button></div>
     </div>
   </HomeBanner>;
 }
 
-function MyDecks({ decks, onNew, onImport, onPlaygroup }: {
+function MyDecks({ decks, onNew, onImport }: {
   decks: DeckSummary[];
   onNew: () => void;
   onImport: () => void;
-  onPlaygroup?: () => void;
 }) {
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const { folderOf } = useFolders();
@@ -77,7 +68,7 @@ function MyDecks({ decks, onNew, onImport, onPlaygroup }: {
   const assessment = state?.power.assessment;
   const cost = state?.computed.cost;
   return <HomeShowcase folder={folderOf(selected.id)?.name} decks={decks} selected={selected} onSelect={setSelectedId}
-    onNew={onNew} onImport={onImport} onPlaygroup={onPlaygroup}
+    onNew={onNew} onImport={onImport}
     waiting={state ? waitingDeckChanges(state).length : 0}
     stats={{
       cards: selected.card_count,

@@ -327,6 +327,7 @@ fn battlefield_target_atom(
         | Atom::NotLegendary
         | Atom::Basic
         | Atom::NotBasic
+        | Atom::ManaCostX {}
         // CR 201.2, 708.2a: names, read on the permanent's copiable values.
         | Atom::Named { .. }
         | Atom::NotNamed { .. }
@@ -431,6 +432,30 @@ pub fn target_slots(node: &Node) -> BTreeSet<u32> {
     // end it early, and `check` reports that literal.
     let _ = walk.node(node, false);
     walk.out.target_slots
+}
+
+/// CR 608.2b: a missing object may suppress a whole instruction only if
+/// every action in it needs that object. Several operands can be jointly
+/// necessary (both fighters), even when only one of them is optional.
+pub(crate) fn requires_target(node: &Node, slot: u32) -> bool {
+    match node {
+        Node::Do(_) => {
+            let env = scan_env();
+            let mut walk = Walk::scan(&env, None);
+            walk.required_target = Some(slot);
+            walk.node(node, false).is_ok() && walk.out.target_slots.contains(&slot)
+        }
+        Node::Seq(steps) => steps.iter().all(|step| requires_target(step, slot)),
+        Node::If {
+            then,
+            otherwise: None,
+            ..
+        } => requires_target(then, slot),
+        Node::Optional { node, .. } => requires_target(node, slot),
+        // A payment, choice, alternative or iteration can have work of
+        // its own even if a contained action requires the missing target.
+        _ => false,
+    }
 }
 
 /// CR 608.2b: a batch condition must not depend on an absent target.
@@ -656,6 +681,8 @@ struct Walk<'a, 'e> {
     env: &'a Env<'e>,
     /// Collect references only: no scope, kind or audit judgement.
     scan: bool,
+    /// While proving a whole action, reject partial reads of this slot.
+    required_target: Option<u32>,
     /// CR 603.7c: the enclosing delayed ability supplies a captured result.
     capture: bool,
     /// CR 603.7, 603.12: a delayed or reflexive program, whose stack entry
@@ -938,6 +965,7 @@ impl<'a, 'e> Walk<'a, 'e> {
         Self {
             env,
             scan: false,
+            required_target: None,
             capture: false,
             nested_trigger: false,
             event_subject: None,
@@ -974,6 +1002,7 @@ impl<'a, 'e> Walk<'a, 'e> {
         Self {
             env,
             scan: true,
+            required_target: None,
             capture: false,
             nested_trigger: false,
             event_subject,
@@ -1343,7 +1372,27 @@ impl<'a, 'e> Walk<'a, 'e> {
             })
     }
 
+    /// CR 608.2b: a compound operand can retain a value or recipients
+    /// without one of its inputs. Scan it in isolation with the same walk
+    /// as target_slots so a read elsewhere cannot mask a partial read.
+    fn partial_operand(
+        &self,
+        read: impl FnOnce(&mut Self) -> Result<(), KirError>,
+    ) -> Result<(), KirError> {
+        if let Some(slot) = self.required_target {
+            let mut part = Self::scan(self.env, None);
+            read(&mut part)?;
+            if part.out.target_slots.contains(&slot) {
+                return unaudited("optional target inside a compound operand");
+            }
+        }
+        Ok(())
+    }
+
     fn player(&mut self, player: &PlayerExpr) -> Result<(), KirError> {
+        if matches!(player, PlayerExpr::Union { .. } | PlayerExpr::Where { .. }) {
+            self.partial_operand(|part| part.player(player))?;
+        }
         match player {
             PlayerExpr::Is { who } => self
                 .expect(who, &[RefKind::Player, RefKind::Players], "player")
@@ -1595,6 +1644,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 | Atom::NotLegendary
                 | Atom::Basic
                 | Atom::NotBasic
+                | Atom::ManaCostX {}
                 | Atom::Named { .. }
                 | Atom::NotNamed { .. }
                 | Atom::Color { .. }
@@ -1699,6 +1749,11 @@ impl<'a, 'e> Walk<'a, 'e> {
     }
 
     fn set(&mut self, set: &SetExpr) -> Result<(), KirError> {
+        if matches!(set, SetExpr::Union { .. } | SetExpr::Matching { .. })
+            || matches!(set, SetExpr::Targets { slots } if slots.len() > 1)
+        {
+            self.partial_operand(|part| part.set(set))?;
+        }
         match set {
             SetExpr::EventMembers { role } if !self.scan => self.event_members(*role),
             SetExpr::EventMembers { role } => {
@@ -1928,6 +1983,17 @@ impl<'a, 'e> Walk<'a, 'e> {
     }
 
     fn amount(&mut self, amount: &Amount) -> Result<(), KirError> {
+        if matches!(
+            amount,
+            Amount::Sum { .. }
+                | Amount::Difference { .. }
+                | Amount::Times { .. }
+                | Amount::Half { .. }
+                | Amount::Greatest { .. }
+                | Amount::Total { .. }
+        ) {
+            self.partial_operand(|part| part.amount(amount))?;
+        }
         match amount {
             Amount::Fixed { .. } => Ok(()),
             Amount::CostPayments { identity } => {
@@ -4571,6 +4637,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 | Atom::NotLegendary
                 | Atom::Basic
                 | Atom::NotBasic
+                | Atom::ManaCostX {}
                 // CR 201.2: names are copiable values, read in any zone.
                 | Atom::Named { .. }
                 | Atom::NotNamed { .. }

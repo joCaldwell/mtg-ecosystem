@@ -269,6 +269,13 @@ impl WorkerIdentity {
         }
     }
 }
+/// A seat, its decision, the autopilot's answer and the pass to log.
+type PilotedAnswer = (
+    u8,
+    mtg_core::DecisionToken,
+    Answer,
+    Option<crate::protocol::PilotPass>,
+);
 pub struct Worker {
     identity: WorkerIdentity,
     decoder: crate::protocol::CommandDecoder,
@@ -1335,11 +1342,15 @@ impl Worker {
             // A seat's own autopilot answers first, past the soft bound, and
             // is never paced: the decisions it answers never reach a step
             // boundary, so the client never sees one open and answers it too.
-            if let Some((seat, token, answer)) = self.piloted(seats)? {
+            if let Some((seat, token, answer, pass)) = self.piloted(seats)? {
                 answered += 1;
                 piloted = self.piloted_answer(seat, token.clone(), answer)?;
-                if !piloted {
-                    let pilot = &mut self.autopilot[usize::from(seat)];
+                let pilot = &mut self.autopilot[usize::from(seat)];
+                if piloted {
+                    if let Some(pass) = pass {
+                        pilot.record(pass);
+                    }
+                } else {
                     pilot.pay = None;
                     pilot.skip = Some(token);
                 }
@@ -1379,10 +1390,7 @@ impl Worker {
         Ok(false)
     }
     /// The first non-automated ready seat whose autopilot answers its decision.
-    fn piloted(
-        &mut self,
-        seats: &crate::policy::Seats,
-    ) -> Result<Option<(u8, mtg_core::DecisionToken, Answer)>, String> {
+    fn piloted(&mut self, seats: &crate::policy::Seats) -> Result<Option<PilotedAnswer>, String> {
         for seat in 0..4u8 {
             let index = usize::from(seat);
             let pilot = &self.autopilot[index];
@@ -1399,8 +1407,8 @@ impl Worker {
             let Some(token) = observation.decision.as_ref().map(|d| d.id.clone()) else {
                 continue;
             };
-            if let Some(answer) = self.autopilot[index].answer(&observation) {
-                return Ok(Some((seat, token, answer)));
+            if let Some((answer, pass)) = self.autopilot[index].answer(&observation) {
+                return Ok(Some((seat, token, answer, pass)));
             }
         }
         Ok(None)
@@ -1439,10 +1447,11 @@ impl Worker {
             .filter(|d| d.player.0 == seat)
             .map(|d| d.id)
     }
-    /// Replaces the seat's stops and starts auto-pay when asked for the open
-    /// payment decision at the seat's current revision and core advises one.
-    /// The decision open now is never answered by new stops: the client may
-    /// be answering it. True when auto-pay started.
+    /// Replaces the seat's stops when sent, notes the decision it asked the
+    /// host to answer, and starts auto-pay when asked for the open payment
+    /// decision at the seat's current revision and core advises one. The
+    /// decision open now is never answered by new stops unless asked: the
+    /// player may be answering it. True when auto-pay started.
     pub fn set_autopilot(
         &mut self,
         seat: u8,
@@ -1456,9 +1465,14 @@ impl Worker {
         let open = self.open_decision(seat);
         let revision = self.store.viewer_cursor(seat)?;
         let pilot = &mut self.autopilot[usize::from(seat)];
-        pilot.stops = request.stops;
-        pilot.skip = open.clone();
-        pilot.pay = None;
+        pilot.asked = request.answer;
+        if request.stops.is_some() || request.pay.is_some() {
+            if let Some(stops) = request.stops {
+                pilot.stops = Some(stops);
+            }
+            pilot.skip = open.clone();
+            pilot.pay = None;
+        }
         let Some(pay) = request.pay else {
             return Ok(false);
         };
@@ -1478,6 +1492,13 @@ impl Worker {
         pilot.skip = None;
         pilot.pay = Some(crate::autopilot::Paying::new(stack, plan, &observation));
         Ok(true)
+    }
+    /// The seat's autopilot status after a request; its ask is spent.
+    pub fn autopilot_status(&mut self, seat: u8) -> Option<crate::protocol::PilotStatus> {
+        let observation = observe(&self.game, seat).ok();
+        let pilot = self.autopilot.get_mut(usize::from(seat))?;
+        pilot.asked = None;
+        pilot.status(observation.as_ref())
     }
     /// One automated answer, submitted as the seat's own command. Pacing and
     /// policy time are host time, charged to no seat's clock.
@@ -2366,10 +2387,12 @@ mod tests {
                     stack: StackRule::Always,
                     attacked: false,
                     idle: false,
+                    full: false,
                     yields: vec![],
                     rules: vec![],
                 }),
                 pay,
+                answer: None,
             };
             let status = worker
                 .step(Instant::now(), |worker, _| {

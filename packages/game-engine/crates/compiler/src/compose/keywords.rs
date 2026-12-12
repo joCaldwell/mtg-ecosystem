@@ -3022,6 +3022,7 @@ pub(super) fn triggered(
                                 mtg_contracts::HybridPayment::Mana(Color::B),
                             ],
                         }],
+                        contains_x: false,
                     }),
                     required: false,
                     x: None,

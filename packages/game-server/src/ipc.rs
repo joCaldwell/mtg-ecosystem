@@ -477,6 +477,7 @@ fn handle(worker: &mut Worker, command: WorkerCommand) -> WorkerReply {
                     result: AutopilotResult {
                         protocol_version: crate::protocol::PROTOCOL_VERSION,
                         paying: paying && worker.open_decision(seat) != token,
+                        status: worker.autopilot_status(seat),
                     },
                     status,
                     heads: worker.host_state().viewer_cursors,

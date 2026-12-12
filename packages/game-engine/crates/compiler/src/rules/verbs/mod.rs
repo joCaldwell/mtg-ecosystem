@@ -1927,7 +1927,14 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
                 return Err(unsupported("mana", "unsupported mana recipient"));
             };
             let (production, spend_restriction, kept_until_end_of_turn) =
-                super::activations::lower_mana_output(s, e, cx.context, None, bound_production)?;
+                super::activations::lower_mana_output(
+                    s,
+                    e,
+                    cx.context,
+                    None,
+                    bound_production,
+                    None,
+                )?;
             Ok(cx.act(Verb::AddMana {
                 player,
                 production,
