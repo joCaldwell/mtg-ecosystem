@@ -69,7 +69,10 @@ async function host(page: Page, mode: 'discard' | 'payment' | 'produce' | 'board
   const plan = { kind: 'plan', stack: 'synthetic-stack', activations: [
     { source: hand[1]!.handle, option: 0, output: 0, pool_after: { unrestricted: { G: '1' }, restricted: [] } },
     { source: hand[0]!.handle, option: 0, output: 0, color: 'C', pool_after: { unrestricted: { G: '1', C: '1' }, restricted: [] } }] };
-  const advice: Record<string, object> = mode === 'produce' ? { [token]: plan } : {};
+  const advice: Record<string, object> = mode === 'produce' ? { [token]: plan } : mode === 'board' ? {
+    [token]: { ...plan, activations: [5, 1, 2].map((i, index) => ({ source: hand[i]!.handle, option: 0, output: index ? 0 : 1,
+      pool_after: { unrestricted: { B: '1', W: String(index) } } })) },
+  } : {};
   const advised: unknown[] = [], consumed = new Set<string>();
   if (mode === 'payment') read.state.observation.decision_context = { source: { kind: 'spell', oracle_id: 'synthetic-source', text: '' } };
   const commands: unknown[] = [], payments: unknown[] = [];
@@ -146,6 +149,7 @@ test('mana payment lights its offered sources, and auto-pay previews and starts 
   // Planned sources are suggested, not chosen.
   const lit = page.getByRole('button', { name: /^Choosable: .*auto-pay would use it for/ });
   await expect(lit).toHaveCount(2);
+  await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeDisabled();
   await page.getByRole("region", { name: "Live table", exact: true }).focus();
   await page.keyboard.press('Space');
   await expect.poll(() => proof.payments).toMatchObject([{ token: 'synthetic-current-decision', plan: [1,0].map(i => ({ source: proof.names[i], option: 0, output: 0 })) }]);
@@ -175,7 +179,7 @@ test('paying from stacked lands, a dual and a Talisman holds every land in place
   await talisman.click();
   await page.keyboard.press('b');
   await expect(page.getByRole('button', { name: 'Pay · 1 damage' })).toBeDisabled();
-  await page.getByRole('button', { name: /4 × .*, 3 of 4 untapped/ }).click();
+  await page.getByRole('button', { name: /4 × .*, 3 of 4 untapped/ }).click({ position: { x: 10, y: 20 } });
   await expect(page.getByRole('button', { name: 'Pay · 1 damage' })).toBeEnabled();
   await page.keyboard.press('Control+z');
   expect(await boxes()).toEqual(before);

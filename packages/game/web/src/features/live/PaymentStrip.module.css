@@ -20,15 +20,12 @@
 .info b { color: var(--game-text); min-inline-size: 5rem; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
 .cost { --game-mana-size: 1.375rem; gap: .375rem; }
 .cost i { inline-size: var(--game-mana-size); aspect-ratio: 1; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--game-muted); }
-.pool.pool { padding: 0 0 0 .75rem; border-inline-start: 1px solid rgb(255 255 255 / .1); border-radius: 0; background: none; }
-.pool.pool > div { display: flex; }
-.pool.pool > div > span { --game-mana-size: 1rem; padding: 0 .125rem; gap: .25rem; }
+.info > [data-play-pool] { flex: none; padding-inline-start: .75rem; border-inline-start: 1px solid rgb(255 255 255 / .15); }
 .strip > button { flex: none; justify-content: center; inline-size: 4.5rem; }
 .strip > button:last-child { inline-size: 5.25rem; }
 .strip > button[data-tone="go"] { inline-size: clamp(10rem, 19cqw, 14.25rem); padding: 0 .5rem; }
 .strip > button[data-tone="go"]:disabled { background: rgb(61 82 51 / .32); }
 .strip > button > span { white-space: normal; overflow: hidden; max-block-size: 2.25rem; overflow-wrap: anywhere; }
 @container (max-width: 65rem) {
-  .pool.pool { display: none; }
   .strip > button { inline-size: auto; padding: 0 .625rem; }
 }

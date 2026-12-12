@@ -1,6 +1,6 @@
 import { coinPromptInterrupts, type QueuedCoin } from '../../presentation/coin-feed.ts';
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
-import { CountPrompt, effectBoard, HotkeySheet, panelNames, PlayEffects, PlayLog, PlayManaChooser, type PlayManaChoice, PlayManaSymbol, PlayTable, PlayZoneView, TableAction, TableActionChip, TableActionFind, TableActionNote, TableActions, TableKeep, TableMenu, TableMulligan, TableSetAside, useSpaceAction, type PlayAdapter, type PlayBadge, type PlayCard, type PlayEffect, type PlayMenuItem, type PlayPlace, type PlayMenuTarget, type PlayRows, type PlaySettings, type PlayTableModel, type TableMenuItem } from '@multiverse/game-ui';
+import { CountPrompt, effectBoard, HotkeySheet, panelNames, PlayEffects, PlayLog, PlayManaChooser, type PlayManaChoice, PlayManaSymbol, poolHeld, PlayTable, PlayZoneView, TableAction, TableActionChip, TableActionFind, TableActionNote, TableActions, TableKeep, TableMenu, TableMulligan, TableSetAside, useSpaceAction, type PlayAdapter, type PlayBadge, type PlayCard, type PlayEffect, type PlayMenuItem, type PlayPlace, type PlayMenuTarget, type PlayRows, type PlaySettings, type PlayTableModel, type TableMenuItem } from '@multiverse/game-ui';
 import { bindingKey, type DecisionCompletion, type DecisionRequest, type Label, type Option } from '../../decisions/controls.ts';
 import { adviceAt, autoPayState, costText, fillPlan, finishAnswer, loadAdvice, onlySpend, paymentSources, paymentStack, poolText, preview, productions, rankOutputs, startAutoPay, type AdviceRead, type Advise, type AutoPayRun, type Pilot, type Production } from '../../decisions/payment.ts';
 import { PaymentStrip } from './PaymentStrip.tsx';
@@ -277,7 +277,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   /** Sends the offered pass for the open decision, once per token, and logs it. */
   const passFor = (why: PassWhy | null, confirmed = false) => {
     if (passIndex === null || !moment || sent.current.has(passKey)) return;
-    if (!confirmed && manaWarning && !view.stack.length && poolText(viewPool()) !== 'empty') {
+    if (!confirmed && manaWarning && !view.stack.length && poolHeld(model.player.pool)) {
       if (!warn) setWarning({ key: passKey, why });
       return;
     }
@@ -440,7 +440,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const fill = shape ? fillPlan(shape, manual, suggestion) : [];
   const plan = edited?.picks ?? suggestion;
   const paid = shape ? preview(shape, plan) : null;
-  const undo = plan.length ? () => stage(plan.slice(0, -1)) : null;
+  const committed = shape && !edited?.picks && !running && suggestion.length ? preview(shape, []) : null;
+  const undo = manual.length ? () => stage(manual.slice(0, -1)) : null;
   const cancel = () => {
     if (asked?.cancel) respond({ answer: 'cancel' });
     else stage([]);
@@ -527,14 +528,20 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   // until core's next decision; a refused answer drops it.
   const [moved, setMoved] = useState<Move | null>(null);
   const move = moved && request?.token === moved.token && !refused ? moved : null;
-  const [commandTax, setCommandTax] = useState('0');
+  // A cast changes the object's handle. Pair the new spell with its
+  // previous command-zone identity, even when cast through a form.
+  const [origin, setOrigin] = useState({ view, tax: 0n });
+  if (origin.view !== view) {
+    const same = topEntry?.spell && topEntry.spell === origin.view.stack.at(-1)?.spell;
+    const spell = !same && topEntry?.spell && view.objects.find(o => o.handle === topEntry.spell);
+    const commander = spell && origin.view.objects.some(o => o.zone.zone === 'command' && o.oracle_id === spell.oracle_id && o.owner === spell.owner)
+      && view.commanders.find(c => c.oracle_id === spell.oracle_id && c.history.owner === spell.owner);
+    const casts = commander && commander.history.command_casts[String(view.viewer)];
+    setOrigin({ view, tax: same ? origin.tax : casts ? 2n * BigInt(casts) : 0n });
+  }
   const moveFor = (option: TableOption) => {
     const c = asked?.candidates[option.index];
     const to = c?.candidate === 'action' ? MOVES[c.action.action] : undefined;
-    if (to === 'stack') {
-      const commander = model.player.zones.flatMap(zone => zone.cards).find(card => card.id === option.handle);
-      setCommandTax(String(commander?.marks?.find(mark => mark.key === 'tax')?.value ?? 0));
-    }
     if (asked && to && (to === 'pass' || (option.handle && handIds.includes(option.handle)))) setMoved({ token: asked.token, to, id: option.handle ?? '' });
   };
 
@@ -902,7 +909,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const notes = yieldNote || status ? <>{yieldNote}{status}</> : null;
   function adjustment() {
     if (!shape || !payStack || !topEntry?.spell || payResolving) return '';
-    const tax = BigInt(commandTax);
+    const tax = origin.tax;
     const base = view.objects.find(o => o.handle === topEntry.spell)?.characteristics?.mana_cost;
     // The base cost excludes hybrid symbols. Count only the announced
     // mana choices, so paying life never looks like a reduction.
@@ -916,7 +923,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   }
   const payingFor = reason?.reason === 'mana' && reason.source ? reason.source : payStack;
   const prompt = produce && shape && paid && !equivalent ? <PaymentStrip name={payingFor ? nameOf(payingFor) : 'Pay mana'}
-    shape={shape} paid={paid} plan={plan} pool={model.player.pool} adjustment={adjustment()}
+    shape={shape} paid={paid} committed={committed} plan={plan} pool={model.player.pool} adjustment={adjustment()}
     pay={finish ? () => respond(finishAnswer(true)) : canPay || (partial && plan.length) ? pay : null} auto={fill.length > manual.length ? () => stage(fill) : null}
     undo={undo} cancel={cancel} busy={!ready} alert={attention}
     verb={finish ? 'Finish' : !paid.covered && (canPay || partial) ? 'Activate' : 'Pay'} /> : row ? <TableActions className={`${styles.row} ${gridOpen ? styles.inGrid : ''}`} label={row.title} busy={row.busy}>
