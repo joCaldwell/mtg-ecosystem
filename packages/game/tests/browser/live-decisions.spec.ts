@@ -191,8 +191,10 @@ test('paying from stacked lands, a dual and a Talisman holds every land in place
 });
 test('a stop cannot discard floating mana, and dismissing returns priority', async ({ page }) => {
   const proof = await host(page, 'priority', { floating: true });
+  const updated = page.waitForRequest(r => r.url().endsWith('/autopilot') && r.postDataJSON().stops?.own.includes('precombat_main') === false);
   await ownSteps(page).getByRole('button', { name: 'Main 1', exact: true }).click();
   const dialog = page.getByRole('dialog');
+  await updated;
   await dialog.getByRole('button', { name: 'Keep priority' }).click();
   expect(proof.commands).toEqual([]);
   await page.getByRole('button', { name: 'Pass', exact: true }).click();

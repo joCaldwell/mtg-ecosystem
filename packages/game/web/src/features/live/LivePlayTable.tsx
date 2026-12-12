@@ -195,9 +195,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   // a run of passes costs no round trip each; the client answers the rest.
   // Full control sends none. The host never answers the decision open when
   // they arrive, and forgets them on restart (the client still passes then).
-  // A host run can empty a newly filled pool before the next view.
-  // While warning, keep the same stops and yields on the browser side.
-  const hostStops = full || manaWarning ? null : hostPassStops(stops, yields, ruleList);
+  const hostStops = full ? null : hostPassStops(stops, yields, ruleList);
   const hostKey = pilot ? JSON.stringify(hostStops) : '';
   const hostSent = useRef('');
   const requestKey = request ? `${request.player}:${request.token}` : '';

@@ -183,7 +183,7 @@ export function productions(source: PaymentSource, name: string): Production[] {
 
 // Generic spending follows contracts/src/mana_spend.rs. Keep quantities exact
 // and grouped by colour, even for very large X.
-const ORDER: ManaColor[] = ['B', 'G', 'W', 'U', 'R', 'C'];
+const ORDER: ManaColor[] = ['C', 'B', 'G', 'W', 'U', 'R'];
 type Pool = Map<ManaColor, bigint>;
 function allocate(pool: Pool, cost: ManaCost) {
   const missing: ManaColor[] = [];

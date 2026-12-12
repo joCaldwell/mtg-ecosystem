@@ -29,7 +29,7 @@ Browser client contract for authorized game sessions, command journaling and nat
 ## Core action discovery
 
 - Enforce only host-supplied counts and constraints; never infer legality from card text.
-- The host's autopilot gets the seat's stops, yields and Always pass rules and passes only where the client's `autoPass` would; Full control and the floating-mana warning keep passes in the browser.
+- The host's autopilot gets the seat's stops, yields and Always pass rules and passes only where the client's `autoPass` would. Full control disables host passes. Priority with unspent mana always returns to the browser.
 - On an auto-pay mismatch, hand payment selection back to the player.
 
 ## Native delivery and operator procedure
