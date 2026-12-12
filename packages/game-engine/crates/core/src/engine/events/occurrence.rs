@@ -1156,7 +1156,9 @@ fn apply_occurrence_leaf(
             defenders.sort();
             defenders.dedup();
             _txn.rules_mut().combat_defenders = defenders;
-            _txn.rules_mut().combat = attacks
+            // CR 508.4: creatures put onto the battlefield attacking
+            // earlier this combat stay attacking beside the declared ones.
+            let declared: Vec<_> = attacks
                 .iter()
                 .map(|(attacker, defender, planeswalker)| Attacker {
                     planeswalker: *planeswalker,
@@ -1172,6 +1174,7 @@ fn apply_occurrence_leaf(
                     blockers: vec![],
                 })
                 .collect();
+            _txn.rules_mut().combat.extend(declared);
             EventFacts {
                 attacks: attacks.clone(),
                 ..Default::default()

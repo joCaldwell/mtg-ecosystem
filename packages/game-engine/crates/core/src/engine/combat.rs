@@ -420,6 +420,17 @@ fn creatures(txn: &RulesTxn, player: PlayerId, attacking: bool) -> Result<Vec<Ob
             continue;
         }
         if attacking {
+            // CR 508.4: a creature put onto the battlefield attacking is
+            // already attacking.
+            if txn
+                .state
+                .rules
+                .combat
+                .iter()
+                .any(|a| a.attacker == object.id)
+            {
+                continue;
+            }
             let keywords = txn.current_keywords(object.id)?;
             if !(object.attack_ready || keywords.contains(&KeywordAbility::Haste))
                 || (keywords.contains(&KeywordAbility::Defender)
