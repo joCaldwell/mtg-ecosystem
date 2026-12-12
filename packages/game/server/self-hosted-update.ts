@@ -118,7 +118,7 @@ export function verifyInstall(root: string): PackagedBuild {
 const stateOf = (root: string) => {
   const directory = join(dirname(root), `.${basename(root)}-state`);
   mkdirSync(join(directory, "running"), { recursive: true, mode: 0o700 });
-  return { lock: join(directory, "update.lock"), running: join(directory, "running") };
+  return { lock: join(directory, "update.lock"), running: join(directory, "running"), interrupted: join(directory, "interrupted.tar.gz") };
 };
 const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code === "EPERM"; } };
 const pidAt = (path: string) => { try { const pid = Number(readFileSync(path, "utf8")); return Number.isSafeInteger(pid) && pid > 1 ? pid : null; } catch { return null; } };
@@ -168,8 +168,25 @@ export function lockInstall(root: string): () => void {
   return unlock;
 }
 
+/** Preserve only the original bytes on an intentional stop during handoff.
+ * Never trust an unpacked tree as a substitute for the site's checksum. */
+export function saveInterrupted(root: string, archive: Buffer) {
+  try { writeFileSync(stateOf(root).interrupted, archive, { flag: "wx", mode: 0o600 }); }
+  catch (error) { console.error(`Could not save the interrupted download: ${error}`); }
+}
+
 /** Reads the download into memory, refusing more than `release.bytes`. */
-async function download(release: ServerRelease, signal: AbortSignal): Promise<Buffer> {
+async function download(root: string, release: ServerRelease, signal: AbortSignal): Promise<Buffer> {
+  const path = stateOf(root).interrupted;
+  const cached = lstatSync(path, { throwIfNoEntry: false });
+  if (cached) {
+    try {
+      if (cached.isFile() && cached.size === release.bytes) {
+        const bytes = readFileSync(path);
+        if (sha256(bytes) === release.sha256) return bytes;
+      }
+    } finally { rmSync(path, { force: true }); }
+  }
   const response = await fetch(release.url, { redirect: "follow", signal });
   if (!response.ok || !response.body) throw new Error(`GitHub answered ${response.status} for ${release.url}`);
   const bytes = Buffer.alloc(release.bytes);
@@ -279,9 +296,10 @@ export function rollback(root: string, previous: string, failed: string) {
 
 /** Under the install lock, stage the exact bytes hashed and select them in
  * place. The caller holds the lock through restart or rollback. */
-export async function installRelease(root: string, current: PackagedBuild, release: ServerRelease, signal: AbortSignal): Promise<PackagedBuild> {
+export async function installRelease(root: string, current: PackagedBuild, release: ServerRelease, signal: AbortSignal) {
   if (release.release <= current.release || release.build === current.build) throw new Error(`The site offered ${release.build.slice(0, 12)}, which is not newer than this build.`);
-  const files = readArchive(await download(release, signal));
+  const archive = await download(root, release, signal);
+  const files = readArchive(archive);
   const built = verifyPackage(files);
   if (built.build !== release.build || built.release !== release.release) throw new Error("The download names a different build");
   if (!files.get(launcher)?.data.equals(readFileSync(join(root, launcher)))) throw new Error("The download needs a different launcher");
@@ -299,5 +317,5 @@ export async function installRelease(root: string, current: PackagedBuild, relea
   // after the synchronous archive verification and writes.
   await setImmediate();
   activate(root, built.build, signal);
-  return built;
+  return { manifest: built, archive, offer: release };
 }

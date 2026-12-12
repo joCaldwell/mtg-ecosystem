@@ -140,6 +140,9 @@ run from this install blocks the swap even with a different `--data`.
 The supervisor owns `server.pid` across restarts. Keep the previous build
 for rollback if the replacement fails to connect within a minute. On a
 failed rollback preserve both builds and report their recovery paths.
+Retry a failed archive after five minutes, doubling up to 30 minutes.
+A new archive can be tried immediately. An interrupted restart saves the
+download and checks it again against the next offer.
 
 ## Phases
 

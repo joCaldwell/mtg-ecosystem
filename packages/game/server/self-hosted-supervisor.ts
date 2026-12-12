@@ -4,7 +4,7 @@ import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { readPrivate, writePrivate } from "./native-private.ts";
 import { parseRelease, type ServerRelease } from "./relay-protocol.ts";
-import { buildPath, installRelease, lockInstall, prepareInstall, pruneBuilds, rollback, type PackagedBuild } from "./self-hosted-update.ts";
+import { buildPath, installRelease, lockInstall, prepareInstall, pruneBuilds, rollback, saveInterrupted, type PackagedBuild } from "./self-hosted-update.ts";
 
 const deadline = () => AbortSignal.timeout(15 * 60_000);
 const short = (build: PackagedBuild | ServerRelease) => build.build.slice(0, 12);
@@ -21,7 +21,7 @@ export async function manualUpdate(root: string, selected: string, current: Pack
       throw new Error("The waiting update is not newer than this build.");
     }
     console.log(`Updating to ${short(offer)}…`);
-    const next = await installRelease(root, current, offer, deadline());
+    const { manifest: next } = await installRelease(root, current, offer, deadline());
     pruneBuilds(root, next.build, current.build);
     console.log(`✓ Updated to ${short(next)}`);
     rmSync(path, { force: true });
@@ -36,7 +36,14 @@ export async function supervise(root: string, selected: string, current: Package
   prepareInstall(root, selected, current);
   let child: ChildProcess | undefined, stopping = false, quiet = false;
   let attempt: AbortController | undefined, unlock: (() => void) | undefined;
-  let candidate: PackagedBuild | undefined, failed = "", broken = false;
+  let candidate: Awaited<ReturnType<typeof installRelease>> | undefined, broken = false;
+  // A heartbeat repeats the same offer every 15 seconds. Back off for that
+  // exact archive across reconnects, without delaying a corrected release.
+  let failed: { sha256: string; retryAt: number; delay: number } | undefined;
+  function backoff(offer: ServerRelease) {
+    const delay = failed?.sha256 === offer.sha256 ? Math.min(30 * 60_000, failed.delay * 2) : 5 * 60_000;
+    failed = { sha256: offer.sha256, retryAt: Date.now() + delay, delay };
+  }
   function releaseLock() {
     try { unlock?.(); } catch (error) { console.error(`Cannot release update lock: ${reason(error)}`); }
     unlock = undefined;
@@ -51,7 +58,7 @@ export async function supervise(root: string, selected: string, current: Package
   process.once("exit", releaseLock);
 
   while (!stopping) {
-    const build = candidate ?? current, dir = buildPath(root, build.build);
+    const build = candidate?.manifest ?? current, dir = buildPath(root, build.build);
     let timer: NodeJS.Timeout | undefined, failure = "", draining = false;
     let installing: Promise<void> | undefined, offered = "";
     async function update(offer: ServerRelease) {
@@ -64,7 +71,10 @@ export async function supervise(root: string, selected: string, current: Package
         child!.kill("SIGTERM");
         timer = setTimeout(() => child?.kill("SIGKILL"), 30_000);
       } catch (error) {
-        if (!controller.signal.aborted) console.error(`Update failed: ${reason(error)}. Keeping ${short(current)}.`);
+        if (!controller.signal.aborted) {
+          backoff(offer);
+          console.error(`Update failed: ${reason(error)}. Keeping ${short(current)}.`);
+        }
         releaseLock();
       } finally { attempt = undefined; }
     }
@@ -73,8 +83,9 @@ export async function supervise(root: string, selected: string, current: Package
       if (message.type === "withdraw") { attempt?.abort(); return; }
       if (candidate) {
         clearTimeout(timer);
-        pruneBuilds(root, candidate.build, current.build);
-        current = candidate;
+        pruneBuilds(root, candidate.manifest.build, current.build);
+        current = candidate.manifest;
+        failed = undefined;
         candidate = undefined;
         releaseLock();
         console.log(`✓ Running ${short(current)}`);
@@ -89,11 +100,9 @@ export async function supervise(root: string, selected: string, current: Package
           offered = key;
         } catch (error) { console.error(`Cannot save update offer: ${reason(error)}`); }
       }
-      // A rollback reconnects at once. Wait for the next periodic offer
-      // instead of looping through broken builds on every new hello.
-      const skip = failed === offer?.build;
-      failed = "";
-      if (offer && !skip && !installing && !broken) installing = update(offer).finally(() => { installing = undefined; });
+      if (!offer || installing || broken) return;
+      if (failed?.sha256 === offer.sha256 && Date.now() < failed.retryAt) return;
+      installing = update(offer).finally(() => { installing = undefined; });
     }
 
     let code: number | null = null;
@@ -119,9 +128,14 @@ export async function supervise(root: string, selected: string, current: Package
       if (failure) console.error(failure);
       return stopping ? 0 : code ?? 1;
     }
-    failed = candidate.build;
-    try { rollback(root, current.build, failed); }
-    catch (error) { broken = true; console.error(`Update failed partway. ${reason(error)}`); }
+    if (!stopping) backoff(candidate.offer);
+    try {
+      rollback(root, current.build, candidate.manifest.build);
+      if (stopping) {
+        saveInterrupted(root, candidate.archive);
+        console.log(`Update cancelled. Keeping ${short(current)}.`);
+      }
+    } catch (error) { broken = true; console.error(`Update failed partway. ${reason(error)}`); }
     candidate = undefined;
     releaseLock();
     if (!stopping) console.error(`Update failed: ${failure || "The new server exited before connecting"}. Restarting ${short(current)}.`);
