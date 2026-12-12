@@ -193,7 +193,7 @@ fn battlefield_statics_and_mana_ability_cost_locks() {
         &mut g,
         u64::MAX,
         Answer::Pay {
-            pay: PayAnswer::Activate { source },
+            pay: PayAnswer::activate(source),
         },
     );
     assert_eq!(g.req().reason, Reason::SacrificeCost);

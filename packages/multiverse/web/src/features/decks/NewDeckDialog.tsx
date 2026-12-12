@@ -50,7 +50,7 @@ export function NewDeckDialog({ folder, onClose }: { folder?: string; onClose: (
       onClose={() => { if (!busy) onClose(); }}
       footer={
         <>
-          {!naming && <Button variant="ghost" onClick={() => setWithoutCommander(true)}>Start without a commander</Button>}
+          {!naming && <Button onClick={() => setWithoutCommander(true)}>Start without a commander</Button>}
           {naming && <Button type="submit" form={formId} variant="primary" disabled={busy || clash}>
             {busy ? "Creating…" : "Create deck"}
           </Button>}

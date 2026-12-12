@@ -1,9 +1,11 @@
-import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
+import { createContext, lazy, Suspense, useContext, useMemo, useState, type ReactNode } from "react";
 import { api, errorWords, type DeckLayout } from "../api/client.ts";
 import { useQuery } from "../api/useQuery.ts";
 import { groupDecks, moveDecks, type Folder } from "../domain/folders.ts";
 import { Field, Select, useToast } from "../ui/index.ts";
 import { FolderDialog, type FolderAction } from "./FolderDialog.tsx";
+
+const NewDeckDialog = lazy(() => import("../features/decks/index.ts").then(m => ({ default: m.NewDeckDialog })));
 
 const empty: DeckLayout = { revision: 0, loose: [], folders: [] };
 const Context = createContext<ReturnType<typeof useLibrary> | null>(null);
@@ -13,7 +15,7 @@ function useLibrary(remote: DeckLayout | undefined, reload: () => void) {
   const { toast } = useToast();
   const [saved, setSaved] = useState<DeckLayout>();
   const [busy, setBusy] = useState(false);
-  const [action, edit] = useState<FolderAction | null>(null);
+  const [action, edit] = useState<FolderAction | { kind: "newDeck" } | null>(null);
   const layout = saved && saved.revision > (remote?.revision ?? 0) ? saved : remote ?? empty;
   const groups = useMemo(() => groupDecks(layout, decks.data ?? []), [layout, decks.data]);
   const byDeck = useMemo(() => new Map(layout.folders.flatMap(f => f.decks.map(id => [id, f] as const))), [layout]);
@@ -48,7 +50,9 @@ export function FolderProvider({ children, layout, reload }: { children: ReactNo
   const library = useLibrary(layout, reload);
   return <Context.Provider value={library}>
     {children}
-    {library.action && <FolderDialog key={library.action.kind} action={library.action} />}
+    {library.action?.kind === "newDeck"
+      ? <Suspense fallback={null}><NewDeckDialog onClose={() => library.edit(null)} /></Suspense>
+      : library.action && <FolderDialog key={library.action.kind} action={library.action} />}
   </Context.Provider>;
 }
 

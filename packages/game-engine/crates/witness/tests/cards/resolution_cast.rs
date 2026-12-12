@@ -41,19 +41,6 @@ fn offer(g: &mut Game, offered: &[u32]) -> Decision<Rules> {
     d
 }
 
-fn free(g: &mut Game) {
-    let d = g.req();
-    let Shape::Pay { cost, .. } = &d.shape else {
-        panic!("{d:?}")
-    };
-    assert!(
-        d.reason == Reason::Mana { source: None }
-            && cost.generic == Quantity::zero()
-            && cost.colored.is_empty()
-    );
-    exec(g, "pay -");
-}
-
 fn cast_obj(g: &mut Game, d: &Decision<Rules>, card: ObjectId) {
     g.reply(
         d,
@@ -91,7 +78,6 @@ fn resolution_free_casts_and_exile_card_copies() {
     check(&g, "hand 0=4");
     cast_card(&mut g, &d, 8);
     exec(&mut g, "choice; t p1");
-    free(&mut g);
     assert_eq!(g.req().reason, Reason::Priority);
     check(&g, "stack=1; zone 0=G0");
     exec(&mut g, "settle");
@@ -107,7 +93,6 @@ fn resolution_free_casts_and_exile_card_copies() {
         action: Action::CastBackFace { card: g.obj(8) },
     };
     g.reply(&d, d.pick_one(&back).unwrap());
-    free(&mut g);
     exec(&mut g, "settle");
     check(&g, "zone 8=G0; tok 0=1");
 
@@ -118,7 +103,6 @@ fn resolution_free_casts_and_exile_card_copies() {
     exec(&mut g, "play 0 pay=1,2,3,4,5,6 prio");
     let d = offer(&mut g, &[8]);
     cast_card(&mut g, &d, 8);
-    free(&mut g);
     exec(&mut g, "settle");
     check(&g, "zone 8=G0; hand 0=2");
 
@@ -132,7 +116,6 @@ fn resolution_free_casts_and_exile_card_copies() {
     let d = offer(&mut g, &[6]);
     cast_card(&mut g, &d, 6);
     exec(&mut g, "choice; t p1");
-    free(&mut g);
     exec(&mut g, "settle");
     check(&g, "life 1=37; zone 6=E; zone 7=G0");
 
@@ -144,11 +127,9 @@ fn resolution_free_casts_and_exile_card_copies() {
     let d = offer(&mut g, &[2, 3]);
     check(&g, "zone 2=E; zone 3=E");
     cast_card(&mut g, &d, 3);
-    free(&mut g);
     let d = offer(&mut g, &[2]);
     cast_card(&mut g, &d, 2);
     exec(&mut g, "choice; t p1");
-    free(&mut g);
     exec(&mut g, "settle");
     check(&g, "life 1=37; zone 2=G0; zone 3=B; ctrl 3=0");
 
@@ -179,7 +160,6 @@ fn resolution_free_casts_and_exile_card_copies() {
     check(&g, "zone 10=E");
     cast_obj(&mut g, &d, copies[0]);
     exec(&mut g, "choice; t p1");
-    free(&mut g);
     assert_eq!(casts(&g.next_choice()), copies[1..]);
     exec(&mut g, "flag decline; settle");
     assert!(
@@ -245,7 +225,6 @@ fn suspend_from_hand_and_resolving_spell() {
         exec(&mut g, "to_choice; chk step=Upkeep; chk ctr 0:time=0");
         let d = offer(&mut g, &[0]);
         cast_card(&mut g, &d, 0);
-        free(&mut g);
         exec(&mut g, "req");
         exec(&mut g, outcome);
     }
@@ -289,7 +268,7 @@ fn time_travel() {
             "combat damage",
             &[BEETLE, SEARCH],
             "any; 0H Search for Tomorrow; 0B Forest; 0B Time Beetle; libs Island*8",
-            "req; exile_hand 0; pay 1; to_turn 0; to Attackers; atk 2->1; to_choice; pickc 0; choice; inst 1; to_choice; cast 0; pay -; req",
+            "req; exile_hand 0; pay 1; to_turn 0; to Attackers; atk 2->1; to_choice; pickc 0; choice; inst 1; to_choice; cast 0; req",
             "zone 0=S; stack=1",
         ),
     ]);

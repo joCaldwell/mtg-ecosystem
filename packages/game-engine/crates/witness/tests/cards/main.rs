@@ -42,6 +42,7 @@ mod face_down;
 mod filter_terms;
 mod granted_activated;
 mod granted_cast_keywords;
+mod granted_costs;
 mod granted_triggered;
 mod impulse_draw;
 mod installed_move_replacement;
@@ -208,18 +209,6 @@ fn has_verb(
             mtg_contracts::kir::visit_verbs(node, &mut |verb| found |= predicate(verb));
             found
         })
-}
-
-/// A frozen card the block account declines rejects whole, located at
-/// `account` with the declined shape, and never lowers through another path.
-#[track_caller]
-fn account_rejects(raw: &str, reason: &str) {
-    let result = mtg_compiler::compile_frozen_witness(mtg_witness::CURRENT_MANIFEST, raw);
-    assert!(
-        matches!(&result, mtg_compiler::CompileResult::Unsupported { path, reason: actual }
-            if path == "account" && actual == reason),
-        "expected account rejection {reason}, got {result:?}"
-    );
 }
 
 /// CR 122.1, 608.2i: whether `seat` put a counter this turn on a permanent

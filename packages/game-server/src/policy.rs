@@ -266,7 +266,7 @@ impl Scripted {
                 undo_on_failure: true,
             },
         };
-        let PayStep::Produce { sources } = step else {
+        let PayStep::Produce { sources, .. } = step else {
             let pay = pool.spend(cost).ok_or("pool cannot pay the cost")?;
             return Ok(Answer::Pay { pay });
         };
@@ -307,9 +307,9 @@ impl Scripted {
             };
             fit + if is_land(o) { 0 } else { 3 }
         };
-        Ok(match sources.iter().min_by_key(|s| rank(s)) {
-            Some(&source) => Answer::Pay {
-                pay: PayAnswer::Activate { source },
+        Ok(match sources.iter().map(|s| s.candidate).min_by_key(rank) {
+            Some(source) => Answer::Pay {
+                pay: PayAnswer::activate(source),
             },
             None => finish,
         })

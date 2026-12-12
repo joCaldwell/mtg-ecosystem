@@ -2,22 +2,16 @@
 //! and restricted mana (Castle Garenbrig IR + Omen Hawker nested Signet payment).
 //! CR 106.1a/6/7, 118.3, 119.4, 120.3a, 601.2g-h, 605.3a-b, 734.1.
 use super::*;
-use mtg_core::ManaAbilityIdentity;
 use mtg_witness::{check, exec, record, run_cases, setup};
 
 const CASTLE_GARENBRIG: &str = record!("de75e5dd-8a52-406c-b55c-96d686885500");
 const OMEN_HAWKER: &str = record!("215fd0b4-5817-4335-a0ed-1694e44bde41");
+const STANDING_STONES: &str = record!("2cc8c24f-cca8-462c-a5ad-1f8662e69a8a");
 
 fn pick(g: &mut Game, expected: &[Candidate<Rules>], choice: Candidate<Rules>) {
     let d = g.req();
     assert_eq!(d.candidates, expected);
     g.reply(&d, d.pick_one(&choice).unwrap());
-}
-
-fn printed(i: u32) -> Candidate<Rules> {
-    Candidate::ManaAbility {
-        ability: ManaAbilityIdentity::Printed { index: i },
-    }
 }
 
 fn colors(list: &[Color]) -> Vec<Candidate<Rules>> {
@@ -53,40 +47,47 @@ fn mana_base_sources_reversals_and_restricted_mana() {
             "cast 0; mana 1; finish_undo; req",
             "stack=0; zone 0=H0; tap 1=n; mana 0=-; life 0=20",
         ),
+        // Talisman of Creativity: option 0 adds {C}; option 1 deals 1 damage
+        // for {U} or {R}; a payment chooses both up front (`mana N.option=output`).
+        (
+            "Talisman damaging colour in one answer",
+            &[],
+            "life 0=20; 0H Colossal Dreadmaw; 0B Talisman of Creativity",
+            "cast 0; mana 1.1=1; req",
+            "mana 0=R:1; life 0=19; tap 1=y",
+        ),
+        (
+            "Talisman colourless",
+            &[],
+            "life 0=20; 0H Colossal Dreadmaw; 0B Talisman of Creativity",
+            "cast 0; mana 1.0; req",
+            "mana 0=C:1; life 0=20; tap 1=y",
+        ),
+        // CR 734.1: Cancel reverses the Forest alone; the painland's damaging
+        // activation is kept whole.
+        (
+            "Cancel keeps the painland whole",
+            &[],
+            "life 0=20; 0H Colossal Dreadmaw; 0B Forest; 0B Yavimaya Coast",
+            "cast 0; mana 1; mana 2.1=0; cancel; req; restore",
+            "stack=0; zone 0=H0; tap 1=n; tap 2=y; mana 0=G:1; life 0=19",
+        ),
+        (
+            "Cancel reverses a nested Signet payment",
+            &[],
+            "0H Colossal Dreadmaw; 0B Izzet Signet; 0B Forest",
+            "cast 0; mana 1.0=0; mana 2; finish; cancel; req",
+            "stack=0; zone 0=H0; tap 1=n; tap 2=n; mana 0=-",
+        ),
+        // The Forest's mana paid Standing Stones, which paid life and stays.
+        (
+            "Cancel keeps the Forest feeding a kept ability",
+            &[STANDING_STONES],
+            "life 0=20; 0H Colossal Dreadmaw; 0B Forest; 0B Standing Stones",
+            "cast 0; mana 2.0=4; mana 1; finish; cancel; req",
+            "stack=0; zone 0=H0; tap 1=y; tap 2=y; mana 0=G:1; life 0=19",
+        ),
     ]);
-
-    // Talisman of Creativity (ability 1 deals 1 damage; ability 0 adds {C}) + damaging reversal on Yavimaya Coast.
-    for (idx, col, expect) in [
-        (1, Some(Color::R), "mana 0=R:1; life 0=19; tap 0=y"),
-        (0, None, "mana 0=C:1; life 0=20"),
-    ] {
-        let mut g = setup(&[], "life 0=20; 0B Talisman of Creativity");
-        exec(&mut g, "mana 0");
-        pick(&mut g, &[printed(0), printed(1)], printed(idx));
-        if let Some(c) = col {
-            pick(
-                &mut g,
-                &colors(&[Color::U, Color::R]),
-                Candidate::Color { color: c },
-            );
-        }
-        exec(&mut g, "req; restore");
-        check(&g, expect);
-    }
-
-    let mut g = setup(
-        &[],
-        "life 0=20; 0H Colossal Dreadmaw; 0B Forest; 0B Yavimaya Coast",
-    );
-    exec(&mut g, "cast 0; mana 1; mana 2");
-    pick(&mut g, &[printed(0), printed(1)], printed(1));
-    pick(
-        &mut g,
-        &colors(&[Color::G, Color::U]),
-        Candidate::Color { color: Color::G },
-    );
-    exec(&mut g, "finish_undo; req; restore");
-    check(&g, "stack=0; zone 0=H0; tap 1=y; mana 0=G:2; life 0=19");
 
     // Gilded Lotus (5 -> 3), Exotic Orchard cycle ([B,R,G]), Reflecting Pool ([U,G,C]), Mana Confluence (5, -1 life).
     for (board, offered, chosen, expect) in [

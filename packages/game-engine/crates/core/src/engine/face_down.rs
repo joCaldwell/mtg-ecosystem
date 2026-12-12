@@ -422,7 +422,7 @@ fn special_action_step(txn: &mut RulesTxn, mut payment: SpecialPayment) -> Resul
         }
         (
             Answer::Pay {
-                pay: PayAnswer::Activate { source },
+                pay: PayAnswer::Activate { source, .. },
             },
             SpecialStage::Mana,
         ) => {

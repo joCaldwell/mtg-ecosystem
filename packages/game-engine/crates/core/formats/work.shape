@@ -13,7 +13,9 @@ $.data.task {builder,task}
 $.data.task {task}
 $.data.task.builder {cursor,decision,view}
 $.data.task.builder.cursor: number
+$.data.task.builder.decision {cancel,candidates,player,reason,shape,token}
 $.data.task.builder.decision {candidates,player,reason,shape,token}
+$.data.task.builder.decision.cancel: bool
 $.data.task.builder.decision.candidates: []
 $.data.task.builder.decision.candidates[] {action,candidate}
 $.data.task.builder.decision.candidates[] {candidate,flag}

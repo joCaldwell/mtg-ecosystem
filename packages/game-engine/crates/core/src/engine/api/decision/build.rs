@@ -135,6 +135,7 @@ fn decision(
         reason,
         candidates,
         shape,
+        cancel: false,
     }
 }
 fn public_candidate_order(
@@ -337,16 +338,23 @@ fn public_candidate_order(
         Shape::Pay {
             cost,
             pool,
-            step: PayStep::Produce { sources },
+            step:
+                PayStep::Produce {
+                    mut sources,
+                    equivalent,
+                },
         } => Shape::Pay {
             cost,
             pool,
             step: PayStep::Produce {
                 sources: {
-                    let mut sources: Vec<u32> = sources.iter().map(m).collect();
-                    sources.sort_unstable();
+                    for source in &mut sources {
+                        source.candidate = m(&source.candidate);
+                    }
+                    sources.sort_unstable_by_key(|source| source.candidate);
                     sources
                 },
+                equivalent,
             },
         },
         shape @ (Shape::Number { .. } | Shape::Pay { .. }) => shape,
@@ -586,10 +594,35 @@ fn payment_decision(
     let pool = txn.mana_payment_pool(player, use_on)?;
     let (reason, step, candidates) = if produce {
         let candidates = txn.beginning_candidates(player, false)?;
+        let mut plain = true;
+        let mut sources = Vec::with_capacity(candidates.len());
+        for (candidate, row) in (0..candidates.len() as u32).zip(&candidates) {
+            let options = match row {
+                Candidate::Action {
+                    action: Action::ActivateMana { object },
+                } => {
+                    plain &= plain_mana_source(txn, *object)?;
+                    txn.mana_options(player, *object)
+                }
+                _ => vec![],
+            };
+            sources.push(ManaSource { candidate, options });
+        }
+        // CR 702.51a, 702.66a, 702.126a: tapping or exiling for the cost
+        // is another way to pay. Tapping anything but a plain land may
+        // matter beyond its mana.
+        let alternatives = !plain
+            || match &txn.state.rules.frame {
+                Frame::Mana { cast } => {
+                    txn.delve_decision(cast)?.is_some() || txn.tap_payment_decision(cast)?.is_some()
+                }
+                _ => false,
+            };
         (
             Reason::Mana { source },
             PayStep::Produce {
-                sources: (0..candidates.len() as u32).collect(),
+                equivalent: mtg_view::equivalent_payments(&cost, &pool, &sources, alternatives),
+                sources,
             },
             candidates,
         )
@@ -597,6 +630,16 @@ fn payment_decision(
         (Reason::SpendMana { source }, PayStep::Spend, vec![])
     };
     Ok(txn.decision(player, reason, candidates, Shape::Pay { cost, pool, step }))
+}
+/// CR 305.6: a noncreature land whose only mana is from its basic land
+/// types and with no activated or triggered ability, so tapping it changes
+/// nothing beyond the mana.
+fn plain_mana_source(txn: &RulesTxn, object: ObjectId) -> Result<bool, String> {
+    let definition = txn.copiable_definition(object)?;
+    Ok(!txn.is_permanent_mana(object)?
+        && !txn.characteristics(object)?.has_type(CardKind::Creature)
+        && definition.activated.is_empty()
+        && definition.triggered.is_empty())
 }
 fn hybrid_decision(txn: &RulesTxn) -> Result<Decision<Rules>, String> {
     let entry = txn.top()?;
@@ -698,8 +741,8 @@ fn target_decision(txn: &RulesTxn) -> Result<Decision<Rules>, String> {
         &program.targets
     };
     for (slot, spec) in specs.iter().enumerate() {
-        let allowed = match spec.domain {
-            TargetDomain::AnyDamageTarget | TargetDomain::PlayerOrPlaneswalker => txn
+        let allowed = match spec.route() {
+            Some(TargetRoute::Entity) => txn
                 .eligible_entities(slot)?
                 .into_iter()
                 .map(|entity| {
@@ -710,22 +753,17 @@ fn target_decision(txn: &RulesTxn) -> Result<Decision<Rules>, String> {
                     candidate_index(&mut candidates, target)
                 })
                 .collect(),
-            TargetDomain::AnyPlayer | TargetDomain::OpponentPlayer => txn
+            Some(TargetRoute::Player) => txn
                 .eligible_players(&spec.domain, entry.controller)?
                 .into_iter()
                 .map(|player| candidate_index(&mut candidates, Candidate::Player { player }))
                 .collect(),
-            TargetDomain::Stack { .. } => txn
+            Some(TargetRoute::Stack) => txn
                 .eligible_stack_targets_for(spec, entry.controller, Some(entry.id))
                 .into_iter()
                 .map(|stack| candidate_index(&mut candidates, Candidate::Stack { stack }))
                 .collect(),
-            TargetDomain::ControlledBattlefieldPermanent
-            | TargetDomain::BattlefieldPermanent
-            | TargetDomain::GraveyardCard { .. }
-            | TargetDomain::OwnGraveyardCard
-            | TargetDomain::OwnGraveyardCreatureCard
-            | TargetDomain::StackOrBattlefield => {
+            Some(TargetRoute::Object | TargetRoute::StackOrBattlefield) => {
                 let mut allowed = Vec::new();
                 for object in txn.state.rules.objects.values() {
                     if txn.object_target_legal_for(entry, object.id, spec, None)? {
@@ -746,7 +784,7 @@ fn target_decision(txn: &RulesTxn) -> Result<Decision<Rules>, String> {
                 }
                 allowed
             }
-            TargetDomain::PlayerGraveyardCards { .. } => {
+            None => {
                 return Err("target domain outside the admitted decision algebra".into());
             }
         };

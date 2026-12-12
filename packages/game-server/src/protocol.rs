@@ -255,7 +255,10 @@ impl PaymentAdviceRequest {
 #[serde(deny_unknown_fields)]
 pub struct PaymentActivation {
     pub source: mtg_core::ObjectHandle,
-    pub ability: mtg_core::ManaAbilityIdentity,
+    /// `PlannedMana.option` and `.output` for this activation.
+    pub option: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<mtg_contracts::Color>,
     pub pool_after: mtg_core::ManaPool,
@@ -326,7 +329,8 @@ impl PaymentAdviceResponse {
                     .into_iter()
                     .map(|row| PaymentActivation {
                         source: row.source,
-                        ability: row.ability,
+                        option: row.option,
+                        output: row.output,
                         color: row.color,
                         pool_after: row.pool_after,
                     })
@@ -362,6 +366,19 @@ pub struct AutopilotRequest {
 pub struct AutoPay {
     pub expected_revision: Counter,
     pub token: DecisionToken,
+    /// Activations the server runs in order; absent means the server plans.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan: Option<Vec<PlannedMana>>,
+}
+/// One planned activation: `option` and `output` index the source's
+/// `ManaSource.options` and that option's `outputs` as last offered.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PlannedMana {
+    pub source: mtg_core::ObjectHandle,
+    pub option: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output: Option<u32>,
 }
 /// priority-stops.ts `PriorityStops`, with the seat's yields and Always
 /// pass rules (names left out).

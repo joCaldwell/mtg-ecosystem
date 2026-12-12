@@ -297,19 +297,21 @@ pub fn spend(
     )
 }
 
-const PAYMENT_ORDER: [Color; 6] = [Color::B, Color::G, Color::W, Color::U, Color::R, Color::C];
+/// Generic is paid from colorless first, keeping colored mana for colored
+/// costs later in the same window.
+const PAYMENT_ORDER: [Color; 6] = [Color::C, Color::B, Color::G, Color::W, Color::U, Color::R];
 
 pub fn payment(cost: &ManaCost, available: &BTreeMap<Color, Quantity>) -> Option<[Quantity; 6]> {
     let mut used: [Quantity; 6] = Default::default();
     let one = Quantity::from(1);
     for c in &cost.colored {
         let index = match c {
-            Color::B => 0,
-            Color::G => 1,
-            Color::W => 2,
-            Color::U => 3,
-            Color::R => 4,
-            Color::C => 5,
+            Color::C => 0,
+            Color::B => 1,
+            Color::G => 2,
+            Color::W => 3,
+            Color::U => 4,
+            Color::R => 5,
         };
         let n = &mut used[index];
         n.add(&one);

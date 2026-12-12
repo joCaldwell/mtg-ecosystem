@@ -172,9 +172,11 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
   // stack that does not split for it offers any copy that has one.
   const offer = (id: string) => play.adapter.candidate?.(id) ?? null;
   const offers = ids.map(offer);
-  const chosen = offer(card.id) ? card.id : ids.reduce((last, id, i) => offers[i] ? id : last, card.id);
+  // The face spends the next copy. Each staged pip can undo its own copy.
+  const chosen = ids.reduce((last, id, i) => offers[i] && !offers[i]?.output ? id : last, card.id);
   const candidate = offers[ids.indexOf(chosen)] ?? offer(chosen);
   // The host's suggested mana, over the whole stack.
+  const staged = offers.flatMap((o, i) => o?.output ? [{ id: ids[i]!, ...o }] : []);
   const suggest = offers.flatMap((o) => o?.suggest ?? []);
   // What choosing it does, for assistive tech: the hover list is hidden from it.
   const offersId = useId();
@@ -346,7 +348,13 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
       <PlayIcon name="more" />
     </button>}
     {/* The suggested mana, one pip per mana, over the top edge. */}
-    {suggest.length > 0 && <span className={styles.plan} aria-hidden="true">
+    {(suggest.length > 0 || staged.length > 0) && <span className={styles.plan}>
+      {staged.map(({ id, output, locked, label }) => <button type="button" key={id} aria-label={label} title={label}
+        onClick={() => play.adapter.choose?.(id)}>
+        {locked && <PlayIcon name="lock" />}
+        {output!.map((color, i) => <PlayManaSymbol key={i} color={color} />)}
+      </button>)}
+      {offers.some(o => o?.locked && o.suggest) && <PlayIcon name="lock" />}
       {suggest.map((color, i) => <PlayManaSymbol key={i} color={color} />)}
     </span>}
     {/* What is attached, counted in the host's top-right corner. */}

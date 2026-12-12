@@ -114,12 +114,14 @@ fn sample(shape: &Shape, seed: &mut u64) -> Answer {
         S::CombatDistribute { groups, .. } => combat_allocation_to_blockers(groups),
         S::Pay { cost, pool, step } => A::Pay {
             pay: match step {
-                PayStep::Produce { sources } => match sources.get(next(seed, sources.len() + 1)) {
-                    Some(&source) => PA::Activate { source },
-                    None => PA::Finish {
-                        undo_on_failure: next(seed, 2) == 0,
-                    },
-                },
+                PayStep::Produce { sources, .. } => {
+                    match sources.get(next(seed, sources.len() + 1)) {
+                        Some(source) => PA::activate(source.candidate),
+                        None => PA::Finish {
+                            undo_on_failure: next(seed, 2) == 0,
+                        },
+                    }
+                }
                 PayStep::Spend => {
                     let (mut sp, mut avail) = (
                         BTreeMap::<Color, Quantity>::new(),

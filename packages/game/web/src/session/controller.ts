@@ -1,4 +1,5 @@
-import type { Observation, PassStops, PaymentAdviceResponse, PublicManifest, SeatResume, StreamPage } from '@multiverse/game-server-sdk';
+import type { AutopilotAsk } from '../decisions/payment.ts';
+import type { Observation, PaymentAdviceResponse, PublicManifest, SeatResume, StreamPage } from '@multiverse/game-server-sdk';
 import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
 import type { ExternalStore } from './contracts.ts';
 import { CommandLifecycle, disabledCommand, journalBinding, type CommandContext, type CommandEffects, type CommandSnapshot, type DecisionIntent } from './command.ts';
@@ -21,11 +22,6 @@ export interface ReadTransport {
   /** The host answers for the seat: its pass stops, and auto-pay of the
    * open payment decision. True when the payment moved past that decision. */
   autopilot?(request: AutopilotAsk, signal: AbortSignal): Promise<boolean>;
-}
-/** The seat's pass stops (none: the host passes nothing) and the payment to auto-pay. */
-export interface AutopilotAsk {
-  readonly stops: { readonly [K in keyof PassStops]: PassStops[K] extends readonly (infer T)[] ? readonly T[] : PassStops[K] } | null;
-  readonly pay?: { readonly revision: string; readonly token: string };
 }
 export interface Authorization { readonly binding: ReadBinding; readonly transport: ReadTransport; readonly commands?: CommandEffects }
 export interface SessionEffects<Input> {

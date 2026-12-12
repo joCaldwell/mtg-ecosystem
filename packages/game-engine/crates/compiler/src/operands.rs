@@ -506,28 +506,10 @@ pub(crate) fn bind_target(
     }) {
         return Err(operand("target", "cross_zone:multiple_slots"));
     }
-    // Fight's separate creature slots share the object announcement frame
-    // but can use different filters. Definition admission limits that mix
-    // to the audited fight program.
-    if id.is_empty()
-        || program.targets.iter().any(|target| {
-            if target.domain == domain
-                || (domain.is_battlefield_permanent() && target.domain.is_battlefield_permanent())
-            {
-                return false;
-            }
-            // CR 700.2c: append_mode starts a fresh slot map so a target in
-            // a preceding mode can use the other route. The tier checker
-            // restricts mixed programs to modal spells.
-            slots.contains_key(&target.selection_id)
-                || !(domain.is_player() && target.domain.is_battlefield_permanent()
-                    || target.domain.is_player() && domain.is_battlefield_permanent())
-        })
-    {
-        return Err(unsupported(
-            "targets",
-            "empty selection or mixed creature/player target domains",
-        ));
+    // CR 115.3, 700.2c: only repeated reads of the same occurrence
+    // must agree. Executes checks the complete selected program's routes.
+    if id.is_empty() {
+        return Err(unsupported("targets", "empty target selection"));
     }
     if let Some(slot) = slots.get(id) {
         if program.targets[*slot as usize].domain != domain {
@@ -1363,47 +1345,76 @@ fn property_atom(
     })
 }
 
-/// CR 102.2-102.3, 608.2h: "the number of [players | opponents] [who
-/// control more lands than you | with N or more cards in hand]". Each
-/// player's own count of permanents or cards in hand is compared with a
-/// number read for the controller: a fixed number, the controller's own
-/// battlefield or hand count, or their sum. Other player filters (life,
-/// damage and event history) and other compared numbers reject by name.
-/// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+/// CR 102.2–3, 608.2h: a count reads the same set as an instruction.
 pub(crate) fn lower_player_count(
     count: &ast::AmountPlayerCount,
     context: Context,
     vars: &crate::compose::vars::VarIds,
 ) -> Result<Amount, Failure> {
-    let base = |player: &ast::PlayerRef| match player {
+    let players = match count.of.as_ref() {
+        ast::PlayerRef::Filtered(filtered) => filtered_players(filtered, context, vars, None)?,
+        base => player_group(base, context)?,
+    };
+    Ok(Amount::CountPlayers { players })
+}
+
+/// CR 102.3: the base population before testing any member.
+fn player_group(base: &ast::PlayerRef, context: Context) -> Result<PlayerExpr, Failure> {
+    match base {
         ast::PlayerRef::EachOpponent(_) => Ok(PlayerExpr::opponents(context)),
         ast::PlayerRef::EachPlayer(_) => Ok(PlayerExpr::EachPlayer),
-        other => Err(operand("player_count", format!("base:{}", variant(other)))),
-    };
-    let ast::PlayerRef::Filtered(filtered) = count.of.as_ref() else {
-        return Ok(Amount::CountPlayers {
-            players: base(&count.of)?,
-        });
-    };
-    let ast::PlayerRefFiltered {
-        base: players,
-        filter,
-        random: None,
-    } = filtered.as_ref()
-    else {
-        return Err(operand("player_count", "random"));
-    };
-    if crate::compose::reads_player_history(filter) {
-        return Ok(Amount::CountPlayers {
-            players: history_player_set(filtered, context, vars)?,
-        });
+        other => Err(operand("player", format!("base:{}", variant(other)))),
     }
-    let fields = player_filter_fields(filter);
+}
+
+/// CR 608.2c/h: bind the same member for the whole predicate. Only a
+/// resolving instruction can supply an excluded target or event player.
+pub(crate) fn filtered_players(
+    filtered: &ast::PlayerRefFiltered,
+    context: Context,
+    vars: &crate::compose::vars::VarIds,
+    excluded: Option<PlayerExpr>,
+) -> Result<PlayerExpr, Failure> {
+    if filtered.random.is_some() {
+        return Err(operand("player", "random"));
+    }
+    let players = player_group(&filtered.base, context)?;
+    let filter = &filtered.filter;
     let member = vars.bind();
     let var = member.id();
     let who = PlayerExpr::Is {
         who: Ref::BoundVar { id: var },
     };
+    let condition = if crate::compose::reads_player_history(filter) {
+        crate::compose::player_history(
+            filter,
+            kir::HistoryPlayer::BoundVar { id: var },
+            &|detail| operand("player", detail),
+        )?
+    } else if let Some(excluded) = excluded {
+        kir::Cond::Not {
+            condition: Box::new(kir::Cond::Among {
+                player: who,
+                players: excluded,
+            }),
+        }
+    } else {
+        player_measure(filter, who, context)?
+    };
+    Ok(PlayerExpr::Where {
+        players: Box::new(players),
+        var,
+        condition: Box::new(condition),
+    })
+}
+
+// CR 122.1f, 608.2h: the member's own public counters, permanents or hand size.
+fn player_measure(
+    filter: &ast::PlayerFilter,
+    who: PlayerExpr,
+    context: Context,
+) -> Result<kir::Cond, Failure> {
+    let fields = player_filter_fields(filter);
     let (measure, comparison) = match (&filter.controls, &filter.hand_size) {
         (Some(controls), None) if fields == ["controls"] => {
             let mut filter = lower_filter(&controls.filter, context)?;
@@ -1412,7 +1423,7 @@ pub(crate) fn lower_player_count(
                 .iter()
                 .any(|atom| matches!(atom, Atom::ControlledBy { .. }))
             {
-                return Err(operand("player_count", "controls:controller"));
+                return Err(operand("player", "controls:controller"));
             }
             filter.0.push(Atom::ControlledBy { player: who });
             (
@@ -1431,11 +1442,25 @@ pub(crate) fn lower_player_count(
             },
             comparison.as_ref(),
         ),
+        (None, None) if fields == ["counterConstraints"] => {
+            let Some([constraint]) = filter.counter_constraints.as_deref() else {
+                return Err(operand("player", "counter_constraints:count"));
+            };
+            if !matches!(constraint.counter.as_ref(),
+                ast::ObjectFilterCounterConstraintsItemCounter::CounterSpec(spec) if spec.r#type == "poison")
+            {
+                return Err(operand("player", "counter_constraints:kind"));
+            }
+            (
+                Amount::PlayerCounters {
+                    player: who,
+                    counter: Some(kir::PlayerCounterKind::Poison),
+                },
+                constraint.comparison.as_ref(),
+            )
+        }
         _ => {
-            return Err(operand(
-                "player_count",
-                format!("filter:{}", fields.join("+")),
-            ));
+            return Err(operand("player", format!("filter:{}", fields.join("+"))));
         }
     };
     let value = player_test_value(&comparison.value, context)?;
@@ -1459,16 +1484,10 @@ pub(crate) fn lower_player_count(
         ),
         ast::ComparisonOp::Eq => (Cmp::Exactly, value),
     };
-    Ok(Amount::CountPlayers {
-        players: PlayerExpr::Where {
-            players: Box::new(base(players)?),
-            var,
-            condition: Box::new(kir::Cond::Compare {
-                left: measure,
-                cmp,
-                right: value,
-            }),
-        },
+    Ok(kir::Cond::Compare {
+        left: measure,
+        cmp,
+        right: value,
     })
 }
 
@@ -1483,7 +1502,7 @@ fn player_test_value(amount: &ast::Amount, context: Context) -> Result<Amount, F
                 set: SetExpr::Matching { zone, filter },
             } = &counted
             else {
-                return Err(operand("player_count", "value:count"));
+                return Err(operand("player", "value:count"));
             };
             let yours = match zone {
                 kir::ZoneExpr::Hand { of } => of.is_you(),
@@ -1494,7 +1513,7 @@ fn player_test_value(amount: &ast::Amount, context: Context) -> Result<Amount, F
                 _ => false,
             };
             if !yours {
-                return Err(operand("player_count", "value:not_yours"));
+                return Err(operand("player", "value:not_yours"));
             }
             Ok(counted)
         }
@@ -1504,7 +1523,7 @@ fn player_test_value(amount: &ast::Amount, context: Context) -> Result<Amount, F
                 player_test_value(&sum.b, context)?,
             ],
         }),
-        other => Err(operand("player_count", format!("value:{}", variant(other)))),
+        other => Err(operand("player", format!("value:{}", variant(other)))),
     }
 }
 
@@ -3292,6 +3311,15 @@ pub(crate) fn bind_graveyard_target(
     };
     let mut printed = filter.clone();
     printed.zone = None;
+    // CR 400.7e: only the account's proved successor can be excluded
+    // here. A grant has a separate source scope (CR 113.10).
+    let successor = kir::EventObjectRole::ZoneChangeSuccessor;
+    let exclude_successor = printed.other == Some(true)
+        && !crate::references::in_quoted()
+        && crate::references::other(filter).and_then(|r| r.event_object_role()) == Some(successor);
+    if exclude_successor {
+        printed.other = None;
+    }
     let permanent = printed.permanent.take();
     let requires_multicolored = printed.multicolored.take();
     // CR 107.3, 202.3, 601.2b-c: the only dynamic property admitted here
@@ -3305,6 +3333,11 @@ pub(crate) fn bind_graveyard_target(
         printed.properties = None;
     }
     let mut predicate = lower_card_filter(&printed).map_err(|_| invalid_filter())?;
+    if exclude_successor {
+        predicate.0.push(Atom::IsNot {
+            object: Ref::EventObject { role: successor },
+        });
+    }
     if at_most_x {
         predicate.0.push(Atom::ManaValue {
             cmp: Cmp::AtMost,
@@ -3771,46 +3804,6 @@ pub(crate) fn lower_zone_destination(zone: &ast::ZoneRef) -> Result<kir::Destina
         }
         other => Err(operand("destination", variant(&other.zone))),
     }
-}
-
-/// CR 608.2h, 102.1: "each opponent who drew two or more cards this turn":
-/// the base's players in the game for whom the member's own history test
-/// holds as the instruction reads it.
-pub(crate) fn history_player_set(
-    filtered: &ast::PlayerRefFiltered,
-    context: Context,
-    vars: &crate::compose::vars::VarIds,
-) -> Result<PlayerExpr, Failure> {
-    let ast::PlayerRefFiltered {
-        base,
-        filter,
-        random: None,
-    } = filtered
-    else {
-        return Err(operand("player", "history:random"));
-    };
-    let players = match base.as_ref() {
-        ast::PlayerRef::EachOpponent(_) => PlayerExpr::opponents(context),
-        ast::PlayerRef::EachPlayer(_) => PlayerExpr::EachPlayer,
-        other => {
-            return Err(operand(
-                "player",
-                format!("history:base:{}", variant(other)),
-            ));
-        }
-    };
-    let member = vars.bind();
-    let var = member.id();
-    let condition = crate::compose::player_history(
-        filter,
-        kir::HistoryPlayer::BoundVar { id: var },
-        &|detail| operand("player", detail),
-    )?;
-    Ok(PlayerExpr::Where {
-        players: Box::new(players),
-        var,
-        condition: Box::new(condition),
-    })
 }
 
 /// The archive spellings of a player filter's present fields, in spelling

@@ -203,7 +203,7 @@ fn object_target_legal_by(
         | TargetDomain::OwnGraveyardCreatureCard
         | TargetDomain::OwnGraveyardCard => txn
             .current(object)
-            .is_ok_and(|o| txn.graveyard_target_legal_for(o, controller, spec)),
+            .is_ok_and(|o| txn.graveyard_target_legal_for(o, controller, spec, binding.event)),
         TargetDomain::AnyDamageTarget => {
             txn.creature_or_planeswalker(object)? && txn.targetable_by(object, controller)?
         }

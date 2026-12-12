@@ -43,7 +43,7 @@ const ANY: u8 = SPELL | ACTIVATED | TRIGGERED;
 /// How the runtime announces a target, which decides the payment path of an
 /// activated ability (CR 601.2c, 602.2b).
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Route {
+pub enum Route {
     Object,
     Entity,
     Player,
@@ -69,6 +69,73 @@ fn domain(domain: &TargetDomain) -> Option<(Route, u8)> {
         TargetDomain::PlayerOrPlaneswalker => (Route::Entity, ANY),
         TargetDomain::PlayerGraveyardCards { .. } => return None,
     })
+}
+
+impl TargetSpec {
+    /// Announcement column before combining independent occurrences (CR 601.2c).
+    pub fn route(&self) -> Option<Route> {
+        domain(&self.domain).map(|(route, _)| route)
+    }
+}
+
+impl SpellProgram {
+    /// CR 115.3, 700.2c: independent slots with different routes use
+    /// the entity frame. Stack picks retain their own identity column.
+    pub fn uses_mixed_entity_targets(&self) -> bool {
+        self.targets
+            .windows(2)
+            .any(|pair| pair[0].route() != pair[1].route())
+            && self.targets.iter().all(|t| {
+                matches!(
+                    t.route(),
+                    Some(Route::Player | Route::Entity | Route::Object | Route::Stack)
+                )
+            })
+    }
+
+    /// CR 601.2c: a dense announcement must identify the chosen specs
+    /// uniquely. Counted groups have their own ordered prefix proof.
+    pub fn omitted_target(&self, count: usize) -> Result<Option<usize>, String> {
+        let mut optional = self
+            .targets
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| t.announcement.optional);
+        let first = optional.next().map(|(i, _)| i);
+        if optional.next().is_some() {
+            return cell("target", "ambiguous_independent_omissions");
+        }
+        match self.targets.len().checked_sub(count) {
+            Some(0) => Ok(None),
+            Some(1) if first.is_some() => Ok(first),
+            _ => cell("target", "independent_occurrence_count"),
+        }
+    }
+
+    fn independent_routes(&self, modal_spell: bool) -> bool {
+        if self
+            .targets
+            .iter()
+            .all(|t| t.route() == Some(Route::Object))
+        {
+            return true;
+        }
+        self.variable_target_count().is_none()
+            && self.targets.iter().all(|t| {
+                t.announcement.distinct_from.is_empty()
+                    && !t.selection_id.contains('/')
+                    && if modal_spell {
+                        !t.announcement.optional
+                            && matches!(
+                                t.route(),
+                                Some(Route::Player | Route::Entity | Route::Object | Route::Stack)
+                            )
+                    } else {
+                        t.domain.is_player() || t.domain.is_battlefield_permanent()
+                    }
+            })
+            && (modal_spell || self.uses_mixed_entity_targets())
+    }
 }
 
 /// CR 601.2b, 601.2f-h: a spell's own additional costs: one chosen
@@ -804,11 +871,13 @@ fn validate_target_bindings(
             return cell("target", "group_requires_batch_or_order_free_leaves");
         }
     } else if p.has_optional_targets() {
-        // Independent slots are stored in printed order, so only the
-        // final slot may be omitted. Its instruction must act on it alone.
-        let optional = p.minimum_target_count();
-        if optional + 1 != p.targets.len()
-            || !domain(&p.targets[optional].domain).is_some_and(|(route, _)| route == Route::Object)
+        // CR 115.1, 608.2b: only an independent leaf can act on an
+        // omitted object. A required player may follow it.
+        let optional = p
+            .omitted_target(p.minimum_target_count())?
+            .ok_or("missing optional target")?;
+        if !p.targets[optional + 1..].iter().all(|t| t.domain.is_player())
+            || p.targets[optional].route() != Some(Route::Object)
             || p.instructions.iter().any(|Instruction::Kernel { node, .. }| {
                 let slots = kir::target_slots(node);
                 let slot = optional as u32;
@@ -834,7 +903,7 @@ fn validate_target_bindings(
                                 if *what == kir::SetExpr::target(slot))))
             })
         {
-            return cell("target", "up_to_requires_trailing_independent_object_leaves");
+            return cell("target", "up_to_requires_independent_object_leaves");
         }
     }
     // CR 109.2, 201.5: "another" excludes the ability's own source. With a
@@ -875,17 +944,7 @@ fn validate_target_bindings(
             return cell("target", "distinct_from_requires_earlier_object_slots");
         }
     }
-    // CR 115.3, 601.2c: each object occurrence chooses independently, with
-    // its own domain and filter (a fight's two creatures, a bite's source
-    // and recipient, a mode's targets). The selected program of a spell can
-    // also announce a fixed tuple of independently targeted players and
-    // permanents through the entity route (CR 700.2c).
-    let independent_objects = p
-        .targets
-        .iter()
-        .all(|t| domain(&t.domain).is_some_and(|(route, _)| route == Route::Object));
-    if !(independent_objects
-        || (modal && context == Some(Context::Spell) && p.uses_mixed_entity_targets()))
+    if !p.independent_routes(modal && context == Some(Context::Spell))
         && p.targets
             .windows(2)
             .any(|pair| pair[0].domain != pair[1].domain || pair[0].filter != pair[1].filter)
@@ -2713,19 +2772,6 @@ fn modal_shape(base: &SpellProgram, modal: &ModalSpell, ability: bool) -> Result
             }
             continue;
         }
-        let fixed_player_slots = !modal.repeat
-            && variant
-                .targets
-                .iter()
-                .all(|target| target.domain.is_player())
-            && !variant.has_optional_targets()
-            && variant.variable_target_count().is_none()
-            && variant.target_group().is_none()
-            && variant
-                .targets
-                .iter()
-                .all(|t| t.announcement.distinct_from.is_empty());
-        let fixed_mixed_slots = !modal.repeat && variant.uses_mixed_entity_targets();
         if variant.instructions.is_empty()
             || variant.timing != base.timing
             || !variant.additional_costs.is_empty()
@@ -2735,12 +2781,7 @@ fn modal_shape(base: &SpellProgram, modal: &ModalSpell, ability: bool) -> Result
                 .iter()
                 .any(|i| i.source_block() != modal.source_block)
             || (variant.targets.len() > 1
-                && (ability
-                    || !(fixed_player_slots
-                        || fixed_mixed_slots
-                        || variant.targets.iter().all(|t| {
-                            domain(&t.domain).is_some_and(|(route, _)| route == Route::Object)
-                        }))))
+                && (ability || !variant.independent_routes(true)))
             || (variant.targets.len() > 1
                 && variant.target_group().is_none()
                 && variant.instructions.iter().any(|instruction| {

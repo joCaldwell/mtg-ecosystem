@@ -411,3 +411,20 @@ button.counters:hover .badge { border-color: rgb(255 255 255 / .6); }
   .card[data-candidate='picked'] { outline-color: Highlight; }
   .card[data-current]:not([data-candidate]) { outline-color: Highlight; }
 }
+
+.plan { flex-wrap: wrap; --game-mana-size: 1.125rem; }
+.plan button {
+  pointer-events: auto;
+  min-inline-size: 0;
+  min-block-size: 0;
+  block-size: var(--game-mana-size);
+  border-radius: 1rem;
+  display: inline-flex;
+  padding: 0;
+  border: none;
+  cursor: pointer;
+  color: var(--game-text);
+  background: var(--game-dialog);
+}
+.plan button:is(:hover, :focus-visible) { outline: 2px solid var(--game-text); }
+.plan svg { inline-size: 1.125rem; block-size: 1.125rem; padding: 2px; fill: currentColor; }
