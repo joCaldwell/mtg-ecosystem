@@ -15581,11 +15581,17 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 122.6, 614.1c: the placement is part of the modified entry.",
+            "description": "CR 122.6, 614.1c–d, 614.12: the source's own entry or a group\nof entrants matched by an existing permanent. One placement per kind.",
             "properties": {
               "enters_with_counters": {
                 "additionalProperties": false,
                 "properties": {
+                  "affects": {
+                    "$ref": "#/definitions/Scope"
+                  },
+                  "amount": {
+                    "$ref": "#/definitions/Amount"
+                  },
                   "condition": {
                     "anyOf": [
                       {
@@ -15597,26 +15603,14 @@
                     ],
                     "description": "CR 400.7d, 614.12: the cast of the incoming permanent spell."
                   },
-                  "count": {
-                    "$ref": "#/definitions/ExactQuantity"
-                  },
                   "kind": {
                     "$ref": "#/definitions/CounterKind"
-                  },
-                  "per": {
-                    "anyOf": [
-                      {
-                        "$ref": "#/definitions/SetExpr"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
                   }
                 },
                 "required": [
+                  "affects",
                   "kind",
-                  "count"
+                  "amount"
                 ],
                 "type": "object"
               }
@@ -36977,11 +36971,17 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 122.6, 614.1c: the placement is part of the modified entry.",
+            "description": "CR 122.6, 614.1c–d, 614.12: the source's own entry or a group\nof entrants matched by an existing permanent. One placement per kind.",
             "properties": {
               "enters_with_counters": {
                 "additionalProperties": false,
                 "properties": {
+                  "affects": {
+                    "$ref": "#/definitions/Scope"
+                  },
+                  "amount": {
+                    "$ref": "#/definitions/Amount"
+                  },
                   "condition": {
                     "anyOf": [
                       {
@@ -36993,26 +36993,14 @@
                     ],
                     "description": "CR 400.7d, 614.12: the cast of the incoming permanent spell."
                   },
-                  "count": {
-                    "$ref": "#/definitions/ExactQuantity"
-                  },
                   "kind": {
                     "$ref": "#/definitions/CounterKind"
-                  },
-                  "per": {
-                    "anyOf": [
-                      {
-                        "$ref": "#/definitions/SetExpr"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
                   }
                 },
                 "required": [
+                  "affects",
                   "kind",
-                  "count"
+                  "amount"
                 ],
                 "type": "object"
               }
@@ -56767,11 +56755,17 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 122.6, 614.1c: the placement is part of the modified entry.",
+            "description": "CR 122.6, 614.1c–d, 614.12: the source's own entry or a group\nof entrants matched by an existing permanent. One placement per kind.",
             "properties": {
               "enters_with_counters": {
                 "additionalProperties": false,
                 "properties": {
+                  "affects": {
+                    "$ref": "#/definitions/Scope"
+                  },
+                  "amount": {
+                    "$ref": "#/definitions/Amount"
+                  },
                   "condition": {
                     "anyOf": [
                       {
@@ -56783,26 +56777,14 @@
                     ],
                     "description": "CR 400.7d, 614.12: the cast of the incoming permanent spell."
                   },
-                  "count": {
-                    "$ref": "#/definitions/ExactQuantity"
-                  },
                   "kind": {
                     "$ref": "#/definitions/CounterKind"
-                  },
-                  "per": {
-                    "anyOf": [
-                      {
-                        "$ref": "#/definitions/SetExpr"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
                   }
                 },
                 "required": [
+                  "affects",
                   "kind",
-                  "count"
+                  "amount"
                 ],
                 "type": "object"
               }

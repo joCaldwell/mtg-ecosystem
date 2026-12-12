@@ -334,8 +334,8 @@ impl CounterKind {
             | Self::Lore
             | Self::Time => true,
             Self::Keyword { keyword } => crate::supported_keyword_counter(*keyword),
-            // Loyalty placement is derived by the rules. Printed counter
-            // instructions still require their own reviewed lowering.
+            // CR 306.5b: intrinsic loyalty and additional loyalty on
+            // entering planeswalkers (entry_counter_kind) are entry-only.
             Self::Loyalty => false,
             Self::Named { name } => plain_counter_name(name),
         }

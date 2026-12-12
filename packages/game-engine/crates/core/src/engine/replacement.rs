@@ -27,9 +27,7 @@ use mtg_contracts::kir::{
 };
 mod movement;
 pub use movement::MoveOffer;
-pub(super) use movement::{
-    copy_enters_tapped, paid_move_destination, settle_move, settle_token_entry,
-};
+pub(super) use movement::{entry_rules, paid_move_destination, settle_move};
 
 /// Choose one of the effects eligible for this member of the event (CR
 /// 614.5, 616.1e). The caller offers the applicable effects for the current
@@ -397,7 +395,7 @@ impl RulesTxn {
         original: &Quantity,
         produced_by_effect: bool,
     ) -> Result<QuantityApplication, RuleError> {
-        replace_quantity(self, member, original, produced_by_effect)
+        replace_quantity(self, member, original, produced_by_effect, None)
     }
 
     /// CR 119.10: settle one source's positive gain against the prior and
@@ -598,11 +596,12 @@ fn live_quantity_rules(txn: &RulesTxn) -> Result<Vec<LiveRule<'_>>, String> {
 fn has_quantity_rules(txn: &RulesTxn) -> Result<bool, String> {
     Ok(!txn.live_quantity_rules()?.is_empty())
 }
-fn replace_quantity(
+pub(super) fn replace_quantity(
     txn: &RulesTxn,
     member: QuantityMember<'_>,
     original: &Quantity,
     produced_by_effect: bool,
+    entry_addition: Option<&Quantity>,
 ) -> Result<QuantityApplication, RuleError> {
     let mut amount = original.clone();
     let inherited = match member {
@@ -612,6 +611,18 @@ fn replace_quantity(
     let mut applied: Vec<ReplacementKey> = vec![];
     if *original > Quantity::zero() {
         let rules = txn.live_quantity_rules()?;
+        // CR 616.1e: the placement already includes the external addition.
+        // Refuse a real order choice until it can participate in the offer.
+        if let Some(amount) = entry_addition {
+            let add = QuantityModification::Add {
+                amount: amount.clone(),
+            };
+            if rules.iter().any(|rule| {
+                applies(rule, &member, produced_by_effect) && !rule.change.commutes_with(&add)
+            }) {
+                return Err("entry counter addition requires replacement ordering".into());
+            }
+        }
         loop {
             // CR 614.16: an effect-only rule can apply after another
             // replacement puts counters, even if the original event wasn't an effect.

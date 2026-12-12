@@ -88,7 +88,7 @@ pub(in crate::engine) fn settle_move(
     object: ObjectId,
     original: Zone,
     context: MoveContext<'_>,
-    entrant: Option<&mut Object>,
+    entrant: Option<&Object>,
 ) -> Result<Option<ZoneRedirect>, RuleError> {
     let subject = txn.current(object)?;
     let owner = txn.state.rules.cards[&object.card].owner;
@@ -111,119 +111,107 @@ pub(in crate::engine) fn settle_move(
         MoveOffer::new(address, context.member, original),
         owner,
         controller,
-        entrant.map(|draft| EntryProposal {
-            txn,
-            draft,
-            token: None,
-        }),
+        entrant,
         |proposed, entrant| move_candidates(txn, subject, owner, proposed, entrant, context),
         |chooser, offer| txn.replacement_answer(request(txn, chooser, subject, offer)),
     )
 }
 
-pub(in crate::engine) fn settle_token_entry(
-    txn: &RulesTxn,
-    draft: &mut Object,
-    token: &TokenIdentity,
-) -> Result<(), RuleError> {
-    settle_proposal(
-        MoveOffer::new(None, 0, Zone::Battlefield),
-        draft.controller,
-        draft.controller,
-        Some(EntryProposal {
-            txn,
-            draft,
-            token: Some(token),
-        }),
-        |_, _| Ok(vec![]),
-        |_, _| Err("unexpected token entry replacement question".into()),
-    )?;
-    Ok(())
+#[derive(Default)]
+pub(in crate::engine) struct EntryRules {
+    pub tapped: bool,
+    pub additions: BTreeMap<CounterKind, Quantity>,
 }
 
-/// CR 614.1c, 707.5: whether `draft`, after it chose to enter as a copy,
-/// enters tapped by its copied values or another rule.
-pub(in crate::engine) fn copy_enters_tapped(
+/// CR 614.12, 616.1c, 707.5: cards and tokens share one lookahead,
+/// after the destination and the entrant's copiable values have settled.
+pub(in crate::engine) fn entry_rules(
     txn: &RulesTxn,
-    draft: &mut Object,
+    draft: &Object,
     token: Option<&TokenIdentity>,
-) -> Result<bool, String> {
-    EntryProposal { txn, draft, token }.enters_tapped()
-}
-
-struct EntryProposal<'a> {
-    txn: &'a RulesTxn,
-    draft: &'a mut Object,
-    token: Option<&'a TokenIdentity>,
-}
-
-impl EntryProposal<'_> {
-    fn enters_tapped(&self) -> Result<bool, String> {
-        let Self { txn, draft, token } = self;
-        // CR 614.12: the entrant's own rule must affect only itself.
-        // Other rules must already function in the common prior, even
-        // when this event brings several permanents in simultaneously.
-        let own = battlefield_entry::entry_definition(txn, draft, *token)?;
-        let external = txn
-            .battlefield_static_sources(None)
-            .filter(|source| source.id.card != draft.id.card)
-            .map(|source| txn.copiable_definition(source.id).map(|d| (source, d)));
-        let sources = std::iter::once(Ok((&**draft, own))).chain(external);
-        let mut lookahead = None;
-        for source in sources {
-            let (source, definition) = source?;
-            let self_entry = source.id == draft.id;
-            for ability in &definition.static_abilities {
-                let StaticEffect::EntersTapped { affects, condition } = &ability.effect else {
-                    continue;
-                };
-                if self_entry != matches!(affects, Scope::Source) {
-                    continue;
+    own: &Definition,
+) -> Result<EntryRules, String> {
+    let mut rules = EntryRules::default();
+    // CR 614.12: the entrant's own rule must affect only itself.
+    // Other rules must already function in the common prior, even
+    // when this event brings several permanents in simultaneously.
+    let external = txn
+        .battlefield_static_sources(None)
+        .filter(|source| source.id.card != draft.id.card)
+        .map(|source| txn.copiable_definition(source.id).map(|d| (source, d)));
+    let sources = std::iter::once(Ok((draft, own))).chain(external);
+    let mut lookahead = None;
+    for source in sources {
+        let (source, definition) = source?;
+        let self_entry = source.id == draft.id;
+        for ability in &definition.static_abilities {
+            let affects = match &ability.effect {
+                StaticEffect::EntersTapped { affects, .. } if !draft.tapped && !rules.tapped => {
+                    affects
                 }
-                let (preview, characteristics, controller) = match &mut lookahead {
-                    Some(view) => view,
-                    None => {
-                        let preview = battlefield_entry::entry_preview(txn, draft, *token)?;
-                        let characteristics =
-                            preview.structural_characteristics(draft.id)?.into_owned();
-                        let controller = preview
-                            .derived_controllers()?
-                            .get(&draft.id)
-                            .copied()
-                            .ok_or("entry proposal has no controller")?;
-                        lookahead.insert((preview, characteristics, controller))
-                    }
-                };
-                if preview.static_matches(affects, source, draft, characteristics, *controller)?
-                    && !preview.printed_abilities_lost(source.id)?
-                    && match condition {
+                StaticEffect::EntersWithCounters { affects, .. } => affects,
+                _ => continue,
+            };
+            if self_entry != matches!(affects, Scope::Source) {
+                continue;
+            }
+            let (preview, characteristics, controller) = match &mut lookahead {
+                Some(view) => view,
+                None => {
+                    let preview = battlefield_entry::entry_preview(txn, draft, token)?;
+                    let characteristics =
+                        preview.structural_characteristics(draft.id)?.into_owned();
+                    let controller = preview
+                        .derived_controllers()?
+                        .get(&draft.id)
+                        .copied()
+                        .ok_or("entry proposal has no controller")?;
+                    lookahead.insert((preview, characteristics, controller))
+                }
+            };
+            if !preview.static_matches(affects, source, draft, characteristics, *controller)?
+                || preview.printed_abilities_lost(source.id)?
+            {
+                continue;
+            }
+            match &ability.effect {
+                StaticEffect::EntersTapped { condition, .. } => {
+                    rules.tapped = match condition {
                         Some(condition) => txn.entry_condition(draft, condition)?,
                         None => true,
-                    }
-                {
-                    return Ok(true);
+                    };
                 }
+                StaticEffect::EntersWithCounters { kind, amount, .. } => {
+                    // Own amounts and recipient filters must agree on "you".
+                    if *controller != draft.controller {
+                        return Err("entry counter controller differs from the proposal".into());
+                    }
+                    if !self_entry {
+                        let count = amount
+                            .as_fixed()
+                            .ok_or("nonfixed external entry addition")?;
+                        rules.additions.entry(kind.clone()).or_default().add(count);
+                    }
+                }
+                _ => unreachable!(),
             }
         }
-        Ok(false)
     }
+    Ok(rules)
 }
 
 fn settle_proposal(
     mut offer: MoveOffer,
     owner: PlayerId,
     controller: PlayerId,
-    mut entry: Option<EntryProposal<'_>>,
+    entry: Option<&Object>,
     mut applicable: impl FnMut(Zone, Option<&Object>) -> Result<Vec<MoveCandidate>, String>,
     mut answer: impl FnMut(PlayerId, MoveOffer) -> Result<ReplacementAnswer, RuleError>,
 ) -> Result<Option<ZoneRedirect>, RuleError> {
     loop {
         // CR 614.12: a battlefield proposal reads the incoming draft, not
         // the card in its current zone.
-        let entrant = entry
-            .as_ref()
-            .filter(|_| offer.proposed == Zone::Battlefield)
-            .map(|entry| &*entry.draft);
+        let entrant = entry.filter(|_| offer.proposed == Zone::Battlefield);
         let mut candidates = applicable(offer.proposed, entrant)?;
         if candidates
             .iter()
@@ -252,19 +240,6 @@ fn settle_proposal(
             }
         }
         let [first, rest @ ..] = options.as_slice() else {
-            // All admitted destination rewrites take the proposal out of
-            // the battlefield and cannot bring it back. A pure tap modifier
-            // before such a rewrite has the same result as the rewrite
-            // alone (CR 614.6, 616.1, 616.2). Equivalent tap modifiers
-            // likewise produce one proposal, with no order question.
-            if offer.proposed == Zone::Battlefield
-                && let Some(entry) = &mut entry
-                && !entry.draft.tapped
-                && entry.enters_tapped()?
-            {
-                entry.draft.tapped = true;
-                continue;
-            }
             break;
         };
         let chosen = if rest.is_empty() {
