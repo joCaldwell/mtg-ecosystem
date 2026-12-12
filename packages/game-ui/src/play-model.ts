@@ -74,6 +74,10 @@ export interface PlayCard {
   /** On its way out of the hand, such as a chosen bottom card: shown set
    * back, its marks still bright. */
   readonly setAside?: boolean;
+  /** Tapped for a cost still being paid: it keeps its untapped place,
+   * dimmed, and its stack's count reads what is left ("2/4"), so paying
+   * moves nothing; the host shows it tapped once the payment ends. */
+  readonly committed?: boolean;
   /** Shown as a card back on the table; `face` is what every player sees. */
   readonly faceDown?: boolean;
   /** Treated as though it does not exist (CR 702.26b): drawn as a ghost. */
@@ -314,6 +318,12 @@ export interface PlayCandidate {
   /** Each action choosing it can take, as the host words it; the hover
    * preview lists them, `quiet` ones last and dimmer. */
   readonly offers?: readonly { readonly label: string; readonly quiet?: boolean }[];
+  /** Lit, but its stack does not split for it, such as a mana source while
+   * a cost is paid: a click takes any offered copy. */
+  readonly grouped?: boolean;
+  /** The host's suggestion would use it for this mana: a dotted outline and
+   * a pip per mana, counted over its stack. Only a suggestion, not a pick. */
+  readonly suggest?: readonly PlayManaColor[];
 }
 
 /** The host's meaning for each gesture. The table never decides what is allowed. */
@@ -632,7 +642,7 @@ export function decodeHandles(value: string | undefined): string[] {
 }
 
 /** Equal stack keys in a lane share one slot at the first card's position;
- * the last card is on top. A stack whose cards attack different seats
+ * the last card not committed to a payment is on top. A stack whose cards attack different seats
  * counts each seat's attackers. */
 export interface PlayCardGroup {
   /** The card shown on top: the group's last. */
@@ -640,6 +650,8 @@ export interface PlayCardGroup {
   readonly cards: readonly PlayCard[];
   readonly ids: string[];
   readonly attacks: PlayAttackCount[];
+  /** How many of its cards are committed to a cost being paid. */
+  readonly spent: number;
 }
 
 function cardGroup(cards: readonly PlayCard[]): PlayCardGroup {
@@ -648,8 +660,10 @@ function cardGroup(cards: readonly PlayCard[]): PlayCardGroup {
     const known = attacks.get(attack.seat);
     attacks.set(attack.seat, { attack, count: (known?.count ?? 0) + 1 });
   }
-  return { card: cards[cards.length - 1]!, cards, ids: cards.map((card) => card.id),
-    attacks: [...attacks.values()].sort((a, b) => a.attack.tone - b.attack.tone) };
+  // A committed card stays in its place, under any copy still free.
+  const free = cards.filter((card) => !card.committed);
+  return { card: (free.length ? free : cards).at(-1)!, cards, ids: cards.map((card) => card.id),
+    attacks: [...attacks.values()].sort((a, b) => a.attack.tone - b.attack.tone), spent: cards.length - free.length };
 }
 
 /** What else must match for equal stack keys to group, such as the host's
@@ -658,14 +672,14 @@ export type PlayStackSplit = (card: PlayCard) => string;
 
 /** Splits stacks by the host's advertised offer for each card, so a chosen
  * copy (an attacker, a target) leaves its stack and the next copy stays
- * choosable on its own. Quiet offers (a land that only taps for mana) split
- * nothing: tapped and untapped copies still share a slot. Undefined when the
+ * choosable on its own. Quiet and grouped offers (a land that only taps
+ * for mana, a source paying a cost) split nothing: tapped and untapped copies still share a slot. Undefined when the
  * host offers nothing. */
 export function candidateSplit(adapter: Pick<PlayAdapter, 'candidate'>): PlayStackSplit | undefined {
   const offer = adapter.candidate?.bind(adapter);
   return offer && ((card) => {
     const candidate = offer(card.id);
-    return candidate && !candidate.quiet ? JSON.stringify(candidate) : '';
+    return candidate && !candidate.quiet && !candidate.grouped ? JSON.stringify(candidate) : '';
   });
 }
 

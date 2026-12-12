@@ -24,9 +24,42 @@ pub struct ActionBinding {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct CompletedAction {
-    pub binding: ActionBinding,
-    pub placements: Vec<EventId>,
+#[serde(tag = "participant", rename_all = "snake_case")]
+pub enum CompletedAction {
+    Object {
+        binding: ActionBinding,
+        placements: Vec<EventId>,
+    },
+    /// CR 701.54d: record the choice independently of any designation change.
+    Player {
+        origin: StepInstance,
+        player: PlayerId,
+        action: mtg_contracts::kir::KeywordAction,
+        chosen: Option<ObjectId>,
+    },
+}
+
+impl CompletedAction {
+    pub(super) fn player(&self) -> PlayerId {
+        match self {
+            Self::Object { binding, .. } => binding.participant.controller,
+            Self::Player { player, .. } => *player,
+        }
+    }
+
+    pub(super) fn chosen(&self) -> Option<ObjectId> {
+        match self {
+            Self::Object { .. } => None,
+            Self::Player { chosen, .. } => *chosen,
+        }
+    }
+
+    pub(super) fn object(&self) -> Option<&ObjectBefore> {
+        match self {
+            Self::Object { binding, .. } => Some(&binding.participant),
+            Self::Player { .. } => None,
+        }
+    }
 }
 
 mod occurrence;
@@ -44,6 +77,9 @@ pub(super) struct MoveContext<'a> {
     /// CR 702.143a: the player whose exile-from-hand special action this
     /// move is.
     pub(super) hand_exile: Option<PlayerId>,
+    /// CR 702.37b, 701.40b: the permission a turn-face-up special action
+    /// paid.
+    pub(super) face_up: Option<mtg_view::FaceUpRoute>,
 }
 
 impl MoveContext<'_> {
@@ -69,6 +105,13 @@ impl MoveContext<'_> {
             } => Some(*player),
             _ => None,
         };
+        let face_up = match cause {
+            BatchCause::SpecialAction {
+                kind: face_down::SpecialActionKind::TurnFaceUp { route },
+                ..
+            } => Some(*route),
+            _ => None,
+        };
         MoveContext {
             prior,
             occurrence: Some((batch, path)),
@@ -76,6 +119,7 @@ impl MoveContext<'_> {
             member_time: None,
             completing_spell,
             hand_exile,
+            face_up,
         }
     }
 }
@@ -202,7 +246,7 @@ impl BatchCause {
             Self::Instruction { .. } => &["400.7", "608.2"],
             Self::SpellCompletion { .. } => &["400.7", "608.2", "608.3a"],
             Self::Departure { .. } => &["800.4a"],
-            Self::SpecialAction { .. } => &["116.2b", "702.37e", "702.143a", "708.8"],
+            Self::SpecialAction { .. } => &["116.2b", "701.40b", "702.37e", "702.143a", "708.8"],
             Self::ControlReconciliation => &["110.2", "613.1b", "800.4a", "800.4c"],
             Self::Fixture => &["700.1"],
         };
@@ -224,9 +268,9 @@ pub struct ObjectBefore {
     /// CR 701.27a: the object's transform count (`Object::transforms`).
     #[serde(default, skip_serializing_if = "state::is_zero_count")]
     pub transforms: u32,
-    /// CR 708.2: the object was face down (`Object::face_down`).
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub face_down: bool,
+    /// CR 708.2: how the object was face down (`Object::face_down`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub face_down: Option<FaceDown>,
     /// CR 707.2, 603.10a: `Object::copy` as last known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub copy: Option<CopiedValues>,
@@ -513,6 +557,16 @@ pub struct OccurrenceResult {
 }
 
 impl OccurrenceResult {
+    /// CR 509.1, 509.4: blocking by effect or on entry is not a declaration.
+    pub(super) fn declared_blocks(&self) -> &[(ObjectId, ObjectId)] {
+        match &self.proposed {
+            ProposedEvent::DeclareBlockers { blocks, .. } if *blocks == self.actual.blocks => {
+                &self.actual.blocks
+            }
+            _ => &[],
+        }
+    }
+
     pub(super) fn counter_applications(
         &self,
     ) -> impl Iterator<Item = &replacement::QuantityApplication> {
@@ -556,6 +610,7 @@ enum FactKey {
     Mana(PlayerId),
     Life(PlayerId),
     PlayerCounters(PlayerId),
+    CompletedActions(PlayerId),
     CommanderDamage(PlayerId),
     Libraries,
     Library(PlayerId),
@@ -575,6 +630,8 @@ pub(super) struct EntryOverride<'a> {
     pub(super) accepted: Option<bool>,
     /// CR 122.6: counters the effect gives the entrant.
     pub(super) counters: &'a [(mtg_contracts::kir::CounterKind, Quantity)],
+    /// CR 701.40a: the entrant is manifested, entering face down.
+    pub(super) manifested: bool,
 }
 
 type EntryOverrides<'a> = &'a [(ObjectId, EntryOverride<'a>)];
@@ -746,10 +803,16 @@ fn access(
             let keys = BTreeSet::from([FactKey::PlayerCounters(*player)]);
             (keys.clone(), keys)
         }
-        ProposedEvent::CompleteAction { completion } => (
-            BTreeSet::from([FactKey::Object(completion.binding.participant.object.card)]),
-            BTreeSet::new(),
-        ),
+        ProposedEvent::CompleteAction { completion } => match completion.object() {
+            Some(o) => (
+                BTreeSet::from([FactKey::Object(o.object.card)]),
+                BTreeSet::new(),
+            ),
+            None => {
+                let keys = BTreeSet::from([FactKey::CompletedActions(completion.player())]);
+                (keys.clone(), keys)
+            }
+        },
         ProposedEvent::PutCounters { object, .. }
         | ProposedEvent::PayCounterCost { object, .. }
         | ProposedEvent::RemoveCounters { object, .. } => {

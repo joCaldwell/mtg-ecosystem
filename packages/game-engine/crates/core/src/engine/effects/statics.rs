@@ -42,7 +42,7 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(super) fn static_predicate(
+    pub(in crate::engine) fn static_predicate(
         &self,
         filter: &Pred,
         holder: Holder,
@@ -76,6 +76,18 @@ impl RulesTxn {
         target: ObjectId,
     ) -> Result<bool, String> {
         declaration_matches(self, filter, source, target)
+    }
+
+    /// `declaration_matches` for a rule held by `holder`, a permanent or a
+    /// command-zone grant (CR 114.4).
+    #[inline]
+    pub(in crate::engine) fn holder_matches(
+        &self,
+        filter: &Pred,
+        holder: Holder,
+        target: ObjectId,
+    ) -> Result<bool, String> {
+        holder_matches(self, filter, holder, target)
     }
 
     /// CR 509.1b, 611.2c: a combat filter against `target`'s values and
@@ -137,6 +149,17 @@ impl RulesTxn {
         declaration_scope(self, scope, source, target)
     }
 
+    /// `declaration_scope` for a rule held by `holder`.
+    #[inline]
+    pub(in crate::engine) fn holder_scope(
+        &self,
+        scope: &Scope,
+        holder: Holder,
+        target: ObjectId,
+    ) -> Result<bool, String> {
+        holder_scope(self, scope, holder, target)
+    }
+
     /// CR 502.3: the permanents the active player untaps in this untap
     /// step, read once from current control and characteristics.
     #[inline]
@@ -151,6 +174,13 @@ impl RulesTxn {
         wanted: fn(&StaticRule) -> bool,
     ) -> Result<Vec<(&Object, &StaticRule)>, String> {
         static_declaration_rules(self, wanted)
+    }
+
+    /// CR 509.1b, 114.4: the live block rules of permanents and of
+    /// command-zone grants, each with the holder its filters read.
+    #[inline]
+    pub(in crate::engine) fn block_rules(&self) -> Result<Vec<(Holder, &StaticRule)>, String> {
+        block_rules(self)
     }
 
     #[inline]
@@ -634,6 +664,8 @@ pub(in crate::engine) struct Holder {
     source: Option<ObjectId>,
     selection: Option<EntrySelection>,
     attached_to: Option<ObjectId>,
+    /// CR 509.1b: the creature a declaration rule affects (`Ref::Recipient`).
+    recipient: Option<ObjectId>,
 }
 
 impl Holder {
@@ -662,6 +694,7 @@ impl Holder {
             source: Some(source),
             selection,
             attached_to: None,
+            recipient: None,
         }
     }
 
@@ -671,6 +704,14 @@ impl Holder {
             source: None,
             selection: None,
             attached_to: None,
+            recipient: None,
+        }
+    }
+
+    pub(in crate::engine) fn affecting(self, recipient: ObjectId) -> Self {
+        Self {
+            recipient: Some(recipient),
+            ..self
         }
     }
 }
@@ -749,6 +790,7 @@ fn static_atom(
         Atom::NotToken => !txn.state.rules.tokens.contains_key(&target.id.card),
         Atom::Designated {designation}=>match designation {
             mtg_contracts::kir::ObjectDesignation::Monstrous=>target.designations.monstrous,
+            mtg_contracts::kir::ObjectDesignation::RingBearer=>target.ring_bearer(),
             _=>txn.object_designations(target)?.has(*designation),
         },
         Atom::Tapped => target.tapped,
@@ -817,6 +859,15 @@ fn declaration_matches(
     source: &Object,
     target: ObjectId,
 ) -> Result<bool, String> {
+    holder_matches(txn, filter, Holder::of(source), target)
+}
+
+fn holder_matches(
+    txn: &RulesTxn,
+    filter: &Pred,
+    holder: Holder,
+    target: ObjectId,
+) -> Result<bool, String> {
     let Ok(object) = txn.current(target) else {
         return Ok(false);
     };
@@ -825,13 +876,7 @@ fn declaration_matches(
     }
     let characteristics = txn.characteristics(target)?;
     let keywords = txn.current_keywords(target)?;
-    txn.declaration_predicate(
-        filter,
-        Holder::of(source),
-        object,
-        &characteristics,
-        &keywords,
-    )
+    txn.declaration_predicate(filter, holder, object, &characteristics, &keywords)
 }
 
 fn declaration_predicate(
@@ -842,16 +887,38 @@ fn declaration_predicate(
     characteristics: &Characteristics,
     keywords: &[KeywordAbility],
 ) -> Result<bool, String> {
-    let stat = |value: &Option<Quantity>, cmp: &Cmp, bound: &Amount| {
-        value
-            .as_ref()
-            .zip(bound.as_fixed())
-            .is_some_and(|(value, bound)| static_compare(value, *cmp, bound))
+    // CR 509.1b: a relative term reads the affected creature now.
+    let bound = |value: &Amount| -> Result<Option<Quantity>, String> {
+        Ok(match value {
+            Amount::SignedStatOf {
+                object: Ref::Recipient,
+                stat,
+            } => match holder.recipient {
+                Some(recipient) if txn.current(recipient).is_ok() => {
+                    let values = txn.characteristics(recipient)?;
+                    match stat {
+                        mtg_contracts::kir::Stat::Power => values.power.clone(),
+                        mtg_contracts::kir::Stat::Toughness => values.toughness.clone(),
+                        _ => return Err("unbound relative stat".into()),
+                    }
+                }
+                _ => return Err("unbound relative stat".into()),
+            },
+            value => value.as_fixed().cloned(),
+        })
+    };
+    let stat = |value: &Option<Quantity>, cmp: &Cmp, other: &Amount| {
+        Ok::<_, String>(
+            value
+                .as_ref()
+                .zip(bound(other)?)
+                .is_some_and(|(value, bound)| static_compare(value, *cmp, &bound)),
+        )
     };
     for atom in &filter.0 {
         let holds = match atom {
-            Atom::Power { cmp, value } => stat(&characteristics.power, cmp, value),
-            Atom::Toughness { cmp, value } => stat(&characteristics.toughness, cmp, value),
+            Atom::Power { cmp, value } => stat(&characteristics.power, cmp, value)?,
+            Atom::Toughness { cmp, value } => stat(&characteristics.toughness, cmp, value)?,
             Atom::Keyword { keyword } => keywords.contains(keyword),
             Atom::NotKeyword { keyword } => !keywords.contains(keyword),
             Atom::AnyOf { alternatives } => {
@@ -923,9 +990,18 @@ fn declaration_scope(
     source: &Object,
     target: ObjectId,
 ) -> Result<bool, String> {
+    holder_scope(txn, scope, Holder::of(source), target)
+}
+
+fn holder_scope(
+    txn: &RulesTxn,
+    scope: &Scope,
+    holder: Holder,
+    target: ObjectId,
+) -> Result<bool, String> {
     match scope {
-        Scope::Source => Ok(source.id == target && txn.current(target).is_ok()),
-        Scope::Matching { filter, .. } => txn.declaration_matches(filter, source, target),
+        Scope::Source => Ok(holder.source == Some(target) && txn.current(target).is_ok()),
+        Scope::Matching { filter, .. } => txn.holder_matches(filter, holder, target),
     }
 }
 
@@ -1034,6 +1110,38 @@ fn static_matches(
     characteristics: &Characteristics,
     controller: PlayerId,
 ) -> Result<bool, String> {
+    scope_matches(
+        txn,
+        scope,
+        source,
+        target,
+        characteristics,
+        controller,
+        None,
+    )
+}
+
+/// CR 613.1f-g, 613.4c: whether `pred` reads a keyword, which only a P/T
+/// effect may do once layer 6 has settled it.
+fn reads_keyword(pred: &Pred) -> bool {
+    pred.0.iter().any(|atom| match atom {
+        Atom::Keyword { .. } | Atom::NotKeyword { .. } => true,
+        Atom::AnyOf { alternatives } => alternatives.iter().any(reads_keyword),
+        _ => false,
+    })
+}
+
+/// [`static_matches`], reading `keywords` (the recipient's settled layer-6
+/// keywords) for a filter's keyword atoms.
+fn scope_matches(
+    txn: &RulesTxn,
+    scope: &Scope,
+    source: &Object,
+    target: &Object,
+    characteristics: &Characteristics,
+    controller: PlayerId,
+    keywords: Option<&[KeywordAbility]>,
+) -> Result<bool, String> {
     // CR 614.12: the entrant's own statics can affect the entrant
     // during lookahead; they are not yet in effect for other objects.
     if txn
@@ -1046,13 +1154,22 @@ fn static_matches(
     }
     match scope {
         Scope::Source => Ok(source.id == target.id),
-        Scope::Matching { filter, .. } => txn.static_predicate(
-            filter,
-            Holder::of(source),
-            target,
-            characteristics,
-            controller,
-        ),
+        Scope::Matching { filter, .. } => match keywords {
+            Some(keywords) => txn.declaration_predicate(
+                filter,
+                Holder::of(source),
+                target,
+                characteristics,
+                keywords,
+            ),
+            None => txn.static_predicate(
+                filter,
+                Holder::of(source),
+                target,
+                characteristics,
+                controller,
+            ),
+        },
     }
 }
 
@@ -1358,6 +1475,27 @@ fn static_declaration_rules(
     txn.live_static_rules(txn.battlefield_statics(None)?, wanted)
 }
 
+fn block_rules(txn: &RulesTxn) -> Result<Vec<(Holder, &StaticRule)>, String> {
+    let wanted = |r: &StaticRule| matches!(r, StaticRule::Block { .. });
+    let mut rules: Vec<_> = txn
+        .static_declaration_rules(wanted)?
+        .into_iter()
+        .map(|(source, rule)| (Holder::of(source), rule))
+        .collect();
+    // An emblem's rule has no condition (`kir::emblem_static_supported`).
+    for (emblem, _, effect) in txn.emblem_statics()? {
+        if let StaticEffect::Rule {
+            rule,
+            condition: None,
+        } = effect
+            && wanted(rule)
+        {
+            rules.push((Holder::resolved(emblem.owner), rule));
+        }
+    }
+    Ok(rules)
+}
+
 fn rule_holds(txn: &RulesTxn, source: &Object, condition: Option<&Cond>) -> Result<bool, String> {
     let Some(condition) = condition else {
         return Ok(true);
@@ -1482,8 +1620,23 @@ fn static_changes_bound<'a>(
                     Layer::Color => txn.structural_characteristics(target.id),
                     _ => txn.color_layer_with_sources(target.id, sources),
                 };
-                txn.static_matches(affects, source, target, facts?.as_ref(), target.controller)?
-                    && txn.condition_holds(source, condition.as_ref())?
+                // CR 613.1f-g, 613.4c: a P/T effect's keyword filter reads
+                // the keywords layer 6 settled, over the same sources.
+                let keywords = match affects.filter() {
+                    Some(filter) if first > Layer::Ability && reads_keyword(&filter) => {
+                        Some(txn.current_keywords_with_sources(target.id, sources)?)
+                    }
+                    _ => None,
+                };
+                scope_matches(
+                    txn,
+                    affects,
+                    source,
+                    target,
+                    facts?.as_ref(),
+                    target.controller,
+                    keywords.as_deref(),
+                )? && txn.condition_holds(source, condition.as_ref())?
                     && txn.static_exists(source, key, Some(first), &alive, setters)?
             }
         };
@@ -1519,8 +1672,11 @@ fn static_changes_bound<'a>(
         else {
             return Err("emblem static outside its admitted form".into());
         };
-        // Its membership is read on layers 1-5 (CR 613.6), so it changes
-        // nothing before layer 6.
+        // The layer-4 application was settled with the other type changes.
+        if changes.iter().all(|c| c.layer() == Layer::Type) {
+            continue;
+        }
+        // Remaining membership is read on layers 1-5 (CR 613.6).
         if changes.iter().any(|c| c.layer() < Layer::Ability) {
             return Err("emblem static outside its admitted form".into());
         }
@@ -1962,7 +2118,7 @@ fn static_cost_changes(
     let object = Object {
         id: proposed,
         controller: caster,
-        face_down,
+        face_down: face_down.then_some(FaceDown::Cast),
         ..object.clone()
     };
     let definition = txn.proposal_definition(proposed, face_down)?;
@@ -2096,7 +2252,7 @@ fn has_flash_permission(
     let object = Object {
         id: ObjectId { face, ..object.id },
         controller: caster,
-        face_down,
+        face_down: face_down.then_some(FaceDown::Cast),
         ..object.clone()
     };
     // CR 708.4: a face-down cast reads the face-down spell's values, its

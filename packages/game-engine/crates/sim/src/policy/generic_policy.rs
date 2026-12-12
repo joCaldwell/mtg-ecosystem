@@ -1967,36 +1967,60 @@ impl Strategy<'_> {
         })
     }
 
-    /// CR 702.37e: turn a face-down permanent this player controls face up
-    /// when the visible mana can pay its morph cost. The controller sees the
-    /// card it controls (CR 708.5).
+    /// CR 702.37e, 701.40b: turn a face-down permanent this player controls
+    /// face up when the visible mana can pay a permission's cost. The
+    /// controller sees the card it controls (CR 708.5).
     fn turn_face_up(&mut self, observation: &Observation) -> Option<Action<Viewer>> {
         let v = &observation.view;
-        for o in v
+        let face_down = v
             .objects
             .iter()
-            .filter(|o| o.zone == Zone::Battlefield && o.controller == v.viewer && o.face_down)
+            .filter(|o| o.zone == Zone::Battlefield && o.controller == v.viewer && o.face_down);
+        for (o, route) in face_down
+            .flat_map(|o| [FaceUpRoute::Morph, FaceUpRoute::ManaCost].map(|route| (o, route)))
         {
             let action = Action::TurnFaceUp {
                 object: o.handle.clone(),
+                route,
             };
-            let failed = PaymentAction::TurnFaceUp(o.handle.clone());
+            let failed = PaymentAction::TurnFaceUp(o.handle.clone(), route);
             if !Self::offered(observation, &action)
                 || self.memory.payment.failed[usize::from(v.viewer.0)].contains(&failed)
             {
                 continue;
             }
-            let Some(cost) = definition(self.catalog, o.values_oracle_id())
-                .ok()
-                .and_then(|d| d.face_down.as_ref())
-                .map(|f| f.cost.clone())
-            else {
+            let Ok(d) = definition(self.catalog, o.values_oracle_id()) else {
                 continue;
             };
-            let Some(plan) = mana_policy::plan_for(self.catalog, v, &cost, None) else {
-                continue;
+            let (cost, symbols) = match (route, d.face_down.as_ref()) {
+                (FaceUpRoute::Morph, Some(f)) => (f.cost.clone(), &[][..]),
+                (FaceUpRoute::Morph, None) => continue,
+                (FaceUpRoute::ManaCost, _) => (
+                    d.characteristics.mana_cost.clone(),
+                    &d.characteristics.hybrid_mana[..],
+                ),
             };
-            self.memory.payment.announced_cost = Some(cost);
+            // CR 107.4e–f, 119.4: a hybrid or Phyrexian cost is planned with
+            // its announcement, which the hybrid question then answers.
+            let (choices, plan) = if symbols.is_empty() {
+                let Some(plan) = mana_policy::plan_for(self.catalog, v, &cost, None) else {
+                    continue;
+                };
+                (vec![], plan)
+            } else {
+                let Some(planned) =
+                    mana_policy::hybrid_plan(self.catalog, v, cost.clone(), symbols)
+                else {
+                    continue;
+                };
+                planned
+            };
+            let mut due = cost;
+            for choice in &choices {
+                choice.add_to(&mut due);
+            }
+            self.memory.hybrid_choices = choices;
+            self.memory.payment.announced_cost = Some(due);
             self.memory.mana_plan = plan;
             self.memory.payment.action = Some(failed);
             return Some(action);

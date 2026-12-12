@@ -97,7 +97,7 @@ fn face_down_root_rejects_without_exporting_the_card_identity() {
         .find(|o| o.zone == Zone::Battlefield && o.controller == PlayerId(1))
         .unwrap()
         .id;
-    g.state.rules.objects.get_mut(&obj.card).unwrap().face_down = true;
+    g.state.rules.objects.get_mut(&obj.card).unwrap().face_down = Some(FaceDown::Cast);
     let QueryResult::Complete(QueryValue::Observation(obs)) =
         g.observe(PlayerId(0), Budget::unlimited())
     else {
@@ -131,11 +131,17 @@ fn face_down_root_rejects_without_exporting_the_card_identity() {
         m.req();
     }
     let perm = Driver::object(&m, 0);
-    assert!(m.current(perm).unwrap().face_down);
-    Driver::action(&mut m, Action::TurnFaceUp { object: perm });
+    assert!(m.current(perm).unwrap().face_down.is_some());
+    Driver::action(
+        &mut m,
+        Action::TurnFaceUp {
+            object: perm,
+            route: FaceUpRoute::Morph,
+        },
+    );
     m.req();
     Driver::pay(&mut m, &[4]);
-    assert!(!m.current(perm).unwrap().face_down);
+    assert!(m.current(perm).unwrap().face_down.is_none());
     for _ in 0..200 {
         let d = m.req();
         let at5 = m.turn().number >= 5 && m.turn().step == TurnStep::PrecombatMain;

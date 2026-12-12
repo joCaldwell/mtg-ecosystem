@@ -496,6 +496,28 @@ pub(super) fn pattern(
             None,
         ));
     }
+    // CR 701.54a: "you choose a creature as your Ring-bearer" is the Ring
+    // tempting you, when that action actually chose a creature.
+    if let T::Variant51(t) = trigger
+        && t.trigger == ast::TriggerVariant51Trigger::ChoosesRingBearer
+        && trigger.first_unread_field(&["who"]).is_none()
+        && matches!(t.who.as_ref(), ast::PlayerRef::You(_))
+    {
+        return Ok((
+            EventPattern::KeywordAction {
+                subject: kir::ActionSubject::Player(PlayerExpr::you(Context::Triggered)),
+                action: kir::KeywordAction::Tempt,
+            },
+            Some(kir::Cond::Satisfies {
+                object: kir::Ref::EventObject {
+                    role: kir::EventObjectRole::Chosen,
+                },
+                filter: Pred(vec![kir::Atom::Type {
+                    kind: CardKind::Creature,
+                }]),
+            }),
+        ));
+    }
     let name = trigger.tag();
     let held = typed_fields(trigger).is_ok();
     let only = |event: &ast::Trigger, read: &[&str]| event.first_unread_field(read).is_none();
@@ -1188,6 +1210,24 @@ pub(super) fn pattern(
                 Some(&cycle.what),
                 trigger.first_unread_field(&["who", "what"]),
             )
+        }),
+        // CR 705.2: the player who called the flip is its sole winner or loser.
+        T::Variant59(t) if t.trigger == ast::TriggerVariant59Trigger::RingTempts
+            && only(trigger,&["who"]) && matches!(t.who.as_ref(),ast::PlayerRef::You(_)) =>
+            Ok(EventPattern::KeywordAction { subject: kir::ActionSubject::Player(you()), action:kir::KeywordAction::Tempt }),
+        T::CoinFlip(flip) => tiers(None, Err(unbound()), &|| {
+            if let Some(field) = trigger.first_unread_field(&["who", "result"]) {
+                return Err(trigger_field(name, field));
+            }
+            let won = flip.result == ast::TriggerCoinFlipResult::Win;
+            Ok(Some(match flip.who.as_ref() {
+                ast::PlayerRef::You(_) => EventPattern::CoinFlip { player: you(), won },
+                ast::PlayerRef::APlayer(_) => EventPattern::CoinFlip {
+                    player: PlayerExpr::EachPlayer,
+                    won,
+                },
+                _ => return Err(trigger_field(name, "who")),
+            }))
         }),
         // CR 701.17a, 603.2c: "[player] mills one or more [cards]".
         T::Mills(mill) => tiers(None, Err(unbound()), &|| {

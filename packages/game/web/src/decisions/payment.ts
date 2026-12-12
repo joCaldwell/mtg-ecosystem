@@ -166,6 +166,27 @@ export function startAutoPay(advice: PaymentAdviceResponse | 'failed' | null, de
   return { stack: advice.stack, resolving: !!view.stack.at(-1)?.cast_complete, token: decision.token, plan: advice.kind === 'plan' ? advice.activations : [] };
 }
 
+export type ManaColor = 'W' | 'U' | 'B' | 'R' | 'G' | 'C';
+const COLORS: readonly ManaColor[] = ['W', 'U', 'B', 'R', 'G', 'C'];
+/** The mana each source makes in an advised plan, by source handle: what
+ * its step added to the pool (`start` is the pool before the plan). */
+export function planMana(plan: readonly PaymentActivation[], start: ManaPool): ReadonlyMap<string, readonly ManaColor[]> {
+  const total = (pool: ManaPool, color: ManaColor) => BigInt(pool.unrestricted[color] ?? '0')
+    + (pool.restricted ?? []).reduce((n, unit) => unit.color === color ? n + BigInt(unit.amount) : n, 0n);
+  const made = new Map<string, ManaColor[]>();
+  let before = start;
+  for (const step of plan) {
+    // A pip per mana, at most four of one colour.
+    const gained = COLORS.flatMap((color) => {
+      const more = total(step.pool_after, color) - total(before, color);
+      return Array<ManaColor>(more > 0n ? Number(more > 4n ? 4n : more) : 0).fill(color);
+    });
+    made.set(step.source, [...(made.get(step.source) ?? []), ...(gained.length ? gained : step.color ? [step.color] : [])]);
+    before = step.pool_after;
+  }
+  return made;
+}
+
 const MANA_REASONS = new Set(['mana', 'spend_mana', 'mana_ability', 'mana_color']);
 
 /** A run on the latest observation: running while its decision is open.

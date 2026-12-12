@@ -14,11 +14,23 @@ pub struct SampledWorldProjection {
     pub(super) battlefield: BTreeMap<String, BattlefieldHistory>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(super) graveyard_grants: BTreeMap<String, GraveyardGrant>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) emblems: Vec<PublicEmblem>,
     pub(super) players: [PlayerHistory; 4],
     pub(super) history: Vec<ProjectedHistoryRow>,
     pub(super) timestamp_count: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) monarch: Option<PlayerId>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct PublicEmblem {
+    pub(super) owner: PlayerId,
+    pub(super) timestamp: u64,
+    pub(super) oracle_id: String,
+    pub(super) face: CardFace,
+    pub(super) step: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -467,6 +479,23 @@ fn project_sampled_world(
     let mut battlefield = BTreeMap::new();
     let mut graveyard_grants = BTreeMap::new();
     let mut times = BTreeSet::new();
+    // CR 114.3: a grant discloses the definition, never its physical card
+    // or a handle linking that card to a subsequently hidden appearance.
+    let mut emblems = Vec::new();
+    for grant in &rules.emblems {
+        let oracle_id = txn
+            .key_oracle_id(grant.face)
+            .map_err(invariant)?
+            .ok_or_else(|| history_rejection("emblem.definition"))?;
+        times.insert(grant.timestamp);
+        emblems.push(PublicEmblem {
+            owner: grant.owner,
+            timestamp: grant.timestamp,
+            oracle_id,
+            face: grant.face.face(),
+            step: grant.step,
+        });
+    }
     // Use only objects granted by this observation (CR 400.2, 708.5).
     // Face-down and linked hidden objects have no search permission.
     let visible: BTreeMap<_, _> = rules
@@ -502,7 +531,7 @@ fn project_sampled_world(
                     visible.get(&handle.0).is_some_and(|object| {
                         object.id.card == *card
                             && object.zone == Zone::Battlefield
-                            && !object.face_down
+                            && object.face_down.is_none()
                     })
                 })
                 .ok_or_else(|| history_rejection("copy origin lacks public continuity"))
@@ -605,6 +634,9 @@ fn project_sampled_world(
     // CR 613.7a,c,e,m: preserve relative order and the original APNAP
     // rank of simultaneous timestamps. Remove gaps caused by other ops.
     let ranks: BTreeMap<_, _> = times.into_iter().zip(1..).collect();
+    for grant in &mut emblems {
+        grant.timestamp = ranks[&grant.timestamp];
+    }
     for grant in graveyard_grants.values_mut() {
         grant.timestamp = ranks[&grant.timestamp];
     }
@@ -776,6 +808,7 @@ fn project_sampled_world(
     Ok(SampledWorldProjection {
         battlefield,
         graveyard_grants,
+        emblems,
         players,
         history,
         timestamp_count: ranks.len() as u64,

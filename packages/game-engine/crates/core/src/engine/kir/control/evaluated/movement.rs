@@ -280,6 +280,48 @@ fn stack_spell_target<'a>(
                 .is_some_and(|source| txn.zone(source) == Some(Zone::Stack))
     }))
 }
+/// CR 701.40a, 701.40e, 701.62a: the card a manifesting `ForEach` binds,
+/// when `what` is that member: one card of an unshown library prefix, or
+/// the card a manifest dread chose among those its actor looked at. Checked
+/// KIR moves no other inspected member by itself.
+fn manifest_member(
+    txn: &RulesTxn,
+    task: &Task,
+    what: &SetExpr,
+) -> Result<Option<ObjectId>, String> {
+    let SetExpr::One {
+        object: Ref::BoundVar { id },
+    } = what
+    else {
+        return Ok(None);
+    };
+    let mut binder = task.clone();
+    while binder.path.pop().is_some() {
+        if let Node::ForEach {
+            var,
+            over:
+                Domain::Objects {
+                    set: SetExpr::Revealed { var: pool, .. },
+                },
+            ..
+        } = txn.node_at(&binder)?.0
+            && var == id
+            && matches!(task.bindings.get(pool), Some(Binding::Inspected { .. }))
+            && let Some(Binding::Objects(members)) = task.bindings.get(id)
+            && let [member] = members.as_slice()
+        {
+            return Ok(Some(*member));
+        }
+    }
+    Ok(None)
+}
+
+/// CR 400.7: a manifested card is still the card in its owner's library.
+fn manifest_member_present(txn: &RulesTxn, object: ObjectId) -> bool {
+    txn.current(object)
+        .is_ok_and(|o| o.id == object && matches!(o.zone, Zone::Library { .. }))
+}
+
 fn move_members(
     txn: &RulesTxn,
     task: &Task,
@@ -306,6 +348,13 @@ fn move_members(
     // CR 607.2a: the linked cards, read by the source incarnation.
     if matches!(what, SetExpr::Revealed { .. } | SetExpr::LinkedExile {}) {
         return txn.evaluated_objects(task, what);
+    }
+    if let Some(member) = manifest_member(txn, task, what)? {
+        return Ok(if manifest_member_present(txn, member) {
+            Resolved::Present(vec![member])
+        } else {
+            Resolved::Absent(AbsentReason::NoEventMember)
+        });
     }
     // CR 400.7, 603.7c: the checked singleton move reads the member of
     // the delayed capture, in its expected zone, rather than a permanent.
@@ -464,7 +513,15 @@ fn begin_move(
             );
         }
         let entrants = txn.present_entrants(&objects);
-        if txn
+        // CR 701.40a, 708.3: a manifested card enters as a face-down 2/2
+        // with none of its own entry choices.
+        if matches!(
+            to,
+            Destination::Battlefield {
+                face_down: true,
+                ..
+            }
+        ) || txn
             .next_entry_question(player, &entrants, &[], &[], &[], Some(player))?
             .is_none()
         {
@@ -665,9 +722,47 @@ fn commit_moves(
         .collect::<Result<_, String>>()?;
     let (batch, journal) = rules_txn.with_actual_journal(|txn| {
         if let Destination::Battlefield {
+            controller,
+            face_down: true,
+            ..
+        } = &to
+        {
+            let Resolved::Present(player) = txn.measured_player(task, controller)? else {
+                return Err("battlefield move lost its controller".into());
+            };
+            // CR 701.40a: each manifested card enters face down under the
+            // manifesting player's control, whatever its own characteristics.
+            let entries: Vec<_> = live
+                .iter()
+                .map(|object| {
+                    (
+                        *object,
+                        crate::engine::events::EntryOverride {
+                            controller: Some(player)
+                                .filter(|p| txn.state.rules.cards[&object.card].owner != *p),
+                            manifested: true,
+                            ..Default::default()
+                        },
+                    )
+                })
+                .collect();
+            if entries.is_empty() {
+                return Ok(None);
+            }
+            let occurrences = entries
+                .iter()
+                .map(|(object, _)| ProposedEvent::Move {
+                    object: *object,
+                    destination: Zone::Battlefield,
+                })
+                .collect();
+            txn.commit_entry_batch(cause, EventGroup::Simultaneous { occurrences }, &entries)
+                .map(Some)
+        } else if let Destination::Battlefield {
             tapped,
             controller,
             counters,
+            face_down: false,
         } = &to
         {
             let Resolved::Present(player) = txn.measured_player(task, controller)? else {
@@ -888,7 +983,9 @@ fn surviving_move_members(
 ) -> Result<Vec<ObjectId>, String> {
     let graveyard = txn.moves_graveyard_cards(task, what)?;
     let spell = stack_spell_target(txn, txn.kernel_root()?, what)?.and_then(|spell| spell.source);
+    let manifested = manifest_member(txn, task, what)?;
     let captured = match what {
+        _ if let Some(member) = manifested => vec![member],
         SetExpr::One {
             object: Ref::BoundVar { .. },
         } => txn.resolution_capture_members(txn.kernel_root()?)?,
@@ -910,6 +1007,9 @@ fn surviving_move_members(
                 SetExpr::Revealed { .. } => txn.current(*o).is_ok_and(|object| {
                     matches!(object.zone, Zone::Library { .. } | Zone::Hand { .. })
                 }),
+                _ if manifested.is_some() => {
+                    captured.contains(o) && manifest_member_present(txn, *o)
+                }
                 SetExpr::One {
                     object: Ref::BoundVar { .. },
                 }
@@ -1060,7 +1160,12 @@ fn move_performable(
     let Resolved::Present(objects) = txn.move_members(task, what)? else {
         return Ok(false);
     };
-    let Destination::Battlefield { controller, .. } = to else {
+    let Destination::Battlefield {
+        controller,
+        face_down,
+        ..
+    } = to
+    else {
         return Ok(!objects.is_empty());
     };
     let Resolved::Present(player) = txn.measured_player(task, controller)? else {
@@ -1068,6 +1173,10 @@ fn move_performable(
     };
     if !txn.is_live(player) {
         return Ok(false);
+    }
+    // CR 701.40a: any card can be manifested.
+    if *face_down {
+        return Ok(!objects.is_empty());
     }
     for object in objects {
         if txn.may_enter_battlefield(object.card)?

@@ -202,6 +202,8 @@ impl SampleBuildWork {
                 .get_mut(row.player.0 as usize)
                 .ok_or_else(|| invariant("public player"))?;
             p.life = row.life.clone();
+            p.temptations = row.temptations.clone();
+            p.poison_counters = row.poison_counters.clone();
             p.energy_counters = row.energy_counters.clone();
             p.upkeeps = history.upkeeps;
             p.mana = history.mana.clone();
@@ -443,7 +445,7 @@ impl SampleBuildWork {
                     designations: history.designations,
                     transforms: 0,
                     exile_permission: None,
-                    face_down: false,
+                    face_down: None,
                     copy: super::projection::install_copy(history.copy.as_ref(), &self.mapping)?,
                     copy_ends: None,
                     deathtouch_damage: false,
@@ -512,6 +514,37 @@ impl SampleBuildWork {
                 .ok_or_else(|| invariant("graveyard grant incarnation"))?;
             object.keyword_timestamp = Some(grant.timestamp);
             object.keyword_rank = grant.rank;
+        }
+        // CR 114.3-4: only the public definition is required. Select a key
+        // from the hypothetical inventory without consulting zone assignments.
+        for grant in &projection.emblems {
+            let (&card, _) = self
+                .game
+                .state
+                .rules
+                .cards
+                .iter()
+                .find(|(_, row)| row.oracle_id == grant.oracle_id)
+                .ok_or_else(|| invariant("unavailable emblem definition"))?;
+            let face = copiable_identity::ValuesKey::printed(card, grant.face);
+            self.game.rules_mut().emblems.push(emblems::Emblem {
+                face,
+                owner: grant.owner,
+                step: grant.step,
+                timestamp: grant.timestamp,
+            });
+        }
+        let published = self
+            .game
+            .state
+            .rules
+            .emblems
+            .iter()
+            .map(|grant| emblems::visible(&self.game, grant))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(invariant)?;
+        if published != self.capture.data().context.observation.view.emblems {
+            return Err(invariant("emblem projection differs from public grants"));
         }
         projection.install_history(&mut self.game, &self.mapping)?;
         self.game.refresh_visibility().map_err(invariant)?;
@@ -648,8 +681,9 @@ impl RootHandleMap {
                 Action::CastFaceDown { card } => Action::CastFaceDown {
                     card: object(card)?,
                 },
-                Action::TurnFaceUp { object: id } => Action::TurnFaceUp {
+                Action::TurnFaceUp { object: id, route } => Action::TurnFaceUp {
                     object: object(id)?,
+                    route: *route,
                 },
                 Action::ExileFromHand { card } => Action::ExileFromHand {
                     card: object(card)?,

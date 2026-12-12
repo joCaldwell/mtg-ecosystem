@@ -1128,6 +1128,11 @@ pub(crate) fn lower_filter_for(
     if let Some(control) = &filter.control {
         atoms.push(lower_control(control, you)?);
     }
+    if filter.ring_bearer.is_some() {
+        atoms.push(Atom::Designated {
+            designation: kir::ObjectDesignation::RingBearer,
+        });
+    }
     for status in listed(&filter.status, "status")? {
         atoms.push(match status.as_str() {
             "tapped" => Atom::Tapped,
@@ -1929,7 +1934,8 @@ fn lower_filter_at(filter: &ast::ObjectFilter, site: &FilterSite) -> Result<Pred
 }
 
 /// The filter terms a board set represents.
-const BOARD_FILTER_TERMS: [&str; 26] = [
+const BOARD_FILTER_TERMS: [&str; 27] = [
+    "ring_bearer",
     "cls",
     "name",
     "not_name",

@@ -38,6 +38,7 @@ mod keyword_actions;
 mod library;
 mod life;
 pub(crate) mod look;
+mod manifest;
 mod mill;
 mod move_zone;
 mod phasing;
@@ -672,6 +673,9 @@ fn pilot_amount_relative(
         ast::Amount::X(_) => Ok(cx.bound_x().unwrap_or_else(Amount::announced_x)),
         ast::Amount::DiceResult(result) => crate::operands::read_die_result(result),
         ast::Amount::VoteCount(count) => crate::operands::read_vote_count(&count.choice),
+        ast::Amount::Variant(event) if let ast::AmountVariant::CoinFlip(wins) = event.as_ref() => {
+            coin::wins(cx, wins)
+        }
         ast::Amount::ThatMuch(_) => card_result::counted(cx, amount),
         ast::Amount::PerPlayerExtremum(extremum) => card_result::greatest_discarded(cx, extremum),
         ast::Amount::Plus(sum) => Ok(Amount::Sum {
@@ -1600,6 +1604,8 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         // CR 701.20a-b, 701.20e: a look or a reveal; a reorder of the
         // looked-at prefix is consumed with its put by the block loop.
         E::LookAt(_) => look::inspect(cx, s),
+        E::Variant27(_) => manifest::lower(cx, s),
+        E::ManifestDread(_) => manifest::dread(cx, s),
         E::Reveal(_) => reveal::inspect(cx, s),
         // CR 608.2d: a choice among the cards of an inspected hand.
         E::ChooseObject(_) => choose_object::lower(cx, s),
@@ -1823,6 +1829,11 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         E::Discover(e) => exile::discover(cx, e),
         E::Variant53(e) => {
             reads_only(s, &["who"])?;
+            if e.effect == ast::EffectVariant53Effect::RingTempts
+                && matches!(e.who.as_ref(), ast::PlayerRef::You(_))
+            {
+                return Ok(emblem::tempt(cx));
+            }
             if e.effect != ast::EffectVariant53Effect::BecomeMonarch
                 || !matches!(&*e.who, ast::PlayerRef::You(_))
             {
@@ -1985,8 +1996,6 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         | E::CardName(_)
         | E::Type(_)
         | E::Flip(_)
-        | E::Variant27(_)
-        | E::ManifestDread(_)
         | E::TurnFace(_)
         | E::Variant31(_)
         | E::Variant32(_)

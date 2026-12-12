@@ -14,7 +14,7 @@
 //!             `hyb <W|U|B|R|G|life|2>,...`, `col <W|U|B|R|G>`, `cols <W,U,...>`,
 //!             `pick <i1,i2|->`, `pickc <c1,c2|->`, `pickp <s1,...>`, `ctype <Type>`, `mode <i1,...>`,
 //!             `order <i1,...>`, `orderc <c1,...>`, `inst <i>`, `add_cost <i|->`
-//!   Stepping: `pass [N]`, `choice`, `to <Step>`, `to_main <s>`, `to_turn <s>`, `to_choice`,
+//!   Stepping: `pass [N]`, `choice`, `to <Step>`, `to_main <s>`, `to_turn <s>`, `to_choice`, `to_pending`,
 //!             `atk <c>-><seat>,...|-`, `blk <b>-><a|->,...|-`, `dmg_dist <c>=<N>,...`,
 //!             `settle`, `settle_stack`, `settle_order`, `next_turn`, `concede <s>`, `restore`, `recover`,
 //!             `chk <expectation>`
@@ -619,10 +619,13 @@ fn run_cmd(g: &mut Game, raw: &str) {
                 },
             );
         }
-        "face_up" => Driver::action(
+        // `face_up N` pays morph; `face_up_cost N` a manifested creature
+        // card's mana cost (CR 701.40b).
+        "face_up" | "face_up_cost" => Driver::action(
             g,
             Action::TurnFaceUp {
                 object: resolve_obj(g, rest),
+                route: [FaceUpRoute::ManaCost, FaceUpRoute::Morph][usize::from(cmd == "face_up")],
             },
         ),
         "exile_hand" => Driver::action(
@@ -887,6 +890,22 @@ fn run_cmd(g: &mut Game, raw: &str) {
         }
         "req" => _ = g.req(),
         "choice" => _ = g.next_choice(),
+        // Stop before trigger placement, even mid-instruction.
+        "to_pending" => {
+            for _ in 0..128 {
+                if !g.state.rules.pending_triggers.is_empty() {
+                    return;
+                }
+                match g.advance(Budget::new(1)) {
+                    Advance::Suspended { .. } => {}
+                    Advance::AwaitingDecision(d) if d.reason == Reason::Priority => {
+                        g.reply(&d, d.pass())
+                    }
+                    other => panic!("unexpected advance {other:?}"),
+                }
+            }
+            panic!("missing pending triggers");
+        }
         "to_choice" => {
             advance_auto(g, |_, d| {
                 !matches!(
@@ -1348,12 +1367,14 @@ fn check_one(g: &Game, raw: &str) {
                 .is_some();
             assert_eq!(offered, parse_bool(rhs), "{raw}");
         }
-        "can_face_up" => {
+        "can_face_up" | "can_face_up_cost" => {
             let object = resolve_obj(g, arg);
+            let route =
+                [FaceUpRoute::ManaCost, FaceUpRoute::Morph][usize::from(key == "can_face_up")];
             let offered = g
                 .next_test_decision()
                 .index(&Candidate::Action {
-                    action: Action::TurnFaceUp { object },
+                    action: Action::TurnFaceUp { object, route },
                 })
                 .is_some();
             assert_eq!(offered, parse_bool(rhs), "{raw}");
@@ -1565,7 +1586,7 @@ fn check_one(g: &Game, raw: &str) {
         }
         "face_down" => {
             let obj = g.current(resolve_obj(g, arg)).unwrap();
-            assert_eq!(obj.face_down, parse_bool(rhs), "{raw}");
+            assert_eq!(obj.face_down.is_some(), parse_bool(rhs), "{raw}");
         }
         "transforms" => {
             let obj = g.current(resolve_obj(g, arg)).unwrap();

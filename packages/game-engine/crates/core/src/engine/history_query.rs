@@ -57,7 +57,7 @@ impl From<&ObjectBefore> for HistoryAppearance {
             zone: facts.zone,
             controller: facts.controller,
             transforms: facts.transforms,
-            face_down: facts.face_down,
+            face_down: facts.face_down.is_some(),
             copy: facts.copy.clone(),
             characteristics: facts.characteristics.clone(),
         }
@@ -162,7 +162,7 @@ impl CompletedSpell {
             .source_facts
             .as_ref()
             .ok_or("missing spell source facts")?;
-        let (definition, face) = completion_owner(txn, source, facts.face_down)?;
+        let (definition, face) = completion_owner(txn, source, facts.face_down.is_some())?;
         Ok(Self {
             stack_id: entry.id,
             x: entry.x.clone().unwrap_or_default(),
@@ -887,13 +887,41 @@ fn validate_history(txn: &RulesTxn) -> Result<(), String> {
                     HistoryFact::Discarded { .. } => 4,
                     HistoryFact::CreatedToken {} => 5,
                     HistoryFact::KeywordAction { action, completion } => {
-                        if let Some(done) = completion {
-                            let binding = &done.binding;
+                        if let Some(CompletedAction::Player {
+                            origin,
+                            player,
+                            action: completed_action,
+                            chosen,
+                        }) = completion.as_deref()
+                        {
+                            if *player != record.player
+                                || action != completed_action
+                                || !matches!(
+                                    action,
+                                    mtg_contracts::kir::KeywordAction::Tempt
+                                        | mtg_contracts::kir::KeywordAction::ManifestDread
+                                )
+                                || chosen.is_some() && !action.chooses_object()
+                                || !completed.insert(origin)
+                                || chosen
+                                    .is_some_and(|id| !txn.state.rules.cards.contains_key(&id.card))
+                            {
+                                return Err(invalid());
+                            }
+                        } else if let Some(CompletedAction::Object {
+                            binding,
+                            placements,
+                        }) = completion.as_deref()
+                        {
                             let object = &binding.participant;
                             txn.validate_fact_identity(object)?;
                             let placed = action_placements.remove(&binding.origin);
                             if binding.action != *action
-                                || *action == mtg_contracts::kir::KeywordAction::Surveil
+                                || !matches!(
+                                    action,
+                                    mtg_contracts::kir::KeywordAction::Explore
+                                        | mtg_contracts::kir::KeywordAction::Connive
+                                )
                                 || !matches!(
                                     binding.role,
                                     Ref::Source
@@ -905,9 +933,9 @@ fn validate_history(txn: &RulesTxn) -> Result<(), String> {
                                 || object.controller != record.player
                                 || !completed.insert(&binding.origin)
                                 || match placed {
-                                    None => !done.placements.is_empty(),
+                                    None => !placements.is_empty(),
                                     Some((parent, member)) => {
-                                        parent != binding || done.placements != [member]
+                                        parent != binding || *placements != [member]
                                     }
                                 }
                             {
@@ -1185,6 +1213,11 @@ fn read_history(
     }
     let rules = &txn.state.rules;
     if query.window == HistoryWindow::Game {
+        if *query == HistoryQuery::temptations() {
+            return Ok(rules.players[usize::from(context.controller.0)]
+                .temptations
+                .clone());
+        }
         if !query.command_zone_casts() {
             return Err("history game aggregate has no retained summary".into());
         }

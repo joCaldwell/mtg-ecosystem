@@ -35,7 +35,7 @@ fn source_transformable(txn: &RulesTxn, entry: &StackInstance) -> Result<bool, S
     };
     let definition = txn.physical_definition(entry.source_id()?.card)?;
     Ok(object.present_on_battlefield()
-        && !object.face_down
+        && object.face_down.is_none()
         && definition.supports_permanent_face_change()
         && object.transforms == entry.source_transforms
         && definition.face(object.face().other()).is_some_and(|face| {

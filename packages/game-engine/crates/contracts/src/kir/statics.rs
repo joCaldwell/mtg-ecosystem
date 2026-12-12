@@ -1324,7 +1324,7 @@ fn predicate_in_layer(filter: &Pred, layer: Layer) -> bool {
         | Atom::Basic
         | Atom::NotBasic
         | Atom::Designated {
-            designation: ObjectDesignation::Monstrous,
+            designation: ObjectDesignation::Monstrous | ObjectDesignation::RingBearer,
         }
         | Atom::Tapped
         | Atom::Untapped
@@ -1342,11 +1342,12 @@ fn predicate_in_layer(filter: &Pred, layer: Layer) -> bool {
             player_is_bound(player)
         }
         Atom::ManaValue { value, .. } => value.as_fixed().is_some(),
-        // CR 122.1, 613.1f: a keyword grant can read the count of a
-        // named counter without inspecting the recipient's abilities.
+        // CR 122.1, 613.1f: an ability-layer or later effect can read the
+        // count of a named counter, or of counters of every kind ("with a
+        // counter on it"), without inspecting the recipient's abilities.
         Atom::Counters { counter, value, .. } => {
             layer >= Layer::Ability
-                && counter.as_ref().is_some_and(CounterKind::admitted)
+                && counter.as_ref().is_none_or(CounterKind::admitted)
                 && !value.is_negative()
         }
         // CR 700.9, 613.8: counters, and attachments' subtypes and
@@ -1357,10 +1358,11 @@ fn predicate_in_layer(filter: &Pred, layer: Layer) -> bool {
         Atom::AnyOf { alternatives } => {
             !alternatives.is_empty() && alternatives.iter().all(|p| predicate_in_layer(p, layer))
         }
+        // CR 613.1f-g, 613.4c: a P/T effect reads keywords layer 6 has
+        // settled. A layer-6 read would be a same-layer dependency.
+        Atom::Keyword { .. } | Atom::NotKeyword { .. } => layer > Layer::Ability,
         Atom::Power { .. }
         | Atom::Toughness { .. }
-        | Atom::Keyword { .. }
-        | Atom::NotKeyword { .. }
         | Atom::Is { .. }
         | Atom::SharesCreatureTypeWith { .. }
         | Atom::ChosenValue { .. }
@@ -1458,7 +1460,7 @@ fn cda_pred(filter: &Pred, battlefield: bool) -> bool {
         Atom::ControlledBy { player } => battlefield && player_is_bound(player),
         Atom::OwnedBy { player } => player_is_bound(player),
         Atom::Designated {designation:ObjectDesignation::Goaded}=>false,
-        Atom::Designated {designation:ObjectDesignation::Monstrous} | Atom::Tapped | Atom::Untapped | Atom::Token | Atom::NotToken => battlefield,
+        Atom::Designated {designation:ObjectDesignation::Monstrous | ObjectDesignation::RingBearer} | Atom::Tapped | Atom::Untapped | Atom::Token | Atom::NotToken => battlefield,
         Atom::ManaValue { value, .. } => value.as_fixed().is_some(),
         Atom::IsNot { object } => *object == Ref::Source,
         Atom::AnyOf { alternatives } => {
@@ -2115,7 +2117,10 @@ pub fn granted_triggered_supported(condition: Option<&Cond>, a: &crate::Triggere
 /// and is held as a granted one is, with the emblem as its source.
 pub fn emblem_triggered_supported(a: &crate::TriggeredAbility) -> bool {
     held_trigger_supported(a, crate::FunctioningZone::Command)
-        && a.condition.match_if().is_none()
+        && a.condition.match_if().is_none_or(|gate| {
+            HistoryQuery::compared(gate).is_some_and(|(q, _, _)| *q == HistoryQuery::temptations())
+                && super::check_trigger_gate(a.condition.pattern(), gate).is_ok()
+        })
         && !a.condition.pattern().alternatives().any(|event| {
             event.casts_source()
                 || event.object().is_some_and(super::check::names_object)
@@ -2133,6 +2138,41 @@ pub fn emblem_triggered_supported(a: &crate::TriggeredAbility) -> bool {
                     EventPattern::BecomesTarget { .. } | EventPattern::BecomesStatus { .. }
                 )
         })
+}
+
+/// CR 509.1b: a block restriction's filter, read at declaration. A power or
+/// toughness term may compare with the affected creature's own value (bound
+/// as `Recipient`), read at the same declaration.
+fn block_filter_valid(filter: &Pred) -> bool {
+    filter.0.iter().all(|atom| match atom {
+        Atom::Power {
+            value:
+                Amount::SignedStatOf {
+                    object: Ref::Recipient,
+                    stat: Stat::Power | Stat::Toughness,
+                },
+            ..
+        }
+        | Atom::Toughness {
+            value:
+                Amount::SignedStatOf {
+                    object: Ref::Recipient,
+                    stat: Stat::Power | Stat::Toughness,
+                },
+            ..
+        } => true,
+        atom => declaration_pred_valid(&Pred(vec![atom.clone()])),
+    })
+}
+
+fn block_restriction_valid(restriction: &BlockRestriction, linked: impl Fn(&Pred) -> bool) -> bool {
+    match restriction {
+        BlockRestriction::Blockers { filter, .. } | BlockRestriction::Attackers { filter, .. } => {
+            block_filter_valid(filter) && linked(filter)
+        }
+        BlockRestriction::AtMost { count } => *count >= 1,
+        BlockRestriction::AtLeast { count } => *count >= 2,
+    }
 }
 
 /// CR 114.4, 613.1: an emblem's static ability functions in the command
@@ -2154,14 +2194,41 @@ pub fn emblem_static_supported(a: &crate::StaticAbility) -> bool {
                 changes,
                 condition: None,
             } => {
+                // CR 613.6: no card carries a layer-4 set to later layers,
+                // so a type change is the effect's only layer.
+                let typed = changes.iter().any(|c| c.layer() == Layer::Type);
                 !super::check::names_object(filter)
+                    && (!typed
+                        || (layer4_scope(filter)
+                            && changes.iter().all(|c| c.layer() == Layer::Type)))
                     && changes.iter().all(|change| match change {
-                        Change::AddKeywords { .. } => true,
+                        Change::AddSupertype {
+                            supertype: Supertype::Legendary,
+                        }
+                        | Change::AddKeywords { .. } => true,
                         Change::PowerToughness { power, toughness } => {
                             power.as_fixed().is_some() && toughness.as_fixed().is_some()
                         }
                         _ => false,
                     })
+            }
+            StaticEffect::Rule {
+                rule:
+                    StaticRule::Block {
+                        affects:
+                            Scope::Matching {
+                                filter,
+                                zone: ZoneExpr::Battlefield,
+                                member: None,
+                            },
+                        restriction,
+                    },
+                condition: None,
+            } => {
+                // CR 509.1b: read with the other block rules at declaration.
+                declaration_pred_valid(filter)
+                    && !super::check::names_object(filter)
+                    && block_restriction_valid(restriction, |f| !super::check::names_object(f))
             }
             StaticEffect::Rule {
                 rule: StaticRule::PlayerKeywords { .. },
@@ -2178,7 +2245,10 @@ pub(super) fn held_trigger_supported(
     zone: crate::FunctioningZone,
 ) -> bool {
     a.functioning_zone == zone
-        && !granted_program_creates_trigger(&a.program)
+        && (!granted_program_creates_trigger(&a.program)
+            || (zone == crate::FunctioningZone::Command && matches!(a.program.instructions.as_slice(),
+                [crate::Instruction::Kernel { node:Node::Delayed {capture_event_object:Some(EventObjectRole::CombatCounterpart), capture_from:None, ..}, .. }])
+                && a.condition.pattern().supplies_battlefield_object(EventObjectRole::CombatCounterpart)))
         && a.chapter.is_none()
         && a.modal.is_none()
         && (zone == crate::FunctioningZone::Exile || a.condition.intervening_if().is_none())
@@ -2701,6 +2771,7 @@ impl crate::StaticAbility {
                         // CR 205.1b: a static adds card types, keeping every
                         // other type; a creature gets its base P/T from the
                         // same effect.
+                        Change::AddSupertype { .. } => false,
                         Change::AddTypes { kinds } => {
                             !replaces
                                 && !kinds.is_empty()
@@ -2970,15 +3041,9 @@ impl crate::StaticAbility {
                     } => {
                         on_battlefield
                             && declaration_scope_valid(affects, definition, kind)
-                            && match restriction {
-                                BlockRestriction::Blockers { filter, .. }
-                                | BlockRestriction::Attackers { filter, .. } => {
-                                    declaration_pred_valid(filter)
-                                        && choice_predicate_linked(filter, definition)
-                                }
-                                BlockRestriction::AtMost { count } => *count >= 1,
-                                BlockRestriction::AtLeast { count } => *count >= 2,
-                            }
+                            && block_restriction_valid(restriction, |f| {
+                                choice_predicate_linked(f, definition)
+                            })
                     }
                     StaticRule::AttackRestriction {
                         affects, defender, ..

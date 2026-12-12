@@ -46,6 +46,7 @@ pub(super) fn lower(
         }
         uncounted(cx)?;
         let to = Destination::Battlefield {
+            face_down: false,
             controller: PlayerExpr::you(cx.context),
             tapped: *tapped == Some(true),
             counters: vec![],
@@ -91,6 +92,7 @@ pub(super) fn lower(
             return Ok(cx.act(Verb::Move {
                 what: SetExpr::LinkedExile {},
                 to: Destination::Battlefield {
+                    face_down: false,
                     controller: PlayerExpr::you(cx.context),
                     tapped: false,
                     counters: vec![],
@@ -106,6 +108,7 @@ pub(super) fn lower(
             return Ok(cx.act(Verb::Move {
                 what: set,
                 to: Destination::Battlefield {
+                    face_down: false,
                     controller: PlayerExpr::you(cx.context),
                     tapped: *tapped == Some(true),
                     counters: vec![],
@@ -132,6 +135,7 @@ pub(super) fn lower(
                     body: Box::new(kir::Node::Do(Verb::Move {
                         what: SetExpr::One { object },
                         to: Destination::Battlefield {
+                            face_down: false,
                             controller: PlayerExpr::OwnerOf { object },
                             tapped: *tapped == Some(true),
                             counters: vec![],
@@ -155,6 +159,7 @@ pub(super) fn lower(
             return Ok(cx.act(Verb::Move {
                 what,
                 to: Destination::Battlefield {
+                    face_down: false,
                     controller,
                     tapped: *tapped == Some(true),
                     counters: vec![],
@@ -166,6 +171,7 @@ pub(super) fn lower(
         // under that card's owner.
         let tapped_entry = *tapped == Some(true);
         let probe = Destination::Battlefield {
+            face_down: false,
             controller: PlayerExpr::you(cx.context),
             tapped: tapped_entry,
             counters: vec![],
@@ -178,6 +184,7 @@ pub(super) fn lower(
             return Ok(cx.act(Verb::Move {
                 what: SetExpr::One { object },
                 to: Destination::Battlefield {
+                    face_down: false,
                     controller,
                     tapped: tapped_entry,
                     counters,
@@ -188,6 +195,7 @@ pub(super) fn lower(
             return Err(step("move-zone", "battlefield_entry_modifier"));
         }
         let entry = Destination::Battlefield {
+            face_down: false,
             controller: PlayerExpr::you(cx.context),
             tapped: *tapped == Some(true),
             counters: vec![],
@@ -231,6 +239,7 @@ pub(super) fn lower(
         return Ok(Instruction::move_target(
             slot,
             Destination::Battlefield {
+                face_down: false,
                 controller: PlayerExpr::you(cx.context),
                 tapped: *tapped == Some(true),
                 counters,

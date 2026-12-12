@@ -148,12 +148,14 @@ fn apply_move(
     }
     let destination = &destination;
     let successor = entering.id;
-    let face_down_entry = entering.face_down;
+    let face_down_entry = entering.face_down.is_some();
     if intent.1 && (*destination != Zone::Stack || successor.face != CardFace::Front) {
         return Err("face-down cast outside the stack".into());
     }
-    // CR 304.4, 307.4, 712.11b: an instant or sorcery cannot enter.
+    // CR 304.4, 307.4, 712.11b: an instant or sorcery cannot enter, unless
+    // face down as a creature (CR 701.40a).
     if *destination == Zone::Battlefield
+        && !face_down_entry
         && matches!(
             txn.card_definition(object.card)?
                 .face(successor.face)
@@ -321,7 +323,7 @@ fn apply_move(
     // CR 708.9: a face-down permanent or spell leaving for any zone other
     // than the battlefield is revealed to all players as it moves. Public
     // zones show it; a hand or library keeps that public knowledge.
-    if o.face_down && !face_down_entry {
+    if o.face_down.is_some() && !face_down_entry {
         match *destination {
             Zone::Hand { owner } => txn.remember_revealed_hand(owner, &[successor])?,
             Zone::Library { .. } => txn.remember_revealed_library_top(successor),
@@ -352,12 +354,13 @@ fn move_draft(
         Zone::Battlefield | Zone::Stack => intended.map_or(CardFace::Front, |(_, face)| face),
         _ => CardFace::Front,
     };
-    // CR 702.37c, 708.3–4, 708.9: only a face-down cast or a face-down
-    // permanent spell resolving preserves face-down status into its new zone.
+    // CR 702.37c, 708.3–4, 708.9: only a face-down cast, a face-down
+    // permanent spell resolving or a manifest (CR 701.40a) enters face down.
     let face_down = match destination {
-        Zone::Stack => face_down_cast,
-        Zone::Battlefield => previous.zone == Zone::Stack && previous.face_down,
-        _ => false,
+        Zone::Stack => face_down_cast.then_some(FaceDown::Cast),
+        Zone::Battlefield if previous.zone == Zone::Stack => previous.face_down,
+        Zone::Battlefield => modifiers.manifested.then_some(FaceDown::Manifested),
+        _ => None,
     };
     // CR 400.7: both preview and commit use the same successor incarnation.
     let successor = ObjectId {
@@ -500,6 +503,17 @@ fn apply_occurrence_leaf(
             {
                 return Err("designation without a bound permanent".into());
             }
+            if *designation == ObjectDesignation::RingBearer {
+                if _txn.current(*object)?.controller != *controller {
+                    return Err("selection no longer controlled".into());
+                }
+                // CR 701.54a: even a phased-out former bearer is superseded.
+                for permanent in _txn.rules_mut().objects.values_mut() {
+                    if permanent.controller == *controller {
+                        permanent.designations.ring_bearer = false;
+                    }
+                }
+            }
             let marks = &mut _txn
                 .rules_mut()
                 .objects
@@ -507,6 +521,7 @@ fn apply_occurrence_leaf(
                 .ok_or("missing designation object")?
                 .designations;
             match designation {
+                ObjectDesignation::RingBearer => marks.ring_bearer = true,
                 ObjectDesignation::Monstrous if !marks.monstrous => marks.monstrous = true,
                 ObjectDesignation::Goaded
                     if let Err(i) = marks.goaders.binary_search(controller) =>
@@ -527,9 +542,21 @@ fn apply_occurrence_leaf(
             if task.completion(_txn)? != **completion {
                 return Err("unbound keyword action completion".into());
             }
+            let action = match completion.as_ref() {
+                CompletedAction::Object { binding, .. } => binding.action,
+                CompletedAction::Player { player, action, .. } => {
+                    // CR 701.54d: count the instruction, even without a creature.
+                    if *action == mtg_contracts::kir::KeywordAction::Tempt {
+                        _txn.rules_mut().players[usize::from(player.0)]
+                            .temptations
+                            .add(&Quantity::from(1));
+                    }
+                    *action
+                }
+            };
             EventFacts {
-                player: Some(completion.binding.participant.controller),
-                keyword_action: Some(completion.binding.action),
+                player: Some(completion.player()),
+                keyword_action: Some(action),
                 completion: Some(completion.clone()),
                 ..Default::default()
             }
@@ -1441,7 +1468,7 @@ fn apply_occurrence_leaf(
                         .transforms
                         .checked_add(1)
                         .ok_or("face change count limit")?;
-                    if prior.face_down
+                    if prior.face_down.is_some()
                         || !definition.supports_permanent_face_change()
                         || definition
                             .face(state::face_after(object.face, turns))
@@ -1456,15 +1483,31 @@ fn apply_occurrence_leaf(
                     }
                     (turns, false)
                 }
+                // CR 702.37b, 701.40b: only a paid megamorph cost puts its
+                // counter; a manifested creature card can turn up for its
+                // mana cost.
                 FaceChange::RevealFront => {
-                    let morph = definition
-                        .face_down
-                        .as_ref()
-                        .ok_or("revealing a card without morph")?;
-                    if !prior.face_down || !object.face.is_front() {
+                    if prior.face_down.is_none() || !object.face.is_front() {
                         return Err("invalid turn face up event".into());
                     }
-                    (prior.transforms, morph.kind == FaceDownKind::Megamorph)
+                    let megamorph = match movement.face_up {
+                        Some(mtg_view::FaceUpRoute::Morph) => {
+                            definition
+                                .face_down
+                                .as_ref()
+                                .ok_or("revealing a card without morph")?
+                                .kind
+                                == FaceDownKind::Megamorph
+                        }
+                        Some(mtg_view::FaceUpRoute::ManaCost)
+                            if prior.face_down == Some(FaceDown::Manifested)
+                                && definition.characteristics.has_type(CardKind::Creature) =>
+                        {
+                            false
+                        }
+                        _ => return Err("turning face up without its permission".into()),
+                    };
+                    (prior.transforms, megamorph)
                 }
             };
             // CR 614.1e, 614.16, 702.37b: the megamorph counter is put
@@ -1478,7 +1521,7 @@ fn apply_occurrence_leaf(
                     .objects
                     .get_mut(&object.card)
                     .ok_or("missing face-down object")?
-                    .face_down = false;
+                    .face_down = None;
                 let application = _txn.replace_quantity(
                     replacement::QuantityMember::Counters {
                         holder: *object,
@@ -1504,7 +1547,7 @@ fn apply_occurrence_leaf(
                 .get_mut(&object.card)
                 .ok_or("missing face-change object")?;
             permanent.transforms = turns;
-            permanent.face_down = false;
+            permanent.face_down = None;
             permanent.keyword_timestamp = Some(timestamp);
             permanent.keyword_rank = rank;
             if let Some(application) = application {
@@ -1712,6 +1755,7 @@ fn apply_occurrence_leaf(
                     attached_to: entry.attached_to,
                     resolving_spell: authority.resolving_spell(*object),
                     effects: authority.entry_effects(*object),
+                    manifested: entry.manifested,
                 },
             )?;
             // CR 303.4g: a copied Aura with nothing to enchant stays put.

@@ -155,7 +155,7 @@ impl RulesTxn {
                         designations: Default::default(),
                         transforms: 0,
                         exile_permission: None,
-                        face_down: false,
+                        face_down: None,
                         copy: None,
                         copy_ends: None,
                         marked_damage: Quantity::zero(),
@@ -237,6 +237,7 @@ impl RulesTxn {
                 rule_steps: 0,
                 players: (0..4)
                     .map(|p| Player {
+                        temptations: Quantity::zero(),
                         poison_counters: Quantity::zero(),
                         energy_counters: Quantity::zero(),
                         upkeeps: 0,

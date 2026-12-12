@@ -53,6 +53,8 @@ pub(super) struct EntryModifiers<'a> {
     pub(super) attached_to: Option<AttachmentHost>,
     pub(super) resolving_spell: Option<StackId>,
     pub(super) effects: EntryEffects,
+    /// CR 701.40a: the entrant is manifested, entering face down.
+    pub(super) manifested: bool,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -89,7 +91,7 @@ impl RulesTxn {
         id: ObjectId,
         controller: PlayerId,
         zone: Zone,
-        face_down: bool,
+        face_down: Option<FaceDown>,
         timestamp: Option<u64>,
         modifiers: &EntryModifiers,
     ) -> Object {
@@ -166,7 +168,7 @@ impl RulesTxn {
         &self,
         object: ObjectId,
         controller: PlayerId,
-        face_down: bool,
+        face_down: Option<FaceDown>,
         modifiers: &EntryModifiers,
     ) -> Result<Object, String> {
         entry_draft(self, object, controller, face_down, modifiers)
@@ -348,7 +350,7 @@ fn new_zone_object(
     id: ObjectId,
     controller: PlayerId,
     zone: Zone,
-    face_down: bool,
+    face_down: Option<FaceDown>,
     timestamp: Option<u64>,
     modifiers: &EntryModifiers,
 ) -> Object {
@@ -429,7 +431,9 @@ pub(super) fn entry_definition<'a>(
     token: Option<&'a tokens::TokenIdentity>,
 ) -> Result<&'a Definition, String> {
     Ok(
-        if entrant.face_down || matches!(entrant.copy, Some(CopiedValues::FaceDown { .. })) {
+        if entrant.face_down.is_some()
+            || matches!(entrant.copy, Some(CopiedValues::FaceDown { .. }))
+        {
             face_down::face_down_definition()
         } else if let Some(CopiedValues::Card { key, .. }) = entrant.copy {
             // CR 707.5: the values it enters as a copy of.
@@ -691,7 +695,7 @@ fn own_entry_statics(
         }
     }) {
         let shown = txn.current(previous).ok().filter(|object| {
-                !object.face_down
+                object.face_down.is_none()
                     && (!matches!(object.zone, Zone::Library { .. } | Zone::Hand { .. })
                         || matches!(object.zone, Zone::Hand { owner } if owner == entrant.controller))
             }).map(|object| object.id);
@@ -807,7 +811,7 @@ fn entry_counters(
             .characteristics
             .has_type(CardKind::Creature);
     let shown = txn.current(previous).ok().filter(|o| {
-        !o.face_down
+        o.face_down.is_none()
             && !matches!(o.zone, Zone::Hand { .. } | Zone::Library { .. })
             && !txn.state.rules.tokens.contains_key(&o.id.card)
     });
@@ -832,8 +836,8 @@ fn entry_choice(txn: &RulesTxn, object: ObjectId) -> Result<Option<EntryChoice>,
         .get(&object.card)
         .filter(|current| current.id.incarnation == object.incarnation)
         .ok_or("missing prospective entry object")?;
-    let face_down = current.zone == Zone::Stack && current.face_down;
-    let definition = if face_down {
+    let face_down = current.face_down.filter(|_| current.zone == Zone::Stack);
+    let definition = if face_down.is_some() {
         face_down::face_down_definition()
     } else {
         txn.proposal_definition(object, false)?
@@ -856,7 +860,7 @@ fn entry_draft(
     txn: &RulesTxn,
     object: ObjectId,
     controller: PlayerId,
-    face_down: bool,
+    face_down: Option<FaceDown>,
     modifiers: &EntryModifiers,
 ) -> Result<Object, String> {
     let id = ObjectId {
@@ -885,7 +889,7 @@ fn prospective_characteristics(
     let entrant = txn.entry_draft(
         object,
         controller,
-        current.zone == Zone::Stack && current.face_down,
+        current.face_down.filter(|_| current.zone == Zone::Stack),
         &EntryModifiers::default(),
     )?;
     Ok(txn.prospective_entry(&entrant, None)?.characteristics)

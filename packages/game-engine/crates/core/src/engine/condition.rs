@@ -319,10 +319,21 @@ impl Walk<'_, '_, '_> {
                 object: Ref::EventObject { role },
                 filter,
             } if let CondCtx::Trigger(read) = self.ctx => {
-                let held = read.binding.departure_facts(*role).map(|facts| {
-                    let facts = self.txn.frozen_event_fact(facts);
-                    query::matches_pred(&facts, read.controller, filter) == Tri::Yes
-                });
+                // CR 109.5, 400.7: "other than this" names the trigger's
+                // source incarnation, even after either has changed zones.
+                let identity = |r: &Ref| (*r == Ref::Source).then_some(read.source);
+                let held = match read.binding.departure_facts(*role) {
+                    Some(facts) => Some(triggers::holds(
+                        filter,
+                        Some(&self.txn.frozen_event_fact(facts)),
+                        read.controller,
+                        facts.object,
+                        &identity,
+                    )),
+                    // CR 701.54d: an action that chose nothing binds no object.
+                    None if !read.binding.binds(*role) => Some(false),
+                    None => None,
+                };
                 self.departure_value(&Bound::Flag, held.map(flag))?;
                 held
             }
@@ -630,25 +641,41 @@ impl Walk<'_, '_, '_> {
                 txn.current(read.source)
                     .is_ok_and(|o| o.phased_out.is_none()),
             ),
+            // CR 701.37b, 110.5: the source's monstrous designation and tap
+            // status, the facts the checker admits here.
             (
                 CondCtx::Static { source, .. },
                 Cond::Satisfies {
                     object: Ref::Source,
-                    ..
+                    filter,
                 },
-            ) => Some(source.designations.monstrous),
+            ) => {
+                let mut holds = true;
+                for atom in &filter.0 {
+                    holds &= match atom {
+                        Atom::Designated {
+                            designation: mtg_contracts::kir::ObjectDesignation::Monstrous,
+                        } => source.designations.monstrous,
+                        Atom::Tapped => source.tapped,
+                        Atom::Untapped => !source.tapped,
+                        _ => return Err("unchecked static source condition".into()),
+                    };
+                }
+                Some(holds)
+            }
             (
                 CondCtx::Resolution { .. },
                 Cond::Satisfies {
                     object: Ref::Source,
-                    ..
+                    filter,
                 },
             ) => {
-                let id = txn.entry(txn.kernel_root()?.stack_id)?.source_id()?;
-                Some(
-                    txn.current(id)
-                        .is_ok_and(|o| o.present_on_battlefield() && o.designations.monstrous),
-                )
+                let entry = txn.entry(txn.kernel_root()?.stack_id)?;
+                Some(txn.current(entry.source_id()?).is_ok_and(|o| {
+                    o.present_on_battlefield()
+                        && query::matches_pred(&txn.object_facts(o), entry.controller, filter)
+                            == Tri::Yes
+                }))
             }
             (CondCtx::Static { source, types }, Cond::Exists { set }) => {
                 Some(txn.static_count(source, set, *types)? > 0)
@@ -945,7 +972,7 @@ fn entry_paid_cost(
         ..read.source
     };
     let (definition, face) =
-        history_query::completion_owner(txn, source, read.last_known.face_down)?;
+        history_query::completion_owner(txn, source, read.last_known.face_down.is_some())?;
     Ok(Quantity::from(i64::from(
         spell.costs.oracle_id == definition.oracle_id
             && spell.costs.face == face

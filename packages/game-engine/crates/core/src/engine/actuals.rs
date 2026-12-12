@@ -1426,7 +1426,14 @@ fn counter_placement_route(
             (Route::MainPhaseLore, controller)
         }
         (
-            BatchCause::SpecialAction { player, object, .. },
+            BatchCause::SpecialAction {
+                player,
+                object,
+                kind:
+                    face_down::SpecialActionKind::TurnFaceUp {
+                        route: FaceUpRoute::Morph,
+                    },
+            },
             ProposedEvent::ChangeFace {
                 object: subject,
                 change: FaceChange::RevealFront,
@@ -1881,7 +1888,7 @@ fn publish_actuals(
             matches!(
                 object.zone,
                 Zone::Battlefield | Zone::Graveyard { .. } | Zone::Exile | Zone::Command { .. }
-            ) && !object.face_down
+            ) && object.face_down.is_none()
                 && object.exiled_face_down.is_none()
         });
     // Reserve at the settlement boundary, before a trigger can capture a
@@ -1955,7 +1962,7 @@ fn publish_actuals(
             change.current.step == TurnStep::BeginningCombat
                 && change.previous.step != TurnStep::BeginningCombat
         }) || (txn.state.rules.history.combat.is_none()
-            && (!occurrence.actual.attacks.is_empty() || !occurrence.actual.blocks.is_empty()))
+            && (!occurrence.actual.attacks.is_empty() || !occurrence.declared_blocks().is_empty()))
         {
             txn.rules_mut().history.combat = Some(occurrence.id.batch);
         }
@@ -1989,14 +1996,14 @@ fn publish_actuals(
             )?;
         }
         let mut attackers_by_blocker = BTreeMap::<_, BTreeSet<_>>::new();
-        for (blocker, attacker) in &occurrence.actual.blocks {
+        for (blocker, attacker) in occurrence.declared_blocks() {
             attackers_by_blocker
                 .entry(*blocker)
                 .or_default()
                 .insert(*attacker);
         }
         // Keep the existing first-seen row order and declaration IDs.
-        for (blocker, _) in &occurrence.actual.blocks {
+        for (blocker, _) in occurrence.declared_blocks() {
             if let Some(attackers) = attackers_by_blocker.remove(blocker) {
                 let counterparts = attackers
                     .into_iter()

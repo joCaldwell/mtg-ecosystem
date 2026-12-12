@@ -731,15 +731,15 @@ function LaneView({ lane, zone = 'battlefield', stack = false, gap = FIT.slotGap
       queueMicrotask(() => { if (target.isConnected) focused.current = null; });
     }}>
     {groups.map((group) => {
-      const { card, ids, attacks } = group, parts = tappedParts(group);
+      const { card, ids, attacks, spent } = group, parts = tappedParts(group);
       return <Fragment key={ids[0]}>
         {drop.before === ids[0] && drop.gap}
         {/* A stack with some cards tapped stays one slot: the tapped ones
             lie turned over the untapped, each part its own stack. */}
         {parts ? <div className={styles.split} data-play-slot="" data-play-first={ids[0]}
           data-stacked={parts.some((part) => part.ids.length > 1) || undefined}>
-          {parts.map((part) => <PlayCardView key={part.ids[0]} card={part.card} zone={zone} group={part.ids} attacks={part.attacks} />)}
-        </div> : <PlayCardView card={card} zone={zone} group={ids} attacks={attacks} />}
+          {parts.map((part) => <PlayCardView key={part.ids[0]} card={part.card} zone={zone} group={part.ids} attacks={part.attacks} spent={part.spent} />)}
+        </div> : <PlayCardView card={card} zone={zone} group={ids} attacks={attacks} spent={spent} />}
       </Fragment>;
     })}
     {/* An empty lane needs no caret: the whole lane lights as the target. */}
