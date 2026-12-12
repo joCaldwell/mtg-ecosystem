@@ -1,3 +1,4 @@
+import { useFolders } from "../../app/Folders.tsx";
 import { lazy, Suspense, useState, type ReactNode } from "react";
 import { api, errorWords, type DeckSummary } from "../../api/client.ts";
 import { useQuery } from "../../api/useQuery.ts";
@@ -19,7 +20,7 @@ const PlaygroupDialog = lazy(() => import("../playgroups/index.ts").then(m => ({
 type HomeDialog = "new" | "import" | "playgroup";
 
 export function HomePage() {
-  const decks = useQuery(() => api.listDecks(), [], "decks");
+  const { decks } = useFolders();
   const [dialog, setDialog] = useState<HomeDialog | null>(null);
   const live = decks.data?.filter(deck => deck.category !== "archived")
     .sort((a, b) => parseServerTime(b.edited_at) - parseServerTime(a.edited_at)).slice(0, 4);
@@ -67,6 +68,7 @@ function MyDecks({ decks, onNew, onImport, onPlaygroup }: {
   onPlaygroup?: () => void;
 }) {
   const [selectedId, setSelectedId] = useState<number | null>(null);
+  const { folderOf } = useFolders();
   const selected = decks.find(deck => deck.id === selectedId) ?? decks[0];
   const deckId = selected.id;
   const { data } = useQuery(() => api.getDeck(deckId), [deckId], { resources: ["deck"], deckId });
@@ -74,7 +76,7 @@ function MyDecks({ decks, onNew, onImport, onPlaygroup }: {
   const state = data?.state.deck.id === deckId ? data.state : null;
   const assessment = state?.power.assessment;
   const cost = state?.computed.cost;
-  return <HomeShowcase decks={decks} selected={selected} onSelect={setSelectedId}
+  return <HomeShowcase folder={folderOf(selected.id)?.name} decks={decks} selected={selected} onSelect={setSelectedId}
     onNew={onNew} onImport={onImport} onPlaygroup={onPlaygroup}
     waiting={state ? waitingDeckChanges(state).length : 0}
     stats={{

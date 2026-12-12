@@ -1,8 +1,8 @@
+import { useFolders } from "../../app/Folders.tsx";
 import { usePlaySetup } from "../../app/PlaySetup.tsx";
 import { useEffect, useMemo, useState } from "react";
-import { api, type GameServersView } from "../../api/client.ts";
+import { type GameServersView } from "../../api/client.ts";
 import { useGameServers } from "../../api/useGameServers.ts";
-import { useQuery } from "../../api/useQuery.ts";
 import { href, navigate } from "../../app/routes.ts";
 import { gameBrowserHost } from "../../app/game-host.ts";
 import { DeckThumbnail } from "../../mtg/index.ts";
@@ -27,7 +27,7 @@ function hostOptions(view: GameServersView | null): SelectOption[] {
 }
 
 export function PlayPage({ deckId, server }: { deckId?: number; server?: string }) {
-  const decks = useQuery(() => api.listDecks(), [], "decks");
+  const { decks } = useFolders();
   const servers = useGameServers();
   const games = gameBrowserHost.useSavedGames();
   const display = useMemo(() => decks.data && new Map(decks.data.map(deck => [deck.id, {

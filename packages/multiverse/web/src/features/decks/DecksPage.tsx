@@ -1,8 +1,9 @@
+import { FolderGroups, useDeckDrag } from "../../app/FolderGroups.tsx";
+import { useFolders } from "../../app/Folders.tsx";
 import { DeckFilters, useRosterFilters } from "./DeckFilters.tsx";
 import { FirstRun } from "./FirstRun.tsx";
 import { Fragment, useState } from "react";
-import { api, type DeckSummary } from "../../api/client.ts";
-import { useQuery } from "../../api/useQuery.ts";
+import { type DeckSummary } from "../../api/client.ts";
 import { href, navigate } from "../../app/routes.ts";
 import { CardRef, DeckCard, DeckGrid } from "../../mtg/index.ts";
 import { DECK_CATEGORY_LABELS } from "../../domain/deckCategory.ts";
@@ -44,7 +45,8 @@ function Commanders({ deck }: { deck: DeckSummary }) {
 /** One deck on the roster: its lifecycle, an unfinished count, and who can
  * see it. What agents left waiting lives in the Inbox and the deck itself. */
 function RosterCard({ deck, fork, playable, onAction }: { deck: DeckSummary; fork: boolean; playable: boolean; onAction: (action: DeckAction) => void }) {
-  return <DeckCard name={deck.name} href={href({ page: "deck", deckId: deck.id })}
+  const drag = useDeckDrag();
+  return <DeckCard drag={drag(deck.id)} name={deck.name} href={href({ page: "deck", deckId: deck.id })}
     art={deck.commander_art} identity={deck.color_identity}
     commanders={<Commanders deck={deck} />} lineage={fork && deck.parent_name ? `Fork of ${deck.parent_name}` : undefined}
     actions={<DeckActions deck={deck} onAction={onAction} />}>
@@ -66,10 +68,10 @@ export function RosterFacts({ deck, playable }: { deck: DeckSummary; playable: b
 export function DecksPage() {
   const [scrolled, setScrolled] = useState(false);
   const [importing, setImporting] = useState(false);
-  const decks = useQuery(() => api.listDecks(), [], "decks");
+  const { decks, edit, layout } = useFolders();
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState<{ deck: DeckSummary; action: DeckAction } | null>(null);
-  const { rows, shown, playable, filters, view } = useRosterFilters(decks.data);
+  const { rows, shown, playable, filters, view, filtered } = useRosterFilters();
 
   return (
     <Page
@@ -82,7 +84,8 @@ export function DecksPage() {
           meta={rows.length > 0 ? <DeckFilters {...filters} /> : undefined}
           actions={
             <Row gap={4} wrap><Button variant={rows.length ? "primary" : "default"} icon={<Icon name="plus" />} onClick={() => setCreating(true)} aria-haspopup="dialog">New deck</Button>
-            <Button icon={<Icon name="import" />} onClick={() => setImporting(true)} aria-haspopup="dialog">Import deck</Button></Row>
+            <Button icon={<Icon name="import" />} onClick={() => setImporting(true)} aria-haspopup="dialog">Import deck</Button>
+            <Button variant="ghost" icon={<Icon name="folder" />} onClick={() => edit({ kind: "create" })}>New folder</Button></Row>
           }
         />
       }
@@ -92,15 +95,18 @@ export function DecksPage() {
         {decks.loading && <Loading />}
         {decks.data &&
           (rows.length === 0 ? (
-            <FirstRun onCreate={() => setCreating(true)} />
+            <>
+              {!!layout.folders.length && <FolderGroups rows={[]}>{() => null}</FolderGroups>}
+              <FirstRun onCreate={() => setCreating(true)} />
+            </>
           ) : shown.length ? (
-            <DeckGrid view={view}>
-              {shown.map(({ deck, fork }) => <RosterCard key={deck.id} deck={deck} fork={fork} playable={!!playable?.has(deck.id)} onAction={action => setEditing({ deck, action })} />)}
-            </DeckGrid>
+            <FolderGroups rows={shown} filtered={filtered}>{members => <DeckGrid view={view}>
+              {members.map(({ deck, fork }) => <RosterCard key={deck.id} deck={deck} fork={fork} playable={!!playable?.has(deck.id)} onAction={action => setEditing({ deck, action })} />)}
+            </DeckGrid>}</FolderGroups>
           ) : <EmptyState icon="search" title="No decks match" />)}
       </div>
-      {creating && <NewDeckDialog onClose={() => setCreating(false)} />}
-      {importing && <ImportDialog onClose={() => setImporting(false)} />}
+      {creating && <NewDeckDialog folder={filters.folder.active ? filters.folder.value : ""} onClose={() => setCreating(false)} />}
+      {importing && <ImportDialog folder={filters.folder.active ? filters.folder.value : ""} onClose={() => setImporting(false)} />}
       {editing && <DeckActionDialog key={`${editing.deck.id}-${editing.action}`} {...editing} onClose={() => setEditing(null)} onSaved={decks.reload} />}
     </Page>
   );
