@@ -1,5 +1,5 @@
 // A shared deck's lead (contract §18.5), at the head of the page's side
-// column: the commander's art as a plate, the deck's name and owner as a
+// column: the cover and deck name, the owner as a
 // sentence, the facts in one line, the thesis, and what a reader can do.
 // Without a stored artist the picture is left out rather than shown uncredited.
 
@@ -10,7 +10,7 @@ import { useIsPhone } from "../../app/breakpoints.ts";
 import { useSession } from "../../app/Session.tsx";
 import { wholePrice } from "../../domain/price.ts";
 import { priceSource } from "../../domain/readOnlyDeck.ts";
-import { ColorIdentity, DeckPlate, RichText } from "../../mtg/index.ts";
+import { ColorIdentity, DeckCover, RichText } from "../../mtg/index.ts";
 import { Button, Icon, useToast } from "../../ui/index.ts";
 // One import site keeps the public bundle's preload list to one copy.
 type Dialogs = typeof import("./SharedDialogs.tsx");
@@ -59,8 +59,7 @@ export function SharedDeckLead({ shared, own }: { shared: PublicDeckState; own: 
 
   return (
     <div className={styles.lead}>
-      <DeckPlate cards={commanders} identity={deck.color_identity} priority="high" />
-      <h1 className={styles.title}>{deck.name}</h1>
+      <DeckCover cards={commanders} name={deck.name} />
       <p className={styles.byline}>
         <a href={href({ page: "user", handle: deck.owner.handle })}>{deck.owner.display_name}</a>{"’s deck"}
         {deck.parent && <>, a copy of {deck.parent.slug

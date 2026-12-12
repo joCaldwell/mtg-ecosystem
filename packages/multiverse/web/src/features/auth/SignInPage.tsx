@@ -2,6 +2,7 @@ import { useState, type ReactNode } from "react";
 import { useQuery } from "../../api/useQuery.ts";
 import { BrandMark } from "../../app/BrandMark.tsx";
 import { href } from "../../app/routes.ts";
+import { Backdrop } from "../../mtg/index.ts";
 import { useSession } from "../../app/Session.tsx";
 import { creditedArt } from "../../domain/art.ts";
 import { Icon, IconButton } from "../../ui/index.ts";
@@ -23,7 +24,7 @@ export function SignInPage({ title, children }: { title: string; children: React
   }
 
   return <main className={styles.page} id="main-content" tabIndex={-1}>
-    {card && <img className={styles.art} alt="" key={card.image_art_crop} src={card.image_art_crop} fetchPriority="high"
+    {card && <Backdrop art={card} side="left" key={card.image_art_crop}
       onError={() => setFailed(previous => [...previous, card.image_art_crop])} />}
     <a className={styles.brand} href={href({ page: "home" })} aria-label="Multiverse home"><BrandMark />Multiverse</a>
     <div className={styles.panel}>
