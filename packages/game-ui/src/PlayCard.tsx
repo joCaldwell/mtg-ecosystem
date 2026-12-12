@@ -15,25 +15,28 @@ const LONG_PRESS_MS = 500;
  * is enough for a local or cached image, which takes a few ms. */
 export const ART_GRACE_MS = 250;
 
-/** One face: its image when permitted and loadable, otherwise its text. */
-export function PlayFaceView({ face, textOnly = false, className }: { face: PlayFace; textOnly?: boolean; className?: string | undefined }) {
+type ArtPriority = 'high' | 'auto' | 'low';
+
+/** Prioritise the hand and preview over the board and defer offscreen grid cards. */
+export function PlayFaceView({ face, textOnly = false, className, priority = 'auto' }: {
+  face: PlayFace; textOnly?: boolean; className?: string | undefined; priority?: ArtPriority;
+}) {
   const { renderText } = usePlay();
   const text = <span className={styles.text}>{renderText ? renderText(face) : <DefaultText face={face} />}</span>;
   const cls = `${styles.face} ${className ?? ''}`;
-  return !textOnly && face.image ? <ArtFace key={face.image} src={face.image} className={cls}>{text}</ArtFace>
+  return !textOnly && face.image ? <ArtFace key={face.image} src={face.image} className={cls} priority={priority}>{text}</ArtFace>
     : <span className={cls}>{text}</span>;
 }
 
 /** `wait`: neither text nor art, within the grace period. `text`: the grace
- * ran out first. `art`: shown at once. `fade`: art that came after the text
- * fades in over it. `failed`: text only. */
-type ArtPhase = 'wait' | 'text' | 'art' | 'fade' | 'failed';
+ * ran out first. `art`: decoded and visible. `failed`: text only. */
+type ArtPhase = 'wait' | 'text' | 'art' | 'failed';
 /** A refused download (the image proxy is busy under a burst of requests)
  * is asked for again after about these delays, spread so a refused board
  * does not return as one burst, then left as text. */
 const ART_RETRY_MS = [1000, 3000, 8000];
 
-function ArtFace({ src, className, children }: { src: string; className: string; children: ReactNode }) {
+function ArtFace({ src, className, children, priority }: { src: string; className: string; children: ReactNode; priority: ArtPriority }) {
   const [phase, setPhase] = useState<ArtPhase>('wait');
   const [attempt, setAttempt] = useState(0);
   const [refused, setRefused] = useState(false);
@@ -58,12 +61,13 @@ function ArtFace({ src, className, children }: { src: string; className: string;
     // Decoded before shown, so the art never paints as a blank frame; art
     // that cannot decode falls back to the text.
     img.current?.decode().then(
-      () => setPhase((p) => p === 'wait' ? 'art' : p === 'text' ? 'fade' : p),
+      () => setPhase('art'),
       () => setPhase('failed'));
   }
   return <span className={className} data-art={phase}>
     {children}
-    {phase !== 'failed' && !refused && <img key={attempt} ref={img} className={styles.image} src={src} alt=""
+    {phase !== 'failed' && !refused && <img key={attempt} ref={img} className={styles.image}
+      loading={priority === 'low' ? 'lazy' : 'eager'} fetchPriority={priority} src={src} alt=""
       draggable={false} referrerPolicy="no-referrer" onLoad={loaded} onError={() => setRefused(true)} />}
   </span>;
 }
@@ -80,6 +84,7 @@ export function preloadFaces(card: PlayCard) {
     if (preloaded.size > PRELOAD_MEMORY) preloaded.delete(preloaded.values().next().value!);
     const image = new Image();
     image.referrerPolicy = 'no-referrer';
+    image.fetchPriority = face === card.otherFace ? 'low' : 'high';
     image.onerror = () => preloaded.delete(src);
     image.src = src;
   }
@@ -330,7 +335,7 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
         play.setDragging(moving, moving.length === 1 && ids.length > 1 ? ids : null);
       }}
       onDragEnd={() => play.setDragging(null)}>
-      <PlayFaceView face={card.face} textOnly={showText} />
+      <PlayFaceView face={card.face} textOnly={showText} priority={size === 'hand' ? 'high' : size === 'grid' ? 'low' : 'auto'} />
       {card.faceDown && <span className={styles.back} aria-hidden="true" />}
       {size === 'hand' && overlays}
     </div>

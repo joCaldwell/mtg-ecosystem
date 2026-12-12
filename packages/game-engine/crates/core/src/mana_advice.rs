@@ -1180,6 +1180,25 @@ fn plain_source_sacrifice(ability: &ManaAbility) -> bool {
         )
 }
 
+/// Whether an ability yields the same mana after another object departs:
+/// no condition, and no count or event read when it resolves.
+fn departure_stable(ability: &ManaAbility) -> bool {
+    ability.condition.is_none()
+        && match &ability.production {
+            ManaProduction::Repeated { count, .. } => stable_count(count),
+            ManaProduction::LandsCouldProduce { .. }
+            | ManaProduction::EventProducedType {}
+            | ManaProduction::Instead { .. } => false,
+            ManaProduction::Fixed { .. }
+            | ManaProduction::Bundles { .. }
+            | ManaProduction::AnyColor
+            | ManaProduction::SourceChosenColor
+            | ManaProduction::CommanderColor
+            | ManaProduction::Choose { .. }
+            | ManaProduction::ChooseDevotion {} => true,
+        }
+}
+
 fn stable_count(count: &Amount) -> bool {
     match count {
         Amount::Count {
@@ -1303,21 +1322,8 @@ fn plan_quote(
             // A departed object might enter another zone or cease to exist.
             // Preserve only conditions and production we can read without
             // guessing its destination or recalculating active abilities.
-            let stable_after_departure = ability.condition.is_none()
-                && matches!(identity, ManaAbilityIdentity::Printed { .. })
-                && match &ability.production {
-                    ManaProduction::Repeated { count, .. } => stable_count(count),
-                    ManaProduction::LandsCouldProduce { .. }
-                    | ManaProduction::EventProducedType {}
-                    | ManaProduction::Instead { .. } => false,
-                    ManaProduction::Fixed { .. }
-                    | ManaProduction::Bundles { .. }
-                    | ManaProduction::AnyColor
-                    | ManaProduction::SourceChosenColor
-                    | ManaProduction::CommanderColor
-                    | ManaProduction::Choose { .. }
-                    | ManaProduction::ChooseDevotion {} => true,
-                };
+            let stable_after_departure = matches!(identity, ManaAbilityIdentity::Printed { .. })
+                && departure_stable(ability);
             let productions =
                 match active_production(view, o.controller, Some(o), &ability.production) {
                     ManaProduction::Bundles { options } => options

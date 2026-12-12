@@ -87,3 +87,5 @@
   .picker { padding-inline: var(--s-5); }
   .results button { gap: var(--s-3); }
 }
+.details .filed { color: var(--faint); }
+.filed svg { vertical-align: middle; }

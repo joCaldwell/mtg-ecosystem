@@ -1,3 +1,4 @@
+import { useFolders } from "../../../app/Folders.tsx";
 import { useState } from "react";
 import { api, type DeckComparison } from "../../../api/client.ts";
 import { useQuery } from "../../../api/useQuery.ts";
@@ -17,7 +18,7 @@ export function CompareDialog({ onClose }: { onClose: () => void }) {
   const [other, setOther] = useState<number | "upstream" | null>(parent?.id ?? (upstream ? "upstream" : null));
   const { error, mutate } = useAttempt();
 
-  const decks = useQuery(() => api.listDecks(), [], "decks");
+  const { decks, folderOf } = useFolders();
   const others = (decks.data ?? []).filter((d) => d.id !== deckId);
 
   // Refetched when this deck's revision moves, so the diff never describes a list that has changed.
@@ -37,7 +38,7 @@ export function CompareDialog({ onClose }: { onClose: () => void }) {
               options={[
                 { value: "", label: "Choose a deck…" },
                 ...(upstream ? [{ value: "upstream", label: `${upstream.owner_handle}/${upstream.name} (forked from, shared)` }] : []),
-                ...others.map((d) => ({ value: String(d.id), label: `${d.name}${d.id === parent?.id ? " (parent)" : ""}` })),
+                ...others.map((d) => ({ value: String(d.id), detail: folderOf(d.id)?.name, label: `${d.name}${d.id === parent?.id ? " (parent)" : ""}` })),
               ]}
               value={String(other ?? "")}
               onChange={(value) => setOther(value === "" ? null : value === "upstream" ? "upstream" : Number(value))}

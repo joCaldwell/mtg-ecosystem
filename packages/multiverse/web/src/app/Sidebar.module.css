@@ -23,7 +23,13 @@
   letter-spacing: -0.04em;
 }
 
-.collapsed .brand { justify-content: center; padding-inline: 0; }
+.brand:has(.toggle) {
+  display: grid;
+  grid-template-columns: calc(var(--sidebar-rail-w) - 1px) minmax(0, 1fr);
+  padding-inline: 0 var(--s-4);
+}
+.toggle { justify-self: center; }
+.collapsed .brand { padding-inline: 0; }
 .brandName {
   min-width: 0;
   display: flex;
@@ -88,9 +94,11 @@
   font-variant-numeric: tabular-nums;
 }
 
+.heading h2 { font: inherit; }
 .heading {
+  display: flex; align-items: center; justify-content: space-between;
   flex: none;
-  margin: var(--s-7) var(--s-5) var(--s-3);
+  margin: var(--s-5) var(--s-5) var(--s-3);
   padding-inline: var(--s-4);
   color: var(--faint);
   font-size: var(--text-sm);
@@ -104,7 +112,7 @@
 }
 
 .decks a.fork {
-  padding-left: calc(var(--s-7) - var(--s-2));
+  padding-inline-start: calc(var(--s-7) + var(--s-2));
 }
 
 /* An archived deck stays in reach, quieter. */
@@ -136,7 +144,9 @@
   flex: none;
   align-items: center;
   gap: var(--s-3);
+  color: var(--sidebar-status);
 }
+.status:empty { display: none; }
 .status [role="img"] { display: flex; }
 
 .name {
@@ -163,14 +173,13 @@
 .thumb:has([data-loaded]):not(:has([data-failed])) + .fallback { visibility: hidden; }
 
 /* Larger desktop collections are searchable without leaving the current deck.
-   These controls are absent from the compact rail and the tablet drawer. */
+   The compact rail has no filter. */
 .filter { padding: 0 var(--s-5) var(--s-4); }
 .noMatches { display: grid; gap: var(--s-4); padding: var(--s-4); color: var(--muted); font-size: var(--text-sm); }
 .noMatches button { justify-self: start; color: var(--text); text-decoration: underline; text-underline-offset: var(--s-1); }
 @media not all and (max-width: 1099px) {
-  .sidebar:not(.collapsed) .decks a { position: relative; flex: none; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 0 var(--s-3); padding-block: var(--s-2); align-items: center; }
-  .sidebar:not(.collapsed) .lead { grid-column: 1; grid-row: 1; }
-  .sidebar:not(.collapsed) .name { grid-column: 2; grid-row: 1; white-space: normal; overflow-wrap: anywhere; }
+  .sidebar:not(.collapsed) .decks a { flex: none; gap: var(--s-3); padding-block: var(--s-2); }
+  .sidebar:not(.collapsed) .name { white-space: normal; overflow-wrap: anywhere; }
 }
 
 .account {

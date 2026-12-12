@@ -1476,7 +1476,7 @@ impl Worker {
             return Ok(false);
         };
         pilot.skip = None;
-        pilot.pay = Some(crate::autopilot::Paying::new(stack, plan));
+        pilot.pay = Some(crate::autopilot::Paying::new(stack, plan, &observation));
         Ok(true)
     }
     /// One automated answer, submitted as the seat's own command. Pacing and
@@ -2409,6 +2409,28 @@ mod tests {
             if let Some(PaymentAdvice::Answer { stack, .. } | PaymentAdvice::Plan { stack, .. }) =
                 payment_advice(&worker.catalog, &observation)
             {
+                // A planned option that no longer adds what it showed hands back.
+                let (handle, plan) =
+                    crate::autopilot::plan(&worker.catalog, &observation, None).unwrap();
+                assert!(!plan.is_empty());
+                let mut changed = observation.clone();
+                let pay = crate::autopilot::Paying::new(handle, plan, &observation);
+                let mut host = crate::autopilot::Autopilot {
+                    pay: Some(pay),
+                    ..Default::default()
+                };
+                let Some(mtg_core::Shape::Pay {
+                    step: mtg_core::PayStep::Produce { sources, .. },
+                    ..
+                }) = changed.decision.as_mut().map(|d| &mut d.shape)
+                else {
+                    panic!("auto-pay starts at a Produce step");
+                };
+                for option in sources.iter_mut().flat_map(|s| &mut s.options) {
+                    option.reversible = !option.reversible;
+                }
+                assert_eq!(host.answer(&changed), None);
+                assert!(host.pay.is_none());
                 let expected_revision = Counter::new(worker.host.viewer_cursors[0]);
                 let (next, paying) = pilot(
                     &mut worker,

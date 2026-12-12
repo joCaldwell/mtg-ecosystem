@@ -667,12 +667,39 @@ fn undo_mana_receipts(
     receipts: &[ManaActivationReceipt],
 ) -> Result<Vec<ManaActivationReceipt>, String> {
     // CR 734.1: each legal mana ability may be reversed on its own unless
-    // its mana went to a mana ability that stays; newest first, a kept one
-    // keeps the mana it consumed, so its producers fail and stay too.
+    // its mana was spent on a mana ability that stays. Newest first, the
+    // mana each kept one spent stays owed, and an older producer of that
+    // colour stays to pay it.
     let mut kept = Vec::new();
+    let mut owed = BTreeMap::<Color, Quantity>::new();
     for r in receipts.iter().rev() {
-        if r.kept || !txn.is_live(player) {
+        let mut feeds_kept = false;
+        for bucket in r.credits.iter().flat_map(|c| &c.buckets) {
+            if let Some(due) = owed
+                .get_mut(&bucket.color)
+                .filter(|q| **q > Quantity::zero())
+            {
+                feeds_kept = true;
+                let paid = if bucket.amount < *due {
+                    bucket.amount.clone()
+                } else {
+                    due.clone()
+                };
+                due.subtract(&paid);
+            }
+        }
+        let keep = |owed: &mut BTreeMap<Color, Quantity>, kept: &mut Vec<_>| {
+            for (color, amount) in r
+                .spent
+                .iter()
+                .chain(r.spent_restricted.iter().map(|u| (&u.color, &u.amount)))
+            {
+                owed.entry(*color).or_default().add(amount);
+            }
             kept.push(r.clone());
+        };
+        if r.kept || feeds_kept || !txn.is_live(player) {
+            keep(&mut owed, &mut kept);
             continue;
         }
         let mut trial = txn.fork();
@@ -692,7 +719,7 @@ fn undo_mana_receipts(
         );
         match reversed {
             Ok(_) => txn.commit_staged_state(trial),
-            Err(_) => kept.push(r.clone()),
+            Err(_) => keep(&mut owed, &mut kept),
         }
     }
     kept.reverse();

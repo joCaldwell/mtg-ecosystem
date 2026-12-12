@@ -1,7 +1,7 @@
 //! Advice for a committed payment offer, using only the seat's view and public definitions.
 //! CR 601.2f–h, 605.3, 106.12.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-use super::{Planner, Source, Work, active_face, token_abilities};
+use super::{Planner, Source, Work, active_face, departure_stable, token_abilities};
 use mtg_contracts::kir::{
     ActivationProhibition, Atom, Change, EventPattern, GrantedAbility, PlayerAction,
     PlayerRestriction, Pred, QuantityEvent, Ref, Scope, StaticRule,
@@ -151,7 +151,7 @@ fn advice(catalog: &Catalog, observation: &Observation, limit: usize) -> Option<
         if offered_sources.insert(&object.handle.0, offer).is_some() {
             return None;
         }
-        proved.extend(source(view, index, object, offer, &mut work)?);
+        proved.extend(source(catalog, view, index, object, offer, &mut work)?);
     }
     let offered = offered_sources.keys().copied().collect();
     if proved.is_empty() || !stable_production(catalog, view, &offered, &mut work)? {
@@ -331,6 +331,7 @@ fn mana_only_cast(
 /// source itself is unproved. Restricted mana, chosen objects and other
 /// effects need the seat.
 fn source<'a>(
+    catalog: &Catalog,
     view: &'a PermittedView,
     object_index: usize,
     object: &'a VisibleObject,
@@ -345,6 +346,15 @@ fn source<'a>(
         .flat_map(|option| option.outputs.iter().flatten())
         .collect::<BTreeSet<_>>()
         .len();
+    // A departed object can change a count or event this source reads, so
+    // only sources whose every mana ability ignores them keep their rows.
+    let printed = match object.token {
+        Some(_) => token_abilities(object).map(|abilities| &abilities.mana_abilities),
+        None => active_face(catalog, object).map(|definition| &definition.mana_abilities),
+    };
+    let stable_after_departure = !(object.granted_abilities.iter())
+        .any(|granted| matches!(granted.ability, GrantedAbility::Mana(_)))
+        && printed.is_some_and(|abilities| abilities.iter().all(departure_stable));
     let mut rows = Vec::new();
     for (option, offered) in (0u32..).zip(&offer.options) {
         work.charge(1 + offered.outputs.len() + offered.effects.len())?;
@@ -384,7 +394,7 @@ fn source<'a>(
                 land,
                 taps: true,
                 sacrifices,
-                stable_after_departure: true,
+                stable_after_departure,
                 tap_other: None,
                 amount: 1.into(),
                 production: ManaProduction::Fixed {

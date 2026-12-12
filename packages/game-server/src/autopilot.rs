@@ -11,7 +11,7 @@
 use crate::protocol::{
     PassRule, PassStops, PlannedMana, RuleWhose, StackRule, TriggerKey, YieldUntil,
 };
-use mtg_contracts::Quantity;
+use mtg_contracts::{Color, Quantity};
 use mtg_core::mana_advice::{PaymentAdvice, payment_advice};
 use mtg_core::{
     Action, Answer, Candidate, Decision, DecisionToken, GrantedAbilityId, ObjectHandle,
@@ -35,17 +35,51 @@ pub struct Paying {
     casting: Option<bool>,
     /// Set once the run spends: the payment is then done.
     spent: bool,
-    plan: VecDeque<PlannedMana>,
+    /// Each step with the mana and reversibility its option showed when
+    /// the run began, if offered then: a changed option hands back.
+    plan: VecDeque<(PlannedMana, Option<Shown>)>,
 }
 impl Paying {
-    pub fn new(stack: StackHandle, plan: Vec<PlannedMana>) -> Self {
+    pub fn new(stack: StackHandle, plan: Vec<PlannedMana>, observation: &Observation) -> Self {
+        let decision = observation.decision.as_ref();
+        let plan = (plan.into_iter())
+            .map(|step| {
+                let shown = decision.and_then(|decision| shown(decision, &step));
+                (step, shown)
+            })
+            .collect();
         Self {
             stack,
             casting: None,
             spent: false,
-            plan: plan.into(),
+            plan,
         }
     }
+}
+
+/// What an option adds and whether it reverses.
+type Shown = (Vec<Color>, bool);
+
+/// The offered source a step names, and what its option adds (the chosen
+/// output, else every output) and whether it reverses.
+fn shown(decision: &Decision<Viewer>, step: &PlannedMana) -> Option<Shown> {
+    let Shape::Pay {
+        step: PayStep::Produce { sources, .. },
+        ..
+    } = &decision.shape
+    else {
+        return None;
+    };
+    let offered = sources.iter().find(|offer| {
+        matches!(decision.candidates.get(offer.candidate as usize),
+            Some(Candidate::Action { action: Action::ActivateMana { object } }) if *object == step.source)
+    })?;
+    let option = offered.options.get(step.option as usize)?;
+    let mana = match step.output {
+        Some(output) => option.outputs.get(output as usize)?.clone(),
+        None => option.outputs.concat(),
+    };
+    Some((mana, option.reversible))
 }
 
 impl Autopilot {
@@ -125,18 +159,15 @@ fn pay(
     let PayStep::Produce { sources, .. } = step else {
         return None;
     };
-    let next = paying.plan.pop_front()?;
+    let (next, expected) = paying.plan.pop_front()?;
+    let now = shown(decision, &next)?;
+    if expected.is_some_and(|expected| expected != now) {
+        return None;
+    }
     let offered = sources.iter().find(|offer| {
         matches!(decision.candidates.get(offer.candidate as usize),
             Some(Candidate::Action { action: Action::ActivateMana { object } }) if *object == next.source)
     })?;
-    let option = offered.options.get(next.option as usize)?;
-    if next
-        .output
-        .is_some_and(|output| output as usize >= option.outputs.len())
-    {
-        return None;
-    }
     Some(Answer::Pay {
         pay: PayAnswer::Activate {
             source: offered.candidate,

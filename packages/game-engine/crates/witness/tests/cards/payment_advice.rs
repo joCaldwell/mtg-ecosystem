@@ -332,9 +332,11 @@ fn payment_advice_prefers_harmless_options_and_funds_signets() {
     };
     assert_eq!(
         [
-            equivalent("0B Forest*3"),
-            equivalent("0B Forest; 0B Island; 0B Plains")
-        ],
-        [true, false]
+            "0B Forest*3",
+            "0B Forest; 0B Island; 0B Plains",
+            "0B Forest*2; 0B Llanowar Elves"
+        ]
+        .map(equivalent),
+        [true, false, false]
     );
 }
