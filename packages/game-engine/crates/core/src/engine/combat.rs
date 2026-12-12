@@ -1292,37 +1292,13 @@ fn schedule_stabilization(txn: &mut RulesTxn, resume: Frame, cleanup: bool) {
 }
 fn combat_step(txn: &mut RulesTxn, frame: Frame) -> Result<(), String> {
     match frame {
-        Frame::Attackers => {
-            let input = txn.rules_mut().pending.take().ok_or("missing attackers")?;
-            let attacks = txn.attack_declarations(&input)?;
-            txn.declare_attacks(input.player, attacks)?;
-        }
-        Frame::Blockers { mut remaining } => {
-            // CR 509.1c-d: declaring blockers causes no tap. This path
-            // has no supported blocking cost or intervening mana window.
-            let input = txn.rules_mut().pending.take().ok_or("missing blockers")?;
-
-            let blocks = input
-                .declarations()?
-                .into_iter()
-                .map(|(subject, target)| match target {
-                    Candidate::Object { object } => Ok((subject, *object)),
-                    _ => Err("invalid combat target"),
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            txn.commit(
-                ProposedEvent::DeclareBlockers {
-                    player: input.player,
-                    blocks,
-                },
-                BatchCause::Combat,
-            )?;
-            remaining.remove(0);
-            if remaining.is_empty() {
-                txn.grant_turn_priority()?;
-            } else {
-                txn.rules_mut().frame = Frame::Blockers { remaining };
-            }
+        Frame::Attackers | Frame::Blockers { .. } => {
+            let input = txn
+                .rules_mut()
+                .pending
+                .take()
+                .ok_or("missing combat declaration")?;
+            txn.begin_declaration(input)?;
         }
         Frame::DamageChoice { source } => {
             let input = txn

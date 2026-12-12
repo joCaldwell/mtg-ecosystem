@@ -45,10 +45,10 @@ pub(super) struct Resolution {
 }
 
 /// The one subtree of `ability` its lowerer reads whole, which the account
-/// and the reference check omit: [`closed_rider`] or [`closed_attack_cost`].
+/// and the reference check omit: [`closed_rider`] or [`closed_declaration_cost`].
 pub(super) fn closed_subtree(ability: &ast::Ability) -> Option<&'static str> {
     closed_rider(ability)
-        .or_else(|| closed_attack_cost(ability))
+        .or_else(|| closed_declaration_cost(ability))
         .or_else(|| closed_activation_clause(ability))
 }
 
@@ -98,9 +98,9 @@ fn non_mana_activation(trigger: &ast::Trigger, condition: &ast::Condition) -> bo
         && crate::operands::present_fields(&is.filter).len() == 2
 }
 
-/// CR 508.1h: the cost lowerer proves the payer and count together. Keep
+/// CR 508.1h, 509.1d: the cost lowerer proves the payer and count together. Keep
 /// the affected set and any enclosing condition in the ordinary account.
-pub(super) fn closed_attack_cost(ability: &ast::Ability) -> Option<&'static str> {
+pub(super) fn closed_declaration_cost(ability: &ast::Ability) -> Option<&'static str> {
     let ast::Ability::Static(block) = ability else {
         return None;
     };
@@ -116,7 +116,7 @@ pub(super) fn closed_attack_cost(ability: &ast::Ability) -> Option<&'static str>
     let ast::CombatRule::DeclarationCost(rule) = effect.rule.as_ref() else {
         return None;
     };
-    crate::rules::attack_cost(&effect.what, rule)
+    crate::rules::declaration_cost(&effect.what, rule)
         .is_ok()
         .then_some(path)
 }
@@ -259,7 +259,7 @@ impl Resolution {
     /// CR 608.2c: every reference operand the AST prints (`{"ref":..}` or
     /// `{"player":..}`) carries its resolution entry; a deleted entry would
     /// otherwise leave the lowerer reading the operand by shape alone. A
-    /// spending rider the mana-rider lowerer reads whole and an attack-cost
+    /// spending rider the mana-rider lowerer reads whole and a declaration-cost
     /// rule the static lowerer reads whole are the exceptions
     /// ([`closed_subtree`]), as are the literal operands of a cast-keyword
     /// grant (`rules::cast_keyword_operands`).

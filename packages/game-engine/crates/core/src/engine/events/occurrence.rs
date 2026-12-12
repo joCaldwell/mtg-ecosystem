@@ -1167,7 +1167,7 @@ fn apply_occurrence_leaf(
             }
         }
         ProposedEvent::DeclareBlockers { player, blocks } => {
-            _txn.validate_blocks(*player, blocks)?;
+            _txn.confirm_block_declaration(*player, blocks)?;
             for (b, a) in blocks {
                 let attacker = _txn
                     .rules_mut()

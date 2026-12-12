@@ -210,7 +210,7 @@ fn face_account(source: &SourceFace, face: &ParseResult) -> Result<Proof<FaceAcc
         // forms the mana-rider lowerer reads whole ("that spell can't be
         // countered") is read without its references; its steps stay in
         // the block's step map.
-        // CR 508.1h: so is an attack-cost rule in the form its lowerer
+        // CR 508.1h, 509.1d: so is a declaration cost its lowerer
         // reads whole.
         let omit = crate::resolution::closed_subtree(typed);
         let mut paths = AbilityPaths::new(typed);

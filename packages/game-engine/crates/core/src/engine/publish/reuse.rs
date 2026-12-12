@@ -81,7 +81,7 @@ impl Frame {
                     payment: _,
                 }
                 | Frame::SpecialAction { payment: _ }
-                | Frame::AttackPayment { payment: _ }
+                | Frame::DeclarationPayment { payment: _ }
                 | Frame::ManaAbility { activation: _ }
                 | Frame::ManaTrigger { mana: _ }
                 | Frame::Setup

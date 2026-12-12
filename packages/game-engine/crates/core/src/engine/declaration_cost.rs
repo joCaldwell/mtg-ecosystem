@@ -1,0 +1,780 @@
+//! CR 508.1d–k, 509.1c–g, 734.1: price the chosen creatures once, after
+//! any declaration taps. Pay in full before they attack or block.
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+use super::*;
+use mtg_contracts::kir::{AttackPlayerTest, CostDeclaration, StaticEffect, StaticRule};
+use mtg_contracts::{ColorHybridSymbol, HybridPayment};
+
+pub type ChosenAttack = (ObjectId, PlayerId, Option<ObjectId>);
+type Block = (ObjectId, ObjectId);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeclarationPaymentStage {
+    Hybrid,
+    Mana,
+    Spend,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+enum LockedDeclaration {
+    Attack {
+        attacks: Vec<ChosenAttack>,
+        declaration_taps: Vec<ObjectId>,
+    },
+    Block {
+        blocks: Vec<Block>,
+        remaining: Vec<PlayerId>,
+    },
+}
+
+/// CR 508.1h, 509.1d: a quote precedes the choice of how to pay each symbol.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeclarationQuote {
+    pub mana: ManaCost,
+    pub hybrid_mana: Vec<ColorHybridSymbol>,
+}
+
+impl DeclarationQuote {
+    fn free() -> Self {
+        Self {
+            mana: ManaCost {
+                generic: Quantity::zero(),
+                colored: vec![],
+            },
+            hybrid_mana: vec![],
+        }
+    }
+
+    fn add(&mut self, mana: ManaCost, symbols: &[ColorHybridSymbol]) -> Result<(), String> {
+        if self.hybrid_mana.len() + symbols.len() > ManaCost::MAX_REPEATED_COLORED {
+            return Err("declaration symbol resource limit".into());
+        }
+        self.mana.generic.add(&mana.generic);
+        self.mana.colored.extend(mana.colored);
+        self.hybrid_mana.extend(symbols);
+        Ok(())
+    }
+
+    pub fn is_free(&self) -> bool {
+        self.mana.generic == Quantity::zero()
+            && self.mana.colored.is_empty()
+            && self.hybrid_mana.is_empty()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeclarationPayment {
+    pub player: PlayerId,
+    declaration: LockedDeclaration,
+    cost: DeclarationQuote,
+    pub stage: DeclarationPaymentStage,
+    hybrid: Vec<HybridPayment>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) receipts: Vec<ManaActivationReceipt>,
+}
+
+impl DeclarationPayment {
+    fn due(&self) -> ManaCost {
+        let mut due = self.cost.mana.clone();
+        for choice in &self.hybrid {
+            choice.add_to(&mut due);
+        }
+        due
+    }
+
+    fn life(&self) -> Quantity {
+        payments::phyrexian_life(&self.hybrid)
+    }
+
+    fn payable(&self, txn: &RulesTxn) -> Result<bool, String> {
+        Ok(txn.can_pay_for(self.player, &self.due(), DECLARATION_USE)?
+            && txn.can_pay_life(self.player, &self.life())?)
+    }
+
+    fn taps(&self) -> &[ObjectId] {
+        match &self.declaration {
+            LockedDeclaration::Attack {
+                declaration_taps, ..
+            } => declaration_taps,
+            LockedDeclaration::Block { .. } => &[],
+        }
+    }
+}
+
+// CR 106.6: neither declaration is a spell or an ability.
+const DECLARATION_USE: payments::ManaUse = payments::ManaUse::Resolution;
+
+impl RulesTxn {
+    /// CR 508.1d: an attack requirement cannot force a paid edge.
+    #[inline]
+    pub(super) fn attack_is_free(
+        &self,
+        attacker: ObjectId,
+        defender: PlayerId,
+        planeswalker: bool,
+    ) -> Result<bool, String> {
+        attack_is_free(self, attacker, defender, planeswalker)
+    }
+
+    /// Quote the declaring seat's proposed choices without mutating the game.
+    #[inline]
+    pub fn quote_declaration_cost(
+        &self,
+        viewer: PlayerId,
+        answer: &Answer,
+    ) -> Result<DeclarationQuote, String> {
+        quote_declaration_cost(self, viewer, answer)
+    }
+
+    #[inline]
+    pub(super) fn begin_declaration(&mut self, input: PendingInput) -> Result<(), String> {
+        begin_declaration(self, input)
+    }
+
+    #[inline]
+    pub(super) fn confirm_attack_declaration(
+        &mut self,
+        attacks: &[ChosenAttack],
+    ) -> Result<(), String> {
+        confirm_attack_declaration(self, attacks)
+    }
+
+    #[inline]
+    pub(super) fn confirm_block_declaration(
+        &self,
+        player: PlayerId,
+        blocks: &[Block],
+    ) -> Result<(), String> {
+        confirm_block_declaration(self, player, blocks)
+    }
+
+    #[inline]
+    pub(super) fn declaration_tap_recorded(&self, object: ObjectId) -> bool {
+        declaration_tap_recorded(self, object)
+    }
+
+    /// CR 734.1: an abandoned declaration undoes its own taps without
+    /// creating untap occurrences. Retained mana has its own undo authority.
+    #[inline]
+    pub(super) fn undo_declaration_taps(&mut self) -> Result<(), String> {
+        undo_declaration_taps(self)
+    }
+
+    #[inline]
+    pub(super) fn declaration_payment_request(
+        &self,
+        payment: &DeclarationPayment,
+    ) -> Result<Decision<Rules>, String> {
+        declaration_payment_request(self, payment)
+    }
+
+    /// CR 508.1, 734.1: an unpaid declaration is illegal; the game returns
+    /// to the declaration. Mana activations are reversed where they can be
+    /// when `undo` asks for it.
+    #[inline]
+    fn abandon_declaration_payment(
+        &mut self,
+        payment: &DeclarationPayment,
+        undo: bool,
+    ) -> Result<(), String> {
+        abandon_declaration_payment(self, payment, undo)
+    }
+
+    #[inline]
+    pub(super) fn declaration_payment_step(
+        &mut self,
+        payment: DeclarationPayment,
+    ) -> Result<(), String> {
+        declaration_payment_step(self, payment)
+    }
+
+    /// Snapshot invariant: the payment is the declaring player's locked-in
+    /// cost for a nonempty declaration.
+    #[inline]
+    pub(crate) fn validate_declaration_payment(
+        &self,
+        payment: &DeclarationPayment,
+    ) -> Result<(), String> {
+        validate_declaration_payment(self, payment)
+    }
+
+    /// A departure of the declaring player during the payment (a
+    /// concession) abandons the declaration (CR 800.4a).
+    #[inline]
+    pub(super) fn revalidate_declaration_payment_departure(&mut self) -> Result<(), String> {
+        revalidate_declaration_payment_departure(self)
+    }
+}
+
+fn declaration_taps(
+    txn: &RulesTxn,
+    attackers: impl IntoIterator<Item = ObjectId>,
+) -> Result<Vec<ObjectId>, String> {
+    let mut taps = Vec::new();
+    for object in attackers {
+        if !txn.has_keyword(object, KeywordAbility::Vigilance)? {
+            taps.push(object);
+        }
+    }
+    Ok(taps)
+}
+fn apply_declaration_taps(txn: &mut RulesTxn, taps: &[ObjectId]) -> Result<(), String> {
+    for &object in taps {
+        txn.apply_occurrence(&ProposedEvent::Tap { object })?;
+    }
+    Ok(())
+}
+
+/// CR 508.1h, 509.1d: conditions, affected sets and multipliers are
+/// read from one board. Only the attack side projects declaration taps.
+fn price(
+    txn: &RulesTxn,
+    subjects: impl IntoIterator<Item = (ObjectId, Option<(PlayerId, bool)>)>,
+    taps: &[ObjectId],
+) -> Result<DeclarationQuote, String> {
+    let mut total = DeclarationQuote::free();
+    // A tap can turn on a condition or reveal a suppressed ability.
+    if !txn.indexed_battlefield_statics(None).any(|(_, _, effect)| {
+        matches!(
+            effect,
+            StaticEffect::Rule {
+                rule: StaticRule::DeclarationCost { .. },
+                ..
+            }
+        )
+    }) {
+        return Ok(total);
+    }
+    let mut projected;
+    let state = if taps.is_empty() {
+        txn
+    } else {
+        projected = txn.fork();
+        apply_declaration_taps(&mut projected, taps)?;
+        &projected
+    };
+    let rules =
+        state.static_declaration_rules(|r| matches!(r, StaticRule::DeclarationCost { .. }))?;
+    for (creature, destination) in subjects {
+        // CR 508.1d, 509.1c: test freeness per creature. A declaration
+        // requirement can oblige only the free choices.
+        let charge = creature_cost(state, &rules, creature, destination)?;
+        if !charge.is_free() {
+            total.add(charge.mana, &charge.hybrid_mana)?;
+        }
+    }
+    Ok(total)
+}
+
+fn creature_cost(
+    state: &RulesTxn,
+    rules: &[(&Object, &StaticRule)],
+    creature: ObjectId,
+    destination: Option<(PlayerId, bool)>,
+) -> Result<DeclarationQuote, String> {
+    let mut charge = DeclarationQuote::free();
+    for &(source, rule) in rules {
+        let StaticRule::DeclarationCost {
+            declaration,
+            affects,
+            mana,
+            multiplier,
+            hybrid_mana,
+        } = rule
+        else {
+            continue;
+        };
+        let applies = match (declaration, destination) {
+            (CostDeclaration::Block, None) => true,
+            (CostDeclaration::Attack { defender }, Some((player, walker))) => {
+                let who = if walker {
+                    defender.planeswalker_controller.as_ref()
+                } else if let Some(AttackPlayerTest::Player { who }) = &defender.player {
+                    Some(who)
+                } else {
+                    None
+                };
+                who.is_some_and(|who| state.static_player(who, source.controller, player))
+            }
+            _ => false,
+        };
+        if !applies || !state.declaration_scope(affects, source, creature)? {
+            continue;
+        }
+        let each = if let Some(amount) = multiplier {
+            let n = state
+                .cost_amount(source, amount)?
+                .ok_or("invalid declaration cost multiplier")?;
+            mana.times(&n)?
+        } else {
+            mana.clone()
+        };
+        charge.add(each, hybrid_mana)?;
+    }
+    Ok(charge)
+}
+
+fn attack_is_free(
+    txn: &RulesTxn,
+    attacker: ObjectId,
+    defender: PlayerId,
+    planeswalker: bool,
+) -> Result<bool, String> {
+    let taps = declaration_taps(txn, [attacker])?;
+    Ok(price(txn, [(attacker, Some((defender, planeswalker)))], &taps)?.is_free())
+}
+
+/// CR 509.1c–d: one creature blocking several attackers incurs one cost.
+fn block_cost(txn: &RulesTxn, blocks: &[Block]) -> Result<DeclarationQuote, String> {
+    let mut seen = BTreeSet::new();
+    price(
+        txn,
+        blocks
+            .iter()
+            .filter_map(|&(b, _)| seen.insert(b).then_some((b, None))),
+        &[],
+    )
+}
+
+fn lock(
+    txn: &RulesTxn,
+    input: &PendingInput,
+) -> Result<(LockedDeclaration, DeclarationQuote), String> {
+    let pairs = input.declarations()?;
+    match &txn.state.rules.frame {
+        Frame::Attackers => {
+            let attacks = pairs
+                .into_iter()
+                .map(|(subject, target)| match target {
+                    Candidate::Player { player } => Ok((subject, *player, None)),
+                    Candidate::Object { object } => {
+                        Ok((subject, txn.current(*object)?.controller, Some(*object)))
+                    }
+                    _ => Err("invalid combat target".to_owned()),
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            txn.validate_attacks(input.player, &attacks)?;
+            let declaration_taps = declaration_taps(txn, attacks.iter().map(|a| a.0))?;
+            let cost = price(
+                txn,
+                attacks
+                    .iter()
+                    .map(|&(a, d, pw)| (a, Some((d, pw.is_some())))),
+                &declaration_taps,
+            )?;
+            Ok((
+                LockedDeclaration::Attack {
+                    attacks,
+                    declaration_taps,
+                },
+                cost,
+            ))
+        }
+        Frame::Blockers { remaining } => {
+            let blocks = pairs
+                .into_iter()
+                .map(|(subject, target)| match target {
+                    Candidate::Object { object } => Ok((subject, *object)),
+                    _ => Err("invalid combat target"),
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            txn.validate_blocks(input.player, &blocks)?;
+            let cost = block_cost(txn, &blocks)?;
+            Ok((
+                LockedDeclaration::Block {
+                    blocks,
+                    remaining: remaining.clone(),
+                },
+                cost,
+            ))
+        }
+        _ => Err("missing combat declaration".into()),
+    }
+}
+
+fn quote_declaration_cost(
+    txn: &RulesTxn,
+    viewer: PlayerId,
+    answer: &Answer,
+) -> Result<DeclarationQuote, String> {
+    if txn.combat_decision_player() != Some(viewer) {
+        return Err("no declaration to quote".into());
+    }
+    let decision = txn.combat_request()?.ok_or("no declaration to quote")?;
+    let input = PendingInput {
+        input: AcceptedInput {
+            decision_id: decision.id,
+            player: viewer,
+            answer: answer.clone(),
+        },
+        decision,
+    };
+    Ok(lock(txn, &input)?.1)
+}
+
+fn begin_declaration(txn: &mut RulesTxn, input: PendingInput) -> Result<(), String> {
+    let (declaration, cost) = lock(txn, &input)?;
+    let free = cost.is_free();
+    let payment = DeclarationPayment {
+        player: input.player,
+        declaration,
+        stage: if free {
+            DeclarationPaymentStage::Spend
+        } else if cost.hybrid_mana.is_empty() {
+            DeclarationPaymentStage::Mana
+        } else {
+            DeclarationPaymentStage::Hybrid
+        },
+        cost,
+        hybrid: vec![],
+        receipts: vec![],
+    };
+    if free {
+        let event = declaration_event(txn, &payment)?;
+        txn.rules_mut().frame = Frame::DeclarationPayment {
+            payment: payment.clone(),
+        };
+        txn.commit(event, BatchCause::Combat)?;
+        return resume_declaration(txn, &payment, true);
+    }
+    // Tap now, publish evidence only when the declaration succeeds.
+    apply_declaration_taps(txn, payment.taps())?;
+    txn.rules_mut().frame = Frame::DeclarationPayment { payment };
+    Ok(())
+}
+
+/// CR 508.1k, 509.1g: eligibility was checked before the mana window.
+/// Tapping for mana doesn't remove a chosen blocker. Leaving play does.
+fn declaration_event(
+    txn: &RulesTxn,
+    payment: &DeclarationPayment,
+) -> Result<ProposedEvent, String> {
+    let player = payment.player;
+    Ok(match &payment.declaration {
+        LockedDeclaration::Attack { attacks, .. } => {
+            let mut surviving = vec![];
+            for &attack in attacks {
+                if txn.is_battlefield_creature(attack.0)?
+                    && txn.current(attack.0)?.controller == player
+                {
+                    surviving.push(attack);
+                }
+            }
+            ProposedEvent::DeclareAttackers { attacks: surviving }
+        }
+        LockedDeclaration::Block { blocks, .. } => {
+            let mut surviving = vec![];
+            for &(b, a) in blocks {
+                if txn.is_battlefield_creature(b)?
+                    && txn.current(b)?.controller == player
+                    && txn
+                        .state
+                        .rules
+                        .combat
+                        .iter()
+                        .any(|attack| attack.attacker == a && attack.defender == player)
+                {
+                    surviving.push((b, a));
+                }
+            }
+            ProposedEvent::DeclareBlockers {
+                player,
+                blocks: surviving,
+            }
+        }
+    })
+}
+
+fn confirm_attack_declaration(txn: &mut RulesTxn, attacks: &[ChosenAttack]) -> Result<(), String> {
+    let Frame::DeclarationPayment { payment } = &txn.state.rules.frame else {
+        return Err("missing locked attack declaration".into());
+    };
+    if payment.stage != DeclarationPaymentStage::Spend
+        || txn.state.rules.active != Some(payment.player)
+        || !matches!(declaration_event(txn, payment)?, ProposedEvent::DeclareAttackers { attacks: ref chosen } if chosen == attacks)
+    {
+        return Err("invalid locked attack declaration".into());
+    }
+    if payment.cost.is_free() {
+        apply_declaration_taps(txn, &payment.taps().to_vec())?;
+    }
+    Ok(())
+}
+
+fn confirm_block_declaration(
+    txn: &RulesTxn,
+    player: PlayerId,
+    blocks: &[Block],
+) -> Result<(), String> {
+    let Frame::DeclarationPayment { payment } = &txn.state.rules.frame else {
+        return Err("missing locked block declaration".into());
+    };
+    if payment.stage != DeclarationPaymentStage::Spend
+        || payment.player != player
+        || !matches!(declaration_event(txn, payment)?, ProposedEvent::DeclareBlockers { blocks: ref chosen, .. } if chosen == blocks)
+    {
+        return Err("invalid locked block declaration".into());
+    }
+    Ok(())
+}
+fn declaration_tap_recorded(txn: &RulesTxn, object: ObjectId) -> bool {
+    matches!(&txn.state.rules.frame, Frame::DeclarationPayment { payment }
+            if payment.taps().contains(&object))
+}
+fn undo_declaration_taps(txn: &mut RulesTxn) -> Result<(), String> {
+    let Frame::DeclarationPayment { payment } =
+        txn.underlying_mana_frame(&txn.state.rules.frame)?
+    else {
+        return Ok(());
+    };
+    let taps = payment.taps().to_vec();
+    for id in taps {
+        if let Some(object) = txn.rules_mut().objects.get_mut(&id.card)
+            && object.id == id
+            && object.zone == Zone::Battlefield
+        {
+            object.tapped = false;
+        }
+    }
+    Ok(())
+}
+
+fn declaration_payment_request(
+    txn: &RulesTxn,
+    payment: &DeclarationPayment,
+) -> Result<Decision<Rules>, String> {
+    if payment.stage == DeclarationPaymentStage::Hybrid {
+        return Ok(txn.hybrid_pick(payment.player, &payment.cost.hybrid_mana));
+    }
+    txn.payment_decision(
+        payment.player,
+        payment.due(),
+        None,
+        payment.stage == DeclarationPaymentStage::Mana,
+        DECLARATION_USE,
+    )
+}
+
+fn resume_declaration(
+    txn: &mut RulesTxn,
+    payment: &DeclarationPayment,
+    declared: bool,
+) -> Result<(), String> {
+    match &payment.declaration {
+        LockedDeclaration::Attack { .. } if declared => return txn.grant_turn_priority(),
+        LockedDeclaration::Attack { .. } => txn.rules_mut().frame = Frame::Attackers,
+        LockedDeclaration::Block { remaining, .. } => {
+            txn.rules_mut().frame = Frame::Blockers {
+                remaining: remaining[usize::from(declared)..].to_vec(),
+            };
+        }
+    }
+    txn.revalidate_combat_departure()
+}
+
+fn abandon_declaration_payment(
+    txn: &mut RulesTxn,
+    payment: &DeclarationPayment,
+    undo: bool,
+) -> Result<(), String> {
+    if undo && txn.is_live(payment.player) {
+        txn.undo_mana_receipts(payment.player, &payment.receipts)?;
+    }
+    txn.undo_declaration_taps()?;
+    resume_declaration(txn, payment, false)
+}
+
+fn declaration_payment_step(
+    txn: &mut RulesTxn,
+    mut payment: DeclarationPayment,
+) -> Result<(), String> {
+    use DeclarationPaymentStage as Stage;
+    let input = txn
+        .rules_mut()
+        .pending
+        .take()
+        .ok_or("missing declaration payment input")?;
+    let player = payment.player;
+    if input.player != player {
+        return Err("declaration payment input from another player".into());
+    }
+    match (&input.answer, payment.stage) {
+        (_, Stage::Hybrid) => {
+            payment.hybrid = input.hybrid_colors()?;
+            stack_costs::validate_hybrid_choice(&payment.cost.hybrid_mana, &payment.hybrid)?;
+            if !txn.can_pay_life(player, &payment.life())? {
+                return txn.abandon_declaration_payment(&payment, true);
+            }
+            payment.stage = Stage::Mana;
+        }
+        (
+            Answer::Pay {
+                pay: PayAnswer::Activate { source, .. },
+            },
+            Stage::Mana,
+        ) => {
+            let object = input.mana_source(*source)?;
+            return txn.begin_payment_mana(&input, object, Frame::DeclarationPayment { payment });
+        }
+        (
+            Answer::Pay {
+                pay: PayAnswer::Finish { undo_on_failure },
+            },
+            Stage::Mana,
+        ) => {
+            if !payment.payable(txn)? {
+                return txn.abandon_declaration_payment(&payment, *undo_on_failure);
+            }
+            payment.stage = Stage::Spend;
+        }
+        (Answer::Pay { pay }, Stage::Spend) => {
+            let (unrestricted, restricted) = pay.spending().ok_or("expected mana allocation")?;
+            let cost = payment.due();
+            let life = payment.life();
+            if !txn.can_pay_life(player, &life)? {
+                return txn.abandon_declaration_payment(&payment, true);
+            }
+            txn.validate_spending(player, &cost, DECLARATION_USE, unrestricted, restricted)?;
+            let mut children = vec![EventGroup::Occurrence {
+                proposed: ProposedEvent::PayManaSelected {
+                    player,
+                    cost,
+                    spending: unrestricted.clone(),
+                    restricted: restricted.to_vec(),
+                },
+            }];
+            if life > Quantity::zero() {
+                children.push(EventGroup::Occurrence {
+                    proposed: activation_payment::life_cost_event(player, life),
+                });
+            }
+            children.push(EventGroup::Occurrence {
+                proposed: declaration_event(txn, &payment)?,
+            });
+            txn.commit_batch(BatchCause::Combat, EventGroup::Ordered { children })?;
+            return resume_declaration(txn, &payment, true);
+        }
+        _ => return Err("declaration payment input invariant".into()),
+    }
+    txn.rules_mut().frame = Frame::DeclarationPayment { payment };
+    Ok(())
+}
+
+fn validate_declaration_payment(
+    txn: &RulesTxn,
+    payment: &DeclarationPayment,
+) -> Result<(), String> {
+    use DeclarationPaymentStage as Stage;
+    let symbols = &payment.cost.hybrid_mana;
+    let announced = match payment.stage {
+        Stage::Hybrid => {
+            payment.hybrid.is_empty() && payment.receipts.is_empty() && !symbols.is_empty()
+        }
+        _ if symbols.is_empty() => payment.hybrid.is_empty(),
+        _ => stack_costs::validate_hybrid_choice(symbols, &payment.hybrid).is_ok(),
+    };
+    if payment.player.0 >= 4
+        || !txn.is_live(payment.player)
+        || !announced
+        || payment.cost.is_free()
+        || payment.cost.mana.generic.is_negative()
+        || symbols.len() > ManaCost::MAX_REPEATED_COLORED
+        || !symbols.iter().all(ColorHybridSymbol::is_phyrexian)
+        || payment.receipts.iter().any(|r| r.player != payment.player)
+        || (payment.stage == Stage::Spend && !payment.payable(txn)?)
+    {
+        return Err("declaration payment invariant".into());
+    }
+    match &payment.declaration {
+        LockedDeclaration::Attack {
+            attacks,
+            declaration_taps,
+        } => {
+            if txn.state.rules.active != Some(payment.player)
+                || txn.state.rules.turn.step != TurnStep::DeclareAttackers
+                || attacks.is_empty()
+            {
+                return Err("attack payment invariant".into());
+            }
+            let mut seen = BTreeSet::new();
+            let mut taps = declaration_taps.iter().copied().peekable();
+            for &(object, defender, _) in attacks {
+                if !seen.insert(object)
+                    || defender == payment.player
+                    || !txn.state.rules.original_seating.contains(&defender)
+                {
+                    return Err("attack payment declaration invariant".into());
+                }
+                if taps.next_if_eq(&object).is_some()
+                    && txn
+                        .current(object)
+                        .is_ok_and(|o| o.zone != Zone::Battlefield || !o.tapped)
+                {
+                    return Err("attack payment declaration taps invariant".into());
+                }
+            }
+            if taps.next().is_some() {
+                return Err("attack payment declaration taps invariant".into());
+            }
+        }
+        LockedDeclaration::Block { blocks, remaining } => {
+            if txn.state.rules.turn.step != TurnStep::DeclareBlockers
+                || remaining.first() != Some(&payment.player)
+                || remaining.iter().copied().collect::<BTreeSet<_>>().len() != remaining.len()
+                || remaining
+                    .iter()
+                    .any(|p| !txn.state.rules.original_seating.contains(p))
+                || blocks.is_empty()
+            {
+                return Err("block payment seat invariant".into());
+            }
+            let mut seen = BTreeSet::new();
+            for &(blocker, attacker) in blocks {
+                let controlled = txn
+                    .current(blocker)
+                    .is_ok_and(|o| o.zone == Zone::Battlefield && o.controller == payment.player)
+                    || payment.receipts.iter().any(|r| {
+                        r.sacrificed
+                            && r.source.object == blocker
+                            && r.source.controller == payment.player
+                    });
+                if !seen.insert((blocker, attacker))
+                    || !controlled
+                    || !txn
+                        .state
+                        .rules
+                        .combat
+                        .iter()
+                        .any(|a| a.attacker == attacker && a.defender == payment.player)
+                {
+                    return Err("block payment declaration invariant".into());
+                }
+            }
+            // CR 509.1d: do not reprice after a mana ability has changed
+            // the board. Accepted-input replay authenticates the locked cost.
+            if payment.receipts.is_empty()
+                && matches!(txn.state.rules.frame, Frame::DeclarationPayment { .. })
+                && block_cost(txn, blocks)? != payment.cost
+            {
+                return Err("block payment cost invariant".into());
+            }
+        }
+    }
+    txn.validate_mana_receipt_conditions(&payment.receipts)
+}
+
+fn revalidate_declaration_payment_departure(txn: &mut RulesTxn) -> Result<(), String> {
+    let Frame::DeclarationPayment { payment } = &txn.state.rules.frame else {
+        return Ok(());
+    };
+    if txn.is_live(payment.player) && txn.state.rules.active.is_some() {
+        return Ok(());
+    }
+    let payment = payment.clone();
+    txn.rules_mut().pending = None;
+    txn.abandon_declaration_payment(&payment, false)
+}

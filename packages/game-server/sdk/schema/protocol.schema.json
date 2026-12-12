@@ -7971,6 +7971,41 @@
         ],
         "type": "object"
       },
+      "CostDeclaration": {
+        "description": "CR 508.1b, 509.1a: only an attack names a defending destination.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "defender": {
+                "$ref": "#/definitions/AttackDefenderTest"
+              },
+              "kind": {
+                "const": "attack",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "defender"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "block",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "CostQuantity": {
         "description": "CR 107.3a, 601.2f: a spell's required cost amount, printed or the X its\ncaster announced. It locks to a `Quantity` when the total cost locks.",
         "oneOf": [
@@ -15945,13 +15980,19 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 508.1d, 508.1h-j: the affected creatures can't attack `defender`\nor, when printed, a planeswalker that player controls, unless the\nattacking player pays `mana` (times `multiplier`, read as the cost is\ndetermined) for each such creature. The declaration's total is locked\nin once determined and paid before any creature becomes an attacker.",
+            "description": "CR 508.1h–j, 509.1d–f: lock one cost for each affected creature,\neven if it blocks several attackers. Read the multiplier at lock.",
             "properties": {
               "affects": {
                 "$ref": "#/definitions/Scope"
               },
-              "defender": {
-                "$ref": "#/definitions/PlayerExpr"
+              "declaration": {
+                "$ref": "#/definitions/CostDeclaration"
+              },
+              "hybrid_mana": {
+                "items": {
+                  "$ref": "#/definitions/ColorHybridSymbol"
+                },
+                "type": "array"
               },
               "mana": {
                 "$ref": "#/definitions/ManaCost"
@@ -15966,18 +16007,15 @@
                   }
                 ]
               },
-              "planeswalkers": {
-                "type": "boolean"
-              },
               "rule": {
-                "const": "attack_cost",
+                "const": "declaration_cost",
                 "type": "string"
               }
             },
             "required": [
               "rule",
+              "declaration",
               "affects",
-              "defender",
               "mana"
             ],
             "type": "object"
@@ -26300,6 +26338,41 @@
         ],
         "type": "object"
       },
+      "CostDeclaration": {
+        "description": "CR 508.1b, 509.1a: only an attack names a defending destination.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "defender": {
+                "$ref": "#/definitions/AttackDefenderTest"
+              },
+              "kind": {
+                "const": "attack",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "defender"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "block",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "CostQuantity": {
         "description": "CR 107.3a, 601.2f: a spell's required cost amount, printed or the X its\ncaster announced. It locks to a `Quantity` when the total cost locks.",
         "oneOf": [
@@ -36620,13 +36693,19 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 508.1d, 508.1h-j: the affected creatures can't attack `defender`\nor, when printed, a planeswalker that player controls, unless the\nattacking player pays `mana` (times `multiplier`, read as the cost is\ndetermined) for each such creature. The declaration's total is locked\nin once determined and paid before any creature becomes an attacker.",
+            "description": "CR 508.1h–j, 509.1d–f: lock one cost for each affected creature,\neven if it blocks several attackers. Read the multiplier at lock.",
             "properties": {
               "affects": {
                 "$ref": "#/definitions/Scope"
               },
-              "defender": {
-                "$ref": "#/definitions/PlayerExpr"
+              "declaration": {
+                "$ref": "#/definitions/CostDeclaration"
+              },
+              "hybrid_mana": {
+                "items": {
+                  "$ref": "#/definitions/ColorHybridSymbol"
+                },
+                "type": "array"
               },
               "mana": {
                 "$ref": "#/definitions/ManaCost"
@@ -36641,18 +36720,15 @@
                   }
                 ]
               },
-              "planeswalkers": {
-                "type": "boolean"
-              },
               "rule": {
-                "const": "attack_cost",
+                "const": "declaration_cost",
                 "type": "string"
               }
             },
             "required": [
               "rule",
+              "declaration",
               "affects",
-              "defender",
               "mana"
             ],
             "type": "object"
@@ -45490,6 +45566,41 @@
           "value"
         ],
         "type": "object"
+      },
+      "CostDeclaration": {
+        "description": "CR 508.1b, 509.1a: only an attack names a defending destination.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "defender": {
+                "$ref": "#/definitions/AttackDefenderTest"
+              },
+              "kind": {
+                "const": "attack",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "defender"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "block",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          }
+        ]
       },
       "CostQuantity": {
         "description": "CR 107.3a, 601.2f: a spell's required cost amount, printed or the X its\ncaster announced. It locks to a `Quantity` when the total cost locks.",
@@ -55858,13 +55969,19 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 508.1d, 508.1h-j: the affected creatures can't attack `defender`\nor, when printed, a planeswalker that player controls, unless the\nattacking player pays `mana` (times `multiplier`, read as the cost is\ndetermined) for each such creature. The declaration's total is locked\nin once determined and paid before any creature becomes an attacker.",
+            "description": "CR 508.1h–j, 509.1d–f: lock one cost for each affected creature,\neven if it blocks several attackers. Read the multiplier at lock.",
             "properties": {
               "affects": {
                 "$ref": "#/definitions/Scope"
               },
-              "defender": {
-                "$ref": "#/definitions/PlayerExpr"
+              "declaration": {
+                "$ref": "#/definitions/CostDeclaration"
+              },
+              "hybrid_mana": {
+                "items": {
+                  "$ref": "#/definitions/ColorHybridSymbol"
+                },
+                "type": "array"
               },
               "mana": {
                 "$ref": "#/definitions/ManaCost"
@@ -55879,18 +55996,15 @@
                   }
                 ]
               },
-              "planeswalkers": {
-                "type": "boolean"
-              },
               "rule": {
-                "const": "attack_cost",
+                "const": "declaration_cost",
                 "type": "string"
               }
             },
             "required": [
               "rule",
+              "declaration",
               "affects",
-              "defender",
               "mana"
             ],
             "type": "object"

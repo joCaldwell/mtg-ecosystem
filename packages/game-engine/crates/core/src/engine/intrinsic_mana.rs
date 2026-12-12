@@ -129,8 +129,9 @@ fn mana_resume_player(txn: &RulesTxn, resume: &Frame, player: PlayerId) -> bool 
         Frame::SpecialAction { payment } => {
             payment.stage == face_down::SpecialStage::Mana && payment.player == player
         }
-        Frame::AttackPayment { payment } => {
-            payment.stage == attack_cost::AttackPaymentStage::Mana && payment.player == player
+        Frame::DeclarationPayment { payment } => {
+            payment.stage == declaration_cost::DeclarationPaymentStage::Mana
+                && payment.player == player
         }
         Frame::Mana { .. } => txn.top().is_ok_and(|s| s.controller == player),
         Frame::ManaAbility { activation } => {

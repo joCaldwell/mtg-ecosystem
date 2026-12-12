@@ -136,9 +136,9 @@ pub enum Frame {
     SpecialAction {
         payment: face_down::SpecialPayment,
     },
-    /// CR 508.1h-j: paying a declaration's locked-in cost to attack.
-    AttackPayment {
-        payment: attack_cost::AttackPayment,
+    /// CR 508.1h–j, 509.1d–f: paying a declaration's locked-in cost.
+    DeclarationPayment {
+        payment: declaration_cost::DeclarationPayment,
     },
 
     ManaAbility {

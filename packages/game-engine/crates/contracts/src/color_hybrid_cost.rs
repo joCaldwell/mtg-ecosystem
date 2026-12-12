@@ -36,6 +36,11 @@ impl HybridPayment {
 }
 
 impl ColorHybridSymbol {
+    /// CR 107.4f: one colored mana or two life.
+    pub fn is_phyrexian(&self) -> bool {
+        matches!(self.colors, [HybridPayment::Mana(color), HybridPayment::PayTwoLife] if color != Color::C)
+    }
+
     /// CR 202.3f-g: a hybrid symbol counts its largest component and a
     /// Phyrexian symbol counts one.
     pub fn mana_value(&self) -> Quantity {
