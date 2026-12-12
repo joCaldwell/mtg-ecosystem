@@ -86,7 +86,11 @@ fn mana_base_sources_reversals_and_restricted_mana() {
         Candidate::Color { color: Color::G },
     );
     exec(&mut g, "finish_undo; req; restore");
-    check(&g, "stack=0; zone 0=H0; tap 1=y; mana 0=G:2; life 0=19");
+    // CR 734.1: the Forest is reversed alone; the painland paid life and stays.
+    check(
+        &g,
+        "stack=0; zone 0=H0; tap 1=n; tap 2=y; mana 0=G:1; life 0=19",
+    );
 
     // Gilded Lotus (5 -> 3), Exotic Orchard cycle ([B,R,G]), Reflecting Pool ([U,G,C]), Mana Confluence (5, -1 life).
     for (board, offered, chosen, expect) in [

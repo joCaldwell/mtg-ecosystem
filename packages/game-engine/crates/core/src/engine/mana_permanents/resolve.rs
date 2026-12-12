@@ -136,15 +136,26 @@ impl RulesTxn {
         resume_mana(self, resume, receipts)
     }
 
-    /// CR 734.1: reverse every receipt, newest first, and report true; or,
-    /// when one of them is kept, reverse none and report false.
+    /// CR 734.1: reverse each reversible receipt, newest first, and return
+    /// the receipts that stay, in their original order.
     #[inline]
     pub(in crate::engine) fn undo_mana_receipts(
         &mut self,
         player: PlayerId,
         receipts: &[ManaActivationReceipt],
-    ) -> Result<bool, String> {
-        undo_mana_receipts(self, player, receipts)
+    ) -> Result<Vec<ManaActivationReceipt>, String> {
+        undo_mana_receipts(self, player, None, receipts)
+    }
+
+    /// `undo_mana_receipts` for the activations made while casting `cast`.
+    #[inline]
+    pub(in crate::engine) fn undo_cast_mana(
+        &mut self,
+        player: PlayerId,
+        cast: StackId,
+        receipts: &[ManaActivationReceipt],
+    ) -> Result<Vec<ManaActivationReceipt>, String> {
+        undo_mana_receipts(self, player, Some(cast), receipts)
     }
 
     #[inline]
@@ -652,24 +663,40 @@ fn resume_mana(
 fn undo_mana_receipts(
     txn: &mut RulesTxn,
     player: PlayerId,
+    cast: Option<StackId>,
     receipts: &[ManaActivationReceipt],
-) -> Result<bool, String> {
-    if !reversible_receipts(receipts) {
-        return Ok(false);
-    }
+) -> Result<Vec<ManaActivationReceipt>, String> {
+    // CR 734.1: each legal mana ability may be reversed on its own unless
+    // its mana went to a mana ability that stays; newest first, a kept one
+    // keeps the mana it consumed, so its producers fail and stay too.
+    let mut kept = Vec::new();
     for r in receipts.iter().rev() {
-        txn.commit(
+        if r.kept || !txn.is_live(player) {
+            kept.push(r.clone());
+            continue;
+        }
+        let mut trial = txn.fork();
+        trial.in_rule_step = true;
+        let reversed = trial.commit(
             ProposedEvent::ReverseManaActivation {
                 receipt: Box::new(r.clone()),
             },
-            BatchCause::ManaActivation {
-                decision_id: txn.state.rules.revision,
-                player,
-                source: r.source.object,
+            match cast {
+                Some(stack_id) => BatchCause::CastReversal { stack_id, player },
+                None => BatchCause::ManaActivation {
+                    decision_id: txn.state.rules.revision,
+                    player,
+                    source: r.source.object,
+                },
             },
-        )?;
+        );
+        match reversed {
+            Ok(_) => txn.commit_staged_state(trial),
+            Err(_) => kept.push(r.clone()),
+        }
     }
-    Ok(true)
+    kept.reverse();
+    Ok(kept)
 }
 
 /// CR 734.1: the inverse must recover the exact pre-cost rules. IDs and
@@ -974,15 +1001,12 @@ fn revalidate_mana_departure(txn: &mut RulesTxn) -> Result<(), String> {
                 receipt.retain_pending(&txn.state.rules.pending_triggers);
                 a.receipts.push(*receipt);
             }
-            if !txn.is_live(a.player) || !txn.undo_mana_receipts(a.player, &a.receipts)? {
-                match txn.saved_frame_mut(a.resume)? {
-                    Frame::Mana { cast } => cast.mana_activations.append(&mut a.receipts),
-                    Frame::ManaAbility { activation } => {
-                        activation.receipts.append(&mut a.receipts)
-                    }
-                    Frame::Priority if !a.receipts.is_empty() => txn.rules_mut().passes.clear(),
-                    _ => {}
-                }
+            a.receipts = txn.undo_mana_receipts(a.player, &a.receipts)?;
+            match txn.saved_frame_mut(a.resume)? {
+                Frame::Mana { cast } => cast.mana_activations.append(&mut a.receipts),
+                Frame::ManaAbility { activation } => activation.receipts.append(&mut a.receipts),
+                Frame::Priority if !a.receipts.is_empty() => txn.rules_mut().passes.clear(),
+                _ => {}
             }
             txn.rules_mut().frame = txn.saved_frame(a.resume)?.clone();
         }
