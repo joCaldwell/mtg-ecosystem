@@ -35,7 +35,7 @@ export type { PaymentAdviceRequest } from '../generated/payment_advice_request.j
 export type { PaymentAdviceResponse, PaymentActivation } from '../generated/payment_advice.js';
 export type { SeatBootstrap } from '../generated/bootstrap.js';
 export type { AutopilotRequest, PassStops } from '../generated/autopilot_request.js';
-export type { AutopilotResult } from '../generated/autopilot.js';
+export type { AutopilotResult, PilotPass, PilotStatus, PilotWhy, StopWhy, Verdict } from '../generated/autopilot.js';
 
 
 /** Parse only an explicitly imported single-seat file; never persist or log it. */

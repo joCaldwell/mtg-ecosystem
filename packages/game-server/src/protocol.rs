@@ -431,8 +431,10 @@ pub fn payment_advice_schema() -> Schema {
 }
 
 /// The answers a seat asks the host to give for it (autopilot.rs): its
-/// priority stops, replacing any earlier ones (absent: none), and auto-pay
-/// of the payment decision `pay` names.
+/// priority stops, replacing any earlier ones (absent: kept), auto-pay of
+/// the payment decision `pay` names, and `answer`: answer that open decision
+/// by the host's verdict now, mana floating or not, or by a yield chosen at
+/// it (a stale token answers nothing). An empty request reads the status.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AutopilotRequest {
@@ -442,6 +444,8 @@ pub struct AutopilotRequest {
     pub stops: Option<PassStops>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pay: Option<AutoPay>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer: Option<DecisionToken>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -453,8 +457,11 @@ pub struct AutoPay {
     pub plan: Option<Vec<PlannedMana>>,
 }
 pub use mtg_core::PlannedMana;
-/// priority-stops.ts `PriorityStops`, with the seat's yields and Always
-/// pass rules (names left out).
+/// The seat's priority stops: the steps it keeps priority at with an empty
+/// stack on its own and others' turns, the stack rule, whether others'
+/// blocks and damage stop only when it is attacked, whether an idle stop
+/// passes, and Full control (nothing passes but an empty declaration with
+/// nothing to declare). With its yields and Always pass rules.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PassStops {
@@ -463,13 +470,14 @@ pub struct PassStops {
     pub stack: StackRule,
     pub attacked: bool,
     pub idle: bool,
+    pub full: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub yields: Vec<PassYield>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rules: Vec<PassRule>,
 }
-/// priority-stops.ts `PriorityYield`: `at` is the decision it was chosen
-/// at, whose forced stop does not end it.
+/// A yield: `at` is the decision it was chosen at, whose forced stop does
+/// not end it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PassYield {
@@ -503,7 +511,7 @@ pub enum YieldUntil {
         count: u32,
     },
 }
-/// priority-stops.ts `PassRule`.
+/// Always pass a trigger with `key` on top of the stack.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PassRule {
@@ -511,7 +519,10 @@ pub struct PassRule {
     pub whose: RuleWhose,
     pub stop_if_targeted: bool,
 }
-/// priority-stops.ts `TriggerKey`.
+/// What identifies one triggered ability across its appearances (CR 603):
+/// an intrinsic ability by card and index, a static's grant by grantor card,
+/// static ability and change, an effect's grant by installer card, step and
+/// change, a rule trigger by label.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "origin", rename_all = "snake_case", deny_unknown_fields)]
 pub enum TriggerKey {
@@ -560,12 +571,104 @@ impl AutopilotRequest {
 /// `paying`: the auto-pay started and the payment moved past the decision
 /// it was asked from; false when it was not asked for, the decision,
 /// revision or advice did not allow it, or its first answer was refused.
+/// `status`: the seat's autopilot after the request; absent when the host
+/// holds no stops for it (a restarted worker forgets them: send them again).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AutopilotResult {
     #[schemars(range(min = 2, max = 2))]
     pub protocol_version: u32,
     pub paying: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<PilotStatus>,
+}
+/// What the host's autopilot holds and decided for the seat, from the
+/// seat's own view only.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PilotStatus {
+    /// The yields still in force.
+    pub yields: Vec<PassYield>,
+    /// Each stack entry's trigger key, bottom first (none: not keyable).
+    pub stack: Vec<Option<TriggerKey>>,
+    /// How many identical triggers (one controller, the top's key) are on
+    /// top, when two or more.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<u32>,
+    /// The verdict on the seat's open priority or declaration decision.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open: Option<PilotVerdict>,
+    /// The host's answers for the seat this turn, oldest first, one per
+    /// stack object or step.
+    pub passed: Vec<PilotPass>,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PilotVerdict {
+    pub token: DecisionToken,
+    pub verdict: Verdict,
+}
+/// `pass`: the host answers it (`why`), or held back because the decision
+/// was open when the stops arrived or mana is `floating` in the seat's pool.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "verdict", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Verdict {
+    Pass { why: PilotWhy, floating: bool },
+    Stop { why: StopWhy },
+}
+/// Why the host answers: a yield, a rule, the seat's own object under the
+/// Others stack rule, no stop at the step, the stop's condition unmet,
+/// nothing but mana offered, or an empty declaration.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum PilotWhy {
+    Yield { until: YieldUntil },
+    Rule { key: TriggerKey, whose: RuleWhose },
+    Own,
+    Step,
+    Condition,
+    Idle,
+    Declare { why: DeclareWhy, attack: bool },
+}
+/// Why a priority stops: Full control, a step that always stops, the safety
+/// valve (another player's top object targets the seat or its objects;
+/// `broke`: it ended a yield or overrode a rule), the stack rule, or a stop.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum StopWhy {
+    Full,
+    Always,
+    Valve {
+        broke: bool,
+        player: bool,
+        objects: Vec<String>,
+    },
+    Stack,
+    Stop,
+}
+/// An empty declaration: nothing can attack or block, no combat stop on
+/// the seat's turn, or a turn-long yield.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum DeclareWhy {
+    None,
+    Stops,
+    Yield,
+}
+/// One host answer this turn: the stack object on top (its id and card, as
+/// the seat saw them) or the step, and how many times.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PilotPass {
+    pub turn: u64,
+    pub step: mtg_core::TurnStep,
+    pub own: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub object: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oracle: Option<String>,
+    pub why: PilotWhy,
+    pub times: u32,
 }
 pub fn autopilot_request_schema() -> Schema {
     schema::<AutopilotRequest>(false)

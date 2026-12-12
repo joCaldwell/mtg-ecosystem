@@ -2,7 +2,658 @@
   "autopilot": {
     "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false,
-    "description": "`paying`: the auto-pay started and the payment moved past the decision\nit was asked from; false when it was not asked for, the decision,\nrevision or advice did not allow it, or its first answer was refused.",
+    "definitions": {
+      "DeclareWhy": {
+        "description": "An empty declaration: nothing can attack or block, no combat stop on\nthe seat's turn, or a turn-long yield.",
+        "enum": [
+          "none",
+          "stops",
+          "yield"
+        ],
+        "type": "string"
+      },
+      "PassYield": {
+        "additionalProperties": false,
+        "description": "A yield: `at` is the decision it was chosen at, whose forced stop does\nnot end it.",
+        "properties": {
+          "at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "until": {
+            "$ref": "#/definitions/YieldUntil"
+          }
+        },
+        "required": [
+          "until"
+        ],
+        "type": "object"
+      },
+      "PilotPass": {
+        "additionalProperties": false,
+        "description": "One host answer this turn: the stack object on top (its id and card, as\nthe seat saw them) or the step, and how many times.",
+        "properties": {
+          "object": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "oracle": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "own": {
+            "type": "boolean"
+          },
+          "step": {
+            "$ref": "#/definitions/TurnStep"
+          },
+          "times": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "turn": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "why": {
+            "$ref": "#/definitions/PilotWhy"
+          }
+        },
+        "required": [
+          "turn",
+          "step",
+          "own",
+          "why",
+          "times"
+        ],
+        "type": "object"
+      },
+      "PilotStatus": {
+        "additionalProperties": false,
+        "description": "What the host's autopilot holds and decided for the seat, from the\nseat's own view only.",
+        "properties": {
+          "open": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/PilotVerdict"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The verdict on the seat's open priority or declaration decision."
+          },
+          "passed": {
+            "description": "The host's answers for the seat this turn, oldest first, one per\nstack object or step.",
+            "items": {
+              "$ref": "#/definitions/PilotPass"
+            },
+            "type": "array"
+          },
+          "run": {
+            "description": "How many identical triggers (one controller, the top's key) are on\ntop, when two or more.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "stack": {
+            "description": "Each stack entry's trigger key, bottom first (none: not keyable).",
+            "items": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/TriggerKey"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array"
+          },
+          "yields": {
+            "description": "The yields still in force.",
+            "items": {
+              "$ref": "#/definitions/PassYield"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "yields",
+          "stack",
+          "passed"
+        ],
+        "type": "object"
+      },
+      "PilotVerdict": {
+        "additionalProperties": false,
+        "properties": {
+          "token": {
+            "type": "string"
+          },
+          "verdict": {
+            "$ref": "#/definitions/Verdict"
+          }
+        },
+        "required": [
+          "token",
+          "verdict"
+        ],
+        "type": "object"
+      },
+      "PilotWhy": {
+        "description": "Why the host answers: a yield, a rule, the seat's own object under the\nOthers stack rule, no stop at the step, the stop's condition unmet,\nnothing but mana offered, or an empty declaration.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "yield",
+                "type": "string"
+              },
+              "until": {
+                "$ref": "#/definitions/YieldUntil"
+              }
+            },
+            "required": [
+              "kind",
+              "until"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "key": {
+                "$ref": "#/definitions/TriggerKey"
+              },
+              "kind": {
+                "const": "rule",
+                "type": "string"
+              },
+              "whose": {
+                "$ref": "#/definitions/RuleWhose"
+              }
+            },
+            "required": [
+              "kind",
+              "key",
+              "whose"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "own",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "step",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "condition",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "idle",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "attack": {
+                "type": "boolean"
+              },
+              "kind": {
+                "const": "declare",
+                "type": "string"
+              },
+              "why": {
+                "$ref": "#/definitions/DeclareWhy"
+              }
+            },
+            "required": [
+              "kind",
+              "why",
+              "attack"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "RuleWhose": {
+        "enum": [
+          "anyone",
+          "opponents",
+          "mine"
+        ],
+        "type": "string"
+      },
+      "StopWhy": {
+        "description": "Why a priority stops: Full control, a step that always stops, the safety\nvalve (another player's top object targets the seat or its objects;\n`broke`: it ended a yield or overrode a rule), the stack rule, or a stop.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "full",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "always",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "broke": {
+                "type": "boolean"
+              },
+              "kind": {
+                "const": "valve",
+                "type": "string"
+              },
+              "objects": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "player": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "kind",
+              "broke",
+              "player",
+              "objects"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "stack",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "stop",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "TriggerKey": {
+        "description": "What identifies one triggered ability across its appearances (CR 603):\nan intrinsic ability by card and index, a static's grant by grantor card,\nstatic ability and change, an effect's grant by installer card, step and\nchange, a rule trigger by label.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "index": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "oracle": {
+                "type": "string"
+              },
+              "origin": {
+                "const": "intrinsic",
+                "type": "string"
+              }
+            },
+            "required": [
+              "origin",
+              "oracle",
+              "index"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "change": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "oracle": {
+                "type": "string"
+              },
+              "origin": {
+                "const": "granted",
+                "type": "string"
+              },
+              "static": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "origin",
+              "oracle",
+              "static",
+              "change"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "change": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "oracle": {
+                "type": "string"
+              },
+              "origin": {
+                "const": "effect",
+                "type": "string"
+              },
+              "step": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "origin",
+              "oracle",
+              "step",
+              "change"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "label": {
+                "type": "string"
+              },
+              "origin": {
+                "const": "rule",
+                "type": "string"
+              }
+            },
+            "required": [
+              "origin",
+              "label"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "TurnStep": {
+        "enum": [
+          "untap",
+          "upkeep",
+          "draw",
+          "precombat_main",
+          "beginning_combat",
+          "declare_attackers",
+          "declare_blockers",
+          "first_strike_damage",
+          "combat_damage",
+          "end_combat",
+          "postcombat_main",
+          "end",
+          "cleanup"
+        ],
+        "type": "string"
+      },
+      "Verdict": {
+        "description": "`pass`: the host answers it (`why`), or held back because the decision\nwas open when the stops arrived or mana is `floating` in the seat's pool.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "floating": {
+                "type": "boolean"
+              },
+              "verdict": {
+                "const": "pass",
+                "type": "string"
+              },
+              "why": {
+                "$ref": "#/definitions/PilotWhy"
+              }
+            },
+            "required": [
+              "verdict",
+              "why",
+              "floating"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "verdict": {
+                "const": "stop",
+                "type": "string"
+              },
+              "why": {
+                "$ref": "#/definitions/StopWhy"
+              }
+            },
+            "required": [
+              "verdict",
+              "why"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "YieldUntil": {
+        "description": "`covers` and `id` are stack items as the seat's view names them: an\nentry's handle, else its spell's handle (null for neither).",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "turn",
+                "type": "string"
+              },
+              "turn": {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "kind",
+              "turn"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "next",
+                "type": "string"
+              },
+              "turn": {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "kind",
+              "turn"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "covers": {
+                "items": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "type": "array"
+              },
+              "kind": {
+                "const": "stack",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "covers"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "covers": {
+                "items": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "type": "array"
+              },
+              "id": {
+                "type": "string"
+              },
+              "kind": {
+                "const": "object",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "id",
+              "covers"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "A run of identical triggers, the last `count` of `covers` (the\nstack): holds while one of them with `key` is on top.",
+            "properties": {
+              "count": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "covers": {
+                "items": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "type": "array"
+              },
+              "key": {
+                "$ref": "#/definitions/TriggerKey"
+              },
+              "kind": {
+                "const": "run",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "key",
+              "covers",
+              "count"
+            ],
+            "type": "object"
+          }
+        ]
+      }
+    },
+    "description": "`paying`: the auto-pay started and the payment moved past the decision\nit was asked from; false when it was not asked for, the decision,\nrevision or advice did not allow it, or its first answer was refused.\n`status`: the seat's autopilot after the request; absent when the host\nholds no stops for it (a restarted worker forgets them: send them again).",
     "properties": {
       "paying": {
         "type": "boolean"
@@ -12,6 +663,16 @@
         "maximum": 2,
         "minimum": 2,
         "type": "integer"
+      },
+      "status": {
+        "anyOf": [
+          {
+            "$ref": "#/definitions/PilotStatus"
+          },
+          {
+            "type": "null"
+          }
+        ]
       }
     },
     "required": [
@@ -58,7 +719,7 @@
       },
       "PassRule": {
         "additionalProperties": false,
-        "description": "priority-stops.ts `PassRule`.",
+        "description": "Always pass a trigger with `key` on top of the stack.",
         "properties": {
           "key": {
             "$ref": "#/definitions/TriggerKey"
@@ -79,9 +740,12 @@
       },
       "PassStops": {
         "additionalProperties": false,
-        "description": "priority-stops.ts `PriorityStops`, with the seat's yields and Always\npass rules (names left out).",
+        "description": "The seat's priority stops: the steps it keeps priority at with an empty\nstack on its own and others' turns, the stack rule, whether others'\nblocks and damage stop only when it is attacked, whether an idle stop\npasses, and Full control (nothing passes but an empty declaration with\nnothing to declare). With its yields and Always pass rules.",
         "properties": {
           "attacked": {
+            "type": "boolean"
+          },
+          "full": {
             "type": "boolean"
           },
           "idle": {
@@ -120,13 +784,14 @@
           "others",
           "stack",
           "attacked",
-          "idle"
+          "idle",
+          "full"
         ],
         "type": "object"
       },
       "PassYield": {
         "additionalProperties": false,
-        "description": "priority-stops.ts `PriorityYield`: `at` is the decision it was chosen\nat, whose forced stop does not end it.",
+        "description": "A yield: `at` is the decision it was chosen at, whose forced stop does\nnot end it.",
         "properties": {
           "at": {
             "type": [
@@ -186,7 +851,7 @@
         "type": "string"
       },
       "TriggerKey": {
-        "description": "priority-stops.ts `TriggerKey`.",
+        "description": "What identifies one triggered ability across its appearances (CR 603):\nan intrinsic ability by card and index, a static's grant by grantor card,\nstatic ability and change, an effect's grant by installer card, step and\nchange, a rule trigger by label.",
         "oneOf": [
           {
             "additionalProperties": false,
@@ -434,8 +1099,14 @@
         ]
       }
     },
-    "description": "The answers a seat asks the host to give for it (autopilot.rs): its\npriority stops, replacing any earlier ones (absent: none), and auto-pay\nof the payment decision `pay` names.",
+    "description": "The answers a seat asks the host to give for it (autopilot.rs): its\npriority stops, replacing any earlier ones (absent: kept), auto-pay of\nthe payment decision `pay` names, and `answer`: answer that open decision\nby the host's verdict now, mana floating or not, or by a yield chosen at\nit (a stale token answers nothing). An empty request reads the status.",
     "properties": {
+      "answer": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
       "pay": {
         "anyOf": [
           {

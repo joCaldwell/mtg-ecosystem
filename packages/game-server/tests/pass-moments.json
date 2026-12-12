@@ -1,5 +1,5 @@
 {
-  "stops": { "own": ["precombat_main"], "others": ["end"], "stack": "always", "attacked": false, "idle": false },
+  "stops": { "own": ["precombat_main"], "others": ["end"], "stack": "always", "attacked": false, "idle": false, "full": false },
   "key": { "origin": "intrinsic", "oracle": "o-tremors", "index": 0 },
   "cases": [
     {
