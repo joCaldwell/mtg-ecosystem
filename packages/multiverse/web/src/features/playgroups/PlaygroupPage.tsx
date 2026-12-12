@@ -5,13 +5,13 @@ import { useInbox } from "../../app/Inbox.tsx";
 import { useIsPhone } from "../../app/breakpoints.ts";
 import { APP_TITLE, href, navigate } from "../../app/routes.ts";
 import { ago } from "../../domain/time.ts";
-import { DeckCard, DeckGrid, DeckPlate } from "../../mtg/index.ts";
+import { Avatar, DeckCard, DeckGrid, DeckPlate } from "../../mtg/index.ts";
 import { Button, ButtonLink, ConfirmDialog, EmptyState, ErrorLine, ErrorPanel, Loading, Menu, type MenuItem, Page, Stack, Tabs, Text, TextArea, useToast } from "../../ui/index.ts";
 import { ReportDialog, type ReportTarget } from "../safety/SafetyMenu.tsx";
 import { InviteDialog } from "./InviteDialog.tsx";
 import { PlaygroupDialog } from "./PlaygroupDialog.tsx";
 import { DeckTile } from "./parts.tsx";
-import { Avatar, PostBody } from "./post.tsx";
+import { PostBody } from "./post.tsx";
 import styles from "./Playgroups.module.css";
 
 const POST_LENGTH = 1000;

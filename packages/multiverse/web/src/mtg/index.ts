@@ -1,3 +1,4 @@
+export { Avatar } from "./Avatar.tsx";
 export type { CardInfo } from "./CardInfo.ts";
 export { DeckArt } from "./DeckArt.tsx";
 export { COLOR_NAMES } from "./manaSymbols.ts";
