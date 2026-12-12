@@ -146,10 +146,11 @@ export function cardLabel(card: PlayCard, selected: boolean, count = 1, attacks:
   ].filter(Boolean).join(', ');
 }
 
-export type PlayCardSize = 'field' | 'hand' | 'mini' | 'grid' | 'tucked';
+/** `stack` is the top of the stack section, `row` one of its rows. */
+export type PlayCardSize = 'field' | 'hand' | 'mini' | 'grid' | 'tucked' | 'stack' | 'row';
 
 /** An interactive card: gestures go to the host's adapter through PlayTable. */
-export function PlayCardView({ card, zone, size = 'field', group, attacks, lifted = false, spent = 0, style, children }: {
+export function PlayCardView({ card, zone, size = 'field', group, attacks, lifted = false, spent = 0, style, body, children }: {
   card: PlayCard;
   zone: string;
   size?: PlayCardSize;
@@ -162,6 +163,8 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
   /** How many of its stack are committed to a cost being paid. */
   spent?: number;
   style?: CSSProperties;
+  /** Drawn in place of the card's face, such as a stack row. */
+  body?: ReactNode;
   children?: ReactNode;
 }) {
   const play = usePlay();
@@ -220,6 +223,8 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
     } else if (e.key === 'Enter') {
       e.preventDefault();
       if (candidate) play.adapter.choose?.(chosen);
+      // Enter on a stack object opens its menu: its actions are never one key away.
+      else if (zone === play.stackZone) { const box = e.currentTarget.getBoundingClientRect(); openMenu(e.currentTarget, box.left, box.bottom); }
       else if (!play.adapter.activate(card.id, zone, play.settings.activation, true)) play.select([card.id], 'replace');
     } else if (e.key === ' ') {
       e.preventDefault();
@@ -304,7 +309,7 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
   </>;
   return <div className={styles.slot} data-size={size} data-tapped={card.tapped || undefined} data-stacked={ids.length > 1 || undefined}
     data-committed={card.committed || undefined} data-face-down={card.faceDown || undefined} data-set-aside={card.setAside || undefined} data-phased-out={card.phasedOut || undefined} data-attacking={attack ? '' : undefined}
-    data-tone={(attack ?? enchanting)?.tone} data-lifted={lifted || undefined}
+    data-tone={(attack ?? enchanting)?.tone ?? card.onStack?.tone} data-casting={card.onStack?.casting || undefined} data-lifted={lifted || undefined}
     data-play-slot="" data-play-ids={encodeHandles(ids)} data-play-first={ids[0]}
     style={tucked.length ? { ...style, '--game-tucked': tucked.length } as CSSProperties : style}>
     {tucked.map((attached, index) => <PlayCardView key={attached.id} card={attached} zone={zone} size="tucked"
@@ -335,7 +340,7 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
         play.setDragging(moving, moving.length === 1 && ids.length > 1 ? ids : null);
       }}
       onDragEnd={() => play.setDragging(null)}>
-      <PlayFaceView face={card.face} textOnly={showText} priority={size === 'hand' ? 'high' : size === 'grid' ? 'low' : 'auto'} />
+      {body ?? <PlayFaceView face={card.face} textOnly={showText} priority={size === 'hand' ? 'high' : size === 'grid' ? 'low' : 'auto'} />}
       {card.faceDown && <span className={styles.back} aria-hidden="true" />}
       {size === 'hand' && overlays}
     </div>
@@ -361,6 +366,6 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
     {tucked.length > 0 && <span className={styles.chain} title={`${tucked.length} attached`} aria-hidden="true">
       <PlayIcon name="link" />{tucked.length}
     </span>}
-    {size !== 'hand' && overlays}
+    {size !== 'hand' && size !== 'row' && overlays}
   </div>;
 }

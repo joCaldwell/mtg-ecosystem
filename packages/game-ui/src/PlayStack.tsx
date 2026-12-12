@@ -1,0 +1,393 @@
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode, type RefObject } from 'react';
+import { usePlay } from './play-context.ts';
+import { useDrop } from './play-drop.tsx';
+import { decodeHandles, type PlayCard, type PlayStackTarget, type PlayZone } from './play-model.ts';
+import { PlayCardView } from './PlayCard.tsx';
+import { PlayEffectArt } from './PlayEffects.tsx';
+import styles from './PlayStack.module.css';
+
+/** From this many objects, neighbouring rows with equal `run` keys fold into one. */
+const FOLD_AT = 12;
+/** The section's share of the drawer before its rows shrink to names only. */
+const SECTION_SHARE = .7;
+const ROW_PX = 38, ROW_GAP = 4;
+
+/** Objects about to go on the stack together, such as the viewer's
+ * simultaneous triggers (CR 603.3b), in the order they will sit: the first
+ * resolves first. The host maps the shown order to its answer. */
+export interface PlayStackOrder {
+  readonly cards: readonly PlayCard[];
+  readonly onChange: (ids: readonly string[]) => void;
+}
+
+interface Row { readonly card: PlayCard; readonly ids: readonly string[] }
+
+/** Neighbouring rows with the same run key, at 12+ objects, as one row. */
+function foldRows(cards: readonly PlayCard[], fold: boolean): readonly Row[] {
+  const rows: { card: PlayCard; ids: string[] }[] = [];
+  for (const card of cards) {
+    const last = rows.at(-1), run = card.onStack?.run;
+    if (fold && last && run && last.card.onStack?.run === run) last.ids.push(card.id);
+    else rows.push({ card, ids: [card.id] });
+  }
+  return rows;
+}
+
+function seatStyle(tone: number | undefined): CSSProperties {
+  return { '--game-seat': `var(--game-seat-${tone ?? 0})` } as CSSProperties;
+}
+
+function targetText(targets: readonly PlayStackTarget[] | undefined): string | null {
+  return targets?.length ? `→ ${targets.map((t) => t.label).join(', ')}` : null;
+}
+
+/** A row's second line: targets, then modes, X and costs; else its type. */
+function subline(card: PlayCard): string {
+  const info = card.onStack;
+  const parts = [targetText(info?.targets), ...(info?.lines ?? [])].filter(Boolean);
+  return parts.length ? parts.join(' · ') : card.face.typeLine ?? '';
+}
+
+/** The stack, top first, pinned at the top of the side drawer: the top
+ * object as a card (an ability as a frame of its text) with its facts beside
+ * it, then 38px rows. At 12+ objects runs fold into one row; past about 70%
+ * of the drawer the rows show names only. The top never scrolls away.
+ * Objects the viewer orders (`order`) sit above it, dashed, from "Resolves
+ * first" to "Resolves last". ↑↓ walk the objects; Enter opens one's menu. */
+export function PlayStack({ zone, order, action, onPoint }: {
+  zone: PlayZone;
+  order?: PlayStackOrder | null | undefined;
+  /** A control in the header, such as the playtester's "Resolve top". */
+  action?: ReactNode;
+  /** The object pointed at or focused, for its target arrows. */
+  onPoint: (id: string | null) => void;
+}) {
+  // A card dropped on the section goes on the stack, where the host allows it.
+  const drop = useDrop({ zone: zone.id }, false);
+  const section = drop.ref;
+  const cards = [...zone.cards].reverse();
+  const top = cards[0];
+  const rows = foldRows(cards.slice(1), cards.length >= FOLD_AT);
+  // Names only once full rows would push the section past its share.
+  const [room, setRoom] = useState(Infinity);
+  useLayoutEffect(() => {
+    const element = section.current, drawer = element?.parentElement;
+    if (!element || !drawer) return;
+    const measure = () => {
+      const fixed = [...element.children].filter((child) => !(child as HTMLElement).hasAttribute('data-stack-rows'))
+        .reduce((sum, child) => sum + child.getBoundingClientRect().height, 0);
+      setRoom(drawer.clientHeight * SECTION_SHARE - fixed);
+    };
+    measure();
+    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : null;
+    observer?.observe(drawer);
+    return () => observer?.disconnect();
+  }, [top?.id, Boolean(order)]);
+  const compact = rows.length * (ROW_PX + ROW_GAP) > room;
+  const all = [...(order?.cards ?? []), ...cards];
+  useFlip(section, all.map((card) => card.id).join(' '), (id) => all.find((card) => card.id === id)?.onStack?.source ?? null);
+  function keyDown(e: KeyboardEvent<HTMLElement>) {
+    if (e.defaultPrevented || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
+    const items = [...e.currentTarget.querySelectorAll<HTMLElement>('[data-play-card]')];
+    const at = items.indexOf(e.target as HTMLElement);
+    if (at < 0) return;
+    e.preventDefault();
+    items[at + (e.key === 'ArrowUp' ? -1 : 1)]?.focus();
+  }
+  const point = (e: { target: EventTarget }) => onPoint((e.target as HTMLElement).closest<HTMLElement>('[data-play-card]')?.dataset.playId ?? null);
+  const count = cards.length;
+  return <div ref={section} role="region" className={styles.stack} {...drop.state} {...drop.handlers} aria-label={`Stack, ${count} ${count === 1 ? 'object' : 'objects'}`} data-play-stack=""
+    onKeyDown={keyDown} onPointerOver={point} onFocus={point} onPointerLeave={() => onPoint(null)} onBlur={() => onPoint(null)}>
+    <header className={styles.head}>
+      <h2 className={styles.title}>Stack <span className={styles.count}>{count}</span></h2>
+      {action}
+    </header>
+    {order && order.cards.length > 0 && <OrderList order={order} />}
+    {top && <div className={styles.top} style={seatStyle(top.onStack?.tone)}>
+      <PlayCardView card={top} zone={zone.id} size="stack" body={top.onStack?.ability ? <AbilityFrame card={top} /> : undefined} />
+      <TopFacts card={top} />
+    </div>}
+    {rows.length > 0 && <div className={styles.rows} data-stack-rows="" data-compact={compact || undefined}>
+      {rows.map(({ card, ids }) => <PlayCardView key={card.id} card={card} zone={zone.id} size="row" group={ids}
+        body={<RowBody card={card} count={ids.length} />} />)}
+    </div>}
+  </div>;
+}
+
+/** The top object's facts: name, controller, targets (a gone one struck
+ * through), then modes, X and costs. */
+function TopFacts({ card }: { card: PlayCard }) {
+  const info = card.onStack;
+  return <div className={styles.facts}>
+    <b className={styles.name}>{card.face.name}</b>
+    {info && <span className={styles.controller}><span className={styles.dot} aria-hidden="true" />{info.controller}</span>}
+    {info?.targets?.map((target, i) => <span key={i} className={styles.target} data-gone={target.gone || undefined}>
+      {target.gone ? <span aria-hidden="true">⊘ </span> : '→ '}<span className={styles.targetName}>{target.label}</span>
+      {target.gone && <span className={styles.hidden}> (gone)</span>}
+    </span>)}
+    {info?.lines?.map((line) => <span key={line} className={styles.line}>{line}</span>)}
+    {info?.casting && <span className={styles.line}>Being cast</span>}
+  </div>;
+}
+
+/** An ability has no card (CR 113.7a): its name, its source's art and its text. */
+function AbilityFrame({ card }: { card: PlayCard }) {
+  return <span className={styles.frame}>
+    <b className={styles.frameName}>{card.face.name}</b>
+    <PlayEffectArt image={card.face.image} className={styles.frameArt} />
+    {card.face.text && <span className={styles.frameText}>{card.face.text}</span>}
+  </span>;
+}
+
+function RowBody({ card, count }: { card: PlayCard; count: number }) {
+  const ability = card.onStack?.ability;
+  const name = count > 1 ? `${card.face.name} · ${card.onStack?.copy ? 'copy ' : ''}×${count}` : card.face.name;
+  return <span className={styles.row} style={seatStyle(card.onStack?.tone)}>
+    <span className={styles.edge} aria-hidden="true" />
+    <PlayEffectArt image={card.face.image} className={ability ? `${styles.thumb} ${styles.round}` : styles.thumb} />
+    <span className={styles.rowText}>
+      <span className={styles.rowName}>{name}</span>
+      <span className={styles.rowSub}>{subline(card)}</span>
+    </span>
+  </span>;
+}
+
+/** The objects being ordered, dashed, first to resolve on top. A row moves
+ * by dragging it, or with ↑↓ while focused. */
+function OrderList({ order }: { order: PlayStackOrder }) {
+  const play = usePlay();
+  const list = useRef<HTMLOListElement>(null);
+  const [dragging, setDragging] = useState<string | null>(null);
+  const ids = order.cards.map((card) => card.id);
+  const refocus = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    const id = refocus.current;
+    refocus.current = null;
+    if (id) list.current?.querySelector<HTMLElement>(`[data-order-id="${CSS.escape(id)}"]`)?.focus();
+  });
+  const move = (id: string, to: number) => {
+    const from = ids.indexOf(id);
+    if (from < 0 || to < 0 || to >= ids.length || to === from) return false;
+    const next = ids.filter((other) => other !== id);
+    next.splice(to, 0, id);
+    order.onChange(next);
+    return true;
+  };
+  const moveRef = useRef(move);
+  moveRef.current = move;
+  // The document follows a drag: a moved row is re-inserted, which drops any
+  // pointer capture, and a release outside the list still ends it.
+  useEffect(() => {
+    const owner = list.current?.ownerDocument;
+    if (!dragging || !owner) return;
+    const follow = (e: MouseEvent) => {
+      if (!(e.buttons & 1)) { setDragging(null); return; }
+      if (!list.current) return;
+      // Its place: how many other rows' middles lie above the pointer.
+      const others = [...list.current.querySelectorAll<HTMLElement>('[data-order-id]')].filter((row) => row.dataset.orderId !== dragging);
+      moveRef.current(dragging, others.filter((row) => { const box = row.getBoundingClientRect(); return box.top + box.height / 2 < e.clientY; }).length);
+    };
+    const end = () => setDragging(null);
+    owner.addEventListener('pointermove', follow);
+    owner.addEventListener('pointerup', end);
+    owner.addEventListener('pointercancel', end);
+    return () => { owner.removeEventListener('pointermove', follow); owner.removeEventListener('pointerup', end); owner.removeEventListener('pointercancel', end); };
+  }, [dragging]);
+  function pointerDown(e: PointerEvent<HTMLElement>, id: string) {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.currentTarget.focus();
+    setDragging(id);
+  }
+  function keyDown(e: KeyboardEvent<HTMLElement>, id: string, at: number) {
+    if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+    e.preventDefault();
+    if (move(id, at + (e.key === 'ArrowUp' ? -1 : 1))) refocus.current = id;
+  }
+  return <div className={styles.order}>
+    <span className={styles.edgeLabel}>Resolves first</span>
+    <ol ref={list} className={styles.orderList} aria-label="Order: first resolves first. Drag, or press ↑ or ↓, to move one.">
+      {order.cards.map((card, i) => <li key={card.id} className={styles.orderRow} data-order-id={card.id} data-play-id={card.id}
+        data-dragging={dragging === card.id || undefined} tabIndex={0}
+        aria-label={`${card.face.name}, ${i + 1} of ${ids.length}`}
+        onPointerDown={(e) => pointerDown(e, card.id)}
+        onPointerEnter={(e) => play.hover(card, e.currentTarget)} onPointerLeave={() => play.hover(null, null)}
+        onFocus={(e) => play.hover(card, e.currentTarget)} onBlur={() => play.hover(null, null)}
+        onKeyDown={(e) => keyDown(e, card.id, i)}>
+        <RowBody card={card} count={1} />
+      </li>)}
+    </ol>
+    <span className={styles.edgeLabel}>Resolves last</span>
+  </div>;
+}
+
+/** Rows glide to their new places; a new object slides in, from its source
+ * on the board when that is in view. Nothing moves with reduced motion. */
+function useFlip(scope: RefObject<HTMLElement | null>, order: string, sourceOf: (id: string) => string | null) {
+  const committed = useRef<string | null>(null);
+  const before = useRef<Map<string, DOMRect> | null>(null);
+  if (order !== committed.current && scope.current && !before.current) before.current = rects(scope.current);
+  useLayoutEffect(() => {
+    const from = before.current, element = scope.current, first = committed.current === null;
+    committed.current = order;
+    before.current = null;
+    if (first || !from || !element || typeof matchMedia !== 'function' || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const table = element.closest('[data-play-table]');
+    for (const [id, item] of items(element)) {
+      const now = item.getBoundingClientRect(), was = from.get(id);
+      if (was) {
+        const dy = was.top - now.top;
+        if (Math.abs(dy) > .5) item.animate?.([{ transform: `translateY(${dy}px)` }, { transform: 'none' }], { duration: 180, easing: 'ease-out' });
+        continue;
+      }
+      // New: from its source on the board, else down from above.
+      const source = sourceOf(id);
+      const layout = table?.querySelector('[data-play-layout]');
+      const start = source && layout ? boardBox(layout, source) ?? undefined : undefined;
+      const frames = start && start.width > 0
+        ? [{ transform: `translate(${start.left - now.left}px, ${start.top - now.top}px) scale(${start.width / Math.max(1, now.width)})`, transformOrigin: 'top left', opacity: .6 },
+          { transform: 'none', transformOrigin: 'top left', opacity: 1 }]
+        : [{ transform: 'translateY(-.75rem)', opacity: 0 }, { transform: 'none', opacity: 1 }];
+      item.animate?.(frames, { duration: start ? 320 : 200, easing: 'cubic-bezier(.2, .7, .3, 1)' });
+    }
+  });
+}
+
+/** Where a card shows on the board: its own card, or the grouped slot it
+ * is one of (a slot shows only its first card). Null when not in view. */
+function boardBox(layout: ParentNode, id: string): DOMRect | null {
+  let element = layout.querySelector<HTMLElement>(`[data-play-id="${CSS.escape(id)}"]`);
+  if (!element) {
+    const slot = [...layout.querySelectorAll<HTMLElement>('[data-play-slot][data-play-ids]')].find((s) => decodeHandles(s.dataset.playIds).includes(id));
+    element = slot?.querySelector<HTMLElement>('[data-play-card]') ?? slot ?? null;
+  }
+  const box = element?.getBoundingClientRect();
+  return box && box.width > 0 ? box : null;
+}
+
+function items(scope: HTMLElement): Map<string, HTMLElement> {
+  const found = new Map<string, HTMLElement>();
+  for (const item of scope.querySelectorAll<HTMLElement>('[data-play-slot], [data-order-id]')) {
+    const id = item.dataset.playFirst ?? item.dataset.orderId;
+    if (id) found.set(id, item);
+  }
+  return found;
+}
+
+function rects(scope: HTMLElement): Map<string, DOMRect> {
+  return new Map([...items(scope)].map(([id, item]) => [id, item.getBoundingClientRect()]));
+}
+
+/** Arrows from the top object, and from the one pointed at, to what they
+ * target, in the controller's colour over a dark halo: a card on the shown
+ * board gets a ring, a seat its chip, another stack object a bracket along
+ * the drawer's edge. A gone target's arrow is dashed. */
+export function PlayStackArrows({ table, cards, pointed }: {
+  table: RefObject<HTMLElement | null>;
+  /** The stack, bottom first, as PlayTableModel.stack. */
+  cards: readonly PlayCard[];
+  pointed: string | null;
+}) {
+  const [marks, setMarks] = useState<readonly Mark[]>([]);
+  const shown = [...new Set([cards.at(-1)?.id, pointed].filter((id): id is string => !!id))]
+    .flatMap((id) => cards.find((card) => card.id === id) ?? []);
+  const key = JSON.stringify(shown.map((card) => [card.id, card.onStack?.tone, card.onStack?.targets]));
+  useEffect(() => {
+    const root = table.current;
+    if (!root) return;
+    let frame = 0;
+    const measure = () => setMarks((prev) => {
+      const next = arrowMarks(root, shown);
+      return JSON.stringify(next) === JSON.stringify(prev) ? prev : next;
+    });
+    // Rows glide for a moment after a change: follow them.
+    const until = performance.now() + 400;
+    const follow = () => { measure(); if (performance.now() < until) frame = requestAnimationFrame(follow); };
+    follow();
+    // The board changes under it (another seat shown, cards refit, a prompt
+    // band): measure again on the next frame. Its own arrows are ignored.
+    let queued = 0;
+    const later = (changes?: MutationRecord[]) => {
+      if (changes && changes.every((change) => (change.target as Element).closest?.('svg'))) return;
+      if (!queued) queued = requestAnimationFrame(() => { queued = 0; measure(); });
+    };
+    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(() => later()) : null;
+    observer?.observe(root);
+    const layout = root.querySelector('[data-play-layout]');
+    if (layout) observer?.observe(layout);
+    const mutations = typeof MutationObserver === 'function' ? new MutationObserver(later) : null;
+    mutations?.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'data-play-ids', 'data-size'] });
+    root.addEventListener('scroll', measure, true);
+    return () => { cancelAnimationFrame(frame); cancelAnimationFrame(queued); observer?.disconnect(); mutations?.disconnect(); root.removeEventListener('scroll', measure, true); };
+  }, [key, table]);
+  if (!marks.length) return null;
+  return <svg className={styles.arrows} aria-hidden="true">
+    {marks.map((mark, i) => <g key={i} style={seatStyle(mark.tone)} data-gone={mark.gone || undefined}>
+      {mark.ring && <rect className={styles.halo} {...mark.ring} rx={8} />}
+      {mark.ring && <rect className={styles.ring} {...mark.ring} rx={8} />}
+      <path className={styles.halo} d={mark.path} />
+      <path className={styles.line} d={mark.path} />
+      <circle className={styles.end} cx={mark.end.x} cy={mark.end.y} r={3.5} />
+    </g>)}
+  </svg>;
+}
+
+interface Mark {
+  readonly tone: number;
+  readonly path: string;
+  readonly end: { readonly x: number; readonly y: number };
+  readonly ring?: { readonly x: number; readonly y: number; readonly width: number; readonly height: number } | undefined;
+  readonly gone?: boolean | undefined;
+}
+
+function arrowMarks(root: HTMLElement, cards: readonly PlayCard[]): Mark[] {
+  const frame = root.getBoundingClientRect();
+  const stack = root.querySelector<HTMLElement>('[data-play-stack]');
+  if (!stack) return [];
+  const find = (scope: ParentNode, id: string) => {
+    const element = scope.querySelector<HTMLElement>(`[data-play-id="${CSS.escape(id)}"]`);
+    const box = element?.getBoundingClientRect();
+    return box && box.width > 0 ? box : null;
+  };
+  const layout = root.querySelector('[data-play-layout]') ?? root;
+  const marks: Mark[] = [];
+  for (const card of cards) {
+    const from = find(stack, card.id);
+    if (!from) continue;
+    const start = { x: from.left - frame.left, y: from.top + Math.min(from.height / 2, 40) - frame.top };
+    const tone = card.onStack?.tone ?? 0;
+    for (const target of card.onStack?.targets ?? []) {
+      const onStack = target.stack ? find(stack, target.stack) : null;
+      if (onStack) {
+        // A bracket along the drawer's left edge, from one object to the other.
+        const y = onStack.top + onStack.height / 2 - frame.top, x = Math.min(start.x, onStack.left - frame.left) - 10;
+        marks.push({ tone, gone: target.gone, path: `M${start.x},${start.y} H${x} V${y} H${onStack.left - frame.left}`, end: { x: onStack.left - frame.left, y } });
+        continue;
+      }
+      const box = (target.card && boardBox(layout, target.card)) || (target.seat
+        ? root.querySelector<HTMLElement>(`[data-play-seat="${CSS.escape(target.seat)}"]`)?.getBoundingClientRect() ?? null : null);
+      if (!box || box.width === 0) continue;
+      const ring = { x: box.left - frame.left - 3, y: box.top - frame.top - 3, width: box.width + 6, height: box.height + 6 };
+      // The nearest point of its ring, so the arrow meets it from the stack's side.
+      const end = { x: Math.max(ring.x, Math.min(start.x, ring.x + ring.width)), y: Math.max(ring.y, Math.min(start.y, ring.y + ring.height)) };
+      const lift = Math.min(60, Math.abs(start.x - end.x) / 6);
+      const control = { x: (start.x + end.x) / 2, y: Math.min(start.y, end.y) - lift };
+      marks.push({ tone, gone: target.gone, ring: target.gone ? undefined : ring, end,
+        path: `M${start.x},${start.y} Q${control.x},${control.y} ${end.x},${end.y}` });
+    }
+  }
+  return marks;
+}
+
+/** Whether the stack holds the side drawer open: from an object arriving on
+ * an empty stack until `turn` changes or `release` (the player closed it),
+ * so the board reflows at most once a turn, never per spell. */
+export function useStackHold(busy: boolean, turn: unknown): readonly [boolean, () => void] {
+  const [hold, setHold] = useState({ turn, busy, held: busy, released: false });
+  let next = hold;
+  // A release lasts the turn: the next spell this turn does not reopen it.
+  if (turn !== next.turn) next = { turn, busy, held: busy, released: false };
+  if (busy !== next.busy) next = { ...next, busy, held: !next.released && (next.held || busy) };
+  if (next !== hold) setHold(next);
+  return [next.held, () => setHold((h) => ({ ...h, held: false, released: true }))] as const;
+}

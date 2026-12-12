@@ -255,6 +255,8 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
           obj.attacking_permanent?.id ?? !!obj.attacking_permanent, obj.damage ?? 0, obj.blocking ?? null, Object.entries(obj.counters).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))])
         : null,
       attachments: tucked.map(card),
+      // On the stack it wears its controller's colour; you are seat 0.
+      ...(zone === "stack" ? { onStack: { tone: obj.controller, controller: seatName(view, obj.controller), ...(obj.ability ? { ability: true } : {}) } } : {}),
     };
     // An ability on the stack shows its source's art and name, as live does.
     if (obj.ability) {

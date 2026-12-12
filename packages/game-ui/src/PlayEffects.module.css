@@ -115,3 +115,4 @@
 .tipHead > .art { inline-size: 1.875rem; flex: none; }
 .tipLines { margin: 0; padding-inline-start: .875rem; color: var(--game-soft); }
 .tipEnds { margin: .375rem 0 0; color: var(--game-muted); font-size: .6875rem; }
+.empty { margin: 0; padding: .5rem; color: var(--game-muted); }
