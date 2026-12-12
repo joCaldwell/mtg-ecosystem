@@ -225,3 +225,33 @@ fn search_projection_mill_join_and_restricted_mana_permissions() {
         }
     }
 }
+
+/// CR 114.3: sampled grants outlive the public appearance of the spell.
+#[test]
+fn hidden_creator_keeps_the_public_grant() {
+    let mut g = setup(
+        &[super::ring::ESCAPE],
+        "any; 0H Birthday Escape; 0B Grizzly Bears; 0B Island; 0L Forest*91; 1L Forest*92; 2L Forest*92; 3L Forest*92",
+    );
+    exec(&mut g, "cast 0; pay 2; choice; pickc 1; settle");
+    let spell = g.obj(0);
+    g.move_object(spell, Zone::Library { owner: PlayerId(0) })
+        .unwrap();
+    let (world, budget) = (SearchWorldWitness::new(&g), Budget::unlimited());
+    let cap = world.capture(PlayerId(0), budget).unwrap();
+    let mut p = proposal(&cap, oracle_id(&g.prepared.catalog, "Forest"));
+    p.seats[0].ordered_library.pop();
+    p.seats[0].ordered_library[0].oracle_id =
+        oracle_id(&g.prepared.catalog, "Birthday Escape").into();
+    let SampleBuildOutcome::Complete { game, .. } = world.build(&cap, p, budget) else {
+        panic!()
+    };
+    let v = obs(&game).view;
+    assert_eq!(v.emblems, g.observe_seat(0).view.emblems);
+    assert_eq!(v.players[0].temptations, 1.into());
+    assert!(
+        v.objects
+            .iter()
+            .any(|object| object.designations.ring_bearer)
+    );
+}

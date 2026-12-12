@@ -455,6 +455,17 @@ impl HistoryQuery {
                 && self.check().is_ok()
     }
 
+    /// CR 701.54c-d: a game total, retained independently of the turn log.
+    pub fn temptations() -> Self {
+        Self::count(
+            HistoryWindow::Game,
+            HistoryEvent::KeywordAction {
+                action: KeywordAction::Tempt,
+            },
+            HistoryPlayer::Controller,
+        )
+    }
+
     pub fn command_zone_casts(&self) -> bool {
         self.window == HistoryWindow::Game
             && self.player == HistoryPlayer::Controller
@@ -478,7 +489,7 @@ impl HistoryQuery {
         use HistoryWindow::*;
 
         let error = |message: &str| KirError::Unaudited(format!("history: {message}"));
-        if self.window == Game && !self.command_zone_casts() {
+        if self.window == Game && !self.command_zone_casts() && *self != Self::temptations() {
             return Err(error("game aggregate has no retained summary"));
         }
         if matches!(self.window, CastInProgress | CommittedCast)

@@ -594,6 +594,7 @@ fn static_interference(
                     | Change::Subtypes { .. }
                     | Change::Colors { .. }
                     | Change::AddTypes { .. }
+                    | Change::AddSupertype { .. }
                     | Change::SetCardTypes { .. }
                     | Change::RemoveCardTypes { .. }
                     | Change::AllCreatureTypes
@@ -755,6 +756,7 @@ fn mana_tap(event: &EventPattern, work: &mut Work) -> Option<bool> {
         | EventPattern::Sacrifices { .. }
         | EventPattern::Discards { .. }
         | EventPattern::Mills { .. }
+        | EventPattern::CoinFlip { .. }
         | EventPattern::KeywordAction { .. }
         | EventPattern::LandPlayed { .. }
         | EventPattern::Moves { .. }

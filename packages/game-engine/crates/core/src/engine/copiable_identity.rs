@@ -316,10 +316,12 @@ impl ValuesKey {
     /// CR 601.2a: a spell's own card and the face it was cast as; a spell
     /// is no copy of a permanent.
     pub(crate) fn of_spell(spell: ObjectId) -> Self {
-        Self {
-            card: spell.card,
-            face: spell.face,
-        }
+        Self::printed(spell.card, spell.face)
+    }
+
+    /// A definition key independent of any live incarnation (CR 114.3).
+    pub(in crate::engine) fn printed(card: CardId, face: CardFace) -> Self {
+        Self { card, face }
     }
 }
 

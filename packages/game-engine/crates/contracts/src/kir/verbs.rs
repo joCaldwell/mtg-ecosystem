@@ -288,6 +288,8 @@ pub enum CounterSelection {
 pub enum ObjectDesignation {
     Monstrous,
     Goaded,
+    /// CR 701.54a: held only while control lasts.
+    RingBearer,
 }
 
 impl CounterKind {
@@ -412,6 +414,8 @@ pub enum Change {
     Colors { op: ChangeOp, colors: ColorsValue },
     /// Layer 4.
     AddTypes { kinds: Vec<CardKind> },
+    /// CR 205.4b, 613.1d: independent of card types and subtypes.
+    AddSupertype { supertype: Supertype },
     /// Layer 4 (CR 205.1a-b, 205.3d): add subtypes of one family, keeping
     /// the existing ones, or replace every subtype of that family. Only a
     /// recipient of the family's card type has subtypes of it. Replacing
@@ -443,6 +447,15 @@ pub enum Change {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         exceptions: Vec<CopyException>,
     },
+}
+
+/// CR 114.2: stable text for a named emblem, in checked ability order.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct EmblemText {
+    pub name: String,
+    pub continuous: String,
+    pub triggered: Vec<String>,
 }
 
 /// CR 707.9: what a copy effect changes in the values it copies; the
@@ -551,7 +564,8 @@ impl Change {
             | Self::ForbidKeywords { .. }
             | Self::GrantAbility { .. } => Layer::Ability,
             Self::Colors { .. } => Layer::Color,
-            Self::AddTypes { .. }
+            Self::AddSupertype { .. }
+            | Self::AddTypes { .. }
             | Self::Subtypes { .. }
             | Self::AllCreatureTypes
             | Self::SetCardTypes { .. }
@@ -1191,6 +1205,9 @@ pub enum Verb {
     /// match it (CR 114.5).
     CreateEmblem {
         player: PlayerExpr,
+        /// CR 114.2, 701.54c: a uniquely named grant and its public lines.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        printed: Option<Box<EmblemText>>,
         triggered: Vec<crate::TriggeredAbility>,
         statics: Vec<crate::StaticAbility>,
     },

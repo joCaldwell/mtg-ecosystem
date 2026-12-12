@@ -1,9 +1,7 @@
 [
- {"variant": "Node::Repeat", "item": "CAP-10"},
  {"variant": "QuantityModification::Subtract", "item": "CAP-28"},
  {"variant": "StaticRule::ActivationCost", "item": "CAP-66"},
  {"variant": "EventPattern::Copy", "item": "CAP-71"},
- {"variant": "Amount::SignedStatOf", "item": "CAP-74"},
  {"variant": "StaticRule::AdditionalTriggers", "item": "CAP-77"},
  {"variant": "Verb::GameResult", "item": "CAP-80"},
  {"variant": "StaticEffect::EnterAsCopy", "item": "CAP-73"},
@@ -11,7 +9,6 @@
  {"variant": "InstallableRule::UntapSkip", "item": "CAP-83"},
  {"variant": "StaticRule::LookPermission", "item": "CAP-104"},
  {"variant": "StaticRule::PlayerKeywords", "item": "CAP-104"},
- {"variant": "Verb::CreateEmblem", "item": "CAP-104"},
  {"variant": "Verb::CopyCard", "item": "CAP-76"},
  {"variant": "Destination::ExileLinkedToSource", "item": "CAP-97"},
  {"variant": "Atom::SourceChosenCreatureType", "item": "CAP-98"},

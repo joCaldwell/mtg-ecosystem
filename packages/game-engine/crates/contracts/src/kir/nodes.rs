@@ -520,7 +520,7 @@ pub enum Node {
     /// out the body, then publish its completion even if no step succeeded.
     Perform {
         actor: u32,
-        object: Ref,
+        participant: Ref,
         action: KeywordAction,
         body: Box<Node>,
     },
@@ -711,6 +711,59 @@ macro_rules! node_children {
 }
 
 impl Node {
+    /// CR 705.2: a called flip with no branches produces a numeric win indicator.
+    pub fn called_choice(&self) -> bool {
+        matches!(self, Self::Choose {
+            chooser: ChoiceBy::Random { .. },
+            domain: ChoiceDomain::Value { kind: ValueDomain::Coin { called: true } },
+            body, ..
+        } if matches!(body.as_ref(), Self::Seq(steps) if steps.is_empty()))
+    }
+
+    /// CR 608.2c, 705.2: each continuing pass consumed one independent win.
+    /// Its zero-based terminal iteration is exactly the number of wins.
+    pub fn repeated_flipper(&self) -> Option<&PlayerExpr> {
+        let Self::Repeat {
+            more: None,
+            body,
+            again:
+                Cond::Compare {
+                    left:
+                        Amount::Var {
+                            of:
+                                Ref::StepResult {
+                                    step: 0,
+                                    role: StepRole::Amount,
+                                },
+                        },
+                    cmp: Cmp::Exactly,
+                    right,
+                },
+        } = self
+        else {
+            return None;
+        };
+        let Self::Seq(steps) = body.as_ref() else {
+            return None;
+        };
+        match steps.as_slice() {
+            [
+                choice @ Self::Choose {
+                    chooser: ChoiceBy::Random { player },
+                    ..
+                },
+            ] if right.as_fixed() == Some(&Quantity::from(1)) && choice.called_choice() => {
+                Some(player)
+            }
+            _ => None,
+        }
+    }
+
+    /// CR 608.2c: these control steps expose only a number to later siblings.
+    pub fn projects_number(&self) -> bool {
+        self.called_choice() || self.repeated_flipper().is_some()
+    }
+
     /// CR 110.2a, 400.7j, 603.7c: the body moves each captured object
     /// under its own owner's control. The producer proves cardinality and zone.
     pub(crate) fn returns_captured_members(&self) -> bool {

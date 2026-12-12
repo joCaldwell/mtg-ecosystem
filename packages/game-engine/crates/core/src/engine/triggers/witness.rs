@@ -302,6 +302,10 @@ fn collect_pass(
                         controller_at_match,
                         ..
                     }
+                    | TriggerEventWitness::CoinFlip {
+                        controller_at_match,
+                        ..
+                    }
                     | TriggerEventWitness::KeywordAction {
                         controller_at_match,
                         ..
@@ -513,18 +517,19 @@ fn collect_pass(
                         None
                     };
                     if let Some(check) = &match_condition {
-                        txn.record_event(Event::TriggerConditionChecked {
-                            source: source_facts
-                                .as_ref()
-                                .ok_or("trigger match condition needs a card source")?
-                                .object,
-                            controller: you,
-                            ability,
-                            stage: InterveningStage::Match {
-                                occurrence: event.clone(),
-                            },
-                            check: check.clone(),
-                        })?;
+                        // CR 114.5: a command-zone gate keeps its evidence on the
+                        // trigger, without inventing a card for the card trace.
+                        if let Some(facts) = &source_facts {
+                            txn.record_event(Event::TriggerConditionChecked {
+                                source: facts.object,
+                                controller: you,
+                                ability,
+                                stage: InterveningStage::Match {
+                                    occurrence: event.clone(),
+                                },
+                                check: check.clone(),
+                            })?;
+                        }
                         if !check.passed {
                             continue;
                         }
@@ -857,6 +862,10 @@ fn pattern_holds(
         EventPattern::Draws { player, .. } => {
             matches!(&witness, TriggerEventWitness::CardDrawn { player: drawing, .. }
                 if player_in(player, Some(*drawing), you))
+        }
+        EventPattern::CoinFlip { player, won } => {
+            matches!(&witness, TriggerEventWitness::CoinFlip { player: flipper, won: actual, .. }
+                if won == actual && player_in(player, Some(*flipper), you))
         }
         EventPattern::KeywordAction { subject, action } => {
             matches!(&witness, TriggerEventWitness::KeywordAction { player: actor, action: actual,participant, .. }

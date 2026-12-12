@@ -333,7 +333,10 @@ fn step_order(txn: &RulesTxn, task: &Task) -> Result<Vec<(u32, u32)>, String> {
         order.extend([(0, iteration), (u32::MAX, 0)]);
     }
     // A completion follows every descendant of this action.
-    if matches!(task.stage, Stage::FinishAction { .. }) {
+    if matches!(
+        task.stage,
+        Stage::FinishAction { .. } | Stage::FinishPlayerAction { .. }
+    ) {
         order.push((u32::MAX, 0));
     }
     Ok(order)
@@ -525,6 +528,17 @@ fn validate_step_address(txn: &RulesTxn, task: &Task) -> Result<(), String> {
                 }
                 scope.insert(*var, kir::RefKind::Number);
             }
+            Node::Perform {
+                actor,
+                participant: Ref::Controller { .. },
+                ..
+            } => {
+                if bound_player(task, *actor)? != txn.entry(txn.kernel_root()?.stack_id)?.controller
+                {
+                    return Err("incorrect player action controller".into());
+                }
+                scope.insert(*actor, kir::RefKind::Player);
+            }
             Node::Perform { actor, .. } => {
                 task.action_parent(txn)?.ok_or("unbound keyword action")?;
                 scope.insert(*actor, kir::RefKind::Player);
@@ -679,16 +693,53 @@ fn validate_saved_step_results(
         address.path.clone_from(path);
         address.iterations.clone_from(iterations);
         let node = txn.node_at(&address)?.0;
-        let signature = node
-            .verb()
-            .and_then(kir::producer_signature)
-            .ok_or("result does not name an evaluated step")?;
         let order = txn.step_order(&address)?;
         if let Some(active) = active
             && order >= txn.step_order(active)?
         {
             return Err("step result does not precede current work".into());
         }
+        if node.projects_number() {
+            if !result.events.is_empty() || !result.objects.is_empty() || !result.players.is_empty()
+            {
+                return Err("numeric projection contains unrelated results".into());
+            }
+            let amount = result
+                .amount
+                .as_ref()
+                .and_then(Quantity::to_u32)
+                .ok_or("invalid numeric step result")?;
+            if node.called_choice() {
+                if amount > 1 {
+                    return Err("invalid called result".into());
+                }
+            } else if let Some(player) = node.repeated_flipper() {
+                // The terminating pass is a loss or the flipper has left.
+                let mut choice = path.clone();
+                choice.extend([0, 0]);
+                let pass = |i| {
+                    results
+                        .0
+                        .get(&(choice.clone(), vec![i]))
+                        .and_then(|r| r.amount.as_ref())
+                };
+                if amount >= REPEAT_LIMIT
+                    || (0..amount).any(|i| pass(i) != Some(&Quantity::from(1)))
+                    || match pass(amount) {
+                        Some(v) => *v != Quantity::zero(),
+                        None => txn.chooser(&address, player)?.is_some(),
+                    }
+                    || pass(amount + 1).is_some()
+                {
+                    return Err("invalid successful repeat count".into());
+                }
+            }
+            continue;
+        }
+        let signature = node
+            .verb()
+            .and_then(kir::producer_signature)
+            .ok_or("result does not name an evaluated step")?;
         if !signature.projections.contains(&StepRole::Objects) && !result.objects.is_empty() {
             return Err("step result has objects outside its projection".into());
         }

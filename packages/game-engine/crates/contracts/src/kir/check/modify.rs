@@ -412,7 +412,8 @@ impl Walk<'_, '_> {
             }
             Change::RemoveAllAbilities { .. } => Ok(()),
             // CR 205.1a, 305.7: resolving type replacement is not admitted.
-            Change::SetCardTypes { .. }
+            Change::AddSupertype { .. }
+            | Change::SetCardTypes { .. }
             | Change::RemoveCardTypes { .. }
             | Change::Subtypes {
                 family: SubtypeFamily::Land,
@@ -468,7 +469,7 @@ impl Walk<'_, '_> {
         };
         if let MoveSubject::Captured { objects: step, .. } = &subject
             && !matches!(self.steps.get(*step as usize), Some(Some(producer))
-                if producer.signature.verb == EvaluatedVerb::Damage)
+                if producer.signature.is_some_and(|s| s.verb == EvaluatedVerb::Damage))
         {
             return unaudited("move replacement requires a damage result");
         }
@@ -919,7 +920,8 @@ impl Walk<'_, '_> {
                 .steps
                 .get(*step as usize)
                 .and_then(Option::as_ref)
-                .is_some_and(|p| p.signature.verb == EvaluatedVerb::Continuous) =>
+                .and_then(|p| p.signature)
+                .is_some_and(|s| s.verb == EvaluatedVerb::Continuous) =>
             {
                 Ok(Tiers::EXECUTES)
             }

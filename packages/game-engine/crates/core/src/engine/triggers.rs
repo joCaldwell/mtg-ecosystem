@@ -134,6 +134,13 @@ pub enum TriggerOccurrenceId {
     ManaSpent(ManaSpentOccurrenceId),
     /// CR 602.2, 603.2c: one completed activation of a non-mana ability.
     Activation(ActivationOccurrenceId),
+    /// CR 705.2: the identity allocated to the settled random instruction.
+    Random(RandomOccurrenceId),
+}
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RandomOccurrenceId {
+    pub outcome: u64,
 }
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -581,13 +588,18 @@ impl EventBinding {
         })
     }
 
+    pub(super) fn binds(&self, role: EventObjectRole) -> bool {
+        self.objects.contains_key(&role)
+    }
+
     /// CR 603.10a: the pre-event observer's battlefield appearance, kept
     /// by the pending or stacked trigger even after the successor moves.
+    /// CR 701.54a: likewise the permanent an action chose, as chosen.
     pub(super) fn departure_facts(&self, role: EventObjectRole) -> Option<&ObjectBefore> {
         let facts = self.objects.get(&role)?.facts.as_ref();
         (matches!(
             role,
-            EventObjectRole::Died | EventObjectRole::LeftBattlefield
+            EventObjectRole::Died | EventObjectRole::LeftBattlefield | EventObjectRole::Chosen
         ) && facts.zone == Zone::Battlefield
             && facts.phased_out.is_none())
         .then_some(facts)
@@ -952,12 +964,20 @@ pub enum TriggerEventWitness {
         card: Option<Box<ObjectBefore>>,
         member: EventId,
     },
+    /// CR 705.2: only a called flip supplies this witness.
+    CoinFlip {
+        player: PlayerId,
+        won: bool,
+        controller_at_match: PlayerId,
+    },
     /// CR 701.25c-d: one player's completed keyword action.
     KeywordAction {
         player: PlayerId,
         action: mtg_contracts::kir::KeywordAction,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         participant: Option<Box<ObjectBefore>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        chosen: Option<ObjectId>,
         controller_at_match: PlayerId,
         member: EventId,
     },
@@ -1280,6 +1300,7 @@ impl TriggerEventWitness {
             Self::LandPlayed { movement, .. } => Some(movement.successor),
             Self::LifeGained { .. }
             | Self::Milled { .. }
+            | Self::CoinFlip { .. }
             | Self::Grouped { .. }
             | Self::AttackDeclared { .. }
             | Self::StepBegan { .. }
@@ -1366,6 +1387,14 @@ impl TriggerEventWitness {
                 },
                 Role::ZoneChangeSuccessor,
             ) => entrant,
+            // CR 701.54a: the permanent the action chose, where it was chosen.
+            (
+                Self::KeywordAction {
+                    chosen: Some(object),
+                    ..
+                },
+                Role::Chosen,
+            ) => return Some(appearance(*object, Zone::Battlefield)),
             (Self::SpellCast { cast }, Role::CastSpell) => &cast.spell,
             (Self::SpellCopied { copy }, Role::CastSpell) => &copy.spell,
             (
@@ -1570,6 +1599,7 @@ impl TriggerEventWitness {
             Self::CardDrawn { player, .. }
             | Self::LifeGained { player, .. }
             | Self::Discarded { player, .. }
+            | Self::CoinFlip { player, .. }
             | Self::KeywordAction { player, .. }
             | Self::LandPlayed { player, .. }
             | Self::Sacrificed { player, .. } => Some(*player),
@@ -2128,7 +2158,7 @@ pub enum EffectiveTriggerAbility {
     /// CR 114.4, 113.8: the `index`th triggered ability of the emblem its
     /// timestamp names, controlled by the emblem's owner (CR 109.4c).
     Emblem {
-        emblem: u64,
+        emblem: emblems::Emblem,
         index: u32,
     },
 }

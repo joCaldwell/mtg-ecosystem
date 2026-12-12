@@ -14,7 +14,7 @@
 //!             `hyb <W|U|B|R|G|life|2>,...`, `col <W|U|B|R|G>`, `cols <W,U,...>`,
 //!             `pick <i1,i2|->`, `pickc <c1,c2|->`, `pickp <s1,...>`, `ctype <Type>`, `mode <i1,...>`,
 //!             `order <i1,...>`, `orderc <c1,...>`, `inst <i>`, `add_cost <i|->`
-//!   Stepping: `pass [N]`, `choice`, `to <Step>`, `to_main <s>`, `to_turn <s>`, `to_choice`,
+//!   Stepping: `pass [N]`, `choice`, `to <Step>`, `to_main <s>`, `to_turn <s>`, `to_choice`, `to_pending`,
 //!             `atk <c>-><seat>,...|-`, `blk <b>-><a|->,...|-`, `dmg_dist <c>=<N>,...`,
 //!             `settle`, `settle_stack`, `settle_order`, `next_turn`, `concede <s>`, `restore`, `recover`,
 //!             `chk <expectation>`
@@ -887,6 +887,22 @@ fn run_cmd(g: &mut Game, raw: &str) {
         }
         "req" => _ = g.req(),
         "choice" => _ = g.next_choice(),
+        // Stop before trigger placement, even mid-instruction.
+        "to_pending" => {
+            for _ in 0..128 {
+                if !g.state.rules.pending_triggers.is_empty() {
+                    return;
+                }
+                match g.advance(Budget::new(1)) {
+                    Advance::Suspended { .. } => {}
+                    Advance::AwaitingDecision(d) if d.reason == Reason::Priority => {
+                        g.reply(&d, d.pass())
+                    }
+                    other => panic!("unexpected advance {other:?}"),
+                }
+            }
+            panic!("missing pending triggers");
+        }
         "to_choice" => {
             advance_auto(g, |_, d| {
                 !matches!(

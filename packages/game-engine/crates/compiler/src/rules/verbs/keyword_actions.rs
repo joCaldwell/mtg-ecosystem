@@ -364,7 +364,7 @@ pub(super) fn explore(
     };
     let once = Node::Perform {
         actor,
-        object,
+        participant: object,
         action: kir::KeywordAction::Explore,
         body: Box::new(body),
     };
@@ -432,7 +432,7 @@ pub(super) fn connive(
     } else {
         Node::Perform {
             actor,
-            object,
+            participant: object,
             action: kir::KeywordAction::Connive,
             body: Box::new(body),
         }
