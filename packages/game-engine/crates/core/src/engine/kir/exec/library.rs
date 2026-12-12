@@ -54,6 +54,11 @@ pub enum EntryQuestion {
         entrant: ObjectId,
         cards: Vec<ObjectId>,
     },
+    /// CR 508.4: what an entrant put onto the battlefield attacking attacks.
+    Attack {
+        entrant: ObjectId,
+        defenders: Vec<AttackDefender>,
+    },
 }
 
 /// The answer to one [`EntryQuestion`].
@@ -63,6 +68,7 @@ pub enum EntryAnswer {
     Attach { host: AttachmentHost },
     Pay { pays: bool },
     Reveal { card: Option<ObjectId> },
+    Attack { defender: AttackDefender },
 }
 
 /// CR 701.20a, 614.12: each asked entrant's reveal, `None` when declined.
@@ -191,7 +197,7 @@ impl RulesTxn {
         cause: BatchCause,
         payer: Option<PlayerId>,
         entering: &[(ObjectId, Option<AttachmentHost>)],
-        tapped: bool,
+        entry: (bool, Option<EntryAttack>),
         counters: &[(CounterKind, Quantity)],
         foreign: Option<PlayerId>,
         paid: &[(ObjectId, bool)],
@@ -199,7 +205,7 @@ impl RulesTxn {
         extra: Vec<ProposedEvent>,
     ) -> Result<CommittedBatch, String> {
         commit_entry_group(
-            self, cause, payer, entering, tapped, counters, foreign, paid, revealed, extra,
+            self, cause, payer, entering, entry, counters, foreign, paid, revealed, extra,
         )
     }
 
@@ -729,7 +735,7 @@ fn commit_entry_group(
     cause: BatchCause,
     payer: Option<PlayerId>,
     entering: &[(ObjectId, Option<AttachmentHost>)],
-    tapped: bool,
+    (tapped, attacking): (bool, Option<EntryAttack>),
     counters: &[(CounterKind, Quantity)],
     foreign: Option<PlayerId>,
     paid: &[(ObjectId, bool)],
@@ -792,6 +798,7 @@ fn commit_entry_group(
             || tapped
             || host.is_some()
             || !counters.is_empty()
+            || attacking.is_some()
         {
             overrides.push((
                 *object,
@@ -801,6 +808,7 @@ fn commit_entry_group(
                     attached_to: *host,
                     accepted: (!tapped && choice.is_some()).then_some(accepted),
                     counters,
+                    attacking,
                     manifested: false,
                 },
             ));
@@ -861,6 +869,37 @@ fn entry_question_decision(
         EntryQuestion::Reveal { entrant, cards } => {
             txn.entry_reveal_decision(player, shown.then_some(entrant), &cards)
         }
+        EntryQuestion::Attack { entrant, defenders } => {
+            let subject = shown.then_some(Candidate::Object { object: entrant });
+            let first = u32::from(shown);
+            let mut candidates: Vec<_> = subject.into_iter().collect();
+            candidates.extend(
+                defenders
+                    .iter()
+                    .map(|defender| match defender.planeswalker {
+                        Some(object) => Candidate::Object { object },
+                        None => Candidate::Player {
+                            player: defender.player,
+                        },
+                    }),
+            );
+            txn.decision(
+                player,
+                Reason::AttackDestination,
+                candidates,
+                Shape::Pick {
+                    slots: vec![Slot {
+                        role: SlotRole::Choice,
+                        subject: shown.then_some(0),
+                        allowed: (first..first + defenders.len() as u32).collect(),
+                        min: 1,
+                        max: 1,
+                        repeat: false,
+                    }],
+                    rules: vec![],
+                },
+            )
+        }
     }
 }
 fn entry_question_answer(
@@ -885,6 +924,20 @@ fn entry_question_answer(
         EntryQuestion::Reveal { cards, .. } => EntryAnswer::Reveal {
             card: RulesTxn::entry_reveal_answer(input, cards)?,
         },
+        EntryQuestion::Attack { defenders, .. } => {
+            let defender = match *input.one()? {
+                Candidate::Object { object } => {
+                    defenders.iter().find(|d| d.planeswalker == Some(object))
+                }
+                Candidate::Player { player } => defenders
+                    .iter()
+                    .find(|d| d.planeswalker.is_none() && d.player == player),
+                _ => return Err("expected an attack destination".into()),
+            };
+            EntryAnswer::Attack {
+                defender: *defender.ok_or("attack destination is not offered")?,
+            }
+        }
     })
 }
 fn entry_answer_offered(question: &EntryQuestion, answer: &EntryAnswer) -> bool {
@@ -893,6 +946,9 @@ fn entry_answer_offered(question: &EntryQuestion, answer: &EntryAnswer) -> bool 
         (EntryQuestion::Pay { .. }, EntryAnswer::Pay { .. }) => true,
         (EntryQuestion::Reveal { cards, .. }, EntryAnswer::Reveal { card }) => {
             card.is_none_or(|card| cards.contains(&card))
+        }
+        (EntryQuestion::Attack { defenders, .. }, EntryAnswer::Attack { defender }) => {
+            defenders.contains(defender)
         }
         _ => false,
     }

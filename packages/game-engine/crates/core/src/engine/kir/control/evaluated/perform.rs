@@ -507,6 +507,7 @@ fn perform_step(
                 controller,
                 token,
                 tapped,
+                attacking,
                 ..
             },
         ) => {
@@ -517,19 +518,22 @@ fn perform_step(
             else {
                 return txn.complete_evaluated(&task, None, [empty]);
             };
+            let attacking = txn.evaluated_entry_attack(&task, attacking)?;
             let quantities = players
                 .into_iter()
-                .map(|creator| (creator, amount.clone()))
+                .map(|creator| (creator, amount.clone(), attacking))
                 .collect();
             perform_tokens(txn, &task, quantities, token, tapped, block)
         }
         _ => Err("unsupported evaluated distribution".into()),
     }
 }
+/// CR 111.1, 608.2c: each creator's tokens, with what they enter
+/// attacking (CR 508.4) as its own member's step read it.
 pub(super) fn perform_tokens(
     txn: &mut RulesTxn,
     task: &Task,
-    quantities: Vec<(PlayerId, Quantity)>,
+    quantities: Vec<(PlayerId, Quantity, Option<EntryAttack>)>,
     token: &kir::TokenSpec,
     tapped: bool,
     block: u32,
@@ -541,33 +545,72 @@ pub(super) fn perform_tokens(
     };
     // CR 111.1, 608.2b, 707.2: a copy reads its original as the step is
     // performed; a target or chosen original that left, or a target that
-    // became illegal, is not copied. CR 608.2h, 400.7: the ability's own
-    // source is copied as it last existed once it has left, even if it
-    // returned as a new object (`token_copy_view`). The checker admits a
-    // copy for its one controller only.
+    // became illegal, is not copied. CR 608.2h, 400.7: an original a
+    // reference names (the source, its host, the trigger event's object) is
+    // copied as it last existed on the battlefield once it has left, even if
+    // it returned as a new object (`token_copy_view`); with no such facts
+    // nothing is copied. The checker admits a copy for its one controller
+    // only.
     let spec = match token {
-        mtg_contracts::kir::TokenSpec::Copy { original } => {
+        mtg_contracts::kir::TokenSpec::Copy {
+            original,
+            exceptions,
+        } => {
+            use mtg_contracts::kir::Ref;
             if quantities.len() != 1 {
                 return Err("token copy names one creator".into());
             }
-            match txn.evaluated_object(task, original)? {
-                Resolved::Present(object)
+            let object = match original {
+                Ref::EventObject { role } => txn
+                    .entry(txn.kernel_root()?.stack_id)?
+                    .kind
+                    .event_binding()?
+                    .captured_object_at_match(*role),
+                _ => match txn.evaluated_object(task, original)? {
+                    Resolved::Present(object) => Some(object),
+                    Resolved::Absent(_) => None,
+                },
+            };
+            match object {
+                Some(object)
                     if txn.is_battlefield_object(object)
-                        || matches!(original, mtg_contracts::kir::Ref::Source) =>
+                        || matches!(
+                            original,
+                            Ref::Source | Ref::AttachedTo | Ref::EventObject { .. }
+                        ) && txn.token_copy_view(object).is_ok() =>
                 {
-                    TokenCreationSpec::Copy { original: object }
+                    TokenCreationSpec::Copy {
+                        original: object,
+                        exceptions: exceptions.clone(),
+                    }
                 }
-                Resolved::Present(_) | Resolved::Absent(_) => {
-                    return txn.complete_evaluated(task, None, [empty]);
-                }
+                _ => return txn.complete_evaluated(task, None, [empty]),
             }
         }
-        token => TokenCreationSpec::Recipe {
-            token: Box::new(token.clone()),
+        // CR 608.2h: a computed power or toughness is determined once, as
+        // the tokens are created; CR 107.2: a number that can't be
+        // determined is 0.
+        mtg_contracts::kir::TokenSpec::Recipe(recipe) if !recipe.evaluated() => {
+            let stat = |amount: &Option<Amount>| -> Result<Quantity, String> {
+                Ok(match amount {
+                    Some(amount) => match txn.evaluated_amount(task, amount)? {
+                        Resolved::Present(value) => value,
+                        Resolved::Absent(_) => Quantity::zero(),
+                    },
+                    None => Quantity::zero(),
+                })
+            };
+            let (power, toughness) = (stat(&recipe.power)?, stat(&recipe.toughness)?);
+            TokenCreationSpec::Recipe {
+                token: Box::new(recipe.with_stats(power, toughness)),
+            }
+        }
+        mtg_contracts::kir::TokenSpec::Recipe(recipe) => TokenCreationSpec::Recipe {
+            token: Box::new(recipe.clone()),
         },
     };
     let cause = txn.instruction_cause(txn.kernel_root()?, block)?;
-    let actuals = txn.create_evaluated_tokens(quantities, spec, tapped, (cause, &task.path))?;
+    let actuals = txn.create_evaluated_tokens(quantities, spec, tapped, (cause, task))?;
     // CR 111.1, 614.1: the step's objects are the tokens it
     // created, however many a replacement made, and its events are their
     // creations (CR 603.12: "When you do" reads the first).

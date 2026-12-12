@@ -247,6 +247,10 @@ state_layout! {
         graveyards: Shared<[Vec<ObjectId>; 4]>,
         combat: Vec<Attacker>,
         combat_declared: bool,
+        /// CR 508.8: a creature was put onto the battlefield attacking this
+        /// combat, so the declare blockers and combat damage steps happen.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        combat_entrants: bool,
         /// CR 508.6, 702.121a: the players attacked directly by declared
         /// attackers this combat, in seat order.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]

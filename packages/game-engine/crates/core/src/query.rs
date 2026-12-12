@@ -84,6 +84,11 @@ pub trait ObjectFacts {
     fn attacking(&self) -> Tri;
     /// CR 506.4: a blocker stays a blocking creature after its attacker leaves.
     fn blocking(&self) -> Tri;
+    /// CR 509.1h: an unblocked attacking creature. Only the rules core's
+    /// live reader knows it.
+    fn unblocked(&self) -> Tri {
+        Tri::Unknown
+    }
     /// CR 122.1: known battlefield counter balances. None means hidden facts.
     fn counters(&self, _kind: Option<&CounterKind>) -> Option<Quantity> {
         None
@@ -297,6 +302,7 @@ pub fn matches_atom(object: &impl ObjectFacts, you: PlayerId, atom: &Atom) -> Tr
         Atom::Tapped => object.tapped().into(),
         Atom::Untapped => (!object.tapped()).into(),
         Atom::Attacking => object.attacking(),
+        Atom::Unblocked => object.unblocked(),
         Atom::Blocking => object.blocking(),
         Atom::Token => object.is_token().into(),
         Atom::NotToken => (!object.is_token()).into(),

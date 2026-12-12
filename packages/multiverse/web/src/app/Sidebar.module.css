@@ -185,38 +185,22 @@
 .account {
   --avatar-size: var(--h-md);
   display: flex;
-  position: relative;
-  isolation: isolate;
   align-items: center;
   flex: none;
-  min-width: 0;
-  min-height: var(--tap);
-  margin: auto var(--s-4) var(--s-4);
-  padding: var(--s-3);
-  border-radius: var(--r-lg);
-  color: var(--text);
+  gap: var(--s-3);
+  margin: var(--s-4) var(--s-5);
 }
-.account:hover { background: var(--hover); }
 .person {
   display: flex;
   align-items: center;
+  flex: 1;
   min-width: 0;
   gap: var(--s-4);
   padding: var(--s-2) var(--s-3);
   border-radius: var(--r-md);
+  color: var(--text);
 }
-.banner {
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  object-position: var(--art-position);
-  border-radius: inherit;
-}
-.account:has(.banner:not([hidden])) { min-height: 4.5rem; align-items: end; }
-.banner:not([hidden]) + .person { background: var(--glass-hover); backdrop-filter: var(--glass-filter); }
-.account:hover .banner + .person { background: var(--glass-solid); }
-.account .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.collapsed .account { justify-content: center; padding-inline: 0; }
+.person:hover { background: var(--hover); }
+.person .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.collapsed .account { flex-direction: column; }
+.inDrawer .person { min-height: var(--tap); }

@@ -132,6 +132,8 @@ use crate::resolution::{
 use crate::rules::{each_other_player, listed_player_group};
 
 mod discourse;
+mod groups;
+use groups::{SpellMention, spell_mentions};
 mod object_evidence;
 use discourse::{Anaphor, Candidate, Named, PlayerAnaphor, PlayerRow, Pronoun};
 
@@ -231,7 +233,7 @@ fn face_account(source: &SourceFace, face: &ParseResult) -> Result<Proof<FaceAcc
             .filter(|c| c.block != block)
             .cloned()
             .collect();
-        let earlier = spell_targets(typed_blocks, block);
+        let earlier = spell_mentions(typed_blocks, block);
         let mut refs = match refs(
             &paths,
             &tree,
@@ -298,56 +300,6 @@ struct Choice {
     block: usize,
     step: String,
     category: String,
-}
-
-/// CR 601.2c, 608.2c: a single target an earlier paragraph of the same
-/// spell ability announced. An ability word has no rules meaning
-/// (CR 207.2c), so a later paragraph's anaphor may name it.
-pub(super) struct SpellTarget {
-    pub(super) selection: String,
-    pub(super) cls: Option<ast::ObjectFilterCls>,
-    pub(super) types: Vec<String>,
-}
-
-/// The single targets `abilities[..block]` announce, when every block of
-/// the face is a paragraph of one spell ability, none modal (CR 700.2), and
-/// none before `block` moves or destroys an object (CR 400.7).
-fn spell_targets(abilities: &[ast::Ability], block: usize) -> Vec<SpellTarget> {
-    let mut modal = false;
-    for ability in abilities {
-        ability.visit_steps(|_, step| modal |= matches!(step, ast::Effect::Modal(_)));
-    }
-    if modal
-        || !abilities
-            .iter()
-            .all(|ability| matches!(ability, ast::Ability::Spell(_)))
-    {
-        return vec![];
-    }
-    let (mut moves, mut targets) = (false, vec![]);
-    for ability in &abilities[..block] {
-        ability.visit_steps(|_, step| {
-            moves |= object_evidence::blocks_prior_object(step)
-                || matches!(step, ast::Effect::Destroy(_) | ast::Effect::MoveZone(_));
-        });
-        ability.visit_operands(|_, node| {
-            if let ast::AbilityNode::Object(ast::ObjectRef::Target(target)) = node
-                && target.up_to != Some(true)
-                && matches!(target.count.as_ref(), ast::Amount::Fixed(n) if n.value == 1)
-                && let Some(selection) = &target.selection_id
-                && !targets
-                    .iter()
-                    .any(|t: &SpellTarget| t.selection == *selection)
-            {
-                targets.push(SpellTarget {
-                    selection: selection.clone(),
-                    cls: target.filter.cls,
-                    types: target.filter.types.clone().unwrap_or_default(),
-                });
-            }
-        });
-    }
-    if moves { vec![] } else { targets }
 }
 
 /// CR 614.12, 607.2d: the choices "as this enters" abilities make, which the
@@ -1673,8 +1625,8 @@ struct Walker<'a> {
     delayed: Vec<String>,
     /// The face's entry choices other blocks make.
     linked: &'a [Choice],
-    /// Targets earlier paragraphs of this spell announced.
-    earlier: &'a [SpellTarget],
+    /// Targets and groups earlier paragraphs of this spell named.
+    earlier: &'a [SpellMention<'a>],
     /// The one object the face's spell additional cost records.
     cost_object: Option<&'a CostObject>,
     /// The choices this block's instructions made so far.
@@ -2127,7 +2079,7 @@ fn refs(
     permanent: bool,
     x_cost: bool,
     linked: &[Choice],
-    earlier: &[SpellTarget],
+    earlier: &[SpellMention<'_>],
     cost_object: Option<&CostObject>,
 ) -> Proof<Vec<RefEntry>> {
     let typed = paths.ability("").ok_or_else(|| no("block:kind"))?;

@@ -10,8 +10,8 @@
 //! - A random pick binds that many battlefield objects (CR 608.2d), as
 //!   many as possible, and the step after it reads "the rest" of its pool.
 //!
-//! Another roller, die count, planar die (CR 706.7, 901.9), adjusted,
-//! ignored or chosen result (CR 706.2, 706.6), unbounded or overlapping
+//! Another roller, die count, planar die (CR 706.7, 901.9), optional,
+//! ignored or chosen result (CR 706.2, 706.6), invalid or overlapping
 //! row, a pick from another zone and an "up to" pick reject under
 //! `verb:roll-dice:<detail>` or `verb:choose-random:<detail>`.
 //!
@@ -40,7 +40,7 @@ pub(super) fn die(
     reads_only(
         s,
         if table {
-            &["who", "die", "count", "table"]
+            &["who", "die", "count", "table", "adjustments"]
         } else {
             &["who", "die", "count"]
         },
@@ -87,6 +87,28 @@ pub(super) fn table(
     if !last {
         return Err(reject_roll("following_steps"));
     }
+    // CR 706.2: only a required additive count read again by this table.
+    // Capture before the roll so every row sees the original cards.
+    let counted = match roll.adjustments.as_deref() {
+        None => None,
+        Some([adjustment])
+            if adjustment.operation == ast::EffectRollDiceAdjustmentsItemOperation::Add =>
+        {
+            let ast::Amount::Count(count) = &*adjustment.amount else {
+                return Err(reject_roll("adjustment_amount"));
+            };
+            let path =
+                crate::references::step_path(s).ok_or_else(|| reject_roll("adjustment_scope"))?;
+            let id = cx
+                .vars
+                .named(&format!("{path}/adjustments/0/amount/of"))
+                .ok_or_else(|| reject_roll("adjustment_scope"))?;
+            let set =
+                graveyard_filter(cx, &count.of)?.ok_or_else(|| reject_roll("adjustment_zone"))?;
+            Some((id, set))
+        }
+        _ => return Err(reject_roll("adjustments")),
+    };
     let die = cx.vars.bind();
     let var = die.id();
     let mut covered: Vec<(u32, u32)> = Vec::with_capacity(rows.len());
@@ -109,14 +131,15 @@ pub(super) fn table(
             cmp,
             right: Amount::fixed(i64::from(face)),
         };
-        let mut conditions = if low == high {
+        let open = matches!(&*row.range, ast::DiceRange::Variant2(r) if r.range == ast::DiceRangeVariant2Range::AtLeast);
+        let mut conditions = if low == high && !open {
             vec![compare(kir::Cmp::Exactly, low)]
         } else {
             let mut bounds = vec![];
             if low > 1 {
                 bounds.push(compare(kir::Cmp::AtLeast, low));
             }
-            if high < sides {
+            if high < sides || (counted.is_some() && !open) {
                 bounds.push(compare(kir::Cmp::AtMost, high));
             }
             bounds
@@ -141,15 +164,28 @@ pub(super) fn table(
     } else {
         kir::Node::Seq(branches)
     };
+    let modifier = counted.as_ref().map(|(id, _)| Amount::Count {
+        set: SetExpr::Pool {
+            pool: Ref::BoundVar { id: *id },
+        },
+    });
+    let roll = kir::Node::Choose {
+        var,
+        chooser: kir::ChoiceBy::Random { player },
+        domain: kir::ChoiceDomain::Value {
+            kind: kir::ValueDomain::Die { sides, modifier },
+        },
+        body: Box::new(body),
+    };
     Ok(Instruction::Kernel {
         source_block: cx.source_block,
-        node: kir::Node::Choose {
-            var,
-            chooser: kir::ChoiceBy::Random { player },
-            domain: kir::ChoiceDomain::Value {
-                kind: kir::ValueDomain::Die { sides },
+        node: match counted {
+            Some((var, set)) => kir::Node::BindObjects {
+                var,
+                set,
+                body: Box::new(roll),
             },
-            body: Box::new(body),
+            None => roll,
         },
     })
 }

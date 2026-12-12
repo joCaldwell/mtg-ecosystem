@@ -7,8 +7,9 @@ impl RulesTxn {
         task: &Task,
         progress: &StepProgress,
         verb: &Verb,
+        resumed: bool,
     ) -> Result<(), String> {
-        validate_sequence(self, task, progress, verb)
+        validate_sequence(self, task, progress, verb, resumed)
     }
 
     /// The saved task a suspended draw or specialist transaction resumes.
@@ -132,11 +133,14 @@ fn validate_member_draws(
     Ok(())
 }
 
+/// `resumed`: the current frame resumes this task, which may then hold its
+/// last recorded draw before advancing past it (CR 702.94a).
 fn validate_sequence(
     txn: &RulesTxn,
     task: &Task,
     progress: &StepProgress,
     verb: &Verb,
+    resumed: bool,
 ) -> Result<(), String> {
     let StepProgress::Sequence {
         players,
@@ -185,7 +189,7 @@ fn validate_sequence(
             || (index < *at && txn.is_live(row.player) && count != Some(&row.attempted))
             || progress.is_some_and(|p| !p.valid())
             || (children && (index != *at || row.attempted == Quantity::zero()))
-            || (index == *at && count == Some(&row.attempted) && !children)
+            || (index == *at && count == Some(&row.attempted) && !children && !resumed)
             || (index > *at && count.is_some())
         {
             return Err("invalid draw sequence prefix".into());
@@ -378,6 +382,23 @@ fn validate_step_address(txn: &RulesTxn, task: &Task) -> Result<(), String> {
     prefix.path.clear();
     for &index in &task.path {
         match txn.node_at(&prefix)?.0 {
+            Node::BindObjects { var, .. } => {
+                let zone = txn
+                    .counted_zone(task, *var)?
+                    .ok_or("missing counted zone")?;
+                let Some(Binding::Objects(objects)) = task.bindings.get(var) else {
+                    return Err("missing counted binding".into());
+                };
+                if scope.insert(*var, kir::RefKind::Pool).is_some()
+                    || !objects.windows(2).all(|w| w[0].card < w[1].card)
+                    || objects.iter().any(|id| {
+                        !crate::engine::resolution_triggers::valid_capture_incarnation(txn, *id)
+                            || txn.current(*id).is_ok_and(|o| o.zone != zone)
+                    })
+                {
+                    return Err("invalid counted binding".into());
+                }
+            }
             Node::ForEach { var, over, .. } => {
                 if matches!(
                     over,
@@ -421,12 +442,12 @@ fn validate_step_address(txn: &RulesTxn, task: &Task) -> Result<(), String> {
                 var,
                 domain:
                     ChoiceDomain::Value {
-                        kind: kir::ValueDomain::Die { sides },
+                        kind: kir::ValueDomain::Die { sides, modifier },
                     },
                 ..
             } => {
-                if !matches!(task.bindings.get(var), Some(Binding::Die { sides: held, value })
-                    if held == sides && (1..=*sides).contains(value))
+                if !matches!(task.bindings.get(var), Some(Binding::Die { natural, value })
+                    if (1..=*sides).contains(natural) && *value == super::random_choice::die_result(task, *natural, modifier.as_ref())?)
                 {
                     return Err("invalid die roll binding".into());
                 }

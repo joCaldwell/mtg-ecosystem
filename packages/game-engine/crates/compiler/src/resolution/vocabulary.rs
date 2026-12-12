@@ -87,6 +87,7 @@ pub struct ResolvedRefTarget {
 #[serde(deny_unknown_fields)]
 pub struct ResolvedRefSpellTarget {
     pub selection: String,
+    pub plural: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
@@ -114,6 +115,9 @@ pub struct ResolvedRefEventPlayer {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize, Serialize)]
 pub enum StepResultRole {
+    /// The public set an instruction acted on or counted, by operand path.
+    #[serde(rename = "group")]
+    Group,
     #[serde(rename = "player")]
     Player,
     #[serde(rename = "choice")]

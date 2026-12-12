@@ -260,6 +260,12 @@ fn continuous_kind(
         // CR 608.2b: only the announced objects still legal, every member
         // of a variable occurrence included.
         SetExpr::Targets { slots } => txn.legal_kernel_object_targets(frame, slots)?,
+        SetExpr::EventMembers { role } => {
+            let StackKind::Triggered { witness, .. } = &entry.kind else {
+                return Err("event members outside a triggered ability".into());
+            };
+            witness.live_event_members(txn, *role)?
+        }
         _ => return Err("unexpected continuous effect operand".into()),
     };
     // CR 208.3a, 611.2c: capture the permanent even when it has no P/T.
@@ -428,7 +434,10 @@ fn copy_effect(
                     gained.push(ability);
                 }
             }
-            CopyException::Types { .. } | CopyException::Keywords { .. } => {
+            CopyException::Types { .. }
+            | CopyException::Keywords { .. }
+            | CopyException::Subtypes { .. }
+            | CopyException::BasePowerToughness { .. } => {
                 return Err("a resolved copy changes no characteristics".into());
             }
         }

@@ -593,6 +593,12 @@ fn settle_found_cards(
         destination,
         Destination::Battlefield { tapped: true, .. } | Destination::OneTappedRestOwnerHand
     );
+    let attacking = match destination {
+        Destination::Battlefield { attacking, .. } => {
+            txn.evaluated_entry_attack(task, attacking.as_ref())?
+        }
+        _ => None,
+    };
     let split_hand = if *destination == Destination::OneTappedRestOwnerHand {
         RulesTxn::search_hand_cards(destination, found)
     } else {
@@ -631,7 +637,7 @@ fn settle_found_cards(
             cause,
             Some(player),
             &entering,
-            tapped,
+            (tapped, attacking),
             &[],
             None,
             &answers.paid,

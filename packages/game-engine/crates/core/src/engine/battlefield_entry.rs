@@ -53,6 +53,8 @@ pub(super) struct EntryModifiers<'a> {
     pub(super) attached_to: Option<AttachmentHost>,
     pub(super) resolving_spell: Option<StackId>,
     pub(super) effects: EntryEffects,
+    /// CR 508.4: the entrant enters attacking.
+    pub(super) attacking: Option<EntryAttack>,
     /// CR 701.40a: the entrant is manifested, entering face down.
     pub(super) manifested: bool,
 }

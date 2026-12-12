@@ -764,7 +764,26 @@ impl EventPattern {
     /// appearance in this role.
     pub(super) fn supplies_battlefield_members(&self, role: EventObjectRole) -> bool {
         self.alternatives().all(|event| {
-            matches!(event, Self::Grouped { pattern, .. } if pattern.supplies_battlefield_object(role))
+            match event {
+                Self::Grouped { pattern, .. } => pattern.supplies_battlefield_object(role),
+                // CR 508.1m: the whole declaration, without partitioning
+                // or filtering the attackers by controller or destination.
+                Self::AttackDeclaration {
+                    attackers,
+                    defender: None,
+                    per_defender: false,
+                    ..
+                } => {
+                    role == EventObjectRole::Attacked
+                        && matches!(
+                            attackers.0.as_slice(),
+                            [] | [Atom::Type {
+                                kind: CardKind::Creature
+                            }]
+                        )
+                }
+                _ => false,
+            }
         })
     }
 
@@ -1112,6 +1131,7 @@ fn event_atom(atom: &Atom, depth: usize, reads: ObjectReads) -> Result<(), KirEr
         | Atom::OwnedBy { .. }
         | Atom::SharesValue { .. }
         | Atom::Attacking
+        | Atom::Unblocked
         | Atom::Blocking
         | Atom::Counters { .. }
         | Atom::Equipped

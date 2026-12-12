@@ -83,6 +83,27 @@ fn arcane_x_and_the_identity_of_the_blocking_creature() {
 fn a_later_paragraph_names_an_earlier_target_or_the_latest_object() {
     run_cases(&[
         (
+            "the addendum grants vigilance and counters to the original recipients",
+            &[record!("97435e03-2fff-4fe0-8fa9-69ab0a046a33")],
+            "0H Unbreakable Formation; 0B Plains*3; 0B Grizzly Bears*2; 1B Grizzly Bears; libs Plains*5",
+            "play 0 pay=1..=3 check",
+            "pt 4=3/3; has_kw 4=Indestructible; has_kw 5=Vigilance; ctr 6:+1=0; no_kw 6=Vigilance",
+        ),
+        (
+            "both targets skip untapping even when one taps in response",
+            &[record!("9e3fd1e9-7db6-40de-b1de-cd8cc9f60590")],
+            "0H Send to Sleep; 0B Island*2; 0G Giant Growth*2; 1B Grizzly Bears; 1B Llanowar Elves; libs Forest*5",
+            "cast 0; t 5,6; pay 1,2; pass; mana 6; settle; to_main 1",
+            "tap 5=y; tap 6=y",
+        ),
+        (
+            "declared attackers across defenders share the pump",
+            &[record!("57e4a1c0-4218-4a07-88e7-d6083884c2b6")],
+            "step=BeginCombat; 0B Champions from Beyond; 0B Grizzly Bears*9; libs Island*5",
+            "atk 1->1,2->2,3->1,4->1,5->1,6->1,7->1,8->1; choice; order 0,1; choice; pick -; choice; order 0,1; settle",
+            "pt 1=6/6; pt 8=6/6; pt 9=2/2; hand 0=1",
+        ),
+        (
             // CR 207.2c, 601.2c: the ability word's paragraph names the spell's target.
             "dispatch exiles the target with metalcraft",
             &[DISPATCH],
@@ -106,4 +127,26 @@ fn a_later_paragraph_names_an_earlier_target_or_the_latest_object() {
             "zone 4=E; pt 3=5/3",
         ),
     ]);
+
+    // CR 608.2h: recover between draws, while the counted set is still bound.
+    let mut g = setup(
+        &[
+            record!("bc72d463-8818-4c19-bd5a-f47841d1adb0"),
+            record!("9b9a10ff-5a5d-4df8-88aa-18d84ff9117c"),
+        ],
+        "0H Gird for Battle; 0B Plains; 0B Grizzly Bears*3; 0H Inspiring Call; 0B Forest*3; libs Forest*5",
+    );
+    exec(
+        &mut g,
+        "cast 0; t 2,3; pay 1; settle; play 5 pay=6..=8 prio; pass 4",
+    );
+    assert!((0..100).any(
+        |_| matches!(g.advance(Budget::new(1)), Advance::Suspended { .. })
+            && g.hand_cards(0).len() == 1
+    ));
+    exec(&mut g, "recover; settle");
+    check(
+        &g,
+        "hand 0=2; has_kw 2=Indestructible; has_kw 3=Indestructible; no_kw 4=Indestructible",
+    );
 }

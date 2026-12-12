@@ -26,7 +26,7 @@ Kind: Architecture.
 ## Responsive layout and navigation
 
 - Narrow screens and touch tablets use touch targets; the sheet is the touch form.
-- The black rail pairs icons with labels, highlights the current row and keeps ivory counts. Deck shortcuts follow, with the avatar and handle over the optional banner at the foot. A phone has a top bar (mark, section, Inbox count) and bottom tabs: Home, Decks, Browse, Groups, Play.
+- The black rail pairs icons with labels, highlights the current row and keeps ivory counts. Deck shortcuts follow, with the avatar, handle and sign-out action at the foot. A phone has a top bar (mark, section, Inbox count) and bottom tabs: Home, Decks, Browse, Groups, Play.
 - Single-level folders, their order and expansion are private owner preferences shared by the rail and My decks. Search reveals collapsed matches temporarily. Filing any deck, including an archived one, leaves its data and sharing unchanged. Removing a folder keeps its decks.
 - Nav order: Home, My decks, Browse, Playgroups, Play, Inbox, Memories, Activity, Settings, then decks. Playgroups shows once you are in one or invited; Inbox while something waits; Memories and Activity once an agent is connected or they hold something; the open page keeps its item. Signed out, the rail is Home, Browse, Play and Sign in.
 - Deck panel views follow the same rule: Memories with an agent or content; Power, Checks and History once the deck holds more than its commander.

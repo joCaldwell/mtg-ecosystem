@@ -679,6 +679,13 @@ fn skips_on_absent_target(node: &kir::Node) -> bool {
 fn batch_group_node(node: &kir::Node, count: usize) -> bool {
     match node {
         kir::Node::Do(verb) => verb.batches_targets(count),
+        // CR 608.2b: the condition cannot read an absent target. Its
+        // body must consume the same whole occurrence as an unguarded batch.
+        kir::Node::If {
+            condition,
+            then,
+            otherwise: None,
+        } if kir::target_free_condition(condition) => batch_group_node(then, count),
         kir::Node::Optional { chooser, node } if chooser.is_you() => {
             matches!(node.as_ref(), kir::Node::Do(verb @ kir::Verb::Destroy { .. }) if verb.batches_targets(count))
         }
@@ -739,11 +746,18 @@ fn validate_target_bindings(
                 .filter_map(|Instruction::Kernel { node, .. }| {
                     (!kir::target_slots(node).is_empty()).then_some(node)
                 });
+        let first = targeted.next();
+        let followup = targeted.next();
         if !matches!(p.targets.as_slice(), [spec] if matches!(
             spec.domain,
                 TargetDomain::BattlefieldPermanent
                 | TargetDomain::ControlledBattlefieldPermanent
-        )) || !targeted.next().is_some_and(|node| node.batches_targets(1))
+        )) || !first.is_some_and(|node| node.batches_targets(1))
+            || followup.is_some_and(|node| {
+                !(matches!(p.variable_target_count(), Some(kir::VariableTargetCount::X))
+                    && matches!(node, kir::Node::If { .. })
+                    && batch_group_node(node, 1))
+            })
             || targeted.next().is_some()
         {
             return cell("target", "variable_count_requires_one_batch_occurrence");
@@ -1272,10 +1286,7 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
     if a.program.instructions.iter().any(is_entry_effect_move) {
         return cell("activated", "entry_effect_move_requires_graveyard_source");
     }
-    if a.functioning_zone == FunctioningZone::Hand {
-        if !hand_discard_activation(a) {
-            return cell("activated", "hand");
-        }
+    if a.functioning_zone == FunctioningZone::Hand && hand_discard_activation(a) {
         return program(
             &a.program,
             Context::Activated,
@@ -1284,15 +1295,18 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
             false,
         );
     }
-    if a.functioning_zone != FunctioningZone::Battlefield
-        || !matches!(
-            d.characteristics.kind,
-            CardKind::Creature
-                | CardKind::Artifact
-                | CardKind::Enchantment
-                | CardKind::Land
-                | CardKind::Planeswalker
-        )
+    // CR 113.6, 602.2a: any other hand ability (CR 702.49a's ninjutsu among
+    // them) is checked as a permanent's is, from its hand source.
+    if a.functioning_zone != FunctioningZone::Hand
+        && (a.functioning_zone != FunctioningZone::Battlefield
+            || !matches!(
+                d.characteristics.kind,
+                CardKind::Creature
+                    | CardKind::Artifact
+                    | CardKind::Enchantment
+                    | CardKind::Land
+                    | CardKind::Planeswalker
+            ))
     {
         return cell("activated", "source");
     }
@@ -2653,11 +2667,7 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
         }
         .validate_static(d)?;
     }
-    activation_surfaces(d)?;
-    u32::try_from(d.triggered.len()).map_err(|_| "trigger ability index limit")?;
-    for a in &d.triggered {
-        triggered(d, a)?;
-    }
+    ability_surfaces(d)?;
     for a in d.granted_triggered() {
         if a.functioning_zone == FunctioningZone::Exile {
             triggered(d, a)?;
@@ -2665,13 +2675,12 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
             triggered_mana_body(a)?;
         }
     }
-    mana_spent_triggers(d)?;
     Ok(())
 }
 
-/// CR 111.3, 602.2, 605.3: a predefined token's abilities use the same
-/// decision and resolution surfaces as abilities on printed permanents.
-pub(in crate::kir) fn activation_surfaces(d: &Definition) -> Result<(), String> {
+/// CR 602.2, 603.1, 605.3: the decision and resolution surfaces of a face's
+/// own mana, activated and triggered abilities.
+pub(super) fn ability_surfaces(d: &Definition) -> Result<(), String> {
     for a in &d.mana_abilities {
         kir::check_printed_mana(d, a)?;
     }
@@ -2679,6 +2688,11 @@ pub(in crate::kir) fn activation_surfaces(d: &Definition) -> Result<(), String> 
     for a in &d.activated {
         activated(d, a)?;
     }
+    u32::try_from(d.triggered.len()).map_err(|_| "trigger ability index limit")?;
+    for a in &d.triggered {
+        triggered(d, a)?;
+    }
+    mana_spent_triggers(d)?;
     Ok(())
 }
 

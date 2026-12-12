@@ -378,6 +378,25 @@ impl<'a> Paths<'a> {
         // +1/+1 until end of turn. Untap them."; "Gain control of all
         // artifacts your opponents control until end of turn. Untap
         // them."): the set the effect captured.
+        if result.role == StepResultRole::Group {
+            return field == "what"
+                && matches!(self.object(path), Some(ast::ObjectRef::That(t)) if t.plural.is_some())
+                && ((matches!(self.effect(consumer), Some(ast::Effect::GainAbilities(_)))
+                    && result.step.strip_suffix("/forEach").is_some_and(|step| {
+                        matches!(self.effect(step), Some(ast::Effect::Draw(_)))
+                            && ordered(step, consumer)
+                    }))
+                    || (matches!(self.effect(consumer), Some(ast::Effect::MoveZone(_)))
+                        && result
+                            .step
+                            .strip_suffix("/adjustments/0/amount/of")
+                            .is_some_and(|step| {
+                                matches!(self.effect(step), Some(ast::Effect::RollDice(_)))
+                                    && consumer
+                                        .strip_prefix(step)
+                                        .is_some_and(|rest| rest.starts_with("/table/rows/"))
+                            })));
+        }
         if result.role == StepResultRole::Selection {
             // The selection is the producer's own operand, under its step.
             let Some((producer, _)) = result.step.rsplit_once('/') else {
@@ -482,6 +501,17 @@ pub(super) fn verify(
                 // CR 601.2c: an earlier paragraph of the spell announced
                 // it; the step lowers it from that announced slot.
                 ResolvedRef::SpellTarget(_) => {}
+                // CR 608.2c/h: affected and counted groups read no target.
+                ResolvedRef::LinkedResult(link)
+                    if link.role == StepResultRole::Group
+                        && matches!(paths.object(path), Some(ast::ObjectRef::That(t)) if t.plural.is_some())
+                        && matches!(path.rsplit_once('/'), Some((step,"on")) if matches!(paths.effect(step),Some(ast::Effect::PutCounters(_)))
+                        ) => {}
+                ResolvedRef::LinkedResult(link)
+                    if link.role == StepResultRole::Group
+                        && path.strip_suffix("/what").is_some_and(|step| {
+                            matches!(paths.effect(step), Some(ast::Effect::GainAbilities(_)))
+                        }) => {}
                 // A proved local object result supplies the operand.
                 ResolvedRef::StepResult(result) if paths.step_result(path, result) => {}
                 // A member of a bound set has no last-known facts yet.

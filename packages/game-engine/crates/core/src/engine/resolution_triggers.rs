@@ -1372,7 +1372,10 @@ pub(super) fn created_members_match(
             .iter()
             .filter(|(_, identity)| identity.origin.as_ref() == Some(origin))
             .map(|(&card, identity)| {
-                let recipe_matches = identity.spec.creation_recipe().as_ref() == Some(recipe)
+                let recipe_matches = identity
+                    .spec
+                    .creation_recipe()
+                    .is_some_and(|created| recipe.made(&created))
                     || matches!(
                         (&identity.spec, recipe),
                         (TokenTemplate::TokenCopy { .. }, TokenSpec::Copy { .. })
@@ -1514,7 +1517,7 @@ fn validate_resolution_trigger_invocation(
     Ok(())
 }
 
-fn valid_capture_incarnation(txn: &RulesTxn, object: ObjectId) -> bool {
+pub(super) fn valid_capture_incarnation(txn: &RulesTxn, object: ObjectId) -> bool {
     txn.physical_definition(object.card)
         .ok()
         .and_then(|card| card.face(object.face))

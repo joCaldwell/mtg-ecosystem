@@ -74,6 +74,7 @@ fn classify_search_root(txn: &RulesTxn, viewer: PlayerId) -> Result<(), SearchRe
         || !txn.state.rules.linked_returns.is_empty()
         || !txn.state.rules.combat.is_empty()
         || txn.state.rules.combat_declared
+        || txn.state.rules.combat_entrants
         || !txn.state.rules.combat_defenders.is_empty()
         || !txn.state.rules.damage_choices.is_empty()
         || !txn.state.rules.commander_returns.is_empty()

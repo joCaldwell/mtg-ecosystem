@@ -1,21 +1,33 @@
 //! CR 611.2a-c: a rule a resolving instruction installs (`Verb::InstallRule`)
-//! becomes one resolved effect. Its players are fixed as it is installed.
+//! becomes one resolved effect per affected member. Its players are fixed as it is installed.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::super::*;
 use mtg_contracts::kir::{
-    ActivationProhibition, InstallableRule, PlayerRestriction, Ref, SpellRule, SpellRuleGift,
-    Until, Verb,
+    ActivationProhibition, InstallableRule, PlayerRestriction, Ref, SetExpr, SpellRule,
+    SpellRuleGift, Until, Verb,
 };
 
 impl RulesTxn {
     #[inline]
-    pub(in crate::engine) fn installed_rule_kind(
+    pub(in crate::engine) fn installed_rule_kinds(
         &self,
         frame: &Resolving,
         task: Option<&Task>,
         rule: &InstallableRule,
-    ) -> Result<Option<ResolvedEffectKind>, String> {
-        installed_rule_kind(self, frame, task, rule)
+    ) -> Result<Vec<ResolvedEffectKind>, String> {
+        installed_rule_kinds(self, frame, task, rule)
+    }
+
+    /// Commit all effects of one instruction before advancing resolution.
+    #[inline]
+    pub(super) fn commit_rule_effects(
+        &mut self,
+        frame: Resolving,
+        kinds: Vec<ResolvedEffectKind>,
+        until: &Until,
+        source_block: u32,
+    ) -> Result<(), String> {
+        commit_rule_effects(self, frame, kinds, until, source_block)
     }
 
     #[inline]
@@ -30,19 +42,43 @@ impl RulesTxn {
     }
 }
 
+fn commit_rule_effects(
+    txn: &mut RulesTxn,
+    frame: Resolving,
+    mut kinds: Vec<ResolvedEffectKind>,
+    until: &Until,
+    source_block: u32,
+) -> Result<(), String> {
+    match kinds.len() {
+        0 => txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None }),
+        1 => txn.commit_resolved_effect(frame, kinds.remove(0), until, source_block),
+        _ => {
+            let mut outcomes = Vec::with_capacity(kinds.len());
+            for kind in kinds {
+                let actual =
+                    txn.create_resolved_effect((&frame, &[]), kind, until, source_block)?;
+                outcomes.push(InstructionOutcome::Effect {
+                    actual: Some(actual),
+                });
+            }
+            txn.finish_instruction(frame, InstructionOutcome::Kernel { outcomes })
+        }
+    }
+}
+
 /// CR 608.2h, 800.4a: a player rule affects the players its expression
 /// denotes now, in seat order, among those still in the game; with none,
 /// nothing is installed. A rules-changing effect is not locked to its
 /// first players (CR 611.2c), so the compiler admits only sets no game
 /// event can grow (`compiler/src/rules/verbs/install.rs`), where reading
 /// them once equals reading them live.
-fn installed_rule_kind(
+fn installed_rule_kinds(
     txn: &RulesTxn,
     frame: &Resolving,
     task: Option<&Task>,
     rule: &InstallableRule,
-) -> Result<Option<ResolvedEffectKind>, String> {
-    Ok(match rule {
+) -> Result<Vec<ResolvedEffectKind>, String> {
+    let kind = match rule {
         InstallableRule::Player(PlayerRestriction { player, action }) => {
             let denoted = match control::denoted_players_in_frame(txn, frame, task, player)? {
                 mtg_contracts::kir::Resolved::Present(players) => players,
@@ -74,7 +110,7 @@ fn installed_rule_kind(
         }) => {
             let slot = *slot as usize;
             if frame.legal_targets.get(slot) != Some(&true) {
-                return Ok(None);
+                return Ok(vec![]);
             }
             let object = *txn
                 .bound_object_target(txn.entry(frame.stack_id)?, slot)
@@ -120,29 +156,33 @@ fn installed_rule_kind(
         // the event's object still on the battlefield, binds as installed;
         // a departed one installs nothing.
         InstallableRule::UntapSkip { affects, next } => {
-            let entry = txn.entry(frame.stack_id)?;
-            let object = match affects {
-                Ref::Target { slot } => {
-                    let slot = *slot as usize;
-                    if frame.legal_targets.get(slot) != Some(&true) {
-                        return Ok(None);
-                    }
-                    Some(
-                        *txn.bound_object_target(entry, slot)
-                            .ok_or("missing untap skip target")?,
-                    )
-                }
-                Ref::EventObject { role } => entry.kind.event_binding()?.live_object(txn, *role),
+            let objects = match affects {
+                SetExpr::Targets { slots } => txn.legal_kernel_object_targets(frame, slots)?,
+                SetExpr::One {
+                    object: Ref::Target { slot },
+                } => txn.legal_kernel_object_targets(frame, &[*slot])?,
+                SetExpr::One {
+                    object: Ref::EventObject { role },
+                } => txn
+                    .entry(frame.stack_id)?
+                    .kind
+                    .event_binding()?
+                    .live_object(txn, *role)
+                    .into_iter()
+                    .collect(),
                 _ => return Err("unaudited untap skip scope".into()),
             };
-            object
+            return Ok(objects
+                .into_iter()
                 .filter(|object| txn.is_battlefield_object(*object))
                 .map(|target| ResolvedEffectKind::UntapSkip {
                     target,
                     next: *next,
                 })
+                .collect());
         }
-    })
+    };
+    Ok(kind.into_iter().collect())
 }
 
 fn kernel_install_rule(
@@ -152,8 +192,6 @@ fn kernel_install_rule(
     until: &Until,
     source_block: u32,
 ) -> Result<(), String> {
-    match txn.installed_rule_kind(&frame, None, rule)? {
-        Some(kind) => txn.commit_resolved_effect(frame, kind, until, source_block),
-        None => txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None }),
-    }
+    let kinds = txn.installed_rule_kinds(&frame, None, rule)?;
+    txn.commit_rule_effects(frame, kinds, until, source_block)
 }

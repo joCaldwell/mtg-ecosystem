@@ -186,15 +186,23 @@ struct ResolvingQuotes;
 
 impl ResolvingQuotes {
     /// Lowers each quoted ability a resolving "gains" step of the block
-    /// grants, innermost first, so a quote's own resolving grants are
-    /// lowered before it. Two equal quotes in one block are refused by
-    /// name: a copy could not tell which one it reads.
+    /// grants, or a token it creates has (CR 111.3), innermost first, so a
+    /// quote's own resolving grants are lowered before it. Two equal quotes
+    /// in one block are refused by name: a copy could not tell which one it
+    /// reads.
     fn install(site: &QuotedSite<'_>) -> Self {
         let mut quotes = vec![];
         site.tree.visit_steps(|_, effect| {
             let grants = match effect {
                 ast::Effect::GainAbilities(e) => &e.abilities,
                 ast::Effect::GetEmblem(e) => &e.abilities,
+                ast::Effect::CreateToken(e) => match &*e.token {
+                    ast::TokenSpec::SpecifiedTokenSpec(spec) => match &spec.abilities {
+                        Some(abilities) => abilities,
+                        None => return,
+                    },
+                    _ => return,
+                },
                 _ => return,
             };
             quotes.extend(grants.iter().filter_map(|grant| match grant {
@@ -230,18 +238,13 @@ impl Drop for ResolvingQuotes {
 }
 
 /// CR 113.10a, 611.2c: a quoted ability a resolving step grants lowers as
-/// a static's does, in the resolving quoted frame. A mana ability is
-/// refused by name (its grant has no saved mana row).
+/// a static's does, in the resolving quoted frame. A grant or emblem
+/// refuses a lowered mana ability by name; a token keeps it (CR 111.3,
+/// 605.1a).
 fn resolving_quote(
     ability: &ast::Ability,
     site: &QuotedSite<'_>,
 ) -> Result<QuotedAbility, Failure> {
-    if is_mana_activation(ability)? {
-        return Err(unsupported(
-            "effects.steps",
-            "verb:gain-abilities:quoted:mana",
-        ));
-    }
     crate::references::resolving_quoted(|| quoted_frame(ability, site))
 }
 
@@ -1636,6 +1639,12 @@ fn compose_face(
                                 .push(keywords::cycling(one, label, text)?);
                             labels.activated.push(label);
                         }
+                        [one] if one.keyword == "ninjutsu" => {
+                            definition
+                                .activated
+                                .push(keywords::ninjutsu(one, label, text)?);
+                            labels.activated.push(label);
+                        }
                         [one] if one.keyword == "typecycling" => {
                             definition
                                 .activated
@@ -2033,6 +2042,9 @@ fn compose_face(
                             &vars,
                         )
                     };
+                    let refs = resolution.block_refs(block)?;
+                    let counted = control::counted_operand(refs)?;
+                    let binding = counted.map(|path| vars.bind_named(path));
                     lower(program, &mut slots, &peeled.sentences)?;
                     let base = before.instructions.len();
                     control::apply(&peeled, &site, &mut program.instructions, base, |prefix| {
@@ -2041,6 +2053,13 @@ fn compose_face(
                         lower(&mut scratch, &mut scratch_slots, prefix)?;
                         Ok(scratch.instructions.split_off(base))
                     })?;
+                    if let Some((path, binding)) = counted.zip(binding) {
+                        if !peeled.is_plain() {
+                            return Err(unsupported("compose.control", "conditional_count"));
+                        }
+                        control::bind_counted(&mut program.instructions, base, path, binding.id())?;
+                    }
+                    let base = control::join_capture(refs, &mut program.instructions, base)?;
                     control::admitted(
                         &peeled,
                         &program.instructions[base..],
