@@ -274,19 +274,49 @@ fn payment_advice_plans_blood_moon_restricted_and_privacy() {
     // Staged Ancient Ziggurat mana pays a creature's pip but nothing of an
     // instant (CR 106.6), and a click on it commits only where it can pay.
     let staged = |spell: &str, output: u32, names: &[&str]| {
-        let mut g = setup(&[ANCIENT_ZIGGURAT, THINK_TWICE], &format!("any; empty; 0H {spell}; 0B Ancient Ziggurat; 0B Forest"));
+        let mut g = setup(
+            &[ANCIENT_ZIGGURAT, THINK_TWICE],
+            &format!("any; empty; 0H {spell}; 0B Ancient Ziggurat; 0B Forest"),
+        );
         exec(&mut g, "cast 0");
         let view = read(&mut g, 0);
         let ziggurat = source_named(&view, "Ancient Ziggurat");
-        let plan: Vec<_> = names.iter().map(|name| PlannedMana { source: source_named(&view, name), option: 0, output: Some(output) }).collect();
+        let plan: Vec<_> = names
+            .iter()
+            .map(|name| PlannedMana {
+                source: source_named(&view, name),
+                option: 0,
+                output: Some(output),
+            })
+            .collect();
         let s = staged_payment(view.decision.as_ref().unwrap(), &plan, &[]).unwrap();
-        (s.paid.covered, s.paid.remaining.generic.to_usize().unwrap(), s.paid.remaining.colored, s.recommended.iter().any(|r| r.source == ziggurat))
+        (
+            s.paid.covered,
+            s.paid.remaining.generic.to_usize().unwrap(),
+            s.paid.remaining.colored,
+            s.recommended.iter().any(|r| r.source == ziggurat),
+        )
     };
-    assert_eq!(staged("Think Twice", 1, &[]), (false, 1, vec![Color::U], false));
-    assert_eq!(staged("Think Twice", 1, &["Ancient Ziggurat"]), (false, 1, vec![Color::U], false));
-    assert_eq!(staged("Grizzly Bears", 4, &[]), (false, 1, vec![Color::G], true));
-    assert_eq!(staged("Grizzly Bears", 4, &["Ancient Ziggurat"]), (false, 1, vec![], false));
-    assert_eq!(staged("Grizzly Bears", 0, &["Ancient Ziggurat", "Forest"]), (true, 0, vec![], false));
+    assert_eq!(
+        staged("Think Twice", 1, &[]),
+        (false, 1, vec![Color::U], false)
+    );
+    assert_eq!(
+        staged("Think Twice", 1, &["Ancient Ziggurat"]),
+        (false, 1, vec![Color::U], false)
+    );
+    assert_eq!(
+        staged("Grizzly Bears", 4, &[]),
+        (false, 1, vec![Color::G], true)
+    );
+    assert_eq!(
+        staged("Grizzly Bears", 4, &["Ancient Ziggurat"]),
+        (false, 1, vec![], false)
+    );
+    assert_eq!(
+        staged("Grizzly Bears", 0, &["Ancient Ziggurat", "Forest"]),
+        (true, 0, vec![], false)
+    );
 
     // Privacy: unseen hand card, library order, and morph identity yield identical view & plan.
     let obs = [(false, false, false), (true, false, false), (false, true, false), (false, false, true)].map(|(hand, ord, morph)| {

@@ -4,7 +4,7 @@
 //! commits. CR 106.6, 601.2g-h, 602.2b, 605.3.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use crate::{Action, Candidate, Decision, ManaOption, ManaPool, PayAnswer, PayStep, Shape, Viewer};
-use crate::{ObjectHandle, ManaSource};
+use crate::{ManaSource, ObjectHandle};
 use mtg_contracts::mana_spend::{PAYMENT_ORDER, spend};
 use mtg_contracts::{Color, ManaCost, Quantity};
 use schemars::JsonSchema;
@@ -79,12 +79,14 @@ pub fn staged_payment(
     };
     let offers = sources
         .iter()
-        .filter_map(|offer| match decision.candidates.get(offer.candidate as usize)? {
-            Candidate::Action {
-                action: Action::ActivateMana { object },
-            } => Some((object, offer)),
-            _ => None,
-        })
+        .filter_map(
+            |offer| match decision.candidates.get(offer.candidate as usize)? {
+                Candidate::Action {
+                    action: Action::ActivateMana { object },
+                } => Some((object, offer)),
+                _ => None,
+            },
+        )
         .collect::<Vec<_>>();
     let payment = Payment { cost, pool, offers };
     let paid = payment.progress(staged)?;
@@ -141,12 +143,18 @@ pub fn only_spend(cost: &ManaCost, pool: &ManaPool) -> Option<PayAnswer> {
         return None;
     }
     for (color, amount) in left {
-        let take = if total == *generic { amount } else { generic.clone() };
+        let take = if total == *generic {
+            amount
+        } else {
+            generic.clone()
+        };
         if take > Quantity::zero() {
             spent.entry(color).or_default().add(&take);
         }
     }
-    Some(PayAnswer::Spend { unrestricted: spent })
+    Some(PayAnswer::Spend {
+        unrestricted: spent,
+    })
 }
 
 struct Payment<'a> {
@@ -171,7 +179,10 @@ impl Production<'_> {
 
 impl<'a> Payment<'a> {
     fn production(&self, step: &PlannedMana) -> Option<Production<'a>> {
-        let (_, offer) = self.offers.iter().find(|(object, _)| **object == step.source)?;
+        let (_, offer) = self
+            .offers
+            .iter()
+            .find(|(object, _)| **object == step.source)?;
         let option = offer.options.get(step.option as usize)?;
         let mana = match step.output {
             Some(output) => option.outputs.get(output as usize)?.as_slice(),
@@ -235,7 +246,11 @@ impl<'a> Payment<'a> {
         let mut due = self.cost.generic.clone();
         let mut generic = vec![];
         for color in PAYMENT_ORDER {
-            let amount = general.get(&color).cloned().unwrap_or_default().min(due.clone());
+            let amount = general
+                .get(&color)
+                .cloned()
+                .unwrap_or_default()
+                .min(due.clone());
             if amount > Quantity::zero() {
                 due.subtract(&amount);
                 generic.push(ManaAmount { color, amount });
@@ -256,13 +271,22 @@ impl<'a> Payment<'a> {
     /// Still-needed symbols first, then no side effect, then no cost or
     /// restriction. Restricted mana this purchase can't spend is never needed.
     fn recommended(&self, staged: &[PlannedMana], paid: &PaymentProgress) -> Vec<PlannedMana> {
-        let need = paid.funding.as_ref().unwrap_or(&paid.remaining).colored.as_slice();
+        let need = paid
+            .funding
+            .as_ref()
+            .unwrap_or(&paid.remaining)
+            .colored
+            .as_slice();
         let rank = |p: &Production<'_>| {
             let useful = (!p.option.restricted || p.option.eligible)
                 && p.mana.iter().any(|color| need.contains(color));
             (if useful { 0 } else { 4 })
                 + (if p.harmful() { 2 } else { 0 })
-                + (if p.option.cost.is_some() || p.option.restricted { 1 } else { 0 })
+                + (if p.option.cost.is_some() || p.option.restricted {
+                    1
+                } else {
+                    0
+                })
         };
         let mut picks = vec![];
         for (object, offer) in &self.offers {
@@ -272,9 +296,9 @@ impl<'a> Payment<'a> {
             let mut choices = (0u32..)
                 .zip(&offer.options)
                 .flat_map(|(option, ability)| {
-                    let outputs = (0u32..).zip(&ability.outputs).map(move |(output, mana)| {
-                        (Some(output), mana.as_slice())
-                    });
+                    let outputs = (0u32..)
+                        .zip(&ability.outputs)
+                        .map(move |(output, mana)| (Some(output), mana.as_slice()));
                     let unlisted = ability.outputs.is_empty().then_some((None, &[][..]));
                     outputs.chain(unlisted).map(move |(output, mana)| {
                         let step = PlannedMana {
@@ -282,7 +306,13 @@ impl<'a> Payment<'a> {
                             option,
                             output,
                         };
-                        (step, Production { option: ability, mana })
+                        (
+                            step,
+                            Production {
+                                option: ability,
+                                mana,
+                            },
+                        )
                     })
                 })
                 .map(|(step, production)| (rank(&production), step, production))
@@ -325,8 +355,14 @@ mod tests {
                 _ => unreachable!(),
             })
         };
-        assert_eq!(spend(1, &[(Color::G, 1), (Color::U, 1)]), Some(vec![(Color::U, 1), (Color::G, 1)]));
+        assert_eq!(
+            spend(1, &[(Color::G, 1), (Color::U, 1)]),
+            Some(vec![(Color::U, 1), (Color::G, 1)])
+        );
         assert_eq!(spend(1, &[(Color::G, 3)]), Some(vec![(Color::G, 2)]));
-        assert_eq!(spend(1, &[(Color::G, 1), (Color::U, 1), (Color::R, 1)]), None);
+        assert_eq!(
+            spend(1, &[(Color::G, 1), (Color::U, 1), (Color::R, 1)]),
+            None
+        );
     }
 }

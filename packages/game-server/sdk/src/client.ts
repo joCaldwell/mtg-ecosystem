@@ -140,10 +140,11 @@ export class GameClient {
     if (result.match_id !== this.#matchId) throw new ProtocolError('Seat resume has a different match identifier');
     return result;
   }
-  /** Read a preview or exact next answer for the authenticated committed decision. */
+  /** Read a preview or exact next answer for the authenticated committed
+   * decision, and core's judgement of the `staged` plan. */
   async paymentAdvice(request: PaymentAdviceRequest, options: { signal?: AbortSignal } = {}): Promise<PaymentAdviceResponse> {
     const body = JSON.stringify(request);
-    if (new TextEncoder().encode(body).byteLength > 4096) throw new ProtocolError('Payment advice request exceeds limit');
+    if (new TextEncoder().encode(body).byteLength > 8192) throw new ProtocolError('Payment advice request exceeds limit');
     const sent = paymentAdviceRequest(strictJSON(body));
     const result = paymentAdviceResponse(await this.#request('get_payment_advice', body, options.signal));
     if (result.revision !== sent.expected_revision || result.token !== sent.token) {

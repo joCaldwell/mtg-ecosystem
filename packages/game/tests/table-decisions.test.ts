@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Decision, Observation } from '@multiverse/game-server-sdk';
-import { adviceAt, autoPayState, costText, loadAdvice, onlySpend, paymentSources, paymentStack, poolText, startAutoPay, type AdviceRead, type PaymentAdviceResponse } from '../web/src/decisions/payment.ts';
+import { adviceAt, autoPayState, costText, loadAdvice, paymentSources, paymentStack, poolText, startAutoPay, type AdviceRead, type PaymentAdviceResponse } from '../web/src/decisions/payment.ts';
 import { DEFAULT_STOPS, STOP_PRESETS, addYield, autoPass, autoPassStep, declareNothing, dropRule, expireYields, hostPassStops, migrateStops, parseRules, parseStops, presetName, priorityMoment, putRule, stopPreset, toggleStop, triggerRun, yieldHolds, type PassRule, type PriorityMoment, type PriorityYield, type StackItem, type StackTop } from '../web/src/decisions/priority-stops.ts';
 import { markTitle, moveTitle, passLabel, unmarkTitle } from '../web/src/presentation/your-move.ts';
 import { admitsTablePick, cardOffers, chooseTablePick, draftedTablePicks, emptyTableDraft, offeredPass, onTableHandles, optionText, playOffers, promptTableOptions, removeTablePick, seatHandle, tableAnswer, tableDraftError, tablePick, targetPrompt, type TableDraft } from '../web/src/decisions/table-choice.ts';
@@ -473,15 +473,15 @@ test('auto-pay starts only from advice for the open decision and ends when the h
     shape: { shape: 'pay', cost, pool: pool(unrestricted), step: { step: 'produce', sources: objects.map((_, i) => ({ candidate: i, options: [] })), equivalent: false } },
   });
   const common = (token: string, revision = '7') => ({ protocol_version: 2, revision, token });
-  const plan = (token: string): PaymentAdviceResponse => ({ ...common(token), kind: 'plan', stack: 'stack-1', activations: [
+  const plan = (token: string): PaymentAdviceResponse => ({ ...common(token), advice: { kind: 'plan', stack: 'stack-1', activations: [
     { source: 'land-a', option: 0, color: 'G', pool_after: pool({ G: '1' }) },
-  ] });
-  const finish = (token: string): PaymentAdviceResponse => ({ ...common(token), kind: 'answer', stack: 'stack-1', answer: { answer: 'pay', pay: { step: 'finish', undo_on_failure: true } } });
+  ] } });
+  const finish = (token: string): PaymentAdviceResponse => ({ ...common(token), advice: { kind: 'answer', stack: 'stack-1', answer: { answer: 'pay', pay: { step: 'finish', undo_on_failure: true } } } });
 
   const first = produce('t1', {});
   assert.equal(startAutoPay(plan('t0'), first, view(), '7'), null);
   assert.equal(startAutoPay(plan('t1'), first, view(), '8'), null);
-  assert.equal(startAutoPay({ ...common('t1'), kind: 'none' }, first, view(), '7'), null);
+  assert.equal(startAutoPay({ ...common('t1'), advice: { kind: 'none' } }, first, view(), '7'), null);
   assert.equal(startAutoPay('failed', first, view(), '7'), null);
   const run = startAutoPay(plan('t1'), first, view(), '7')!;
   assert.deepEqual([run.token, run.plan.map((step) => step.source)], ['t1', ['land-a']]);
@@ -490,16 +490,16 @@ test('auto-pay starts only from advice for the open decision and ends when the h
   assert.deepEqual([view(), view(true)].map((v) => autoPayState(run, produce('t9', { G: '1' }), v)), ['stopped', 'done']);
   const resolving = startAutoPay(plan('t1'), first, view(true), '7')!, priority = { ...first, token: 't9', reason: { reason: 'priority' } } as Decision;
   assert.deepEqual([produce('t9', {}), priority].map((d) => autoPayState(resolving, d, view(true))), ['stopped', 'done']);
-  assert.equal(adviceAt({ revision: '7', token: 't1', advice: plan('t1') }, '8', 't1'), null);
+  assert.equal(adviceAt({ revision: '7', token: 't1', staged: '[]', advice: plan('t1') }, '8', 't1'), null);
 
   // Advice read cancellation & mismatch
   const signals: AbortSignal[] = [], results: AdviceRead[] = [];
   let resolve: (advice: PaymentAdviceResponse) => void = () => {};
-  const cancel = loadAdvice((_req, signal) => { signals.push(signal); return new Promise((done) => { resolve = done; }); }, { revision: '7', token: 't1' }, (r) => results.push(r));
+  const cancel = loadAdvice((_req, signal) => { signals.push(signal); return new Promise((done) => { resolve = done; }); }, { revision: '7', token: 't1', staged: [] }, (r) => results.push(r));
   cancel(); assert.equal(signals[0]!.aborted, true); resolve(finish('t1'));
-  loadAdvice(async () => finish('t2'), { revision: '7', token: 't1' }, (r) => results.push(r));
-  loadAdvice(async () => { throw new Error('unavailable'); }, { revision: '7', token: 't1' }, (r) => results.push(r));
-  loadAdvice(async () => finish('t1'), { revision: '7', token: 't1' }, (r) => results.push(r));
+  loadAdvice(async () => finish('t2'), { revision: '7', token: 't1', staged: [] }, (r) => results.push(r));
+  loadAdvice(async () => { throw new Error('unavailable'); }, { revision: '7', token: 't1', staged: [] }, (r) => results.push(r));
+  loadAdvice(async () => finish('t1'), { revision: '7', token: 't1', staged: [] }, (r) => results.push(r));
   await new Promise((done) => setTimeout(done, 0));
   assert.deepEqual(results.map((r) => r.advice), ['failed', 'failed', finish('t1')]);
 
@@ -510,9 +510,4 @@ test('auto-pay starts only from advice for the open decision and ends when the h
   assert.equal(paymentStack(first, view(true)), 'stack-1');
   assert.equal(costText(cost), '{3}{G}');
   assert.equal(poolText({ unrestricted: { G: '9007199254740993', U: '0' } }), '9007199254740993 G');
-  // A Spend with one possible answer: the whole pool, or the generic part from the only colour left; a choice of colours has none.
-  const spend = (generic: string, unrestricted: Record<string, string>) => onlySpend({ shape: 'pay', cost: { generic, colored: ['G'] }, pool: { unrestricted }, step: { step: 'spend' } });
-  assert.deepEqual(spend('1', { G: '1', U: '1' }), { answer: 'pay', pay: { step: 'spend', unrestricted: { G: '1', U: '1' } } });
-  assert.deepEqual(spend('1', { G: '3' }), { answer: 'pay', pay: { step: 'spend', unrestricted: { G: '2' } } });
-  assert.equal(spend('1', { G: '1', U: '1', R: '1' }), null);
 });

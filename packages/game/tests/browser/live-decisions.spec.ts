@@ -17,7 +17,7 @@ async function host(page: Page, mode: 'discard' | 'payment' | 'produce' | 'board
   const base = {player:0,token};
   const pick = {shape:'pick',slots:[{role:{role:'choice'},subject:null,allowed:[0],min:1,max:1,repeat:false}],rules:[]} satisfies Decision['shape'];
   const request: Decision = mode === 'discard' ? {...base,reason:{reason:'discard'},shape:pick,candidates:[{candidate:'object',object:hand[0]!.handle}]}
-    : mode === 'payment' ? {...base,reason:{reason:'spend_mana',source:null},candidates:[],shape:{shape:'pay',cost:{generic:'9007199254740993',colored:['U']},pool:{unrestricted:{U:'1',C:'9007199254740993'}},step:{step:'spend'}}}
+    : mode === 'payment' ? {...base,reason:{reason:'spend_mana',source:null},candidates:[],shape:{shape:'pay',cost:{generic:'9007199254740993',colored:['U']},pool:{unrestricted:{U:'1',C:'9007199254740993'}},step:{step:'spend',forced:{step:'spend',unrestricted:{U:'1',C:'9007199254740993'}}}}}
     // A spell's mana payment on its produce step: two offered sources on hand objects.
     : mode === 'produce' ? {...base,reason:{reason:'mana',source:null},candidates:hand.slice(0,2).map(object=>({candidate:'action' as const,action:{action:'activate_mana' as const,object:object.handle}})),
       shape:{shape:'pay',cost:{generic:'1',colored:['G']},pool:{unrestricted:{}},step:{step:'produce',sources:[0,1].map(candidate=>({candidate,options:[{outputs:[[candidate ? 'G' : 'C']],reversible:true}]})),equivalent:!!options.equivalent}}}
@@ -73,6 +73,22 @@ async function host(page: Page, mode: 'discard' | 'payment' | 'produce' | 'board
     [token]: { ...plan, activations: [5, 1, 2].map((i, index) => ({ source: hand[i]!.handle, option: 0, output: index ? 0 : 1,
       pool_after: { unrestricted: { B: '1', W: String(index) } } })) },
   } : {};
+  // Core's judgement of a staged plan as this host answers it: each
+  // activation pays one symbol; a source with one plain output is recommended.
+  type Step = { source: string; option: number; output?: number };
+  const judge = (shape: Extract<Decision['shape'], { shape: 'pay' }>, staged: Step[], activations: Step[]) => {
+    if (shape.step.step !== 'produce') throw Error('fixture');
+    const { generic, colored } = shape.cost;
+    const progress = (n: number) => ({ covered: n >= Number(generic) + colored.length, colored: colored.map((_, i) => i < n), generic: [],
+      remaining: { generic: String(Math.max(0, Number(generic) - Math.max(0, n - colored.length))), colored: colored.slice(n) } });
+    const fill = staged.length ? [] : activations.map(({ source, option, output }) => ({ source, option, output }));
+    const recommended = shape.step.sources.flatMap(({ candidate, options: [only, ...rest] }) => {
+      const c = request.candidates[candidate];
+      const source = c?.candidate === 'action' && c.action.action === 'activate_mana' ? c.action.object : '';
+      return !rest.length && only?.outputs.length === 1 && !only.effects && !staged.some(p => p.source === source) ? [{ source, option: 0, output: 0 }] : [];
+    });
+    return { paid: progress(staged.length), fill, ...(fill.length && { projected: progress(fill.length) }), recommended };
+  };
   const advised: unknown[] = [], consumed = new Set<string>();
   if (mode === 'payment') read.state.observation.decision_context = { source: { kind: 'spell', oracle_id: 'synthetic-source', text: '' } };
   const commands: unknown[] = [], payments: unknown[] = [];
@@ -94,7 +110,9 @@ async function host(page: Page, mode: 'discard' | 'payment' | 'produce' | 'board
     }
     if (path.endsWith('/payment-advice') && incoming.method() === 'POST') {
       const asked = JSON.parse(incoming.postData()!); advised.push(asked);
-      await route.fulfill({ json: { protocol_version: 2, revision: asked.expected_revision, token: asked.token, ...(advice[asked.token] ?? { kind: 'none' }) } }); return;
+      const planned = advice[asked.token] as typeof plan | undefined;
+      await route.fulfill({ json: { protocol_version: 2, revision: asked.expected_revision, token: asked.token, advice: planned ?? { kind: 'none' },
+        ...(request.shape.shape === 'pay' && request.shape.step.step === 'produce' && { staged: judge(request.shape, asked.staged ?? [], planned?.activations ?? []) }) } }); return;
     }
     if (path.endsWith('/commands') && incoming.method() === 'POST') {
       const body = incoming.postData()!, command = JSON.parse(body);

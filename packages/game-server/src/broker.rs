@@ -780,14 +780,18 @@ mod tests {
             option: activations[0].option,
             output: activations[0].output,
         };
-        assert_eq!(staged.fill, [plains.clone()]);
+        assert_eq!(staged.fill, std::slice::from_ref(&plains));
         let staging = PaymentAdviceRequest {
             staged: vec![plains],
             ..request.clone()
         };
         let (_, staged) = ask(Some(0), path, serde_json::to_string(&staging).unwrap()).await;
         let result: PaymentAdviceResponse = serde_json::from_str(&staged).unwrap();
-        assert!(result.staged.is_some_and(|s| s.paid.covered && s.fill.is_empty()));
+        assert!(
+            result
+                .staged
+                .is_some_and(|s| s.paid.covered && s.fill.is_empty())
+        );
 
         // Stress the work bound at the committed-read boundary. Extend only
         // the callback's owned projection. The journal and publication stay real.

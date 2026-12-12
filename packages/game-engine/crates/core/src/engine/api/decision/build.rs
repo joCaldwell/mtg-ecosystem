@@ -628,7 +628,11 @@ fn payment_decision(
         )
     } else {
         let forced = mtg_view::only_spend(&cost, &pool);
-        (Reason::SpendMana { source }, PayStep::Spend { forced }, vec![])
+        (
+            Reason::SpendMana { source },
+            PayStep::Spend { forced },
+            vec![],
+        )
     };
     Ok(txn.decision(player, reason, candidates, Shape::Pay { cost, pool, step }))
 }

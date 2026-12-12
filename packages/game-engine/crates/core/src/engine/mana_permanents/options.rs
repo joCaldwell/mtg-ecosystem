@@ -1,8 +1,8 @@
 //! CR 605.3a, 106.6, 734.1: a mana source's abilities as one payment offer
 //! describes them, read from each ability's costs, production and riders.
 use super::*;
-use mtg_contracts::kir::{DamageHit, DamageTo};
 use crate::engine::payments::ManaUse;
+use mtg_contracts::kir::{DamageHit, DamageTo};
 use mtg_view::{ManaEffect, ManaOption};
 
 /// Most outputs one option lists, and most mana in one output; past either

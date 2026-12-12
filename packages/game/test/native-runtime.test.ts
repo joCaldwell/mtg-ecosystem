@@ -112,7 +112,7 @@ test("real public host delivers only human bootstrap and proxies exact bytes und
     const resume = await client.resume(); assert.equal(resume.viewer, 0);
     if (resume.state.status === "available" && resume.state.observation.decision) {
       const advice = await client.paymentAdvice({ protocol_version: PROTOCOL_VERSION, expected_revision: resume.next, token: resume.state.observation.decision.token });
-      assert.equal(advice.kind, "none");
+      assert.equal(advice.advice.kind, "none");
     }
     for (const tail of ["commands/../resume", "%72esume"]) {
       const status = await new Promise<number | undefined>((resolve, reject) => {

@@ -1,4 +1,4 @@
-import type { AutopilotAsk } from '../decisions/payment.ts';
+import type { AdviceRequest, AutopilotAsk } from '../decisions/payment.ts';
 import type { Observation, PaymentAdviceResponse, PublicManifest, SeatResume, StreamPage } from '@multiverse/game-server-sdk';
 import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
 import type { ExternalStore } from './contracts.ts';
@@ -16,9 +16,9 @@ export interface ReadTransport {
   poll(after: string, signal: AbortSignal, base: Observation | null): Promise<StreamPage | null>;
   /** Null means an explicit missing metadata response, never failed validation. */
   presentation(signal: AbortSignal): Promise<PresentationArtifact | null>;
-  /** Core's read-only preview of the seat's current payment, bound to the
-   * decision token and the revision it was offered at. */
-  paymentAdvice?(revision: string, token: string, signal: AbortSignal): Promise<PaymentAdviceResponse>;
+  /** Core's read-only preview of the seat's current payment and its staged
+   * plan, bound to the decision token and the revision it was offered at. */
+  paymentAdvice?(request: AdviceRequest, signal: AbortSignal): Promise<PaymentAdviceResponse>;
   /** The host answers for the seat: its pass stops, and auto-pay of the
    * open payment decision. True when the payment moved past that decision. */
   autopilot?(request: AutopilotAsk, signal: AbortSignal): Promise<boolean>;
@@ -92,10 +92,10 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
   };
   /** Payment advice for a decision of this authorization; null without a
    * current session. The read ends with the session or the caller's signal. */
-  paymentAdvice = async (request: { readonly revision: string; readonly token: string }, signal: AbortSignal): Promise<PaymentAdviceResponse | null> => {
+  paymentAdvice = async (request: AdviceRequest, signal: AbortSignal): Promise<PaymentAdviceResponse | null> => {
     const run = this.#run;
     if (!run || !this.#current(run) || !run.transport?.paymentAdvice) return null;
-    return run.transport.paymentAdvice(request.revision, request.token, AbortSignal.any([signal, run.cancel.signal]));
+    return run.transport.paymentAdvice(request, AbortSignal.any([signal, run.cancel.signal]));
   };
   /** Sets the seat's autopilot; null without a current session. */
   autopilot = async (request: AutopilotAsk, signal?: AbortSignal): Promise<boolean | null> => {
