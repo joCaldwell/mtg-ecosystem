@@ -15,7 +15,7 @@ test('payment advice is one authenticated read with revision and token in the bo
     { ...common, kind: 'none' },
     { ...common, kind: 'answer', stack: 'spell', answer: { answer: 'pay', pay: { step: 'finish', undo_on_failure: true } } },
     { ...common, kind: 'plan', stack: 'spell', activations: [{
-      source: 'lotus', ability: { ability: 'printed', index: 0 }, color: 'G',
+      source: 'lotus', option: 0, output: 1, color: 'G',
       pool_after: { unrestricted: { G: '3' }, restricted: [] },
     }] },
   ];

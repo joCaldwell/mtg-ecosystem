@@ -73,3 +73,11 @@ export function loadMoveSound(account: string | undefined, storage: DisplayStora
 export function saveMoveSound(account: string | undefined, on: boolean, storage: DisplayStorage | undefined = browserStorage()): void {
   save(account && `${SOUND_KEY}:${account}`, on ? 'on' : 'off', storage);
 }
+
+/** Interrupt passes that could empty the pool, unless explicitly disabled. */
+export function loadManaWarning(account: string | undefined): boolean {
+  return load(account && `multiverse.game.mana-warning:${account}`, browserStorage()) !== 'off';
+}
+export function saveManaWarning(account: string | undefined, on: boolean): void {
+  save(account && `multiverse.game.mana-warning:${account}`, on ? 'on' : 'off', browserStorage());
+}
