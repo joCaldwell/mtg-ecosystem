@@ -5,7 +5,8 @@
 //! otherwise `ViewChanges` from its previous view plus the full view's digest
 //! (protocol.rs `Publication::ViewChanged`). A resume or a cursor older than
 //! the ring reads the latest full view (`latest`). Changes are computed from
-//! the two permitted views alone, so they never say more than the full view.
+//! the two permitted views alone. Best-effort animation events are supplied
+//! separately by core for this seat and included only in the live delta.
 use crate::protocol::{Publication, ViewChanges};
 use mtg_contracts::sha256;
 use serde_json::{Map, Value};

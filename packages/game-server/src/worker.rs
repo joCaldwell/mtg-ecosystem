@@ -279,7 +279,7 @@ type PilotedAnswer = (
 type TableEvents = [Vec<mtg_core::VisibleTableEvent>; 4];
 pub struct Worker {
     /// Live animation facts across a budget suspension. None skips an
-    /// oversized sequence until the next coherent view. Never recovered.
+    /// oversized sequence until the next publication. Never recovered.
     pending_events: Option<TableEvents>,
     identity: WorkerIdentity,
     decoder: crate::protocol::CommandDecoder,
@@ -922,6 +922,10 @@ impl Worker {
         };
         match self.store.commit(self.store.generation(), transition) {
             Ok(CommitResult::Committed(head)) => {
+                if pubs.rows.iter().any(|rows| !rows.is_empty()) {
+                    // A lifecycle publication during suspension also ends the sequence.
+                    self.pending_events = Some(Default::default());
+                }
                 self.recent.apply(&self.host.viewer_cursors, pubs);
                 self.game = candidate;
                 self.host = host;
@@ -1190,25 +1194,22 @@ impl Worker {
             candidate.rule_boundary(),
         )?;
         let (coherent, terminal) = finish_advance(&mut host, &expected_return);
-        if let Some(pending) = &mut self.pending_events {
-            for (buffer, suffix) in pending.iter_mut().zip(events) {
+        let mut pending = self.pending_events.replace(Default::default());
+        if let Some(buffers) = &mut pending {
+            for (buffer, suffix) in buffers.iter_mut().zip(events) {
                 // Keep a pathological resolution from growing a private queue
                 // across advances. Drop the whole animation, never a prefix.
                 if buffer.len() + suffix.len() > 1024 {
-                    self.pending_events = None;
+                    pending = None;
                     break;
                 }
                 buffer.extend(suffix);
             }
         }
+        let suspended = matches!(expected_return, AdvanceStop::Suspended);
         let events = if coherent {
-            self.pending_events
-                .replace(Default::default())
-                .unwrap_or_default()
+            pending.take().unwrap_or_default()
         } else {
-            if !matches!(expected_return, AdvanceStop::Suspended) {
-                self.pending_events = Some(Default::default());
-            }
             Default::default()
         };
         let pubs = match publications(
@@ -1289,6 +1290,9 @@ impl Worker {
             None,
             now,
         )?;
+        if suspended {
+            self.pending_events = pending;
+        }
         Ok(self.host.phase.execution_status())
     }
     /// The seats this worker plays itself. Host configuration, set at start.

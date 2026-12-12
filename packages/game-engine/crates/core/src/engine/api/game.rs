@@ -32,8 +32,9 @@ testkit_fields! {
         // Reconstructed from the admitted program and a saved node address.
         // Derived accelerator only, never state: what the last publication read.
         pub(in crate::engine) published: Option<Arc<publish::Published>>,
-        // Open only while a bounded procedure records what it publishes.
+        // A live host advance opts in. Forks stage only their own events.
         pub(in crate::engine) table_events: Option<Box<publish::table_events::TableEvents>>,
+        // Open only while a bounded procedure records what it publishes.
         pub(in crate::engine) actual_journal: Option<Box<ActualJournal>>,
         // Present only on the private CR 614.12 lookahead fork.
         pub(in crate::engine) prospective_entry: Option<battlefield_entry::ProspectiveEntryState>,
