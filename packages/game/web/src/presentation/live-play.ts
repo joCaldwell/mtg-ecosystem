@@ -1,5 +1,5 @@
 import type { Observation, SeatResume } from '@multiverse/game-server-sdk';
-import { blockingBadge, commanderDamageBadge, commanderTaxMark, counterBadge, damageBadge, EXILED_FACE_DOWN, facePair, foretoldMark, handBadge, playerKeywordBadge, withPlayerAttachments } from '@multiverse/game-ui/badges';
+import { blockingBadge, commanderDamageBadge, commanderTaxMark, counterBadge, damageBadge, EXILED_FACE_DOWN, facePair, foretoldMark, handBadge, playerKeywordBadge, RING_BEARER, temptationsBadge, withPlayerAttachments } from '@multiverse/game-ui/badges';
 import type { PlayBadge, PlayCard, PlayEffect, PlayFace, PlayLane, PlayPile, PlaySeat, PlayTableModel, PlayZone } from '@multiverse/game-ui';
 import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
 import { liveEffects, type EffectNames } from './live-effects.ts';
@@ -176,7 +176,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     const goaders = object.designations?.goaders.map(name) ?? [];
     const facts = [
       object.designations?.monstrous ? 'Monstrous' : null,
-      object.designations?.ring_bearer ? 'Ring-bearer' : null,
+      object.designations?.ring_bearer ? RING_BEARER.label : null,
       goaders.length ? `Goaded by ${goaders.join(', ')}` : null,
       isCommander ? 'Commander' : null,
       faces?.active_face === 'back' ? `Active face: Back, ${faces.back_name}` : null,
@@ -220,7 +220,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
       counters: counters(object),
       marks: [
         ...(object.designations?.monstrous ? [{ key: 'monstrous', short: 'Monstrous', label: 'Monstrous' }] : []),
-        ...(object.designations?.ring_bearer ? [{ key: 'ring-bearer', short: 'Ring', label: 'Ring-bearer' }] : []),
+        ...(object.designations?.ring_bearer ? [RING_BEARER] : []),
         ...(goaders.length ? [{ key: 'goaded', short: 'Goaded', label: `Goaded by ${goaders.join(', ')}` }] : []),
         ...(tax ? [tax] : []),
         ...(foretold !== null ? [foretoldMark(foretold, view.turn.number > foretold)] : []),
@@ -261,7 +261,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
   const badges = (player: View['players'][number]): PlayBadge[] => [
     ...(player.poison_counters && player.poison_counters !== '0' ? [{ key: 'poison', short: 'Poison', label: 'Poison counters', value: player.poison_counters, icon: 'poison' as const, tone: 'bad' as const }] : []),
     ...(player.energy_counters && player.energy_counters !== '0' ? [{ key: 'energy', short: 'Energy', label: 'Energy counters', value: player.energy_counters, icon: 'energy' as const }] : []),
-    ...(player.temptations && player.temptations !== '0' ? [{ key: 'temptations', short: 'Ring', label: 'Times tempted by the Ring', value: player.temptations }] : []),
+    ...(player.temptations && player.temptations !== '0' ? [temptationsBadge(player.temptations)] : []),
     handBadge(player.hand_count),
   ];
   const designations = (player: View['players'][number]) => player.monarch ? [{ key: 'monarch', short: 'Monarch', label: 'The monarch', icon: 'monarch' as const, active: true }] : [];
