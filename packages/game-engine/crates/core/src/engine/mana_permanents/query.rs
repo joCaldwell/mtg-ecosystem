@@ -975,7 +975,7 @@ fn mana_continuation_charge(txn: &RulesTxn) -> Result<usize, String> {
                         },
                     ));
             }
-            Frame::Mana { .. } | Frame::AttackPayment { .. } | Frame::SpecialAction { .. } => {
+            Frame::Mana { .. } | Frame::DeclarationPayment { .. } | Frame::SpecialAction { .. } => {
                 charge = charge.saturating_add(stored_history::payload_charge(frame));
                 break;
             }

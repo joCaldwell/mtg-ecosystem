@@ -660,7 +660,7 @@ fn static_interference(
             | StaticRule::CastAsThoughFlash { .. }
             | StaticRule::Block { .. }
             | StaticRule::AttackRestriction { .. }
-            | StaticRule::AttackCost { .. }
+            | StaticRule::DeclarationCost { .. }
             | StaticRule::DeclarationLimit { .. }
             | StaticRule::PreventDamage { .. }
             | StaticRule::RedirectDamage { .. }

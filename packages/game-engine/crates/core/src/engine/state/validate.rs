@@ -661,8 +661,8 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
     if let Frame::SpecialAction { payment } = txn.underlying_mana_frame(&s.rules.frame)? {
         txn.validate_special_payment(payment)?;
     }
-    if let Frame::AttackPayment { payment } = txn.underlying_mana_frame(&s.rules.frame)? {
-        txn.validate_attack_payment(payment)?;
+    if let Frame::DeclarationPayment { payment } = txn.underlying_mana_frame(&s.rules.frame)? {
+        txn.validate_declaration_payment(payment)?;
     }
     match txn.underlying_mana_frame(&s.rules.frame)? {
         Frame::ChooseModes { cast }
