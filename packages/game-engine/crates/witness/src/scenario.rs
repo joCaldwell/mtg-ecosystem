@@ -653,41 +653,25 @@ fn run_cmd(g: &mut Game, raw: &str) {
             };
             activate_printed(g, c, i);
         }
-        // `mana N` activates a source; `mana N.O[=P]` starts its option O,
-        // with output P chosen up front (`PayAnswer::Activate`).
+        // `mana N.O=P`: option O with output P chosen up front.
         "mana" => {
-            let (obj, preset) = match rest.split_once('.') {
-                Some((o, p)) => (o, Some(p)),
-                None => (rest, None),
-            };
-            let obj = resolve_obj(g, obj);
+            let mut parts = rest.split(['.', '=']);
+            let obj = resolve_obj(g, parts.next().unwrap());
             let d = g.req();
-            let ans = match (&d.reason, d.activate_mana(obj.clone())) {
-                (
-                    Reason::Mana { .. },
-                    Answer::Pay {
-                        pay: PayAnswer::Activate { source, .. },
-                    },
-                ) if let Some(preset) = preset => {
-                    let (option, output) = match preset.split_once('=') {
-                        Some((o, p)) => (o, Some(parse_u32(p))),
-                        None => (preset, None),
-                    };
-                    let option = Some(parse_u32(option));
-                    let pay = PayAnswer::Activate {
-                        source,
-                        option,
-                        output,
-                    };
-                    Answer::Pay { pay }
-                }
-                (Reason::Mana { .. }, ans) => ans,
+            let mut ans = match d.reason {
+                Reason::Mana { .. } => d.activate_mana(obj),
                 _ => d
                     .pick_one(&Candidate::Action {
                         action: Action::ActivateMana { object: obj },
                     })
                     .unwrap(),
             };
+            if let Answer::Pay {
+                pay: PayAnswer::Activate { option, output, .. },
+            } = &mut ans
+            {
+                (*option, *output) = (parts.next().map(parse_u32), parts.next().map(parse_u32));
+            }
             g.reply(&d, ans);
         }
         "x" | "num" => {
@@ -729,16 +713,16 @@ fn run_cmd(g: &mut Game, raw: &str) {
                 Driver::pay(g, &lands);
             }
         }
-        "finish" | "finish_undo" => {
+        "finish" | "finish_undo" | "cancel" => {
             let d = next_checked(g);
-            g.reply(
-                &d,
-                Answer::Pay {
-                    pay: PayAnswer::Finish {
-                        undo_on_failure: cmd == "finish_undo",
-                    },
-                },
-            );
+            let pay = PayAnswer::Finish {
+                undo_on_failure: cmd == "finish_undo",
+            };
+            let ans = match cmd {
+                "cancel" => Answer::Cancel,
+                _ => Answer::Pay { pay },
+            };
+            g.reply(&d, ans);
             g.complete_test_mana();
         }
         "opt" => {
@@ -906,17 +890,8 @@ fn run_cmd(g: &mut Game, raw: &str) {
             };
             g.reply(&d, Answer::Pick { picks: vec![picks] });
         }
-        "pass" => {
-            let n = if rest.is_empty() { 1 } else { parse_u32(rest) };
-            for _ in 0..n {
-                Driver::pass(g);
-            }
-        }
+        "pass" => (0..rest.parse().unwrap_or(1)).for_each(|_| Driver::pass(g)),
         "req" => _ = g.req(),
-        "cancel" => {
-            let d = g.req();
-            g.reply(&d, Answer::Cancel);
-        }
         "choice" => _ = g.next_choice(),
         // Stop before trigger placement, even mid-instruction.
         "to_pending" => {

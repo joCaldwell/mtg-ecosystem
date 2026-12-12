@@ -2937,9 +2937,9 @@ mod tests {
         assert_eq!(worker.head.state_sha256, before.state_sha256);
         assert_eq!(worker.game.journal(), &journal);
         assert_eq!(worker.host.viewer_cursors, cursor);
-        for other in 0..4 {
+        for (other, remaining) in worker.host.remaining_ns.iter().enumerate() {
             assert_eq!(
-                worker.host.remaining_ns[other],
+                *remaining,
                 DECISION_CLOCK_NS
                     - if other == usize::from(seat) {
                         7_000_000_000
