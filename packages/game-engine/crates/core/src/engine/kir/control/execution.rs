@@ -230,8 +230,16 @@ fn validate_kernel_task(txn: &RulesTxn, task: &Task, depth: usize) -> Result<(),
             Ok(())
         }
         // The saved chooser is the one the admitted node names.
-        (Stage::Ask(AskKind::Optional { chooser }), Node::Optional { chooser: named, .. }) => {
-            if txn.control_players(task, named)? != [*chooser] {
+        (
+            Stage::Ask(AskKind::Optional { chooser }),
+            Node::Optional {
+                chooser: named,
+                node: child,
+            },
+        ) => {
+            if txn.control_players(task, named)? != [*chooser]
+                || (child.attachment_operands().is_some() && !txn.performable(task, child)?)
+            {
                 return Err("kernel chooser differs from its node".into());
             }
             Ok(())
@@ -390,6 +398,13 @@ fn validate_kernel_task(txn: &RulesTxn, task: &Task, depth: usize) -> Result<(),
             && (task.object_pick(node).is_some()
                 || selected.len() + remaining.len() > *minimum) =>
         {
+            if node.attachment_operands().is_some() {
+                return if current_pick(txn, task, node)? {
+                    Ok(())
+                } else {
+                    Err("kernel attachment pick differs from its legal pairs".into())
+                };
+            }
             if txn.control_players(task, named)? != [*chooser] {
                 return Err("kernel choice differs from its chooser".into());
             }
@@ -506,6 +521,46 @@ fn validate_kernel_task(txn: &RulesTxn, task: &Task, depth: usize) -> Result<(),
     }
 }
 
+/// CR 608.2d: rederive the exact public pick, including order and
+/// the live chooser. A lone result would already have been bound.
+pub(super) fn current_pick(txn: &RulesTxn, task: &Task, node: &Node) -> Result<bool, String> {
+    let Some((chooser, remaining, 1, 1)) = task.object_pick(node) else {
+        return Ok(false);
+    };
+    if remaining.len() == 1
+        && matches!(
+            node,
+            Node::Choose {
+                domain: ChoiceDomain::Objects {
+                    set: SetExpr::LiveResult { .. },
+                    ..
+                },
+                ..
+            }
+        )
+    {
+        return Ok(false);
+    }
+    let Some((player, objects)) = attach::pick(txn, task, node)? else {
+        return Ok(false);
+    };
+    Ok(player == chooser && ordered(txn, player, objects)?.iter().rev().eq(remaining))
+}
+
+/// Public object choices use the viewer's handle order.
+fn ordered(
+    txn: &RulesTxn,
+    player: PlayerId,
+    objects: Vec<ObjectId>,
+) -> Result<Vec<ObjectId>, String> {
+    let mut candidates = objects
+        .into_iter()
+        .map(|object| Ok((txn.handle_for(player, object)?.0, object)))
+        .collect::<Result<Vec<_>, String>>()?;
+    candidates.sort_by(|left, right| left.0.cmp(&right.0));
+    Ok(candidates.into_iter().map(|(_, object)| object).collect())
+}
+
 fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
     let (node, block) = txn.node_at(&task)?;
     let node = node.clone();
@@ -521,6 +576,14 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
         return txn.return_kernel(task.resume);
     }
     if let Some((chooser, remaining, minimum, maximum)) = task.object_pick(&node) {
+        // A concession may remove a candidate or change the Equipment's
+        // controller. Rebuild the question without consuming a stale answer.
+        if node.attachment_operands().is_some() && !current_pick(txn, &task, &node)? {
+            txn.rules_mut().pending = None;
+            task.stage = Stage::Run;
+            txn.install_kernel(task);
+            return Ok(());
+        }
         let offered =
             txn.is_live(chooser) && remaining.iter().any(|object| txn.current(*object).is_ok());
         let pending = txn.rules_mut().pending.take();
@@ -1126,36 +1189,21 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
                     minimum,
                     maximum,
                 },
-            body,
+            ..
         } => {
-            let Some(player) = txn.chooser(&task, chooser)? else {
-                return txn.return_kernel(task.resume);
+            let (player, mut objects) = if node.attachment_operands().is_some() {
+                let Some(pick) = attach::pick(txn, &task, &node)? else {
+                    return txn.return_kernel(task.resume);
+                };
+                pick
+            } else {
+                let Some(player) = txn.chooser(&task, chooser)? else {
+                    return txn.return_kernel(task.resume);
+                };
+                (player, txn.control_objects(&task, from)?)
             };
-            let mut objects = txn.control_objects(&task, from)?;
-            // CR 608.2d, 701.3b: only an object the source can legally be
-            // attached to may be chosen to attach it to.
-            if let Node::Do(Verb::Attach {
-                what: Ref::Source,
-                to: Ref::BoundVar { id },
-            }) = &**body
-                && id == var
-            {
-                let source = txn.entry(txn.kernel_root()?.stack_id)?.source_id()?;
-                let mut legal = Vec::with_capacity(objects.len());
-                for object in objects {
-                    if txn.resolution_attachment_legal(source, object)? {
-                        legal.push(object);
-                    }
-                }
-                objects = legal;
-            }
             if !matches!(from, SetExpr::Revealed { .. }) {
-                let mut candidates = objects
-                    .into_iter()
-                    .map(|object| Ok((txn.handle_for(player, object)?.0, object)))
-                    .collect::<Result<Vec<_>, String>>()?;
-                candidates.sort_by(|left, right| left.0.cmp(&right.0));
-                objects = candidates.into_iter().map(|(_, object)| object).collect();
+                objects = ordered(txn, player, objects)?;
             }
             let single = minimum.as_fixed() == Some(&Quantity::from_u64(1))
                 && maximum.as_fixed() == Some(&Quantity::from_u64(1));
@@ -1355,12 +1403,8 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
             let verb = verb.clone();
             txn.nested_effect(task, &verb, block)?;
         }
-        Node::Do(Verb::Attach {
-            what: Ref::Source,
-            to: target @ Ref::BoundVar { .. },
-        }) => {
-            let target = *target;
-            txn.nested_attach(task, &target, block)?;
+        Node::Do(Verb::Attach { what, to }) => {
+            txn.nested_attach(task, *what, *to, block)?;
         }
         Node::Do(Verb::AddPhases { during, phases }) => {
             let (during, phases) = (*during, phases.clone());
@@ -1480,6 +1524,7 @@ fn performable(txn: &RulesTxn, task: &Task, node: &Node) -> Result<bool, String>
             matches!(counter_placement::counter_removal(txn, task, from, counter, amount)?,
                 Some(ProposedEvent::RemoveCounters { counters, .. }) if counters[0].amount == *amount)
         }
+        node if node.attachment_operands().is_some() => attach::possible(txn, task, node)?,
         Node::Do(verb) if verb.is_evaluated() => txn.evaluated_performable(task, verb)?,
         // CR 701.20a: revealing cards already looked at is possible exactly
         // when what is done with them is; the body reads the looked-at

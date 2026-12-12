@@ -1391,6 +1391,8 @@ pub fn optional_feasible(node: &Node) -> bool {
             otherwise: None,
             ..
         } => optional_feasible(then),
+        // CR 608.2d, 701.3: core tests both resolved objects together.
+        node if node.attachment_operands().is_some() => true,
         // CR 707.10: the copier is live and the copied object is present.
         Node::Do(Verb::CopyStackObject { .. }) => true,
         // CR 608.2d: removal requires the chosen object to have the counters.
