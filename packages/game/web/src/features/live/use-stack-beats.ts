@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { decodeHandles, type PlayCard, type PlayStackDot } from '@multiverse/game-ui';
 import { counterName } from '../../decisions/titles.ts';
 import type { TrailStep } from '../../session/read-state.ts';
@@ -8,7 +8,7 @@ import styles from './StackBeats.module.css';
 
 /** What the stack section shows while beats play: a stack and dots behind
  * the latest view, which everything else on the table already shows. */
-interface Shown { readonly stack: readonly PlayCard[]; readonly passed: readonly number[]; readonly holder: number | null }
+interface Shown { readonly stack: readonly PlayCard[]; readonly passed: readonly number[]; readonly holder: number | null; readonly landed?: true }
 interface State { readonly seen: string | null; readonly queue: readonly StackBeat[]; readonly shown: Shown | null }
 
 const untagged = (stack: readonly PlayCard[]): readonly PlayCard[] => stack.map((card) => {
@@ -39,7 +39,11 @@ export function useStackBeats({ scope, trail, stackAt, view, tones, speed, yours
   readonly yours: string;
   /** A table object by handle, for a token's name on a seat chip. */
   readonly objects: ReadonlyMap<string, PlayCard>;
-}): { readonly stack: readonly PlayCard[] | null; readonly dots: readonly PlayStackDot[]; readonly hurried: boolean } {
+}): {
+  readonly stack: readonly PlayCard[] | null; readonly dots: readonly PlayStackDot[]; readonly hurried: boolean;
+  /** Life changes still to land, by seat handle: the chips show the total from before them. */
+  readonly owed: ReadonlyMap<string, number>;
+} {
   const last = trail.at(-1)?.cursor ?? null;
   const [state, setState] = useState<State>({ seen: last, queue: [], shown: null });
   const fx = useRef<Effects | null>(null);
@@ -101,7 +105,7 @@ export function useStackBeats({ scope, trail, stackAt, view, tones, speed, yours
       await run.wait(fly);
       const land = phases.land * pace();
       run.land(root, beat, latest.current.view.viewer, latest.current.objects, land, reduced);
-      show({ stack: beat.settled });
+      show({ stack: beat.settled, landed: true });
       await run.wait(land);
       run.done();
       setState((s) => s.queue[0]?.key === beat.key ? { ...s, queue: s.queue.slice(1), shown: s.queue[1] ? opening(s.queue[1]) : null } : s);
@@ -122,7 +126,16 @@ export function useStackBeats({ scope, trail, stackAt, view, tones, speed, yours
   }, [playing]);
   useEffect(() => () => fx.current?.skip(), []);
   const shown = now.shown;
+  const owed = useMemo(() => {
+    const sums = new Map<string, number>();
+    now.queue.forEach((beat, i) => {
+      if (i === 0 && shown?.landed) return;
+      for (const land of beat.lands) if (land.kind === 'life') sums.set(seatHandle(land.player), (sums.get(seatHandle(land.player)) ?? 0) + land.delta);
+    });
+    return sums;
+  }, [now.queue, shown?.landed]);
   return {
+    owed,
     stack: playing && shown ? shown.stack : null,
     dots: stackDots(view, tones, playing && shown ? shown.passed : view.passed ?? [], playing && shown ? shown.holder : view.priority),
     hurried: !!playing && deadline.current !== null,

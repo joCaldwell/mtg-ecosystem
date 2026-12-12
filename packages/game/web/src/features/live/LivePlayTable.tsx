@@ -1,6 +1,6 @@
 import { coinPromptInterrupts, type QueuedCoin } from '../../presentation/coin-feed.ts';
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
-import { CountPrompt, effectBoard, HotkeySheet, panelNames, PlayEffects, PlayLog, PlayManaChooser, type PlayManaChoice, PlayManaSymbol, PlayTable, PlayZoneView, TableAction, TableActionChip, TableActionFind, TableActionNote, TableActions, TableKeep, TableMenu, TableMulligan, TableSetAside, useSpaceAction, useStackHold, type PlayAdapter, type PlayBadge, type PlayCard, type PlayEffect, type PlayMenuItem, type PlayPlace, type PlayMenuTarget, type PlayRows, type PlaySettings, type PlayTableModel, type TableMenuItem } from '@multiverse/game-ui';
+import { CountPrompt, effectBoard, HotkeySheet, panelNames, PlayEffects, PlayLog, PlayManaChooser, type PlayManaChoice, PlayManaSymbol, PlayTable, PlayZoneView, TableAction, TableActionChip, TableActionFind, TableActionNote, TableActions, TableKeep, TableMenu, TableMulligan, TableSetAside, useSpaceAction, useStackHold, type PlayAdapter, type PlayAmount, type PlayBadge, type PlayCard, type PlayEffect, type PlayMenuItem, type PlayPlace, type PlayMenuTarget, type PlayRows, type PlaySettings, type PlayTableModel, type TableMenuItem } from '@multiverse/game-ui';
 import type { CheckDraft } from '../../session/controller.ts';
 import { useDraftCheck } from '../decisions/useDraftCheck.ts';
 import { bindingKey, type DecisionCompletion, type DecisionRequest, type Label, type Option } from '../../decisions/controls.ts';
@@ -1124,9 +1124,15 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     const base = focus && model.seatPiles.has(focus) ? { ...shown, piles: model.seatPiles.get(focus)! } : shown;
     const waits = acting === null || !base.opponents ? base
       : { ...base, opponents: base.opponents.map((seat) => seat.id === seatHandle(acting) ? { ...seat, acting: true } : seat) };
-    if (beat.stack && waits.stack) return { ...waits, stack: { ...waits.stack, cards: beat.stack } };
-    return ringed && waits.stack ? { ...waits, stack: { ...waits.stack, cards: waits.stack.cards.map((card) => card.id === ringed ? { ...card, current: true } : card) } } : waits;
-  }, [shown, acting, ringed, focus, model.seatPiles, beat.stack]);
+    // Life a beat has still to land reads as it was until then.
+    const before = <T extends { readonly id?: string | undefined; readonly life: PlayAmount }>(seat: T): T => {
+      const owed = beat.owed.get(seat.id ?? '');
+      return owed ? { ...seat, life: typeof seat.life === 'number' ? seat.life - owed : String(BigInt(seat.life) - BigInt(owed)) } : seat;
+    };
+    const held = beat.owed.size ? { ...waits, player: before(waits.player), ...(waits.opponents ? { opponents: waits.opponents.map(before) } : {}) } : waits;
+    if (beat.stack && held.stack) return { ...held, stack: { ...held.stack, cards: beat.stack } };
+    return ringed && held.stack ? { ...held, stack: { ...held.stack, cards: held.stack.cards.map((card) => card.id === ringed ? { ...card, current: true } : card) } } : held;
+  }, [shown, acting, ringed, focus, model.seatPiles, beat.stack, beat.owed]);
   // One overlay at a time: the attack count beside its seat, else a pile's cards beside it.
   const viewed = viewing ? table.piles.find((pile) => pile.id === viewing) : undefined;
   const overlay = choices.length && ready ? {
