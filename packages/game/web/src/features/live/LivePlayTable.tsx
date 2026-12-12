@@ -1,6 +1,6 @@
 import { coinPromptInterrupts, type QueuedCoin } from '../../presentation/coin-feed.ts';
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
-import { CountPrompt, effectBoard, HotkeySheet, panelNames, PlayEffects, PlayLog, PlayManaChooser, type PlayManaChoice, PlayManaSymbol, poolHeld, PlayTable, PlayZoneView, TableAction, TableActionChip, TableActionFind, TableActionNote, TableActions, TableKeep, TableMenu, TableMulligan, TableSetAside, useSpaceAction, type PlayAdapter, type PlayBadge, type PlayCard, type PlayEffect, type PlayMenuItem, type PlayPlace, type PlayMenuTarget, type PlayRows, type PlaySettings, type PlayTableModel, type TableMenuItem } from '@multiverse/game-ui';
+import { CountPrompt, effectBoard, HotkeySheet, panelNames, PlayEffects, PlayLog, PlayManaChooser, type PlayManaChoice, PlayManaSymbol, PlayTable, PlayZoneView, TableAction, TableActionChip, TableActionFind, TableActionNote, TableActions, TableKeep, TableMenu, TableMulligan, TableSetAside, useSpaceAction, type PlayAdapter, type PlayBadge, type PlayCard, type PlayEffect, type PlayMenuItem, type PlayPlace, type PlayMenuTarget, type PlayRows, type PlaySettings, type PlayTableModel, type TableMenuItem } from '@multiverse/game-ui';
 import type { CheckDraft } from '../../session/controller.ts';
 import { useDraftCheck } from '../decisions/useDraftCheck.ts';
 import { bindingKey, type DecisionCompletion, type DecisionRequest, type Label, type Option } from '../../decisions/controls.ts';
@@ -284,7 +284,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   /** Sends the offered pass for the open decision, once per token, and logs it. */
   const passFor = (why: PassWhy | null, confirmed = false) => {
     if (passIndex === null || !moment || sent.current.has(passKey)) return;
-    if (!confirmed && manaWarning && !view.stack.length && poolHeld(model.player.pool)) {
+    if (!confirmed && manaWarning && !view.stack.length && Object.keys(view.players.find((p) => p.player === view.viewer)?.emptying_mana ?? {}).length) {
       if (!warn) setWarning({ key: passKey, why });
       return;
     }

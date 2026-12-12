@@ -11,7 +11,7 @@
 use crate::protocol::{
     PassRule, PassStops, PlannedMana, RuleWhose, StackRule, TriggerKey, YieldUntil,
 };
-use mtg_contracts::{Color, Quantity};
+use mtg_contracts::Color;
 use mtg_core::mana_advice::{PaymentAdvice, payment_advice};
 use mtg_core::{
     Action, Answer, Candidate, Decision, DecisionToken, GrantedAbilityId, ObjectHandle,
@@ -213,19 +213,14 @@ pub fn plan(
     })
 }
 
-/// The seat's unspent mana: the host never passes priority over it.
+/// Mana the seat would lose as this step ends, as the view states it: the
+/// host never passes priority over it.
 fn floating(observation: &Observation) -> bool {
     let view = &observation.view;
     view.players
         .iter()
         .find(|player| player.player == view.viewer)
-        .is_some_and(|player| {
-            !player.restricted_mana.is_empty()
-                || player
-                    .mana
-                    .values()
-                    .any(|amount| *amount != Quantity::zero())
-        })
+        .is_some_and(|player| !player.emptying_mana.is_empty())
 }
 
 /// table-choice.ts `offeredPass`: the pass of a one-choice priority pick.
@@ -551,8 +546,8 @@ mod tests {
             let mut floating = observation.clone();
             let seat = floating.view.viewer;
             let player = floating.view.players.iter_mut().find(|p| p.player == seat);
-            let mana = &mut player.unwrap().mana;
-            mana.insert(mtg_contracts::Color::G, Quantity::from_u64(1));
+            let mana = &mut player.unwrap().emptying_mana;
+            mana.insert(Color::G, mtg_contracts::Quantity::from_u64(1));
             assert_eq!(pilot.answer(&floating), None, "{}", case["name"]);
             assert_eq!(
                 pilot.answer(&observation).is_some(),

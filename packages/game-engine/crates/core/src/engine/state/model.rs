@@ -79,6 +79,19 @@ impl Player {
         emptying
     }
 
+    /// The whole pool, restricted units included and zero colors left out,
+    /// that the next `ClearMana` empties as `ending` ends: what passing
+    /// priority now would lose. The player view states it so no client
+    /// recomputes the kept mark.
+    pub(in crate::engine) fn emptying_pool(&self, ending: TurnStep) -> BTreeMap<Color, Quantity> {
+        let mut pool = self.emptying_mana(ending);
+        for unit in &self.restricted_mana {
+            pool.entry(unit.color).or_default().add(&unit.amount);
+        }
+        pool.retain(|_, amount| *amount > Quantity::zero());
+        pool
+    }
+
     /// CR 106.4: spending takes unmarked units first, so the mark drops
     /// only below what remains.
     pub(in crate::engine) fn clamp_kept_mana(&mut self) {

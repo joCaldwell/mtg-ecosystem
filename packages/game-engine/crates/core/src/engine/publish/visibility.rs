@@ -1382,6 +1382,7 @@ fn project_player<O: for<'a> From<&'a HandleId<b'o'>>>(
         life: p.life.clone(),
         mana: p.mana.clone(),
         restricted_mana: p.restricted_mana.clone(),
+        emptying_mana: p.emptying_pool(txn.state.rules.turn.step),
         hand_count: checked_count(hand_count)?,
         library_count: checked_count(library_count)?,
         restrictions: txn.player_restrictions_with_sources(player, sources)?,
