@@ -732,6 +732,7 @@ pub enum Evaluated<'a> {
         count: &'a Amount,
         token: &'a TokenSpec,
         tapped: bool,
+        attacking: Option<&'a AttackEntry>,
     },
     Move {
         what: &'a SetExpr,
@@ -1101,6 +1102,7 @@ impl Verb {
                 count,
                 token,
                 tapped,
+                attacking,
             } => Some((
                 &TOKENS,
                 Evaluated::Tokens {
@@ -1108,6 +1110,7 @@ impl Verb {
                     count,
                     token,
                     tapped: *tapped,
+                    attacking: attacking.as_ref(),
                 },
             )),
             _ => None,

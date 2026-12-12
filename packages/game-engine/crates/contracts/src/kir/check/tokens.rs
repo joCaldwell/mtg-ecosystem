@@ -30,8 +30,10 @@ impl VerbDesc for Tokens {
                 controller,
                 count,
                 token,
+                attacking,
                 ..
             } => {
+                walk.attack_entry(attacking.as_ref())?;
                 match token {
                     TokenSpec::Recipe(recipe) => {
                         recipe.validate().map_err(KirError::Type)?;
@@ -73,8 +75,12 @@ impl VerbDesc for Tokens {
                 controller,
                 count,
                 token,
+                attacking,
                 ..
-            } => walk.audit_evaluated_tokens(controller, count, token),
+            } => {
+                walk.audit_attack_entry(attacking)?;
+                walk.audit_evaluated_tokens(controller, count, token, attacking.is_none())
+            }
             // CR 707.12: the cards an earlier exile of this instruction
             // moved, or the source's linked exile, a fixed number of times.
             Evaluated::CopyCard { what, count } => {
@@ -117,6 +123,46 @@ impl VerbDesc for Tokens {
 }
 
 impl Walk<'_, '_> {
+    /// CR 508.4: a named defender is a player; "the same as" names an
+    /// object whose attack is read.
+    pub(super) fn attack_entry(&mut self, attacking: Option<&AttackEntry>) -> Result<(), KirError> {
+        match attacking {
+            None | Some(AttackEntry::Chosen) => Ok(()),
+            Some(AttackEntry::Player { player }) => self
+                .expect(player, &[RefKind::Player], "attack defender")
+                .map(drop),
+            Some(AttackEntry::SameAs { object }) => self
+                .expect(object, &[RefKind::Object], "attack like")
+                .map(drop),
+        }
+    }
+
+    /// CR 508.4, 506.3: the entrant's controller chooses its defender as it
+    /// enters, or the effect names a player its executor reads as the step
+    /// is performed, or an object whose present attack it attacks like (CR
+    /// 506.4c); with none, it doesn't attack.
+    pub(super) fn audit_attack_entry(
+        &self,
+        attacking: Option<&AttackEntry>,
+    ) -> Result<(), KirError> {
+        match attacking {
+            None | Some(AttackEntry::Chosen) | Some(AttackEntry::SameAs { .. }) => Ok(()),
+            Some(AttackEntry::Player { player }) => {
+                let player = PlayerExpr::Is { who: *player };
+                match player {
+                    PlayerExpr::Is {
+                        who: Ref::BoundVar { id },
+                    } if self.player_group == Some(id) => Ok(()),
+                    PlayerExpr::Is {
+                        who: Ref::Target { .. },
+                    } => Ok(()),
+                    ref player if self.supplies_event_player(player) => Ok(()),
+                    _ => unaudited("attack defender"),
+                }
+            }
+        }
+    }
+
     /// CR 111.1-111.4, 111.10: the ability's controller, the event's player,
     /// an announced player target (CR 111.2: its owner and controller; an
     /// illegal target creates nothing, CR 608.2b), or the current or
@@ -135,6 +181,7 @@ impl Walk<'_, '_> {
         controller: &PlayerExpr,
         count: &Amount,
         token: &TokenSpec,
+        settled: bool,
     ) -> Result<Tiers, KirError> {
         let you = matches!(
             controller,
@@ -201,7 +248,7 @@ impl Walk<'_, '_> {
             if count.as_fixed().and_then(Quantity::to_u32).is_none() {
                 return kind("token count above the supported range");
             }
-            if you && plain {
+            if you && plain && settled {
                 return Ok(Tiers::HOSTING);
             }
         }

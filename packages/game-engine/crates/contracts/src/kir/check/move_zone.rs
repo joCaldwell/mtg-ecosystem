@@ -159,9 +159,11 @@ impl Walk<'_, '_> {
             Destination::Battlefield {
                 controller,
                 counters,
+                attacking,
                 ..
             } => {
                 self.player(controller)?;
+                self.attack_entry(attacking.as_ref())?;
                 counters
                     .iter()
                     .try_for_each(|entry| self.amount(&entry.amount))
@@ -183,6 +185,9 @@ impl Walk<'_, '_> {
     }
 
     fn audit_move(&self, what: &SetExpr, to: &Destination) -> Result<Tiers, KirError> {
+        if let Destination::Battlefield { attacking, .. } = to {
+            self.audit_attack_entry(attacking.as_ref())?;
+        }
         // CR 122.6, 614.1c, 400.7e: counters ride a printed target's entry
         // or a dies trigger's returned card; the arms below admit each shape.
         // CR 702.62a: a spell exiles itself with counters on it.

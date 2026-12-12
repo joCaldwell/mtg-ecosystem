@@ -153,6 +153,7 @@ pub(super) fn once(cx: &mut StepCx<'_>, action: ast::EffectVariant52Action) -> k
             count: Amount::fixed(1),
             token: kir::TokenSpec::Recipe(PredefinedToken::Clue.recipe().clone()),
             tapped: false,
+            attacking: None,
         }),
         // CR 701.36a-b, 608.2d: choose a creature token you control, then
         // create a token that's a copy of it; with none, nothing happens.
@@ -182,6 +183,7 @@ pub(super) fn once(cx: &mut StepCx<'_>, action: ast::EffectVariant52Action) -> k
                         exceptions: vec![],
                     },
                     tapped: false,
+                    attacking: None,
                 })),
             }
         }

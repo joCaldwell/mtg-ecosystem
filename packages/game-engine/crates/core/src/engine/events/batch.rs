@@ -924,6 +924,7 @@ fn commit_batch_inner(
                 count,
                 spec: TokenCreationSpec::Copy { exceptions, .. },
                 tapped,
+                attacking,
             },
             payments,
         )) = events.split_last()
@@ -950,8 +951,10 @@ fn commit_batch_inner(
                             exceptions: recipe_exceptions,
                             ..
                         },
+                        attacking: recipe_attacking,
                         ..
                     } if *value == proposed && recipe_tapped == tapped
+                        && recipe_attacking.is_some() == attacking.is_some()
                         && recipe_exceptions == exceptions
                 )
         }) {

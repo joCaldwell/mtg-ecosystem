@@ -496,9 +496,9 @@ impl RulesTxn {
         card: CardId,
         controller: PlayerId,
         identity: TokenIdentity,
-        entry: (CardFace, bool),
+        entry: (CardFace, bool, Option<EntryAttack>),
         paying: &mut Quantity,
-    ) -> Result<Option<ObjectId>, String> {
+    ) -> Result<Option<(ObjectId, Option<AttackDefender>)>, String> {
         enter_token(self, arg0, card, controller, identity, entry, paying)
     }
 
@@ -516,10 +516,10 @@ impl RulesTxn {
         &mut self,
         quantities: Vec<(PlayerId, Quantity)>,
         spec: TokenCreationSpec,
-        tapped: bool,
+        entry: (bool, Option<EntryAttack>),
         cause: (BatchCause, &[u32]),
     ) -> Result<Vec<(OccurrenceId, EventFacts)>, String> {
-        create_evaluated_tokens(self, quantities, spec, tapped, cause)
+        create_evaluated_tokens(self, quantities, spec, entry, cause)
     }
 
     /// CR 111.1–3, 614.1, 614.16: replace the creation as a whole before
@@ -532,10 +532,10 @@ impl RulesTxn {
         source: ObjectId,
         count: u32,
         spec: &TokenCreationSpec,
-        tapped: bool,
+        entry: (bool, Option<EntryAttack>),
         common: Option<&Self>,
     ) -> Result<EventFacts, String> {
-        apply_token_creation(self, controller, source, count, spec, tapped, common)
+        apply_token_creation(self, controller, source, count, spec, entry, common)
     }
 
     #[inline]
@@ -761,9 +761,9 @@ fn enter_token(
     card: CardId,
     controller: PlayerId,
     identity: TokenIdentity,
-    (face, tapped): (CardFace, bool),
+    (face, tapped, attacking): (CardFace, bool, Option<EntryAttack>),
     paying: &mut Quantity,
-) -> Result<Option<ObjectId>, String> {
+) -> Result<Option<(ObjectId, Option<AttackDefender>)>, String> {
     // CR 707.8a: a copy of a double-faced permanent with its back face up
     // enters with its back face up.
     let id = ObjectId {
@@ -816,9 +816,20 @@ fn enter_token(
     for placed in txn.defer_replacement(replacements)? {
         txn.record_quantity(placed);
     }
+    // CR 508.4: what it attacks is chosen as it enters, from the settled
+    // entrant.
+    let defender = match attacking {
+        Some(attack) => {
+            txn.defer_replacement(prior.settle_entry_attack(&entrant, Some(&identity), attack))?
+        }
+        None => None,
+    };
     txn.insert_token_definition(card, controller, identity);
     txn.rules_mut().objects.insert(card, entrant);
-    Ok(Some(id))
+    if let Some(defender) = defender {
+        txn.enter_attacking(id, defender);
+    }
+    Ok(Some((id, defender)))
 }
 fn cessation(txn: &RulesTxn, object: &Object) -> Option<ProposedEvent> {
     let identity = txn.state.rules.tokens.get(&object.id.card)?;
@@ -835,7 +846,7 @@ fn create_evaluated_tokens(
     txn: &mut RulesTxn,
     quantities: Vec<(PlayerId, Quantity)>,
     spec: TokenCreationSpec,
-    tapped: bool,
+    (tapped, attacking): (bool, Option<EntryAttack>),
     (cause, path): (BatchCause, &[u32]),
 ) -> Result<Vec<(OccurrenceId, EventFacts)>, String> {
     let creators: Vec<_> = quantities
@@ -868,6 +879,7 @@ fn create_evaluated_tokens(
             count,
             spec: spec.clone(),
             tapped,
+            attacking,
         })
         .collect();
     let mut group = if occurrences.len() == 1 {
@@ -1017,7 +1029,7 @@ fn apply_token_creation(
     source: ObjectId,
     count: u32,
     spec: &TokenCreationSpec,
-    tapped: bool,
+    (tapped, attacking): (bool, Option<EntryAttack>),
     common: Option<&RulesTxn>,
 ) -> Result<EventFacts, String> {
     if !txn.is_live(controller) || count == 0 {
@@ -1081,6 +1093,7 @@ fn apply_token_creation(
         None => (None, CardFace::Front, false, None, None),
     };
     let mut objects = Vec::new();
+    let mut attackers = Vec::new();
     let mut paying = Quantity::zero();
     for _ in 0..total {
         let card = txn.next_token_card()?;
@@ -1099,7 +1112,7 @@ fn apply_token_creation(
                 token.definition(format!("token:{}", card.0)),
             ),
         };
-        objects.extend(txn.enter_token(
+        if let Some((object, defender)) = txn.enter_token(
             (prior, timestamp),
             card,
             controller,
@@ -1109,9 +1122,17 @@ fn apply_token_creation(
                 origin: None,
                 definition,
             },
-            (face, tapped),
+            (face, tapped, attacking),
             &mut paying,
-        )?);
+        )? {
+            objects.push(object);
+            attackers.push(defender);
+        }
+    }
+    // CR 508.4: each token's defender, recorded only for tokens created
+    // attacking (`None` for one that entered but never attacks).
+    if attacking.is_none() {
+        attackers.clear();
     }
     Ok(EventFacts {
         creation: Some(TokenCreation {
@@ -1120,7 +1141,7 @@ fn apply_token_creation(
             original,
             token,
             predefined,
-            attacking: vec![],
+            attacking: attackers,
         }),
         ..Default::default()
     })

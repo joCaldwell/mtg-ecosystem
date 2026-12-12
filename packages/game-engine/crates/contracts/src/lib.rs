@@ -947,6 +947,7 @@ impl Instruction {
                 count: kir::Amount::fixed(i64::from(count)),
                 token,
                 tapped: false,
+                attacking: None,
             },
             source_block,
         )

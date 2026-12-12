@@ -947,6 +947,7 @@ pub(super) fn token_equipment(
                     Quantity::from(size),
                 )),
                 tapped: false,
+                attacking: None,
             }),
             crate::rules::attach_to_result(kir::Ref::Source, host, 0),
         ]),
@@ -2896,6 +2897,7 @@ pub(super) fn triggered(
                         )
                     }),
                     tapped: false,
+                    attacking: None,
                 }),
                 block,
             ));
@@ -2937,6 +2939,7 @@ pub(super) fn triggered(
                             counter,
                             amount: kir::Amount::fixed(1),
                         }],
+                        attacking: None,
                     },
                 }),
                 block,

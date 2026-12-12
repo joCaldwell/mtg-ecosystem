@@ -281,3 +281,20 @@ fn krenko_capacity_truncation_verified_across_replay_live_journal_and_pods() {
         );
     }
 }
+
+const HERO_OF_BLADEHOLD: &str = record!("454a8902-8120-4373-96ee-bbf352b04e8d");
+const BEASTMASTER_ASCENSION: &str = record!("11b5308d-5bc0-4782-875f-a28be36e665d");
+
+/// CR 508.4: Hero's Soldiers enter tapped and attacking the player their
+/// controller picks, but never "attacked": Beastmaster Ascension triggers
+/// for Hero only. Blockers and damage follow, and battle cry, resolving
+/// after them, pumps both Soldiers: 3 + 2 + 2.
+#[test]
+fn tokens_enter_tapped_and_attacking() {
+    run(
+        &[HERO_OF_BLADEHOLD, BEASTMASTER_ASCENSION],
+        "0B Hero of Bladehold; 0B Beastmaster Ascension",
+        "atk 0->1; to_choice; pickp 1; pickp 1; to_choice; opt y; to PostcombatMain",
+        "tok 0:Soldier Token=2; ctr 1:quest=1; life 1=33",
+    );
+}

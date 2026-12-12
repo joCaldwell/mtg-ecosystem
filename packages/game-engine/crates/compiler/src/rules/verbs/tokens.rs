@@ -20,7 +20,7 @@ pub(super) fn lower(
         return copy_of(cx, who, count, for_each, copy);
     }
     let count = amount(cx, count, for_each)?;
-    let (token, tapped) = recipe(cx, token)?;
+    let (token, tapped, attacking) = recipe(cx, token)?;
     let controller = match who {
         None | Some(ast::PlayerRef::You(_)) => PlayerExpr::you(cx.context),
         Some(who) if crate::compose::attached_player::attacking_opponent(who) => {
@@ -33,6 +33,7 @@ pub(super) fn lower(
         count,
         token,
         tapped,
+        attacking,
     }))
 }
 
@@ -89,6 +90,7 @@ fn copy_of(
             exceptions,
         },
         tapped: *tapped == Some(true),
+        attacking: None,
     }))
 }
 
@@ -124,16 +126,26 @@ pub(super) fn copied_permanent(
 
 /// CR 111.3-111.4: a token with exactly its printed characteristics; CR
 /// 111.10: a predefined token's row (no effect modifies one yet).
-/// Returns whether the tokens enter tapped (CR 614.1c).
-fn recipe(cx: &mut StepCx<'_>, token: &ast::TokenSpec) -> Result<(kir::TokenSpec, bool), Failure> {
+/// Returns whether the tokens enter tapped (CR 614.1c) and attacking
+/// ([`entry_attack`]).
+fn recipe(
+    cx: &mut StepCx<'_>,
+    token: &ast::TokenSpec,
+) -> Result<(kir::TokenSpec, bool, Option<kir::AttackEntry>), Failure> {
     let predefined = match token {
         ast::TokenSpec::CopyOf(_) => return Err(operand("token", "copy_of")),
         ast::TokenSpec::SpecifiedTokenSpec(spec) => {
+            let attacking = entry_attack(
+                spec.attacking,
+                spec.attacking_defender.is_some(),
+                spec.blocking.is_some(),
+            )?;
             return Ok((
                 kir::TokenSpec::Recipe(lower_token_recipe(spec, &mut |stat| {
                     pilot_amount(cx, stat)
                 })?),
                 spec.tapped == Some(true),
+                attacking,
             ));
         }
         ast::TokenSpec::Predefined(predefined) => predefined,
@@ -145,15 +157,35 @@ fn recipe(cx: &mut StepCx<'_>, token: &ast::TokenSpec) -> Result<(kir::TokenSpec
         attacking_defender,
         blocking,
     } = predefined.as_ref();
-    if attacking.is_some() || attacking_defender.is_some() || blocking.is_some() {
-        return Err(operand("token", "attacking"));
-    }
+    let attacking = entry_attack(*attacking, attacking_defender.is_some(), blocking.is_some())?;
     let kind = PredefinedToken::from_name(predefined.as_str())
         .ok_or_else(|| operand("token", format!("predefined:{}", variant(predefined))))?;
     Ok((
         kir::TokenSpec::Recipe(kind.recipe().clone()),
         *tapped == Some(true),
+        attacking,
     ))
+}
+
+/// CR 508.4: "that are tapped and attacking" puts the tokens onto the
+/// battlefield attacking a player or planeswalker their controller chooses
+/// as they enter. A printed defender ("attacking that player") and entering
+/// blocking (CR 509.1, 509.1h) reject by name.
+fn entry_attack(
+    attacking: Option<bool>,
+    defender: bool,
+    blocking: bool,
+) -> Result<Option<kir::AttackEntry>, Failure> {
+    if defender {
+        return Err(operand("token", "attacking_defender"));
+    }
+    if blocking {
+        return Err(operand("token", "blocking"));
+    }
+    match attacking {
+        None | Some(false) => Ok(None),
+        Some(true) => Ok(Some(kir::AttackEntry::Chosen)),
+    }
 }
 
 /// CR 107.3, 608.2h: how many tokens, as an amount the executor reads when

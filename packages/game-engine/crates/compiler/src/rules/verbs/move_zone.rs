@@ -49,6 +49,7 @@ pub(super) fn lower(
             controller: PlayerExpr::you(cx.context),
             tapped: *tapped == Some(true),
             counters: vec![],
+            attacking: None,
         };
         return own_graveyard_card(cx, what, from, optional.is_some(), to, "move-zone");
     }
@@ -94,6 +95,7 @@ pub(super) fn lower(
                     controller: PlayerExpr::you(cx.context),
                     tapped: false,
                     counters: vec![],
+                    attacking: None,
                 },
             }));
         }
@@ -109,6 +111,7 @@ pub(super) fn lower(
                     controller: PlayerExpr::you(cx.context),
                     tapped: *tapped == Some(true),
                     counters: vec![],
+                    attacking: None,
                 },
             }));
         }
@@ -135,6 +138,7 @@ pub(super) fn lower(
                             controller: PlayerExpr::OwnerOf { object },
                             tapped: *tapped == Some(true),
                             counters: vec![],
+                            attacking: None,
                         },
                     })),
                 },
@@ -158,6 +162,7 @@ pub(super) fn lower(
                     controller,
                     tapped: *tapped == Some(true),
                     counters: vec![],
+                    attacking: None,
                 },
             }));
         }
@@ -169,6 +174,7 @@ pub(super) fn lower(
             controller: PlayerExpr::you(cx.context),
             tapped: tapped_entry,
             counters: vec![],
+            attacking: None,
         };
         if let Some(object) = referent::successor(cx, what, &probe)? {
             let controller = match controller {
@@ -181,6 +187,7 @@ pub(super) fn lower(
                     controller,
                     tapped: tapped_entry,
                     counters,
+                    attacking: None,
                 },
             }));
         }
@@ -191,6 +198,7 @@ pub(super) fn lower(
             controller: PlayerExpr::you(cx.context),
             tapped: *tapped == Some(true),
             counters: vec![],
+            attacking: None,
         };
         if let Some(set) = graveyard_set(cx, what)? {
             if !matches!(&set, SetExpr::Matching { zone: kir::ZoneExpr::Graveyard { of }, .. } if of.is_you())
@@ -234,6 +242,7 @@ pub(super) fn lower(
                 controller: PlayerExpr::you(cx.context),
                 tapped: *tapped == Some(true),
                 counters,
+                attacking: None,
             },
             cx.source_block,
         ));

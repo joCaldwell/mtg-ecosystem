@@ -1095,6 +1095,14 @@ fn revalidate_replacement_departure(txn: &mut RulesTxn) -> Result<(), String> {
                     kir::EntryAnswer::Attach {
                         host: AttachmentHost::Player { player },
                     } => txn.is_live(*player),
+                    // CR 508.4a: a chosen defender that left is asked about
+                    // again on the replay.
+                    kir::EntryAnswer::Attack { defender } => {
+                        txn.is_live(defender.player)
+                            && defender
+                                .planeswalker
+                                .is_none_or(|object| txn.current(object).is_ok())
+                    }
                     _ => true,
                 },
                 _ => false,

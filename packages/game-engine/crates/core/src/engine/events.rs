@@ -619,6 +619,8 @@ pub(super) struct EntryOverride<'a> {
     pub(super) accepted: Option<bool>,
     /// CR 122.6: counters the effect gives the entrant.
     pub(super) counters: &'a [(mtg_contracts::kir::CounterKind, Quantity)],
+    /// CR 508.4: the entrant enters attacking.
+    pub(super) attacking: Option<EntryAttack>,
 }
 
 type EntryOverrides<'a> = &'a [(ObjectId, EntryOverride<'a>)];

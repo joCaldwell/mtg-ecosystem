@@ -5824,6 +5824,61 @@
         },
         "type": "object"
       },
+      "AttackEntry": {
+        "description": "CR 508.4: what a creature put onto the battlefield attacking attacks.\nCR 506.3, 508.4a-b: an entrant that can't attack it (not a creature,\nnot the attacking player's, outside combat, or a defender gone) enters\nbut never attacks.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "Its controller chooses a defending player or a planeswalker one\ncontrols as it enters.",
+            "properties": {
+              "attack": {
+                "const": "chosen",
+                "type": "string"
+              }
+            },
+            "required": [
+              "attack"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "The player `player` names (\"attacking that player\").",
+            "properties": {
+              "attack": {
+                "const": "player",
+                "type": "string"
+              },
+              "player": {
+                "$ref": "#/definitions/Ref"
+              }
+            },
+            "required": [
+              "attack",
+              "player"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "The player or planeswalker `object` is attacking, as last known\n(CR 702.49c); none if it is no longer attacking anything (CR 506.4c).",
+            "properties": {
+              "attack": {
+                "const": "same_as",
+                "type": "string"
+              },
+              "object": {
+                "$ref": "#/definitions/Ref"
+              }
+            },
+            "required": [
+              "attack",
+              "object"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "AttackPlayerTest": {
         "oneOf": [
           {
@@ -9168,6 +9223,17 @@
           {
             "additionalProperties": false,
             "properties": {
+              "attacking": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/AttackEntry"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "CR 508.4: the entrant enters attacking."
+              },
               "controller": {
                 "$ref": "#/definitions/PlayerExpr"
               },
@@ -17219,6 +17285,17 @@
             "additionalProperties": false,
             "description": "CR 111.",
             "properties": {
+              "attacking": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/AttackEntry"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "CR 508.4: the tokens enter attacking."
+              },
               "controller": {
                 "$ref": "#/definitions/PlayerExpr"
               },
@@ -23822,6 +23899,61 @@
         },
         "type": "object"
       },
+      "AttackEntry": {
+        "description": "CR 508.4: what a creature put onto the battlefield attacking attacks.\nCR 506.3, 508.4a-b: an entrant that can't attack it (not a creature,\nnot the attacking player's, outside combat, or a defender gone) enters\nbut never attacks.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "Its controller chooses a defending player or a planeswalker one\ncontrols as it enters.",
+            "properties": {
+              "attack": {
+                "const": "chosen",
+                "type": "string"
+              }
+            },
+            "required": [
+              "attack"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "The player `player` names (\"attacking that player\").",
+            "properties": {
+              "attack": {
+                "const": "player",
+                "type": "string"
+              },
+              "player": {
+                "$ref": "#/definitions/Ref"
+              }
+            },
+            "required": [
+              "attack",
+              "player"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "The player or planeswalker `object` is attacking, as last known\n(CR 702.49c); none if it is no longer attacking anything (CR 506.4c).",
+            "properties": {
+              "attack": {
+                "const": "same_as",
+                "type": "string"
+              },
+              "object": {
+                "$ref": "#/definitions/Ref"
+              }
+            },
+            "required": [
+              "attack",
+              "object"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "AttackPlayerTest": {
         "oneOf": [
           {
@@ -27313,6 +27445,17 @@
           {
             "additionalProperties": false,
             "properties": {
+              "attacking": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/AttackEntry"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "CR 508.4: the entrant enters attacking."
+              },
               "controller": {
                 "$ref": "#/definitions/PlayerExpr"
               },
@@ -37848,6 +37991,17 @@
             "additionalProperties": false,
             "description": "CR 111.",
             "properties": {
+              "attacking": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/AttackEntry"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "CR 508.4: the tokens enter attacking."
+              },
               "controller": {
                 "$ref": "#/definitions/PlayerExpr"
               },
@@ -42700,6 +42854,61 @@
         },
         "type": "object"
       },
+      "AttackEntry": {
+        "description": "CR 508.4: what a creature put onto the battlefield attacking attacks.\nCR 506.3, 508.4a-b: an entrant that can't attack it (not a creature,\nnot the attacking player's, outside combat, or a defender gone) enters\nbut never attacks.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "Its controller chooses a defending player or a planeswalker one\ncontrols as it enters.",
+            "properties": {
+              "attack": {
+                "const": "chosen",
+                "type": "string"
+              }
+            },
+            "required": [
+              "attack"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "The player `player` names (\"attacking that player\").",
+            "properties": {
+              "attack": {
+                "const": "player",
+                "type": "string"
+              },
+              "player": {
+                "$ref": "#/definitions/Ref"
+              }
+            },
+            "required": [
+              "attack",
+              "player"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "The player or planeswalker `object` is attacking, as last known\n(CR 702.49c); none if it is no longer attacking anything (CR 506.4c).",
+            "properties": {
+              "attack": {
+                "const": "same_as",
+                "type": "string"
+              },
+              "object": {
+                "$ref": "#/definitions/Ref"
+              }
+            },
+            "required": [
+              "attack",
+              "object"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "AttackPlayerTest": {
         "oneOf": [
           {
@@ -46191,6 +46400,17 @@
           {
             "additionalProperties": false,
             "properties": {
+              "attacking": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/AttackEntry"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "CR 508.4: the entrant enters attacking."
+              },
               "controller": {
                 "$ref": "#/definitions/PlayerExpr"
               },
@@ -56789,6 +57009,17 @@
             "additionalProperties": false,
             "description": "CR 111.",
             "properties": {
+              "attacking": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/AttackEntry"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "CR 508.4: the tokens enter attacking."
+              },
               "controller": {
                 "$ref": "#/definitions/PlayerExpr"
               },

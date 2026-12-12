@@ -285,6 +285,7 @@ pub(crate) fn top_card_put(
                 controller: player.clone(),
                 tapped: false,
                 counters: vec![],
+                attacking: None,
             },
             Some(hand) if hand == own => Destination::OwnerHand,
             Some(_) => return Err(reject("top_card_put_owner")),
@@ -457,6 +458,7 @@ pub(crate) fn until_put(
                 controller: kir::PlayerExpr::you(cx.context),
                 tapped,
                 counters: vec![],
+                attacking: None,
             },
         };
         let revealed = |var, except| SetExpr::Revealed {

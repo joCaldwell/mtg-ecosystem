@@ -138,6 +138,17 @@ impl RulesTxn {
         measured_player(self, task, player)
     }
 
+    /// CR 508.4, 608.2h: what an entrant put onto the battlefield attacking
+    /// attacks, read as the step is performed.
+    #[inline]
+    pub(in crate::engine::kir::control) fn evaluated_entry_attack(
+        &self,
+        task: &Task,
+        attack: Option<&mtg_contracts::kir::AttackEntry>,
+    ) -> Result<Option<EntryAttack>, String> {
+        evaluated_entry_attack(self, task, attack)
+    }
+
     /// The object a reference names: the exact incarnation, never a new one
     /// (CR 400.7). An illegal or unchosen target names nothing (CR 608.2b).
     #[inline]
@@ -797,6 +808,46 @@ fn evaluated_players(
     Ok(Resolved::Present(players))
 }
 
+/// CR 508.4a: a named player that denotes nothing gives no attack. CR
+/// 508.4, 506.4c: "the same as" another creature reads its combat record;
+/// one not attacking, or whose planeswalker was removed from combat, gives
+/// none.
+fn evaluated_entry_attack(
+    txn: &RulesTxn,
+    task: &Task,
+    attack: Option<&mtg_contracts::kir::AttackEntry>,
+) -> Result<Option<EntryAttack>, String> {
+    use mtg_contracts::kir::AttackEntry;
+    let defender = |defender| Some(EntryAttack::Defender { defender });
+    Ok(match attack {
+        None => None,
+        Some(AttackEntry::Chosen) => Some(EntryAttack::Chosen),
+        Some(AttackEntry::Player { player }) => {
+            match txn.measured_player(task, &PlayerExpr::Is { who: *player })? {
+                Resolved::Present(player) => defender(AttackDefender {
+                    player,
+                    planeswalker: None,
+                }),
+                Resolved::Absent(_) => None,
+            }
+        }
+        Some(AttackEntry::SameAs { object }) => match txn.evaluated_object(task, object)? {
+            Resolved::Present(object) => txn
+                .state
+                .rules
+                .combat
+                .iter()
+                .find(|attack| attack.attacker == object && !attack.defender_removed)
+                .and_then(|attack| {
+                    defender(AttackDefender {
+                        player: attack.defender,
+                        planeswalker: attack.planeswalker,
+                    })
+                }),
+            Resolved::Absent(_) => None,
+        },
+    })
+}
 fn measured_player(
     txn: &RulesTxn,
     task: &Task,
@@ -1959,6 +2010,7 @@ fn evaluate_step(txn: &mut RulesTxn, task: Task, verb: &Verb, block: u32) -> Res
         count,
         token,
         tapped,
+        attacking,
     } = operands
         && let Some(members) = txn.player_action_members(&task)?
     {
@@ -1972,7 +2024,14 @@ fn evaluate_step(txn: &mut RulesTxn, task: Task, verb: &Verb, block: u32) -> Res
             };
             quantities.extend(creators.into_iter().map(|creator| (creator, count.clone())));
         }
-        return super::perform::perform_tokens(txn, &task, quantities, token, tapped, block);
+        return super::perform::perform_tokens(
+            txn,
+            &task,
+            quantities,
+            token,
+            (tapped, attacking),
+            block,
+        );
     }
     if let Evaluated::PartitionLibrary {
         player,

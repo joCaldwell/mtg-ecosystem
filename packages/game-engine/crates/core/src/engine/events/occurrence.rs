@@ -121,6 +121,7 @@ fn apply_move(
         )?
     };
     let mut copied = None;
+    let mut attacking = None;
     if destination == Zone::Battlefield {
         let entered = movement
             .prior
@@ -300,6 +301,13 @@ fn apply_move(
         for placed in txn.defer_replacement(replacements)? {
             txn.record_quantity(placed);
         }
+        // CR 508.4: what it attacks is chosen as it enters, from the settled
+        // entrant.
+        if let Some(attack) = modifiers.attacking {
+            let prior = movement.prior.unwrap_or(txn);
+            let settled = prior.settle_entry_attack(&entering, None, attack);
+            attacking = txn.defer_replacement(settled)?;
+        }
     }
     txn.remove_from_combat(*object);
     txn.remove_object_bound_effects(*object);
@@ -315,6 +323,9 @@ fn apply_move(
             .push(object.card);
     }
     txn.rules_mut().objects.insert(object.card, entering);
+    if let Some(defender) = attacking {
+        txn.enter_attacking(successor, defender);
+    }
     if o.zone == Zone::Stack && *destination == Zone::Battlefield {
         txn.carry_spell_changes(*object, successor)?;
     }
@@ -780,7 +791,15 @@ fn apply_occurrence_leaf(
             count,
             spec,
             tapped,
-        } => _txn.apply_token_creation(*controller, *source, *count, spec, *tapped, entry_state)?,
+            attacking,
+        } => _txn.apply_token_creation(
+            *controller,
+            *source,
+            *count,
+            spec,
+            (*tapped, *attacking),
+            entry_state,
+        )?,
         event @ (ProposedEvent::CeaseToken { object } | ProposedEvent::CeaseCopy { object }) => {
             _txn.apply_token_cessation(*object, event)?
         }
@@ -1734,6 +1753,7 @@ fn apply_occurrence_leaf(
                     attached_to: entry.attached_to,
                     resolving_spell: authority.resolving_spell(*object),
                     effects: authority.entry_effects(*object),
+                    attacking: entry.attacking,
                 },
             )?;
             // CR 303.4g: a copied Aura with nothing to enchant stays put.
@@ -1764,8 +1784,23 @@ fn apply_occurrence_leaf(
             } else {
                 None
             };
+            // CR 508.4: the defender an entrant attacking attacks.
+            let defender = match (entry.attacking, movement.destination) {
+                (Some(_), Zone::Battlefield) => _txn
+                    .state
+                    .rules
+                    .combat
+                    .iter()
+                    .find(|attack| attack.attacker == movement.successor)
+                    .map(|attack| AttackDefender {
+                        player: attack.defender,
+                        planeswalker: attack.planeswalker,
+                    }),
+                _ => None,
+            };
             EventFacts {
                 attachment,
+                defender,
                 ..EventFacts::moved(movement)
             }
         }

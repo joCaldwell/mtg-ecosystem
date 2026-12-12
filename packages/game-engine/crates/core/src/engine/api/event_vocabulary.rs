@@ -95,6 +95,9 @@ pub enum ProposedEvent {
         /// CR 614.1c: the tokens enter tapped.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         tapped: bool,
+        /// CR 508.4: the tokens enter attacking.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        attacking: Option<EntryAttack>,
     },
     RemovePlayerCounters {
         player: PlayerId,
@@ -495,6 +498,16 @@ pub enum CounterCost {
 pub struct CounterAmount {
     pub counter: mtg_contracts::kir::CounterKind,
     pub amount: Quantity,
+}
+
+/// CR 508.4: what an entrant put onto the battlefield attacking attacks, as
+/// evaluated when the effect is performed: a defender its controller
+/// chooses as it enters, or the one the effect specifies.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "attack", rename_all = "snake_case", deny_unknown_fields)]
+pub enum EntryAttack {
+    Chosen,
+    Defender { defender: AttackDefender },
 }
 
 /// CR 702.116a: an opponent, or a chosen planeswalker they control.

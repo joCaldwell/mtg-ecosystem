@@ -264,7 +264,12 @@ fn next_turn_state(txn: &RulesTxn) -> Result<(TurnState, PlayerId), String> {
     let rules = &txn.state.rules;
     let current = rules.turn.step;
     let mut next = rules.turn.clone();
-    next.step = if current == TurnStep::DeclareAttackers && !rules.combat_declared {
+    // CR 508.8: no declared attacker and no creature put onto the
+    // battlefield attacking skips blockers and damage.
+    next.step = if current == TurnStep::DeclareAttackers
+        && !rules.combat_declared
+        && !rules.combat_entrants
+    {
         TurnStep::EndCombat
     } else if current == TurnStep::DeclareBlockers && !txn.first_strikers()?.is_empty() {
         TurnStep::FirstStrikeDamage
@@ -366,6 +371,7 @@ fn enter_turn_step(txn: &mut RulesTxn) -> Result<(), String> {
         TurnStep::BeginningCombat => {
             txn.clear_combat();
             txn.rules_mut().combat_declared = false;
+            txn.rules_mut().combat_entrants = false;
         }
         TurnStep::DeclareAttackers => {
             if txn.state.rules.active.is_some() {

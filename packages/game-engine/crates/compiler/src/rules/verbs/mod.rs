@@ -1215,6 +1215,7 @@ pub(crate) fn append_spell_effects(
                                     0.into(),
                                 )),
                                 tapped: false,
+                                attacking: None,
                             })),
                             otherwise: None,
                         },

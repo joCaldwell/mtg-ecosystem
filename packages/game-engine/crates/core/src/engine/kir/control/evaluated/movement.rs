@@ -668,8 +668,10 @@ fn commit_moves(
             tapped,
             controller,
             counters,
+            attacking,
         } = &to
         {
+            let attacking = txn.evaluated_entry_attack(task, attacking.as_ref())?;
             let Resolved::Present(player) = txn.measured_player(task, controller)? else {
                 return Err("battlefield move lost its controller".into());
             };
@@ -689,7 +691,7 @@ fn commit_moves(
                     cause,
                     Some(player),
                     &entering,
-                    *tapped,
+                    (*tapped, attacking),
                     &counters,
                     Some(player),
                     paid,

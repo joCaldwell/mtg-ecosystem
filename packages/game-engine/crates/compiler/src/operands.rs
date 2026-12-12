@@ -2168,20 +2168,12 @@ pub(crate) fn lower_token_recipe(
         subtypes,
         keywords,
         abilities,
+        // The token's entry, not its characteristics (`rules::verbs::tokens`).
         tapped: _,
-        attacking,
-        attacking_defender,
-        blocking,
+        attacking: _,
+        attacking_defender: _,
+        blocking: _,
     } = token;
-    for (field, present) in [
-        ("attacking", attacking.is_some()),
-        ("attacking_defender", attacking_defender.is_some()),
-        ("blocking", blocking.is_some()),
-    ] {
-        if present {
-            return Err(operand("token", field));
-        }
-    }
     let mut stat = |value: &ast::Amount| match value {
         ast::Amount::Fixed(n) => u32::try_from(n.value)
             .map(|n| kir::Amount::fixed(i64::from(n)))

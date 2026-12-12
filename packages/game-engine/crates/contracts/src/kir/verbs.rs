@@ -171,12 +171,33 @@ pub enum Destination {
         /// placed with its own entry counters.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         counters: Vec<EntryCounter>,
+        /// CR 508.4: the entrant enters attacking.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        attacking: Option<AttackEntry>,
     },
     /// CR 400.7, 611.2c, 614.1a: effects on the entrant's incarnation.
     BattlefieldWithEffects {
         haste: bool,
         exile_on_leave: bool,
     },
+}
+
+/// CR 508.4: what a creature put onto the battlefield attacking attacks.
+/// CR 506.3, 508.4a-b: an entrant that can't attack it (not a creature,
+/// not the attacking player's, outside combat, or a defender gone) enters
+/// but never attacks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "attack", rename_all = "snake_case", deny_unknown_fields)]
+pub enum AttackEntry {
+    /// Its controller chooses a defending player or a planeswalker one
+    /// controls as it enters.
+    #[serde(deserialize_with = "no_operands")]
+    Chosen,
+    /// The player `player` names ("attacking that player").
+    Player { player: Ref },
+    /// The player or planeswalker `object` is attacking, as last known
+    /// (CR 702.49c); none if it is no longer attacking anything (CR 506.4c).
+    SameAs { object: Ref },
 }
 
 impl Destination {
@@ -1341,6 +1362,9 @@ pub enum Verb {
         /// CR 111.1, 614.1c: the tokens enter tapped.
         #[serde(default, skip_serializing_if = "is_false")]
         tapped: bool,
+        /// CR 508.4: the tokens enter attacking.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        attacking: Option<AttackEntry>,
     },
     /// CR 701.17.
     Mill {
