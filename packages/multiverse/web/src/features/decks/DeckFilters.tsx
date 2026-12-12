@@ -3,7 +3,7 @@ import { useMemo, useState, type ReactNode } from "react";
 import { api } from "../../api/client.ts";
 import { useQuery } from "../../api/useQuery.ts";
 import { DECK_CATEGORY_OPTIONS } from "../../domain/deckCategory.ts";
-import { useFolderFilter, useFolders } from "../../app/Folders.tsx";
+import { GroupControl, useFolderFilter, useFolders } from "../../app/Folders.tsx";
 import { Button, Icon, Select, Text, TextField } from "../../ui/index.ts";
 import styles from "./DeckFilters.module.css";
 
@@ -23,9 +23,9 @@ export function useRosterFilters() {
   const [playableOnly, setPlayableOnly] = useState(false);
   const listed = useQuery(() => api.playableDecks(), [], "decks");
   const playable = useMemo(() => listed.data ? new Set(listed.data.deck_ids) : null, [listed.data]);
-  const { groups } = useFolders();
+  const { visibleGroups } = useFolders();
   const folder = useFolderFilter();
-  const rows = groups.flatMap(group => group.rows);
+  const rows = visibleGroups.flatMap(group => group.rows);
   const query = search.trim().toLocaleLowerCase();
   const shown = rows.filter(({ deck }) => folder.matches(deck.id) && (category === "all" || deck.category === category)
     && (!playableOnly || !playable || playable.has(deck.id))
@@ -50,6 +50,7 @@ export function DeckFilters({ switcher, folder, search, category, shown, total, 
       value={playableOnly ? "playable" : "all"} onChange={value => onPlayableOnly(value === "playable")} />}
     <Text className={styles.count} size="sm" tone="muted" role="status">{filtered ? `${shown} of ${total} decks` : `${total} decks`}</Text>
     {filtered && <Button variant="ghost" onClick={() => { folder.reset(); onSearch(""); onCategory("all"); onPlayableOnly(false); }}>Clear filters</Button>}
+    <GroupControl />
     {switcher}
   </div>;
 }
