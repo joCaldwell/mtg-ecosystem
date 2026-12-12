@@ -155,6 +155,18 @@ fn planeswalker_combat_damage_death_and_trample_excess() {
                 )
                 .is_err()
             );
+            let Shape::Distribute {
+                default_amounts, ..
+            } = &d.shape
+            else {
+                panic!()
+            };
+            assert_eq!(
+                Answer::Distribute {
+                    amounts: default_amounts.clone()
+                },
+                d.damage_to(vec![(blk, 2.into()), (def, 4.into())])
+            );
             g.reply(&d, d.damage_to(vec![(blk, 4.into()), (def, 2.into())]));
         }
         exec(&mut g, "to CombatDamage; req; recover");

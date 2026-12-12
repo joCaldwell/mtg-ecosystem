@@ -1,3 +1,5 @@
+import type { CheckDraft } from '../../session/controller.ts';
+import { useDraftCheck } from './useDraftCheck.ts';
 import { useState, type ReactNode } from 'react';
 import { bindingKey, completeDecision, decisionSurface, emptyDraft, initialDraft, type DecisionBinding, type DecisionCompletion, type DecisionContext, type DecisionRequest, type LocalDraft, type Label, type Option } from '../../decisions/controls.ts';
 import { LocalControls } from './LocalControls.tsx';
@@ -5,10 +7,11 @@ import styles from './decisions.module.css';
 
 /** onComplete is explicit local human intent only. Future app composition must
  * preserve its original session context and pass through durable-send gates. */
-export function DecisionPanel({ binding, request, labels, context, onComplete, live = false, media }: {
+export function DecisionPanel({ binding, request, labels, context, onComplete, live = false, checkDraft, media }: {
   readonly binding: DecisionBinding; readonly request: DecisionRequest;
   readonly labels: readonly Label[]; readonly onComplete: (completion: DecisionCompletion) => void;
   readonly live?: boolean;
+  readonly checkDraft?: CheckDraft | undefined;
   readonly context?: DecisionContext | null;
   /** A small image of the card an option names; live forms show no handles. */
   readonly media?: ((option: Option) => ReactNode) | undefined;
@@ -27,10 +30,27 @@ export function DecisionPanel({ binding, request, labels, context, onComplete, l
   }
   const draft: LocalDraft = identity === state.identity ? state.draft : start;
   const bound = binding.token === request.token && binding.seat === request.player;
+  const split = live && bound && request.reason.reason === 'combat_damage' ? completeDecision(request, labels, draft, context) : null;
+  const check = useDraftCheck(checkDraft, binding, split?.answer === 'distribute' ? split : null);
+  const control = surface.status === 'supported' ? surface.control : null;
+  const shape = request.shape;
+  const gates = check.result?.gates_met.map((met, i) => {
+    const bucket = shape.shape === 'combat_distribute' ? shape.lethal[i]?.damage_buckets[0] : undefined;
+    const label = control?.kind === 'quantities' && bucket !== undefined ? control.fields[bucket]?.label : null;
+    return label ? `${label} — ${met ? 'lethal assigned' : 'below lethal'}` : met ? 'Trample available' : 'Trample blocked';
+  });
+  const verdict = check.retry ? 'Could not check damage.' : [
+    ...new Set(gates),
+    check.result?.admissible === false && 'Assign lethal damage to every blocker before trampling over.',
+  ].filter(Boolean).join(' · ');
+  const feedback = verdict || check.pending ? <span role="status">
+    {verdict ?? 'Checking damage…'} {check.retry && <button type="button" onClick={check.retry}>Retry check</button>}
+  </span> : null;
   return <section className={`${styles.panel} ${live ? styles.livePanel : ''}`} aria-label="Local decision draft">
     <p className={styles.announcement} role="status">{state.announcement}</p>
     {!bound ? <><h2>Decision binding unavailable</h2><p>No draft can be completed for this seat or token.</p></>
-      : surface.status === 'supported' ? <LocalControls showHandles={!live} media={media} sharedHeading={live && request.reason.reason === 'opening_hand'} quiet={live} validationKey={`${identity}:${fingerprint}`} control={surface.control} draft={draft} onChange={next => setState({ ...state, draft: next })}
+      : surface.status === 'supported' ? <LocalControls blocked={check.blocked}
+        feedback={feedback} showHandles={!live} media={media} sharedHeading={live && request.reason.reason === 'opening_hand'} quiet={live} validationKey={`${identity}:${fingerprint}`} control={surface.control} draft={draft} onChange={next => setState({ ...state, draft: next })}
         confirmLabel={live ? 'Confirm choice' : 'Confirm local draft'}
         readyText={live ? 'Ready to confirm. The table will check your choice.' : 'Draft shape complete. Core validation is still required.'}
         onComplete={() => { const response = completeDecision(request, labels, draft, context); if (response) onComplete({ binding: { ...binding }, response }); }} />

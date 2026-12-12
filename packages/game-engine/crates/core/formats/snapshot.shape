@@ -2607,8 +2607,9 @@ $.state.pending.decision.reason.specs[].slot: number
 $.state.pending.decision.reason.specs[].stage: string
 $.state.pending.decision.shape {rules,shape,slots}
 $.state.pending.decision.shape.rules: []
-$.state.pending.decision.shape.rules[] {edges,rule}
+$.state.pending.decision.shape.rules[] {default_picks,edges,rule}
 $.state.pending.decision.shape.rules[] {max,min,rule}
+$.state.pending.decision.shape.rules[].default_picks[][]: number
 $.state.pending.decision.shape.rules[].edges[] {candidate,free,slot,weight}
 $.state.pending.decision.shape.rules[].edges[].candidate: number
 $.state.pending.decision.shape.rules[].edges[].free: bool

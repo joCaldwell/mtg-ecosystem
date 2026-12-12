@@ -92,6 +92,11 @@ async function host(page: Page, mode: 'discard' | 'payment' | 'produce' | 'board
       if (pay) payments.push(pay);
       await route.fulfill({ json: { protocol_version: 2, paying: !!pay } }); return;
     }
+    if (path.endsWith('/draft-check') && incoming.method() === 'POST') {
+      const { expected_revision: revision, token, draft } = incoming.postDataJSON();
+      const admissible = mode !== 'attack' || JSON.stringify(draft.picks) !== '[[3],[]]';
+      await route.fulfill({ json: { protocol_version: 2, revision, token, admissible, gates_met: [] } }); return;
+    }
     if (path.endsWith('/payment-advice') && incoming.method() === 'POST') {
       const asked = JSON.parse(incoming.postData()!); advised.push(asked);
       await route.fulfill({ json: { protocol_version: 2, revision: asked.expected_revision, token: asked.token, ...(advice[asked.token] ?? { kind: 'none' }) } }); return;
@@ -302,6 +307,8 @@ test('attackers pair by clicking a creature, then the player it attacks', async 
   // Two choices: the first click arms the creature, a seat click pairs it.
   await attackers.first().click();
   await page.getByRole('button', { name: /^Attack with .*: Seat 3$/ }).click();
+  // A refused draft stays editable. Only confirmation waits for the next verdict.
+  await expect(page.getByRole('button', { name: 'Confirm', exact: true })).toBeDisabled();
   // One choice: the second creature pairs at once.
   await page.getByRole('button', { name: /^Choosable: Attack\b/ }).first().click();
   await expect(page.getByRole('button', { name: /^Chosen: Attack\b/ })).toHaveCount(2);

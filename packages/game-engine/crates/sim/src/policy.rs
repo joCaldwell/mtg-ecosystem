@@ -330,7 +330,7 @@ pub(crate) fn plan_attacks(
         slots[n].min > 0
             || rules.iter().any(
                 |r| matches!(r, JointRule::Filled { slots, .. } if slots.contains(&(n as u32)))
-                    || matches!(r,JointRule::Maximize{edges} if edges.iter().any(|e| e.slot as usize==n && e.weight>0)),
+                    || matches!(r,JointRule::Maximize{edges,..} if edges.iter().any(|e| e.slot as usize==n && e.weight>0)),
             )
     };
     let mut picks = vec![vec![]; slots.len()];
@@ -384,25 +384,6 @@ pub(crate) fn flag(d: &Decision<Viewer>, flag: Flag) -> Result<Answer, String> {
     d.pick_one(&Candidate::Flag { flag })
 }
 
-pub(crate) fn damage_assignment(
-    total: &Quantity,
-    buckets: &[mtg_core::Bucket],
-    gates: &[mtg_core::Gate],
-) -> Answer {
-    let mut amounts = vec![Quantity::zero(); buckets.len()];
-    let mut remaining = total.clone();
-    if let Some(gate) = gates.first() {
-        for (index, required) in &gate.requires {
-            let amount = required.clone().min(remaining.clone());
-            remaining.subtract(&amount);
-            amounts[*index as usize] = amount;
-        }
-        amounts[gate.bucket as usize] = remaining;
-    } else if let Some(first) = amounts.first_mut() {
-        *first = remaining;
-    }
-    Answer::Distribute { amounts }
-}
 impl Strategy<'_> {
     pub fn choose(&mut self, o: &Observation) -> Result<Answer, String> {
         self.choose_inner(o, None)
@@ -673,11 +654,11 @@ impl Strategy<'_> {
             (
                 _,
                 Shape::Distribute {
-                    total,
-                    buckets,
-                    gates,
+                    default_amounts, ..
                 },
-            ) => damage_assignment(total, buckets, gates),
+            ) => Answer::Distribute {
+                amounts: default_amounts.clone(),
+            },
             (
                 Reason::Mana {
                     source: mana_ability_source,

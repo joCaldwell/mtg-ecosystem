@@ -141,11 +141,11 @@ pub fn choose(
         (
             _,
             Shape::Distribute {
-                total,
-                buckets,
-                gates,
+                default_amounts, ..
             },
-        ) => crate::policy::damage_assignment(total, buckets, gates),
+        ) => Answer::Distribute {
+            amounts: default_amounts.clone(),
+        },
         (Reason::Targets { .. }, Shape::Pick { slots, rules }) => {
             let mut picks = Vec::<Vec<u32>>::new();
             for (slot_index, slot) in slots.iter().enumerate() {

@@ -31,7 +31,7 @@ fn sample(shape: &Shape, seed: &mut u64) -> Answer {
             let cnt = |c: &u32| picks.iter().flatten().filter(|i| *i == c).count();
             let in_r = |a: u32, b: u32, v: usize| (a as usize..=b as usize).contains(&v);
             let ok = rules.iter().all(|r| match r {
-                J::Maximize { edges } => {
+                J::Maximize { edges, .. } => {
                     let chosen =
                         |e: &mtg_view::WeightedPick| picks[e.slot as usize].contains(&e.candidate);
                     let score = edges
@@ -90,6 +90,7 @@ fn sample(shape: &Shape, seed: &mut u64) -> Answer {
             total,
             buckets,
             gates,
+            ..
         } => {
             let mut amts: Vec<_> = buckets.iter().map(|b| b.min.clone()).collect();
             let mut rem = total.clone();

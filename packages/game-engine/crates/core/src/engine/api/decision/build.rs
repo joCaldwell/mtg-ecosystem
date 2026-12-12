@@ -264,13 +264,23 @@ fn public_candidate_order(
                             slots.sort_unstable();
                             JointRule::Distinct { slots }
                         }
-                        JointRule::Maximize { mut edges } => {
+                        JointRule::Maximize {
+                            mut edges,
+                            default_picks,
+                        } => {
                             for edge in &mut edges {
                                 edge.slot = s(&edge.slot);
                                 edge.candidate = m(&edge.candidate);
                             }
                             edges.sort_by_key(|e| (e.slot, e.candidate));
-                            JointRule::Maximize { edges }
+                            let mut picks = vec![vec![]; default_picks.len()];
+                            for (old, row) in default_picks.iter().enumerate() {
+                                picks[slot_map[old] as usize] = row.iter().map(m).collect();
+                            }
+                            JointRule::Maximize {
+                                edges,
+                                default_picks: picks,
+                            }
                         }
                         rule @ JointRule::Total { .. } => rule,
                         // A slot listed twice counts twice: sort, no dedup.
@@ -292,6 +302,7 @@ fn public_candidate_order(
             total,
             buckets,
             gates,
+            ..
         } => {
             // Buckets follow their candidates' public order; gates name
             // bucket ordinals.
@@ -302,16 +313,16 @@ fn public_candidate_order(
                 ordinal[*old] = new as u32;
             }
             let o = |b: &u32| ordinal.get(*b as usize).copied().unwrap_or(*b);
-            Shape::Distribute {
+            Shape::distribution(
                 total,
-                buckets: order
+                order
                     .iter()
                     .map(|b| Bucket {
                         candidate: m(&buckets[*b].candidate),
                         ..buckets[*b].clone()
                     })
                     .collect(),
-                gates: gates
+                gates
                     .into_iter()
                     .map(|gate| Gate {
                         bucket: o(&gate.bucket),
@@ -326,14 +337,22 @@ fn public_candidate_order(
                         },
                     })
                     .collect(),
-            }
+            )
         }
-        Shape::CombatDistribute { mut groups, lethal } => {
+        Shape::CombatDistribute {
+            mut groups,
+            lethal,
+            default_amounts,
+        } => {
             for group in &mut groups {
                 group.source = m(&group.source);
                 group.recipients = group.recipients.iter().map(m).collect();
             }
-            Shape::CombatDistribute { groups, lethal }
+            Shape::CombatDistribute {
+                groups,
+                lethal,
+                default_amounts,
+            }
         }
         Shape::Pay {
             cost,

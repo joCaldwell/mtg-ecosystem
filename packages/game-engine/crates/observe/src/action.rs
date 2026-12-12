@@ -186,6 +186,7 @@ impl Composer {
                 total,
                 buckets,
                 gates,
+                ..
             } => {
                 let mut amounts = vec![];
                 let mut remaining = total.clone();

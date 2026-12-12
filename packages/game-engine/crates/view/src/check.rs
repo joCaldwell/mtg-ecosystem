@@ -26,10 +26,11 @@ impl Shape {
                     total,
                     buckets,
                     gates,
+                    ..
                 },
                 Answer::Distribute { amounts },
             ) => check_allocation(total, buckets, gates, amounts),
-            (Self::CombatDistribute { groups, lethal }, Answer::Distribute { amounts }) => {
+            (Self::CombatDistribute { groups, lethal, .. }, Answer::Distribute { amounts }) => {
                 check_combat_allocation(groups, lethal, amounts)
             }
             (Self::Number { min, max }, Answer::Number { value })
@@ -141,31 +142,120 @@ fn check_combat_allocation(
         }
         start = end;
     }
-    let amount_at = |index: u32| {
-        amounts
-            .get(index as usize)
-            .ok_or("unknown combat allocation bucket")
-    };
     for gate in lethal {
-        if amount_at(gate.player_bucket)? == &Quantity::zero() {
-            continue;
-        }
-        let mut deathtouch = false;
-        for &bucket in &gate.deathtouch_buckets {
-            deathtouch |= amount_at(bucket)? > &Quantity::zero();
-        }
-        if deathtouch {
-            continue;
-        }
-        let mut total = Quantity::zero();
-        for &bucket in &gate.damage_buckets {
-            total.add(amount_at(bucket)?);
-        }
-        if total < gate.remaining {
+        if amounts
+            .get(gate.player_bucket as usize)
+            .ok_or("unknown combat allocation bucket")?
+            > &Quantity::zero()
+            && !gate.met(amounts)
+        {
             return Err("trample player damage before lethal to every blocker".into());
         }
     }
     Ok(())
+}
+
+impl Gate {
+    fn met(&self, amounts: &[Quantity]) -> bool {
+        self.requires
+            .iter()
+            .all(|(i, required)| amounts.get(*i as usize).is_some_and(|n| n >= required))
+    }
+}
+
+impl CombatLethal {
+    // CR 702.19b, 702.2c: simultaneous assignments to this blocker count together.
+    fn owed(&self, amounts: &[Quantity]) -> Option<Quantity> {
+        for &i in &self.deathtouch_buckets {
+            if amounts.get(i as usize)? > &Quantity::zero() {
+                return Some(Quantity::zero());
+            }
+        }
+        let mut left = self.remaining.clone();
+        for &i in &self.damage_buckets {
+            left.subtract(amounts.get(i as usize)?);
+        }
+        Some(left.max(Quantity::zero()))
+    }
+
+    fn met(&self, amounts: &[Quantity]) -> bool {
+        self.owed(amounts) == Some(Quantity::zero())
+    }
+}
+
+impl Shape {
+    /// Thresholds in decision order, even when the draft assigns no excess.
+    pub fn gates_met(&self, answer: &Answer) -> Vec<bool> {
+        let Answer::Distribute { amounts } = answer else {
+            return vec![];
+        };
+        match self {
+            Self::Distribute { gates, .. } => gates.iter().map(|g| g.met(amounts)).collect(),
+            Self::CombatDistribute { lethal, .. } => {
+                lethal.iter().map(|g| g.met(amounts)).collect()
+            }
+            _ => vec![],
+        }
+    }
+
+    /// A single source assigns lethal in bucket order then any excess to its defender.
+    pub fn distribution(total: Quantity, buckets: Vec<Bucket>, gates: Vec<Gate>) -> Self {
+        let mut default_amounts = vec![Quantity::zero(); buckets.len()];
+        let mut remaining = total.clone();
+        if let Some(gate) = gates.first() {
+            for (index, required) in &gate.requires {
+                let amount = required.clone().min(remaining.clone());
+                remaining.subtract(&amount);
+                default_amounts[*index as usize] = amount;
+            }
+            default_amounts[gate.bucket as usize] = remaining;
+        } else if let Some(first) = default_amounts.first_mut() {
+            *first = remaining;
+        }
+        Self::Distribute {
+            total,
+            buckets,
+            gates,
+            default_amounts,
+        }
+    }
+
+    /// Each group credits earlier assignments on its shared blockers.
+    pub fn combat_distribution(groups: Vec<CombatDistribution>, lethal: Vec<CombatLethal>) -> Self {
+        let mut amounts = vec![Quantity::zero(); groups.iter().map(|g| g.recipients.len()).sum()];
+        let mut start = 0;
+        for group in &groups {
+            let end = start + group.recipients.len();
+            let mut left = group.total.clone();
+            let mut rest = start;
+            for i in start..end {
+                let bucket = i as u32;
+                if lethal.iter().any(|gate| gate.player_bucket == bucket) {
+                    rest = i;
+                    continue;
+                }
+                // Gates for the same blocker share its damage buckets and debt.
+                if let Some(gate) = lethal
+                    .iter()
+                    .find(|gate| gate.damage_buckets.contains(&bucket))
+                {
+                    let mut need = gate.owed(&amounts).expect("constructed combat buckets");
+                    if gate.deathtouch_buckets.contains(&bucket) {
+                        need = need.min(Quantity::from(1));
+                    }
+                    amounts[i] = left.clone().min(need);
+                    left.subtract(&amounts[i]);
+                }
+            }
+            amounts[rest].add(&left);
+            start = end;
+        }
+        Self::CombatDistribute {
+            groups,
+            lethal,
+            default_amounts: amounts,
+        }
+    }
 }
 
 pub fn subtract_restricted_mana(
@@ -214,7 +304,7 @@ fn check_picks(slots: &[Slot], rules: &[JointRule], picks: &[Vec<u32>]) -> Resul
     }
     for rule in rules {
         let satisfied = match rule {
-            JointRule::Maximize { edges } => {
+            JointRule::Maximize { edges, .. } => {
                 crate::assignment::can_maximize(slots, rules, edges, picks, slots.len())
             }
             JointRule::Distinct { slots } => {
@@ -272,13 +362,7 @@ fn check_allocation(
         let amount = amounts
             .get(gate.bucket as usize)
             .ok_or("invalid gated bucket")?;
-        if *amount > Quantity::zero()
-            && !gate.requires.iter().all(|(i, required)| {
-                amounts
-                    .get(*i as usize)
-                    .is_some_and(|assigned| assigned >= required)
-            })
-        {
+        if *amount > Quantity::zero() && !gate.met(amounts) {
             return Err("allocation violates bucket requirements".into());
         }
     }
