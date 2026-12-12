@@ -653,11 +653,35 @@ fn run_cmd(g: &mut Game, raw: &str) {
             };
             activate_printed(g, c, i);
         }
+        // `mana N` activates a source; `mana N.O[=P]` starts its option O,
+        // with output P chosen up front (`PayAnswer::Activate`).
         "mana" => {
-            let obj = resolve_obj(g, rest);
+            let (obj, preset) = match rest.split_once('.') {
+                Some((o, p)) => (o, Some(p)),
+                None => (rest, None),
+            };
+            let obj = resolve_obj(g, obj);
             let d = g.req();
-            let ans = match d.reason {
-                Reason::Mana { .. } => d.activate_mana(obj),
+            let ans = match (&d.reason, d.activate_mana(obj.clone())) {
+                (
+                    Reason::Mana { .. },
+                    Answer::Pay {
+                        pay: PayAnswer::Activate { source, .. },
+                    },
+                ) if let Some(preset) = preset => {
+                    let (option, output) = match preset.split_once('=') {
+                        Some((o, p)) => (o, Some(parse_u32(p))),
+                        None => (preset, None),
+                    };
+                    let option = Some(parse_u32(option));
+                    let pay = PayAnswer::Activate {
+                        source,
+                        option,
+                        output,
+                    };
+                    Answer::Pay { pay }
+                }
+                (Reason::Mana { .. }, ans) => ans,
                 _ => d
                     .pick_one(&Candidate::Action {
                         action: Action::ActivateMana { object: obj },
@@ -889,6 +913,10 @@ fn run_cmd(g: &mut Game, raw: &str) {
             }
         }
         "req" => _ = g.req(),
+        "cancel" => {
+            let d = g.req();
+            g.reply(&d, Answer::Cancel);
+        }
         "choice" => _ = g.next_choice(),
         // Stop before trigger placement, even mid-instruction.
         "to_pending" => {
