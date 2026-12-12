@@ -1,3 +1,4 @@
+import { weightedPicks } from '@multiverse/game-server-sdk/assignment';
 import type { Answer, Decision } from '@multiverse/game-server-sdk';
 import { candidateObject, candidateOption, pickError, seatHandle, type DecisionContext, type Label, type Option } from './controls.ts';
 import { targetSpecName } from './titles.ts';
@@ -230,6 +231,10 @@ export function admitsTablePick(request: Decision, draft: TableDraft, option: Pi
     if (rule.rule === 'distinct') return !rule.slots.includes(option.slot) || !rule.slots.some((i) => all[i]?.includes(option.index));
     if (rule.rule === 'picked_at_most') return !rule.candidates.includes(option.index) || flat.filter((i) => i === option.index).length < rule.count;
     if (rule.rule === 'total') return flat.length < rule.max;
+    if (rule.rule === 'maximize') {
+      const next = all.map((row, i) => i === option.slot ? [option.index] : row);
+      return weightedPicks(shape, next, true) !== null;
+    }
     if (rule.rule === 'filled') {
       // A slot listed n times counts n times once it holds a pick.
       const filled = rule.slots.filter((i) => (all[i]?.length ?? 0) > 0).length;

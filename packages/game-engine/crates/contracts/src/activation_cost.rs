@@ -403,6 +403,11 @@ impl ActivationCost {
 }
 
 impl ChosenObjectCost {
+    /// CR 118.8, 702.122a. A variable cohort never names one paid object.
+    pub fn single_object(&self) -> bool {
+        self.minimum_power.is_none() && self.count == 1
+    }
+
     pub(crate) fn valid(&self) -> bool {
         use ChosenCostAction::Tap;
         if self.action == ChosenCostAction::EXILE_FROM_BATTLEFIELD

@@ -1,5 +1,34 @@
 use super::*;
 mod batch;
+
+/// Address of a single execution, including any surrounding repetition.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, PartialOrd, Ord)]
+#[serde(deny_unknown_fields)]
+pub struct StepInstance {
+    pub stack: StackId,
+    pub instruction: u32,
+    pub path: Vec<u32>,
+    pub iterations: Vec<u32>,
+}
+
+/// CR 608.2h, 701.44c, 701.50b: the actor and participant are fixed
+/// together before the action begins, even if the object has left.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ActionBinding {
+    pub origin: StepInstance,
+    pub action: mtg_contracts::kir::KeywordAction,
+    pub role: mtg_contracts::kir::Ref,
+    pub participant: ObjectBefore,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CompletedAction {
+    pub binding: ActionBinding,
+    pub placements: Vec<EventId>,
+}
+
 mod occurrence;
 
 /// CR 400.6, 616.1: the same member and prior state are used in validation
@@ -9,6 +38,8 @@ pub(super) struct MoveContext<'a> {
     pub(super) prior: Option<&'a RulesTxn>,
     pub(super) occurrence: Option<(u64, &'a [u32])>,
     pub(super) member: u32,
+    /// One timing boundary for library members, independent of replacement authority.
+    pub(super) member_time: Option<u64>,
     pub(super) completing_spell: Option<StackId>,
     /// CR 702.143a: the player whose exile-from-hand special action this
     /// move is.
@@ -42,6 +73,7 @@ impl MoveContext<'_> {
             prior,
             occurrence: Some((batch, path)),
             member: 0,
+            member_time: None,
             completing_spell,
             hand_exile,
         }
@@ -257,6 +289,16 @@ pub struct ObjectBefore {
     pub controller: PlayerId,
     pub default_controller: PlayerId,
     pub zone: Zone,
+    #[serde(
+        default,
+        skip_serializing_if = "mtg_view::ObjectDesignations::is_empty"
+    )]
+    pub designations: mtg_view::ObjectDesignations,
+    #[serde(
+        default,
+        skip_serializing_if = "mtg_view::ObjectDesignations::is_empty"
+    )]
+    pub effective_designations: mtg_view::ObjectDesignations,
     pub tapped: bool,
     pub marked_damage: Quantity,
     pub attack_ready: bool,
@@ -283,6 +325,8 @@ impl ObjectBefore {
     /// captured and restored here.
     pub(in crate::engine) fn restored_object(&self) -> Object {
         let ObjectBefore {
+            designations,
+            effective_designations: _,
             entry_selection,
             transforms,
             face_down,
@@ -320,6 +364,7 @@ impl ObjectBefore {
             characteristics: _,
         } = self.clone();
         Object {
+            designations,
             entry_selection,
             hideaway,
             exiled_face_down,
@@ -581,6 +626,8 @@ enum BatchAuthority<'a> {
     CounterStackObject,
     ResolveManaProduction,
     ActivateMana(Option<&'a ManaActivationReceipt>),
+    DesignateObjects,
+    TransferCounters,
     PlaceCounters,
     PlaceMainPhaseLore,
     BoundPayment(&'a [Option<activation_payment::BoundCostTerm>]),
@@ -697,6 +744,10 @@ fn access(
             let keys = BTreeSet::from([FactKey::PlayerCounters(*player)]);
             (keys.clone(), keys)
         }
+        ProposedEvent::CompleteAction { completion } => (
+            BTreeSet::from([FactKey::Object(completion.binding.participant.object.card)]),
+            BTreeSet::new(),
+        ),
         ProposedEvent::PutCounters { object, .. }
         | ProposedEvent::PayCounterCost { object, .. }
         | ProposedEvent::RemoveCounters { object, .. } => {
@@ -855,6 +906,7 @@ fn access(
         }
         ProposedEvent::Untap { object }
         | ProposedEvent::Tap { object }
+        | ProposedEvent::DesignateObject { object, .. }
         | ProposedEvent::ChangeFace { object, .. } => {
             let keys = BTreeSet::from([FactKey::Object(object.card)]);
             (keys.clone(), keys)

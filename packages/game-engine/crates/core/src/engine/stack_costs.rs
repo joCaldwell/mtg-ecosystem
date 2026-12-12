@@ -440,6 +440,7 @@ fn record_ability_activated(
     let entry = txn.entry(stack_id)?;
     let key = entry.program_key()?;
     let from = entry.cast_from;
+    let payment = chosen_cost::contribution::record(txn, entry, ability)?;
     if let Some(index) = ability.printed_index()
         && let Some(limit) = txn.activation_limit(key, index)?
         && txn.current(source).is_ok()
@@ -461,7 +462,7 @@ fn record_ability_activated(
     let record = txn.history_record(
         HistoryId::Activation(stack_id),
         player,
-        HistoryFact::Activated { from },
+        HistoryFact::Activated { from, payment },
     );
     txn.rules_mut().history.push(record);
     txn.record_event(Event::AbilityActivated {
@@ -1071,7 +1072,7 @@ fn validate_source_exile(
                 activation.fact,
                 HistoryFact::Activated {
                     from: Zone::Battlefield,
-                    ..
+                    payment: None,
                 }
             )
             && movement.turn == activation.turn

@@ -3,6 +3,32 @@ use super::*;
 fn is_zero_quantity(value: &Quantity) -> bool {
     *value == Quantity::zero()
 }
+/// Public, noncopiable facts of a permanent (CR 701.15, 701.37, 707.2).
+#[derive(Default, Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ObjectDesignations {
+    pub monstrous: bool,
+    pub goaders: Vec<PlayerId>,
+}
+
+impl ObjectDesignations {
+    pub fn is_empty(&self) -> bool {
+        !self.monstrous && self.goaders.is_empty()
+    }
+    pub fn has(&self, designation: mtg_contracts::kir::ObjectDesignation) -> bool {
+        use mtg_contracts::kir::ObjectDesignation::*;
+        match designation {
+            Monstrous => self.monstrous,
+            Goaded => !self.goaders.is_empty(),
+        }
+    }
+    pub fn valid(&self, zone: Zone, seats: usize) -> bool {
+        (zone == Zone::Battlefield || self.is_empty())
+            && self.goaders.windows(2).all(|p| p[0] < p[1])
+            && self.goaders.iter().all(|p| (p.0 as usize) < seats)
+    }
+}
+
 /// CR 122.1: how many counters of one kind a permanent has.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -429,6 +455,8 @@ pub struct VisibleObject<H = ObjectHandle, E = EffectHandle> {
     pub owner: PlayerId,
     pub controller: PlayerId,
     pub zone: Zone,
+    #[serde(default, skip_serializing_if = "ObjectDesignations::is_empty")]
+    pub designations: ObjectDesignations,
     pub tapped: bool,
 }
 
@@ -482,6 +510,7 @@ impl<H, E> VisibleObject<H, E> {
             owner: self.owner,
             controller: self.controller,
             zone: self.zone,
+            designations: self.designations,
             tapped: self.tapped,
         }
     }

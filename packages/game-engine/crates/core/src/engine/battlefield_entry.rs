@@ -376,6 +376,7 @@ fn new_zone_object(
         loyalty_counters: Quantity::zero(),
         loyalty_used_turn: None,
         counters: vec![],
+        designations: Default::default(),
         transforms: 0,
         exile_permission: None,
         marked_damage: Quantity::zero(),

@@ -640,7 +640,15 @@ impl Holder {
     pub(in crate::engine) fn of(source: &Object) -> Self {
         Self {
             attached_to: source.attached_to.and_then(AttachmentHost::object),
-            ..Self::permission(source.controller, source.id, source.entry_selection)
+            // CR 108.4a, 109.5: a graveyard card has no controller.
+            ..Self::permission(
+                match source.zone {
+                    Zone::Graveyard { owner } => owner,
+                    _ => source.controller,
+                },
+                source.id,
+                source.entry_selection,
+            )
         }
     }
 
@@ -739,6 +747,10 @@ fn static_atom(
             .is_some_and(|history| txn.static_player(player, holder.you, history.owner)),
         Atom::Token => txn.state.rules.tokens.contains_key(&target.id.card),
         Atom::NotToken => !txn.state.rules.tokens.contains_key(&target.id.card),
+        Atom::Designated {designation}=>match designation {
+            mtg_contracts::kir::ObjectDesignation::Monstrous=>target.designations.monstrous,
+            _=>txn.object_designations(target)?.has(*designation),
+        },
         Atom::Tapped => target.tapped,
         Atom::Untapped => !target.tapped,
         Atom::Attacking => txn
@@ -1428,7 +1440,7 @@ fn static_changes_bound<'a>(
     };
     let mut type_layer = None;
     let mut matching = Vec::new();
-    for (source, key, effect) in txn.indexed_battlefield_statics(sources) {
+    for (source, key, effect) in txn.indexed_statics(sources, layer == Layer::Ability) {
         let StaticEffect::Continuous {
             affects,
             changes,
@@ -1475,18 +1487,14 @@ fn static_changes_bound<'a>(
             }
         };
         if member {
+            let timestamp = source
+                .keyword_timestamp
+                .ok_or("missing continuous source timestamp")?;
             matching.extend(
                 (0u32..)
                     .zip(changes)
                     .filter(|(_, c)| c.layer() == layer)
-                    .map(|(index, change)| {
-                        (
-                            source.keyword_timestamp.unwrap_or(0),
-                            (key, index),
-                            change,
-                            affects.member(),
-                        )
-                    }),
+                    .map(|(index, change)| (timestamp, (key, index), change, affects.member())),
             );
         }
     }

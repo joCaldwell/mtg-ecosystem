@@ -21,6 +21,8 @@ pub use effects::*;
 mod intent;
 #[cfg(feature = "test-intents")]
 pub use intent::TestRulesSpace;
+mod assignment;
+pub use assignment::maximum_weight;
 mod pick_search;
 pub use pick_search::{pick_feasible, pick_permits};
 mod payment_choices;

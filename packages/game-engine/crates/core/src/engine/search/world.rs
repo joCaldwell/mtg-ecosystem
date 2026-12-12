@@ -439,6 +439,7 @@ impl SampleBuildWork {
                     loyalty_counters: history.loyalty_counters,
                     loyalty_used_turn: history.loyalty_used_turn,
                     counters: history.counters,
+                    designations: history.designations,
                     transforms: 0,
                     exile_permission: None,
                     face_down: false,
@@ -493,10 +494,25 @@ impl SampleBuildWork {
                 .collect::<Result<Vec<_>, _>>()?;
             self.game.rules_mut().graveyards[usize::from(player.player.0)] = pile;
         }
-        self.capture
-            .data()
-            .projection
-            .install_history(&mut self.game, &self.mapping)?;
+        // Only public graveyard handles can carry a grant. State validation
+        // checks exact coverage, rank and time against the sampled definitions.
+        let projection = &self.capture.data().projection;
+        for (handle, grant) in &projection.graveyard_grants {
+            let id = self
+                .mapping
+                .get(handle)
+                .ok_or_else(|| invariant("graveyard grant handle"))?;
+            let object = self
+                .game
+                .rules_mut()
+                .objects
+                .get_mut(&id.card)
+                .filter(|o| o.id == *id && matches!(o.zone, Zone::Graveyard { .. }))
+                .ok_or_else(|| invariant("graveyard grant incarnation"))?;
+            object.keyword_timestamp = Some(grant.timestamp);
+            object.keyword_rank = grant.rank;
+        }
+        projection.install_history(&mut self.game, &self.mapping)?;
         self.game.refresh_visibility().map_err(invariant)?;
         self.game.validate_state().map_err(invariant)?;
         let viewer = self.capture.data().context.observation.view.viewer;

@@ -60,11 +60,18 @@ impl RulesTxn {
 }
 
 fn allocate_timestamp(txn: &mut RulesTxn, common: Option<&RulesTxn>) -> Result<u64, String> {
-    if let Some(common) = common {
-        let timestamp = common.state.rules.timestamps.next();
-        if txn.state.rules.timestamps.contains(timestamp) {
-            return Ok(timestamp);
-        }
+    allocate_shared(
+        txn,
+        common.map(|before| before.state.rules.timestamps.next()),
+    )
+}
+
+/// Allocate on the first actual arrival and reuse that time for its siblings.
+pub(super) fn allocate_shared(txn: &mut RulesTxn, boundary: Option<u64>) -> Result<u64, String> {
+    if let Some(time) = boundary
+        && txn.state.rules.timestamps.contains(time)
+    {
+        return Ok(time);
     }
     txn.rules_mut().timestamps.allocate()
 }

@@ -799,6 +799,11 @@ fn publish_trigger_options(txn: &mut RulesTxn, decider: Option<&Decider>) -> Res
 }
 
 fn indexed_static_source(txn: &RulesTxn, object: &Object) -> bool {
+    if matches!(object.zone, Zone::Graveyard { .. }) {
+        return txn
+            .physical_definition(object.id.card)
+            .is_ok_and(ability_layers::graveyard_grantor);
+    }
     object.present_on_battlefield()
         && !txn
             .copiable_definition(object.id)
@@ -865,11 +870,11 @@ fn projection_index(txn: &RulesTxn) -> ProjectionIndex {
                 if let Some(host) = object.attached_to.and_then(AttachmentHost::object) {
                     index.attachments.entry(host).or_default().push(object.id);
                 }
-                if txn.indexed_static_source(object) {
-                    index.static_sources.push(card);
-                }
             }
             _ => {}
+        }
+        if txn.indexed_static_source(object) {
+            index.static_sources.push(card);
         }
     }
     index
@@ -1611,6 +1616,7 @@ fn project_visible_object<H: Clone + Ord, E>(
             loyalty_used_this_turn: false,
             counters: vec![],
             attack_ready: false,
+            designations: Default::default(),
             tapped: false,
             phased_out: false,
         });
@@ -1751,6 +1757,7 @@ fn project_visible_object<H: Clone + Ord, E>(
         owner: physical.owner,
         controller: object.controller,
         zone: object.zone,
+        designations: txn.object_designations(object)?,
         tapped: object.tapped,
     })
 }

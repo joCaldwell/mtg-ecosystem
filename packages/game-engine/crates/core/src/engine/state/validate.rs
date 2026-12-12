@@ -124,6 +124,13 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
     if unowned {
         return Err("snapshot frame names an invocation without an owner".into());
     }
+    if s.rules
+        .objects
+        .values()
+        .any(|o| !o.designations.valid(o.zone, s.rules.players.len()))
+    {
+        return Err("invalid object designations".into());
+    }
     if s.rules.objects.values().any(|object| {
         // Turn 0 is before the first turn: a permanent begun on the
         // battlefield (CR 103.6a, 103.8).

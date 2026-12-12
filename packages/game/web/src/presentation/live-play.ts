@@ -173,7 +173,10 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     const foretold = object.exile_permission?.designation === 'foretold' ? object.exile_permission.after_turn ?? null : null;
     const exiler = object.exiled_by ? byHandle.get(object.exiled_by) : undefined;
     const linked = exiles.get(object.handle);
+    const goaders = object.designations?.goaders.map(name) ?? [];
     const facts = [
+      object.designations?.monstrous ? 'Monstrous' : null,
+      goaders.length ? `Goaded by ${goaders.join(', ')}` : null,
       isCommander ? 'Commander' : null,
       faces?.active_face === 'back' ? `Active face: Back, ${faces.back_name}` : null,
       object.exile_permission?.designation === 'adventure' ? 'On an adventure' : null,
@@ -215,6 +218,8 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
       ...(object.phased_out ? { phasedOut: true } : {}),
       counters: counters(object),
       marks: [
+        ...(object.designations?.monstrous ? [{ key: 'monstrous', short: 'Monstrous', label: 'Monstrous' }] : []),
+        ...(goaders.length ? [{ key: 'goaded', short: 'Goaded', label: `Goaded by ${goaders.join(', ')}` }] : []),
         ...(tax ? [tax] : []),
         ...(foretold !== null ? [foretoldMark(foretold, view.turn.number > foretold)] : []),
         ...(object.marked_damage !== '0' ? [damageBadge(object.marked_damage)] : []),

@@ -377,7 +377,8 @@ impl Walk<'_, '_> {
                     .iter()
                     .try_for_each(Self::library_card_filter)?;
             }
-            Atom::Tapped
+            Atom::Designated { .. }
+            | Atom::Tapped
             | Atom::Untapped
             | Atom::Attacking
             | Atom::Blocking

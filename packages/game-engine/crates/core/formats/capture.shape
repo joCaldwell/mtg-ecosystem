@@ -50,6 +50,7 @@ $.context.observation.view.commanders[].history.command_casts {}
 $.context.observation.view.commanders[].history.owner: number
 $.context.observation.view.commanders[].oracle_id: string
 $.context.observation.view.live_turn_order[]: number
+$.context.observation.view.objects[] {attack_ready,characteristics,controller,designations,handle,marked_damage,names,oracle_id,owner,tapped,zone}
 $.context.observation.view.objects[] {attack_ready,characteristics,controller,entered_this_turn,handle,marked_damage,names,oracle_id,owner,tapped,zone}
 $.context.observation.view.objects[] {attack_ready,characteristics,controller,handle,marked_damage,names,oracle_id,owner,statics,tapped,zone}
 $.context.observation.view.objects[] {attack_ready,characteristics,controller,handle,marked_damage,names,oracle_id,owner,tapped,zone}
@@ -72,6 +73,9 @@ $.context.observation.view.objects[].characteristics.subtypes[]: string
 $.context.observation.view.objects[].characteristics.toughness: null
 $.context.observation.view.objects[].characteristics.toughness: string
 $.context.observation.view.objects[].controller: number
+$.context.observation.view.objects[].designations {goaders,monstrous}
+$.context.observation.view.objects[].designations.goaders[]: number
+$.context.observation.view.objects[].designations.monstrous: bool
 $.context.observation.view.objects[].entered_this_turn: bool
 $.context.observation.view.objects[].handle: string
 $.context.observation.view.objects[].marked_damage: string
@@ -240,8 +244,10 @@ $.profile.match_profile: string
 $.profile.reconstruction_schema: string
 $.profile.rules_digest: string
 $.profile.starting_player: number
+$.projection {battlefield,graveyard_grants,history,players,timestamp_count}
 $.projection {battlefield,history,players,timestamp_count}
 $.projection.battlefield{} {attached_to,attachment_timestamp,battlefield_entry_timestamp,battlefield_entry_turn,control_upkeeps,copy,counters,keyword_rank,keyword_timestamp,loyalty_counters,loyalty_used_turn,plus_one_counters}
+$.projection.battlefield{} {attached_to,attachment_timestamp,battlefield_entry_timestamp,battlefield_entry_turn,control_upkeeps,counters,designations,keyword_rank,keyword_timestamp,loyalty_counters,loyalty_used_turn,plus_one_counters}
 $.projection.battlefield{} {attached_to,attachment_timestamp,battlefield_entry_timestamp,battlefield_entry_turn,control_upkeeps,counters,keyword_rank,keyword_timestamp,loyalty_counters,loyalty_used_turn,plus_one_counters}
 $.projection.battlefield{}.attached_to: null
 $.projection.battlefield{}.attachment_timestamp: null
@@ -263,11 +269,17 @@ $.projection.battlefield{}.copy.key.card: string
 $.projection.battlefield{}.copy.key.face: string
 $.projection.battlefield{}.copy.kind: string
 $.projection.battlefield{}.counters: []
+$.projection.battlefield{}.designations {goaders,monstrous}
+$.projection.battlefield{}.designations.goaders[]: number
+$.projection.battlefield{}.designations.monstrous: bool
 $.projection.battlefield{}.keyword_rank: number
 $.projection.battlefield{}.keyword_timestamp: number
 $.projection.battlefield{}.loyalty_counters: string
 $.projection.battlefield{}.loyalty_used_turn: null
 $.projection.battlefield{}.plus_one_counters: string
+$.projection.graveyard_grants{} {rank,timestamp}
+$.projection.graveyard_grants{}.rank: number
+$.projection.graveyard_grants{}.timestamp: number
 $.projection.history[] {combat,fact,player,turn}
 $.projection.history[] {fact,player,turn}
 $.projection.history[].combat: number

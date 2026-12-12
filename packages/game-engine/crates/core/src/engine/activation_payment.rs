@@ -305,6 +305,67 @@ pub(super) struct BoundCostTerm {
 }
 
 impl BoundCostTerm {
+    /// CR 602.2b, 702.122b. Only this chosen term can qualify the actual taps.
+    pub(super) fn bind_contributions(
+        &self,
+        txn: &RulesTxn,
+        cause: &BatchCause,
+        events: &mut [OccurrenceResult],
+    ) -> Result<(), String> {
+        let Some(cost) = self
+            .term
+            .chosen_object()
+            .filter(|c| c.minimum_power.is_some())
+        else {
+            return Ok(());
+        };
+        let BatchCause::AbilityActivation {
+            stack_id,
+            player,
+            source,
+            ability,
+            ..
+        } = cause
+        else {
+            return Err("total power outside activation".into());
+        };
+        let entry = txn.entry(*stack_id)?;
+        let program = txn.entry_activated(entry)?;
+        if self.player != *player
+            || self.source != *source
+            || entry.controller != *player
+            || entry.source != Some(*source)
+            || entry.kind.activated() != Some(*ability)
+            || entry.copy_of.is_some()
+            || program.cost.chosen() != Some(cost)
+            || self.selected.len() != events.len()
+        {
+            return Err("unbound total power payment".into());
+        }
+        let label = program.keyword.ok_or("missing contribution label")?;
+        for (&object, event) in self.selected.iter().zip(events) {
+            if event.proposed != (ProposedEvent::Tap { object })
+                || event.actual.object != Some(object)
+                || event.actual.tapped != Some(true)
+            {
+                return Err("missing contribution tap".into());
+            }
+            let before = event
+                .before
+                .objects
+                .iter()
+                .find(|f| f.object == object)
+                .ok_or("missing pre-tap facts")?;
+            let member = EventId {
+                occurrence: event.id.clone(),
+                member: 0,
+            };
+            event.actual.contribution = Some(Box::new(chosen_cost::contribution::bind(
+                txn, before, label, *stack_id, member,
+            )?));
+        }
+        Ok(())
+    }
     pub(super) fn pays_source_counters(&self) -> bool {
         matches!(
             self.term,
@@ -859,11 +920,14 @@ fn complete_stack_payment(
     // Capture the same layered facts used to bind the cohort, before
     // a source tap can affect them. Departures retain positional facts.
     let tap_facts = match chosen {
-        Some((term, cost)) if cost.action == ChosenCostAction::Tap => term
-            .selected
-            .iter()
-            .map(|&id| txn.object_before(id))
-            .collect::<Result<Vec<_>, _>>()?,
+        Some((term, cost))
+            if cost.action == ChosenCostAction::Tap && cost.minimum_power.is_none() =>
+        {
+            term.selected
+                .iter()
+                .map(|&id| txn.object_before(id))
+                .collect::<Result<Vec<_>, _>>()?
+        }
         _ => vec![],
     };
     let occurrences = payment.settle(txn, order)?;

@@ -105,6 +105,7 @@ err|0|{"event":"becomes_tapped","object":$C,"activator":{"player":"each_player"}
 err|0|{"event":"cast","caster":{"player":"each_player"},"spell":[{"atom":"tapped"}]}
 err|0|{"event":"attacks","attacker":[{"atom":"any_of","alternatives":[[{"atom":"untapped"}]]}]}
 err|1|{"event":"dies","object":[{"atom":"type","kind":"creature"},{"atom":"is_not","object":{"ref":"attached_to"}}]}
+err|1|{"event":"becomes_tapped","object":[],"payment":{"keyword":"crew","source":[{"atom":"any_of","alternatives":[[{"atom":"is_not","object":{"ref":"attached_to"}}],$C]}]}}
 "#,
     ) {
         let s: Vec<_> = l.splitn(3, '|').collect();

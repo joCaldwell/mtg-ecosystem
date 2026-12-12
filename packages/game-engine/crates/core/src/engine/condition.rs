@@ -630,6 +630,26 @@ impl Walk<'_, '_, '_> {
                 txn.current(read.source)
                     .is_ok_and(|o| o.phased_out.is_none()),
             ),
+            (
+                CondCtx::Static { source, .. },
+                Cond::Satisfies {
+                    object: Ref::Source,
+                    ..
+                },
+            ) => Some(source.designations.monstrous),
+            (
+                CondCtx::Resolution { .. },
+                Cond::Satisfies {
+                    object: Ref::Source,
+                    ..
+                },
+            ) => {
+                let id = txn.entry(txn.kernel_root()?.stack_id)?.source_id()?;
+                Some(
+                    txn.current(id)
+                        .is_ok_and(|o| o.present_on_battlefield() && o.designations.monstrous),
+                )
+            }
             (CondCtx::Static { source, types }, Cond::Exists { set }) => {
                 Some(txn.static_count(source, set, *types)? > 0)
             }

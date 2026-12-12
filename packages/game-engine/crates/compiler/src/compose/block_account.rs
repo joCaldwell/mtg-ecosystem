@@ -1024,13 +1024,22 @@ fn admitted_ability(ability: &ast::Ability) -> bool {
 fn admitted_effect(effect: &ast::Effect) -> bool {
     use ast::Effect as E;
     match effect {
+        E::Variant76(e) => matches!(
+            e.effect,
+            ast::EffectVariant76Effect::Support | ast::EffectVariant76Effect::Monstrosity
+        ),
         E::Variant25(change) => matches!(change.effect, ast::EffectVariant25Effect::Transform),
         E::CreateReplacement(replacement) => crate::rules::move_exile(replacement).is_ok(),
         E::Variant53(status) => matches!(status.effect, ast::EffectVariant53Effect::BecomeMonarch),
         E::Variant37(phase) => phase.effect == ast::EffectVariant37Effect::PhaseOut,
         _ => matches!(
             effect,
-            E::AddMana(_)
+            E::Explore(_)
+                | E::Connive(_)
+                | E::DoubleCounters(_)
+                | E::MoveCounters(_)
+                | E::Goad(_)
+                | E::AddMana(_)
                 | E::GetEmblem(_)
                 | E::AdditionalLandPlays(_)
                 | E::Amass(_)
@@ -1153,7 +1162,8 @@ fn admitted_static(effect: &ast::StaticEffect) -> bool {
     use ast::StaticEffect as S;
     matches!(
         effect,
-        S::AdditionalLandPlays(_)
+        S::CrewContribution(_)
+            | S::AdditionalLandPlays(_)
             | S::AdditionalTriggers(_)
             | S::AlternativeCost(_)
             | S::AsEnters(_)
@@ -1194,6 +1204,12 @@ fn admitted_trigger(trigger: &ast::Trigger) -> bool {
     }
     use ast::Trigger as T;
     match trigger {
+        T::BecomesStatus(t) => t.status == ast::TriggerBecomesStatusStatus::Monstrous,
+        T::Recipient(t) => t.trigger == ast::TriggerRecipientTrigger::Crews,
+        T::Variant34(t) => matches!(
+            t.trigger,
+            ast::TriggerVariant34Trigger::Explores | ast::TriggerVariant34Trigger::Connives
+        ),
         T::Variant25(_) => true,
         T::Variant33(change) => {
             matches!(change.trigger, ast::TriggerVariant33Trigger::TurnedFaceUp)
@@ -1900,6 +1916,9 @@ fn trigger_object_mentions(trigger: &ast::Trigger, at: &str) -> Vec<(String, Eve
         T::Sacrifices(_) => &[("what", Role::Sacrificed)],
         T::Cast(_) | T::Copy(_) => &[("what", Role::CastSpell)],
         T::TapsForMana(_) => &[("what", Role::ManaProducer)],
+        T::Recipient(t) if t.trigger == ast::TriggerRecipientTrigger::Crews => {
+            &[("recipient", Role::AbilitySource)]
+        }
         T::Attacks(_) => &[("what", Role::Attacked)],
         T::PlayerAttacks(attack)
             if attack.per == ast::TriggerPlayerAttacksPer::Attacker && attack.with.is_some() =>
@@ -5268,7 +5287,6 @@ mod tests {
 
         for row in [
             r#"{"kind":"spell","effects":[{"steps":[$D]}]}|"#,
-            r#"{"kind":"spell","effects":[{"steps":[{"effect":"connive","what":{"ref":"this","noun":"creature"}}]}]}|vocabulary:effect=connive"#,
             r#"{"kind":"activated","costs":[{"cost":"tap-self"}],"effects":[{"steps":[$D]}]}|"#,
             r#"{"kind":"activated","costs":[{"cost":"untap-self"}],"effects":[{"steps":[$D]}]}|vocabulary:cost=untap-self"#,
             r#"{"kind":"spell","effects":[{"steps":[$D],"condition":{"condition":"you-do"},"otherwise":{"on":"condition-false","steps":[$D]}}]}|"#,
