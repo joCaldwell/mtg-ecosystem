@@ -213,8 +213,10 @@ fn execute_kernel(
     {
         return txn.move_resolving_spell(frame, source_block, to);
     }
-    if matches!(node, Node::Do(Verb::TransferCounters { .. }))
-        || node.verb().is_some_and(Verb::is_evaluated)
+    if matches!(
+        node,
+        Node::Do(Verb::TransferCounters { .. } | Verb::DesignateObjects { .. })
+    ) || node.verb().is_some_and(Verb::is_evaluated)
     {
         return txn.begin_kernel_control(frame);
     }

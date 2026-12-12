@@ -316,7 +316,7 @@ fn battlefield_target_atom(
         | Atom::NotNamed { .. }
         | Atom::Color { .. }
         | Atom::NotColor { .. }
-        | Atom::Tapped
+        | Atom::Designated {..} | Atom::Tapped
         | Atom::Untapped
         | Atom::Attacking
         | Atom::Blocking
@@ -1304,6 +1304,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 | Atom::NotNamed { .. }
                 | Atom::Color { .. }
                 | Atom::NotColor { .. }
+                | Atom::Designated { .. }
                 | Atom::Tapped
                 | Atom::Untapped
                 | Atom::Attacking
@@ -3934,7 +3935,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             match atom {
                 // CR 110.5d, 506.3–4, 109.4: graveyard cards have no
                 // permanent status, combat participation, or controller.
-                Atom::Tapped | Atom::Untapped | Atom::Attacking | Atom::Blocking | Atom::Counters { .. }
+                Atom::Designated {..} | Atom::Tapped | Atom::Untapped | Atom::Attacking | Atom::Blocking | Atom::Counters { .. }
                 | Atom::Modified | Atom::ControlledBy { .. } if *zone != ZoneExpr::Battlefield => {
                     return unaudited("battlefield predicate outside the battlefield");
                 }
@@ -3955,7 +3956,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 // CR 205.2a, 205.3: the chosen type is a characteristic,
                 // read in any zone; `pred` proves its choice encloses it.
                 | Atom::ChosenValue { .. }
-                | Atom::Tapped
+                | Atom::Designated {..} | Atom::Tapped
                 | Atom::Untapped
                 | Atom::Attacking
                 // CR 111.6: tokenhood is identity. Graveyard card sets
@@ -4140,6 +4141,17 @@ impl ResolutionScope for Walk<'_, '_> {
     /// reader reads exactly this (`engine::condition`).
     fn object(&self, object: &Ref, filter: &Pred) -> Result<(), KirError> {
         match object {
+            Ref::Source
+                if self.env.source_zone == FunctioningZone::Battlefield
+                    && matches!(
+                        filter.0.as_slice(),
+                        [Atom::Designated {
+                            designation: ObjectDesignation::Monstrous
+                        }]
+                    ) =>
+            {
+                Ok(())
+            }
             // CR 603.12, 608.2h: condition_operands has proved the event
             // binds the sacrificed permanent. Its last facts are public.
             Ref::EventObject {

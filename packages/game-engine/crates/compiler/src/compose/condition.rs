@@ -936,6 +936,12 @@ fn source_status(status: &ast::ConditionStatus) -> Option<Atom> {
         return None;
     }
     match status.as_str() {
+        "monstrous" => Some(Atom::Designated {
+            designation: kir::ObjectDesignation::Monstrous,
+        }),
+        "goaded" => Some(Atom::Designated {
+            designation: kir::ObjectDesignation::Goaded,
+        }),
         "attacking" => Some(Atom::Attacking),
         "blocking" => Some(Atom::Blocking),
         "tapped" => Some(Atom::Tapped),

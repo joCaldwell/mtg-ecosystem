@@ -1044,8 +1044,9 @@ pub enum TriggerEventWitness {
         object: Box<ObjectBefore>,
         untapped: bool,
     },
-    /// CR 702.37e, 708.8: the source was turned face up under `controller`.
-    TurnedFaceUp {
+    /// CR 701.37, 702.37e, 708.8: the source changed status.
+    BecameStatus {
+        status: mtg_contracts::kir::ObjectStatus,
         object: ObjectId,
         controller: PlayerId,
     },
@@ -1262,7 +1263,7 @@ impl TriggerEventWitness {
             }),
             Self::Tapped { object, .. } => Some(object.object),
             Self::TokenEntered { object }
-            | Self::TurnedFaceUp { object, .. }
+            | Self::BecameStatus { object, .. }
             | Self::PermanentLeftGame { object, .. } => Some(*object),
             Self::CreatureAttacked { attacker, .. } | Self::AttackerUnblocked { attacker, .. } => {
                 Some(attacker.object)
@@ -1632,6 +1633,9 @@ impl ObjectFacts for Frozen<'_> {
     }
     fn phased_out(&self) -> bool {
         false
+    }
+    fn designated(&self, designation: mtg_contracts::kir::ObjectDesignation) -> Tri {
+        self.facts.effective_designations.has(designation).into()
     }
     fn tapped(&self) -> bool {
         self.facts.tapped

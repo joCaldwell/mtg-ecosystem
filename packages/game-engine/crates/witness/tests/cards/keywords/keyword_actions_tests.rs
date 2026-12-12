@@ -19,6 +19,20 @@ const THRABEN_GARGOYLE: &str = record!("9b5cf592-8385-4115-b27a-98f42bdf6329");
 fn object_keyword_actions() {
     run_cases(&[
         (
+            "only the first resolving activation makes the permanent monstrous",
+            &[record!("e3c8cdf7-a26a-45eb-9498-99b618cfba99")],
+            "any; 0B Fleecemane Lion; 0B Forest*8; 0B Plains*2; libs Forest*8",
+            "act 0; pay 1..=4,9; act 0; pay 5..=8,10; settle; recover",
+            "ctr 0:+1=1; has_kw 0=hexproof; has_kw 0=indestructible",
+        ),
+        (
+            "becoming monstrous triggers each player's land sacrifice",
+            &[record!("0cdc86c4-8c68-4ba6-8165-511f32156a4c")],
+            "any; 0B Ember Swallower; 0B Mountain*7; 1B Forest*2; libs Forest*8",
+            "act 0; pay 1..=7; choice; recover; pickc 1,2,3; req; pickc 8,9; settle_order",
+            "ctr 0:+1=3; gy 0=3; gy 1=2",
+        ),
+        (
             "support targets other creatures and rewards placing counters on an opponent's creature",
             &[record!("fb084141-cb80-479e-b5d4-114c1f31eb6c")],
             "any; 0H Generous Patron; 0B Forest*3; 0B Grizzly Bears; 1B Grizzly Bears; libs Forest*8",

@@ -138,6 +138,10 @@ pub(super) fn typed_fields(trigger: &ast::Trigger) -> Result<(), Failure> {
             reads(&["what"])?;
             object(&dies.what)?;
         }
+        T::BecomesStatus(change) => {
+            reads(&["what", "status"])?;
+            object(&change.what)?;
+        }
         T::Variant34(action) => {
             reads(&["what"])?;
             object(&action.what)?;
@@ -892,9 +896,25 @@ pub(super) fn pattern(
                 }))
             })
         }
+        T::BecomesStatus(change) if change.status == ast::TriggerBecomesStatusStatus::Monstrous => {
+            tiers(None, Err(unbound()), &|| {
+                if !only(trigger, &["what", "status"])
+                    || !matches!(object(&change.what), Some(Subject::Source))
+                {
+                    return Ok(None);
+                }
+                Ok(Some(EventPattern::BecomesStatus {
+                    object: Pred::source(),
+                    status: kir::ObjectStatus::Designated(kir::ObjectDesignation::Monstrous),
+                }))
+            })
+        }
         T::Variant33(face_up) => {
             let attached = match object(&face_up.what) {
-                Some(Subject::Source) => Some(EventPattern::self_turned_face_up()),
+                Some(Subject::Source) => Some(EventPattern::BecomesStatus {
+                    object: Pred::source(),
+                    status: kir::ObjectStatus::FaceUp,
+                }),
                 _ => None,
             };
             tiers(attached, Err(unbound()), &none)

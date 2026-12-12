@@ -20,14 +20,15 @@ impl RulesTxn {
         tap_witness(self, object, untapped)
     }
 
-    // CR 702.37e, 708.8: observe the source after it is turned face up,
+    // CR 701.37, 702.37e, 708.8: observe the source after its change,
     // with the abilities it now has. Entry abilities do not trigger.
     #[inline]
-    pub(super) fn source_face_up_witness(
+    pub(super) fn source_status_witness(
         &self,
+        status: mtg_contracts::kir::ObjectStatus,
         object: ObjectId,
     ) -> Result<Option<TriggerEventWitness>, String> {
-        source_face_up_witness(self, object)
+        source_status_witness(self, status, object)
     }
 
     /// The witness a creation, entry or movement member offers matching:
@@ -158,13 +159,14 @@ fn tap_observed(txn: &RulesTxn) -> Result<bool, String> {
     Ok(false)
 }
 
-fn source_face_up_witness(
+fn source_status_witness(
     txn: &RulesTxn,
+    status: mtg_contracts::kir::ObjectStatus,
     object: ObjectId,
 ) -> Result<Option<TriggerEventWitness>, String> {
     let current = txn.current(object)?;
     Ok((current.present_on_battlefield()
-        && !current.face_down
+        && (status!=mtg_contracts::kir::ObjectStatus::FaceUp || !current.face_down)
         && txn
             .object_triggered_abilities(object)?
             .into_iter()
@@ -173,9 +175,9 @@ fn source_face_up_witness(
                     .condition
                     .pattern()
                     .alternatives()
-                    .any(|pattern| matches!(pattern, EventPattern::TurnedFaceUp { .. }))
+                    .any(|pattern| matches!(pattern, EventPattern::BecomesStatus {status:expected,..} if *expected==status))
             }))
-    .then_some(TriggerEventWitness::TurnedFaceUp {
+    .then_some(TriggerEventWitness::BecameStatus {status,
         object,
         controller: current.controller,
     }))
@@ -372,7 +374,21 @@ fn collect_triggers(
             ProposedEvent::ChangeFace {
                 object,
                 change: mtg_contracts::kir::FaceChange::RevealFront,
-            } => txn.source_face_up_witness(*object)?.into_iter().collect(),
+            } => txn
+                .source_status_witness(mtg_contracts::kir::ObjectStatus::FaceUp, *object)?
+                .into_iter()
+                .collect(),
+            ProposedEvent::DesignateObject {
+                object,
+                designation,
+                ..
+            } => txn
+                .source_status_witness(
+                    mtg_contracts::kir::ObjectStatus::Designated(*designation),
+                    *object,
+                )?
+                .into_iter()
+                .collect(),
             // CR 603.2b/503.1a/504.1/117.5: collect at the actual
             // boundary; EnterStep still owns the normal draw/replacement.
             // Stabilization/APNAP placement follows those entry actions.
@@ -647,7 +663,7 @@ fn collect_triggers(
                         | TriggerEventWitness::DamageDealt { .. }
                         | TriggerEventWitness::Tapped { .. }
                         | TriggerEventWitness::ManaProduced { .. }
-                        | TriggerEventWitness::TurnedFaceUp { .. }
+                        | TriggerEventWitness::BecameStatus { .. }
                         | TriggerEventWitness::LifeGained { .. }
                         | TriggerEventWitness::Discarded { .. }
                         | TriggerEventWitness::Milled { .. }

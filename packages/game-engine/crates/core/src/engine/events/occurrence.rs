@@ -477,6 +477,37 @@ fn apply_occurrence_leaf(
         }
     }
     let actual = match proposed {
+        ProposedEvent::DesignateObject {
+            object,
+            designation,
+            controller,
+        } => {
+            use mtg_contracts::kir::ObjectDesignation;
+            if !matches!(authority, BatchAuthority::DesignateObjects)
+                || !_txn.current(*object)?.present_on_battlefield()
+            {
+                return Err("designation without a bound permanent".into());
+            }
+            let marks = &mut _txn
+                .rules_mut()
+                .objects
+                .get_mut(&object.card)
+                .ok_or("missing designation object")?
+                .designations;
+            match designation {
+                ObjectDesignation::Monstrous if !marks.monstrous => marks.monstrous = true,
+                ObjectDesignation::Goaded
+                    if let Err(i) = marks.goaders.binary_search(controller) =>
+                {
+                    marks.goaders.insert(i, *controller)
+                }
+                _ => return Err("repeated designation transition".into()),
+            }
+            EventFacts {
+                object: Some(*object),
+                ..Default::default()
+            }
+        }
         ProposedEvent::CompleteAction { completion } => {
             let Frame::Kernel { task } = &_txn.state.rules.frame else {
                 return Err("keyword action outside kernel".into());

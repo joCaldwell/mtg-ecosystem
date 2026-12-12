@@ -68,6 +68,7 @@ pub trait ObjectFacts {
     }
     fn controller(&self) -> PlayerId;
     fn phased_out(&self) -> bool;
+    fn designated(&self, designation: mtg_contracts::kir::ObjectDesignation) -> Tri;
     fn tapped(&self) -> bool;
     fn is_token(&self) -> bool;
     /// Card types of the object's copiable values (CR 707.2).
@@ -288,6 +289,7 @@ pub fn matches_atom(object: &impl ObjectFacts, you: PlayerId, atom: &Atom) -> Tr
             (Some(owner), player) if player.is_opponents_of_you() => (owner != you).into(),
             _ => Tri::Unknown,
         },
+        Atom::Designated { designation } => object.designated(*designation),
         Atom::Tapped => object.tapped().into(),
         Atom::Untapped => (!object.tapped()).into(),
         Atom::Attacking => object.attacking(),
@@ -541,6 +543,9 @@ impl ObjectFacts for VisibleObject {
     fn phased_out(&self) -> bool {
         self.phased_out
     }
+    fn designated(&self, designation: mtg_contracts::kir::ObjectDesignation) -> Tri {
+        self.designations.has(designation).into()
+    }
     fn tapped(&self) -> bool {
         self.tapped
     }
@@ -619,6 +624,9 @@ impl InView<'_> {
 }
 
 impl ObjectFacts for InView<'_> {
+    fn designated(&self, designation: mtg_contracts::kir::ObjectDesignation) -> Tri {
+        self.object.designated(designation)
+    }
     fn counters(&self, kind: Option<&CounterKind>) -> Option<Quantity> {
         self.object.counters(kind)
     }

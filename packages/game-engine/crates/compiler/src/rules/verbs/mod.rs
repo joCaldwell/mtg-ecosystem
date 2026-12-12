@@ -1702,6 +1702,22 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
             reads_only(s, &["each", "effects", "processing"])?;
             for_each::lower(cx, &e.each, &e.effects)
         }
+        E::Goad(e) => {
+            reads_only(s, &["what"])?;
+            let on = if is_set(&e.what) {
+                pilot_board_set(cx, &e.what, None)?
+            } else {
+                SetExpr::target(printed_target(cx, &e.what, TargetRequirement::Permanent)?)
+            };
+            Ok(cx.act(Verb::DesignateObjects {
+                on,
+                designation: kir::ObjectDesignation::Goaded,
+            }))
+        }
+        E::Variant76(e) if e.effect == ast::EffectVariant76Effect::Monstrosity => {
+            reads_only(s, &["amount"])?;
+            keyword_actions::monstrosity(cx, &e.amount)
+        }
         E::Explore(e) => {
             reads_only(s, &["what", "times"])?;
             keyword_actions::explore(cx, &e.what, e.times.as_deref())
@@ -1961,7 +1977,6 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         | E::Incubate(_)
         | E::Earthbend(_)
         | E::Airbend(_)
-        | E::Goad(_)
         | E::UnlockDoor(_)
         | E::LockOrUnlockDoor(_)
         | E::Endure(_)

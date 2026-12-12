@@ -286,6 +286,16 @@ pub struct ObjectBefore {
     pub controller: PlayerId,
     pub default_controller: PlayerId,
     pub zone: Zone,
+    #[serde(
+        default,
+        skip_serializing_if = "mtg_view::ObjectDesignations::is_empty"
+    )]
+    pub designations: mtg_view::ObjectDesignations,
+    #[serde(
+        default,
+        skip_serializing_if = "mtg_view::ObjectDesignations::is_empty"
+    )]
+    pub effective_designations: mtg_view::ObjectDesignations,
     pub tapped: bool,
     pub marked_damage: Quantity,
     pub attack_ready: bool,
@@ -312,6 +322,8 @@ impl ObjectBefore {
     /// captured and restored here.
     pub(in crate::engine) fn restored_object(&self) -> Object {
         let ObjectBefore {
+            designations,
+            effective_designations: _,
             entry_selection,
             transforms,
             face_down,
@@ -349,6 +361,7 @@ impl ObjectBefore {
             characteristics: _,
         } = self.clone();
         Object {
+            designations,
             entry_selection,
             hideaway,
             exiled_face_down,
@@ -610,6 +623,7 @@ enum BatchAuthority<'a> {
     CounterStackObject,
     ResolveManaProduction,
     ActivateMana(Option<&'a ManaActivationReceipt>),
+    DesignateObjects,
     TransferCounters,
     PlaceCounters,
     PlaceMainPhaseLore,
@@ -889,6 +903,7 @@ fn access(
         }
         ProposedEvent::Untap { object }
         | ProposedEvent::Tap { object }
+        | ProposedEvent::DesignateObject { object, .. }
         | ProposedEvent::ChangeFace { object, .. } => {
             let keys = BTreeSet::from([FactKey::Object(object.card)]);
             (keys.clone(), keys)

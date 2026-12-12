@@ -240,6 +240,8 @@ fn object_before(txn: &RulesTxn, object: ObjectId) -> Result<ObjectBefore, Strin
         controller: o.controller,
         default_controller: o.default_controller,
         zone: o.zone,
+        designations: o.designations.clone(),
+        effective_designations: txn.object_designations(o)?,
         tapped: o.tapped,
         marked_damage: o.marked_damage.clone(),
         attack_ready: o.attack_ready,

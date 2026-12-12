@@ -200,6 +200,18 @@ fn validate_fact_counters(fact: &ObjectBefore) -> Result<(), String> {
 }
 
 fn validate_fact_identity(txn: &RulesTxn, fact: &ObjectBefore) -> Result<(), String> {
+    let seats = txn.state.rules.players.len();
+    if !fact.designations.valid(fact.zone, seats)
+        || !fact.effective_designations.valid(fact.zone, seats)
+        || fact.designations.monstrous != fact.effective_designations.monstrous
+        || !fact
+            .designations
+            .goaders
+            .iter()
+            .all(|p| fact.effective_designations.goaders.contains(p))
+    {
+        return Err("captured object designations".into());
+    }
     RulesTxn::validate_fact_counters(fact)?;
     txn.validate_characteristic_identity(
         CopiableView::Fact {
@@ -394,6 +406,8 @@ fn frozen_damage_source_matches(
     current: ObjectBefore,
 ) -> bool {
     ObjectBefore {
+        designations: frozen.designations.clone(),
+        effective_designations: frozen.effective_designations.clone(),
         transforms: frozen.transforms,
         face_down: frozen.face_down,
         characteristics: frozen.characteristics.clone(),

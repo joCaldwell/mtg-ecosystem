@@ -1500,6 +1500,7 @@ fn project_visible_object<H: Clone + Ord, E>(
             loyalty_used_this_turn: false,
             counters: vec![],
             attack_ready: false,
+            designations: Default::default(),
             tapped: false,
             phased_out: false,
         });
@@ -1640,6 +1641,7 @@ fn project_visible_object<H: Clone + Ord, E>(
         owner: physical.owner,
         controller: object.controller,
         zone: object.zone,
+        designations: txn.object_designations(object)?,
         tapped: object.tapped,
     })
 }

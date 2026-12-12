@@ -3479,6 +3479,18 @@ fn modify(
                 ));
                 continue;
             }
+            M::Goaded(m) => {
+                plain!(m);
+                rules.push(rule(
+                    FunctioningZone::Battlefield,
+                    StaticRule::Combat {
+                        affects: affects.clone(),
+                        requirement: CombatRequirement::Designated(kir::ObjectDesignation::Goaded),
+                    },
+                    condition.clone(),
+                ));
+                continue;
+            }
             M::CombatRule(m) => {
                 plain!(m);
                 let mut ability = combat_rule(&x.what, &m.rule)?;

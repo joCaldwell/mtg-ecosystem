@@ -1329,12 +1329,13 @@ fn validate_trigger_branch(
                             &identity(object.object)))
                 && death_controller.is_none()
         }
-        TriggerEventWitness::TurnedFaceUp {
+        TriggerEventWitness::BecameStatus {
+            status,
             object,
             controller: at_turn,
         } => {
-            matches!(pattern, EventPattern::TurnedFaceUp { object: pred }
-                    if pred.is_ref(Ref::Source) && identity_holds(pred, *object, &identity(*object)))
+            matches!(pattern, EventPattern::BecomesStatus { object: pred,status:expected }
+                    if expected==status && pred.is_ref(Ref::Source) && identity_holds(pred, *object, &identity(*object)))
                 && Some(*object) == source
                 && *at_turn == controller
                 && death_controller.is_none()

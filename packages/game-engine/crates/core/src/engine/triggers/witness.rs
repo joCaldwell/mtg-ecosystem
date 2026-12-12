@@ -128,7 +128,7 @@ fn collect_pass(
     // Visit the newly disclosed group as a block. Substituting its members
     // into the object table's slots would expose their former private IDs
     // through the positions of already public observers.
-    let turned_face_up = matches!(&witness, TriggerEventWitness::TurnedFaceUp { .. });
+    let source_status = matches!(&witness, TriggerEventWitness::BecameStatus { .. });
     enum Holder<'a> {
         Card(&'a Object),
         Emblem(&'a emblems::Emblem),
@@ -140,7 +140,7 @@ fn collect_pass(
         .values()
         .filter(|object| !public_order.contains(&object.id))
         .chain(wave)
-        .filter(|o| !turned_face_up || Some(o.id) == subject)
+        .filter(|o| !source_status || Some(o.id) == subject)
         .map(Holder::Card);
     // CR 114.4: each emblem observes from the command zone.
     let emblems = observers
@@ -148,7 +148,7 @@ fn collect_pass(
         .rules
         .emblems
         .iter()
-        .filter(|_| !turned_face_up)
+        .filter(|_| !source_status)
         .map(Holder::Emblem);
     for holder in objects.chain(emblems) {
         let (object, you, abilities) = match holder {
@@ -780,9 +780,12 @@ fn pattern_holds(
                 &identity,
             ))
         }
-        EventPattern::TurnedFaceUp { object: pred } => {
-            matches!(&witness, TriggerEventWitness::TurnedFaceUp { object: turned, .. }
-            if observers.current(*turned).is_ok_and(|t| {
+        EventPattern::BecomesStatus {
+            object: pred,
+            status: expected,
+        } => {
+            matches!(&witness, TriggerEventWitness::BecameStatus { object: turned,status, .. }
+            if expected==status && observers.current(*turned).is_ok_and(|t| {
                 holds(pred, Some(&observers.object_facts(t)), you, *turned, &identity)
             }))
         }

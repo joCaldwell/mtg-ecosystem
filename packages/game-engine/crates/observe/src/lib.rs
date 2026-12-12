@@ -279,6 +279,12 @@ pub fn encode(
         }
         n[8] = int(&o.marked_damage);
         n[9] = int(&o.plus_one_counters);
+        // CR 701.15, 701.37: bit zero marks monstrous, bits 1..4
+        // are the goaders in the observer's relative seat order.
+        n[23] = i32::from(o.designations.monstrous);
+        for &player in &o.designations.goaders {
+            n[23] |= 1 << (1 + relative(player));
+        }
         // CR 122.1: -1/-1 counters, then every other kind together.
         for counter in &o.counters {
             let column = if counter.kind == mtg_contracts::kir::CounterKind::MinusOneMinusOne {

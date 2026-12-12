@@ -91,6 +91,13 @@ pub enum ActionSubject {
     Object(Pred),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ObjectStatus {
+    FaceUp,
+    Designated(ObjectDesignation),
+}
+
 /// One event an ordinary triggered ability triggers on (CR 603.2).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "event", rename_all = "snake_case", deny_unknown_fields)]
@@ -136,7 +143,7 @@ pub enum EventPattern {
     },
     /// CR 702.37e, 708.8: a face-down permanent is turned face up. It is
     /// matched on its face-up characteristics.
-    TurnedFaceUp { object: Pred },
+    BecomesStatus { object: Pred, status: ObjectStatus },
     /// CR 508.3a: a creature is declared as an attacker. It is matched on its
     /// facts immediately before the declaration.
     Attacks {
@@ -369,7 +376,7 @@ impl EventPattern {
                 subject: ActionSubject::Object(object),
                 ..
             }
-            | Self::TurnedFaceUp { object }
+            | Self::BecomesStatus { object, .. }
             | Self::Attacks {
                 attacker: object, ..
             }
@@ -496,7 +503,7 @@ impl EventPattern {
             | Self::Enters { .. }
             | Self::Dies { .. }
             | Self::BecomesTapped { .. }
-            | Self::TurnedFaceUp { .. }
+            | Self::BecomesStatus { .. }
             | Self::Cast { .. }
             | Self::Copy { .. }
             | Self::Activates { .. }
@@ -539,7 +546,7 @@ impl EventPattern {
             } => "taps_for_mana",
             Self::BecomesTapped { untapped: true, .. } => "becomes_untapped",
             Self::BecomesTapped { .. } => "becomes_tapped",
-            Self::TurnedFaceUp { .. } => "turned_face_up",
+            Self::BecomesStatus { .. } => "becomes_status",
             Self::Attacks { .. } => "attacks",
             Self::AttackDeclaration { .. } => "attack_declaration",
             Self::AttacksAlone { .. } => "attacks_alone",
@@ -839,7 +846,7 @@ impl EventPattern {
                 subject: ActionSubject::Object(object),
                 ..
             }
-            | Self::TurnedFaceUp { object }
+            | Self::BecomesStatus { object, .. }
             | Self::BecomesTarget { object, .. }
             | Self::Sacrifices { object, .. }
             | Self::Discards { card: object, .. }
@@ -939,12 +946,6 @@ impl EventPattern {
             ]),
         }
     }
-    /// "When this permanent is turned face up" (CR 702.37e, 708.8).
-    pub fn self_turned_face_up() -> Self {
-        Self::TurnedFaceUp {
-            object: Pred::source(),
-        }
-    }
 }
 
 impl Pred {
@@ -1018,6 +1019,7 @@ fn event_atom(atom: &Atom, depth: usize, reads: ObjectReads) -> Result<(), KirEr
         | Atom::NotBasic
         | Atom::Color { .. }
         | Atom::NotColor { .. }
+        | Atom::Designated { .. }
         | Atom::Tapped
         | Atom::Untapped
         | Atom::Token
@@ -1424,7 +1426,9 @@ fn check_event_branches(
         event_pred(other, 0, ObjectReads::default())?;
         if mentions(other, Ref::Source)
             || mentions(other, Ref::AttachedTo)
-            || any_atom(other, &|a| matches!(a, Atom::Tapped | Atom::Untapped))
+            || any_atom(other, &|a| {
+                matches!(a, Atom::Designated { .. } | Atom::Tapped | Atom::Untapped)
+            })
         {
             return Err(KirError::Unaudited("blocking pair creature".into()));
         }
@@ -1493,8 +1497,9 @@ fn check_event_branches(
                 | EventPattern::Blocks { .. }
                 | EventPattern::BecomesBlocked { .. }
                 | EventPattern::BlockingPair { .. }
-        ) && any_atom(object, &|a| matches!(a, Atom::Tapped | Atom::Untapped))
-        {
+        ) && any_atom(object, &|a| {
+            matches!(a, Atom::Designated { .. } | Atom::Tapped | Atom::Untapped)
+        }) {
             return Err(KirError::Unaudited("event status atom".into()));
         }
         // A snapshot records no historical host, so recovery can prove
@@ -1566,8 +1571,11 @@ fn check_event_branches(
             return Err(KirError::Unaudited("untapped mana producer".into()));
         }
         // CR 702.37e: the collector observes only the source turning face up.
-        if matches!(pattern, EventPattern::TurnedFaceUp { .. }) && *object != Pred::source() {
-            return Err(KirError::Unaudited("turned-face-up object".into()));
+        if let EventPattern::BecomesStatus { status, .. } = pattern
+            && (*object != Pred::source()
+                || *status == ObjectStatus::Designated(ObjectDesignation::Goaded))
+        {
+            return Err(KirError::Unaudited("source status transition".into()));
         }
     }
     Ok(())

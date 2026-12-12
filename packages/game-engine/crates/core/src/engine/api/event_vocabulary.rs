@@ -15,6 +15,11 @@ pub enum TokenCreationSpec {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "proposal", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ProposedEvent {
+    DesignateObject {
+        object: ObjectId,
+        designation: mtg_contracts::kir::ObjectDesignation,
+        controller: PlayerId,
+    },
     CompleteAction {
         completion: Box<CompletedAction>,
     },

@@ -385,3 +385,40 @@ pub(super) fn connive(
         node,
     })
 }
+
+/// CR 701.37a-b: the condition is read at resolution. Placement and
+/// designation are separate steps, even when no counter can be placed.
+pub(super) fn monstrosity(
+    cx: &mut StepCx<'_>,
+    amount: &ast::Amount,
+) -> Result<Instruction, Failure> {
+    use kir::{Cond, Node, ObjectDesignation};
+    let on = SetExpr::One {
+        object: Ref::Source,
+    };
+    let designation = ObjectDesignation::Monstrous;
+    let amount = Amount::Fixed {
+        value: fixed_positive_amount(amount)?,
+    };
+    let already = Cond::Satisfies {
+        object: Ref::Source,
+        filter: Pred(vec![Atom::Designated { designation }]),
+    };
+    Ok(Instruction::Kernel {
+        source_block: cx.source_block,
+        node: Node::If {
+            condition: Cond::Not {
+                condition: Box::new(already),
+            },
+            then: Box::new(Node::Seq(vec![
+                Node::Do(Verb::put_counters(
+                    on.clone(),
+                    kir::CounterKind::PlusOnePlusOne,
+                    amount,
+                )),
+                Node::Do(Verb::DesignateObjects { on, designation }),
+            ])),
+            otherwise: None,
+        },
+    })
+}

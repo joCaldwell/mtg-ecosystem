@@ -437,6 +437,7 @@ impl SampleBuildWork {
                     loyalty_counters: history.loyalty_counters,
                     loyalty_used_turn: history.loyalty_used_turn,
                     counters: history.counters,
+                    designations: history.designations,
                     transforms: 0,
                     exile_permission: None,
                     face_down: false,

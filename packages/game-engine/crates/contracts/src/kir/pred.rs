@@ -91,6 +91,9 @@ pub enum Atom {
     SharesCreatureTypeWith {
         set: SetExpr,
     },
+    Designated {
+        designation: ObjectDesignation,
+    },
     #[serde(deserialize_with = "no_operands")]
     Tapped,
     #[serde(deserialize_with = "no_operands")]

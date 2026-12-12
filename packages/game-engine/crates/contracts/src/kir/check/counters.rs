@@ -8,6 +8,7 @@ pub(super) struct Counters;
 impl VerbDesc for Counters {
     fn operands(&self, walk: &mut Walk<'_, '_>, verb: &Verb) -> Result<(), KirError> {
         match verb {
+            Verb::DesignateObjects { on, .. } => walk.set(on),
             Verb::GiveCounters { player, amount, .. } => {
                 walk.player(player)?;
                 walk.amount(amount)
@@ -101,6 +102,31 @@ impl VerbDesc for Counters {
         evaluated: Option<(&'static VerbSignature, Evaluated<'_>)>,
     ) -> Result<Tiers, KirError> {
         match (verb, evaluated) {
+            (Verb::DesignateObjects { on, designation }, None) => {
+                match (designation, on) {
+                    (
+                        ObjectDesignation::Monstrous,
+                        SetExpr::One {
+                            object: Ref::Source,
+                        },
+                    ) if walk.env.source_zone == FunctioningZone::Battlefield => {}
+                    (
+                        ObjectDesignation::Goaded,
+                        SetExpr::One {
+                            object: Ref::Target { slot },
+                        },
+                    ) if walk.creature_target(*slot)? => {}
+                    (
+                        ObjectDesignation::Goaded,
+                        SetExpr::Matching {
+                            zone: ZoneExpr::Battlefield,
+                            filter,
+                        },
+                    ) if filter.only_creatures() => {}
+                    _ => return unaudited("object designation scope"),
+                }
+                Ok(Tiers::EXECUTES)
+            }
             // CR 122.6, 608.2c: the placement is as hosted as its least
             // hosted part.
             (_, Some((_, Evaluated::Counters { parts }))) => {
@@ -192,6 +218,7 @@ impl VerbDesc for Counters {
 
     fn nested(&self, _walk: &Walk<'_, '_>, verb: &Verb) -> Result<(), KirError> {
         match verb {
+            Verb::DesignateObjects { .. } => Ok(()),
             Verb::GiveCounters { .. } => unaudited("keyword action needs a top-level instruction"),
             Verb::TransferCounters {
                 counter: CounterSelection::Chosen { .. },
@@ -216,6 +243,7 @@ impl VerbDesc for Counters {
                     capabilities(&part.counter, &part.amount, out);
                 }
             }
+            Verb::DesignateObjects { .. } => {}
             Verb::TransferCounters { counter, .. } => {
                 if let CounterSelection::Named(kind) = counter {
                     counter_capabilities(kind, out);

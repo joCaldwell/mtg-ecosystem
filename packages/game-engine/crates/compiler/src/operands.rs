@@ -1133,6 +1133,12 @@ pub(crate) fn lower_filter_for(
             "untapped" => Atom::Untapped,
             "attacking" => Atom::Attacking,
             "modified" => Atom::Modified,
+            "goaded" => Atom::Designated {
+                designation: kir::ObjectDesignation::Goaded,
+            },
+            "monstrous" => Atom::Designated {
+                designation: kir::ObjectDesignation::Monstrous,
+            },
             other => return Err(operand("filter", format!("status:{other}"))),
         });
     }
@@ -2840,6 +2846,12 @@ fn status_atom(status: &str) -> Result<Atom, Failure> {
         "attacking" => Atom::Attacking,
         "blocking" => Atom::Blocking,
         "modified" => Atom::Modified,
+        "goaded" => Atom::Designated {
+            designation: kir::ObjectDesignation::Goaded,
+        },
+        "monstrous" => Atom::Designated {
+            designation: kir::ObjectDesignation::Monstrous,
+        },
         other => return Err(operand("target_filter", format!("status:{other}"))),
     })
 }

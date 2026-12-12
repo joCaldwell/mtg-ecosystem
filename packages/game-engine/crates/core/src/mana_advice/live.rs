@@ -734,7 +734,7 @@ fn mana_tap(event: &EventPattern, work: &mut Work) -> Option<bool> {
         | EventPattern::CountersPlaced { .. }
         | EventPattern::Enters { .. }
         | EventPattern::Dies { .. }
-        | EventPattern::TurnedFaceUp { .. }
+        | EventPattern::BecomesStatus { .. }
         | EventPattern::Attacks { .. }
         | EventPattern::AttackDeclaration { .. }
         | EventPattern::AttacksAlone { .. }

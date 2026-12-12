@@ -117,6 +117,11 @@ impl ObjectFacts for DerivedObject<'_> {
     fn phased_out(&self) -> bool {
         self.object.phased_out.is_some()
     }
+    fn designated(&self, designation: mtg_contracts::kir::ObjectDesignation) -> Tri {
+        self.game
+            .object_designations(self.object)
+            .map_or(Tri::Unknown, |d| d.has(designation).into())
+    }
     fn tapped(&self) -> bool {
         self.object.tapped
     }
