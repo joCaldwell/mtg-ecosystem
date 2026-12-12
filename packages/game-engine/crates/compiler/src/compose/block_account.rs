@@ -1034,6 +1034,7 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
                 | E::GetEmblem(_)
                 | E::AdditionalLandPlays(_)
                 | E::Amass(_)
+                | E::Attach(_)
                 | E::Become(_)
                 | E::UntapStepSuppression(_)
                 | E::Cant(_)

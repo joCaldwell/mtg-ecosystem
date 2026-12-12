@@ -37,7 +37,7 @@ impl VerbDesc for Modify {
                 MoveSubject::Matching { .. } => Ok(()),
             },
             Verb::Attach { what, to } => {
-                walk.expect(what, &[RefKind::Object], "attachment")?;
+                walk.expect(what, &[RefKind::Object, RefKind::Pool], "attachment")?;
                 walk.expect(to, &[RefKind::Object, RefKind::Pool], "attachment host")
                     .map(drop)
             }
@@ -156,23 +156,24 @@ impl VerbDesc for Modify {
                 }
                 ReplacementRule::Move { .. } => walk.audit_resolved_move(rule, until).map(drop),
             },
-            Verb::Attach {
-                what: Ref::Source,
-                to: Ref::Target { slot: 0 },
-            } if walk.env.context == Context::Activated
-                && walk.domain(0)? == &TargetDomain::ControlledBattlefieldPermanent
-                && walk.creature_target(0)? =>
-            {
+            Verb::Attach { what, to } => {
+                // CR 400.7, 608.2b, 701.3: each operand independently
+                // denotes one permanent, possibly absent at resolution.
+                for reference in [what, to] {
+                    match reference {
+                        Ref::Source
+                            if walk.env.context != Context::Spell
+                                && walk.env.source_zone == FunctioningZone::Battlefield => {}
+                        Ref::Target { slot } if walk.permanent_target(*slot)? => {}
+                        Ref::EventObject {
+                            role: EventObjectRole::Entered,
+                        } => {}
+                        Ref::BoundVar { id } if walk.attachment_choices.contains(id) => {}
+                        _ => return unaudited("attachment needs a single battlefield object"),
+                    }
+                }
                 Ok(())
             }
-            // CR 701.3a-b: the source attaches to the one object an
-            // enclosing choice named, if it still legally can (core
-            // `resolution_attachment_legal`); a spell is not attached.
-            Verb::Attach {
-                what: Ref::Source,
-                to: Ref::BoundVar { id },
-            } if walk.env.context != Context::Spell && walk.single_choices.contains(id) => Ok(()),
-            Verb::Attach { .. } => unaudited("verb"),
             _ => foreign(verb),
         }?;
         Ok(Tiers::EXECUTES)
@@ -188,10 +189,7 @@ impl VerbDesc for Modify {
                 ..
             } => Ok(()),
             // CR 701.3a: an attachment completes as it is performed.
-            Verb::Attach {
-                what: Ref::Source,
-                to: Ref::BoundVar { .. },
-            } => Ok(()),
+            Verb::Attach { .. } => Ok(()),
             Verb::Continuous { .. }
             | Verb::RestrictCombat { .. }
             | Verb::InstallReplacement { .. }
@@ -273,6 +271,45 @@ impl VerbDesc for Modify {
 }
 
 impl Walk<'_, '_> {
+    /// CR 301.5c, 608.2d: the printed decision selects an Equipment.
+    /// Only that Equipment's controller chooses among multiplied hosts.
+    pub(super) fn attachment_choice(
+        &mut self,
+        var: u32,
+        chooser: &PlayerExpr,
+        from: &SetExpr,
+        what: Ref,
+        to: Ref,
+    ) -> Result<(), KirError> {
+        if to == (Ref::BoundVar { id: var }) {
+            self.expect(&what, &[RefKind::Object, RefKind::Pool], "attachment")?;
+            if !self.scan
+                && (!matches!(
+                    from,
+                    SetExpr::LiveResult {
+                        zone: ResultZone::Battlefield,
+                        ..
+                    }
+                ) || *chooser != (PlayerExpr::ControllerOf { object: what })
+                    || !(what == Ref::Source
+                        || matches!(what, Ref::BoundVar { id } if self.attachment_choices.contains(&id))))
+            {
+                return unaudited("live host choice requires its Equipment controller");
+            }
+        } else {
+            self.control_player(chooser, true)?;
+            if !self.scan
+                && (!chooser.is_you()
+                    || !matches!(from,
+                SetExpr::Matching { zone: ZoneExpr::Battlefield, filter }
+                    if filter.0.iter().any(|atom| matches!(atom, Atom::Subtype { subtype } if subtype == "Equipment"))))
+            {
+                return unaudited("attachment choice requires battlefield Equipment");
+            }
+        }
+        Ok(())
+    }
+
     /// The operands of one change of a resolving continuous effect.
     fn resolving_change(&mut self, what: &SetExpr, change: &Change) -> Result<(), KirError> {
         match change {

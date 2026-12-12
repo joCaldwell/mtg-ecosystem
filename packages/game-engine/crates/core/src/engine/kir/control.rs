@@ -10,6 +10,7 @@
 //! the players who actually drew (CR 101.4, 121.2c, 608.2e).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
+mod attach;
 mod execution;
 mod inspect;
 mod queries;

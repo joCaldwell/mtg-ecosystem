@@ -581,6 +581,15 @@ impl Walker<'_> {
                 return Ok(false);
             }
         }
+        // CR 701.3a: the two sides of "attach ... to it" cannot
+        // name each other. Resolve the host from the preceding discourse.
+        if anaphor.it
+            && let Some(step) = path.strip_suffix("/to")
+            && at.strip_prefix(step) == Some("/what")
+            && matches!(self.paths.effect(step), Some(ast::Effect::Attach(_)))
+        {
+            return Ok(false);
+        }
         // "It deals 3 damage to target opponent and 3 damage to …": a
         // recipient is not a later instruction's damage source "it"; "that
         // creature" restates one ("That creature deals damage equal to its

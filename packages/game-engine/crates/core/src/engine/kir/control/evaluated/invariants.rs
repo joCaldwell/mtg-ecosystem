@@ -465,7 +465,7 @@ fn validate_step_address(txn: &RulesTxn, task: &Task) -> Result<(), String> {
                 };
                 scope.insert(*var, bound);
             }
-            Node::Choose {
+            node @ Node::Choose {
                 var,
                 chooser,
                 domain:
@@ -474,6 +474,18 @@ fn validate_step_address(txn: &RulesTxn, task: &Task) -> Result<(), String> {
                     },
                 ..
             } => {
+                // CR 608.2d: a bound attachment or host came from the
+                // legal pairs, even after the question was answered.
+                if node.attachment_operands().is_some() {
+                    let Some(Binding::Objects(chosen)) = task.bindings.get(var) else {
+                        return Err("missing attachment binding".into());
+                    };
+                    if !matches!(chosen.as_slice(), [id] if super::super::attach::pick(txn, &prefix, node)?
+                        .is_some_and(|(_, candidates)| candidates.contains(id)))
+                    {
+                        return Err("invalid attachment binding".into());
+                    }
+                }
                 // CR 608.2d: a random pick takes at most its fixed count.
                 if matches!(chooser, kir::ChoiceBy::Random { .. })
                     && !matches!(task.bindings.get(var), Some(Binding::Objects(objects))

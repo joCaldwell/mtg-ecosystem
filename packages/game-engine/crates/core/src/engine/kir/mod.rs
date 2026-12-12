@@ -214,7 +214,10 @@ fn execute_kernel(
         return txn.move_resolving_spell(frame, source_block, to);
     }
     if node.verb().is_some_and(Verb::is_evaluated)
-        || matches!(node, Node::Do(Verb::RemoveCounters { .. }))
+        || matches!(
+            node,
+            Node::Do(Verb::RemoveCounters { .. } | Verb::Attach { .. })
+        )
     {
         return txn.begin_kernel_control(frame);
     }
@@ -270,10 +273,6 @@ fn execute_kernel(
             amount,
         } => txn.give_counters(frame, &player, counter, &amount, source_block),
         Verb::Fight { first, second } => txn.execute_fight(frame, &first, &second, source_block),
-        Verb::Attach {
-            what: Ref::Source,
-            to: Ref::Target { slot: 0 },
-        } => txn.kernel_equip(frame, source_block),
         Verb::AddMana {
             production,
             spend_restriction,

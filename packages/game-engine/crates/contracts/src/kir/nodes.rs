@@ -999,6 +999,28 @@ impl Node {
         (crate::kir::target_slots(self) == std::collections::BTreeSet::from([slot])).then_some(slot)
     }
 
+    /// CR 608.2d, 701.3: the two objects of an attachment, possibly
+    /// under singleton choices binding either side of that very action.
+    pub fn attachment_operands(&self) -> Option<(Ref, Ref)> {
+        match self {
+            Self::Do(Verb::Attach { what, to }) => Some((*what, *to)),
+            Self::Choose {
+                var,
+                chooser: ChoiceBy::Decision { .. },
+                domain:
+                    ChoiceDomain::Objects {
+                        minimum, maximum, ..
+                    },
+                body,
+            } if minimum == maximum && minimum.as_fixed() == Some(&Quantity::from(1)) => {
+                let pair = body.attachment_operands()?;
+                let bound = Ref::BoundVar { id: *var };
+                ((pair.0 == bound) ^ (pair.1 == bound)).then_some(pair)
+            }
+            _ => None,
+        }
+    }
+
     pub(crate) fn uses_continuation(&self) -> bool {
         match self {
             Self::Seq(_) => true,
