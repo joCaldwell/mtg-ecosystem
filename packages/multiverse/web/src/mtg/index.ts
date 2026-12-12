@@ -18,7 +18,7 @@ export { CardArtProvider, CardOpenProvider, CardRef } from "./CardRef.tsx";
 export { RichText, InlineText } from "./RichText.tsx";
 
 export { DeckThumbnail } from "./DeckThumbnail.tsx";
-export { DeckCard, DeckGrid, useDeckView } from "./DeckCard.tsx";
+export { DeckCard, DeckCover, DeckGrid, useDeckView } from "./DeckCard.tsx";
 export { DeckPlate } from "./DeckPlate.tsx";
 export { TokenRow } from "./TokenRow.tsx";
 export { TokenDetail } from "./TokenDetail.tsx";
