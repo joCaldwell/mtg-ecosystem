@@ -657,6 +657,8 @@ enum BoundBatch<'a> {
     /// Intrinsic mana proves its own tap in the batch. Other activations
     /// carry their exact settled costs from the private activation routine.
     Mana(Option<&'a ManaActivationReceipt>),
+    /// The performing step, whose bindings its operands read.
+    Step(&'a kir::Task),
 }
 
 #[derive(Clone, Copy)]

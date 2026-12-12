@@ -314,3 +314,19 @@ fn ninjutsu_swaps_in_for_an_unblocked_attacker() {
         "zone 0=H0; zone 1=B; hand 0=2; life 1=38",
     );
 }
+
+const STAMPEDE_SURFER: &str = record!("22640b75-8db6-4264-a4aa-9174c159a228");
+
+/// CR 508.4, 608.2c: Stampede Surfer's trigger creates a Boar for each
+/// opponent, tapped and attacking that opponent, with no defender asked.
+/// Each opponent takes its own Boar's 2, and the defending player the
+/// Surfer's 4 too.
+#[test]
+fn one_token_attacking_each_opponent() {
+    run(
+        &[STAMPEDE_SURFER],
+        "0B Stampede Surfer",
+        "atk 0->1; to PostcombatMain",
+        "tok 0:Boar Token=3; life 1=34; life 2=38; life 3=38",
+    );
+}

@@ -518,21 +518,24 @@ fn perform_step(
             else {
                 return txn.complete_evaluated(&task, None, [empty]);
             };
+            let attacking = txn.evaluated_entry_attack(&task, attacking)?;
             let quantities = players
                 .into_iter()
-                .map(|creator| (creator, amount.clone()))
+                .map(|creator| (creator, amount.clone(), attacking))
                 .collect();
-            perform_tokens(txn, &task, quantities, token, (tapped, attacking), block)
+            perform_tokens(txn, &task, quantities, token, tapped, block)
         }
         _ => Err("unsupported evaluated distribution".into()),
     }
 }
+/// CR 111.1, 608.2c: each creator's tokens, with what they enter
+/// attacking (CR 508.4) as its own member's step read it.
 pub(super) fn perform_tokens(
     txn: &mut RulesTxn,
     task: &Task,
-    quantities: Vec<(PlayerId, Quantity)>,
+    quantities: Vec<(PlayerId, Quantity, Option<EntryAttack>)>,
     token: &kir::TokenSpec,
-    (tapped, attacking): (bool, Option<&mtg_contracts::kir::AttackEntry>),
+    tapped: bool,
     block: u32,
 ) -> Result<(), String> {
     let empty = InstructionOutcome::Effect { actual: None };
@@ -606,10 +609,8 @@ pub(super) fn perform_tokens(
             token: Box::new(recipe.clone()),
         },
     };
-    let attacking = txn.evaluated_entry_attack(task, attacking)?;
     let cause = txn.instruction_cause(txn.kernel_root()?, block)?;
-    let actuals =
-        txn.create_evaluated_tokens(quantities, spec, (tapped, attacking), (cause, &task.path))?;
+    let actuals = txn.create_evaluated_tokens(quantities, spec, tapped, (cause, task))?;
     // CR 111.1, 614.1: the step's objects are the tokens it
     // created, however many a replacement made, and its events are their
     // creations (CR 603.12: "When you do" reads the first).

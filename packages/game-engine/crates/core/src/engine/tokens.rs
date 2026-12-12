@@ -514,12 +514,12 @@ impl RulesTxn {
     #[inline]
     pub(super) fn create_evaluated_tokens(
         &mut self,
-        quantities: Vec<(PlayerId, Quantity)>,
+        quantities: Vec<(PlayerId, Quantity, Option<EntryAttack>)>,
         spec: TokenCreationSpec,
-        entry: (bool, Option<EntryAttack>),
-        cause: (BatchCause, &[u32]),
+        tapped: bool,
+        cause: (BatchCause, &kir::Task),
     ) -> Result<Vec<(OccurrenceId, EventFacts)>, String> {
-        create_evaluated_tokens(self, quantities, spec, entry, cause)
+        create_evaluated_tokens(self, quantities, spec, tapped, cause)
     }
 
     /// CR 111.1–3, 614.1, 614.16: replace the creation as a whole before
@@ -844,15 +844,15 @@ fn cessation(txn: &RulesTxn, object: &Object) -> Option<ProposedEvent> {
 }
 fn create_evaluated_tokens(
     txn: &mut RulesTxn,
-    quantities: Vec<(PlayerId, Quantity)>,
+    quantities: Vec<(PlayerId, Quantity, Option<EntryAttack>)>,
     spec: TokenCreationSpec,
-    (tapped, attacking): (bool, Option<EntryAttack>),
-    (cause, path): (BatchCause, &[u32]),
+    tapped: bool,
+    (cause, task): (BatchCause, &kir::Task),
 ) -> Result<Vec<(OccurrenceId, EventFacts)>, String> {
     let creators: Vec<_> = quantities
         .into_iter()
-        .filter(|(_, count)| *count > Quantity::zero())
-        .map(|(creator, count)| (creator, count.to_u32().unwrap_or(u32::MAX)))
+        .filter(|(_, count, _)| *count > Quantity::zero())
+        .map(|(creator, count, attacking)| (creator, count.to_u32().unwrap_or(u32::MAX), attacking))
         .collect();
     if creators.is_empty() {
         return Ok(Vec::new());
@@ -860,7 +860,7 @@ fn create_evaluated_tokens(
     txn.check_token_capacity(
         creators
             .iter()
-            .fold(0u32, |total, (_, count)| total.saturating_add(*count)),
+            .fold(0u32, |total, (_, count, _)| total.saturating_add(*count)),
     )?;
     let BatchCause::Instruction {
         source: Some(source),
@@ -873,14 +873,16 @@ fn create_evaluated_tokens(
     };
     let mut occurrences: Vec<_> = creators
         .into_iter()
-        .map(|(controller, count)| ProposedEvent::CreateTokens {
-            controller,
-            source,
-            count,
-            spec: spec.clone(),
-            tapped,
-            attacking,
-        })
+        .map(
+            |(controller, count, attacking)| ProposedEvent::CreateTokens {
+                controller,
+                source,
+                count,
+                spec: spec.clone(),
+                tapped,
+                attacking,
+            },
+        )
         .collect();
     let mut group = if occurrences.len() == 1 {
         EventGroup::Occurrence {
@@ -904,7 +906,7 @@ fn create_evaluated_tokens(
             })? =>
         {
             let mut trial = txn.fork();
-            match trial.commit_batch(cause.clone(), group.clone()) {
+            match trial.commit_step_batch(cause.clone(), group.clone(), task) {
                 Ok(batch) => {
                     let (payments, reveals) = token_entry_payments(txn, &trial, &batch)?;
                     for (player, cards) in reveals {
@@ -931,7 +933,7 @@ fn create_evaluated_tokens(
         }
         _ => None,
     };
-    let batch = txn.commit_batch(cause, group)?;
+    let batch = txn.commit_step_batch(cause, group, task)?;
     if trial.is_some_and(|objects| objects != created_tokens(&batch)) {
         return Err("token entry answers changed between trial and creation".into());
     }
@@ -941,7 +943,7 @@ fn create_evaluated_tokens(
         stack_id,
         key: txn.entry(stack_id)?.program_key()?,
         instruction: cursor,
-        path: path.to_vec(),
+        path: task.path().to_vec(),
     };
     let identities = Arc::make_mut(&mut txn.rules_mut().tokens);
     for creation in batch

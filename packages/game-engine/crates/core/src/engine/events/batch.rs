@@ -39,6 +39,17 @@ impl RulesTxn {
         commit_batch(self, cause, group)
     }
 
+    /// A performing step's batch: its checks read the step's bindings.
+    #[inline]
+    pub(in crate::engine) fn commit_step_batch(
+        &mut self,
+        cause: BatchCause,
+        group: EventGroup,
+        task: &kir::Task,
+    ) -> Result<CommittedBatch, String> {
+        commit_step_batch(self, cause, group, task)
+    }
+
     #[inline]
     pub(in crate::engine) fn commit_activated_mana(
         &mut self,
@@ -806,6 +817,15 @@ fn commit_batch(
     txn.commit_batch_inner(cause, group, &[], None, BoundBatch::None)
 }
 
+fn commit_step_batch(
+    txn: &mut RulesTxn,
+    cause: BatchCause,
+    group: EventGroup,
+    task: &kir::Task,
+) -> Result<CommittedBatch, String> {
+    txn.commit_batch_inner(cause, group, &[], None, BoundBatch::Step(task))
+}
+
 fn commit_settled_batch(
     txn: &mut RulesTxn,
     cause: BatchCause,
@@ -848,6 +868,10 @@ fn commit_batch_inner(
     let payment = match bound {
         BoundBatch::Payment(payment) => payment,
         _ => &[],
+    };
+    let performing = match bound {
+        BoundBatch::Step(task) => Some(task),
+        _ => None,
     };
     let mut events = vec![];
     {
@@ -954,7 +978,7 @@ fn commit_batch_inner(
                         attacking: recipe_attacking,
                         ..
                     } if *value == proposed && recipe_tapped == tapped
-                        && txn.step_entry_attack(recipe_attacking.as_ref()).is_ok_and(|a| a == *attacking)
+                        && txn.step_entry_attacks(performing, recipe_attacking.as_ref()).is_ok_and(|a| a.contains(attacking))
                         && recipe_exceptions == exceptions
                 )
         }) {
@@ -969,8 +993,9 @@ fn commit_batch_inner(
     }
 
     // CR 508.4, 506.3: a recipe entrant attacks exactly as a step creating
-    // tokens determines; a specified defender that is gone is the entry
-    // gate's to refuse, the same on every path.
+    // tokens determines, for one of its members (CR 608.2c); a specified
+    // defender that is gone is the entry gate's to refuse, the same on
+    // every path.
     for event in &events {
         let ProposedEvent::CreateTokens {
             spec: TokenCreationSpec::Recipe { .. },
@@ -991,8 +1016,8 @@ fn commit_batch_inner(
                         ..
                     } => {
                         specified |= step.is_some();
-                        txn.step_entry_attack(step.as_ref())
-                            .is_ok_and(|a| a == *attacking)
+                        txn.step_entry_attacks(performing, step.as_ref())
+                            .is_ok_and(|a| a.contains(attacking))
                     }
                     _ => false,
                 }) || (attacking.is_none() && !specified)

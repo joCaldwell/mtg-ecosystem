@@ -136,8 +136,9 @@ fn recipe(
         ast::TokenSpec::CopyOf(_) => return Err(operand("token", "copy_of")),
         ast::TokenSpec::SpecifiedTokenSpec(spec) => {
             let attacking = entry_attack(
+                cx,
                 spec.attacking,
-                spec.attacking_defender.is_some(),
+                spec.attacking_defender.as_deref(),
                 spec.blocking.is_some(),
             )?;
             return Ok((
@@ -157,7 +158,12 @@ fn recipe(
         attacking_defender,
         blocking,
     } = predefined.as_ref();
-    let attacking = entry_attack(*attacking, attacking_defender.is_some(), blocking.is_some())?;
+    let attacking = entry_attack(
+        cx,
+        *attacking,
+        attacking_defender.as_deref(),
+        blocking.is_some(),
+    )?;
     let kind = PredefinedToken::from_name(predefined.as_str())
         .ok_or_else(|| operand("token", format!("predefined:{}", variant(predefined))))?;
     Ok((
@@ -169,18 +175,31 @@ fn recipe(
 
 /// CR 508.4: "that are tapped and attacking" puts the tokens onto the
 /// battlefield attacking a player or planeswalker their controller chooses
-/// as they enter. A printed defender ("attacking that player") and entering
-/// blocking (CR 509.1, 509.1h) reject by name.
+/// as they enter. CR 608.2c: "for each opponent, ... attacking that
+/// player" attacks the member of the enclosing player loop. Any other
+/// printed defender and entering blocking (CR 509.1, 509.1h) reject by
+/// name.
 fn entry_attack(
+    cx: &mut StepCx<'_>,
     attacking: Option<bool>,
-    defender: bool,
+    defender: Option<&ast::DamageHistoryPredicateSourceTo>,
     blocking: bool,
 ) -> Result<Option<kir::AttackEntry>, Failure> {
-    if defender {
-        return Err(operand("token", "attacking_defender"));
-    }
     if blocking {
         return Err(operand("token", "blocking"));
+    }
+    if let Some(defender) = defender {
+        return match defender {
+            ast::DamageHistoryPredicateSourceTo::PlayerRef(who) if attacking == Some(true) => {
+                match pilot_player(cx, who) {
+                    Ok(PlayerExpr::Is {
+                        who: player @ Ref::BoundVar { .. },
+                    }) => Ok(Some(kir::AttackEntry::Player { player })),
+                    _ => Err(operand("token", "attacking_defender")),
+                }
+            }
+            _ => Err(operand("token", "attacking_defender")),
+        };
     }
     match attacking {
         None | Some(false) => Ok(None),

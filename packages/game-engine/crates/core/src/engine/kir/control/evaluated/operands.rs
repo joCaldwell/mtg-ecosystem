@@ -149,15 +149,17 @@ impl RulesTxn {
         evaluated_entry_attack(self, task, attack)
     }
 
-    /// CR 508.4, 506.3: the attack the resolving step's `attack` gives an
-    /// entrant, read through the same evaluation as its performance, so a
-    /// committed event is checked against its step and never trusted.
+    /// CR 508.4, 506.3: the attacks the resolving step's `attack` gives its
+    /// entrants, one per member of a player action (CR 608.2c), read through
+    /// the same evaluation as its performance, so a committed event is
+    /// checked against its step and never trusted.
     #[inline]
-    pub(in crate::engine) fn step_entry_attack(
+    pub(in crate::engine) fn step_entry_attacks(
         &self,
+        performing: Option<&Task>,
         attack: Option<&mtg_contracts::kir::AttackEntry>,
-    ) -> Result<Option<EntryAttack>, String> {
-        step_entry_attack(self, attack)
+    ) -> Result<Vec<Option<EntryAttack>>, String> {
+        step_entry_attacks(self, performing, attack)
     }
 
     /// The object a reference names: the exact incarnation, never a new one
@@ -860,13 +862,14 @@ fn entry_attack(
         Some(AttackEntry::SameAs { .. }) => return Err("unaudited attack-like object".into()),
     })
 }
-fn step_entry_attack(
+fn step_entry_attacks(
     txn: &RulesTxn,
+    performing: Option<&Task>,
     attack: Option<&mtg_contracts::kir::AttackEntry>,
-) -> Result<Option<EntryAttack>, String> {
-    // A performing step holds its task outside the state; a paused batch
-    // resumes the saved one. Without it, only a binding read fails.
-    let task = match txn.active_kernel_task() {
+) -> Result<Vec<Option<EntryAttack>>, String> {
+    // A performing step passes its task; a paused batch resumes the saved
+    // one. Without it, only a binding read fails.
+    let task = match performing.or_else(|| txn.active_kernel_task()) {
         Some(task) => Some(task),
         None => match txn.specialist_resume(&txn.state.rules.frame) {
             Some(resume) => match txn.saved_frame(resume)? {
@@ -876,7 +879,16 @@ fn step_entry_attack(
             None => None,
         },
     };
-    entry_attack(txn, task, attack)
+    match task
+        .map(|task| txn.player_action_members(task))
+        .transpose()?
+    {
+        Some(Some(members)) => members
+            .iter()
+            .map(|(_, member)| entry_attack(txn, Some(member), attack))
+            .collect(),
+        _ => Ok(vec![entry_attack(txn, task, attack)?]),
+    }
 }
 fn measured_player(
     txn: &RulesTxn,
@@ -2059,16 +2071,15 @@ fn evaluate_step(txn: &mut RulesTxn, task: Task, verb: &Verb, block: u32) -> Res
             let Resolved::Present(creators) = txn.evaluated_players(&member, controller)? else {
                 continue;
             };
-            quantities.extend(creators.into_iter().map(|creator| (creator, count.clone())));
+            // CR 508.4, 608.2c: "attacking that player" is this member.
+            let attacking = txn.evaluated_entry_attack(&member, attacking)?;
+            quantities.extend(
+                creators
+                    .into_iter()
+                    .map(|creator| (creator, count.clone(), attacking)),
+            );
         }
-        return super::perform::perform_tokens(
-            txn,
-            &task,
-            quantities,
-            token,
-            (tapped, attacking),
-            block,
-        );
+        return super::perform::perform_tokens(txn, &task, quantities, token, tapped, block);
     }
     if let Evaluated::PartitionLibrary {
         player,
