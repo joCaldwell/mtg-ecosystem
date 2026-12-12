@@ -238,6 +238,8 @@ export interface PlayTableModel {
   readonly hand: PlayZone;
   readonly piles: readonly PlayPile[];
   readonly stack?: PlayZone | null;
+  /** Seats that passed in succession, in priority order. */
+  readonly passed?: readonly string[];
   /** `full` shows every hand card whole, such as while choosing a mulligan;
    * otherwise each card shows through its type line and rises on hover. */
   readonly handReveal?: 'peek' | 'full';

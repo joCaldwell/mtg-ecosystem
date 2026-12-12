@@ -42,6 +42,7 @@ impl Encoded {
         next: &Value,
         canonical: &str,
         digest: &str,
+        events: Vec<mtg_core::VisibleTableEvent>,
     ) -> Result<Self, String> {
         let full: Arc<str> =
             format!(r#"{{"kind":"view_replaced","observation":{canonical}}}"#).into();
@@ -49,6 +50,7 @@ impl Encoded {
             Some(changes) => Some(
                 serde_json::to_string(&Publication::ViewChanged {
                     changes: Box::new(changes),
+                    events,
                     digest: digest.into(),
                 })
                 .map_err(|e| e.to_string())?,

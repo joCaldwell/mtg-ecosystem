@@ -19,12 +19,18 @@ fn controller_qualified_self_commander_and_x_targets() {
     // Blossoming Defense offers only own creature; grants +2/+2 and hexproof.
     let mut g = setup(
         &[BLOSSOMING_DEFENSE],
-        "empty; 0H Blossoming Defense; 0B Forest; 0B Grizzly Bears; 1B Grizzly Bears",
+        "empty; 0H Blossoming Defense; 0B Forest; 0B Grizzly Bears; 1B Grizzly Bears; 1H Unsummon; 1B Island",
     );
-    exec(&mut g, "cast 0");
+    exec(&mut g, "pass; cast 4; t 2; pay 5; pass 3; cast 0");
     let d = g.req();
     assert_eq!(d.objects_offered(), [g.obj(2)]);
-    exec(&mut g, "t 2; pay 1; settle");
+    exec(&mut g, "t 2; pay 1; pass 4; req");
+    let target = &g.observe_seat(1).view.stack[0].targets[0];
+    assert_eq!(
+        (&target.current, target.legal),
+        (&Some(target.announced.clone()), Some(false))
+    );
+    exec(&mut g, "settle");
     check(&g, "pt 2=4/4; has_kw 2=hexproof; no_kw 3=hexproof");
 
     // Exclusion Mage ETB offers only opponent's creature (not own Bears, not self).

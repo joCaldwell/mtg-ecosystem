@@ -551,12 +551,16 @@ pub struct VisibleCommander {
 #[schemars(rename = "VisibleTarget")]
 #[serde(bound(deserialize = "O: Deserialize<'de>"))]
 pub struct VisibleTarget<O = ObjectHandle> {
+    /// CR 608.2b. Absent for a source or other non-target reference.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub legal: Option<bool>,
     pub announced: O,
     pub current: Option<O>,
 }
 impl<O> VisibleTarget<O> {
     pub fn convert<T: for<'a> From<&'a O>>(self) -> VisibleTarget<T> {
         VisibleTarget {
+            legal: self.legal,
             announced: T::from(&self.announced),
             current: self.current.as_ref().map(T::from),
         }
@@ -567,12 +571,14 @@ impl<O> VisibleTarget<O> {
 #[schemars(rename = "VisibleStackTarget")]
 #[serde(bound(deserialize = "H: Deserialize<'de>"))]
 pub struct VisibleStackTarget<H = StackHandle> {
+    pub legal: bool,
     pub announced: H,
     pub current: Option<H>,
 }
 impl<H> VisibleStackTarget<H> {
     pub fn map_handles<T>(self, mut convert: impl FnMut(H) -> T) -> VisibleStackTarget<T> {
         VisibleStackTarget {
+            legal: self.legal,
             announced: convert(self.announced),
             current: self.current.map(&mut convert),
         }
@@ -781,6 +787,9 @@ pub struct PermittedView<O = ObjectHandle> {
     pub live_turn_order: Vec<PlayerId>,
     pub commanders: Vec<VisibleCommander>,
     pub priority: Option<PlayerId>,
+    /// CR 117.4. Consecutive passes in priority order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub passed: Vec<PlayerId>,
     pub players: Vec<VisiblePlayer>,
     pub objects: Vec<VisibleObject>,
     pub stack: Vec<VisibleStackEntry>,
@@ -1533,4 +1542,63 @@ impl From<&EffectHandle> for EffectHandle {
     fn from(handle: &Self) -> Self {
         handle.clone()
     }
+}
+
+/// CR 608.2a-b, 701.6a-b. Removed includes reversals and effects that
+/// return a spell to hand without countering it.
+/// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(tag = "result", rename_all = "snake_case", deny_unknown_fields)]
+pub enum VisibleStackOutcome {
+    Resolved,
+    Countered { by: StackHandle },
+    Fizzled,
+    Removed,
+}
+
+/// Cosmetic events local to one viewer's delta, in rules order.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum VisibleTableEvent {
+    Pushed {
+        handle: StackHandle,
+    },
+    Resolving {
+        handle: StackHandle,
+        passed: Vec<PlayerId>,
+    },
+    Departed {
+        handle: StackHandle,
+        outcome: VisibleStackOutcome,
+        destination: Option<Zone>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        successor: Option<ObjectHandle>,
+    },
+    Moved {
+        from: Zone,
+        to: Zone,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        previous: Option<ObjectHandle>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        successor: Option<ObjectHandle>,
+    },
+    TokenCreated {
+        creator: PlayerId,
+        object: ObjectHandle,
+    },
+    CountersChanged {
+        holder: PlayerTargetEntity,
+        counter: mtg_contracts::kir::CounterKind,
+        previous: Quantity,
+        current: Quantity,
+    },
+    Drawn {
+        player: PlayerId,
+        count: Quantity,
+    },
+    LifeChanged {
+        player: PlayerId,
+        previous: Quantity,
+        current: Quantity,
+    },
 }

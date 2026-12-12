@@ -34228,6 +34228,16 @@
             },
             "type": "array"
           },
+          "passed": {
+            "description": "CR 117.4. Consecutive passes in priority order.",
+            "items": {
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "array"
+          },
           "players": {
             "items": {
               "$ref": "#/definitions/VisiblePlayer"
@@ -42753,9 +42763,13 @@
               "string",
               "null"
             ]
+          },
+          "legal": {
+            "type": "boolean"
           }
         },
         "required": [
+          "legal",
           "announced",
           "current"
         ],
@@ -42790,6 +42804,13 @@
           "current": {
             "type": [
               "string",
+              "null"
+            ]
+          },
+          "legal": {
+            "description": "CR 608.2b. Absent for a source or other non-target reference.",
+            "type": [
+              "boolean",
               "null"
             ]
           }
@@ -54022,6 +54043,16 @@
             },
             "type": "array"
           },
+          "passed": {
+            "description": "CR 117.4. Consecutive passes in priority order.",
+            "items": {
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "array"
+          },
           "players": {
             "items": {
               "$ref": "#/definitions/VisiblePlayer"
@@ -54788,6 +54819,13 @@
                 "minLength": 64,
                 "pattern": "^[0-9a-f]{64}$",
                 "type": "string"
+              },
+              "events": {
+                "description": "Best-effort animation facts. Never part of the base or its digest.",
+                "items": {
+                  "$ref": "#/definitions/VisibleTableEvent"
+                },
+                "type": "array"
               },
               "kind": {
                 "const": "view_changed",
@@ -60843,6 +60881,16 @@
                 },
                 "type": "array"
               },
+              "passed": {
+                "description": "CR 117.4. Consecutive passes in priority order.",
+                "items": {
+                  "format": "uint8",
+                  "maximum": 255,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "type": "array"
+              },
               "players": {
                 "items": {
                   "$ref": "#/definitions/VisiblePlayer"
@@ -62860,6 +62908,67 @@
         ],
         "type": "object"
       },
+      "VisibleStackOutcome": {
+        "description": "CR 608.2a-b, 701.6a-b. Removed includes reversals and effects that\nreturn a spell to hand without countering it.\nhttps://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "result": {
+                "const": "resolved",
+                "type": "string"
+              }
+            },
+            "required": [
+              "result"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "by": {
+                "type": "string"
+              },
+              "result": {
+                "const": "countered",
+                "type": "string"
+              }
+            },
+            "required": [
+              "result",
+              "by"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "result": {
+                "const": "fizzled",
+                "type": "string"
+              }
+            },
+            "required": [
+              "result"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "result": {
+                "const": "removed",
+                "type": "string"
+              }
+            },
+            "required": [
+              "result"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "VisibleStackTarget": {
         "additionalProperties": false,
         "properties": {
@@ -62871,9 +62980,13 @@
               "string",
               "null"
             ]
+          },
+          "legal": {
+            "type": "boolean"
           }
         },
         "required": [
+          "legal",
           "announced",
           "current"
         ],
@@ -62899,6 +63012,231 @@
         ],
         "type": "object"
       },
+      "VisibleTableEvent": {
+        "description": "Cosmetic events local to one viewer's delta, in rules order.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "handle": {
+                "type": "string"
+              },
+              "kind": {
+                "const": "pushed",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "handle"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "handle": {
+                "type": "string"
+              },
+              "kind": {
+                "const": "resolving",
+                "type": "string"
+              },
+              "passed": {
+                "items": {
+                  "format": "uint8",
+                  "maximum": 255,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "kind",
+              "handle",
+              "passed"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "destination": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/Zone"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "handle": {
+                "type": "string"
+              },
+              "kind": {
+                "const": "departed",
+                "type": "string"
+              },
+              "outcome": {
+                "$ref": "#/definitions/VisibleStackOutcome"
+              },
+              "successor": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "handle",
+              "outcome",
+              "destination"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "from": {
+                "$ref": "#/definitions/Zone"
+              },
+              "kind": {
+                "const": "moved",
+                "type": "string"
+              },
+              "previous": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "successor": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "to": {
+                "$ref": "#/definitions/Zone"
+              }
+            },
+            "required": [
+              "kind",
+              "from",
+              "to"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "creator": {
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "kind": {
+                "const": "token_created",
+                "type": "string"
+              },
+              "object": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "creator",
+              "object"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "counter": {
+                "$ref": "#/definitions/CounterKind"
+              },
+              "current": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "holder": {
+                "$ref": "#/definitions/PlayerTargetEntity"
+              },
+              "kind": {
+                "const": "counters_changed",
+                "type": "string"
+              },
+              "previous": {
+                "$ref": "#/definitions/ExactQuantity"
+              }
+            },
+            "required": [
+              "kind",
+              "holder",
+              "counter",
+              "previous",
+              "current"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "count": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "kind": {
+                "const": "drawn",
+                "type": "string"
+              },
+              "player": {
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "kind",
+              "player",
+              "count"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "current": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "kind": {
+                "const": "life_changed",
+                "type": "string"
+              },
+              "player": {
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "previous": {
+                "$ref": "#/definitions/ExactQuantity"
+              }
+            },
+            "required": [
+              "kind",
+              "player",
+              "previous",
+              "current"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "VisibleTarget": {
         "additionalProperties": false,
         "properties": {
@@ -62908,6 +63246,13 @@
           "current": {
             "type": [
               "string",
+              "null"
+            ]
+          },
+          "legal": {
+            "description": "CR 608.2b. Absent for a source or other non-target reference.",
+            "type": [
+              "boolean",
               "null"
             ]
           }

@@ -1,6 +1,6 @@
 //! The reuse path of publication: the record of what the last publication
 //! read, the test that the current rules still project the same rows, and
-//! the refresh of the two fields a view shows that may still differ.
+//! the refresh of the fields a view shows that may still differ.
 use crate::engine::*;
 
 /// What the last publication read: the rules it projected and each viewer's
@@ -310,8 +310,16 @@ fn republish_rows(txn: &mut RulesTxn, decider: Option<&Decider>) -> Result<bool,
             .last_view
             .as_ref()
             .ok_or("missing published view")?;
-        let view = (last.priority != priority || last.turn != txn.state.rules.turn)
-            .then(|| last.with_priority_and_turn(priority, txn.state.rules.turn.clone()));
+        let view = (last.priority != priority
+            || last.passed != txn.state.rules.passes
+            || last.turn != txn.state.rules.turn)
+            .then(|| {
+                last.with_priority_and_turn(
+                    priority,
+                    &txn.state.rules.passes,
+                    txn.state.rules.turn.clone(),
+                )
+            });
         if view.is_none() && knowledge.decision_key() == key {
             // Nothing to write: this viewer's knowledge stays shared.
             continue;

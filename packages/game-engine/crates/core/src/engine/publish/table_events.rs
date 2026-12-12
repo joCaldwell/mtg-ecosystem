@@ -1,0 +1,250 @@
+//! One host advance's animation facts. Only a successful transaction can
+//! project its private suffix, against the two handle maps at that boundary.
+use crate::engine::*;
+use VisibleTableEvent as Event;
+
+#[derive(Default)]
+pub struct TableEvents {
+    pub(in crate::engine) pending: Vec<Beat>,
+    pub(in crate::engine) published: [Vec<Event>; 4],
+}
+
+pub(in crate::engine) enum Exit {
+    Resolved,
+    Countered(StackId),
+    Fizzled,
+    Removed,
+}
+
+pub(in crate::engine) enum Beat {
+    Simultaneous(Vec<Beat>),
+    Push(StackId),
+    Resolving(StackId, Vec<PlayerId>),
+    Depart(StackId, Exit, Option<Zone>, Option<ObjectId>),
+    Move(Zone, Zone, ObjectId, ObjectId),
+    Token(PlayerId, ObjectId),
+    Counters(CounterChange),
+    Draw(PlayerId),
+    Life(LifeChange),
+}
+
+impl TableEvents {
+    pub(in crate::engine) fn settled(
+        &mut self,
+        before: &RulesTxn,
+        cause: &BatchCause,
+        occurrences: &[OccurrenceResult],
+        actuals: &[Vec<Actual>],
+        simultaneous: bool,
+    ) {
+        // CR 701.6a-b. Prevention leaves the target in place. Abilities
+        // have a stack receipt but no movement facet.
+        // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+        for occurrence in occurrences {
+            if let ProposedEvent::CounterStackObject {
+                target, countering, ..
+            } = occurrence.proposed
+                && occurrence.actual.stack.is_some()
+                && !occurrence.actual.prevented
+            {
+                let movement = occurrence.actual.movement.as_ref();
+                self.pending.push(Beat::Depart(
+                    target,
+                    Exit::Countered(countering),
+                    movement.map(|m| m.destination),
+                    movement.map(|m| m.successor),
+                ));
+                return;
+            }
+        }
+        if !matches!(
+            cause,
+            BatchCause::Instruction { .. }
+                | BatchCause::InstructionDraw { .. }
+                | BatchCause::SpellCompletion { .. }
+                | BatchCause::CommanderReturn
+                | BatchCause::StateBased
+                | BatchCause::DeathtouchCheck
+                | BatchCause::LinkedReturn
+                | BatchCause::Departure { .. }
+        ) {
+            return;
+        }
+        let spell = |object| {
+            before
+                .state
+                .rules
+                .stack
+                .iter()
+                .find(|s| s.kind.is_spell() && s.source == Some(object))
+        };
+        let start = self.pending.len();
+        for actual in actuals.iter().flatten() {
+            if let Some(Facet::Draw {
+                player,
+                status: DrawStatus::Completed,
+            }) = actual.facet(FacetKind::Draw)
+            {
+                self.pending.push(Beat::Draw(*player));
+                continue;
+            }
+            for facet in &actual.facets {
+                let beat = match facet {
+                    Facet::LeftGame {
+                        from: Zone::Stack,
+                        object,
+                        ..
+                    } => {
+                        let Some(entry) = spell(*object) else {
+                            continue;
+                        };
+                        Beat::Depart(entry.id, Exit::Removed, None, None)
+                    }
+                    Facet::Moved { change: m, .. } if m.from == Zone::Stack => {
+                        let Some(entry) = spell(m.previous) else {
+                            continue;
+                        };
+                        let outcome = match cause {
+                            BatchCause::SpellCompletion { resolved: true, .. } => Exit::Resolved,
+                            // CR 608.2b. A failed intervening condition applies only to abilities.
+                            BatchCause::SpellCompletion {
+                                resolved: false, ..
+                            } => Exit::Fizzled,
+                            BatchCause::Instruction { stack_id, .. } if *stack_id == entry.id => {
+                                Exit::Resolved
+                            }
+                            _ => Exit::Removed,
+                        };
+                        Beat::Depart(entry.id, outcome, Some(m.destination), Some(m.successor))
+                    }
+                    Facet::Moved { change: m, .. } if m.destination != Zone::Stack => {
+                        Beat::Move(m.from, m.destination, m.previous, m.successor)
+                    }
+                    Facet::Created { creator, .. } => {
+                        let Some(id) = actual.entrant() else { continue };
+                        Beat::Token(*creator, id)
+                    }
+                    Facet::Counters(c) if c.previous != c.current => Beat::Counters(c.clone()),
+                    Facet::Life(l) if l.previous != l.current => Beat::Life(l.clone()),
+                    _ => continue,
+                };
+                self.pending.push(beat);
+            }
+        }
+        if simultaneous
+            && self.pending.len() > start + 1
+            && self.pending[start..]
+                .iter()
+                .any(|b| matches!(b, Beat::Move(Zone::Hand { .. } | Zone::Library { .. }, ..)))
+        {
+            let group = self.pending.split_off(start);
+            self.pending.push(Beat::Simultaneous(group));
+        }
+    }
+
+    pub(in crate::engine) fn project(&mut self, before: &RulesTxn, after: &RulesTxn) {
+        for beat in self.pending.drain(..) {
+            for (seat, events) in self.published.iter_mut().enumerate() {
+                let viewer = PlayerId(seat as u8);
+                if let Beat::Simultaneous(group) = &beat {
+                    // CR 402.3. Use each viewer's already allocated handles, including
+                    // ties and face-down arrivals. Never echo library or search order.
+                    let mut rows: Vec<_> = group.iter().collect();
+                    rows.sort_by_key(|row| match row {
+                        Beat::Move(_, _, _, id)
+                        | Beat::Counters(CounterChange {
+                            holder: CounterHolder::Object { object: id, .. },
+                            ..
+                        }) => after.object_handle_id(viewer, *id).ok(),
+                        _ => None,
+                    });
+                    events.extend(
+                        rows.into_iter()
+                            .filter_map(|row| row.visible(before, after, viewer)),
+                    );
+                } else if let Some(event) = beat.visible(before, after, viewer) {
+                    if let Event::Drawn { player, .. } = &event
+                        && let Some(Event::Drawn {
+                            player: last,
+                            count,
+                        }) = events.last_mut()
+                        && player == last
+                    {
+                        count.add(&Quantity::from(1));
+                    } else {
+                        events.push(event);
+                    }
+                }
+            }
+        }
+    }
+}
+
+impl Beat {
+    fn visible(&self, before: &RulesTxn, after: &RulesTxn, seat: PlayerId) -> Option<Event> {
+        let old = |id| before.handle_for(seat, id).ok();
+        let new = |id| after.handle_for(seat, id).ok();
+        let stack = |id| before.stack_handle_for(seat, id).ok();
+        let hidden = |zone| matches!(zone, Zone::Hand { .. } | Zone::Library { .. });
+        Some(match *self {
+            Self::Simultaneous(_) => return None,
+            Self::Push(id) => Event::Pushed {
+                handle: after.stack_handle_for(seat, id).ok()?,
+            },
+            Self::Resolving(id, ref passed) => Event::Resolving {
+                handle: stack(id)?,
+                passed: passed.clone(),
+            },
+            Self::Depart(id, ref exit, destination, next) => Event::Departed {
+                handle: stack(id)?,
+                outcome: match exit {
+                    Exit::Resolved => VisibleStackOutcome::Resolved,
+                    Exit::Countered(by) => VisibleStackOutcome::Countered { by: stack(*by)? },
+                    Exit::Fizzled => VisibleStackOutcome::Fizzled,
+                    Exit::Removed => VisibleStackOutcome::Removed,
+                },
+                destination,
+                successor: next
+                    .filter(|_| !destination.is_some_and(hidden))
+                    .and_then(new),
+            },
+            Self::Move(from, to, prev, next) => {
+                let previous = old(prev).filter(|_| !hidden(from));
+                let successor = new(next).filter(|_| !hidden(to));
+                if previous.is_none() && successor.is_none() {
+                    return None;
+                }
+                Event::Moved {
+                    from,
+                    to,
+                    previous,
+                    successor,
+                }
+            }
+            Self::Token(creator, id) => Event::TokenCreated {
+                creator,
+                object: new(id)?,
+            },
+            Self::Counters(ref c) => Event::CountersChanged {
+                holder: match c.holder {
+                    CounterHolder::Player { player } => PlayerTargetEntity::Player { player },
+                    CounterHolder::Object { object, .. } => PlayerTargetEntity::Object {
+                        object: new(object).or_else(|| old(object))?,
+                    },
+                },
+                counter: c.counter.clone(),
+                previous: c.previous.clone(),
+                current: c.current.clone(),
+            },
+            Self::Draw(player) => Event::Drawn {
+                player,
+                count: 1.into(),
+            },
+            Self::Life(ref l) => Event::LifeChanged {
+                player: l.player,
+                previous: l.previous.clone(),
+                current: l.current.clone(),
+            },
+        })
+    }
+}

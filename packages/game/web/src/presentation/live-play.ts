@@ -290,12 +290,17 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     const kind = entry.ability ? 'ability' : 'trigger';
     return source ? `${source.name}: ${kind}` : entry.ability ? 'An ability' : 'A trigger';
   };
-  // Each target as core states it now; one that left is said to be gone.
+  // A present illegal target keeps its name and handle.
+  const targetLabel = (target: View['stack'][number]['targets'][number], stack = false) => {
+    if (!target.current) return stack ? 'a stack target that is gone' : 'a target that is gone';
+    const label = stack ? stackName(target.current) : named(target.current);
+    return target.legal === false ? `${label} (illegal)` : label;
+  };
   const targetNames = (entry: View['stack'][number]) => [
-    ...entry.targets.map((t) => t.current ? named(t.current) : 'a target that is gone'),
+    ...entry.targets.map((t) => targetLabel(t)),
     ...(entry.player_targets ?? []).map(name),
-    ...(entry.stack_targets ?? []).map((t) => t.current ? stackName(t.current) : 'a stack target that is gone'),
-    ...(entry.entity_targets ?? []).map((t) => t.entity === 'player' ? name(t.player) : t.object.current ? named(t.object.current) : 'a target that is gone'),
+    ...(entry.stack_targets ?? []).map((t) => targetLabel(t, true)),
+    ...(entry.entity_targets ?? []).map((t) => t.entity === 'player' ? name(t.player) : targetLabel(t.object)),
   ];
   const stack: PlayZone = { id: 'stack', label: 'Stack', cards: view.stack.map((entry, index) => stackCard(entry, index, read.next, byHandle, printed, images, card, targetNames(entry))) };
   // Core supplies each graveyard bottom to top. Graveyards and exile are public (CR 404.2, 406.3): every seat's piles.
@@ -361,6 +366,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     seatPiles,
     objects: new Map(view.objects.filter((object) => object.zone.zone !== 'stack').map((object) => [object.handle, card(object)])),
     stack,
+    passed: (view.passed ?? []).map(seatHandle),
     // The whole mulligan process (CR 103.5) and opening-hand actions (CR
     // 103.6) keep the opening layout, so answering or waiting on another
     // seat never shows the table between two opening choices.
