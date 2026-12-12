@@ -307,8 +307,27 @@ try {
   const ready = {
     // Our priority decision is current: the bar's Pass/Resolve is enabled.
     pass: `[...document.querySelectorAll("button")].some(b => /^(Pass|Resolve)/.test(b.textContent.trim()) && !b.disabled) && !document.body.textContent.includes("Auto-paying")`,
-    payDecision: `[...document.querySelectorAll("button")].some(b => b.textContent.trim().startsWith("Finish payment") && !b.disabled)`,
-    autoPay: `[...document.querySelectorAll("button")].some(b => /^Auto-pay(?!ing)/.test(b.textContent.trim()) && !b.disabled)`,
+    // The payment strip is open; its Pay waits for core's answer on the staged plan.
+    strip: `[...document.querySelectorAll("button")].some(b => /^Pay( ·|$)/.test(b.getAttribute("aria-label") ?? ""))`,
+    payEnabled: `[...document.querySelectorAll("button")].some(b => /^Pay( ·|$)/.test(b.getAttribute("aria-label") ?? "") && !b.disabled)`,
+  };
+  // The strip's cost label, which takes core's answer on the staged plan.
+  const costLabel = `[...document.querySelectorAll('[role="img"][aria-label]')].map(e => e.getAttribute("aria-label")).find(l => /remaining|covered|checking/.test(l)) ?? ""`;
+  const staged = `document.querySelectorAll('[aria-label^="Choosable: Undo "]').length`;
+  /** A lit mana source no neighbouring tapped card covers, a basic-typed land (one output) first, or null. */
+  const openSource = async () => {
+    const lit = page.locator('[aria-label^="Choosable: Activate mana ability"]');
+    const open = await lit.evaluateAll(els => {
+      const ok = els.map(e => { const r = e.getBoundingClientRect(); return e.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); });
+      const basic = els.findIndex((e, i) => ok[i] && /Now: land — /.test(e.getAttribute("aria-label") ?? ""));
+      return basic >= 0 ? basic : ok.indexOf(true);
+    });
+    return open < 0 ? null : lit.nth(open);
+  };
+  /** Leaves a payment it can't finish: the strip's Cancel, else Escape. */
+  const leave = async () => {
+    const cancel = page.locator("button:not([disabled])").filter({ hasText: /^Cancel$/ }).first();
+    if (await cancel.count()) await cancel.click(); else await page.keyboard.press("Escape");
   };
   const net = () => page.evaluate(() => (window as unknown as { __net: { op: string; start: number; end?: number; status?: number; bytes?: number; aborted?: boolean; kind?: string }[] }).__net);
   async function measure(name: string, click: () => Promise<void>, conditions: Record<string, string>, ms = 30_000) {
@@ -346,6 +365,9 @@ try {
   let lastSnapshot = "";
   for (let i = 0; i < 400 && casts < Number(values.casts ?? 2); i++) {
     if (await page.getByRole("heading", { name: "Game complete" }).count()) break;
+    // The tapped land's mana floats; pass through the warning.
+    const floating = page.getByRole("dialog", { name: "Pass with mana floating?" });
+    if (await floating.count()) { await floating.getByRole("button", { name: /^Pass/ }).click(); continue; }
     const land = hand.locator('[aria-label*="Choosable: Play"]').first();
     const castable = (await page.locator('[aria-label*="Choosable: Cast"]').all());
     const snapshot = `${await page.locator("header").first().textContent().catch(() => "")} | lit: ${(await hand.locator("[aria-label*=Choosable]").evaluateAll(els => [...new Set(els.map(e => e.getAttribute("aria-label")))])).join(" / ")} | cast: ${castable.length} | bar: ${(await page.locator("button").evaluateAll(els => els.filter(e => !(e as HTMLButtonElement).disabled).map(e => e.textContent?.trim()).filter(Boolean).slice(6, 14))).join(", ")}`;
@@ -358,8 +380,8 @@ try {
       continue;
     }
     // Once, after the first cast: tap a land for mana at priority and time until it shows tapped.
-    const source = page.locator('[aria-label^="Choosable: Activate mana ability"]').first();
-    if (casts >= 1 && !tapMeasured && await page.evaluate(ready.pass) as boolean && await source.count()) {
+    const source = casts >= 1 && !tapMeasured && await page.evaluate(ready.pass) as boolean ? await openSource() : null;
+    if (source) {
       tapMeasured = true;
       const tappedCount = `[...document.querySelectorAll("[aria-label]")].filter(e => /\\btapped\\b/.test(e.getAttribute("aria-label"))).length`;
       const before = await page.evaluate(tappedCount) as number;
@@ -368,16 +390,24 @@ try {
     }
     if (await page.evaluate(ready.pass) as boolean && spell && lands > 0) {
       tried.add(spellLabel);
-      let r = await measure(`cast ${casts + 1}`, () => spell!.click(), { payDecision: ready.payDecision, autoPay: ready.autoPay }, 8_000);
+      let r = await measure(`cast ${casts + 1}`, () => spell!.click(), { strip: ready.strip, payEnabled: ready.payEnabled, pass: ready.pass }, 8_000);
       // A targeted spell: pick the first offered target, then pay.
       const target = page.locator("button:not([disabled])").filter({ hasText: /^Target$/ }).first();
-      if (r.autoPay === undefined && await target.count()) r = await measure(`target ${casts + 1}`, () => target.click(), { payDecision: ready.payDecision, autoPay: ready.autoPay }, 8_000);
-      if (r.autoPay === undefined) {
-        const finish = page.getByRole("button", { name: "Finish payment and undo mana if it fails" });
-        if (await finish.count()) await finish.click();
-        continue;
-      }
-      await measure(`auto-pay ${casts + 1}`, () => page.locator("button:not([disabled])").filter({ hasText: /^Auto-pay(?!ing)/ }).first().click(), { pass: ready.pass });
+      if (r.strip === undefined && r.pass === undefined && await target.count()) r = await measure(`target ${casts + 1}`, () => target.click(), { strip: ready.strip, payEnabled: ready.payEnabled, pass: ready.pass }, 8_000);
+      if (r.strip !== undefined) {
+        // One staged click: the source shows committed at once, and the strip
+        // takes core's answer on the new plan.
+        const lit = await openSource();
+        if (lit) {
+          const [before, label] = await Promise.all([page.evaluate(staged), page.evaluate(costLabel)]) as [number, string];
+          await measure(`staged click ${casts + 1}`, () => lit.click(), { committed: `${staged} > ${before}`, answered: `(${costLabel}) !== ${JSON.stringify(label)} && !/checking/.test(${costLabel})` }, 8_000);
+        }
+        const pay = page.locator("button:not([disabled])").filter({ hasText: /^Pay/ }).first();
+        const auto = page.locator("button:not([disabled])").filter({ hasText: /^Auto$/ }).first();
+        if (!await pay.count() && await auto.count()) await measure(`auto ${casts + 1}`, () => auto.click(), { payEnabled: ready.payEnabled });
+        if (!await pay.count()) { await leave(); continue; }
+        await measure(`pay ${casts + 1}`, () => pay.click(), { pass: ready.pass });
+      } else if (r.pass === undefined) { await leave(); continue; }
       await measure(`resolve ${casts + 1}`, () => page.locator("button").filter({ hasText: /^(Pass|Resolve)/ }).first().click(), { pass: ready.pass });
       casts++;
       continue;

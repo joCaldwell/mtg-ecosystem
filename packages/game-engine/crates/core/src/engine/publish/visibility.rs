@@ -1262,7 +1262,7 @@ fn visible_to(txn: &RulesTxn, viewer: PlayerId, object: &Object) -> bool {
             && entry.cast_from == object.zone
             && matches!(entry.cast_from, Zone::Hand { owner } if owner == entry.controller)
             && matches!(&entry.kind, StackKind::Activated { ability: ActivatedAbilityIdentity::Printed { index }, .. }
-                    if txn.card_definition(object.id.card).is_ok_and(|d| d.activated.get(*index as usize).is_some_and(hand_discard_activation)))
+                    if txn.card_definition(object.id.card).is_ok_and(|d| d.activated.get(*index as usize).is_some_and(|a| a.functioning_zone == FunctioningZone::Hand)))
     }) {
         return true;
     }
@@ -1814,14 +1814,22 @@ fn object_core(
         // CR 702.26b, 708.2, 613.1f: prove the active printed text from the
         // current public incarnation and the same ability layers for every seat.
         let mana_template = match &token.spec {
-            super::super::tokens::TokenTemplate::Predefined { kind }
+            super::super::tokens::TokenTemplate::Recipe(recipe)
                 if object.present_on_battlefield() && object.face_down.is_none() =>
             {
-                let abilities = kind.printed_abilities();
-                (!abilities.mana_abilities.is_empty()
-                    && abilities.matches(definition)
-                    && !txn.printed_abilities_lost_with_sources(object.id, static_sources)?)
-                .then_some(*kind)
+                match mtg_contracts::PredefinedToken::of(recipe) {
+                    Some(kind)
+                        if !recipe.abilities.mana_abilities.is_empty()
+                            && recipe.abilities.matches(definition)
+                            && !txn.printed_abilities_lost_with_sources(
+                                object.id,
+                                static_sources,
+                            )? =>
+                    {
+                        Some(kind)
+                    }
+                    _ => None,
+                }
             }
             _ => None,
         };
@@ -1851,15 +1859,14 @@ fn object_core(
             .get(&object.id.card)
             .and_then(|copy| copy.spec.copied_oracle_id().map(str::to_owned))
     };
+    // CR 707.9: a copy effect's exceptions, or a token copy's inherited
+    // and own ones.
     let copy_exceptions = match txn.effective_copy(object) {
         Some(copy) => copy.changes().to_vec(),
-        None => txn
-            .state
-            .rules
-            .tokens
-            .get(&object.id.card)
-            .map(|token| token.spec.copy_exceptions().to_vec())
-            .unwrap_or_default(),
+        None => match txn.state.rules.tokens.get(&object.id.card) {
+            Some(token) => tokens::token_copy_exceptions(txn, object.id.card, token)?,
+            None => vec![],
+        },
     };
     Ok(ObjectCore {
         copy_exceptions,

@@ -398,7 +398,20 @@ fn bound_set(
         }
         _ => true,
     });
-    let mut objects = txn.kernel_set(txn.kernel_root()?, zone, &rest)?.0;
+    // CR 404.1: the owner's subset of the same public graveyards.
+    // The shared kernel query evaluates each candidate's move history.
+    let frame = txn.kernel_root()?;
+    let mut objects = if matches!(zone, ZoneExpr::Graveyard { of } if of.is_you()) {
+        let owner = txn.entry(frame.stack_id)?.controller;
+        let mut cards = txn.kernel_set(frame, &ZoneExpr::Graveyards, &rest)?.0;
+        cards.retain(|id| {
+            txn.current(*id)
+                .is_ok_and(|o| o.zone == Zone::Graveyard { owner })
+        });
+        cards
+    } else {
+        txn.kernel_set(frame, zone, &rest)?.0
+    };
     objects.retain(|object| !excluded.contains(object));
     for id in owners {
         let Some(Binding::Players(owners)) = task.bindings.get(&id) else {
@@ -413,6 +426,37 @@ fn bound_set(
         });
     }
     Ok(objects)
+}
+
+impl RulesTxn {
+    /// CR 400.7: the public zone of this lexical capture, recovered from
+    /// the checked program without testing the printed predicate again.
+    #[inline]
+    pub(super) fn counted_zone(&self, task: &Task, id: u32) -> Result<Option<Zone>, String> {
+        counted_zone(self, task, id)
+    }
+}
+
+fn counted_zone(txn: &RulesTxn, task: &Task, id: u32) -> Result<Option<Zone>, String> {
+    let mut prefix = task.clone();
+    while prefix.path.pop().is_some() {
+        if let Node::BindObjects {
+            var,
+            set: SetExpr::Matching { zone, .. },
+            ..
+        } = txn.node_at(&prefix)?.0
+            && *var == id
+        {
+            return Ok(Some(match zone {
+                ZoneExpr::Battlefield => Zone::Battlefield,
+                ZoneExpr::Graveyard { of } if of.is_you() => Zone::Graveyard {
+                    owner: txn.entry(txn.kernel_root()?.stack_id)?.controller,
+                },
+                _ => return Err("invalid count zone".into()),
+            }));
+        }
+    }
+    Ok(None)
 }
 
 fn control_objects(txn: &RulesTxn, task: &Task, set: &SetExpr) -> Result<Vec<ObjectId>, String> {
@@ -473,6 +517,18 @@ fn control_objects(txn: &RulesTxn, task: &Task, set: &SetExpr) -> Result<Vec<Obj
             let Some(Binding::Objects(objects)) = task.bindings.get(id) else {
                 return Err("missing kernel object binding".into());
             };
+            if let Some(zone) = txn.counted_zone(task, *id)? {
+                return Ok(objects
+                    .iter()
+                    .copied()
+                    .filter(|id| {
+                        txn.current(*id).is_ok_and(|object| {
+                            object.zone == zone
+                                && (zone != Zone::Battlefield || object.present_on_battlefield())
+                        })
+                    })
+                    .collect());
+            }
             objects.clone()
         }
         _ => return Err("unsupported kernel object expression".into()),
@@ -753,6 +809,7 @@ fn control_amount(txn: &RulesTxn, task: &Task, amount: &Amount) -> Result<Quanti
                     ..
                 },
         }
+        | Amount::LifeOf { .. }
         | Amount::Sum { .. }
         | Amount::Difference { .. }
         | Amount::PlayerCounters { .. }

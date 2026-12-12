@@ -631,7 +631,7 @@ fn delayed_capture_without_an_event_selector_rejects_a_rehashed_event_capture() 
 fn proposed_event_wire_round_trips_and_rejects_retired_tags() {
     let src = Driver::object(&mid_resolution(), 0);
     let specs = [
-        json!({"kind": "recipe", "token": {"token": "predefined", "kind": "treasure"}}),
+        json!({"kind": "recipe", "token": mtg_contracts::PredefinedToken::Treasure.recipe()}),
         json!({"kind": "copy", "original": src}),
     ];
     for spec in specs {
@@ -1624,6 +1624,7 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
     let kcases = json!([
         [{"stage": "optional_draws", "remaining": [1], "choices": [[0, true]]}, {}],
         [{"stage": "value", "chooser": 0}, {}],
+        [{"stage": "run"}, {"0": {"objects": [kco]}, "1": {"die": {"natural": 14, "value": 15}}}],
         [{"stage": "run"}, {"0": {"value": {"value": "creature_type", "kind": "Bear"}}}],
         [{"stage": "run"}, {"0": {"value": {"value": "card_type", "kind": "artifact"}}}],
         [{"stage": "run"}, {"0": {"value": {"value": "colors", "colors": ["U"]}}}],
@@ -1797,7 +1798,7 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
     let o42 = json!({"stack_id": 42, "key": {"card": orig.card}, "instruction": 0, "path": []});
     let tok_rows = json!([
         ["100000", null, {"original": orig, "stack_id": 42, "original_face_down": true}],
-        ["100001", o42, {"kind": "treasure"}],
+        ["100001", o42, mtg_contracts::PredefinedToken::Treasure.recipe()],
         ["100002", null, {"original": orig, "original_face_down": true}],
         ["100003", null, {"original": orig, "original_face_down": false, "copied_oracle_id": p}],
         ["100004", null, {"original": orig, "stack_id": 43, "original_face_down": false, "copied_oracle_id": p}]

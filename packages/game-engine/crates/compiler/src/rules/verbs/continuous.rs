@@ -317,7 +317,7 @@ pub(super) fn lower_become(
             }
             Some(_) => return Err(step("become", "copy_exception")),
         };
-        let of = super::tokens::copied_permanent(cx, original, "become")?;
+        let of = super::tokens::copied_permanent(cx, original, "become", false)?;
         return setter(cx, what, vec![Change::Copy { of, exceptions }], duration);
     }
     let ast::BecomeSpec {

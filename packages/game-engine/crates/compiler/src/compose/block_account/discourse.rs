@@ -143,6 +143,7 @@ pub(super) struct Anaphor<'p> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Tier {
     Acted,
+    Counted,
     Subject,
     Named,
     Cost,
@@ -412,12 +413,34 @@ impl Walker<'_> {
             agreement.observe(self, anaphor, named, at, &candidate);
             push(&mut candidates, candidate);
         }
+        // CR 608.2h: counting objects and acting on objects are separate
+        // mentions. Recency cannot decide between these sets.
+        if !anaphor.one && local.is_none() {
+            for at in self.counted_groups(path) {
+                if candidates
+                    .iter()
+                    .any(|c| matches!(c.tier, Tier::Acted | Tier::Counted))
+                {
+                    return Err(no("ref:ambiguous"));
+                }
+                candidates.push(Referent {
+                    named: Ok(step_result(&at, StepResultRole::Group)),
+                    tier: Tier::Counted,
+                    at,
+                    produced_from: None,
+                    near: false,
+                });
+            }
+        }
         agreement.filter(&mut candidates);
         if local.is_some() && candidates.is_empty() {
             return Err(no("ref:unrepresented"));
         }
-        if candidates.is_empty() && !self.earlier.is_empty() {
-            return self.earlier_target(anaphor);
+        if candidates.is_empty()
+            && let Some(entry) = self.group_or_earlier_target(anaphor)?
+        {
+            self.live(path, &entry)?;
+            return Ok(entry);
         }
         let pick = self.salient(anaphor, candidates, &agreement)?;
         let mut entry = pick.named.map_err(no)?;
@@ -436,34 +459,6 @@ impl Walker<'_> {
             entry = source();
         }
         self.live(path, &entry)?;
-        Ok(entry)
-    }
-
-    /// CR 601.2c, 608.2c: an anaphor naming nothing in its own paragraph
-    /// names the one target an earlier paragraph of the spell announced
-    /// that agrees with it in number, class and types.
-    fn earlier_target(&self, anaphor: &Anaphor<'_>) -> Proof<ResolvedRef> {
-        let permanent = |cls| match cls {
-            None | Some(ast::ObjectFilterCls::Permanent) => None,
-            cls => cls,
-        };
-        let agreeing: Vec<_> = self
-            .earlier
-            .iter()
-            .filter(|target| {
-                anaphor.one
-                    && permanent(anaphor.cls) == permanent(target.cls)
-                    && anaphor.types.iter().all(|t| target.types.contains(t))
-            })
-            .collect();
-        let entry = match agreeing.as_slice() {
-            [target] => ResolvedRef::SpellTarget(Box::new(ResolvedRefSpellTarget {
-                selection: target.selection.clone(),
-            })),
-            [] => return Err(no("ref:unbound")),
-            _ => return Err(no("ref:ambiguous")),
-        };
-        self.live(anaphor.path, &entry)?;
         Ok(entry)
     }
 

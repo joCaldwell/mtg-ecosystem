@@ -243,7 +243,7 @@ impl Composer {
                 Answer::Pay { pay }
             }
             Shape::Pay {
-                step: PayStep::Spend,
+                step: PayStep::Spend { .. },
                 cost,
                 pool,
             } => Answer::Pay {

@@ -337,6 +337,9 @@ fn damage_fact_matches(
             .combat
             .iter()
             .any(|attack| same_incarnation(attack.attacker, fact.object)),
+        Atom::Unblocked => {
+            txn.unblocked_attacker(|attacker| same_incarnation(attacker, fact.object))
+        }
         Atom::Blocking => txn
             .state
             .rules

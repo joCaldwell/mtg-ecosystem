@@ -48,6 +48,16 @@ fn the_die(o: &RandomOutcome) -> RolledDie {
 
 #[test]
 fn dice_rolls_publish_results_and_random_picks_stay_private() {
+    // CR 706.2: only the Bear put there this turn contributes. A natural
+    // 14 reaches the 15+ row and returns that same card to the battlefield.
+    let g = run(
+        &[record!("55eb3c21-6834-4c62-8ab9-54b901531fed")],
+        "seed=3; 0H Revivify; 0B Plains*3; 0B Grizzly Bears; 0G Grizzly Bears; 0H Lightning Bolt; 0B Mountain; libs Plains*5",
+        "play 6 t=4 pay=7; play 0 pay=1..=3 check",
+        "zone 4=B; zone 5=G0",
+    );
+    assert_eq!(the_die(&outcomes(&g, 0)[0]).natural, 14);
+
     // Contact Other Plane: seeds hit all 3 d20 rows (1-9 draw 2, 10-19 scry 2 draw 2, 20 scry 3 draw 3).
     check_cap(CONTACT_OTHER_PLANE, Capability::DiceRollV1);
     let mut seen = [false; 3];

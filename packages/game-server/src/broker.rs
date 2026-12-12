@@ -617,7 +617,10 @@ mod tests {
         use crate::{
             auth::CredentialHashes,
             http::{Host, HostedMatch},
-            protocol::{PaymentAdviceRequest, PaymentAdviceResponse, PublicManifest, ResumeState},
+            protocol::{
+                PaymentAdvice, PaymentAdviceRequest, PaymentAdviceResponse, PlannedMana,
+                PublicManifest, ResumeState,
+            },
             resume_reader::ResumeReader,
             worker::Worker,
         };
@@ -643,6 +646,7 @@ mod tests {
                 protocol_version: crate::protocol::PROTOCOL_VERSION,
                 expected_revision: resume.next,
                 token: observation.decision.unwrap().id,
+                staged: vec![],
             }
         };
         let opening = request_at(fixture.worker.resume(0).unwrap());
@@ -685,10 +689,8 @@ mod tests {
         let path = "/v1/matches/a1/payment-advice";
         let (status, response) = ask(Some(0), path, serde_json::to_string(&opening).unwrap()).await;
         assert_eq!(status, 200);
-        assert!(matches!(
-            serde_json::from_str(&response).unwrap(),
-            PaymentAdviceResponse::None { .. }
-        ));
+        let opened: PaymentAdviceResponse = serde_json::from_str(&response).unwrap();
+        assert_eq!(opened.advice, PaymentAdvice::None);
         let check = "/v1/matches/a1/draft-check";
         let draft = serde_json::json!({
             "protocol_version": opening.protocol_version, "expected_revision": opening.expected_revision,
@@ -731,7 +733,7 @@ mod tests {
             .0,
             400
         );
-        assert_eq!(ask(Some(0), path, " ".repeat(4097)).await.0, 413);
+        assert_eq!(ask(Some(0), path, " ".repeat(8193)).await.0, 413);
         assert_eq!(
             ask(
                 Some(0),
@@ -771,18 +773,32 @@ mod tests {
         let (status, response) = ask(Some(0), path, body.clone()).await;
         assert_eq!(status, 200);
         let result: PaymentAdviceResponse = serde_json::from_str(&response).unwrap();
-        let PaymentAdviceResponse::Plan {
-            revision,
-            token,
-            activations,
-            ..
-        } = result
-        else {
+        let PaymentAdvice::Plan { activations, .. } = result.advice else {
             panic!("the first Plains must fund this commander");
         };
-        assert_eq!(revision, request.expected_revision);
-        assert_eq!(token, request.token);
+        assert_eq!(result.revision, request.expected_revision);
+        assert_eq!(result.token, request.token);
         assert_eq!(activations.len(), 1);
+        // Core judges the staged plan: unstaged, the advice fills it; staged, it covers.
+        let staged = result.staged.unwrap();
+        assert!(!staged.paid.covered && staged.projected.is_some_and(|p| p.covered));
+        let plains = PlannedMana {
+            source: activations[0].source.clone(),
+            option: activations[0].option,
+            output: activations[0].output,
+        };
+        assert_eq!(staged.fill, std::slice::from_ref(&plains));
+        let staging = PaymentAdviceRequest {
+            staged: vec![plains],
+            ..request.clone()
+        };
+        let (_, staged) = ask(Some(0), path, serde_json::to_string(&staging).unwrap()).await;
+        let result: PaymentAdviceResponse = serde_json::from_str(&staged).unwrap();
+        assert!(
+            result
+                .staged
+                .is_some_and(|s| s.paid.covered && s.fill.is_empty())
+        );
 
         // Stress the work bound at the committed-read boundary. Extend only
         // the callback's owned projection. The journal and publication stay real.
@@ -811,14 +827,7 @@ mod tests {
             })
             .await
             .unwrap();
-        assert_eq!(
-            exhausted,
-            Some(PaymentAdviceResponse::None {
-                protocol_version: request.protocol_version,
-                revision: request.expected_revision,
-                token: request.token.clone(),
-            })
-        );
+        assert_eq!(exhausted.map(|r| r.advice), Some(PaymentAdvice::None));
         assert_eq!(before, state(&fixture.worker));
         assert_eq!(records, record_bytes(&fixture.directory));
 

@@ -578,7 +578,7 @@ fn begin_payment_mana(
             .and_then(|identities| identities.get(*option as usize).copied())
     {
         let preset = output.and_then(|output| {
-            let option = txn.mana_option(input.player, source, identity).ok()?;
+            let option = txn.mana_option(input.player, source, identity, None).ok()?;
             option.outputs.get(output as usize).cloned()
         });
         return begin_selected_mana(txn, input, source, identity, preset, resume);

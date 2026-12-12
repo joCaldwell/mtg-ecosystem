@@ -118,6 +118,7 @@ fn pred_names(pred: &Pred, named: Ref) -> bool {
         | Atom::Tapped
         | Atom::Untapped
         | Atom::Attacking
+        | Atom::Unblocked
         | Atom::Blocking
         | Atom::Token
         | Atom::NotToken

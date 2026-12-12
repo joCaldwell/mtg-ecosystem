@@ -475,7 +475,10 @@ export function facesOf(object: VisibleObject | undefined, printed: ReadonlyMap<
     name: own ? object.token?.name ?? f.name : f.name,
     image: pictured && f.image_url ? images(f.image_url, object.zone.zone) : null,
     manaCost: f.mana_cost ?? null,
-    typeLine: f.type_line ? exceptedTypeLine(f.type_line, object.copy_exceptions) : own ? typeLine : null,
+    // CR 707.9b: the face a copy shows is worded from its published
+    // characteristics once exceptions change them.
+    typeLine: own && typeLine && object.copy_exceptions?.length ? typeLine
+      : f.type_line ? exceptedTypeLine(f.type_line, object.copy_exceptions) : own ? typeLine : null,
     text: f.oracle_text != null ? exceptedText(f.oracle_text, object.copy_exceptions) : null,
     stats: own ? stats : null,
   });
@@ -496,11 +499,14 @@ const SUPERTYPES = new Set(['Legendary', 'Basic', 'Snow', 'World', 'Ongoing']);
 const spelled = (word: string) => word[0]!.toUpperCase() + word.slice(1).replaceAll('_', ' ');
 
 /** CR 707.9b: the copied card's type line as its copy exceptions change it:
- * supertypes removed, card types added before the others. */
+ * supertypes removed, card types added before the others, subtypes added
+ * after them. */
 function exceptedTypeLine(line: string, exceptions: CopyExceptions): string {
-  const [types = '', ...subtypes] = line.split(' — ');
+  const [types = '', ...rest] = line.split(' — ');
   let words = types.split(' ');
+  const subtypes = rest.join(' — ').split(' ').filter(Boolean);
   for (const e of exceptions ?? []) {
+    if (e.exception === 'subtypes') subtypes.push(...e.add.filter((s) => !subtypes.includes(s)));
     if (e.exception !== 'types') continue;
     const removed = new Set((e.remove_supertypes ?? []).map(spelled));
     words = words.filter((w) => !removed.has(w));
@@ -508,7 +514,7 @@ function exceptedTypeLine(line: string, exceptions: CopyExceptions): string {
     const at = words.findIndex((w) => !SUPERTYPES.has(w) && w !== 'Kindred');
     words.splice(at < 0 ? words.length : at, 0, ...added);
   }
-  return [words.join(' '), ...subtypes].join(' — ');
+  return [words.join(' '), ...(subtypes.length ? [subtypes.join(' ')] : [])].join(' — ');
 }
 
 /** CR 707.9a: the copied card's text and the keywords its exceptions add. */

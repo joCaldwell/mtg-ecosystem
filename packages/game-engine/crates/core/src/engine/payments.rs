@@ -518,7 +518,7 @@ fn validate_spending(
     Shape::Pay {
         cost: cost.clone(),
         pool,
-        step: PayStep::Spend,
+        step: PayStep::Spend { forced: None },
     }
     .check(&Answer::Pay { pay })
 }

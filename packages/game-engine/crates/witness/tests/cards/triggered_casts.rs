@@ -7,6 +7,7 @@ const TERRAMORPH: &str = record!("17a34f8d-a80f-4331-8be5-06cbb9d10d7b");
 const FIERY_TEMPER: &str = record!("f07bd49d-8e71-4d56-be2a-638514011318");
 const NEONATE: &str = record!("a9a1d92d-150b-48e1-b41b-dd746b7c1626");
 const TIDE: &str = record!("4245ee98-2d4c-49d1-8d07-80760cae2bf9");
+const JACE: &str = record!("cc2b6e58-2d6f-495e-95f3-9496105c4cba");
 
 #[test]
 fn triggered_cast_scenarios() {
@@ -38,6 +39,13 @@ fn triggered_cast_scenarios() {
             "step=Upkeep; 0L Devastation Tide; 0B Island*2; 1B Insolent Neonate",
             "to_choice; chk step=Draw; chk reason=0:OptionalEffect; chk private 0=0; recover; flag accept; to_choice; chk reason=0:OptionalEffect; pick 1; pay 1,2; settle",
             "zone 3=H1; zone 0=G0",
+        ),
+        (
+            "a miracle offered by a resolving draw ends its player's draws and resumes the rest",
+            &[TIDE, JACE],
+            "0L Devastation Tide; 0L Island; 0B Jace Beleren; libs Island*4",
+            "act 2.0; to_choice; chk reason=0:OptionalEffect; chk hand 0=1; chk hand 1=0; recover; flag decline; settle",
+            "hand 0=1; hand 1=1; hand 2=1; hand 3=1",
         ),
     ]);
 }

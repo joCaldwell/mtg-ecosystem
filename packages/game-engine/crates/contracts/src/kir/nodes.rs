@@ -270,9 +270,13 @@ pub enum ValueDomain {
     Coin { called: bool },
     /// CR 706.1a: one roll of a die with `sides` equally likely outcomes,
     /// numbered 1 to `sides`. Its binding reads as a number through
-    /// [`Amount::Var`]: the CR 706.2 result, which is the natural result
-    /// while no modifier is admitted. Only a random chooser rolls.
-    Die { sides: u32 },
+    /// [`Amount::Var`]: the natural result plus any required modifier
+    /// (CR 706.2). Only a random chooser rolls.
+    Die {
+        sides: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        modifier: Option<Amount>,
+    },
     /// CR 105.4: between `minimum` and `maximum` distinct colors among the
     /// five; colorless is not a color and is never offered. Its binding is
     /// read only through [`ColorsValue::Chosen`].
@@ -519,6 +523,14 @@ pub enum InspectVisibility {
 pub enum Node {
     Do(Verb),
     Seq(Vec<Node>),
+    /// CR 608.2h, 400.7: snapshot the objects counted by the body's
+    /// first instruction. Execute the body once, including for an empty
+    /// pool. Later actions see only surviving incarnations.
+    BindObjects {
+        var: u32,
+        set: SetExpr,
+        body: Box<Node>,
+    },
     /// CR 701.44, 701.50: bind the participant's controller while carrying
     /// out the body, then publish its completion even if no step succeeded.
     Perform {
@@ -697,6 +709,7 @@ macro_rules! node_children {
             Node::Optional { node, .. }
             | Node::UnlessPays { node, .. }
             | Node::IfPays { node, .. }
+            | Node::BindObjects { body: node, .. }
             | Node::ForEach { body: node, .. }
             | Node::Perform { body: node, .. }
             | Node::Inspect { body: node, .. }
@@ -714,6 +727,25 @@ macro_rules! node_children {
 }
 
 impl Node {
+    /// CR 608.2c, 611.2c: an If body's list whose instructions all act
+    /// on the enclosing sequence's first capture. Such a list cannot be
+    /// self-contained because even its first instruction reads step zero.
+    pub fn reads_outer_capture(&self) -> bool {
+        let Self::Seq(nodes) = self else { return false };
+        let pool = SetExpr::Pool {
+            pool: Ref::StepResult {
+                step: 0,
+                role: StepRole::Objects,
+            },
+        };
+        !nodes.is_empty()
+            && nodes.iter().all(|node| match node.verb() {
+                Some(Verb::Continuous { what, .. }) => *what == pool,
+                Some(verb) => verb.sole_counter_part().is_some_and(|part| part.on == pool),
+                None => false,
+            })
+    }
+
     /// CR 705.2: a called flip with no branches produces a numeric win indicator.
     pub fn called_choice(&self) -> bool {
         matches!(self, Self::Choose {
@@ -897,7 +929,8 @@ impl Node {
                 domain: ChoiceDomain::Instructions { options },
                 ..
             } if index > 0 => options.get(index as usize - 1),
-            Self::ForEach { body, .. }
+            Self::BindObjects { body, .. }
+            | Self::ForEach { body, .. }
             | Self::Choose { body, .. }
             | Self::Perform { body, .. }
             | Self::Inspect { body, .. }
@@ -941,6 +974,7 @@ impl Node {
         for (depth, &index) in path.iter().enumerate() {
             let once = match node {
                 Self::Seq(_)
+                | Self::BindObjects { .. }
                 | Self::If { .. }
                 | Self::Optional { .. }
                 | Self::UnlessPays { .. }
@@ -1100,7 +1134,7 @@ impl Node {
 
     pub(crate) fn uses_continuation(&self) -> bool {
         match self {
-            Self::Seq(_) => true,
+            Self::Seq(_) | Self::BindObjects { .. } => true,
             Self::Optional { .. }
             | Self::If { .. }
             | Self::ForEach { .. }

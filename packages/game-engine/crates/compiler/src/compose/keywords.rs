@@ -370,6 +370,7 @@ const NAMED: &[&str] = &[
     "improvise",
     "cycling",
     "typecycling",
+    "ninjutsu",
     "flashback",
     "morph",
     "megamorph",
@@ -506,9 +507,9 @@ pub(super) fn admit(keyword: &mut ast::KeywordInstance) -> Result<(), Failure> {
     }
     let allowed: &[&str] = match name {
         "kicker" | "multikicker" | "buyback" | "evoke" | "echo" | "entwine" | "escalate"
-        | "overload" | "unearth" | "encore" | "dash" | "escape" | "cycling" | "flashback"
-        | "morph" | "megamorph" | "outlast" | "spectacle" | "disturb" | "foretell" | "madness"
-        | "miracle" => &["cost"],
+        | "overload" | "unearth" | "encore" | "dash" | "escape" | "cycling" | "ninjutsu"
+        | "flashback" | "morph" | "megamorph" | "outlast" | "spectacle" | "disturb"
+        | "foretell" | "madness" | "miracle" => &["cost"],
         "enchant" if keyword.enchant_player.is_some() => &["enchantPlayer"],
         "enchant" | "affinity" | "landwalk" => &["filter"],
         "equip" if keyword.filter.is_none() => &["cost"],
@@ -937,19 +938,14 @@ pub(super) fn token_equipment(
             Node::Do(Verb::CreateTokens {
                 controller: PlayerExpr::you(Context::Triggered),
                 count: kir::Amount::fixed(1),
-                token: kir::TokenSpec::Creature {
-                    spec: CreatureToken {
-                        static_abilities: vec![],
-                        additional_types: vec![],
-                        colors,
-                        subtypes: subtypes.into_iter().map(str::to_owned).collect(),
-                        all_creature_types: false,
-                        power: Quantity::from(size),
-                        toughness: Quantity::from(size),
-                        keywords: vec![],
-                    },
-                },
+                token: kir::TokenSpec::Recipe(TokenRecipe::creature(
+                    colors,
+                    subtypes.into_iter().map(str::to_owned).collect(),
+                    Quantity::from(size),
+                    Quantity::from(size),
+                )),
                 tapped: false,
+                attacking: None,
             }),
             crate::rules::attach_to_result(kir::Ref::Source, host, 0),
         ]),
@@ -1211,6 +1207,73 @@ pub(super) fn cycling(
                 cost: ObjectCost::Source {
                     action: ChosenCostAction::Discard,
                 },
+            },
+        ]),
+        program,
+    })
+}
+
+/// CR 702.49a: "Ninjutsu [cost]" means "[Cost], Reveal this card from your
+/// hand, Return an unblocked attacking creature you control to its owner's
+/// hand: Put this card onto the battlefield from your hand tapped and
+/// attacking." CR 702.49c: it attacks what the returned creature attacked.
+/// It functions only from hand (CR 113.6) at instant speed (CR 602.5).
+pub(super) fn ninjutsu(
+    keyword: &ast::KeywordInstance,
+    block: u32,
+    text: &str,
+) -> Result<ActivatedAbility, Failure> {
+    use kir::{Atom, Destination, Pred, Ref, SetExpr, StepRole, Verb};
+    let mana = keyword_mana(keyword, "Ninjutsu", text)?;
+    let mut program = SpellProgram::instructions(SpellTiming::Instant);
+    program.instructions.push(Instruction::act(
+        Verb::Move {
+            what: SetExpr::One {
+                object: Ref::Source,
+            },
+            to: Destination::Battlefield {
+                face_down: false,
+                controller: kir::PlayerExpr::you(Context::Activated),
+                tapped: true,
+                counters: vec![],
+                attacking: Some(kir::AttackEntry::SameAs {
+                    object: Ref::CostResult {
+                        role: StepRole::Objects,
+                    },
+                }),
+            },
+        },
+        block,
+    ));
+    Ok(ActivatedAbility {
+        keyword: None,
+        x_mana: 0,
+        hybrid_mana: vec![],
+        modal: None,
+        cost_changes: vec![],
+        functioning_zone: FunctioningZone::Hand,
+        restriction: None,
+        cost: ActivationCost(vec![
+            CostTerm::Mana { cost: mana },
+            CostTerm::Object {
+                cost: ObjectCost::Source {
+                    action: ChosenCostAction::Reveal,
+                },
+            },
+            CostTerm::Object {
+                cost: ObjectCost::Chosen(mtg_contracts::ChosenObjectCost {
+                    action: ChosenCostAction::ReturnToHand,
+                    filter: Pred(vec![
+                        Atom::Type {
+                            kind: CardKind::Creature,
+                        },
+                        Atom::Attacking,
+                        Atom::Unblocked,
+                    ]),
+                    count: 1,
+                    minimum_power: None,
+                    another: false,
+                }),
             },
         ]),
         program,
@@ -2896,19 +2959,20 @@ pub(super) fn triggered(
                 Node::Do(Verb::CreateTokens {
                     controller: PlayerExpr::you(Context::Triggered),
                     count: kir::Amount::fixed(i64::from(n)),
-                    token: kir::TokenSpec::Creature {
-                        spec: CreatureToken {
-                            static_abilities: vec![],
-                            additional_types: vec![],
-                            colors: vec![Color::W, Color::B],
-                            subtypes: vec!["Spirit".into()],
-                            all_creature_types: false,
-                            power: Quantity::from(1),
-                            toughness: Quantity::from(1),
+                    token: kir::TokenSpec::Recipe(TokenRecipe {
+                        abilities: PrintedAbilities {
                             keywords: vec![KeywordAbility::Flying],
+                            ..PrintedAbilities::default()
                         },
-                    },
+                        ..TokenRecipe::creature(
+                            vec![Color::W, Color::B],
+                            vec!["Spirit".into()],
+                            Quantity::from(1),
+                            Quantity::from(1),
+                        )
+                    }),
                     tapped: false,
+                    attacking: None,
                 }),
                 block,
             ));
@@ -2951,6 +3015,7 @@ pub(super) fn triggered(
                             counter,
                             amount: kir::Amount::fixed(1),
                         }],
+                        attacking: None,
                     },
                 }),
                 block,

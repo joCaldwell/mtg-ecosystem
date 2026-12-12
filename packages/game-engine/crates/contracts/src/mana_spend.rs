@@ -312,7 +312,7 @@ pub fn spend(
 
 /// Generic is paid from colorless first, keeping colored mana for colored
 /// costs later in the same window.
-const PAYMENT_ORDER: [Color; 6] = [Color::C, Color::B, Color::G, Color::W, Color::U, Color::R];
+pub const PAYMENT_ORDER: [Color; 6] = [Color::C, Color::B, Color::G, Color::W, Color::U, Color::R];
 
 pub fn payment(cost: &ManaCost, available: &BTreeMap<Color, Quantity>) -> Option<[Quantity; 6]> {
     let mut used: [Quantity; 6] = Default::default();

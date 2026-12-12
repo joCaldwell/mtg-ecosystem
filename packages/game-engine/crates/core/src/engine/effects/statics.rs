@@ -819,6 +819,7 @@ fn static_atom(
             .combat
             .iter()
             .any(|attack| attack.attacker == target.id),
+        Atom::Unblocked => txn.unblocked_attacker(|attacker| attacker == target.id),
         Atom::Blocking => txn.state.rules.blocking_creatures.contains(&target.id),
         Atom::ManaValue { cmp, value } => value.as_fixed().is_some_and(|bound| {
             static_compare(&characteristics.stack_mana_value(holder.spell_x), *cmp, bound)

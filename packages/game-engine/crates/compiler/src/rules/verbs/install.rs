@@ -39,9 +39,8 @@ pub(super) fn player_rule(
 
 /// CR 502.3, 611.2a-b: "[that permanent] doesn't untap during its
 /// controller's next untap step", or "... untap step for as long as [bound]".
-/// One announced permanent or the trigger event's object, bound as the rule
-/// is installed (CR 400.7). A group, a class or "your" untap step rejects by
-/// name.
+/// Bind each legal target or the trigger event's object at installation
+/// (CR 400.7, 608.2b).
 pub(super) fn untap_skip(
     cx: &mut StepCx<'_>,
     e: &ast::EffectUntapStepSuppression,
@@ -54,24 +53,28 @@ pub(super) fn untap_skip(
     ) {
         return Err(step(NAME, "owner"));
     }
-    let affects = match &*e.what {
-        ast::ObjectRef::It(_) | ast::ObjectRef::That(_) => referent::permanent(cx, &e.what)?,
-        ast::ObjectRef::Target(_) => Ref::Target {
-            slot: printed_target(cx, &e.what, TargetRequirement::Permanent)?,
-        },
-        other => return Err(operand("untap_skipped", variant(other))),
+    let affects = if let Some(set) = referent::target_group(cx, &e.what)? {
+        set
+    } else {
+        let object = match &*e.what {
+            ast::ObjectRef::It(_) | ast::ObjectRef::That(_) => referent::permanent(cx, &e.what)?,
+            ast::ObjectRef::Target(_) => Ref::Target {
+                slot: printed_target(cx, &e.what, TargetRequirement::Permanent)?,
+            },
+            other => return Err(operand("untap_skipped", variant(other))),
+        };
+        if !matches!(object, Ref::Target { .. } | Ref::EventObject { .. }) {
+            return Err(operand("untap_skipped", "reference"));
+        }
+        SetExpr::One { object }
     };
-    if !matches!(affects, Ref::Target { .. } | Ref::EventObject { .. }) {
-        return Err(operand("untap_skipped", "reference"));
-    }
     let (next, until) = match (&e.step.occurrence, e.duration.as_deref()) {
         (ast::EffectCreateDelayedTriggerOccurrence::Next, None) => (true, Until::Indefinite),
         (
             ast::EffectCreateDelayedTriggerOccurrence::Each,
             Some(duration @ ast::Duration::AsLongAs(_)),
         ) => {
-            let recipient = SetExpr::One { object: affects };
-            let until = continuous::until(cx, Some(duration), Some(&recipient))
+            let until = continuous::until(cx, Some(duration), Some(&affects))
                 .ok_or_else(|| step("duration", "as_long_as"))?;
             (false, until)
         }

@@ -69,9 +69,7 @@ impl VerbDesc for Modify {
                 InstallableRule::Activation(ActivationProhibition { affects, .. }) => walk
                     .expect(affects, &[RefKind::Object], "activation-banned permanent")
                     .map(drop),
-                InstallableRule::UntapSkip { affects, .. } => walk
-                    .expect(affects, &[RefKind::Object], "untap-skipped permanent")
-                    .map(drop),
+                InstallableRule::UntapSkip { affects, .. } => walk.set(affects),
                 InstallableRule::SpellRule(rule) => walk.player(&rule.caster),
             },
             Verb::RestrictCombat { affects, .. } => match affects {
@@ -403,7 +401,10 @@ impl Walk<'_, '_> {
                         }
                         // CR 707.9b: no resolving copy lowers a changed
                         // characteristic yet.
-                        CopyException::Types { .. } | CopyException::Keywords { .. } => {
+                        CopyException::Types { .. }
+                        | CopyException::Keywords { .. }
+                        | CopyException::Subtypes { .. }
+                        | CopyException::BasePowerToughness { .. } => {
                             return unaudited("copy exception: characteristics of a resolved copy");
                         }
                     }
@@ -552,9 +553,16 @@ impl Walk<'_, '_> {
         // CR 608.2c, 701.47a: each member of a bound pool (Amass's Army)
         // gains one creature subtype for as long as it remains.
         if let SetExpr::Pool {
-            pool: Ref::BoundVar { .. },
+            pool: Ref::BoundVar { id },
         } = what
         {
+            if self.counted_pool == Some(*id)
+                && !self.graveyard_pools.contains(id)
+                && matches!(changes, [Change::AddKeywords { keywords }] if crate::supported_temporary_keywords(keywords))
+                && *until == Until::EndOfTurn
+            {
+                return Ok(Tiers::EXECUTES);
+            }
             return match changes {
                 [
                     Change::Subtypes {
@@ -1182,14 +1190,24 @@ impl Walk<'_, '_> {
                 Ok(())
             }
             InstallableRule::SpellRule(_) => unaudited("installed spell rule scope"),
-            // CR 400.7, 502.3: one announced permanent, or the battlefield
-            // object its trigger event names.
+            // CR 400.7, 502.3: announced permanents, or the battlefield
+            // object the trigger event names.
             InstallableRule::UntapSkip {
-                affects: Ref::Target { slot },
+                affects: SetExpr::Targets { slots },
+                next: true,
+            } => self.battlefield_target_set(slots),
+            InstallableRule::UntapSkip {
+                affects:
+                    SetExpr::One {
+                        object: Ref::Target { slot },
+                    },
                 ..
             } if self.permanent_target(*slot)? => Ok(()),
             InstallableRule::UntapSkip {
-                affects: Ref::EventObject { role },
+                affects:
+                    SetExpr::One {
+                        object: Ref::EventObject { role },
+                    },
                 ..
             } if self
                 .env
@@ -1241,6 +1259,9 @@ impl Walk<'_, '_> {
                     true => Ok(Tiers::ALL),
                     false => unaudited("pump target domain"),
                 },
+                SetExpr::EventMembers {
+                    role: EventObjectRole::Attacked,
+                } => Ok(Tiers::EXECUTES),
                 // CR 608.2b: each announced permanent still legal as the
                 // effect begins ("they each get").
                 SetExpr::Targets { slots } => {
