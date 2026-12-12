@@ -166,8 +166,9 @@ export function useStackBeats({ scope, trail, stackAt, view, tones, speed, yours
     return sums;
   }, [now.queue, shown?.landed]);
   const pendingIds = useMemo(() => new Set(now.queue.flatMap((beat) => beat.top === null ? [] : [beat.top])), [now.queue]);
-  // The viewer's filled dot on an object they never saw is the host's pass.
-  const top = playing && shown ? shown.stack.at(-1)?.id : topId;
+  // The viewer's filled dot on an object they never saw is the host's pass:
+  // while a beat plays, the object its dots are for.
+  const top = playing ? now.queue[0]!.top : topId;
   return {
     owed, skip, pending: pendingIds,
     stack: playing && shown ? shown.stack : null,

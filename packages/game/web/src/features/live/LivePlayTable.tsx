@@ -1161,18 +1161,22 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   // valve (something targets the viewer or theirs) or the viewer's own stop.
   const why = verdict?.verdict === 'stop' ? verdict.why : null;
   const turnPasses = (pilotStatus?.passed ?? []).filter((p) => p.turn === view.turn.number);
-  // A stop the stack emptied back into: the last object the host passed in
-  // this step, as fresh priority follows its resolution (CR 117.3b).
+  // A stop the stack emptied back into: the object the host passed last in
+  // this step, once its departure is the latest thing that happened and has
+  // played, as fresh priority follows its resolution (CR 117.3b).
   const lastPassed = !view.stack.length ? turnPasses.filter((p) => p.object && p.step === view.turn.step).at(-1) : undefined;
-  const stopAfter = lastPassed && {
+  const latest = (beats?.trail ?? NO_TRAIL).filter((step) => step.events.length).at(-1)?.events;
+  const stopAfter = lastPassed && !beat.pending.has(lastPassed.object!)
+    && latest?.some((e) => e.kind === 'departed' && e.handle === lastPassed.object) && {
     name: sourceName(cardAt(lastPassed.object!)?.face.name) ?? (lastPassed.oracle ? printed.get(lastPassed.oracle)?.name : undefined) ?? 'Stack object',
     image: decisionImage(cardAt(lastPassed.object!), lastPassed.oracle ? printed.get(lastPassed.oracle) : undefined) };
   const notice = why?.kind === 'valve' ? why.objects.length
     ? { text: `Targets your ${sourceName(cardAt(why.objects[0]!)?.face.name) ?? 'permanent'}`, media: thumb(why.objects[0], null) }
     : why.player ? { text: 'Targets you' } : null
     : why?.kind === 'stop' ? { text: stopAfter ? `Your stop · after ${stopAfter.name}` : 'Your stop', media: stopAfter && picture(stopAfter.image), quiet: true } : null;
-  // The bar counts a pass once its object's beat has played.
-  const turnLog = turnPasses.filter((p) => !p.object || !beat.pending.has(p.object)).map((p, i) => passEntry(p, i, {
+  // The bar counts a pass once its object's beat has played; a rule's
+  // merged entry keeps its earlier passes meanwhile.
+  const turnLog = turnPasses.flatMap((p) => !p.object || !beat.pending.has(p.object) ? [p] : p.times > 1 ? [{ ...p, times: p.times - 1 }] : []).map((p, i) => passEntry(p, i, {
     name: (key) => ruleList.find((r) => sameKey(r.key, key))?.name ?? ruleName(key, undefined),
     // A passed object has usually left: its printed name then.
     object: (id) => sourceName(cardAt(id)?.face.name) ?? (id === p.object && p.oracle ? printed.get(p.oracle)?.name : undefined), image: (p) => decisionImage(p.object ? cardAt(p.object) : undefined, p.oracle ? printed.get(p.oracle) : undefined),

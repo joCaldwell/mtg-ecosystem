@@ -135,6 +135,6 @@
 [data-gone] > .line, [data-illegal] > .line, [data-illegal] > .ring { stroke-dasharray: 5 4; }
 @keyframes fade { from { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) {
-  .arrows, .tag, .pass[data-holding], .pass[data-hosted] { animation: none; }
+  .arrows, .tag, .pass[data-holding], .pass[data-hosted][data-passed] { animation: none; }
   .pass::after { transition: none; }
 }
