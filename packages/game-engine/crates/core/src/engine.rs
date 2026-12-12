@@ -54,6 +54,8 @@ use timestamps::TimestampAllocator;
 pub use resolution_payment::{ResolutionPayment, ResolutionPaymentStage};
 pub mod staples;
 pub use counter_placement::*;
+mod counter_transfer;
+pub use counter_transfer::*;
 pub mod copiable_identity;
 pub mod spell_copy;
 pub mod tokens;

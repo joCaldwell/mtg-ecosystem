@@ -30,6 +30,9 @@ fn move_library_cards_to_graveyard(
     objects: &[ObjectId],
     movement: events::MoveContext<'_>,
 ) -> Result<Vec<MoveOutcome>, String> {
+    // CR 701.17a, 701.25a, 613.7m: even a standalone mill or surveil
+    // moves all members together. Reading the cursor reserves no time.
+    let member_time = Some(movement.prior.unwrap_or(txn).state.rules.timestamps.next());
     let mut movements = Vec::with_capacity(objects.len());
     for (index, object) in objects.iter().enumerate() {
         if txn.current(*object)?.zone != (Zone::Library { owner: player }) {
@@ -40,7 +43,11 @@ fn move_library_cards_to_graveyard(
             *object,
             Zone::Graveyard { owner: player },
             (None, false),
-            events::MoveContext { member, ..movement },
+            events::MoveContext {
+                member,
+                member_time,
+                ..movement
+            },
             Default::default(),
         )?);
     }

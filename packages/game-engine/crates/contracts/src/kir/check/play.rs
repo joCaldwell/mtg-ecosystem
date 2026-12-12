@@ -6,6 +6,21 @@ use super::*;
 pub(super) struct Play;
 
 impl VerbDesc for Play {
+    /// CR 400.7h, 608.2g: the spell one resolution cast put onto the stack.
+    fn step(&self, verb: &Verb) -> StepFacts {
+        StepFacts {
+            result_zone: matches!(
+                verb,
+                Verb::Play {
+                    any_number: false,
+                    ..
+                }
+            )
+            .then_some(ResultZone::Stack),
+            ..StepFacts::default()
+        }
+    }
+
     fn operands(&self, walk: &mut Walk<'_, '_>, verb: &Verb) -> Result<(), KirError> {
         match verb {
             Verb::GrantPlay { what, .. } | Verb::Play { what, .. } => walk.set(what),

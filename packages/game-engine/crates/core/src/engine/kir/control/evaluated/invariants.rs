@@ -282,7 +282,7 @@ fn step_order(txn: &RulesTxn, task: &Task) -> Result<Vec<(u32, u32)>, String> {
     let mut member = None;
     for &index in &task.path {
         let iteration = match txn.node_at(&prefix)?.0 {
-            Node::ForEach { .. } if distributed && prefix.path.is_empty() => {
+            Node::ForEach { .. } if distributed => {
                 member = iterations.next();
                 if players
                     && member.is_some_and(|ordinal| {
@@ -331,6 +331,10 @@ fn step_order(txn: &RulesTxn, task: &Task) -> Result<Vec<(u32, u32)>, String> {
     // just performed and precedes the next pass.
     if let Stage::Repeat { iteration, .. } = task.stage {
         order.extend([(0, iteration), (u32::MAX, 0)]);
+    }
+    // A completion follows every descendant of this action.
+    if matches!(task.stage, Stage::FinishAction { .. }) {
+        order.push((u32::MAX, 0));
     }
     Ok(order)
 }
@@ -458,14 +462,20 @@ fn validate_step_address(txn: &RulesTxn, task: &Task) -> Result<(), String> {
                 {
                     return Err("invalid chosen value binding".into());
                 }
-                let bound = if matches!(kind, kir::ValueDomain::Colors { .. }) {
+                let bound = if matches!(kind, kir::ValueDomain::CounterKind) {
+                    if !matches!(task.bindings.get(var),Some(Binding::Value(kir::ChosenValue::CounterKind{counter})) if prefix.movable_kinds(txn)?.contains(counter))
+                    {
+                        return Err("invalid counter selection".into());
+                    }
+                    kir::RefKind::CounterKind
+                } else if matches!(kind, kir::ValueDomain::Colors { .. }) {
                     kir::RefKind::ChosenColors
                 } else {
                     kir::RefKind::ChosenValue
                 };
                 scope.insert(*var, bound);
             }
-            Node::Choose {
+            node @ Node::Choose {
                 var,
                 chooser,
                 domain:
@@ -474,6 +484,18 @@ fn validate_step_address(txn: &RulesTxn, task: &Task) -> Result<(), String> {
                     },
                 ..
             } => {
+                // CR 608.2d: a bound attachment or host came from the
+                // legal pairs, even after the question was answered.
+                if node.attachment_operands().is_some() {
+                    let Some(Binding::Objects(chosen)) = task.bindings.get(var) else {
+                        return Err("missing attachment binding".into());
+                    };
+                    if !matches!(chosen.as_slice(), [id] if super::super::attach::pick(txn, &prefix, node)?
+                        .is_some_and(|(_, candidates)| candidates.contains(id)))
+                    {
+                        return Err("invalid attachment binding".into());
+                    }
+                }
                 // CR 608.2d: a random pick takes at most its fixed count.
                 if matches!(chooser, kir::ChoiceBy::Random { .. })
                     && !matches!(task.bindings.get(var), Some(Binding::Objects(objects))
@@ -502,6 +524,10 @@ fn validate_step_address(txn: &RulesTxn, task: &Task) -> Result<(), String> {
                     return Err("invalid payment X binding".into());
                 }
                 scope.insert(*var, kir::RefKind::Number);
+            }
+            Node::Perform { actor, .. } => {
+                task.action_parent(txn)?.ok_or("unbound keyword action")?;
+                scope.insert(*actor, kir::RefKind::Player);
             }
             Node::Inspect { var, source, .. } => {
                 scope.insert(*var, kir::RefKind::Inspected);
@@ -538,7 +564,9 @@ fn validate_step_address(txn: &RulesTxn, task: &Task) -> Result<(), String> {
                     && objects.iter().collect::<BTreeSet<_>>().len() == objects.len()
             }
             Some(Binding::Value(value)) => {
-                kind == if matches!(value, kir::ChosenValue::Colors { .. }) {
+                kind == if matches!(value, kir::ChosenValue::CounterKind { .. }) {
+                    kir::RefKind::CounterKind
+                } else if matches!(value, kir::ChosenValue::Colors { .. }) {
                     kir::RefKind::ChosenColors
                 } else {
                     kir::RefKind::ChosenValue

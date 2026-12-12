@@ -63,9 +63,14 @@ pub(super) struct Card<'a> {
 }
 impl Card<'_> {
     /// CR 301.5, 303.4: an Equipment is attached as equipment and an Aura as
-    /// an enchantment; the reviewed host rows name a sole subtype.
+    /// an enchantment, including an Aura with kindred creature types.
     pub fn attaches_as(&self, kind: ast::ObjectRefVariant29Ref) -> bool {
-        self.subtypes == [attachment_subtype(kind)]
+        match kind {
+            ast::ObjectRefVariant29Ref::Enchanted => self
+                .kind
+                .supports_aura(self.additional_types, self.subtypes),
+            ast::ObjectRefVariant29Ref::Equipped => self.subtypes == ["Equipment"],
+        }
     }
     /// The attachment subtype among others (a Clue Equipment, a reconfigure
     /// creature), outside the reviewed sole-subtype rows.
@@ -862,7 +867,10 @@ fn trigger(
         EventPattern::Draws { player }
         | EventPattern::GainsLife { player }
         | EventPattern::Discards { player, .. }
-        | EventPattern::PlayerKeywordAction { player, .. } => player,
+        | EventPattern::KeywordAction {
+            subject: mtg_contracts::kir::ActionSubject::Player(player),
+            ..
+        } => player,
         other => return Err(reject(other.reporting_key())),
     };
     // "The Nth spell of a turn" includes every caster. Per-player
@@ -1298,6 +1306,7 @@ fn compose_face(
     )?;
     let kind = types.kind;
     let noun = match kind {
+        CardKind::Kindred => return Err(invalid("source.type_line", "missing primary card type")),
         CardKind::Creature => "creature",
         CardKind::Planeswalker => "planeswalker",
         CardKind::Artifact => "artifact",
@@ -1426,6 +1435,19 @@ fn compose_face(
                         return Err(unsupported(
                             &format!("faces[{part}].result.lines[{block}].ability"),
                             format!("keyword:{}", retired.keyword),
+                        ));
+                    }
+                    // CR 116.2f, 116.2h: this definition has one hand action.
+                    if keywords
+                        .iter()
+                        .filter(|k| matches!(k.keyword.as_str(), "foretell" | "suspend"))
+                        .count()
+                        + usize::from(definition.hand_exile.is_some())
+                        > 1
+                    {
+                        return Err(unsupported(
+                            "keyword",
+                            "keyword:multiple_hand_exile_actions",
                         ));
                     }
                     match keywords.as_slice() {
@@ -1746,10 +1768,22 @@ fn compose_face(
                         // CR 702.143a: foretell exiles this card from its
                         // owner's hand as a special action, to be cast later.
                         [one] if one.keyword == "foretell" => {
-                            if definition.spell.is_none() || definition.hand_exile.is_some() {
+                            if definition.spell.is_none() {
                                 return Err(unsupported("keyword", "keyword:foretell:source"));
                             }
                             definition.hand_exile = Some(keywords::foretell(one, text)?);
+                        }
+                        // CR 702.62a: suspend exiles this card from its
+                        // owner's hand; its triggers function in exile.
+                        [one] if one.keyword == "suspend" => {
+                            if definition.spell.is_none() {
+                                return Err(unsupported("keyword", "keyword:suspend:source"));
+                            }
+                            let (action, triggers) = keywords::suspend(one, label, text)?;
+                            definition.hand_exile = Some(action);
+                            definition.triggered.extend(triggers);
+                            labels.triggered.extend([label, label]);
+                            definition.keywords.push(KeywordAbility::Suspend);
                         }
                         // CR 702.37a-b: morph and megamorph let this
                         // permanent card be cast face down (CR 708.2a).
@@ -1780,7 +1814,7 @@ fn compose_face(
                                 .partition(|k| k.keyword == "changeling");
                             if changeling.len() != 1
                                 || !keywords::bare(&changeling[0])
-                                || kind != CardKind::Creature
+                                || !definition.characteristics.can_have_creature_types()
                             {
                                 return Err(unsupported("keyword", "keyword:changeling:source"));
                             }
@@ -1836,7 +1870,7 @@ fn compose_face(
                         return Ok(());
                     } else if let Some(cda) = rules::every_creature_type_cda(effect) {
                         cda?;
-                        if kind != CardKind::Creature {
+                        if !definition.characteristics.can_have_creature_types() {
                             return Err(unsupported("static", "static:cda-types:noncreature"));
                         }
                         definition.characteristics.all_creature_types = true;

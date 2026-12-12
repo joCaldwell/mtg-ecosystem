@@ -15,10 +15,10 @@ pub(crate) fn attached_host(
 ) -> Result<Pred, Failure> {
     // The executable tier admits an Equipment only as its sole subtype
     // (contracts `tiers/executes.rs`); a multi-subtype source waits there.
-    if card.attaches_among_others(host.r#ref) {
-        return Err(unsupported("trigger.what", "host_with_other_subtypes"));
-    }
     if !card.attaches_as(host.r#ref) {
+        if card.attaches_among_others(host.r#ref) {
+            return Err(unsupported("trigger.what", "host_with_other_subtypes"));
+        }
         return Err(unsupported("trigger.what", "host_without_attachment"));
     }
     let mut pred = Pred(vec![Atom::Is {
@@ -140,6 +140,7 @@ fn type_term(f: &ast::ObjectFilter, depth: usize) -> Result<TypeTerm, Failure> {
     }
     let kind = |s: &str| match s {
         "creature" => Ok(CardKind::Creature),
+        "kindred" => Ok(CardKind::Kindred),
         "artifact" => Ok(CardKind::Artifact),
         "enchantment" => Ok(CardKind::Enchantment),
         "instant" => Ok(CardKind::Instant),
@@ -1133,6 +1134,12 @@ pub(crate) fn lower_filter_for(
             "untapped" => Atom::Untapped,
             "attacking" => Atom::Attacking,
             "modified" => Atom::Modified,
+            "goaded" => Atom::Designated {
+                designation: kir::ObjectDesignation::Goaded,
+            },
+            "monstrous" => Atom::Designated {
+                designation: kir::ObjectDesignation::Monstrous,
+            },
             other => return Err(operand("filter", format!("status:{other}"))),
         });
     }
@@ -2158,7 +2165,6 @@ pub(crate) fn lower_creature_token(
     // recipe rejects under the modifier's name.
     for (field, present) in [
         ("name", name.is_some()),
-        ("abilities", abilities.is_some()),
         ("attacking", attacking.is_some()),
         ("attacking_defender", attacking_defender.is_some()),
         ("blocking", blocking.is_some()),
@@ -2244,7 +2250,28 @@ pub(crate) fn lower_creature_token(
         })
         .collect::<Result<Vec<_>, _>>()?
         .concat();
+    let mut static_abilities = vec![];
+    for grant in abilities.iter().flatten() {
+        let ast::GainedAbility::Quoted(quoted) = grant else {
+            return Err(operand("token", "abilities"));
+        };
+        let ast::Ability::Static(ability) = &*quoted.ability else {
+            return Err(operand("token", "abilities"));
+        };
+        let ast::StaticEffect::CrewContribution(x) = &*ability.effect else {
+            return Err(operand("token", "abilities"));
+        };
+        let contribution = crate::rules::cost_contribution(x, true)?;
+        static_abilities.push(mtg_contracts::StaticAbility {
+            functioning_zone: mtg_contracts::FunctioningZone::Battlefield,
+            effect: kir::StaticEffect::Rule {
+                rule: kir::StaticRule::CostContribution { contribution },
+                condition: None,
+            },
+        });
+    }
     let token = CreatureToken {
+        static_abilities,
         additional_types,
         colors,
         subtypes: subtypes.clone(),
@@ -2326,6 +2353,22 @@ pub(crate) fn bind_optional_target_group(
         return Err(operand("target", "up_to"));
     }
     let (domain, filter) = lower_target_filter(filter, None)?;
+    optional_targets(program, slots, selection, count, domain, filter)?;
+    Ok(Some(count))
+}
+
+/// CR 115.3: counted optional targets, whether explicit or defined by an action.
+pub(crate) fn optional_targets(
+    program: &mut SpellProgram,
+    slots: &mut BTreeMap<String, u32>,
+    selection: &str,
+    count: u32,
+    domain: TargetDomain,
+    filter: PermanentFilter,
+) -> Result<(), Failure> {
+    if !(1..=7).contains(&count) || !program.targets.is_empty() {
+        return Err(operand("target", "up_to"));
+    }
     for index in 0..count {
         let identity = if index == 0 {
             selection.to_owned()
@@ -2336,7 +2379,7 @@ pub(crate) fn bind_optional_target_group(
         program.targets[slot as usize].filter = Some(filter.clone());
         program.targets[slot as usize].announcement.optional = true;
     }
-    Ok(Some(count))
+    Ok(())
 }
 
 /// CR 601.2c, 608.2b: the permanent criteria of a target. `types` lists
@@ -2519,11 +2562,6 @@ pub(crate) fn lower_target_filter(
             object: kir::Ref::Source,
         }),
         Some(false) => return Err(operand("target_filter", "other:false")),
-    }
-    // CR 205.3d: kindred is outside the admitted type universe. A creature
-    // subtype, or a disjunction of creature subtypes, requires a creature.
-    if types.is_empty() && requires_creature(&atoms) {
-        types.push(CardKind::Creature);
     }
     // CR 115.4: an untyped "another target" is a damage recipient.
     if types.is_empty()
@@ -2824,6 +2862,12 @@ fn status_atom(status: &str) -> Result<Atom, Failure> {
         "attacking" => Atom::Attacking,
         "blocking" => Atom::Blocking,
         "modified" => Atom::Modified,
+        "goaded" => Atom::Designated {
+            designation: kir::ObjectDesignation::Goaded,
+        },
+        "monstrous" => Atom::Designated {
+            designation: kir::ObjectDesignation::Monstrous,
+        },
         other => return Err(operand("target_filter", format!("status:{other}"))),
     })
 }
@@ -2903,14 +2947,6 @@ fn target_characteristic_atoms(
         }
     }
     Ok(())
-}
-
-fn requires_creature(atoms: &[Atom]) -> bool {
-    atoms.iter().any(|atom| match atom {
-        Atom::Subtype { subtype } => kir::is_creature_subtype(subtype),
-        Atom::AnyOf { alternatives } => alternatives.iter().all(|pred| requires_creature(&pred.0)),
-        _ => false,
-    })
 }
 
 /// A verb's requirement on an announced object or attached host. The
@@ -3916,6 +3952,7 @@ pub(crate) fn object_counter_kind(name: &str) -> Result<kir::CounterKind, Failur
         }),
         "stun" => Ok(kir::CounterKind::Stun),
         "lore" => Ok(kir::CounterKind::Lore),
+        "time" => Ok(kir::CounterKind::Time),
         name if kir::plain_counter_name(name) => Ok(kir::CounterKind::Named { name: name.into() }),
         _ => Err(unsupported(
             "effects.steps",

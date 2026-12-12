@@ -45,7 +45,7 @@ impl RulesTxn {
     pub(super) fn static_predicate(
         &self,
         filter: &Pred,
-        holder: Holder<'_>,
+        holder: Holder,
         target: &Object,
         characteristics: &Characteristics,
         controller: PlayerId,
@@ -57,7 +57,7 @@ impl RulesTxn {
     pub(super) fn static_atom(
         &self,
         atom: &Atom,
-        holder: Holder<'_>,
+        holder: Holder,
         target: &Object,
         characteristics: &Characteristics,
         controller: PlayerId,
@@ -84,7 +84,7 @@ impl RulesTxn {
     pub(in crate::engine) fn declaration_predicate(
         &self,
         filter: &Pred,
-        holder: Holder<'_>,
+        holder: Holder,
         target: &Object,
         characteristics: &Characteristics,
         keywords: &[KeywordAbility],
@@ -473,8 +473,9 @@ impl RulesTxn {
     pub(in crate::engine) fn player_keywords(
         &self,
         player: PlayerId,
+        sources: Option<&[CardId]>,
     ) -> Result<Vec<KeywordAbility>, String> {
-        player_keywords(self, player)
+        player_keywords(self, player, sources)
     }
 
     /// CR 101.2: whether `player` can't take `action` now. Every place the
@@ -587,9 +588,11 @@ fn resolved_effect_changes(
     object: ObjectId,
 ) -> impl Iterator<Item = (&ResolvedEffect, u32, &ResolvedChange)> {
     // CR 611.2c, 400.7a: a resolved change reaches a spell it named.
-    let present = txn
-        .current(object)
-        .is_ok_and(|o| o.present_on_battlefield() || o.zone == Zone::Stack);
+    let present = txn.current(object).is_ok_and(|o| {
+        o.present_on_battlefield()
+            || o.zone == Zone::Stack
+            || (o.zone == Zone::Exile && o.exiled_face_down.is_none())
+    });
     txn.state
         .rules
         .effects
@@ -623,34 +626,59 @@ fn static_player(
     }
 }
 
-/// Whose filter is read: "you" (CR 109.5) and the object the filter's
-/// source atoms name. A static ability's holder is its source, and "you"
-/// is that source's current controller. A resolved effect's holder has
-/// only the player saved as it was created, so its source atoms match
-/// nothing; the checker admits none there.
+/// CR 109.5, 601.2e: the source facts a filter reads. A cast permission
+/// binds these at proposal. A resolved effect only binds “you”.
 #[derive(Clone, Copy)]
-pub(in crate::engine) struct Holder<'a> {
+pub(in crate::engine) struct Holder {
     you: PlayerId,
-    source: Option<&'a Object>,
+    source: Option<ObjectId>,
+    selection: Option<EntrySelection>,
+    attached_to: Option<ObjectId>,
 }
 
-impl<'a> Holder<'a> {
-    pub(in crate::engine) fn of(source: &'a Object) -> Self {
+impl Holder {
+    pub(in crate::engine) fn of(source: &Object) -> Self {
         Self {
-            you: source.controller,
+            attached_to: source.attached_to.and_then(AttachmentHost::object),
+            // CR 108.4a, 109.5: a graveyard card has no controller.
+            ..Self::permission(
+                match source.zone {
+                    Zone::Graveyard { owner } => owner,
+                    _ => source.controller,
+                },
+                source.id,
+                source.entry_selection,
+            )
+        }
+    }
+
+    pub(in crate::engine) fn permission(
+        you: PlayerId,
+        source: ObjectId,
+        selection: Option<EntrySelection>,
+    ) -> Self {
+        Self {
+            you,
             source: Some(source),
+            selection,
+            attached_to: None,
         }
     }
 
     pub(in crate::engine) fn resolved(you: PlayerId) -> Self {
-        Self { you, source: None }
+        Self {
+            you,
+            source: None,
+            selection: None,
+            attached_to: None,
+        }
     }
 }
 
 fn static_predicate(
     txn: &RulesTxn,
     filter: &Pred,
-    holder: Holder<'_>,
+    holder: Holder,
     target: &Object,
     characteristics: &Characteristics,
     controller: PlayerId,
@@ -666,7 +694,7 @@ fn static_predicate(
 fn static_atom(
     txn: &RulesTxn,
     atom: &Atom,
-    holder: Holder<'_>,
+    holder: Holder,
     target: &Object,
     characteristics: &Characteristics,
     controller: PlayerId,
@@ -686,11 +714,11 @@ fn static_atom(
         // CR 201.2, 613.1a: names are copiable values, settled in layer 1.
         Atom::Named { name } => txn.object_names(target)?.contains(&name.as_str()),
         Atom::NotNamed { name } => !txn.object_names(target)?.contains(&name.as_str()),
-        Atom::SourceChosenColor {} => holder.source.is_some_and(|source| matches!(source.entry_selection,
-                Some(EntrySelection::Color { color }) if characteristics.colors.contains(&color))),
+        Atom::SourceChosenColor {} => matches!(holder.selection,
+                Some(EntrySelection::Color { color }) if characteristics.colors.contains(&color)),
         // CR 205.3: a source-linked type choice is read through the one
         // membership mapping a resolution choice uses.
-        Atom::SourceChosenCreatureType {} => match holder.source.and_then(|source| source.entry_selection) {
+        Atom::SourceChosenCreatureType {} => match holder.selection {
             Some(EntrySelection::CreatureType { kind }) => {
                 match (mtg_contracts::kir::ChosenValue::CreatureType { kind }).atom(false) {
                     Some(atom) => txn.static_atom(&atom, holder, target, characteristics, controller)?,
@@ -719,6 +747,10 @@ fn static_atom(
             .is_some_and(|history| txn.static_player(player, holder.you, history.owner)),
         Atom::Token => txn.state.rules.tokens.contains_key(&target.id.card),
         Atom::NotToken => !txn.state.rules.tokens.contains_key(&target.id.card),
+        Atom::Designated {designation}=>match designation {
+            mtg_contracts::kir::ObjectDesignation::Monstrous=>target.designations.monstrous,
+            _=>txn.object_designations(target)?.has(*designation),
+        },
         Atom::Tapped => target.tapped,
         Atom::Untapped => !target.tapped,
         Atom::Attacking => txn
@@ -738,17 +770,17 @@ fn static_atom(
         } => static_compare(&target.counters_of(counter.as_ref()), *cmp, value),
         Atom::Modified => txn.is_modified(target, controller)?,
         Atom::IsNot { object } => {
-            *object == Ref::Source && holder.source.is_some_and(|source| source.id != target.id)
+            *object == Ref::Source && holder.source.is_some_and(|source| source != target.id)
         }
         // CR 301.5, 303.4: the object the source is attached to.
         Atom::Is {
             object: Ref::AttachedTo,
-        } => holder.source.is_some_and(|source| source.is_attached_to(target.id)),
+        } => holder.attached_to == Some(target.id),
         // CR 301.5a, 303.4b: a permanent attached to the source; the
         // checker admits this host in a static's own Exists and, with the
         // next host, at the top of a battlefield count.
         Atom::AttachedTo { host: Ref::Source } => {
-            holder.source.is_some_and(|source| target.is_attached_to(source.id))
+            holder.source.is_some_and(|source| target.is_attached_to(source))
         }
         // CR 301.5, 303.4: a permanent attached to the object the source is
         // attached to ("each Equipment attached to equipped creature"); an
@@ -756,9 +788,7 @@ fn static_atom(
         Atom::AttachedTo {
             host: Ref::AttachedTo,
         } => holder
-            .source
-            .and_then(|source| source.attached_to)
-            .and_then(AttachmentHost::object)
+            .attached_to
             .is_some_and(|host| target.is_attached_to(host)),
         Atom::AnyOf { alternatives } => {
             for p in alternatives {
@@ -806,7 +836,7 @@ fn declaration_matches(
 fn declaration_predicate(
     txn: &RulesTxn,
     filter: &Pred,
-    holder: Holder<'_>,
+    holder: Holder,
     target: &Object,
     characteristics: &Characteristics,
     keywords: &[KeywordAbility],
@@ -1410,7 +1440,7 @@ fn static_changes_bound<'a>(
     };
     let mut type_layer = None;
     let mut matching = Vec::new();
-    for (source, key, effect) in txn.indexed_battlefield_statics(sources) {
+    for (source, key, effect) in txn.indexed_statics(sources, layer == Layer::Ability) {
         let StaticEffect::Continuous {
             affects,
             changes,
@@ -1457,18 +1487,14 @@ fn static_changes_bound<'a>(
             }
         };
         if member {
+            let timestamp = source
+                .keyword_timestamp
+                .ok_or("missing continuous source timestamp")?;
             matching.extend(
                 (0u32..)
                     .zip(changes)
                     .filter(|(_, c)| c.layer() == layer)
-                    .map(|(index, change)| {
-                        (
-                            source.keyword_timestamp.unwrap_or(0),
-                            (key, index),
-                            change,
-                            affects.member(),
-                        )
-                    }),
+                    .map(|(index, change)| (timestamp, (key, index), change, affects.member())),
             );
         }
     }
@@ -1717,9 +1743,13 @@ fn player_restrictions(
     Ok(actions)
 }
 
-fn player_keywords(txn: &RulesTxn, player: PlayerId) -> Result<Vec<KeywordAbility>, String> {
+fn player_keywords(
+    txn: &RulesTxn,
+    player: PlayerId,
+    sources: Option<&[CardId]>,
+) -> Result<Vec<KeywordAbility>, String> {
     let objects = txn
-        .live_static_rules(txn.battlefield_statics(None)?, |r| {
+        .live_static_rules(txn.battlefield_statics(sources)?, |r| {
             matches!(r, StaticRule::PlayerKeywords { .. })
         })?
         .into_iter()
@@ -1733,17 +1763,20 @@ fn player_keywords(txn: &RulesTxn, player: PlayerId) -> Result<Vec<KeywordAbilit
                 StaticEffect::Rule { rule, .. } => Some((emblem.owner, rule)),
                 _ => None,
             });
-    Ok(objects
-        .chain(emblems)
-        .filter_map(|(you, rule)| match rule {
-            StaticRule::PlayerKeywords {
-                player: who,
-                keywords,
-            } if txn.static_player(who, you, player) => Some(keywords.clone()),
-            _ => None,
-        })
-        .flatten()
-        .collect())
+    let mut abilities = Vec::new();
+    for (you, rule) in objects.chain(emblems) {
+        if let StaticRule::PlayerKeywords {
+            player: who,
+            keywords,
+        } = rule
+            && txn.static_player(who, you, player)
+        {
+            abilities.extend_from_slice(keywords);
+        }
+    }
+    abilities.sort_unstable();
+    abilities.dedup();
+    Ok(abilities)
 }
 
 fn player_restricted(

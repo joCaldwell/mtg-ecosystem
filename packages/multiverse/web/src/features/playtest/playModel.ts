@@ -1,4 +1,4 @@
-import { blockingBadge, commanderDamageBadge, commanderTaxMark, damageBadge, handBadge, counterBadge as sharedCounterBadge, exiledFaceDown, facePair, foretoldMark, printedStats, withPlayerAttachments } from "@multiverse/game-ui/badges";
+import { blockingBadge, commanderDamageBadge, commanderTaxMark, damageBadge, handBadge, playerKeywordBadge, counterBadge as sharedCounterBadge, exiledFaceDown, facePair, foretoldMark, printedStats, withPlayerAttachments } from "@multiverse/game-ui/badges";
 import type { PlayBadge, PlayCard, PlayEffect, PlayEffectMark, PlayFace, PlayIconName, PlayLane, PlayPile, PlaySeat, PlayTableModel, PlayZone } from "@multiverse/game-ui";
 import type { PlaytestView, TableCard, TableObject, TableRow, Zone } from "../../api/client.ts";
 import { ROW_LABELS, ZONE_LABELS, faceOf } from "../../domain/table.ts";
@@ -157,11 +157,11 @@ export function playerState(view: PlaytestView, seat: number) {
   const f = view.session.frame;
   if (seat === 0) {
     const p = f.player ?? { counters: {}, monarch: false, initiative: false, top_revealed: false, commander_damage: {} };
-    return { name: "You", life: f.life, counters: p.counters, mana: p.mana ?? {}, monarch: p.monarch, initiative: p.initiative,
+    return { name: "You", life: f.life, counters: p.counters, keywords: p.keywords ?? [], mana: p.mana ?? {}, monarch: p.monarch, initiative: p.initiative,
       top_revealed: p.top_revealed, commander_damage: p.commander_damage ?? {}, defeated_turn: null as number | null };
   }
   const o = opponentsOf(view)[seat - 1]!;
-  return { name: o.name, life: o.life, counters: o.counters, mana: o.mana ?? {}, monarch: o.monarch, initiative: o.initiative,
+  return { name: o.name, life: o.life, counters: o.counters, keywords: o.keywords ?? [], mana: o.mana ?? {}, monarch: o.monarch, initiative: o.initiative,
     top_revealed: o.top_revealed, commander_damage: o.commander_damage, defeated_turn: o.defeated_turn };
 }
 
@@ -439,6 +439,7 @@ export function buildModel(view: PlaytestView, options: ModelOptions): PlayTable
       tone: seat,
       life: p.life,
       counters: counters(seat, live),
+      keywords: p.keywords.map(playerKeywordBadge),
       pool: { mana: p.mana },
       damage: damageOn(seat, live),
       designations: designations(seat),
@@ -475,6 +476,7 @@ export function buildModel(view: PlaytestView, options: ModelOptions): PlayTable
       ...commanderOf(side),
       life: me.life,
       counters: counters(side, options.playing),
+      keywords: me.keywords.map(playerKeywordBadge),
       // Kept by hand: the playtester never empties a pool (CR 106.4 is the player's to apply).
       pool: { mana: me.mana },
       designations: designations(side),

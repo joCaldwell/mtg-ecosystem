@@ -85,7 +85,7 @@ pub struct Object {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(in crate::engine) keyword_timestamp: Option<u64>,
     /// CR 613.7m: the relative order of objects timestamped together, fixed
-    /// when the timestamp is assigned: the controller's APNAP position then.
+    /// when assigned by the controller's APNAP position (owner in a graveyard).
     #[serde(default, skip_serializing_if = "is_zero_rank")]
     pub(in crate::engine) keyword_rank: u8,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -104,7 +104,7 @@ pub struct Object {
     pub loyalty_counters: Quantity,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub loyalty_used_turn: Option<u64>,
-    /// CR 122.1, 613.7c: the other counter kinds on this permanent, each
+    /// CR 122.1, 613.7c: the other counter kinds on this object, each
     /// positive, in kind order. A zone change starts a new object without
     /// them (CR 122.2, 400.7).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -147,6 +147,11 @@ pub struct Object {
     pub controller: PlayerId,
     pub default_controller: PlayerId,
     pub zone: Zone,
+    #[serde(
+        default,
+        skip_serializing_if = "mtg_view::ObjectDesignations::is_empty"
+    )]
+    pub designations: mtg_view::ObjectDesignations,
     pub tapped: bool,
 }
 impl StackInstance {
@@ -308,6 +313,11 @@ impl Object {
     }
     pub fn present_on_battlefield(&self) -> bool {
         self.zone == Zone::Battlefield && self.phased_out.is_none()
+    }
+    /// CR 122.1, 702.62a: a permanent, or a card in exile, can have
+    /// counters put on or removed from it.
+    pub(in crate::engine) fn holds_counters(&self) -> bool {
+        self.present_on_battlefield() || self.zone == Zone::Exile
     }
     /// CR 701.27a, 712.6c-d: the face that is up.
     pub fn face(&self) -> CardFace {

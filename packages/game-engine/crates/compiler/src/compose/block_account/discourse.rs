@@ -552,9 +552,9 @@ impl Walker<'_> {
         {
             return Ok(false);
         }
-        // CR 700.2: another mode's objects are not this mode's.
-        let (option, _) = mode_split(path);
-        let (at_option, _) = mode_split(at);
+        // CR 700.2, 706.3a: only the chosen mode or row supplies objects.
+        let (option, _) = instruction_scope(path);
+        let (at_option, _) = instruction_scope(at);
         if !at_option.is_empty() && at_option != option {
             return Ok(false);
         }
@@ -580,6 +580,15 @@ impl Walker<'_> {
             {
                 return Ok(false);
             }
+        }
+        // CR 701.3a: the two sides of "attach ... to it" cannot
+        // name each other. Resolve the host from the preceding discourse.
+        if anaphor.it
+            && let Some(step) = path.strip_suffix("/to")
+            && at.strip_prefix(step) == Some("/what")
+            && matches!(self.paths.effect(step), Some(ast::Effect::Attach(_)))
+        {
+            return Ok(false);
         }
         // "It deals 3 damage to target opponent and 3 damage to …": a
         // recipient is not a later instruction's damage source "it"; "that
@@ -863,6 +872,12 @@ impl Walker<'_> {
                         if each.filter.cls == Some(ast::ObjectFilterCls::Spell)
                 );
         }
+        // CR 608.2f: "its controller" names the member of this loop.
+        if let Some(step) = at.strip_suffix("/each") {
+            return matches!(self.paths.effect(step), Some(ast::Effect::ForEach(_)))
+                && matches!(self.paths.object(at), Some(ast::ObjectRef::Each(_)))
+                && path.strip_prefix(step) == Some("/effects/0/steps/0/who/of");
+        }
         // CR 120.3, 608.2h: an instruction whose damage source is "each"
         // object is dealt by every member, each with its own amount and
         // recipients, so its other operands read the member dealing it.
@@ -938,8 +953,8 @@ impl Walker<'_> {
         grouped: bool,
     ) -> Proof<Option<Referent>> {
         let path = anaphor.path;
-        let (_, at_local) = mode_split(at);
-        let (_, path_local) = mode_split(path);
+        let (_, at_local) = instruction_scope(at);
+        let (_, path_local) = instruction_scope(path);
         // "Where X is ..." defines an amount of its own sentence's
         // instructions, which have not acted yet.
         let binding = path_local.split('/').nth(3) == Some("bindings");
@@ -1513,6 +1528,15 @@ impl Walker<'_> {
                 return Ok(());
             }
         }
+        let set = parent
+            .strip_suffix("/filter")
+            .and_then(|object| Some((object, recipient_filter(self.paths.object(object)?)?)));
+        if let Some((object, filter)) = set
+            && self.source_is_only_set_antecedent(object, filter)
+        {
+            self.refer(path.to_owned(), source());
+            return Ok(());
+        }
         if self.kind == "spell"
             || !self.permanent
             || self.mentioned
@@ -1527,12 +1551,7 @@ impl Walker<'_> {
             // set ("other creatures gain trample and get +1/+1") names no
             // antecedent.
             if self.kind == "spell"
-                && let Some(object) = parent.strip_suffix("/filter")
-                && let Some(filter) = match self.paths.object(object) {
-                    Some(ast::ObjectRef::All(set)) => Some(&set.filter),
-                    Some(ast::ObjectRef::Each(set)) => Some(&set.filter),
-                    _ => None,
-                }
+                && let Some((object, filter)) = set
                 && let Ok(named) = self.antecedent(&Anaphor {
                     path,
                     it: false,
@@ -1585,6 +1604,62 @@ impl Walker<'_> {
         Ok(())
     }
 
+    /// CR 113.7, 608.2c: repeated "other" sets can share the ability's
+    /// source without sharing their filters. An earlier set controlled by
+    /// the opposing side cannot supply a member of this set either.
+    fn source_is_only_set_antecedent(&self, object: &str, filter: &ast::ObjectFilter) -> bool {
+        use ast::ObjectFilterControl::{NotYou, Opponent, You};
+        let Some(step) = step_of(object) else {
+            return false;
+        };
+        if !self.permanent
+            || !matches!(self.kind, "activated" | "triggered")
+            || self.left
+            || self.moved
+            || !self.introduced.is_empty()
+            || !self.moves.is_empty()
+            || self
+                .named
+                .iter()
+                .any(|(named, _)| matches!(named, Named::Produced { .. }))
+            || object.strip_prefix(step) != Some("/what")
+            || filter.zone.is_some()
+        {
+            return false;
+        }
+        self.source_uncontested(object, |at| {
+            if at == object {
+                return true;
+            }
+            // CR 603.4: a condition can name the triggered source by its
+            // event role ("when this enters, if you cast it ...").
+            if self.out.iter().any(|entry| {
+                matches!(entry, RefEntry::Ref(row)
+                if row.path == at && matches!(&*row.r#ref, ResolvedRef::EventObject(event)
+                    if self.is_event_source(event)))
+            }) {
+                return true;
+            }
+            let Some(prior) = step_of(at) else {
+                return false;
+            };
+            if prior == step || at.strip_prefix(prior) != Some("/what") {
+                return false;
+            }
+            let Some(earlier) = self.paths.object(at).and_then(recipient_filter) else {
+                return false;
+            };
+            let exclusion = format!("{at}/filter/other");
+            self.out.iter().any(|entry| {
+                matches!(entry, RefEntry::Ref(row)
+                if row.path == exclusion && matches!(*row.r#ref, ResolvedRef::Source(_)))
+            }) || matches!(
+                (&earlier.control, &filter.control),
+                (Some(Opponent | NotYou), Some(You)) | (Some(You), Some(Opponent | NotYou))
+            )
+        })
+    }
+
     /// CR 109.1, 113.7a, 201.5: the permanent's ability identifies its
     /// source. After excluding any competing antecedent, that is the object
     /// "another target" excludes at announcement (CR 601.2c, 602.2b).
@@ -1627,6 +1702,13 @@ impl Walker<'_> {
         {
             return false;
         }
+        self.source_uncontested(object, |at| {
+            matches!(self.paths.object(at), Some(ast::ObjectRef::Target(_)))
+                && self.paths.selection_id(at) == Some(own)
+        })
+    }
+
+    fn source_uncontested(&self, object: &str, recipient: impl Fn(&str) -> bool) -> bool {
         // A non-target antecedent may still own the exclusion. For example,
         // Farrel's Mantle names the enchanted attacker, whose damage goes to
         // another creature. Excluding the Aura would admit that attacker.
@@ -1637,15 +1719,22 @@ impl Walker<'_> {
             }
             match object_evidence::reference(self.paths, at) {
                 None | Some(object_evidence::Reference::Source) => true,
-                Some(object_evidence::Reference::Object(ast::ObjectRef::Target(_))) => {
-                    self.paths.selection_id(at) == Some(own)
-                }
+                Some(object_evidence::Reference::Object(_)) if recipient(at) => true,
                 _ => self.out.iter().any(|entry| {
                     matches!(entry, RefEntry::Ref(row) if row.path == at
                         && matches!(*row.r#ref, ResolvedRef::Source(_)))
                 }),
             }
         })
+    }
+}
+
+/// The membership test of an "all" or "each" recipient set.
+fn recipient_filter(object: &ast::ObjectRef) -> Option<&ast::ObjectFilter> {
+    match object {
+        ast::ObjectRef::All(set) => Some(&set.filter),
+        ast::ObjectRef::Each(set) => Some(&set.filter),
+        _ => None,
     }
 }
 

@@ -617,6 +617,39 @@ impl Walk<'_, '_, '_> {
     fn read_leaf(&self, cond: &Cond) -> Result<Option<bool>, String> {
         let txn = self.txn;
         Ok(match (self.ctx, cond) {
+            // CR 400.7, 603.4, 702.26b: no LKI for existence.
+            (
+                CondCtx::Trigger(read),
+                Cond::Exists {
+                    set:
+                        SetExpr::One {
+                            object: Ref::Source,
+                        },
+                },
+            ) => Some(
+                txn.current(read.source)
+                    .is_ok_and(|o| o.phased_out.is_none()),
+            ),
+            (
+                CondCtx::Static { source, .. },
+                Cond::Satisfies {
+                    object: Ref::Source,
+                    ..
+                },
+            ) => Some(source.designations.monstrous),
+            (
+                CondCtx::Resolution { .. },
+                Cond::Satisfies {
+                    object: Ref::Source,
+                    ..
+                },
+            ) => {
+                let id = txn.entry(txn.kernel_root()?.stack_id)?.source_id()?;
+                Some(
+                    txn.current(id)
+                        .is_ok_and(|o| o.present_on_battlefield() && o.designations.monstrous),
+                )
+            }
             (CondCtx::Static { source, types }, Cond::Exists { set }) => {
                 Some(txn.static_count(source, set, *types)? > 0)
             }
@@ -692,7 +725,9 @@ impl Walk<'_, '_, '_> {
                     filter,
                 },
             ) => match txn.current(read.source) {
-                Ok(o) if o.present_on_battlefield() => Some(
+                // CR 702.62a: an ability that functions in exile reads its
+                // card there, the same object while it stays exiled.
+                Ok(o) if o.present_on_battlefield() || o.zone == Zone::Exile => Some(
                     query::matches_pred(&txn.object_facts(o), read.controller, filter) == Tri::Yes,
                 ),
                 _ if read.stage == TriggerStage::Resolution
@@ -724,6 +759,31 @@ impl Walk<'_, '_, '_> {
                     query::matches_pred(&txn.object_facts(o), *controller, filter) == Tri::Yes
                 })
             }),
+            // CR 611.2b, 400.7a: "until you lose control of it" reads the
+            // one captured recipient still the same object: the spell, then
+            // the permanent it became. None remains once it is gone (a
+            // countered spell), and the effect ends.
+            (
+                CondCtx::Effect {
+                    controller,
+                    recipients,
+                    ..
+                },
+                Cond::Satisfies {
+                    object: Ref::Recipient,
+                    filter,
+                },
+            ) => {
+                let mut live = recipients.iter().filter_map(|id| txn.current(*id).ok());
+                Some(match (live.next(), live.next()) {
+                    // CR 702.26f: phasing preserves the incarnation but
+                    // ends a duration tracking the absent permanent.
+                    (Some(o), None) if o.zone == Zone::Stack || txn.duration_battlefield(o.id) => {
+                        query::matches_pred(&txn.object_facts(o), *controller, filter) == Tri::Yes
+                    }
+                    _ => false,
+                })
+            }
             // CR 506.4, 208.1: the source's own current facts.
             (
                 CondCtx::Activation {
@@ -742,6 +802,25 @@ impl Walk<'_, '_, '_> {
                 query::matches_pred(&txn.object_facts(txn.current(*source)?), *player, filter)
                     == Tri::Yes,
             ),
+            // CR 603.12, 608.2h: use the same last battlefield appearance
+            // as the resolving ability's characteristic amounts.
+            (
+                CondCtx::Resolution { .. },
+                Cond::Satisfies {
+                    object:
+                        Ref::EventObject {
+                            role: role @ mtg_contracts::kir::EventObjectRole::Sacrificed,
+                        },
+                    filter,
+                },
+            ) => {
+                let entry = txn.entry(txn.kernel_root()?.stack_id)?;
+                let facts = entry.kind.event_binding()?.measured_object(txn, *role);
+                facts.map(|facts| {
+                    query::matches_pred(&txn.frozen_event_fact(&facts), entry.controller, filter)
+                        == Tri::Yes
+                })
+            }
             // CR 608.2h: the bound target incarnation (never its successor,
             // CR 400.7), read as it is now while it exists, otherwise from
             // the facts the step that moved it recorded just before the

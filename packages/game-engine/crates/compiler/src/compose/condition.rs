@@ -936,6 +936,12 @@ fn source_status(status: &ast::ConditionStatus) -> Option<Atom> {
         return None;
     }
     match status.as_str() {
+        "monstrous" => Some(Atom::Designated {
+            designation: kir::ObjectDesignation::Monstrous,
+        }),
+        "goaded" => Some(Atom::Designated {
+            designation: kir::ObjectDesignation::Goaded,
+        }),
         "attacking" => Some(Atom::Attacking),
         "blocking" => Some(Atom::Blocking),
         "tapped" => Some(Atom::Tapped),
@@ -1069,4 +1075,16 @@ pub(crate) fn counter_comparison(
         }
         _ => None,
     }
+}
+
+/// CR 400.7d, 601.2a: "you cast it from your hand" on this entrant.
+pub(crate) fn own_hand_cast(cast: &ast::ConditionWasCast) -> bool {
+    matches!(cast.what.as_ref(), ast::ObjectRef::It(_))
+        && matches!(cast.by.as_deref(), Some(ast::PlayerRef::You(_)))
+        && cast
+            .from
+            .as_deref()
+            .is_some_and(|zone| is_zone(zone, ast::Zone::Hand, true))
+        && cast.not_from.is_none()
+        && cast.when.is_none()
 }

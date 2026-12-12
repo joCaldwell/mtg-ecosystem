@@ -24,6 +24,7 @@ pub(super) fn parse(line: &str, adventure: bool) -> Result<ParsedTypes, Failure>
                 continue;
             }
             "World" => return Err(unsupported("source.type_line.supertype", word)),
+            "Kindred" => CardKind::Kindred,
             "Artifact" => CardKind::Artifact,
             "Creature" => CardKind::Creature,
             "Enchantment" => CardKind::Enchantment,
@@ -49,7 +50,16 @@ pub(super) fn parse(line: &str, adventure: bool) -> Result<ParsedTypes, Failure>
     .into_iter()
     .find(|k| types.contains(k))
     .ok_or_else(|| invalid("source.type_line", "missing card type"))?;
-    if (types.len() > 1
+    // CR 308.1: Kindred is always additional. Its other type selects
+    // the ordinary spell or permanent program.
+    if types.contains(&CardKind::Kindred) {
+        if types.len() != 2 || !kind.accepts_kindred() {
+            return Err(unsupported(
+                "source.type_line",
+                "unsupported kindred combination",
+            ));
+        }
+    } else if (types.len() > 1
         && (types.contains(&CardKind::Instant) || types.contains(&CardKind::Sorcery)))
         || (types.len() > 1 && types.contains(&CardKind::Planeswalker))
         || (types.contains(&CardKind::Creature) && types.contains(&CardKind::Land))

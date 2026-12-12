@@ -225,6 +225,7 @@ enum PaymentAction {
 
 #[derive(Default)]
 struct PaymentAttempt {
+    reserved_energy: Option<Quantity>,
     action: Option<PaymentAction>,
     exclude: Option<ObjectHandle>,
     announced_cost: Option<ManaCost>,
@@ -235,6 +236,7 @@ impl PaymentAttempt {
     fn next_priority(&mut self, view: &mtg_core::PermittedView) {
         self.action = None;
         self.exclude = None;
+        self.reserved_energy = None;
         self.announced_cost = None;
         if self.turn != view.turn.number {
             self.turn = view.turn.number;
@@ -327,7 +329,8 @@ pub(crate) fn plan_attacks(
     let required = |n: usize| {
         slots[n].min > 0
             || rules.iter().any(
-                |r| matches!(r, JointRule::Filled { slots, .. } if slots.contains(&(n as u32))),
+                |r| matches!(r, JointRule::Filled { slots, .. } if slots.contains(&(n as u32)))
+                    || matches!(r,JointRule::Maximize{edges} if edges.iter().any(|e| e.slot as usize==n && e.weight>0)),
             )
     };
     let mut picks = vec![vec![]; slots.len()];
@@ -487,6 +490,7 @@ impl Strategy<'_> {
                                 None,
                                 &[],
                                 &[mana_policy::FundingQuote {
+                                    reserved_energy: None,
                                     cost: &cost,
                                     reserved: &[],
                                 }],
@@ -556,7 +560,8 @@ impl Strategy<'_> {
             (
                 Reason::ChooseValue {
                     kind:
-                        mtg_contracts::kir::ValueKind::CardType
+                        mtg_contracts::kir::ValueKind::CounterKind
+                        | mtg_contracts::kir::ValueKind::CardType
                         | mtg_contracts::kir::ValueKind::Instruction
                         | mtg_contracts::kir::ValueKind::Vote,
                 },
@@ -716,10 +721,12 @@ impl Strategy<'_> {
                             &pool.restricted,
                             &[
                                 mana_policy::FundingQuote {
+                                    reserved_energy: self.memory.payment.reserved_energy.as_ref(),
                                     cost: &due,
                                     reserved: &reserved,
                                 },
                                 mana_policy::FundingQuote {
+                                    reserved_energy: self.memory.payment.reserved_energy.as_ref(),
                                     cost,
                                     reserved: &[],
                                 },

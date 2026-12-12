@@ -32,6 +32,7 @@ mod declared_this_turn;
 mod detain;
 mod dice_and_random_picks;
 mod doubled_pt;
+mod energy;
 mod entry_costs;
 mod entry_x;
 mod evaluated_moves;

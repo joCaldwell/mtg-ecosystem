@@ -138,6 +138,27 @@ fn aura_granted_activated_abilities_and_last_known_grantor_state() {
     );
 }
 
+// CR 113.7, 608.2h: "other" excludes the holder. Its power is read on resolution.
+#[test]
+fn other_permanents_exclude_the_ability_holder() {
+    let mut g = setup(
+        &[record!("93e40d56-18fd-42e1-a598-636aab79b836")],
+        "any; 0B Dragon Throne of Tarkir; 0B Grizzly Bears*2; 0B Forest*6; 0H Giant Growth",
+    );
+    exec(&mut g, "use 0 t=1 pay=3,4,5");
+    let activation = act_grant(g.obj(1), grant_of(&g, 0));
+    Driver::action(&mut g, activation);
+    exec(&mut g, "pay 6,7; cast 9; t 1; pay 8; recover; settle_stack");
+    check(&g, "pt 1=5/5; no_kw 1=Trample; pt 2=7/7; has_kw 2=Trample");
+
+    mtg_witness::run(
+        &[record!("69b52907-8aff-4f2a-a391-7d1ab2669b5c")],
+        "any; 0H End-Raze Forerunners; 0B Grizzly Bears; 0B Forest*8",
+        "play 0 pay=2..=9; settle_stack",
+        "pt 0=7/7; pt 1=4/4; has_kw 1=Trample",
+    );
+}
+
 #[test]
 fn granted_equip_crew_and_resolved_effect_grants() {
     // Puresteel Paladin (metalcraft equip {0}) + Kotori (crew 2) both resolve after grantor/count removed.

@@ -115,3 +115,142 @@ fn equipment_timestamps_targeting_skullclamp_protection_and_control_recheck() {
     check(&g, "attach 0=1");
     g.validate_state().unwrap();
 }
+
+/// CR 301.5c–d, 400.7, 603.3a/d, 603.5, 608.2b–d, 701.3, 702.16b–d.
+#[test]
+fn attach_on_resolution() {
+    const PLATING: &str = record!("75564721-e4e9-463a-b49e-f0c7cd6f53a7");
+    const CELL: &str = record!("8b2ba6f8-1060-4167-9941-3ab7bd4e0ca8");
+    const FINESSE: &str = record!("445c46d1-b571-4fe9-92cc-2873242d748f");
+    const FIST: &str = record!("93c2b91d-7d4e-483c-a11f-4a525f881503");
+    const SEASON: &str = record!("01546b7d-a233-4176-8843-d732074dc5b6");
+    const AKROMA: &str = record!("107f204c-9fd3-490d-8887-be63d14fc6a4");
+    const NEXUS: &str = record!("9b2cdbed-c733-409b-b0e4-2c8960c25111");
+    const BLINK: &str = record!("6879f5ce-7a1b-4606-bad1-885779b0d456");
+    mtg_witness::run_cases(&[
+        (
+            "activation and Equip have distinct timing",
+            &[PLATING],
+            "any; step=End; 0B Cranial Plating; 0B Grizzly Bears; 0B Swamp*2",
+            "req; chk can_act 0.1=n; use 0.0 t=1 pay=2,3",
+            "attach 0=1; pt 1=3/2",
+        ),
+        (
+            "Aura activation can change sides",
+            &[CELL],
+            "any; 0H Stasis Cell; 0B Grizzly Bears; 1B Grizzly Bears; 0B Island*9",
+            "play 0 t=1 pay=3..=7; use 0 t=2 pay=8..=11",
+            "attach 0=2; ctrl 0=0",
+        ),
+        (
+            "two targets keep their controllers",
+            &[record!("9b22cc97-003f-4227-acdc-7a0857674b67"), GREAVES],
+            "any; 0H Magnetic Theft; 1B Lightning Greaves; 0B Grizzly Bears; 0B Mountain",
+            "play 0 t=1,2 pay=3",
+            "attach 1=2; ctrl 1=1; ctrl 2=0",
+        ),
+        (
+            "one illegal slot skips the move only",
+            &[FINESSE, PACIFISM, BLINK],
+            "any; 0H Pacifism; 0B Grizzly Bears*2; 0H Aura Finesse; 0H Cloudshift; 0B Plains*3; 0B Island",
+            "play 0 t=1 pay=5,6; play 3 t=0,2 pay=8 prio; play 4 t=2 pay=7",
+            "attach 0=1; hand 0=1",
+        ),
+        (
+            "all targets illegal prevents the draw",
+            &[FINESSE, PACIFISM],
+            "any; 0H Pacifism; 0B Grizzly Bears; 0H Aura Finesse; 0H Lightning Bolt; 0B Plains*2; 0B Island; 0B Mountain",
+            "play 0 t=1 pay=4,5; play 2 t=0,1 pay=6 prio; play 3 t=1 pay=7",
+            "zone 0=G0; hand 0=0",
+        ),
+        (
+            "blinked entrant is a different object",
+            &[
+                record!("e6bcd25d-39b6-4619-8a27-9f3d87f4a17b"),
+                AKROMA,
+                BLINK,
+            ],
+            "any; 0B Hero's Blade; 0H Akroma, Angel of Wrath; 0H Cloudshift; 0B Plains*9",
+            "play 1 pay=3..=10 prio; pass 4; req; play 2 t=1 pay=11 prio; choice; opt n; settle_stack",
+            "attach 0=-",
+        ),
+        (
+            "untargeted shrouded entrant",
+            &[
+                record!("79085dea-8daa-41c0-a975-61e3e6da2e26"),
+                record!("3a105959-dfce-4202-b37f-ae635dfcb30b"),
+            ],
+            "any; 0H Shielded by Faith; 0B Grizzly Bears; 0H Empyrial Archangel; 0B Plains*9; 0B Forest; 0B Island",
+            "play 0 t=1 pay=3..=5; play 2 pay=6..=13 prio; choice; opt y; settle_stack",
+            "attach 0=2; has_kw 2=indestructible",
+        ),
+        (
+            "target before may, entering Equipment distinct from trigger source",
+            &[record!("e3955573-3db5-490e-903e-65e0172a9202"), GREAVES],
+            "any; 0B Hammer of Nazahn; 0H Lightning Greaves; 0B Grizzly Bears; 0B Plains*2",
+            "play 1 pay=3,4 prio; choice; t 2; choice; opt y; settle_stack",
+            "attach 0=-; attach 1=2",
+        ),
+        (
+            "protection prevents the move but both targets are legal",
+            &[
+                record!("8ae3562f-28b7-4462-96ed-be0cf7052ccc"),
+                FIST,
+                AKROMA,
+            ],
+            "any; 0H Kor Outfitter; 0B Barbed Batterfist; 0B Akroma, Angel of Wrath; 0B Plains*2; 0B Grizzly Bears; 0B Forest",
+            "use 1 t=5 pay=6; play 0 pay=3,4 prio; choice; t 1,2; settle_stack",
+            "attach 1=5",
+        ),
+        (
+            "choose legal Equipment at resolution",
+            &[
+                record!("563e9574-3f60-4558-88cb-aaf97caa7515"),
+                NEXUS,
+                AKROMA,
+                FIST,
+                GREAVES,
+                BOOTS,
+            ],
+            "any; 0H Resolute Strike; 0B Akroma, Angel of Wrath; 0B Lightning Greaves; 1B Swiftfoot Boots; 0B Plains; 0B Maskwood Nexus; 0B Barbed Batterfist",
+            "play 0 t=1 pay=4 prio; choice; opt y; req; chk offer_objs=2; recover; pickc 2; settle_stack",
+            "attach 2=1; pt 1=8/8",
+        ),
+        (
+            "untap and pump before subtype test",
+            &[record!("f8961618-ae68-4d13-84eb-8b5464ce4971"), GREAVES],
+            "any; 0H Vow to Erebor; 0B! Grizzly Bears; 0B Lightning Greaves; 0B Plains*2",
+            "play 0 t=1 pay=3,4",
+            "tap 1=n; pt 1=4/4; attach 2=-",
+        ),
+        (
+            "die result attaches the source to the Goblin created in that row",
+            &[record!("61ff247e-a119-4f35-af62-2645d6762bba"), SEASON],
+            "any; seed=7; 0H Goblin Morningstar; 0B Doubling Season; 0B Mountain*2",
+            "play 0 pay=2,3 prio; choice; chk reason=0:ResolveObjectChoice; pickc T1; settle_stack",
+            "tok 0=2; attach 0=T1; pt T1=2/1",
+        ),
+        (
+            "current Equipment controller chooses among multiplied tokens",
+            &[
+                FIST,
+                SEASON,
+                record!("b80d2841-03b0-42d3-ac9b-51e793b1dc24"),
+            ],
+            "any; 0H Barbed Batterfist; 0B Doubling Season; 0B Mountain*2; 1H Word of Seizing; 1B Mountain*5",
+            "play 0 pay=2,3 prio; pass 5; play 4 t=0 pay=5..=9 prio; choice; chk reason=1:ResolveObjectChoice; chk offer_count=2; recover; pickc T0; settle_stack",
+            "tok 0=2; ctrl 0=1; attach 0=T0; pt T0=3/1",
+        ),
+        (
+            "departed Equipment leaves tokens and no choice",
+            &[
+                FIST,
+                SEASON,
+                record!("a7e97fa9-4b72-4548-b854-5be5f18a6f1a"),
+            ],
+            "any; 0H Barbed Batterfist; 0B Doubling Season; 0B Mountain*2; 0H Disenchant; 0B Plains*2",
+            "play 0 pay=2,3 prio; pass 4; req; play 4 t=0 pay=5,6",
+            "tok 0=2; zone 0=G0",
+        ),
+    ]);
+}

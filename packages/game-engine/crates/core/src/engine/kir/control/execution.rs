@@ -1,6 +1,53 @@
 use super::*;
 
+/// CR 118.3, 118.12, 800.4a. The node fixes the price even if the payer
+/// has left. Only a payable cost supplies a debit event.
+fn scalar_payment(
+    txn: &RulesTxn,
+    task: &Task,
+    node: &Node,
+    player: PlayerId,
+) -> Result<(Quantity, Option<ProposedEvent>), String> {
+    let (Node::IfPays { payer, payment, .. } | Node::UnlessPays { payer, payment, .. }) = node
+    else {
+        return Err("missing scalar payment".into());
+    };
+    if txn.control_players(task, payer)? != [player] {
+        return Err("kernel payer differs from its node".into());
+    }
+    match payment {
+        ResolutionCost::PayLife { amount } => {
+            let amount = txn.control_amount(task, amount)?;
+            if amount.is_negative() {
+                return Err("negative kernel life payment".into());
+            }
+            let event = (txn.is_live(player) && txn.can_pay_life(player, &amount)?)
+                .then(|| activation_payment::life_cost_event(player, amount.clone()));
+            Ok((amount, event))
+        }
+        ResolutionCost::RemovePlayerCounters { counter, amount } => {
+            let event = txn.can_pay_counters(player, *counter, amount).then(|| {
+                ProposedEvent::RemovePlayerCounters {
+                    player,
+                    counter: *counter,
+                    amount: amount.clone(),
+                }
+            });
+            Ok((amount.clone(), event))
+        }
+        _ => Err("invalid scalar cost".into()),
+    }
+}
+
 impl RulesTxn {
+    /// CR 118.12. The pending choice stays installed through this one debit.
+    #[inline]
+    pub(in crate::engine) fn accepted_counter_payment(
+        &self,
+    ) -> Result<(BatchCause, EventGroup), String> {
+        accepted_counter_payment(self)
+    }
+
     #[inline]
     pub(in crate::engine) fn validate_kernel_task(
         &self,
@@ -103,6 +150,34 @@ impl RulesTxn {
     }
 }
 
+fn accepted_counter_payment(txn: &RulesTxn) -> Result<(BatchCause, EventGroup), String> {
+    let Frame::Kernel { task } = &txn.state.rules.frame else {
+        return Err("missing payment task".into());
+    };
+    let Stage::Ask(AskKind::ScalarPayment { payer, amount }) = &task.stage else {
+        return Err("missing payment offer".into());
+    };
+    let (node, block) = txn.node_at(task)?;
+    let (price, Some(proposed)) = scalar_payment(txn, task, node, *payer)? else {
+        return Err("unpayable cost".into());
+    };
+    if price != *amount
+        || !txn
+            .state
+            .rules
+            .pending
+            .as_ref()
+            .ok_or("missing payment decision")?
+            .flag(Flag::Accept)?
+    {
+        return Err("payment was not accepted".into());
+    }
+    Ok((
+        txn.instruction_cause(txn.kernel_root()?, block)?,
+        EventGroup::Occurrence { proposed },
+    ))
+}
+
 fn validate_kernel_task(txn: &RulesTxn, task: &Task, depth: usize) -> Result<(), String> {
     let (node, _) = txn.node_at(task)?;
     let root = txn.kernel_root()?;
@@ -169,6 +244,11 @@ fn validate_kernel_task(txn: &RulesTxn, task: &Task, depth: usize) -> Result<(),
         {
             txn.validate_moves(task, progress)
         }
+        (Stage::Step(StepProgress::Transfer { .. }), Node::Do(Verb::TransferCounters { .. }))
+            if txn.specialist_resumes(depth) =>
+        {
+            Ok(())
+        }
         // A specialist transaction holds this saved task as its parent.
         (Stage::Step(StepProgress::Damage { .. } | StepProgress::Counters { .. }), Node::Do(_))
             if txn.specialist_resumes(depth) =>
@@ -188,13 +268,33 @@ fn validate_kernel_task(txn: &RulesTxn, task: &Task, depth: usize) -> Result<(),
             let instruction =
                 &txn.program_for(txn.entry(root.stack_id)?)?.instructions[root.cursor as usize];
             for outcome in outcomes {
-                txn.validate_counter_outcome(root, instruction, outcome)?;
+                txn.validate_counter_outcome(root, root.cursor, instruction, outcome)?;
             }
             Ok(())
         }
         (Stage::AwaitProcedure, Node::Do(verb))
             if depth < txn.state.rules.frames.len() && txn.procedure_child(depth, verb) =>
         {
+            Ok(())
+        }
+        (Stage::FinishAction { binding }, Node::Perform { .. }) => {
+            // The action itself may already have changed the participant's
+            // counters and characteristics. Authenticate the original actor
+            // and incarnation independently of those mutable facts.
+            txn.validate_fact_identity(&binding.participant)?;
+            let current = task.participant(txn)?;
+            if binding.origin != current.origin
+                || binding.role != current.role
+                || binding.action != current.action
+                || binding.participant.zone != Zone::Battlefield
+                || binding.participant.object != current.participant.object
+                // CR 701.44a–b, 800.4a. A change of control cannot reassign
+                // an action in progress. The child binding and any placement
+                // record authenticate the actor independently of current control.
+                || !txn.state.rules.original_seating.contains(&binding.participant.controller)
+            {
+                return Err("invalid suspended action".into());
+            }
             Ok(())
         }
         (Stage::Run, _) => Ok(()),
@@ -205,8 +305,16 @@ fn validate_kernel_task(txn: &RulesTxn, task: &Task, depth: usize) -> Result<(),
             Ok(())
         }
         // The saved chooser is the one the admitted node names.
-        (Stage::Ask(AskKind::Optional { chooser }), Node::Optional { chooser: named, .. }) => {
-            if txn.control_players(task, named)? != [*chooser] {
+        (
+            Stage::Ask(AskKind::Optional { chooser }),
+            Node::Optional {
+                chooser: named,
+                node: child,
+            },
+        ) => {
+            if txn.control_players(task, named)? != [*chooser]
+                || (child.attachment_operands().is_some() && !txn.performable(task, child)?)
+            {
                 return Err("kernel chooser differs from its node".into());
             }
             Ok(())
@@ -311,26 +419,12 @@ fn validate_kernel_task(txn: &RulesTxn, task: &Task, depth: usize) -> Result<(),
             Ok(())
         }
         // CR 118.12: the saved payer and amount are the admitted terms.
-        (
-            Stage::Ask(AskKind::PayLife { payer, amount }),
-            Node::UnlessPays {
-                payer: named,
-                payment: ResolutionCost::PayLife { amount: admitted },
-                ..
-            }
-            | Node::IfPays {
-                payer: named,
-                payment: ResolutionCost::PayLife { amount: admitted },
-                ..
-            },
-        ) => {
-            if txn.control_players(task, named)? != [*payer] {
-                return Err("kernel payer differs from its node".into());
-            }
-            if txn.control_amount(task, admitted)? != *amount
-                || !txn.can_pay_life(*payer, amount)?
-            {
-                return Err("kernel life payment differs from its node".into());
+        (Stage::Ask(AskKind::ScalarPayment { payer, amount }), _) => {
+            let (price, event) = scalar_payment(txn, task, node, *payer)?;
+            // CR 104.3a, 800.4a/j. Between concession and the next step a
+            // departed payer still owns the offer that will be skipped.
+            if price != *amount || (txn.is_live(*payer) && event.is_none()) {
+                return Err("kernel payment differs from its node".into());
             }
             Ok(())
         }
@@ -362,13 +456,30 @@ fn validate_kernel_task(txn: &RulesTxn, task: &Task, depth: usize) -> Result<(),
                 == remaining.len() + selected.len()
             && !remaining.is_empty()
             && selected.len() < *maximum
-            && (task.single_pick().is_some() || selected.len() + remaining.len() > *minimum) =>
+            && (task.object_pick(node).is_some()
+                || selected.len() + remaining.len() > *minimum) =>
         {
+            if node.attachment_operands().is_some() {
+                return if current_pick(txn, task, node)? {
+                    Ok(())
+                } else {
+                    Err("kernel attachment pick differs from its legal pairs".into())
+                };
+            }
             if txn.control_players(task, named)? != [*chooser] {
                 return Err("kernel choice differs from its chooser".into());
             }
             let permitted = txn.control_objects(task, from)?;
-            if task.single_pick().is_some()
+            if matches!(from, SetExpr::Union { .. }) {
+                if *minimum != 0
+                    || *maximum != remaining.len()
+                    || !selected.is_empty()
+                    || permitted.iter().any(|object| !remaining.contains(object))
+                {
+                    return Err("kernel choice differs from its public set".into());
+                }
+            } else if *minimum == 1
+                && *maximum == 1
                 && (admitted_minimum.as_fixed() != Some(&Quantity::from_u64(1))
                     || admitted_maximum.as_fixed() != Some(&Quantity::from_u64(1)))
             {
@@ -471,17 +582,76 @@ fn validate_kernel_task(txn: &RulesTxn, task: &Task, depth: usize) -> Result<(),
     }
 }
 
+/// CR 608.2d: rederive the exact public pick, including order and
+/// the live chooser. A lone result would already have been bound.
+pub(super) fn current_pick(txn: &RulesTxn, task: &Task, node: &Node) -> Result<bool, String> {
+    let Some((chooser, remaining, 1, 1)) = task.object_pick(node) else {
+        return Ok(false);
+    };
+    if remaining.len() == 1
+        && matches!(
+            node,
+            Node::Choose {
+                domain: ChoiceDomain::Objects {
+                    set: SetExpr::LiveResult { .. },
+                    ..
+                },
+                ..
+            }
+        )
+    {
+        return Ok(false);
+    }
+    let Some((player, objects)) = attach::pick(txn, task, node)? else {
+        return Ok(false);
+    };
+    Ok(player == chooser && ordered(txn, player, objects)?.iter().rev().eq(remaining))
+}
+
+/// Public object choices use the viewer's handle order.
+fn ordered(
+    txn: &RulesTxn,
+    player: PlayerId,
+    objects: Vec<ObjectId>,
+) -> Result<Vec<ObjectId>, String> {
+    let mut candidates = objects
+        .into_iter()
+        .map(|object| Ok((txn.handle_for(player, object)?.0, object)))
+        .collect::<Result<Vec<_>, String>>()?;
+    candidates.sort_by(|left, right| left.0.cmp(&right.0));
+    Ok(candidates.into_iter().map(|(_, object)| object).collect())
+}
+
 fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
     let (node, block) = txn.node_at(&task)?;
     let node = node.clone();
-    if let Some((chooser, remaining)) = task.single_pick() {
+    if task.pending_action().is_some() {
+        let completion = Box::new(task.completion(txn)?);
+        let actual = txn.commit(
+            ProposedEvent::CompleteAction { completion },
+            txn.instruction_cause(txn.kernel_root()?, block)?,
+        )?;
+        txn.kernel_results()?.push(InstructionOutcome::Effect {
+            actual: Some(actual),
+        });
+        return txn.return_kernel(task.resume);
+    }
+    if let Some((chooser, remaining, minimum, maximum)) = task.object_pick(&node) {
+        // A concession may remove a candidate or change the Equipment's
+        // controller. Rebuild the question without consuming a stale answer.
+        if node.attachment_operands().is_some() && !current_pick(txn, &task, &node)? {
+            txn.rules_mut().pending = None;
+            task.stage = Stage::Run;
+            txn.install_kernel(task);
+            return Ok(());
+        }
         let offered =
             txn.is_live(chooser) && remaining.iter().any(|object| txn.current(*object).is_ok());
         let pending = txn.rules_mut().pending.take();
         if !offered {
             return txn.return_kernel(task.resume);
         }
-        let object = pending.ok_or("missing required object choice")?.object()?;
+        let objects = pending.ok_or("missing public object choice")?.objects()?;
         let Node::Choose {
             var,
             domain: ChoiceDomain::Objects { set: from, .. },
@@ -490,10 +660,16 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
         else {
             return Err("missing choose node".into());
         };
-        if !remaining.contains(&object) || !txn.control_objects(&task, from)?.contains(&object) {
-            return Err("invalid required object choice".into());
+        let permitted = txn.control_objects(&task, from)?;
+        if !(minimum..=maximum).contains(&objects.len())
+            || objects.iter().collect::<BTreeSet<_>>().len() != objects.len()
+            || objects
+                .iter()
+                .any(|o| !remaining.contains(o) || !permitted.contains(o))
+        {
+            return Err("invalid public object choice".into());
         }
-        return txn.choose_next(task, *var, chooser, Vec::new(), vec![object], 1, 1);
+        return txn.choose_next(task, *var, chooser, Vec::new(), objects, minimum, maximum);
     }
     match &task.stage {
         Stage::Step(StepProgress::Search { search: progress }) => {
@@ -590,17 +766,23 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
         if !txn.is_live(chooser) {
             return txn.return_kernel(task.resume);
         }
-        let input = input.ok_or("missing value decision")?;
         if let Node::Choose {
             domain: ChoiceDomain::Instructions { options },
             ..
         } = &node
         {
+            // CR 609.3: if no option remains, resume the enclosing
+            // sequence or iteration without requiring an answer.
+            let possible = txn.possible_options(&task, options)?;
+            if possible.is_empty() {
+                return txn.return_kernel(task.resume);
+            }
+            let input = input.ok_or("missing value decision")?;
             let Candidate::Instruction { index } = input.one()? else {
                 return Err("expected an instruction option".into());
             };
             // CR 608.2d: the answer is one of the options offered.
-            if !txn.possible_options(&task, options)?.contains(index) {
+            if !possible.contains(index) {
                 return Err("instruction option not possible".into());
             }
             let child = task.child(u32::from(*index) + 1);
@@ -615,6 +797,7 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
         else {
             return Err("missing value choice node".into());
         };
+        let input = input.ok_or("missing value decision")?;
         let value = if let ValueDomain::Colors { .. } = kind {
             ChosenValue::Colors {
                 colors: input.colors()?,
@@ -622,6 +805,13 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
         } else {
             match input.one()? {
                 Candidate::CreatureType { kind } => ChosenValue::CreatureType { kind: *kind },
+                Candidate::CounterKind { counter }
+                    if task.movable_kinds(txn)?.contains(counter) =>
+                {
+                    ChosenValue::CounterKind {
+                        counter: counter.clone(),
+                    }
+                }
                 Candidate::CardType { kind } => ChosenValue::CardType { kind: *kind },
                 _ => return Err("expected a chosen value".into()),
             }
@@ -734,6 +924,35 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
         txn.install_kernel(child);
         return Ok(());
     }
+    if let Stage::Ask(AskKind::ScalarPayment { payer, amount }) = &task.stage {
+        let offered = txn.is_live(*payer) && txn.still_offered(&task)?;
+        if !offered
+            || !txn
+                .state
+                .rules
+                .pending
+                .as_ref()
+                .ok_or("missing kernel decision")?
+                .flag(Flag::Accept)?
+        {
+            txn.rules_mut().pending = None;
+            return txn.decide(task, &node, offered, false);
+        }
+        let (price, Some(proposed)) = scalar_payment(txn, &task, &node, *payer)? else {
+            return Err("unpayable kernel cost".into());
+        };
+        if price != *amount {
+            return Err("kernel payment amount changed".into());
+        }
+        let batch = if price > Quantity::zero() {
+            let frame = txn.kernel_root()?.clone();
+            Some(txn.settle_resolution_cost(&frame, block, proposed)?)
+        } else {
+            None
+        };
+        txn.rules_mut().pending = None;
+        return paid(txn, task, &node, batch.as_ref());
+    }
     if let Some(player) = task.chooser() {
         let offered = txn.is_live(player) && txn.still_offered(&task)?;
         let perform = if offered {
@@ -769,27 +988,6 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
                 task.stage = Stage::Ask(AskKind::OptionalDraws { remaining, choices });
                 txn.install_kernel(task);
             }
-            // CR 118.12: "unless" performs the node when the payer
-            // declines; "if they do" performs it once they have paid.
-            Stage::Ask(AskKind::PayLife { amount, .. }) if perform => {
-                if !txn.can_pay_life(player, &amount)? {
-                    return Err("unpayable kernel life payment".into());
-                }
-                let batch = if amount > Quantity::zero() {
-                    let frame = txn.kernel_root()?.clone();
-                    Some(txn.settle_resolution_cost(
-                        &frame,
-                        block,
-                        activation_payment::life_cost_event(player, amount),
-                    )?)
-                } else {
-                    None
-                };
-                return paid(txn, task, &node, batch.as_ref());
-            }
-            Stage::Ask(AskKind::PayLife { .. }) => {
-                return txn.decide(task, &node, offered, false);
-            }
             Stage::Ask(AskKind::Pick {
                 mut remaining,
                 mut selected,
@@ -807,6 +1005,7 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
                 txn.choose_next(task, var, player, remaining, selected, minimum, maximum)?;
             }
             Stage::Run
+            | Stage::FinishAction { .. }
             | Stage::AwaitProcedure
             | Stage::Step(_)
             | Stage::Repeat { .. }
@@ -815,6 +1014,7 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
             | Stage::Ask(AskKind::Vote { .. })
             | Stage::Ask(AskKind::PickPlayers { .. })
             | Stage::Ask(AskKind::PickInspected { .. })
+            | Stage::Ask(AskKind::ScalarPayment { .. })
             | Stage::Ask(AskKind::ObjectPayment { .. }) => {
                 return Err("unexpected kernel input".into());
             }
@@ -822,6 +1022,17 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
         return Ok(());
     }
     match &node {
+        Node::Perform { actor, .. } => {
+            let binding = Box::new(task.participant(txn)?);
+            let mut body = task
+                .child(0)
+                .with_player(*actor, binding.participant.controller)?;
+            task.stage = Stage::FinishAction { binding };
+            body.resume = txn.save_frame(Frame::Kernel {
+                task: Box::new(task),
+            });
+            txn.install_kernel(body);
+        }
         Node::Seq(nodes) => {
             txn.schedule(task.resume, (0..nodes.len() as u32).map(|i| task.child(i)))?
         }
@@ -882,11 +1093,9 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
             txn.install_kernel(task);
         }
         Node::ForEach {
-            var,
             over: Domain::Players { .. },
-            body,
             ..
-        } if task.path.is_empty() && mtg_contracts::kir::distributes_player_actions(*var, body) => {
+        } if txn.player_action_scope(&task.child(0))?.is_some() => {
             // CR 608.2e: schedule the actions, then bind each player when
             // the action is evaluated. A Seq child advances the action
             // address only after its earlier siblings have completed.
@@ -998,6 +1207,15 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
             {
                 return txn.return_kernel(task.resume);
             }
+            if matches!(
+                domain,
+                ChoiceDomain::Value {
+                    kind: ValueDomain::CounterKind
+                }
+            ) && task.movable_kinds(txn)?.is_empty()
+            {
+                return txn.return_kernel(task.resume);
+            }
             task.stage = Stage::Ask(AskKind::Value { chooser });
             txn.install_kernel(task);
         }
@@ -1041,36 +1259,21 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
                     minimum,
                     maximum,
                 },
-            body,
+            ..
         } => {
-            let Some(player) = txn.chooser(&task, chooser)? else {
-                return txn.return_kernel(task.resume);
+            let (player, mut objects) = if node.attachment_operands().is_some() {
+                let Some(pick) = attach::pick(txn, &task, &node)? else {
+                    return txn.return_kernel(task.resume);
+                };
+                pick
+            } else {
+                let Some(player) = txn.chooser(&task, chooser)? else {
+                    return txn.return_kernel(task.resume);
+                };
+                (player, txn.control_objects(&task, from)?)
             };
-            let mut objects = txn.control_objects(&task, from)?;
-            // CR 608.2d, 701.3b: only an object the source can legally be
-            // attached to may be chosen to attach it to.
-            if let Node::Do(Verb::Attach {
-                what: Ref::Source,
-                to: Ref::BoundVar { id },
-            }) = &**body
-                && id == var
-            {
-                let source = txn.entry(txn.kernel_root()?.stack_id)?.source_id()?;
-                let mut legal = Vec::with_capacity(objects.len());
-                for object in objects {
-                    if txn.resolution_attachment_legal(source, object)? {
-                        legal.push(object);
-                    }
-                }
-                objects = legal;
-            }
             if !matches!(from, SetExpr::Revealed { .. }) {
-                let mut candidates = objects
-                    .into_iter()
-                    .map(|object| Ok((txn.handle_for(player, object)?.0, object)))
-                    .collect::<Result<Vec<_>, String>>()?;
-                candidates.sort_by(|left, right| left.0.cmp(&right.0));
-                objects = candidates.into_iter().map(|(_, object)| object).collect();
+                objects = ordered(txn, player, objects)?;
             }
             let single = minimum.as_fixed() == Some(&Quantity::from_u64(1))
                 && maximum.as_fixed() == Some(&Quantity::from_u64(1));
@@ -1193,14 +1396,9 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
                     task.stage = Stage::Ask(AskKind::ObjectPayment { payer: player });
                     txn.install_kernel(task);
                 }
-                ResolutionCost::PayLife { amount } => {
-                    let amount = txn.control_amount(&task, amount)?;
-                    if amount.is_negative() {
-                        return Err("negative kernel life payment".into());
-                    }
-                    // CR 119.4: a player can't pay more life than they have.
-                    if txn.can_pay_life(player, &amount)? {
-                        task.stage = Stage::Ask(AskKind::PayLife {
+                ResolutionCost::PayLife { .. } | ResolutionCost::RemovePlayerCounters { .. } => {
+                    if let (amount, Some(_)) = scalar_payment(txn, &task, &node, player)? {
+                        task.stage = Stage::Ask(AskKind::ScalarPayment {
                             payer: player,
                             amount,
                         });
@@ -1234,6 +1432,27 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
             let frame = txn.begin_evaluated_procedure(task)?;
             txn.begin_spell_copies(frame)?;
         }
+        Node::Do(Verb::DesignateObjects { .. }) => {
+            if let Some((cause, group)) = txn.designation_batch()? {
+                txn.commit_batch(cause, group)?;
+            }
+            txn.kernel_results()?
+                .push(InstructionOutcome::Effect { actual: None });
+            return txn.return_kernel(task.resume);
+        }
+        Node::Do(Verb::TransferCounters { .. }) => return task.start_transfer(txn, block),
+        Node::Do(Verb::RemoveCounters {
+            from,
+            counter,
+            amount,
+        }) => {
+            let actual = counter_placement::counter_removal(txn, &task, from, counter, amount)?
+                .map(|event| txn.commit(event, txn.instruction_cause(txn.kernel_root()?, block)?))
+                .transpose()?;
+            txn.kernel_results()?
+                .push(InstructionOutcome::Effect { actual });
+            txn.return_kernel(task.resume)?;
+        }
         Node::Do(verb) if verb.is_evaluated() => {
             txn.evaluate_step(task, verb, block)?;
         }
@@ -1249,12 +1468,8 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
             let verb = verb.clone();
             txn.nested_effect(task, &verb, block)?;
         }
-        Node::Do(Verb::Attach {
-            what: Ref::Source,
-            to: target @ Ref::BoundVar { .. },
-        }) => {
-            let target = *target;
-            txn.nested_attach(task, &target, block)?;
+        Node::Do(Verb::Attach { what, to }) => {
+            txn.nested_attach(task, *what, *to, block)?;
         }
         Node::Do(Verb::AddPhases { during, phases }) => {
             let (during, phases) = (*during, phases.clone());
@@ -1366,6 +1581,15 @@ fn performable(txn: &RulesTxn, task: &Task, node: &Node) -> Result<bool, String>
                 .any(|player| txn.is_live(player))
                 && txn.copy_operand_present(txn.kernel_root()?, *what)?
         }
+        Node::Do(Verb::RemoveCounters {
+            from,
+            counter,
+            amount,
+        }) => {
+            matches!(counter_placement::counter_removal(txn, task, from, counter, amount)?,
+                Some(ProposedEvent::RemoveCounters { counters, .. }) if counters[0].amount == *amount)
+        }
+        node if node.attachment_operands().is_some() => attach::possible(txn, task, node)?,
         Node::Do(verb) if verb.is_evaluated() => txn.evaluated_performable(task, verb)?,
         // CR 701.20a: revealing cards already looked at is possible exactly
         // when what is done with them is; the body reads the looked-at

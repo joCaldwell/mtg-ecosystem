@@ -153,6 +153,7 @@ export interface PlayPlayer {
   readonly commander?: string;
   readonly life: PlayAmount;
   readonly counters: readonly PlayBadge[];
+  readonly keywords?: readonly PlayBadge[];
   /** Commander damage the viewer has taken, one badge per commander. */
   readonly damage?: readonly PlayBadge[];
   readonly designations: readonly (PlayBadge & { readonly active: boolean })[];
@@ -183,6 +184,7 @@ export interface PlaySeat {
   readonly commander?: string;
   readonly life: PlayAmount;
   readonly counters: readonly PlayBadge[];
+  readonly keywords?: readonly PlayBadge[];
   /** Commander damage taken, one badge per commander. */
   readonly damage: readonly PlayBadge[];
   readonly designations: readonly (PlayBadge & { readonly active: boolean })[];
@@ -757,7 +759,7 @@ function withoutBoard({ battlefield: _, ...seat }: PlaySeat): PlaySeat { return 
 function playerSeat(player: PlayPlayer, cards: readonly PlayCard[]): PlaySeat {
   return {
     id: player.id ?? 'player', name: player.name, life: player.life, counters: player.counters, damage: player.damage ?? [],
-    designations: player.designations, cards, attackers: player.attackers ?? 0, incoming: player.incoming ?? null,
+    keywords: player.keywords ?? [], designations: player.designations, cards, attackers: player.attackers ?? 0, incoming: player.incoming ?? null,
     ...(player.hint ? { hint: player.hint } : {}), ...(player.tone !== undefined ? { tone: player.tone } : {}),
     ...(player.active ? { active: true } : {}), ...(player.commander ? { commander: player.commander } : {}),
   };

@@ -91,6 +91,9 @@ pub enum Atom {
     SharesCreatureTypeWith {
         set: SetExpr,
     },
+    Designated {
+        designation: ObjectDesignation,
+    },
     #[serde(deserialize_with = "no_operands")]
     Tapped,
     #[serde(deserialize_with = "no_operands")]
@@ -132,8 +135,8 @@ pub enum Atom {
     /// to it, or an Aura attached to it that its controller controls.
     #[serde(deserialize_with = "no_operands")]
     Modified,
-    /// CR 201.5: the referenced object itself. Only an event pattern
-    /// compares its object with a reference this way.
+    /// CR 201.5, 400.7: the referenced object itself. For a move event,
+    /// a step's Objects projection denotes any one of those incarnations.
     Is {
         object: Ref,
     },
@@ -391,6 +394,8 @@ impl ZoneExpr {
 pub enum ResultZone {
     Battlefield,
     Exile,
+    /// CR 400.7h: the spell a casting effect put onto the stack.
+    Stack,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
@@ -476,16 +481,22 @@ impl Pred {
             kind: CardKind::Creature,
         }])
     }
-    /// Whether every object this filter admits is a creature: it names the
-    /// creature type or a creature subtype, or each alternative of a printed
-    /// union does ("Skeletons you control and other Zombies you control").
+    /// CR 308.2: a bare subtype cannot prove creature membership.
     pub fn only_creatures(&self) -> bool {
+        self.creature_filter(false)
+    }
+
+    /// CR 109.2, 308.2: a modifier may name a creature type alone
+    /// ("other Goblins") in each alternative of its scope.
+    pub(super) fn creature_filter(&self, allow_subtypes: bool) -> bool {
         self.0.iter().any(|atom| match atom {
             Atom::Type { kind } => *kind == CardKind::Creature,
-            // CR 205.3d,m: admitted definitions have no kindred card type.
-            Atom::Subtype { subtype } => is_creature_subtype(subtype),
+            Atom::Subtype { subtype } => allow_subtypes && is_creature_subtype(subtype),
             Atom::AnyOf { alternatives } => {
-                !alternatives.is_empty() && alternatives.iter().all(Self::only_creatures)
+                !alternatives.is_empty()
+                    && alternatives
+                        .iter()
+                        .all(|p| p.creature_filter(allow_subtypes))
             }
             _ => false,
         })

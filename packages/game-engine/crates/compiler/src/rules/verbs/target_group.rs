@@ -159,6 +159,10 @@ fn members(step: &ast::Effect) -> Option<(Group, Vec<crate::references::Copied<a
     let steps = (0..group.count)
         .map(|index| {
             let mut copy = step.clone();
+            // CR 608.2d: the choice belongs to the whole destruction.
+            if let ast::Effect::Destroy(action) = &mut copy {
+                action.optional = None;
+            }
             member(field(&mut copy)?, &group, index).ok()?;
             Some(crate::references::copied(step, copy))
         })
@@ -491,6 +495,20 @@ pub(super) fn lower(
     }
     // CR 608.2f: each run is one action over the group when it batches.
     let batched: Option<Vec<Instruction>> = runs.iter().map(|run| batch(cx, run)).collect();
+    if matches!(step, ast::Effect::Destroy(action) if action.optional.is_some()) {
+        let Some([Instruction::Kernel { node, source_block }]) =
+            batched.and_then(|actions| <[Instruction; 1]>::try_from(actions).ok())
+        else {
+            return Err(operand("target", "optional_group"));
+        };
+        return Ok(Some(vec![Instruction::Kernel {
+            node: kir::Node::Optional {
+                chooser: PlayerExpr::you(cx.context),
+                node: Box::new(node),
+            },
+            source_block,
+        }]));
+    }
     Ok(Some(
         batched.unwrap_or_else(|| runs.into_iter().flatten().collect()),
     ))
@@ -562,7 +580,7 @@ fn batch(cx: &StepCx<'_>, leaves: &[Instruction]) -> Option<Instruction> {
             to: to.clone(),
         }),
         Verb::Move {
-            to: to @ (Destination::Exile | Destination::OwnerHand),
+            to: to @ (Destination::Exile { .. } | Destination::OwnerHand),
             ..
         } => Some(Verb::Move {
             what: what(),

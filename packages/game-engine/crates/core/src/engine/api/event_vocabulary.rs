@@ -15,6 +15,14 @@ pub enum TokenCreationSpec {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "proposal", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ProposedEvent {
+    DesignateObject {
+        object: ObjectId,
+        designation: mtg_contracts::kir::ObjectDesignation,
+        controller: PlayerId,
+    },
+    CompleteAction {
+        completion: Box<CompletedAction>,
+    },
     ChangeFace {
         object: ObjectId,
         change: mtg_contracts::kir::FaceChange,
@@ -80,6 +88,11 @@ pub enum ProposedEvent {
         /// CR 614.1c: the tokens enter tapped.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         tapped: bool,
+    },
+    RemovePlayerCounters {
+        player: PlayerId,
+        counter: mtg_contracts::kir::PlayerCounterKind,
+        amount: Quantity,
     },
     GivePlayerCounters {
         player: PlayerId,
@@ -279,6 +292,9 @@ pub enum InstructionOutcome {
         outcomes: Vec<InstructionOutcome>,
     },
 
+    CounterTransfer {
+        receipt: Box<CounterTransferReceipt>,
+    },
     CounterPlacements {
         events: Vec<EventId>,
     },

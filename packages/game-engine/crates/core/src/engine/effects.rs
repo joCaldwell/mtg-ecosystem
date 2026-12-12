@@ -17,8 +17,9 @@ mod statics;
 use crate::engine::layers::types::Layer4;
 use mtg_contracts::kir::{
     Allowance, Amount, Atom, Change, ChangeOp, Cmp, CombatProhibitionScope, CombatRequirement,
-    Cond, Destination, HandSizeChange, Layer, Node, PlayAction, PlayZone, PlayerExpr, Pred, Ref,
-    Scope, SetExpr, SpellCostChange, StaticRule, StepRole, SubtypeFamily, Until, Verb, ZoneExpr,
+    Cond, Destination, HandSizeChange, Layer, MoveSubject, Node, PlayAction, PlayZone, PlayerExpr,
+    Pred, Ref, Scope, SetExpr, SpellCostChange, StaticRule, StepRole, SubtypeFamily, Until, Verb,
+    ZoneExpr,
 };
 pub(in crate::engine) use statics::Holder;
 
@@ -163,7 +164,10 @@ impl ResolvedEffectKind {
                 objects: targets, ..
             } => EffectObjects::Each(targets),
             Self::RegenerationShield { target }
-            | Self::MoveReplacement { target, .. }
+            | Self::MoveReplacement {
+                affects: MoveSubject::Target { target },
+                ..
+            }
             | Self::ActivationProhibition { target, .. }
             | Self::UntapSkip { target, .. }
             | Self::Copy { target, .. }
@@ -175,7 +179,15 @@ impl ResolvedEffectKind {
                 Some(object) => EffectObjects::One(object),
                 None => EffectObjects::None,
             },
-            Self::CombatProhibition {
+            Self::MoveReplacement {
+                affects: MoveSubject::Captured { objects, .. },
+                ..
+            } => EffectObjects::Each(objects),
+            Self::MoveReplacement {
+                affects: MoveSubject::Matching { .. },
+                ..
+            }
+            | Self::CombatProhibition {
                 affects: CombatProhibitionScope::Matching { .. },
                 ..
             }
@@ -271,10 +283,10 @@ pub enum ResolvedEffectKind {
     RegenerationShield {
         target: ObjectId,
     },
-    /// CR 614.1a, 400.7: redirect a move of this captured incarnation.
+    /// CR 614.1a, 400.7: redirect a matching move.
     MoveReplacement {
-        target: ObjectId,
-        from: ZoneExpr,
+        affects: MoveSubject<ObjectId>,
+        from: Option<ZoneExpr>,
         to: ZoneExpr,
         instead: Destination,
     },

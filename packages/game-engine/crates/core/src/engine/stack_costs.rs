@@ -440,6 +440,7 @@ fn record_ability_activated(
     let entry = txn.entry(stack_id)?;
     let key = entry.program_key()?;
     let from = entry.cast_from;
+    let payment = chosen_cost::contribution::record(txn, entry, ability)?;
     if let Some(index) = ability.printed_index()
         && let Some(limit) = txn.activation_limit(key, index)?
         && txn.current(source).is_ok()
@@ -461,7 +462,7 @@ fn record_ability_activated(
     let record = txn.history_record(
         HistoryId::Activation(stack_id),
         player,
-        HistoryFact::Activated { from },
+        HistoryFact::Activated { from, payment },
     );
     txn.rules_mut().history.push(record);
     txn.record_event(Event::AbilityActivated {
@@ -496,6 +497,7 @@ fn zone_source_payable(
         FunctioningZone::Graveyard => txn.graveyard_activation_source_payable(player, source),
         FunctioningZone::Battlefield
         | FunctioningZone::Stack
+        | FunctioningZone::Exile
         | FunctioningZone::Any
         | FunctioningZone::Command => false,
     }
@@ -690,6 +692,7 @@ fn announce_ability(
     };
     txn.rules_mut().stack.push(entry);
     let cast = Casting {
+        look_tops: txn.look_tops(None)?,
         sacrifices: vec![],
         origin: AnnouncementOrigin::Activated,
         spending: None,
@@ -944,7 +947,10 @@ fn validate_activated_entry(
                 FunctioningZone::Hand => Zone::Hand { owner: activator },
                 FunctioningZone::Graveyard => Zone::Graveyard { owner: activator },
                 FunctioningZone::Battlefield => Zone::Battlefield,
-                FunctioningZone::Stack | FunctioningZone::Any | FunctioningZone::Command => {
+                FunctioningZone::Stack
+                | FunctioningZone::Exile
+                | FunctioningZone::Any
+                | FunctioningZone::Command => {
                     return Err("invalid activation functioning zone".into());
                 }
             }
@@ -954,6 +960,12 @@ fn validate_activated_entry(
         }
     {
         return Err("snapshot activated invocation invariant".into());
+    }
+    if activated
+        .cost
+        .has_source_object_cost(ChosenCostAction::EXILE_FROM_BATTLEFIELD)
+    {
+        validate_source_exile(txn, entry, activator, &activated.cost)?;
     }
     if matches!(
         activated.functioning_zone,
@@ -999,6 +1011,88 @@ fn validate_activated_entry(
     }
     Ok(())
 }
+
+/// CR 602.2b, 601.2h–i, 707.10: a copy keeps the source and original
+/// payer. Of these terms only the departure writes history, immediately
+/// before the completed activation. Its successor may since have moved.
+fn validate_source_exile(
+    txn: &RulesTxn,
+    entry: &StackInstance,
+    activator: PlayerId,
+    terms: &ActivationCost,
+) -> Result<(), String> {
+    let source = entry.source_id()?;
+    let fact = entry
+        .source_facts
+        .as_ref()
+        .ok_or("missing permanent activation source facts")?;
+    let rules = &txn.state.rules;
+    txn.validate_fact_identity(fact)?;
+    if fact.object != source
+        || fact.zone != Zone::Battlefield
+        || fact.controller != activator
+        || fact.phased_out.is_some()
+        || txn.fact_key(fact)? != entry.source_key
+        || rules
+            .cards
+            .get(&source.card)
+            .is_none_or(|card| card.owner != fact.owner)
+    {
+        return Err("snapshot battlefield exile source invariant".into());
+    }
+    if entry.paid.is_none() {
+        return txn.check_activation_source_terms(activator, source, terms);
+    }
+
+    let before = history_query::HistoryAppearance::from(fact);
+    let paid = rules.history.records.windows(2).rev().any(|rows| {
+        let (movement, activation) = (&rows[0], &rows[1]);
+        let HistoryId::Activation(id) = activation.id else {
+            return false;
+        };
+        let original = if entry.copy_of.is_some() {
+            id < entry.id
+        } else {
+            id == entry.id
+        };
+        let HistoryFact::Moved {
+            from: Some(Zone::Battlefield),
+            to: Some(Zone::Exile),
+            appearance,
+            exiling_instruction: None,
+            ..
+        } = &movement.fact
+        else {
+            return false;
+        };
+        original
+            && activation.player == activator
+            && activation.turn == rules.turn.number
+            && matches!(
+                activation.fact,
+                HistoryFact::Activated {
+                    from: Zone::Battlefield,
+                    payment: None,
+                }
+            )
+            && movement.turn == activation.turn
+            && movement.player == activator
+            && **appearance == before
+    });
+    let departed = match rules.objects.get(&source.card) {
+        Some(live) => {
+            live.id.incarnation > source.incarnation
+                && (source.incarnation.checked_add(1) != Some(live.id.incarnation)
+                    || live.zone == Zone::Exile)
+        }
+        None => !txn.is_live(fact.owner) || rules.tokens.contains_key(&source.card),
+    };
+    if !paid || !departed || (terms.taps_source() && !fact.tapped) {
+        return Err("snapshot battlefield exile payment invariant".into());
+    }
+    Ok(())
+}
+
 fn validate_counter_removal_binding(
     txn: &RulesTxn,
     entry: &StackInstance,
@@ -1096,8 +1190,8 @@ fn validate_stack_bindings(txn: &RulesTxn, entry: &StackInstance) -> Result<(), 
                             }
                         }
                     }
-                    Zone::Exile => txn.valid_stack_play_permission(entry)?,
-                    Zone::Battlefield | Zone::Library { .. } | Zone::Stack => false,
+                    Zone::Exile | Zone::Library { .. } => txn.valid_stack_play_permission(entry)?,
+                    Zone::Battlefield | Zone::Stack => false,
                 }
         };
         if !consistent {
@@ -1105,12 +1199,15 @@ fn validate_stack_bindings(txn: &RulesTxn, entry: &StackInstance) -> Result<(), 
         }
     }
     // CR 608.2g: only a resolving instruction casts without paying the
-    // mana cost, and only it names cards in a hand or library.
+    // mana cost, and only it names cards in a hand.
     if (entry.play_permission.is_some()
         && !(entry.kind.is_spell()
             && !txn.is_spell_copy(entry)
             && (resolution_cast
-                || matches!(entry.cast_from, Zone::Exile | Zone::Graveyard { .. }))))
+                || matches!(
+                    entry.cast_from,
+                    Zone::Exile | Zone::Graveyard { .. } | Zone::Library { .. }
+                ))))
         || (entry.without_mana_cost && !resolution_cast)
     {
         return Err("unexpected casting permission".into());

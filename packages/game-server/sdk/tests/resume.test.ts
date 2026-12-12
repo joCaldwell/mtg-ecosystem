@@ -26,7 +26,7 @@ test('resume and stream keep the same ordered mixed effects and reject private r
   const effects = [
     {
       effect: 'move_replacement', handle: 'move', origin, duration,
-      target: { announced: 'departed', current: null },
+      affects: { scope: 'target', target: { announced: 'departed', current: null } },
       from: { zone: 'battlefield' }, to: { zone: 'graveyards' }, instead: { to: 'exile' },
     },
     { effect: 'player_restriction', handle: 'life', origin, duration, players: [0, 1], action: 'gain_life' },

@@ -807,10 +807,21 @@ fn candidate_label(
                 source = describe(object, DecisionSourceKind::Spell, None);
                 "Turn face up".into()
             }
-            // CR 702.143a: the only exile-from-hand action is foretell.
+            // CR 702.62a, 702.143a: only the acting seat sees the hand action.
             Action::ExileFromHand { card } => {
                 source = describe(card, DecisionSourceKind::Spell, None);
-                "Foretell".into()
+                match txn
+                    .resolve_handle(viewer, card)
+                    .ok()
+                    .and_then(|id| txn.physical_definition(id.card).ok())
+                    .and_then(|definition| definition.hand_exile.as_ref())
+                    .map(|action| &action.exiled)
+                {
+                    Some(HandExiled::Foretold { .. }) => "Foretell",
+                    Some(HandExiled::WithCounters { .. }) => "Suspend",
+                    None => "Exile from hand",
+                }
+                .into()
             }
             Action::ActivateMana { object } => {
                 // A source with granted abilities is described whole.
@@ -905,6 +916,16 @@ fn candidate_label(
             (Zone::Stack, _) => "Put on the stack".into(),
         },
         Candidate::CreatureType { kind } => kind.name().into(),
+        Candidate::CounterKind { counter } => {
+            use mtg_contracts::kir::CounterKind;
+            match counter {
+                CounterKind::PlusOnePlusOne => "+1/+1".into(),
+                CounterKind::MinusOneMinusOne => "-1/-1".into(),
+                CounterKind::Named { name } => name.clone(),
+                CounterKind::Keyword { keyword } => format!("{keyword:?}"),
+                _ => format!("{counter:?}"),
+            }
+        }
         Candidate::CardType { kind } => kind.name().into(),
         Candidate::Instruction { index } => txn
             .instruction_option_label(*index)
@@ -1010,7 +1031,13 @@ fn frame_context(
         if task.has_library_choice() && labels.is_none() {
             return None;
         }
-        let instruction = if let Some(object) = candidate {
+        let instruction = if let (Reason::ChooseValue { .. }, Some(object)) = (reason, candidate) {
+            let handle = txn.handle_for(viewer, object).ok()?;
+            Some(DecisionInstruction {
+                source_block,
+                text: format!("Choose an option for {}.", handle.0),
+            })
+        } else if let Some(object) = candidate {
             let name = if task.publicly_reveals(object) {
                 txn.card_definition(object.card).ok()?.name.clone()
             } else {

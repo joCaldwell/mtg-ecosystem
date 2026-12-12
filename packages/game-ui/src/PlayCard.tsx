@@ -113,7 +113,7 @@ export function PlayBadgeView({ badge, onAdjust, focusable = false, hover = fals
       {badge.icon && <PlayIcon name={badge.icon} className={styles.badgeIcon} />}
       {badge.short && <span className={styles.badgeShort}>{badge.short}</span>}
       {badge.value !== undefined && <span className={styles.badgeValue}>{badge.value}</span>}
-      <span className={styles.hidden}>{badge.label}</span>
+      {badge.short !== badge.label && <span className={styles.hidden}>{badge.label}</span>}
     </span>
     {adjust && <button type="button" className={styles.step} aria-label={`Add one: ${badge.label}`} tabIndex={focusable ? 0 : -1}
       onClick={(e) => { e.stopPropagation(); onAdjust(1); }}><PlayIcon name="plus" /></button>}

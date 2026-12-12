@@ -368,7 +368,7 @@ fn validate_program(
                 [Instruction::Kernel {
                     node: kir::Node::Do(kir::Verb::Move {
                         what: kir::SetExpr::Captured {},
-                        to: kir::Destination::Exile,
+                        to: kir::Destination::Exile { .. },
                     }),
                     ..
                 }]
@@ -533,7 +533,7 @@ fn group_leaf_shape(node: &kir::Node, member: u32) -> Option<Verb> {
         }
         Verb::Move {
             what: SetExpr::One { object },
-            to: Destination::OwnerHand | Destination::Exile,
+            to: Destination::OwnerHand | Destination::Exile { .. },
         } => object,
         _ => return None,
     };
@@ -574,6 +574,10 @@ fn skips_on_absent_target(node: &kir::Node) -> bool {
     let kir::Node::Do(verb) = node else {
         return false;
     };
+    // CR 701.3: omitting the sole optional target leaves no pair.
+    if matches!(verb, kir::Verb::Attach { .. }) {
+        return true;
+    }
     let mut verb = verb.clone();
     let (kir::Verb::GainLife { player, amount }
     | kir::Verb::LoseLife { player, amount }
@@ -608,6 +612,9 @@ fn skips_on_absent_target(node: &kir::Node) -> bool {
 fn batch_group_node(node: &kir::Node, count: usize) -> bool {
     match node {
         kir::Node::Do(verb) => verb.batches_targets(count),
+        kir::Node::Optional { chooser, node } if chooser.is_you() => {
+            matches!(node.as_ref(), kir::Node::Do(verb @ kir::Verb::Destroy { .. }) if verb.batches_targets(count))
+        }
         kir::Node::Seq(nodes) => {
             let mut consumers = nodes
                 .iter()
@@ -776,7 +783,7 @@ fn validate_target_bindings(
             Some(verb) if verb.temporary_modification().is_some() => battlefield,
             Some(kir::Verb::Damage { .. }) => battlefield && context == Some(Context::Spell),
             Some(kir::Verb::Move {
-                to: kir::Destination::OwnerHand | kir::Destination::Exile,
+                to: kir::Destination::OwnerHand | kir::Destination::Exile { .. },
                 ..
             }) => graveyard,
             _ => false,
@@ -990,8 +997,62 @@ fn validate_target_bindings(
     Ok(())
 }
 
+// CR 301.5c, 303.4: a source attaching itself needs an attachment
+// type. Only Equipment can have a choice among multiplied hosts.
+fn attachment_source(d: &Definition, program: &SpellProgram) -> Result<(), String> {
+    let c = &d.characteristics;
+    if c.subtypes != ["Equipment"]
+        && program
+            .instructions
+            .iter()
+            .any(|Instruction::Kernel { node, .. }| {
+                node.any_verb(&mut |verb| {
+                    matches!(verb,
+            kir::Verb::Attach { what: kir::Ref::Source, to }
+                if !c.has_supported_aura_subtypes() || matches!(to, kir::Ref::BoundVar { .. }))
+                })
+            })
+    {
+        return cell("attachment", "source");
+    }
+    Ok(())
+}
+
 fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
-    if !a.cost.validate_terms(a.functioning_zone, false) {
+    // CR 702.6a: only the Equip keyword imposes sorcery timing and
+    // the controlled creature target on this use of Attach.
+    if a.keyword == Some(ActivationKeyword::Equip)
+        && !(a.functioning_zone == FunctioningZone::Battlefield
+            && a.modal.is_none()
+            && d.characteristics.subtypes == ["Equipment"]
+            && a.cost.mana_only().is_some()
+            && a.program.timing == SpellTiming::MainPhase
+            && matches!(a.program.targets.as_slice(), [t]
+                if !t.announcement.optional && t.domain == TargetDomain::ControlledBattlefieldPermanent
+                    && t.filter.as_ref().is_some_and(equip_filter))
+            && matches!(
+                a.program.instructions.as_slice(),
+                [Instruction::Kernel {
+                    node: kir::Node::Do(kir::Verb::Attach {
+                        what: kir::Ref::Source,
+                        to: kir::Ref::Target { slot: 0 }
+                    }),
+                    ..
+                }]
+            ))
+    {
+        return cell("activated", "equip");
+    }
+    if !a.cost.validate_terms(a.functioning_zone, false)
+        || a.cost
+            .has_source_object_cost(ChosenCostAction::EXILE_FROM_BATTLEFIELD)
+            && (a.x_mana != 0
+                || !a.hybrid_mana.is_empty()
+                || !a.cost_changes.is_empty()
+                || a.modal.is_some()
+                || a.restriction.is_some()
+                || a.keyword.is_some())
+    {
         return cell("cost", "activation_terms");
     }
     if a.cost.chosen_counter_removal().is_some()
@@ -1033,6 +1094,7 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
     if (a.x_mana > 0 || !a.hybrid_mana.is_empty())
         && (a.functioning_zone != FunctioningZone::Battlefield
             || a.modal.is_some()
+            || a.cost.energy().is_some()
             || a.cost.mana().is_none()
             || !a.hybrid_mana.iter().all(hybrid_symbol)
             // CR 119.4, 601.2h: a Phyrexian life payment beside a printed
@@ -1063,7 +1125,9 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
             && !changes.iter().any(|c| matches!(c, kir::Change::SetPowerToughness { power: Some(_), .. })))
         })
     });
-    if crew != statless_animation
+    if crew != (a.keyword == Some(crate::ActivationKeyword::Crew))
+        || a.keyword == Some(crate::ActivationKeyword::Saddle)
+        || crew != statless_animation
         || crew
             && (d.characteristics.subtypes != ["Vehicle"]
                 || a.modal.is_some()
@@ -1184,44 +1248,9 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
     {
         return cell("activated", "restriction");
     }
-    let equips_source = a.programs().any(|p| {
-        p.instructions
-            .iter()
-            .any(|Instruction::Kernel { node, .. }| {
-                node.any_verb(&mut |verb| {
-                    matches!(
-                        verb,
-                        kir::Verb::Attach {
-                            to: kir::Ref::Target { .. },
-                            ..
-                        }
-                    )
-                })
-            })
-    });
-    if equips_source
-        && !(a.modal.is_none()
-            && d.characteristics.subtypes == ["Equipment"]
-            && a.cost.mana_only().is_some()
-            && a.program.timing == SpellTiming::MainPhase
-            && matches!(a.program.targets.as_slice(), [t]
-                if t.domain == TargetDomain::ControlledBattlefieldPermanent
-                    && t.filter.as_ref().is_some_and(equip_filter))
-            && matches!(
-                a.program.instructions.as_slice(),
-                [Instruction::Kernel {
-                    node: kir::Node::Do(kir::Verb::Attach {
-                        what: kir::Ref::Source,
-                        to: kir::Ref::Target { slot: 0 }
-                    }),
-                    ..
-                }]
-            ))
-    {
-        return cell("activated", "equip");
-    }
     for p in a.programs() {
         if a.modal.as_ref().and_then(|m| m.selections.get(&0)) != Some(p) {
+            attachment_source(d, p)?;
             validate_program(
                 p,
                 Context::Activated,
@@ -1377,8 +1406,14 @@ fn triggered(d: &Definition, a: &TriggeredAbility) -> Result<(), String> {
     }
     // CR 113.6m: the event names the zone, unless the effect moves the
     // card out of its graveyard.
+    // CR 702.62a: an exile ability observes a game event from exile.
     let zone = if a.moves_own_graveyard_card() {
         FunctioningZone::Graveyard
+    } else if a.functioning_zone == FunctioningZone::Exile
+        && pattern.functioning_zone() == Some(FunctioningZone::Battlefield)
+        && !pattern.looks_back()
+    {
+        FunctioningZone::Exile
     } else {
         pattern.functioning_zone().expect("checked event zone")
     };
@@ -1392,6 +1427,8 @@ fn triggered(d: &Definition, a: &TriggeredAbility) -> Result<(), String> {
             kind,
             CardKind::Instant | CardKind::Sorcery | CardKind::Planeswalker
         ),
+        // CR 702.62a: a card in exile, of any kind.
+        FunctioningZone::Exile => true,
         // CR 114.4: only an emblem's ability functions in the command zone.
         FunctioningZone::Hand | FunctioningZone::Any | FunctioningZone::Command => false,
     };
@@ -1404,29 +1441,13 @@ fn triggered(d: &Definition, a: &TriggeredAbility) -> Result<(), String> {
     }
     for p in a.programs() {
         if a.modal.as_ref().and_then(|m| m.selections.get(&0)) != Some(p) {
-            if d.characteristics.subtypes != ["Equipment"]
-                && p.instructions
-                    .iter()
-                    .any(|Instruction::Kernel { node, .. }| {
-                        node.any_verb(&mut |verb| {
-                            matches!(
-                                verb,
-                                kir::Verb::Attach {
-                                    what: kir::Ref::Source,
-                                    to: kir::Ref::BoundVar { .. },
-                                }
-                            )
-                        })
-                    })
-            {
-                return cell("trigger", "attachment_choice_requires_equipment");
-            }
+            attachment_source(d, p)?;
             validate_program(
                 p,
                 Context::Triggered,
                 a.functioning_zone,
                 Some(&a.condition),
-                d.entry_trigger_reads_x(a),
+                d.trigger_reads_x(a),
                 false,
                 false,
                 false,
@@ -1445,6 +1466,19 @@ fn keyword(d: &Definition, k: KeywordAbility) -> bool {
     // an instant or another noncreature object that can deal damage.
     if matches!(k, K::Wither | K::Infect) {
         return true;
+    }
+    // CR 702.62a-b: suspend marks the card its time-counter exile action
+    // made suspended; every card type with a spell has one.
+    if k == K::Suspend {
+        return d.hand_exile.as_ref().is_some_and(|a| {
+            matches!(
+                a.exiled,
+                crate::HandExiled::WithCounters {
+                    counter: crate::kir::CounterKind::Time,
+                    ..
+                }
+            )
+        });
     }
     let kind = if d.characteristics.subtypes == ["Vehicle"] {
         CardKind::Creature
@@ -1491,7 +1525,7 @@ fn keyword(d: &Definition, k: KeywordAbility) -> bool {
         ),
         CardKind::Artifact | CardKind::Enchantment => matches!(k, K::Flash | K::Indestructible),
         CardKind::Land => k == K::Indestructible,
-        CardKind::Instant | CardKind::Sorcery | CardKind::Planeswalker => false,
+        CardKind::Instant | CardKind::Sorcery | CardKind::Planeswalker | CardKind::Kindred => false,
     }
 }
 
@@ -1948,16 +1982,20 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
                 || (c.kind != CardKind::Land && basic_land_color(s).is_some())
         })
         || c.subtypes.iter().collect::<BTreeSet<_>>().len() != c.subtypes.len()
-        || c.additional_types
-            .iter()
-            .any(|k| !matches!(k, CardKind::Artifact | CardKind::Enchantment) || *k == c.kind)
-        || c.additional_types.windows(2).any(|w| w[0] >= w[1])
-        // CR 205.2b, 305.9: an artifact land keeps Land as its primary kind.
-        || (!c.additional_types.is_empty()
-            && !matches!(
-                c.kind,
-                CardKind::Creature | CardKind::Artifact | CardKind::Land
-            ))
+        || (c.all_creature_types && !c.can_have_creature_types())
+        || match c.additional_types.as_slice() {
+            [] => false,
+            [CardKind::Kindred] => !c.kind.accepts_kindred(),
+            // CR 205.2b, 305.9: an artifact land keeps Land as primary.
+            extra => {
+                !matches!(
+                    c.kind,
+                    CardKind::Creature | CardKind::Artifact | CardKind::Land
+                ) || extra.iter().any(|k| {
+                    !matches!(k, CardKind::Artifact | CardKind::Enchantment) || *k == c.kind
+                }) || extra.windows(2).any(|w| w[0] >= w[1])
+            }
+        }
     {
         return cell("shell", "characteristics");
     }
@@ -1995,6 +2033,7 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
                 .all(|cost| cost.identity != crate::BUYBACK_COST)
     };
     let shell = match c.kind {
+        CardKind::Kindred => false,
         // CR 302, 208: a creature card has printed power and toughness.
         CardKind::Creature => {
             c.power.is_some()
@@ -2032,6 +2071,7 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
                         if let kir::StaticEffect::EntersWithCounters {
                             kind: kir::CounterKind::PlusOnePlusOne,
                             count,
+                            condition: None,
                             per,
                         } = &ability.effect
                         {
@@ -2196,21 +2236,29 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
     {
         return cell("keyword", "morph");
     }
-    // CR 702.143a, 118.9: a one-face spell card foretold for fixed mana and
-    // cast from exile for fixed mana in place of a cost with no X or hybrid
-    // choice, and no other alternative cost to announce with it.
+    // CR 702.143a, 118.9, 702.62a: a one-face spell card exiled from hand
+    // for fixed mana, foretold to be cast from exile for fixed mana or
+    // exiled with time counters, with no X or hybrid choice and no other
+    // alternative cost to announce with it.
     if let Some(action) = &d.hand_exile
         && (d.spell.is_none()
             || d.back_face.is_some()
             || d.cost_announces_x()
             || !c.hybrid_mana.is_empty()
             || d.alternative_cost.is_some()
-            || action.designation != ExileDesignation::Foretold
-            || [&action.cost, &action.cast_cost]
-                .into_iter()
+            || matches!(&action.exiled, HandExiled::WithCounters { counter, amount }
+                if *counter != kir::CounterKind::Time || *amount == 0)
+            || std::iter::once(&action.cost)
+                .chain(action.cast_cost())
                 .any(|cost| cost.generic.is_negative() || cost.colored.contains(&Color::C)))
     {
-        return cell("keyword", "foretell");
+        return cell(
+            "keyword",
+            match action.exiled {
+                HandExiled::Foretold { .. } => "foretell",
+                HandExiled::WithCounters { .. } => "hand_exile:counters",
+            },
+        );
     }
     // CR 702.81a: retrace is a graveyard permission of an instant or sorcery
     // without another graveyard route; its cast announces no X.
@@ -2479,7 +2527,11 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
         triggered(d, a)?;
     }
     for a in d.granted_triggered() {
-        triggered_mana_body(a)?;
+        if a.functioning_zone == FunctioningZone::Exile {
+            triggered(d, a)?;
+        } else {
+            triggered_mana_body(a)?;
+        }
     }
     mana_spent_triggers(d)?;
     Ok(())

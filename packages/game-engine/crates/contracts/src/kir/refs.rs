@@ -45,6 +45,8 @@ pub enum EventObjectRole {
     CastSpell,
     /// CR 106.12: the permanent whose own mana activation tapped it.
     ManaProducer,
+    /// CR 702.122b: the source of the ability this tap paid for.
+    AbilitySource,
     Attacked,
     /// CR 509.3b, 509.3d: the other creature of a declared blocking pair.
     CombatCounterpart,
@@ -55,13 +57,14 @@ pub enum EventObjectRole {
 }
 
 impl EventObjectRole {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::Entered,
         Self::Died,
         Self::DealtDamage,
         Self::Damaged,
         Self::CastSpell,
         Self::ManaProducer,
+        Self::AbilitySource,
         Self::Attacked,
         Self::CombatCounterpart,
         Self::Sacrificed,
