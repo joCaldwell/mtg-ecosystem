@@ -419,11 +419,14 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   // Space in the pay row is Auto-pay: pressed before the advice is in (or
   // while an answer is in flight) it waits for this payment's next produce step.
   const canAuto = !!pilot && !!offeredAdvice && offeredAdvice.kind !== 'none';
-  const [autoHeld, setAutoHeld] = useState<string | null>(null);
-  const paySpace = pilot && sources && payStack && !running ? () => { if (current && canAuto) autoPay(); else setAutoHeld(payStack); } : null;
+  // Sources stay lit only while this payment's decision is current or its
+  // answer pending; a press or click then is held for this payment alone.
+  const paySources = sources && payment && payment.stack === payStack && (current || inFlight || catching || request?.token === asked?.token) ? sources : null;
+  const [autoHeld, setAutoHeld] = useState<Payment | null>(null);
+  const paySpace = pilot && paySources && payment && !running ? () => { setClickHeld(null); if (current && canAuto) autoPay(); else setAutoHeld(payment); } : null;
   useEffect(() => {
     if (autoHeld === null) return;
-    if (autoHeld !== payStack || running || (current && (!sources || (adviceNow !== null && !canAuto)))) setAutoHeld(null);
+    if (autoHeld !== payment || running || (current && (!sources || (adviceNow !== null && !canAuto)))) setAutoHeld(null);
     else if (current && canAuto) { setAutoHeld(null); autoPay(); }
   });
   // A land tapped for mana shows tapped from the click (or while auto-pay
@@ -436,12 +439,12 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const tapFor = (id: string) => { setAutoHeld(null); if (asked) setTapping({ token: asked.token, ids: [id] }); };
   // A lit source clicked while the last answer is in flight is activated
   // once this payment's next produce step is current.
-  const [clickHeld, setClickHeld] = useState<{ readonly stack: string; readonly id: string } | null>(null);
+  const [clickHeld, setClickHeld] = useState<{ readonly payment: Payment; readonly id: string } | null>(null);
   const activate = (id: string) => { const here = paying(id); if (here.length === 1 && respond(activateAnswer(here[0]!.index))) tapFor(id); };
   useEffect(() => {
-    if (!clickHeld || !current) return;
+    if (!clickHeld || (current === false && clickHeld.payment === payment)) return;
     setClickHeld(null);
-    if (clickHeld.stack === payStack && sources && !running) activate(clickHeld.id);
+    if (clickHeld.payment === payment && sources && !running && !autoHeld) activate(clickHeld.id);
   });
   // A land played, a spell cast or a pass shows its result from the click
   // until core's next decision; a refused answer drops it.
@@ -565,7 +568,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       const suggest = planned?.get(id);
       if (running) return suggest ? { label: 'Auto-paying', grouped: true, suggest } : null;
       if (current && pairing && asked) return pairCandidate(pairing, asked, state, id);
-      if (sources && !tapIds.includes(id) && !tappedNow.has(id)) {
+      // Core's sources are the truth once current; in flight, a source just tapped goes dark.
+      if (paySources && (current || (!tapIds.includes(id) && !tappedNow.has(id)))) {
         if (!paying(id).length) return null;
         return { label: 'Activate mana ability', grouped: true, ...(suggest?.length ? { suggest } : {}) };
       }
@@ -593,7 +597,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
         if (next) setLocal({ ...state, ...next });
         return;
       }
-      if (sources && payStack && !current) { if (paying(id).length) setClickHeld({ stack: payStack, id }); return; }
+      if (paySources && payment && !current) { if (paying(id).length) { setAutoHeld(null); setClickHeld({ payment, id }); } return; }
       if (current && sources) { activate(id); return; }
       if (!current || !pick || !asked) return;
       const here = offered(id);
@@ -604,7 +608,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       if (pick.single && c?.candidate === 'action' && c.action.action === 'activate_mana') tapFor(id);
       take(here);
     },
-  }), [own, current, pick, pairing, declaring, asked, state, draft, binding, sources, running, planned, payment, tapKey, tappedNow, view, canYield, rules, onRulesChange, handIds.join(' '), pileCards]);
+  }), [own, current, pick, pairing, declaring, asked, state, draft, binding, sources, paySources, running, planned, payment, tapKey, tappedNow, view, canYield, rules, onRulesChange, handIds.join(' '), pileCards]);
 
   const media = (option: Option | TableOption) => option.color ? <PlayManaSymbol color={option.color} /> : thumb(option.object, option.oracle);
   const stepNote = step === 'player' ? 'Auto-pass not accepted' : null;
