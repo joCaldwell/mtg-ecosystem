@@ -267,9 +267,6 @@ pub(crate) fn announced_terms(
                 // A parser symbol is a complete symbol. Reject embedded
                 // braces instead of reinterpreting them as other terms.
                 let mana = activation_mana(unmultiplied(mana)?, "compose.cost")?;
-                if mana.base.colored.contains(&Color::C) {
-                    return Err(unsupported("compose.cost", "colorless-specific cost"));
-                }
                 hybrid = mana.hybrid;
                 x = mana.x;
                 CostTerm::Mana { cost: mana.base }
