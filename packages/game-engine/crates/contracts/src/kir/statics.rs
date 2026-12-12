@@ -1399,6 +1399,7 @@ fn entry_amount(amount: &Amount) -> bool {
 
 fn predicate_in_layer(filter: &Pred, layer: Layer) -> bool {
     filter.0.iter().all(|atom| match atom {
+        atom if atom.unreadable_attack() => false,
         Atom::Designated {
             designation: ObjectDesignation::Goaded,
         } => false,
@@ -1418,7 +1419,7 @@ fn predicate_in_layer(filter: &Pred, layer: Layer) -> bool {
         }
         | Atom::Tapped
         | Atom::Untapped
-        | Atom::Attacking
+        | Atom::Attacking { .. }
         | Atom::Unblocked
         | Atom::Blocking
         | Atom::Token
@@ -1537,6 +1538,7 @@ pub(super) fn condition_amount(amount: &Amount) -> bool {
 /// make one CDA depend on another's layer-7 result, CR 613.8).
 fn cda_pred(filter: &Pred, battlefield: bool) -> bool {
     filter.0.iter().all(|atom| match atom {
+        atom if atom.unreadable_attack() => false,
         Atom::Type { .. }
         | Atom::NotType { .. }
         | Atom::Legendary
@@ -1560,7 +1562,7 @@ fn cda_pred(filter: &Pred, battlefield: bool) -> bool {
         Atom::AnyOf { alternatives } => {
             !alternatives.is_empty() && alternatives.iter().all(|p| cda_pred(p, battlefield))
         }
-        Atom::Attacking | Atom::Unblocked
+        Atom::Attacking { .. } | Atom::Unblocked
         | Atom::Blocking
         | Atom::Power { .. }
         | Atom::Toughness { .. }
@@ -1777,6 +1779,7 @@ pub(super) fn entry_pred(filter: &Pred) -> bool {
 /// the source.
 pub(crate) fn declaration_pred_valid(filter: &Pred) -> bool {
     filter.0.iter().all(|atom| match atom {
+        atom if atom.unreadable_attack() => false,
         Atom::Type { .. }
         | Atom::NotType { .. }
         | Atom::Legendary
@@ -1789,7 +1792,7 @@ pub(crate) fn declaration_pred_valid(filter: &Pred) -> bool {
         | Atom::Designated { .. }
         | Atom::Tapped
         | Atom::Untapped
-        | Atom::Attacking
+        | Atom::Attacking { .. }
         | Atom::Unblocked
         | Atom::Blocking
         | Atom::Token

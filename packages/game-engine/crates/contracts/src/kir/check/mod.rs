@@ -316,6 +316,7 @@ fn battlefield_target_atom(
     event: Option<&TriggerCondition>,
 ) -> Result<(), KirError> {
     match atom {
+        atom if atom.unreadable_attack() => kind("unreadable attack defender test"),
         Atom::Type { .. }
         | Atom::NotType { .. }
         | Atom::AnyType { .. }
@@ -333,7 +334,7 @@ fn battlefield_target_atom(
         | Atom::NotColor { .. }
         | Atom::Designated {..} | Atom::Tapped
         | Atom::Untapped
-        | Atom::Attacking | Atom::Unblocked
+        | Atom::Attacking { .. } | Atom::Unblocked
         | Atom::Blocking
         | Atom::Token
         | Atom::NotToken
@@ -385,6 +386,7 @@ fn battlefield_target_atom(
 /// Battlefield costs can also read token identity; discard and exile take cards.
 pub fn cost_characteristic_predicate(filter: &Pred, battlefield: bool) -> bool {
     filter.0.iter().all(|atom| match atom {
+        atom if atom.unreadable_attack() => false,
         Atom::AnyType { kinds } => !kinds.is_empty(),
         Atom::Subtype { subtype } | Atom::NotSubtype { subtype } => !subtype.is_empty(),
         Atom::AnyOf { alternatives } => {
@@ -396,8 +398,9 @@ pub fn cost_characteristic_predicate(filter: &Pred, battlefield: bool) -> bool {
         }
         Atom::Token | Atom::NotToken => battlefield,
         // CR 506.4, 509.1h: a permanent's combat status, read live as the
-        // cost is paid (CR 702.49a).
-        Atom::Attacking | Atom::Unblocked => battlefield,
+        // cost is paid (CR 702.49a). The paid record reads no defender test.
+        Atom::Attacking { defender: None } | Atom::Unblocked => battlefield,
+        Atom::Attacking { defender: Some(_) } => false,
         // No cost reads a name; a chosen-cost reader would need the hidden
         // card's names, so the card audit's admission does not carry over.
         Atom::Named { .. } | Atom::NotNamed { .. } => false,
@@ -1587,6 +1590,9 @@ impl<'a, 'e> Walk<'a, 'e> {
     fn pred(&mut self, pred: &Pred) -> Result<(), KirError> {
         for atom in &pred.0 {
             match atom {
+                atom if atom.unreadable_attack() => {
+                    return kind("unreadable attack defender test");
+                }
                 Atom::Type { .. }
                 | Atom::NotType { .. }
                 | Atom::Legendary
@@ -1601,7 +1607,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 | Atom::Designated { .. }
                 | Atom::Tapped
                 | Atom::Untapped
-                | Atom::Attacking
+                | Atom::Attacking { .. }
                 | Atom::Unblocked
                 | Atom::Blocking
                 | Atom::Token
@@ -4536,10 +4542,13 @@ impl<'a, 'e> Walk<'a, 'e> {
     ) -> Result<(), KirError> {
         for atom in &filter.0 {
             match atom {
+                atom if atom.unreadable_attack() => {
+                    return kind("unreadable attack defender test");
+                }
                 // CR 110.5d, 506.3–4, 109.4: graveyard cards have no
                 // permanent status, combat participation, or controller.
                 Atom::Counters { .. } if *zone == ZoneExpr::Exile => battlefield_target_atom(atom, true, None)?,
-                Atom::Designated {..} | Atom::Tapped | Atom::Untapped | Atom::Attacking | Atom::Unblocked | Atom::Blocking | Atom::Counters { .. }
+                Atom::Designated {..} | Atom::Tapped | Atom::Untapped | Atom::Attacking { .. } | Atom::Unblocked | Atom::Blocking | Atom::Counters { .. }
                 | Atom::Modified | Atom::ControlledBy { .. } if *zone != ZoneExpr::Battlefield => {
                     return unaudited("battlefield predicate outside the battlefield");
                 }
@@ -4563,7 +4572,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 | Atom::ChosenValue { .. }
                 | Atom::Designated {..} | Atom::Tapped
                 | Atom::Untapped
-                | Atom::Attacking | Atom::Unblocked
+                | Atom::Attacking { .. } | Atom::Unblocked
                 // CR 111.6: tokenhood is identity. Graveyard card sets
                 // already exclude tokens regardless of this predicate.
                 | Atom::Token
@@ -4605,10 +4614,14 @@ impl<'a, 'e> Walk<'a, 'e> {
                 } if *zone == ZoneExpr::Battlefield
                     && bound.iter().any(|(var, kind)| var == id && *kind == RefKind::Pool) => {}
                 // CR 608.2c: "all other" excludes the antecedent a spell
-                // names: an announced target (core `kernel_set`) or an
-                // earlier step's recorded objects (core `pool_exclusions`).
+                // names: an announced target or the trigger event's object
+                // (core `kernel_set`) or an earlier step's recorded objects
+                // (core `pool_exclusions`).
                 Atom::IsNot {
-                    object: Ref::Target { .. } | Ref::StepResult { role: StepRole::Objects, .. },
+                    object:
+                        Ref::Target { .. }
+                        | Ref::EventObject { .. }
+                        | Ref::StepResult { role: StepRole::Objects, .. },
                 } if *zone == ZoneExpr::Battlefield => {}
                 Atom::AnyOf { alternatives } => {
                     if alternatives.iter().any(|alternative| {

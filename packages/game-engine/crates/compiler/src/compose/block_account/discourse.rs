@@ -1489,6 +1489,23 @@ impl Walker<'_> {
                 return Err(no("other:context"));
             }
         }
+        // CR 301.5, 303.4, 603.2: in "whenever enchanted (or equipped)
+        // creature attacks, each other creature ...", "other" excludes the
+        // creature that attacked, which the event names, not whatever the
+        // source is attached to as the ability resolves.
+        if self.kind == "triggered"
+            && path.starts_with("/effects/")
+            && matches!(self.paths.trigger("/trigger"), Some(ast::Trigger::Attacks(attack))
+                if attack.grouping.is_none() && matches!(*attack.what, ast::ObjectRef::Variant29(_)))
+            && parent
+                .strip_suffix("/filter")
+                .and_then(|object| self.paths.object(object))
+                .and_then(recipient_filter)
+                .is_some()
+        {
+            self.refer(path.to_owned(), event_object(EventObjectRole::Attacked));
+            return Ok(());
+        }
         // CR 113.6, 701.9a, 702.29d: each alternative describes the
         // discarded card relative to the observing permanent. The other
         // alternative is not a second object in the same event.

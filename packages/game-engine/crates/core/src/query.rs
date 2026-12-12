@@ -14,7 +14,10 @@
 //! state. Target legality additionally needs hexproof, shroud, protection, a
 //! required filter and per-ability restrictions, which stay with the core.
 use crate::{PermittedView, PlayerId, PlayerStatus, VisibleObject, Zone};
-use mtg_contracts::kir::{Amount, Atom, Cmp, CounterKind, PlayerExpr, Pred, Ref, ZoneExpr};
+use mtg_contracts::kir::{
+    Amount, Atom, AttackDefenderTest, AttackPlayerTest, Cmp, CounterKind, PlayerExpr, Pred, Ref,
+    ZoneExpr,
+};
 use mtg_contracts::{
     CardKind, Characteristics, CreaturePowerFilter, KeywordAbility, PermanentFilter, Quantity,
     TargetDomain,
@@ -57,6 +60,56 @@ impl From<bool> for Tri {
     }
 }
 
+/// CR 506.2, 508.1b, 508.4: whom an attacking creature attacks, from its
+/// combat record (declared or put onto the battlefield attacking).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Attacked {
+    Player(PlayerId),
+    Planeswalker,
+    /// CR 506.4c: its planeswalker left combat; it attacks no one.
+    Nothing,
+}
+
+impl Attacked {
+    /// CR 506.4c, 508.1b: whether this destination passes `test`, which
+    /// names only an attacked player
+    /// ([`AttackDefenderTest::filter_readable`]). A creature attacking a
+    /// planeswalker is not attacking its controller.
+    pub fn passes(self, test: &AttackDefenderTest, you: PlayerId) -> bool {
+        matches!((self, &test.player), (Self::Player(player), Some(AttackPlayerTest::Player { who }))
+            if player_in(who, Some(player), you))
+    }
+}
+
+/// CR 506.4: `Atom::Attacking` over a reader's combat record: `None` when the
+/// reader does not know it, `Some(None)` when the object is not attacking.
+pub fn attacking_matches(
+    attacked: Option<Option<Attacked>>,
+    defender: Option<&AttackDefenderTest>,
+    you: PlayerId,
+) -> Tri {
+    attacked.map_or(Tri::Unknown, |attacked| {
+        attacked
+            .is_some_and(|attacked| defender.is_none_or(|test| attacked.passes(test, you)))
+            .into()
+    })
+}
+
+/// CR 109.5, 102.3, 800.4j: whether `player` is in a player expression
+/// read without an invocation. Each player also matches a turn without an
+/// active player; "you" and "an opponent" need that player.
+/// [`AttackDefenderTest::filter_readable`] admits exactly these forms.
+pub(crate) fn player_in(expr: &PlayerExpr, player: Option<PlayerId>, you: PlayerId) -> bool {
+    match expr {
+        PlayerExpr::EachPlayer => true,
+        expr if expr.is_opponents_of_you() => player.is_some_and(|p| p != you),
+        PlayerExpr::Is {
+            who: Ref::Controller { .. },
+        } => player == Some(you),
+        _ => false,
+    }
+}
+
 /// The facts one object exposes to the predicates below. `None` and
 /// [`Tri::Unknown`] mean the reader does not know the fact.
 pub trait ObjectFacts {
@@ -81,7 +134,9 @@ pub trait ObjectFacts {
     fn derived(&self) -> Option<Cow<'_, Characteristics>>;
     fn has_keyword(&self, keyword: KeywordAbility) -> Tri;
     fn controller_is_live(&self) -> Tri;
-    fn attacking(&self) -> Tri;
+    /// CR 506.4: whom the object attacks; `Some(None)` when it is not
+    /// attacking, `None` when the reader does not know.
+    fn attacked(&self) -> Option<Option<Attacked>>;
     /// CR 506.4: a blocker stays a blocking creature after its attacker leaves.
     fn blocking(&self) -> Tri;
     /// CR 509.1h: an unblocked attacking creature. Only the rules core's
@@ -305,7 +360,9 @@ pub fn matches_atom(object: &impl ObjectFacts, you: PlayerId, atom: &Atom) -> Tr
         Atom::Designated { designation } => object.designated(*designation),
         Atom::Tapped => object.tapped().into(),
         Atom::Untapped => (!object.tapped()).into(),
-        Atom::Attacking => object.attacking(),
+        Atom::Attacking { defender } => {
+            attacking_matches(object.attacked(), defender.as_ref(), you)
+        }
         Atom::Unblocked => object.unblocked(),
         Atom::Blocking => object.blocking(),
         Atom::Token => object.is_token().into(),
@@ -614,8 +671,8 @@ impl ObjectFacts for VisibleObject {
     fn controller_is_live(&self) -> Tri {
         Tri::Unknown
     }
-    fn attacking(&self) -> Tri {
-        Tri::Unknown
+    fn attacked(&self) -> Option<Option<Attacked>> {
+        None
     }
     fn blocking(&self) -> Tri {
         Tri::Unknown
@@ -698,12 +755,18 @@ impl ObjectFacts for InView<'_> {
                 (player.status == PlayerStatus::Live).into()
             })
     }
-    fn attacking(&self) -> Tri {
-        self.view
-            .combat
-            .iter()
-            .any(|attack| attack.attacker == self.object.handle)
-            .into()
+    fn attacked(&self) -> Option<Option<Attacked>> {
+        Some(
+            self.view
+                .combat
+                .iter()
+                .find(|attack| attack.attacker == self.object.handle)
+                .map(|attack| match attack {
+                    attack if attack.defender_removed => Attacked::Nothing,
+                    attack if attack.planeswalker.is_some() => Attacked::Planeswalker,
+                    attack => Attacked::Player(attack.defender),
+                }),
+        )
     }
     // Attacker links prove their blockers. A blocker whose attacker has left
     // combat is still blocking, and the view does not show that.

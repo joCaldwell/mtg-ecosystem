@@ -1238,7 +1238,7 @@ fn paid_filter(filter: &Pred, object: &PaidObject) -> Result<Pred, String> {
         .0
         .iter()
         .cloned()
-        .partition(|atom| matches!(atom, Atom::Attacking | Atom::Unblocked));
+        .partition(|atom| matches!(atom, Atom::Attacking { defender: None } | Atom::Unblocked));
     if !combat.is_empty() && object.attack.is_none() {
         return Err("snapshot paid attack invariant".into());
     }
