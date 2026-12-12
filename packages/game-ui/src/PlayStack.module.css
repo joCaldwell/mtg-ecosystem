@@ -14,14 +14,48 @@
 .title { margin: 0; font-size: var(--game-text-md); font-weight: 600; }
 .count { margin-inline-start: .375rem; font-variant-numeric: tabular-nums; }
 
+/* Live pass dots, in priority order: a ring per seat that fills when it
+   passes; the holder breathes. */
+.dots { display: flex; gap: .3125rem; margin-inline-start: auto; }
+.pass { position: relative; inline-size: 9px; block-size: 9px; border-radius: 999px; box-shadow: inset 0 0 0 1.5px var(--game-seat); }
+.pass::after { content: ''; position: absolute; inset: 0; border-radius: inherit; background: var(--game-seat); transform: scale(0); transition: transform 140ms ease-out; }
+.pass[data-passed]::after { transform: none; }
+.pass[data-holding] { animation: hold 1.2s ease-in-out infinite; }
+@keyframes hold { 50% { transform: scale(1.3); } }
+
 /* The top object: a card in its controller's colour, its facts beside it. */
 .top { display: flex; align-items: flex-start; gap: .75rem; padding: .375rem .5rem .25rem; }
+.topCard { position: relative; flex: none; }
+
+/* A departing object's exception, stamped on its card while it goes:
+   "Countered" in the bad colour, "Fizzled" muted and dashed. */
+.tag {
+  position: absolute;
+  inset-block-start: 42%;
+  inset-inline: -.25rem;
+  z-index: 2;
+  padding: .1875rem .25rem;
+  border-radius: .25rem;
+  background: #111;
+  box-shadow: 0 0 0 2px currentColor, 0 .25rem .75rem rgb(0 0 0 / .6);
+  font-size: var(--game-text-small);
+  font-weight: 800;
+  letter-spacing: .08em;
+  text-align: center;
+  text-transform: uppercase;
+  transform: rotate(-8deg);
+  pointer-events: none;
+  animation: stamp 160ms ease-out;
+}
+.tag[data-outcome='countered'] { color: var(--game-bad); }
+.tag[data-outcome='fizzled'] { color: var(--game-soft); box-shadow: 0 .25rem .75rem rgb(0 0 0 / .6); outline: 2px dashed currentColor; }
+@keyframes stamp { from { opacity: 0; transform: rotate(-8deg) scale(1.4); } }
 .facts { display: grid; gap: .125rem; min-inline-size: 0; padding-block-start: .25rem; font-size: var(--game-text-body); line-height: 1.35; }
 .name { font-size: var(--game-text-md); font-weight: 600; overflow-wrap: anywhere; }
 .controller { display: flex; align-items: center; gap: .375rem; color: var(--game-soft); }
 .dot { inline-size: .5rem; block-size: .5rem; border-radius: 999px; background: var(--game-seat); }
 .target { color: var(--game-text); overflow-wrap: anywhere; }
-.target[data-gone] { color: var(--game-muted); }
+.target[data-gone], .target[data-illegal] { color: var(--game-muted); }
 .target[data-gone] .targetName { text-decoration: line-through; }
 .line { color: var(--game-muted); overflow-wrap: anywhere; }
 .hidden { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
@@ -94,6 +128,9 @@
 .halo { stroke: rgb(0 0 0 / .7); stroke-width: 5px; }
 .line, .ring { stroke: var(--game-seat); stroke-width: 2px; }
 .end { fill: var(--game-seat); stroke: rgb(0 0 0 / .7); stroke-width: 1.5px; }
-[data-gone] > .line { stroke-dasharray: 5 4; }
+[data-gone] > .line, [data-illegal] > .line, [data-illegal] > .ring { stroke-dasharray: 5 4; }
 @keyframes fade { from { opacity: 0; } }
-@media (prefers-reduced-motion: reduce) { .arrows { animation: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .arrows, .tag, .pass[data-holding] { animation: none; }
+  .pass::after { transition: none; }
+}

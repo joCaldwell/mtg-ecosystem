@@ -81,3 +81,14 @@ export function loadManaWarning(account: string | undefined): boolean {
 export function saveManaWarning(account: string | undefined, on: boolean): void {
   save(account && `multiverse.game.mana-warning:${account}`, on ? 'on' : 'off', browserStorage());
 }
+/** How long the live stack's resolution beats play (Instant, Normal or
+ * Slow): normal by default. */
+export type ResolutionSpeed = 'instant' | 'normal' | 'slow';
+const SPEED_KEY = 'multiverse.game.resolution-speed.v1';
+export function loadResolutionSpeed(account: string | undefined, storage: DisplayStorage | undefined = browserStorage()): ResolutionSpeed {
+  const value = load(account && `${SPEED_KEY}:${account}`, storage);
+  return value === 'instant' || value === 'slow' ? value : 'normal';
+}
+export function saveResolutionSpeed(account: string | undefined, speed: ResolutionSpeed, storage: DisplayStorage | undefined = browserStorage()): void {
+  save(account && `${SPEED_KEY}:${account}`, speed, storage);
+}
