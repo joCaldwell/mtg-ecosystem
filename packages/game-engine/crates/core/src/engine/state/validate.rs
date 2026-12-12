@@ -559,6 +559,12 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
         {
             return Err("snapshot invalid mana pool".into());
         }
+        // CR 106.4: the kept mark covers units already in the pool.
+        if p.kept_mana.iter().any(|(color, kept)| {
+            *kept <= Quantity::zero() || p.mana.get(color).is_none_or(|amount| amount < kept)
+        }) {
+            return Err("snapshot kept mana invariant".into());
+        }
     }
     let ids: BTreeSet<_> = s.rules.stack.iter().map(|entry| entry.id).collect();
     let sources: BTreeSet<_> = s
@@ -661,8 +667,8 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
     if let Frame::SpecialAction { payment } = txn.underlying_mana_frame(&s.rules.frame)? {
         txn.validate_special_payment(payment)?;
     }
-    if let Frame::AttackPayment { payment } = txn.underlying_mana_frame(&s.rules.frame)? {
-        txn.validate_attack_payment(payment)?;
+    if let Frame::DeclarationPayment { payment } = txn.underlying_mana_frame(&s.rules.frame)? {
+        txn.validate_declaration_payment(payment)?;
     }
     match txn.underlying_mana_frame(&s.rules.frame)? {
         Frame::ChooseModes { cast }

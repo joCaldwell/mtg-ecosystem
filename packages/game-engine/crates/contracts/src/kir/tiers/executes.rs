@@ -275,17 +275,6 @@ fn is_entry_effect_move(instruction: &Instruction) -> bool {
     )
 }
 
-/// CR 111.1, 701.7a: one creation, whose actual result is the created set.
-fn is_controller_token_creation(instruction: &Instruction, context: Context) -> bool {
-    matches!(
-        instruction,
-        Instruction::Kernel {
-            node: kir::Node::Do(kir::Verb::CreateTokens { controller, .. }),
-            ..
-        } if *controller == kir::PlayerExpr::you(context)
-    )
-}
-
 /// One ordinary instruction program of any context.
 fn program(
     p: &SpellProgram,
@@ -304,6 +293,7 @@ fn program(
         false,
         false,
         false,
+        false,
         in_combat,
         false,
     )
@@ -317,6 +307,7 @@ fn validate_program(
     announced_x: bool,
     modal: bool,
     single_cost_object: bool,
+    exiles_graveyard_source: bool,
     chosen_counter_removal: bool,
     in_combat: bool,
     linked_type: bool,
@@ -390,6 +381,7 @@ fn validate_program(
         event,
         announced_x,
         single_cost_object,
+        exiles_graveyard_source,
         chosen_counter_removal,
     };
     // CR 608.2c, n: the resolving spell's own shuffle or exile completes
@@ -451,7 +443,7 @@ fn validate_program(
                             (is_entry_effect_move(instruction)
                                 && context == Context::Activated
                                 && exiles)
-                                || is_controller_token_creation(instruction, context)
+                                || instruction.controller_creation().is_some()
                         })
                 });
             if !admitted {
@@ -1228,11 +1220,17 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
         if a.restriction.is_some() || a.cost.0.len() != 2 || a.cost.mana().is_none() {
             return cell("activated", "off_battlefield_cost");
         }
-        return program(
+        return validate_program(
             &a.program,
             Context::Activated,
             a.functioning_zone,
             None,
+            false,
+            false,
+            false,
+            d.characteristics.kind == CardKind::Creature,
+            false,
+            false,
             false,
         );
     }
@@ -1332,6 +1330,7 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
                 a.x_mana > 0,
                 false,
                 super::activation_cost_object(a),
+                false,
                 a.cost.chosen_counter_removal().is_some(),
                 a.only_in_combat(),
                 false,
@@ -1421,6 +1420,48 @@ fn linked_static_zone(d: &Definition, ability: u32) -> Option<FunctioningZone> {
     }
 }
 
+/// CR 603.2h: "Do this only once each turn" names the indicated action, so
+/// the ability's controller must decide one action: exactly one optional
+/// node of the program, chosen by its controller, at the top of the
+/// program (its body may be a sequence). Two optional actions, a group
+/// chooser, a nested optional action, a payment or a modal program leave
+/// the indicated action ambiguous.
+fn action_allowance(a: &TriggeredAbility) -> Result<(), &'static str> {
+    if a.modal.is_some() {
+        return Err("modal");
+    }
+    let nodes = || {
+        a.program.instructions.iter().map(|instruction| {
+            let Instruction::Kernel { node, .. } = instruction;
+            node
+        })
+    };
+    let mut optional = 0;
+    let mut payment = false;
+    for node in nodes() {
+        node.each_node(&mut |node| match node {
+            kir::Node::Optional { .. } => optional += 1,
+            kir::Node::IfPays { .. } | kir::Node::UnlessPays { .. } => payment = true,
+            _ => {}
+        });
+    }
+    if payment {
+        return Err("payment");
+    }
+    if optional != 1 {
+        return Err("optional_count");
+    }
+    match nodes().find_map(|node| match node {
+        kir::Node::Optional { chooser, .. } => Some(chooser),
+        _ => None,
+    }) {
+        None => Err("nested"),
+        Some(chooser) if chooser.is_group() => Err("group_chooser"),
+        Some(chooser) if !chooser.is_you() => Err("chooser"),
+        Some(_) => Ok(()),
+    }
+}
+
 fn triggered(d: &Definition, a: &TriggeredAbility) -> Result<(), String> {
     let kind = d.characteristics.kind;
     let pattern = a.condition.pattern();
@@ -1482,6 +1523,9 @@ fn triggered(d: &Definition, a: &TriggeredAbility) -> Result<(), String> {
             .any(|event| matches!(event, kir::EventPattern::BecomesTarget { .. }))
     {
         return cell("trigger", "target_announcement:once_each_turn");
+    }
+    if a.condition.action_once_each_turn() {
+        action_allowance(a).map_err(|what| format!("cell:trigger:action_once_each_turn:{what}"))?;
     }
     if let Some(condition) = a.condition.intervening_if() {
         if kir::check_cond(kir::CondSite::Trigger { pattern }, condition).is_err() {
@@ -1561,6 +1605,7 @@ fn triggered(d: &Definition, a: &TriggeredAbility) -> Result<(), String> {
                 a.functioning_zone,
                 Some(&a.condition),
                 d.trigger_reads_x(a),
+                false,
                 false,
                 false,
                 false,
@@ -2188,14 +2233,14 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
                         }
                         if let kir::StaticEffect::EntersWithCounters {
                             kind: kir::CounterKind::PlusOnePlusOne,
-                            count,
+                            affects: kir::Scope::Source,
+                            amount,
                             condition: None,
-                            per,
                         } = &ability.effect
                         {
-                            if per.is_some() {
+                            let Some(count) = amount.as_fixed() else {
                                 return true;
-                            }
+                            };
                             entry_toughness.add(count);
                         }
                     }
@@ -2616,6 +2661,7 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
                     d.cost_announces_x(),
                     d.modal_spell.is_some(),
                     super::spell_cost_object(variant),
+                    false,
                     false,
                     false,
                     false,

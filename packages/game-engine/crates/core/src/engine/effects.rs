@@ -310,7 +310,7 @@ pub enum ResolvedEffectKind {
     },
     CombatProhibition {
         affects: CombatProhibitionScope<ObjectId>,
-        restriction: CombatRequirement,
+        restriction: CombatRequirement<PlayerId>,
     },
     /// CR 615.1, 615.7: prevent matching damage this turn; `remaining` is
     /// the CR 615.7 shield still left.

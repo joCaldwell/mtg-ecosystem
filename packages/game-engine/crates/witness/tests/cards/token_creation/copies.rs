@@ -39,3 +39,102 @@ fn token_copy_exceptions_and_referenced_originals() {
         "tok 0:Gravecrawler=1; zone 1=B; subtypes T0=Zombie",
     );
 }
+
+const CALLER: &str = record!("3b6cbd2a-02ba-4afb-a081-0f25d830a8ee");
+const HERALD: &str = record!("4371d5bc-1760-477b-822e-6d4999fb0a6b");
+const ANGEL: &str = record!("4f57a320-b6b5-49de-af0a-f2e2649758a7");
+const TYRANT: &str = record!("9b984236-39cf-4552-827b-e81c26cfb388");
+
+/// CR 508.1d, 508.4, 603.7c, 702.116a, 702.141a: only the actual copies
+/// enter attacking or acquire a directed requirement, and leave together.
+#[test]
+fn copies_for_each_opponent() {
+    let mut g = setup(
+        &[
+            CALLER,
+            crate::planeswalker::JACE,
+            record!("b1544f21-7e98-461b-aed5-e748b0168c52"),
+        ],
+        "0B Caller of the Pack; 2B Jace Beleren; 0H Swords to Plowshares; 0B Plains",
+    );
+    exec(&mut g, "atk 0->1; play 2 t=0 pay=3 prio; to_choice");
+    let choice = g.req();
+    assert_eq!(
+        choice.candidates,
+        [2, 3].map(|s| Candidate::Player {
+            player: PlayerId(s)
+        })
+    );
+    exec(&mut g, "pickp 2; restore");
+    let entry = g.req();
+    assert_eq!(entry.candidates.len(), 2);
+    exec(&mut g, "pickc 1; settle_stack");
+    check(&g, "tap T0=y; stack=0");
+    assert!(
+        g.state
+            .rules
+            .combat
+            .iter()
+            .any(|a| a.planeswalker == Some(g.obj(1)))
+    );
+    exec(&mut g, "to PostcombatMain");
+    check(&g, "zone T0=gone; zone 0=E");
+    run(
+        &[HERALD],
+        "0B Herald of the Host",
+        "atk 0->1; pass; concede 1; to_choice; pickp 2,3; pickp 2; pickp 3; to PostcombatMain",
+        "life 2=36; life 3=36; tok 0=0",
+    );
+    run(
+        &[ANGEL, record!("01546b7d-a233-4176-8843-d732074dc5b6")],
+        "0G Angel of Indemnity; 0B Plains*8; 0B Doubling Season",
+        "use 0 pay=1..=8 prio; settle_order; concede 2; recover; atk T0->1,T1->1,T4->3,T5->3; to End; settle_stack",
+        "zone 0=E; life 1=30; life 3=30; tok 0=0",
+    );
+    let mut g = setup(
+        &[
+            TYRANT,
+            record!("9dc65ffe-17fc-4280-b4bd-78073ac7e12b"),
+            record!("dbb8a3d9-6b1b-4ad1-b8b9-f92ead03d1d9"),
+            crate::planeswalker::JACE,
+        ],
+        "0G Broodmate Tyrant; 0B Swamp*6; 0B Mountain; 0B Forest; 1B Leyline of Anticipation; 1H Coercive Impetus; 1B Swamp*3; 2B Jace Beleren",
+    );
+    exec(
+        &mut g,
+        "use 0 pay=1..=8 prio; settle_order; pass; play 10 t=T1 pay=11..=13; to Attackers",
+    );
+    check(&g, "tok 0:Dragon Token=3; has_kw T1=haste; no_kw T3=haste");
+    let d = g.req();
+    let [first, second, third] = g.tokens(0, Some("Broodmate Tyrant"))[..] else {
+        unreachable!()
+    };
+    // Goad by seat 1 alone would also permit seat 3. Only seat 2
+    // satisfies both that preference and the directed requirement.
+    let attack = d.attack(vec![
+        (first, PlayerId(1)),
+        (second, PlayerId(2)),
+        (third, PlayerId(3)),
+    ]);
+    assert!(d.shape.check(&attack).is_ok());
+    let seat = d
+        .index(&Candidate::Player {
+            player: PlayerId(2),
+        })
+        .unwrap();
+    for other in [
+        Candidate::Player {
+            player: PlayerId(3),
+        },
+        Candidate::Object { object: g.obj(14) },
+    ] {
+        let mut wrong = attack.clone();
+        let Answer::Pick { picks } = &mut wrong else {
+            unreachable!()
+        };
+        *picks.iter_mut().flatten().find(|i| **i == seat).unwrap() = d.index(&other).unwrap();
+        assert!(d.shape.check(&wrong).is_err());
+    }
+    exec(&mut g, "atk T0->1,T1->2,T2->3; to End; settle_stack");
+    check(&g, "tok 0:Broodmate Tyrant=0; tok 0:Dragon Token=3");
+}

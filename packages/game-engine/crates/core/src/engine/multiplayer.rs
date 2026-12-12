@@ -676,7 +676,7 @@ fn finish_departure(txn: &mut RulesTxn, player: PlayerId) -> Result<(), String> 
     txn.revalidate_chosen_cost_departure()?;
     txn.revalidate_payment_order_departure()?;
     txn.revalidate_special_action_departure()?;
-    txn.revalidate_attack_payment_departure()?;
+    txn.revalidate_declaration_payment_departure()?;
     // A departure can invalidate a pending mode, priority cast or mana
     // activation before its rule step. Keep the input journal, discard
     // only the stale proposal, and leave valid pending actions intact.
@@ -685,7 +685,7 @@ fn finish_departure(txn: &mut RulesTxn, player: PlayerId) -> Result<(), String> 
         Frame::Priority
             | Frame::ResolutionPayment { .. }
             | Frame::SpecialAction { .. }
-            | Frame::AttackPayment { .. }
+            | Frame::DeclarationPayment { .. }
             | Frame::Mana { .. }
             | Frame::SacrificeCost { .. }
             | Frame::ChosenObjectCost { .. }

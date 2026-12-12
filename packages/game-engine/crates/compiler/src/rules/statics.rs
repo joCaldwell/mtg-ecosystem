@@ -397,20 +397,7 @@ pub(crate) fn lower_static(
     use ast::StaticEffect as S;
     let one = match effect {
         S::EntersTapped(x) => {
-            let affects = if crate::references::names_source(&x.what) {
-                Scope::Source
-            } else if matches!(&*x.what, ast::ObjectRef::Each(_) | ast::ObjectRef::All(_)) {
-                match scope(&x.what, false) {
-                    Ok(Scope::Matching {
-                        filter,
-                        member: None,
-                        zone: kir::ZoneExpr::Battlefield,
-                    }) if kir::entry_tap_filter(&filter) => Scope::matching(filter),
-                    _ => return Err(gap("enters-tapped:source")),
-                }
-            } else {
-                return Err(gap("enters-tapped:source"));
-            };
+            let affects = entry_scope(&x.what, "enters-tapped:source")?;
             let condition = match (x.condition.as_deref(), x.condition_kind) {
                 (None, None) => None,
                 (Some(condition), Some(ast::SentenceConditionKind::Unless))
@@ -732,11 +719,19 @@ pub(crate) fn lower_static(
         S::EntersWithAbilities(_) => return Err(gap("enters-with-abilities")),
         S::UntapStepSuppression(x) => untap_step_skip(x)?,
         S::EntersWithCounters(x) => {
-            if !crate::references::names_source(&x.what)
-                || x.additional.is_some()
-                || x.bindings.is_some()
+            let affects = entry_scope(&x.what, "enters-with-counters:scope")?;
+            let own = affects == Scope::Source;
+            if own == x.additional.is_some() {
+                return Err(gap("enters-with-counters:additional"));
+            }
+            if !own
+                && (x.bindings.is_some()
+                    || x.multiplier.is_some()
+                    || x.condition.is_some()
+                    || x.condition_kind.is_some()
+                    || !matches!(*x.count, ast::Amount::Fixed(_)))
             {
-                return Err(gap("enters-with-counters"));
+                return Err(gap("enters-with-counters:additional-modifier"));
             }
             let condition = match (x.condition.as_deref(), x.condition_kind) {
                 (None, None) => None,
@@ -763,69 +758,76 @@ pub(crate) fn lower_static(
                 }
                 _ => return Err(gap("enters-with-counters:condition")),
             };
-            let kind = object_counter_kind(&x.counter.r#type)
-                .map_err(|_| gap("enters-with-counters:kind"))?;
-            if matches!(&*x.count, ast::Amount::X(_)) && x.multiplier.is_none() {
+            let kind = match x.counter.r#type.as_str() {
+                "loyalty" => kir::CounterKind::Loyalty,
+                name => object_counter_kind(name).map_err(|_| gap("enters-with-counters:kind"))?,
+            };
+            if !kir::entry_counter_kind(&kind, &affects) {
+                return Err(gap("enters-with-counters:kind"));
+            }
+            // CR 107.3: local definitions take precedence over an announced X.
+            let amount = if let Some(bindings) = &x.bindings {
+                let [binding] = bindings.as_slice() else {
+                    return Err(gap("enters-with-counters:bindings"));
+                };
+                if !matches!(*x.count, ast::Amount::X(_))
+                    || condition.is_some()
+                    || x.multiplier.is_some()
+                {
+                    return Err(gap("enters-with-counters:bindings"));
+                }
+                match binding.value.as_ref() {
+                    ast::Amount::Count(count) => entry_count(&count.of)?,
+                    stat @ (ast::Amount::AttributeExtremum(_) | ast::Amount::AttributeSum(_)) => {
+                        cost_amount(stat).map_err(|_| gap("enters-with-counters:stat"))?
+                    }
+                    _ => return Err(gap("enters-with-counters:bound-amount")),
+                }
+            } else if matches!(*x.count, ast::Amount::X(_)) && x.multiplier.is_none() {
                 return Ok(vec![ability(
                     Battlefield,
                     StaticEffect::EntersWithAnnouncedXCounters { kind },
                 )]);
-            }
-            let count = fixed_nonnegative(&x.count)?;
-            if count == Quantity::zero() {
-                return Err(gap("enters-with-counters:zero"));
-            }
-            let per = match x.multiplier.as_deref() {
-                None => None,
-                Some(ast::Amount::Count(amount)) => {
-                    // The account answers for the printed node, not a copy.
-                    if let Some(exclusion) = amount.of.other_than.as_deref()
-                        && !matches!(exclusion, ast::ObjectFilterOtherThan::ObjectRef(source)
-                            if crate::references::names_source(source))
-                    {
-                        return Err(gap("enters-with-counters:count-exclusion"));
-                    }
-                    let mut terms = (*amount.of).clone();
-                    if terms.other_than.take().is_some() {
-                        terms.other = Some(true);
-                    }
-                    let set = counted_set(&terms, None)?;
-                    // CR 400.7: a card entering from the counted graveyard is
-                    // not the entrant, so "other" there cannot exclude it.
-                    if terms.other == Some(true)
-                        && matches!(
-                            set,
-                            kir::SetExpr::Matching {
-                                zone: kir::ZoneExpr::Graveyards | kir::ZoneExpr::Graveyard { .. },
-                                ..
+            } else {
+                let count = fixed_nonnegative(&x.count)?;
+                if count == Quantity::zero() {
+                    return Err(gap("enters-with-counters:zero"));
+                }
+                match x.multiplier.as_deref() {
+                    None => Amount::Fixed { value: count },
+                    Some(ast::Amount::Count(amount)) => {
+                        let counted = entry_count(&amount.of)?;
+                        if count == Quantity::from(1) {
+                            counted
+                        } else {
+                            Amount::Times {
+                                factor: count,
+                                of: Box::new(counted),
                             }
-                        )
-                    {
-                        return Err(gap("enters-with-counters:graveyard-other"));
+                        }
                     }
-                    Some(set)
+                    Some(ast::Amount::KickerCount(amount))
+                        if crate::references::names_source(&amount.of) =>
+                    {
+                        return Ok(vec![ability(
+                            Battlefield,
+                            StaticEffect::EntersWithCostCounters {
+                                kind,
+                                count,
+                                identity: mtg_contracts::KICKER_COST.into(),
+                                per_payment: true,
+                            },
+                        )]);
+                    }
+                    Some(_) => return Err(gap("enters-with-counters:multiplier")),
                 }
-                Some(ast::Amount::KickerCount(amount))
-                    if crate::references::names_source(&amount.of) =>
-                {
-                    return Ok(vec![ability(
-                        Battlefield,
-                        StaticEffect::EntersWithCostCounters {
-                            kind,
-                            count,
-                            identity: mtg_contracts::KICKER_COST.into(),
-                            per_payment: true,
-                        },
-                    )]);
-                }
-                Some(_) => return Err(gap("enters-with-counters:multiplier")),
             };
             ability(
                 Battlefield,
                 StaticEffect::EntersWithCounters {
+                    affects,
                     kind,
-                    count,
-                    per,
+                    amount,
                     condition,
                 },
             )
@@ -1131,6 +1133,55 @@ fn additional_triggers(
         },
         None,
     ))
+}
+
+/// CR 614.12: the entrant's own rule or an existing permanent's filter.
+fn entry_scope(what: &ast::ObjectRef, reason: &str) -> Result<Scope, Failure> {
+    if crate::references::names_source(what) {
+        return Ok(Scope::Source);
+    }
+    if matches!(what, ast::ObjectRef::Each(_) | ast::ObjectRef::All(_))
+        && let Ok(Scope::Matching {
+            filter,
+            member: None,
+            zone: ZoneExpr::Battlefield,
+        }) = scope(what, false)
+        && kir::entry_tap_filter(&filter)
+    {
+        return Ok(Scope::matching(filter));
+    }
+    Err(gap(reason))
+}
+
+/// CR 400.7, 614.12: both a per-object multiplier and a defined X
+/// count the same objects as the permanent enters.
+fn entry_count(filter: &ast::ObjectFilter) -> Result<Amount, Failure> {
+    // The account answers for the printed node, not a copy.
+    if let Some(exclusion) = filter.other_than.as_deref()
+        && !matches!(exclusion, ast::ObjectFilterOtherThan::ObjectRef(source)
+            if crate::references::names_source(source))
+    {
+        return Err(gap("enters-with-counters:count-exclusion"));
+    }
+    let mut terms = filter.clone();
+    if terms.other_than.take().is_some() {
+        terms.other = Some(true);
+    }
+    let set = counted_set(&terms, None)?;
+    // CR 400.7: a card entering from the counted graveyard is
+    // not the entrant, so "other" there cannot exclude it.
+    if terms.other == Some(true)
+        && matches!(
+            set,
+            kir::SetExpr::Matching {
+                zone: kir::ZoneExpr::Graveyards | kir::ZoneExpr::Graveyard { .. },
+                ..
+            }
+        )
+    {
+        return Err(gap("enters-with-counters:graveyard-other"));
+    }
+    Ok(Amount::Count { set })
 }
 
 fn scope(what: &ast::ObjectRef, spell: bool) -> Result<Scope, Failure> {
@@ -2031,6 +2082,45 @@ fn prohibition(action: &ast::CantAction) -> Result<CombatRequirement, Failure> {
     })
 }
 
+/// CR 509.1b, 611.3a: the sole singular referent of "can't block it" is
+/// the creature whose power bounds the class of blockers. Complement the
+/// strict exclusion so the permitted comparison keeps equality and sign.
+pub(crate) fn source_blocker_power(
+    what: &ast::ObjectRef,
+    rule: &ast::CombatRule,
+) -> Option<kir::Cmp> {
+    use ast::PropertyConstraintProperty::Power;
+    let ast::CombatRule::BlockingFilter(filter) = rule else {
+        return None;
+    };
+    let ast::ObjectRef::Each(each) = what else {
+        return None;
+    };
+    let [property] = each.filter.properties.as_deref()? else {
+        return None;
+    };
+    let ast::Amount::Attribute(value) = property.comparison.value.as_ref() else {
+        return None;
+    };
+    if filter.condition.is_some()
+        || filter.condition_kind.is_some()
+        || filter.mode != ast::CombatRuleBlockerFilterMode::Exclude
+        || !matches!(*filter.attackers, ast::ObjectRef::It(_))
+        || each.filter.types.as_deref() != Some(&["creature".to_owned()])
+        || crate::operands::present_fields(&each.filter) != ["types", "properties"]
+        || property.property != Power
+        || value.attribute != Power
+        || !matches!(&*value.of, ast::ObjectRef::This(this) if this.noun == "creature")
+    {
+        return None;
+    }
+    match property.comparison.op {
+        ast::ComparisonOp::Lt => Some(kir::Cmp::AtLeast),
+        ast::ComparisonOp::Gt => Some(kir::Cmp::AtMost),
+        _ => None,
+    }
+}
+
 fn combat_rule(what: &ast::ObjectRef, value: &ast::CombatRule) -> Result<StaticAbility, Failure> {
     use ast::CombatRule as C;
     let (requirement, condition) = match value {
@@ -2094,6 +2184,27 @@ fn combat_rule(what: &ast::ObjectRef, value: &ast::CombatRule) -> Result<StaticA
             });
         }
         C::BlockingFilter(x) => {
+            if crate::references::names_source(&x.attackers)
+                && let Some(cmp) = source_blocker_power(what, value)
+            {
+                return Ok(rule(
+                    FunctioningZone::Battlefield,
+                    StaticRule::Block {
+                        affects: Scope::Source,
+                        restriction: kir::BlockRestriction::Blockers {
+                            only: true,
+                            filter: Pred(vec![Atom::Power {
+                                cmp,
+                                value: kir::Amount::SignedStatOf {
+                                    object: kir::Ref::Recipient,
+                                    stat: kir::Stat::Power,
+                                },
+                            }]),
+                        },
+                    },
+                    None,
+                ));
+            }
             return declaration_rule(what, x.condition.as_deref(), x.condition_kind, || {
                 Ok(kir::BlockRestriction::Attackers {
                     only: x.mode == ast::CombatRuleBlockerFilterMode::Only,
@@ -2136,7 +2247,7 @@ fn combat_rule(what: &ast::ObjectRef, value: &ast::CombatRule) -> Result<StaticA
             let condition = qualified_condition(x.condition.as_deref(), x.condition_kind)?;
             return Ok(rule(
                 FunctioningZone::Battlefield,
-                attack_cost(what, x)?,
+                declaration_cost(what, x)?,
                 condition,
             ));
         }
@@ -2196,76 +2307,113 @@ fn declaration_limit(x: &ast::StaticEffectPlayerCombatRule) -> Result<StaticRule
 /// CR 508.1b: "you" alone, or "you or planeswalkers you control" (true);
 /// player and planeswalker defenders are distinct.
 fn attack_defenders(defenders: &[ast::CombatDefender]) -> Result<bool, Failure> {
-    let mut players = vec![];
-    let mut planeswalkers = false;
-    for defender in defenders {
-        match defender {
-            ast::CombatDefender::Player(p) => players.push(player(&p.who)?),
-            ast::CombatDefender::Object(o) => match &*o.what {
-                ast::ObjectRef::Each(each)
-                    if !planeswalkers
-                        && each.filter.types.as_deref() == Some(&["planeswalker".to_owned()])
-                        && each.filter.control == Some(ast::ObjectFilterControl::You)
-                        && present_fields(&each.filter).len() == 2 =>
-                {
-                    planeswalkers = true;
-                }
-                _ => return Err(gap("combat-rule:defender")),
-            },
-            _ => return Err(gap("combat-rule:defender")),
-        }
-    }
-    if players != [PlayerExpr::static_controller()] {
+    let test = declaration_defenders(defenders, false)?;
+    if test.player.is_none() {
         return Err(gap("combat-rule:defender"));
     }
-    Ok(planeswalkers)
+    Ok(test.planeswalker_controller.is_some())
 }
 
-/// CR 508.1d, 508.1h: "[Creatures] can't attack you [or planeswalkers you
-/// control] unless their controller pays [cost] for each creature they
-/// control that's attacking you" (or "for each of those creatures"). Both
-/// spellings charge the cost once per affected creature attacking a named
-/// defender, paid by the attacking player; "their" and "they" name the
-/// affected creatures' controller, the only player who declares them
-/// (CR 508.1a), so the account reads the rule whole. An `{X}` cost binds X
-/// as a static cost change does (CR 107.3, 601.2f).
-pub(crate) fn attack_cost(
+/// CR 508.1b: a count of creatures attacking "a planeswalker" uses a
+/// singular destination for the same class the restriction names.
+fn declaration_defenders(
+    defenders: &[ast::CombatDefender],
+    counted: bool,
+) -> Result<kir::AttackDefenderTest, Failure> {
+    let reject = || gap("combat-rule:defender");
+    let mut test = kir::AttackDefenderTest::default();
+    for defender in defenders {
+        match defender {
+            ast::CombatDefender::Player(p)
+                if test.player.is_none() && player(&p.who)? == PlayerExpr::static_controller() =>
+            {
+                test.player = Some(kir::AttackPlayerTest::Player {
+                    who: PlayerExpr::static_controller(),
+                });
+            }
+            ast::CombatDefender::Object(o) if test.planeswalker_controller.is_none() => {
+                let filter = match &*o.what {
+                    ast::ObjectRef::Each(each) => &each.filter,
+                    ast::ObjectRef::Filter(one)
+                        if counted
+                            && one.up_to.is_none()
+                            && one.random.is_none()
+                            && one.group_constraints.is_none()
+                            && matches!(&*one.count, ast::Amount::Fixed(n) if n.value == 1) =>
+                    {
+                        &one.filter
+                    }
+                    _ => return Err(reject()),
+                };
+                if filter.types.as_deref() != Some(&["planeswalker".to_owned()])
+                    || filter.control != Some(ast::ObjectFilterControl::You)
+                    || present_fields(filter).len() != 2
+                {
+                    return Err(reject());
+                }
+                test.planeswalker_controller = Some(PlayerExpr::static_controller());
+            }
+            _ => return Err(reject()),
+        }
+    }
+    if defenders.is_empty() {
+        return Err(reject());
+    }
+    Ok(test)
+}
+
+/// CR 508.1h, 509.1d: the player declaring the affected creatures pays
+/// once per creature. The payer and any explicit count read the same
+/// declaration. A printed X needs its own binding (CR 107.3).
+pub(crate) fn declaration_cost(
     what: &ast::ObjectRef,
     x: &ast::CombatRuleDeclarationCost,
 ) -> Result<StaticRule, Failure> {
+    use ast::CombatRuleDeclarationCostAction as Action;
     let ast::CombatRuleDeclarationCost {
-        condition: _,
-        condition_kind: _,
-        action: ast::CombatRuleDeclarationCostAction::Attack,
+        condition: None,
+        condition_kind: None,
+        action,
         who,
         costs,
         scope,
         multiplier,
-        defenders: Some(defenders),
+        defenders,
         attackers: None,
         bindings,
     } = x
     else {
         return Err(gap("combat-rule:declaration-cost:shape"));
     };
+    let declaration = match (action, defenders.as_deref()) {
+        (Action::Attack, Some(destinations)) => kir::CostDeclaration::Attack {
+            defender: declaration_defenders(destinations, false)?,
+        },
+        (Action::Block, None) => kir::CostDeclaration::Block,
+        _ => return Err(gap("combat-rule:declaration-cost:shape")),
+    };
     let their = matches!(&**who, ast::PlayerRef::Controller(c)
         if matches!(&*c.of, ast::ObjectRef::Them(_)));
     if !their {
         return Err(gap("combat-rule:declaration-cost:payer"));
     }
-    let planeswalkers = attack_defenders(defenders)?;
     // "for each creature they control that's attacking you": the count of
     // the affected creatures attacking the same defenders.
-    let per_attacker = match (scope, multiplier.as_deref()) {
+    let per_creature = match (scope, multiplier.as_deref()) {
         (ast::CombatRuleDeclarationCostScope::EachAffectedCreature, None) => true,
         (ast::CombatRuleDeclarationCostScope::Declaration, Some(ast::Amount::Count(count))) => {
             let filter = &count.of;
+            let (kir::CostDeclaration::Attack { defender }, Some(attacking)) =
+                (&declaration, filter.attacking.as_deref())
+            else {
+                return Err(gap("combat-rule:declaration-cost:scope"));
+            };
             filter.types.as_deref() == Some(&["creature".to_owned()])
                 && matches!(
                     filter.controlled_by.as_deref(),
                     Some(ast::PlayerRef::They(_))
                 )
-                && filter.attacking.as_ref() == Some(defenders)
+                && declaration_defenders(attacking, true)? == *defender
                 && present_fields(filter).len() == 3
                 && declaration_scope(what)?
                     == (Scope::matching(kir::Pred(vec![Atom::Type {
@@ -2274,7 +2422,7 @@ pub(crate) fn attack_cost(
         }
         _ => false,
     };
-    if !per_attacker {
+    if !per_creature {
         return Err(gap("combat-rule:declaration-cost:scope"));
     }
     let [ast::Cost::Mana(cost)] = costs.as_slice() else {
@@ -2286,29 +2434,31 @@ pub(crate) fn attack_cost(
     {
         return Err(gap("combat-rule:declaration-cost:cost"));
     }
-    let (mana, multiplier) = match (cost.symbols.as_slice(), bindings.as_deref()) {
+    let symbols_gap = || gap("combat-rule:declaration-cost:symbols");
+    let (mana, hybrid_mana, multiplier) = match (cost.symbols.as_slice(), bindings.as_deref()) {
         ([x], Some([binding])) if x == "X" => (
             ManaCost {
                 generic: 1.into(),
                 colored: vec![],
             },
+            vec![],
             Some(cost_amount(&binding.value)?),
         ),
-        (symbols, None) if !symbols.iter().any(|s| s == "X") => {
-            let text = symbols
-                .iter()
-                .map(|s| format!("{{{s}}}"))
-                .collect::<String>();
-            let mana = mana_cost(&text).map_err(|_| gap("combat-rule:declaration-cost:symbols"))?;
-            (mana, None)
+        (symbols, None) => {
+            let parsed =
+                crate::ingest::activation_mana(symbols, "static").map_err(|_| symbols_gap())?;
+            if parsed.x != 0 || !parsed.hybrid.iter().all(|s| s.is_phyrexian()) {
+                return Err(symbols_gap());
+            }
+            (parsed.base, parsed.hybrid, None)
         }
-        _ => return Err(gap("combat-rule:declaration-cost:binding")),
+        _ => return Err(symbols_gap()),
     };
-    Ok(StaticRule::AttackCost {
+    Ok(StaticRule::DeclarationCost {
         affects: declaration_scope(what)?,
-        defender: PlayerExpr::static_controller(),
-        planeswalkers,
+        declaration,
         mana,
+        hybrid_mana,
         multiplier,
     })
 }

@@ -203,7 +203,7 @@ fn entry_attack(
     }
     match attacking {
         None | Some(false) => Ok(None),
-        Some(true) => Ok(Some(kir::AttackEntry::Chosen)),
+        Some(true) => Ok(Some(kir::AttackEntry::Chosen { player: None })),
     }
 }
 

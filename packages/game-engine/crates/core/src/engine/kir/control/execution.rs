@@ -1165,6 +1165,13 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
             let Some(chooser) = txn.chooser(&task, chooser)? else {
                 return txn.decide(task, &node, false, false);
             };
+            // CR 603.2h: an action limited to once each turn that the
+            // ability's controller already took this turn is declined.
+            if resolving_action(txn)?
+                .is_some_and(|used| txn.state.rules.action_uses.contains(&used))
+            {
+                return txn.decide(task, &node, true, false);
+            }
             // CR 608.2d, 701.26a: no choice is offered to perform an
             // action that cannot be performed.
             if !txn.performable(&task, child)? {
@@ -1541,6 +1548,19 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
                 .push(InstructionOutcome::Effect { actual });
             txn.return_kernel(task.resume)?;
         }
+        // CR 608.2c, 611.2c: subsequent effects of a distributed creation
+        // each read only that member's actual result, in action order.
+        _ if let Some(step) = node.verb().and_then(Verb::member_result_step)
+            && let Some(members) = txn.player_action_members(&task)? =>
+        {
+            let mut actions = Vec::new();
+            for (_, member) in members {
+                if !txn.step_objects(&member, step)?.is_empty() {
+                    actions.push(member);
+                }
+            }
+            txn.schedule(task.resume, actions.into_iter())?;
+        }
         Node::Do(verb) if verb.is_evaluated() => {
             txn.evaluate_step(task, verb, block)?;
         }
@@ -1822,6 +1842,22 @@ fn paid(
     txn.decide(task, node, true, true)
 }
 
+/// CR 603.2h, 603.3: the resolving trigger's allowance as stored when it
+/// triggered, for the ability's controller.
+fn resolving_action(txn: &RulesTxn) -> Result<Option<triggers::ActionUse>, String> {
+    let entry = txn.entry(txn.kernel_root()?.stack_id)?;
+    Ok(match &entry.kind {
+        StackKind::Triggered {
+            action_use: Some(used),
+            ..
+        } => Some(triggers::ActionUse {
+            player: entry.controller,
+            ..*used
+        }),
+        _ => None,
+    })
+}
+
 fn decide(
     txn: &mut RulesTxn,
     task: Task,
@@ -1840,6 +1876,15 @@ fn decide(
         _ => return Err("invalid kernel decision node".into()),
     };
     txn.record_decision(&task, decision)?;
+    // CR 603.2h: taking the indicated action spends the turn's allowance
+    // before the action is performed, so the action's own events can't
+    // trigger the ability again.
+    if perform
+        && matches!(node, Node::Optional { .. })
+        && let Some(used) = resolving_action(txn)?
+    {
+        txn.rules_mut().action_uses.insert(used);
+    }
     if perform {
         txn.install_kernel(task.child(0));
         Ok(())

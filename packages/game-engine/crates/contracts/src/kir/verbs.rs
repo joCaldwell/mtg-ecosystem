@@ -195,9 +195,12 @@ pub enum Destination {
 #[serde(tag = "attack", rename_all = "snake_case", deny_unknown_fields)]
 pub enum AttackEntry {
     /// Its controller chooses a defending player or a planeswalker one
-    /// controls as it enters.
-    #[serde(deserialize_with = "no_operands")]
-    Chosen,
+    /// controls as it enters. A named player restricts both alternatives
+    /// to that seat (CR 702.116a).
+    Chosen {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        player: Option<Ref>,
+    },
     /// The player `player` names ("attacking that player").
     Player { player: Ref },
     /// The player or planeswalker `object` was attacking when a cost moved
@@ -331,8 +334,8 @@ impl CounterKind {
             | Self::Lore
             | Self::Time => true,
             Self::Keyword { keyword } => crate::supported_keyword_counter(*keyword),
-            // Loyalty placement is derived by the rules. Printed counter
-            // instructions still require their own reviewed lowering.
+            // CR 306.5b: intrinsic loyalty and additional loyalty on
+            // entering planeswalkers (entry_counter_kind) are entry-only.
             Self::Loyalty => false,
             Self::Named { name } => plain_counter_name(name),
         }
@@ -943,6 +946,22 @@ impl ContinuousKind {
         {
             return (*until != Until::Indefinite).then_some("exile grant duration");
         }
+        // CR 611.2a: an unbounded keyword grant follows the actual result objects.
+        if kind == Self::Grant
+            && *until == Until::Indefinite
+            && matches!(
+                what,
+                SetExpr::Pool {
+                    pool: Ref::StepResult {
+                        role: StepRole::Objects,
+                        ..
+                    }
+                }
+            )
+            && matches!(changes, [Change::AddKeywords { .. }])
+        {
+            return None;
+        }
         if !kind.admits_until(until) {
             return Some(match kind {
                 Self::Control => "gain control duration",
@@ -1504,6 +1523,11 @@ pub enum Verb {
         production: ManaProduction,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         spend_restriction: Option<ManaUnitRule>,
+        /// CR 106.4, 500.5, 514.2: "Until end of turn, you don't lose this
+        /// mana as steps and phases end." The mana empties only as a
+        /// cleanup step ends.
+        #[serde(default, skip_serializing_if = "is_false")]
+        kept_until_end_of_turn: bool,
     },
     /// CR 701.23.
     Search {

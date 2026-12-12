@@ -489,7 +489,9 @@ fn entry_modifiers(
     };
     let attacking = match attacking.as_deref() {
         None => None,
-        Some(ast::BattlefieldEntryModifiersAttacking::Choice(_)) => Some(kir::AttackEntry::Chosen),
+        Some(ast::BattlefieldEntryModifiersAttacking::Choice(_)) => {
+            Some(kir::AttackEntry::Chosen { player: None })
+        }
         Some(ast::BattlefieldEntryModifiersAttacking::Defender(_)) => {
             return Err(step("move-zone", "entry_attacking_defender"));
         }

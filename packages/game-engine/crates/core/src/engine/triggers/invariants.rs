@@ -1969,6 +1969,7 @@ fn check_trigger_entry(
         match_condition,
         binding,
         repeat: _,
+        action_use,
     } = &entry.kind
     else {
         return Ok(None);
@@ -1976,6 +1977,10 @@ fn check_trigger_entry(
     // CR 707.10: a copy's trigger facts were bound for the controller of
     // the ability it copies.
     let controller = entry.copy_of.unwrap_or(entry.controller);
+    // CR 603.2h, 603.3a: the allowance named as the ability triggered.
+    if *action_use != txn.action_allowance(entry.source, entry.source_key, *ability, controller)? {
+        return Err("snapshot trigger action allowance invariant".into());
+    }
     let mut instance = entry.trigger_instance().ok_or("missing trigger instance")?;
     instance.controller = controller;
     instance.validate_binding(txn)?;

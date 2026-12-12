@@ -6798,11 +6798,21 @@
         "oneOf": [
           {
             "additionalProperties": false,
-            "description": "Its controller chooses a defending player or a planeswalker one\ncontrols as it enters.",
+            "description": "Its controller chooses a defending player or a planeswalker one\ncontrols as it enters. A named player restricts both alternatives\nto that seat (CR 702.116a).",
             "properties": {
               "attack": {
                 "const": "chosen",
                 "type": "string"
+              },
+              "player": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/Ref"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             },
             "required": [
@@ -8286,6 +8296,28 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 508.1d: only an attack on this player meets the requirement.",
+            "properties": {
+              "attack_player": {
+                "additionalProperties": false,
+                "properties": {
+                  "player": {
+                    "$ref": "#/definitions/Ref"
+                  }
+                },
+                "required": [
+                  "player"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "attack_player"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 701.15d: a continuous designation supplied by the rule controller.",
             "properties": {
               "designated": {
@@ -8787,6 +8819,41 @@
           "value"
         ],
         "type": "object"
+      },
+      "CostDeclaration": {
+        "description": "CR 508.1b, 509.1a: only an attack names a defending destination.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "defender": {
+                "$ref": "#/definitions/AttackDefenderTest"
+              },
+              "kind": {
+                "const": "attack",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "defender"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "block",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          }
+        ]
       },
       "CostQuantity": {
         "description": "CR 107.3a, 601.2f: a spell's required cost amount, printed or the X its\ncaster announced. It locks to a `Quantity` when the total cost locks.",
@@ -16205,11 +16272,17 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 122.6, 614.1c: the placement is part of the modified entry.",
+            "description": "CR 122.6, 614.1c–d, 614.12: the source's own entry or a group\nof entrants matched by an existing permanent. One placement per kind.",
             "properties": {
               "enters_with_counters": {
                 "additionalProperties": false,
                 "properties": {
+                  "affects": {
+                    "$ref": "#/definitions/Scope"
+                  },
+                  "amount": {
+                    "$ref": "#/definitions/Amount"
+                  },
                   "condition": {
                     "anyOf": [
                       {
@@ -16221,26 +16294,14 @@
                     ],
                     "description": "CR 400.7d, 614.12: the cast of the incoming permanent spell."
                   },
-                  "count": {
-                    "$ref": "#/definitions/ExactQuantity"
-                  },
                   "kind": {
                     "$ref": "#/definitions/CounterKind"
-                  },
-                  "per": {
-                    "anyOf": [
-                      {
-                        "$ref": "#/definitions/SetExpr"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
                   }
                 },
                 "required": [
+                  "affects",
                   "kind",
-                  "count"
+                  "amount"
                 ],
                 "type": "object"
               }
@@ -16777,13 +16838,19 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 508.1d, 508.1h-j: the affected creatures can't attack `defender`\nor, when printed, a planeswalker that player controls, unless the\nattacking player pays `mana` (times `multiplier`, read as the cost is\ndetermined) for each such creature. The declaration's total is locked\nin once determined and paid before any creature becomes an attacker.",
+            "description": "CR 508.1h–j, 509.1d–f: lock one cost for each affected creature,\neven if it blocks several attackers. Read the multiplier at lock.",
             "properties": {
               "affects": {
                 "$ref": "#/definitions/Scope"
               },
-              "defender": {
-                "$ref": "#/definitions/PlayerExpr"
+              "declaration": {
+                "$ref": "#/definitions/CostDeclaration"
+              },
+              "hybrid_mana": {
+                "items": {
+                  "$ref": "#/definitions/ColorHybridSymbol"
+                },
+                "type": "array"
               },
               "mana": {
                 "$ref": "#/definitions/ManaCost"
@@ -16798,18 +16865,15 @@
                   }
                 ]
               },
-              "planeswalkers": {
-                "type": "boolean"
-              },
               "rule": {
-                "const": "attack_cost",
+                "const": "declaration_cost",
                 "type": "string"
               }
             },
             "required": [
               "rule",
+              "declaration",
               "affects",
-              "defender",
               "mana"
             ],
             "type": "object"
@@ -17488,6 +17552,10 @@
               "event": {
                 "additionalProperties": false,
                 "properties": {
+                  "action_once_each_turn": {
+                    "description": "CR 603.2h: \"[Instruction]. Do this only once each turn.\" The\nability triggers only if its source's controller has not yet\ntaken the indicated action, the program's one optional action,\nthis turn; taking it spends the allowance.",
+                    "type": "boolean"
+                  },
                   "intervening_if": {
                     "anyOf": [
                       {
@@ -18711,6 +18779,10 @@
             "additionalProperties": false,
             "description": "CR 106.4.",
             "properties": {
+              "kept_until_end_of_turn": {
+                "description": "CR 106.4, 500.5, 514.2: \"Until end of turn, you don't lose this\nmana as steps and phases end.\" The mana empties only as a\ncleanup step ends.",
+                "type": "boolean"
+              },
               "player": {
                 "$ref": "#/definitions/PlayerExpr"
               },
@@ -25260,11 +25332,21 @@
         "oneOf": [
           {
             "additionalProperties": false,
-            "description": "Its controller chooses a defending player or a planeswalker one\ncontrols as it enters.",
+            "description": "Its controller chooses a defending player or a planeswalker one\ncontrols as it enters. A named player restricts both alternatives\nto that seat (CR 702.116a).",
             "properties": {
               "attack": {
                 "const": "chosen",
                 "type": "string"
+              },
+              "player": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/Ref"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             },
             "required": [
@@ -26900,6 +26982,102 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 508.1d: only an attack on this player meets the requirement.",
+            "properties": {
+              "attack_player": {
+                "additionalProperties": false,
+                "properties": {
+                  "player": {
+                    "format": "uint8",
+                    "maximum": 255,
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "player"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "attack_player"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 701.15d: a continuous designation supplied by the rule controller.",
+            "properties": {
+              "designated": {
+                "$ref": "#/definitions/ObjectDesignation"
+              }
+            },
+            "required": [
+              "designated"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "additional_blocks": {
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "additional_blocks"
+            ],
+            "type": "object"
+          },
+          {
+            "const": "attack_as_though_no_defender",
+            "description": "CR 609.4, 702.3b: the creature can attack as though it didn't have\ndefender; it lifts no other restriction.",
+            "type": "string"
+          }
+        ]
+      },
+      "CombatRequirement2": {
+        "oneOf": [
+          {
+            "enum": [
+              "cant_attack",
+              "cant_block",
+              "cant_attack_or_block",
+              "cant_be_blocked",
+              "attack_each_combat",
+              "assign_combat_damage_with_toughness",
+              "unlimited_blocks"
+            ],
+            "type": "string"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 508.1d: only an attack on this player meets the requirement.",
+            "properties": {
+              "attack_player": {
+                "additionalProperties": false,
+                "properties": {
+                  "player": {
+                    "$ref": "#/definitions/Ref"
+                  }
+                },
+                "required": [
+                  "player"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "attack_player"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 701.15d: a continuous designation supplied by the rule controller.",
             "properties": {
               "designated": {
@@ -27509,6 +27687,41 @@
           "value"
         ],
         "type": "object"
+      },
+      "CostDeclaration": {
+        "description": "CR 508.1b, 509.1a: only an attack names a defending destination.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "defender": {
+                "$ref": "#/definitions/AttackDefenderTest"
+              },
+              "kind": {
+                "const": "attack",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "defender"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "block",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          }
+        ]
       },
       "CostQuantity": {
         "description": "CR 107.3a, 601.2f: a spell's required cost amount, printed or the X its\ncaster announced. It locks to a `Quantity` when the total cost locks.",
@@ -37449,11 +37662,17 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 122.6, 614.1c: the placement is part of the modified entry.",
+            "description": "CR 122.6, 614.1c–d, 614.12: the source's own entry or a group\nof entrants matched by an existing permanent. One placement per kind.",
             "properties": {
               "enters_with_counters": {
                 "additionalProperties": false,
                 "properties": {
+                  "affects": {
+                    "$ref": "#/definitions/Scope"
+                  },
+                  "amount": {
+                    "$ref": "#/definitions/Amount"
+                  },
                   "condition": {
                     "anyOf": [
                       {
@@ -37465,26 +37684,14 @@
                     ],
                     "description": "CR 400.7d, 614.12: the cast of the incoming permanent spell."
                   },
-                  "count": {
-                    "$ref": "#/definitions/ExactQuantity"
-                  },
                   "kind": {
                     "$ref": "#/definitions/CounterKind"
-                  },
-                  "per": {
-                    "anyOf": [
-                      {
-                        "$ref": "#/definitions/SetExpr"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
                   }
                 },
                 "required": [
+                  "affects",
                   "kind",
-                  "count"
+                  "amount"
                 ],
                 "type": "object"
               }
@@ -37683,7 +37890,7 @@
                 "$ref": "#/definitions/Scope"
               },
               "requirement": {
-                "$ref": "#/definitions/CombatRequirement"
+                "$ref": "#/definitions/CombatRequirement2"
               },
               "rule": {
                 "const": "combat",
@@ -38023,13 +38230,19 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 508.1d, 508.1h-j: the affected creatures can't attack `defender`\nor, when printed, a planeswalker that player controls, unless the\nattacking player pays `mana` (times `multiplier`, read as the cost is\ndetermined) for each such creature. The declaration's total is locked\nin once determined and paid before any creature becomes an attacker.",
+            "description": "CR 508.1h–j, 509.1d–f: lock one cost for each affected creature,\neven if it blocks several attackers. Read the multiplier at lock.",
             "properties": {
               "affects": {
                 "$ref": "#/definitions/Scope"
               },
-              "defender": {
-                "$ref": "#/definitions/PlayerExpr"
+              "declaration": {
+                "$ref": "#/definitions/CostDeclaration"
+              },
+              "hybrid_mana": {
+                "items": {
+                  "$ref": "#/definitions/ColorHybridSymbol"
+                },
+                "type": "array"
               },
               "mana": {
                 "$ref": "#/definitions/ManaCost"
@@ -38044,18 +38257,15 @@
                   }
                 ]
               },
-              "planeswalkers": {
-                "type": "boolean"
-              },
               "rule": {
-                "const": "attack_cost",
+                "const": "declaration_cost",
                 "type": "string"
               }
             },
             "required": [
               "rule",
+              "declaration",
               "affects",
-              "defender",
               "mana"
             ],
             "type": "object"
@@ -38739,6 +38949,10 @@
               "event": {
                 "additionalProperties": false,
                 "properties": {
+                  "action_once_each_turn": {
+                    "description": "CR 603.2h: \"[Instruction]. Do this only once each turn.\" The\nability triggers only if its source's controller has not yet\ntaken the indicated action, the program's one optional action,\nthis turn; taking it spends the allowance.",
+                    "type": "boolean"
+                  },
                   "intervening_if": {
                     "anyOf": [
                       {
@@ -40170,6 +40384,10 @@
             "additionalProperties": false,
             "description": "CR 106.4.",
             "properties": {
+              "kept_until_end_of_turn": {
+                "description": "CR 106.4, 500.5, 514.2: \"Until end of turn, you don't lose this\nmana as steps and phases end.\" The mana empties only as a\ncleanup step ends.",
+                "type": "boolean"
+              },
               "player": {
                 "$ref": "#/definitions/PlayerExpr"
               },
@@ -40319,7 +40537,7 @@
                 "$ref": "#/definitions/CombatProhibitionScope2"
               },
               "restriction": {
-                "$ref": "#/definitions/CombatRequirement"
+                "$ref": "#/definitions/CombatRequirement2"
               },
               "until": {
                 "$ref": "#/definitions/Until"
@@ -41968,6 +42186,31 @@
       "VisiblePlayer": {
         "additionalProperties": false,
         "properties": {
+          "emptying_mana": {
+            "additionalProperties": false,
+            "description": "CR 106.4, 500.5, 514.2: the mana by color, restricted units included,\nthe engine empties from this pool as the current step ends; mana kept\nuntil end of turn stays out of it until a cleanup step ends. Absent\nwhen nothing would empty.",
+            "properties": {
+              "B": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "C": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "G": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "R": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "U": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "W": {
+                "$ref": "#/definitions/ExactQuantity"
+              }
+            },
+            "type": "object"
+          },
           "energy_counters": {
             "$ref": "#/definitions/ExactQuantity"
           },
@@ -44826,11 +45069,21 @@
         "oneOf": [
           {
             "additionalProperties": false,
-            "description": "Its controller chooses a defending player or a planeswalker one\ncontrols as it enters.",
+            "description": "Its controller chooses a defending player or a planeswalker one\ncontrols as it enters. A named player restricts both alternatives\nto that seat (CR 702.116a).",
             "properties": {
               "attack": {
                 "const": "chosen",
                 "type": "string"
+              },
+              "player": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/Ref"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             },
             "required": [
@@ -46466,6 +46719,102 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 508.1d: only an attack on this player meets the requirement.",
+            "properties": {
+              "attack_player": {
+                "additionalProperties": false,
+                "properties": {
+                  "player": {
+                    "format": "uint8",
+                    "maximum": 255,
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "player"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "attack_player"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 701.15d: a continuous designation supplied by the rule controller.",
+            "properties": {
+              "designated": {
+                "$ref": "#/definitions/ObjectDesignation"
+              }
+            },
+            "required": [
+              "designated"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "additional_blocks": {
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "additional_blocks"
+            ],
+            "type": "object"
+          },
+          {
+            "const": "attack_as_though_no_defender",
+            "description": "CR 609.4, 702.3b: the creature can attack as though it didn't have\ndefender; it lifts no other restriction.",
+            "type": "string"
+          }
+        ]
+      },
+      "CombatRequirement2": {
+        "oneOf": [
+          {
+            "enum": [
+              "cant_attack",
+              "cant_block",
+              "cant_attack_or_block",
+              "cant_be_blocked",
+              "attack_each_combat",
+              "assign_combat_damage_with_toughness",
+              "unlimited_blocks"
+            ],
+            "type": "string"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 508.1d: only an attack on this player meets the requirement.",
+            "properties": {
+              "attack_player": {
+                "additionalProperties": false,
+                "properties": {
+                  "player": {
+                    "$ref": "#/definitions/Ref"
+                  }
+                },
+                "required": [
+                  "player"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "attack_player"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 701.15d: a continuous designation supplied by the rule controller.",
             "properties": {
               "designated": {
@@ -47075,6 +47424,41 @@
           "value"
         ],
         "type": "object"
+      },
+      "CostDeclaration": {
+        "description": "CR 508.1b, 509.1a: only an attack names a defending destination.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "defender": {
+                "$ref": "#/definitions/AttackDefenderTest"
+              },
+              "kind": {
+                "const": "attack",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "defender"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "block",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          }
+        ]
       },
       "CostQuantity": {
         "description": "CR 107.3a, 601.2f: a spell's required cost amount, printed or the X its\ncaster announced. It locks to a `Quantity` when the total cost locks.",
@@ -57062,11 +57446,17 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 122.6, 614.1c: the placement is part of the modified entry.",
+            "description": "CR 122.6, 614.1c–d, 614.12: the source's own entry or a group\nof entrants matched by an existing permanent. One placement per kind.",
             "properties": {
               "enters_with_counters": {
                 "additionalProperties": false,
                 "properties": {
+                  "affects": {
+                    "$ref": "#/definitions/Scope"
+                  },
+                  "amount": {
+                    "$ref": "#/definitions/Amount"
+                  },
                   "condition": {
                     "anyOf": [
                       {
@@ -57078,26 +57468,14 @@
                     ],
                     "description": "CR 400.7d, 614.12: the cast of the incoming permanent spell."
                   },
-                  "count": {
-                    "$ref": "#/definitions/ExactQuantity"
-                  },
                   "kind": {
                     "$ref": "#/definitions/CounterKind"
-                  },
-                  "per": {
-                    "anyOf": [
-                      {
-                        "$ref": "#/definitions/SetExpr"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
                   }
                 },
                 "required": [
+                  "affects",
                   "kind",
-                  "count"
+                  "amount"
                 ],
                 "type": "object"
               }
@@ -57296,7 +57674,7 @@
                 "$ref": "#/definitions/Scope"
               },
               "requirement": {
-                "$ref": "#/definitions/CombatRequirement"
+                "$ref": "#/definitions/CombatRequirement2"
               },
               "rule": {
                 "const": "combat",
@@ -57636,13 +58014,19 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 508.1d, 508.1h-j: the affected creatures can't attack `defender`\nor, when printed, a planeswalker that player controls, unless the\nattacking player pays `mana` (times `multiplier`, read as the cost is\ndetermined) for each such creature. The declaration's total is locked\nin once determined and paid before any creature becomes an attacker.",
+            "description": "CR 508.1h–j, 509.1d–f: lock one cost for each affected creature,\neven if it blocks several attackers. Read the multiplier at lock.",
             "properties": {
               "affects": {
                 "$ref": "#/definitions/Scope"
               },
-              "defender": {
-                "$ref": "#/definitions/PlayerExpr"
+              "declaration": {
+                "$ref": "#/definitions/CostDeclaration"
+              },
+              "hybrid_mana": {
+                "items": {
+                  "$ref": "#/definitions/ColorHybridSymbol"
+                },
+                "type": "array"
               },
               "mana": {
                 "$ref": "#/definitions/ManaCost"
@@ -57657,18 +58041,15 @@
                   }
                 ]
               },
-              "planeswalkers": {
-                "type": "boolean"
-              },
               "rule": {
-                "const": "attack_cost",
+                "const": "declaration_cost",
                 "type": "string"
               }
             },
             "required": [
               "rule",
+              "declaration",
               "affects",
-              "defender",
               "mana"
             ],
             "type": "object"
@@ -58368,6 +58749,10 @@
               "event": {
                 "additionalProperties": false,
                 "properties": {
+                  "action_once_each_turn": {
+                    "description": "CR 603.2h: \"[Instruction]. Do this only once each turn.\" The\nability triggers only if its source's controller has not yet\ntaken the indicated action, the program's one optional action,\nthis turn; taking it spends the allowance.",
+                    "type": "boolean"
+                  },
                   "intervening_if": {
                     "anyOf": [
                       {
@@ -59799,6 +60184,10 @@
             "additionalProperties": false,
             "description": "CR 106.4.",
             "properties": {
+              "kept_until_end_of_turn": {
+                "description": "CR 106.4, 500.5, 514.2: \"Until end of turn, you don't lose this\nmana as steps and phases end.\" The mana empties only as a\ncleanup step ends.",
+                "type": "boolean"
+              },
               "player": {
                 "$ref": "#/definitions/PlayerExpr"
               },
@@ -59948,7 +60337,7 @@
                 "$ref": "#/definitions/CombatProhibitionScope2"
               },
               "restriction": {
-                "$ref": "#/definitions/CombatRequirement"
+                "$ref": "#/definitions/CombatRequirement2"
               },
               "until": {
                 "$ref": "#/definitions/Until"
@@ -61858,6 +62247,31 @@
       "VisiblePlayer": {
         "additionalProperties": false,
         "properties": {
+          "emptying_mana": {
+            "additionalProperties": false,
+            "description": "CR 106.4, 500.5, 514.2: the mana by color, restricted units included,\nthe engine empties from this pool as the current step ends; mana kept\nuntil end of turn stays out of it until a cleanup step ends. Absent\nwhen nothing would empty.",
+            "properties": {
+              "B": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "C": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "G": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "R": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "U": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "W": {
+                "$ref": "#/definitions/ExactQuantity"
+              }
+            },
+            "type": "object"
+          },
           "energy_counters": {
             "$ref": "#/definitions/ExactQuantity"
           },

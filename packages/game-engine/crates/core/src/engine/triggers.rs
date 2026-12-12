@@ -253,6 +253,18 @@ pub struct TriggerUse {
     pub key: copiable_identity::ValuesKey,
     pub ability: u32,
 }
+/// CR 603.2h: `player` took the action "Do this only once each turn"
+/// indicates this turn, through this incarnation's intrinsic ability on this
+/// face (CR 400.7). The key is [`TriggerUse`]'s plus the source's
+/// controller, so a new controller has a fresh allowance.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ActionUse {
+    pub source: ObjectId,
+    pub key: copiable_identity::ValuesKey,
+    pub ability: u32,
+    pub player: PlayerId,
+}
 testkit_fields! {
     /// Frozen CR 601.2i event facts. The caster is not the active player.
     #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

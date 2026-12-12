@@ -12,7 +12,7 @@ use crate::protocol::{
     DeclareWhy, PassRule, PassStops, PilotPass, PilotStackEntry, PilotStatus, PilotVerdict,
     PilotWhy, PlannedMana, RuleWhose, StackRule, StopWhy, TriggerKey, Verdict, YieldUntil,
 };
-use mtg_contracts::{Color, Quantity};
+use mtg_contracts::Color;
 use mtg_core::mana_advice::{PaymentAdvice, payment_advice};
 use mtg_core::{
     Action, Answer, Candidate, Decision, DecisionToken, GrantedAbilityId, ObjectHandle,
@@ -353,20 +353,14 @@ pub fn plan(
     })
 }
 
-/// The seat's unspent mana: the host passes priority over it only when
-/// asked. CAP-128 changes this notion here alone.
+/// Mana the seat would lose as this step ends, as the view states it: the
+/// host passes priority over it only when asked. The one pool notion.
 fn floating(observation: &Observation) -> bool {
     let view = &observation.view;
     view.players
         .iter()
         .find(|player| player.player == view.viewer)
-        .is_some_and(|player| {
-            !player.restricted_mana.is_empty()
-                || player
-                    .mana
-                    .values()
-                    .any(|amount| *amount != Quantity::zero())
-        })
+        .is_some_and(|player| !player.emptying_mana.is_empty())
 }
 
 /// The pass of a one-choice priority pick.
@@ -797,7 +791,8 @@ mod tests {
             let mut floating = observation.clone();
             let seat = floating.view.viewer;
             let player = floating.view.players.iter_mut().find(|p| p.player == seat);
-            player.unwrap().mana.insert(Color::G, Quantity::from_u64(1));
+            let mana = &mut player.unwrap().emptying_mana;
+            mana.insert(Color::G, mtg_contracts::Quantity::from_u64(1));
             let held = pilot.status(Some(&floating)).unwrap().open.unwrap().verdict;
             assert_eq!(
                 matches!(held, Verdict::Pass { floating: true, .. }),

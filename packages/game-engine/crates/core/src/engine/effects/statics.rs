@@ -417,7 +417,7 @@ impl RulesTxn {
         &self,
         target: ObjectId,
         sources: Option<&[CardId]>,
-    ) -> Result<Vec<CombatRequirement>, String> {
+    ) -> Result<Vec<CombatRequirement<PlayerId>>, String> {
         combat_statics(self, target, sources)
     }
 
@@ -1251,6 +1251,10 @@ fn static_amount(
             history_query::HistoryContext::for_controller(source.controller),
         )?),
         Amount::Count { set } => Some((txn.static_count(source, set, types)? as i64).into()),
+        Amount::Times { factor, of } => txn.static_amount(source, of, types)?.map(|mut value| {
+            value.multiply(factor);
+            value
+        }),
         // CR 122.1: counters of one kind on the source; a count of all
         // kinds is rejected at validation (`kir::statics`).
         Amount::CountersOn {
@@ -1710,7 +1714,7 @@ fn combat_statics(
     txn: &RulesTxn,
     target: ObjectId,
     sources: Option<&[CardId]>,
-) -> Result<Vec<CombatRequirement>, String> {
+) -> Result<Vec<CombatRequirement<PlayerId>>, String> {
     let Ok(target) = txn.current(target) else {
         return Ok(vec![]);
     };
@@ -1741,7 +1745,11 @@ fn combat_statics(
     let mut requirements = vec![];
     for (source, affects, requirement) in rules {
         if txn.action_scope_matches(affects, source, target, &facts, &keywords)? {
-            requirements.push(requirement);
+            requirements.push(
+                requirement
+                    .resolve(None)
+                    .ok_or("unbound static combat requirement")?,
+            );
         }
     }
     Ok(requirements)

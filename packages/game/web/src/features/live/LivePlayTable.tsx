@@ -1,6 +1,6 @@
 import { coinPromptInterrupts, type QueuedCoin } from '../../presentation/coin-feed.ts';
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
-import { CountPrompt, effectBoard, HotkeySheet, panelNames, PlayEffects, PlayLog, PlayManaChooser, type PlayManaChoice, PlayManaSymbol, poolHeld, PlayTable, PlayZoneView, TableAction, TableActionChip, TableActionFind, TableActionNote, TableActions, TableKeep, TableMenu, TableMulligan, TableSetAside, useSpaceAction, type PlayAdapter, type PlayBadge, type PlayCard, type PlayEffect, type PlayMenuItem, type PlayPlace, type PlayMenuTarget, type PlayRows, type PlaySettings, type PlayTableModel, type TableMenuItem } from '@multiverse/game-ui';
+import { CountPrompt, effectBoard, HotkeySheet, panelNames, PlayEffects, PlayLog, PlayManaChooser, type PlayManaChoice, PlayManaSymbol, PlayTable, PlayZoneView, TableAction, TableActionChip, TableActionFind, TableActionNote, TableActions, TableKeep, TableMenu, TableMulligan, TableSetAside, useSpaceAction, type PlayAdapter, type PlayBadge, type PlayCard, type PlayEffect, type PlayMenuItem, type PlayPlace, type PlayMenuTarget, type PlayRows, type PlaySettings, type PlayTableModel, type TableMenuItem } from '@multiverse/game-ui';
 import type { CheckDraft } from '../../session/controller.ts';
 import { useDraftCheck } from '../decisions/useDraftCheck.ts';
 import { bindingKey, type DecisionCompletion, type DecisionRequest, type Label, type Option } from '../../decisions/controls.ts';
@@ -322,6 +322,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   };
   // Floating mana: the host passes only when asked, so the warning comes first.
   const floatWarn = () => manaWarning && !view.stack.length;
+  /** Mana the player would lose as this step ends (core's `emptying_mana`). */
+  const emptying = () => Object.keys(view.players.find((p) => p.player === view.viewer)?.emptying_mana ?? {}).length > 0;
   useEffect(() => {
     if (!hostPass || !request || askState || inFlight || move) return;
     const token = request.token, key = requestKey;
@@ -331,7 +333,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   /** Passes the open decision for the player, warning first about floating mana. */
   const passNow = (confirmed = false) => {
     if (passIndex === null) return;
-    if (!confirmed && floatWarn() && poolHeld(model.player.pool)) {
+    if (!confirmed && floatWarn() && emptying()) {
       if (!warn) setWarning({ key: passKey, go: () => passNow(true) });
       return;
     }
@@ -355,7 +357,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     if (!asked || passKey !== requestKey || command.phase !== 'ready') return;
     if (!pilot) { passNow(); return; }
     const token = asked.token, key = passKey, stopsNow = hostPassStops(stops, next, ruleList, full);
-    if (floatWarn() && poolHeld(model.player.pool)) { if (!warn) setWarning({ key, go: () => answerBy(token, key, stopsNow) }); return; }
+    if (floatWarn() && emptying()) { if (!warn) setWarning({ key, go: () => answerBy(token, key, stopsNow) }); return; }
     answerBy(token, key, stopsNow);
   };
   const topName = sourceName(topCard?.face.name) ?? 'This object';

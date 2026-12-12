@@ -214,6 +214,7 @@ fn ordered_reversal_restores_sources_and_exact_pool_shape() {
             color: U,
             amount: q(1),
             restriction: None,
+            kept: false,
         };
         let absent: std::collections::BTreeSet<_> =
             (!g.state.rules.players[0].mana.contains_key(&U))

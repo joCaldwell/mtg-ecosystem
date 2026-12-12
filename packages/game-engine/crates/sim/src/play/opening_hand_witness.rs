@@ -5,7 +5,7 @@ use mtg_contracts::{Definition, OpeningHandAction, bulk_catalog::BulkArtifact};
 use mtg_core::testkit::{assert_recoverable, assert_recoverable_pending};
 use mtg_core::{
     Action, Answer, Candidate, Decision, DeckRole, DynamicDeckEntry, DynamicPodTemplate, Flag,
-    ObjectId, PayAnswer, Reason, Rules, Shape, TurnStep, Zone,
+    ObjectId, Reason, Rules, Shape, TurnStep, Zone,
 };
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
@@ -267,15 +267,6 @@ fn leylines_begin_in_turn_order_and_work_from_the_first_upkeep() {
             action: Action::Cast { card: relic },
         })
         .unwrap(),
-    );
-    let p = t.request();
-    t.respond(
-        &p,
-        Answer::Pay {
-            pay: PayAnswer::Finish {
-                undo_on_failure: true,
-            },
-        },
     );
     t.until(|g, _| g.zone(g.object_id(relic.card).unwrap()) == Some(Zone::Battlefield));
     assert_eq!(t.game.turn().step, TurnStep::Upkeep);

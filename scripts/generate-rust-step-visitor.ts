@@ -164,7 +164,7 @@ function renderSteps(structs: Map<string, StepField[]>, unions: Map<string, Step
           throw new Error(`${name}: unsupported options ${type}`);
         }
       }
-      if (key === "riders" || key === "token" || key === "regenerationForbidden" ||
+      if (key === "riders" || key === "token" || key === "regenerationForbidden" || key === "keptUntil" ||
           (key === "abilities" && name.startsWith("TokenSpec"))) {
         const write = `walk.member(path, ${JSON.stringify(key)}, PrintedCarrier::Field);`;
         result.push(present ? `if ${present} { ${write} }` : write);

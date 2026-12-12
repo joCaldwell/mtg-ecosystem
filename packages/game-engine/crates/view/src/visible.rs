@@ -293,6 +293,12 @@ pub struct VisiblePlayer<O = ObjectHandle> {
     /// (restriction, color) buckets; the visible total is `mana` plus these.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub restricted_mana: Vec<mtg_contracts::RestrictedMana>,
+    /// CR 106.4, 500.5, 514.2: the mana by color, restricted units included,
+    /// the engine empties from this pool as the current step ends; mana kept
+    /// until end of turn stays out of it until a cleanup step ends. Absent
+    /// when nothing would empty.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub emptying_mana: BTreeMap<Color, Quantity>,
     pub hand_count: u32,
     pub library_count: u32,
     /// CR 101.2: actions a static rule now forbids this player, sorted.
@@ -327,6 +333,7 @@ impl<O> VisiblePlayer<O> {
             life: self.life,
             mana: self.mana,
             restricted_mana: self.restricted_mana,
+            emptying_mana: self.emptying_mana,
             hand_count: self.hand_count,
             library_count: self.library_count,
             restrictions: self.restrictions,

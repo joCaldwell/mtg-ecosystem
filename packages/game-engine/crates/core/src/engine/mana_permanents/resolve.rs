@@ -48,13 +48,16 @@ impl RulesTxn {
     }
 
     /// CR 106.4, 106.6: credit actual units with their already bound rule
-    /// and retain the exact producer in the committed occurrences.
+    /// and retention (`kept`, CR 500.5) and retain the exact producer in
+    /// the committed occurrences.
     #[inline]
+    #[allow(clippy::too_many_arguments)]
     pub(in crate::engine) fn credit_mana_production(
         &mut self,
         player: PlayerId,
         source: ObjectId,
         restriction: Option<ManaUnitRule>,
+        kept: bool,
         cause: BatchCause,
         units: Vec<(Color, Quantity)>,
         activation: Option<(
@@ -62,7 +65,16 @@ impl RulesTxn {
             Option<&ManaActivationReceipt>,
         )>,
     ) -> Result<Option<OccurrenceResult>, String> {
-        credit_mana_production(self, player, source, restriction, cause, units, activation)
+        credit_mana_production(
+            self,
+            player,
+            source,
+            restriction,
+            kept,
+            cause,
+            units,
+            activation,
+        )
     }
 
     #[inline]
@@ -344,11 +356,13 @@ fn resolve_mana_ability(
     txn.produce_mana_units(a, units)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn credit_mana_production(
     txn: &mut RulesTxn,
     player: PlayerId,
     source: ObjectId,
     restriction: Option<ManaUnitRule>,
+    kept: bool,
     cause: BatchCause,
     units: Vec<(Color, Quantity)>,
     activation: Option<(
@@ -391,6 +405,7 @@ fn credit_mana_production(
                     color,
                     amount,
                     restriction: restriction.clone(),
+                    kept,
                 })
                 .collect(),
             activation: evidence,
@@ -449,6 +464,7 @@ fn produce_mana_units(
         a.player,
         source,
         restriction,
+        false,
         cause,
         units,
         Some((a.slot.identity(), Some(receipt))),
@@ -541,9 +557,9 @@ pub(super) fn abandon_mana_resume(txn: &mut RulesTxn, resume: &Frame) -> Result<
         txn.rules_mut().frame = frame.clone();
         return txn.revalidate_special_action_departure();
     }
-    if let frame @ Frame::AttackPayment { .. } = txn.underlying_mana_frame(resume)? {
+    if let frame @ Frame::DeclarationPayment { .. } = txn.underlying_mana_frame(resume)? {
         txn.rules_mut().frame = frame.clone();
-        return txn.revalidate_attack_payment_departure();
+        return txn.revalidate_declaration_payment_departure();
     }
     txn.rules_mut().passes.clear();
     txn.rules_mut().frame = Frame::Priority;
@@ -569,8 +585,9 @@ pub(super) fn mana_resume_available(
             Frame::SpecialAction { payment } => {
                 payment.player == player && payment.stage == face_down::SpecialStage::Mana
             }
-            Frame::AttackPayment { payment } => {
-                payment.player == player && payment.stage == attack_cost::AttackPaymentStage::Mana
+            Frame::DeclarationPayment { payment } => {
+                payment.player == player
+                    && payment.stage == declaration_cost::DeclarationPaymentStage::Mana
             }
             Frame::Mana { cast } => txn
                 .top()
@@ -639,8 +656,8 @@ fn resume_mana(
         Frame::SpecialAction { payment } if payment.stage == face_down::SpecialStage::Mana => {
             payment.receipts.extend(receipts)
         }
-        Frame::AttackPayment { payment }
-            if payment.stage == attack_cost::AttackPaymentStage::Mana =>
+        Frame::DeclarationPayment { payment }
+            if payment.stage == declaration_cost::DeclarationPaymentStage::Mana =>
         {
             payment.receipts.extend(receipts)
         }
@@ -656,7 +673,7 @@ fn resume_mana(
         return Ok(txn.stabilize()?);
     }
     txn.revalidate_special_action_departure()?;
-    txn.revalidate_attack_payment_departure()?;
+    txn.revalidate_declaration_payment_departure()?;
     txn.revalidate_resolution_payment_departure()
 }
 
@@ -811,7 +828,18 @@ fn apply_mana_reversal(
                     .mana
                     .get_mut(&bucket.color)
                     .ok_or("missing produced mana")?;
-                if *value < bucket.amount {
+                // CR 106.4: a mana ability's credit is never kept, and
+                // unmarked units are spent first, so a credit whose units
+                // would reach below the kept mark was spent.
+                let mut floor = bucket.amount.clone();
+                floor.add(
+                    &player
+                        .kept_mana
+                        .get(&bucket.color)
+                        .cloned()
+                        .unwrap_or_default(),
+                );
+                if bucket.kept || *value < floor {
                     return Err("produced mana already spent".into());
                 }
                 value.subtract(&bucket.amount);
@@ -834,6 +862,9 @@ fn apply_mana_reversal(
     }
     for (color, amount) in &r.spent {
         payer.mana.entry(*color).or_default().add(amount);
+    }
+    for (color, amount) in &r.spent_kept {
+        payer.kept_mana.entry(*color).or_default().add(amount);
     }
 
     // CR 400.7, 734.1: a reversal can untap only the paid incarnation.
@@ -893,6 +924,7 @@ fn apply_mana_reversal(
         let current = &mut rules.players[player.0 as usize];
         current.energy_counters = account.energy_counters;
         current.mana = account.mana;
+        current.kept_mana = account.kept_mana;
         current.restricted_mana = account.restricted_mana;
     }
     for member in members {

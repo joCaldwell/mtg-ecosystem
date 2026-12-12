@@ -3,6 +3,14 @@ use super::*;
 /// Each token creation a player-action step makes: creator and entry attack.
 type MemberCreations = Vec<(PlayerId, Option<EntryAttack>)>;
 
+/// The creation proposal and the iteration of the member that supplied it.
+pub(super) struct Creation {
+    pub creator: PlayerId,
+    pub count: Quantity,
+    pub attacking: Option<EntryAttack>,
+    pub member: Option<u32>,
+}
+
 impl RulesTxn {
     #[inline]
     pub(in crate::engine::kir::control) fn step_instance(
@@ -83,14 +91,14 @@ impl RulesTxn {
         read_step_result(self, task, step)
     }
 
-    /// CR 120.8: the distinct permanent incarnations actually dealt damage.
+    /// CR 111.1, 120.8: the actual objects of this step in the current iteration.
     #[inline]
-    pub(in crate::engine) fn damaged_objects(
+    pub(in crate::engine) fn step_objects(
         &self,
         task: &Task,
         step: u32,
     ) -> Result<Vec<ObjectId>, String> {
-        damaged_objects(self, task, step)
+        step_objects(self, task, step)
     }
 
     /// A result set's recorded result with the verb that produced it, which
@@ -559,7 +567,7 @@ fn result_seq(txn: &RulesTxn, task: &Task) -> Option<(Task, u32)> {
     }
 }
 
-fn damaged_objects(txn: &RulesTxn, task: &Task, step: u32) -> Result<Vec<ObjectId>, String> {
+fn step_objects(txn: &RulesTxn, task: &Task, step: u32) -> Result<Vec<ObjectId>, String> {
     Ok(txn
         .read_step_result(task, step)?
         .into_iter()
@@ -861,7 +869,15 @@ fn entry_attack(
     let defender = |defender| Some(EntryAttack::Defender { defender });
     Ok(match attack {
         None => None,
-        Some(AttackEntry::Chosen) => Some(EntryAttack::Chosen),
+        Some(AttackEntry::Chosen { player: None }) => Some(EntryAttack::Chosen { player: None }),
+        Some(AttackEntry::Chosen {
+            player: Some(player),
+        }) => match measured_player_in(txn, task, &PlayerExpr::Is { who: *player })? {
+            Resolved::Present(player) => Some(EntryAttack::Chosen {
+                player: Some(player),
+            }),
+            Resolved::Absent(_) => None,
+        },
         Some(AttackEntry::Player { player }) => {
             match measured_player_in(txn, task, &PlayerExpr::Is { who: *player })? {
                 Resolved::Present(player) => defender(AttackDefender {
@@ -892,7 +908,7 @@ fn member_token_creations(
     controller: &PlayerExpr,
     count: &Amount,
     attacking: Option<&mtg_contracts::kir::AttackEntry>,
-) -> Result<Vec<(PlayerId, Quantity, Option<EntryAttack>)>, String> {
+) -> Result<Vec<Creation>, String> {
     let mut creations = Vec::new();
     for (_, member) in members {
         let Resolved::Present(count) = txn.evaluated_amount(member, count)? else {
@@ -903,11 +919,12 @@ fn member_token_creations(
         };
         // CR 508.4, 608.2c: "attacking that player" is this member.
         let attacking = txn.evaluated_entry_attack(member, attacking)?;
-        creations.extend(
-            creators
-                .into_iter()
-                .map(|creator| (creator, count.clone(), attacking)),
-        );
+        creations.extend(creators.into_iter().map(|creator| Creation {
+            creator,
+            count: count.clone(),
+            attacking,
+            member: member.iterations.last().copied(),
+        }));
     }
     Ok(creations)
 }
@@ -953,8 +970,8 @@ fn member_entry_attacks(
     Ok(Some(
         member_token_creations(txn, &members, controller, count, attack)?
             .into_iter()
-            .filter(|(_, count, _)| *count > Quantity::zero())
-            .map(|(creator, _, attacking)| (creator, attacking))
+            .filter(|c| c.count > Quantity::zero())
+            .map(|c| (c.creator, c.attacking))
             .collect(),
     ))
 }
@@ -1403,7 +1420,7 @@ fn nested_effect(txn: &mut RulesTxn, task: Task, verb: &Verb, block: u32) -> Res
             restriction,
             until,
         } => (
-            txn.combat_prohibition_kinds(&frame, affects, *restriction)?,
+            txn.combat_prohibition_kinds(&frame, Some(&task), affects, *restriction)?,
             until,
         ),
         Verb::InstallReplacement { rule, until } => (
