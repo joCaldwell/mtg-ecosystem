@@ -1567,7 +1567,6 @@ fn evaluated_set(
     zone: &ZoneExpr,
     filter: &Pred,
 ) -> Result<Resolved<Vec<ObjectId>>, String> {
-    let mut controllers: Option<Vec<PlayerId>> = None;
     let mut hosts = Vec::new();
     let mut rest = Vec::new();
     let mut filter = match txn.measured_filter(task, &super::bound_values(task, filter)?)? {
@@ -1585,29 +1584,16 @@ fn evaluated_set(
                     Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
                 }
             }
-            Atom::ControlledBy { player }
-                if !player.is_you()
-                    && !player.is_opponents_of_you()
-                    && *player != PlayerExpr::EachPlayer =>
-            {
-                let players = match txn.denoted_players(task, player)? {
-                    Resolved::Present(players) => players,
-                    // CR 608.2b: an illegal target cannot supply
-                    // information even when the remaining filter can match.
-                    Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
-                };
-                controllers = Some(match controllers {
-                    Some(seen) => seen.into_iter().filter(|p| players.contains(p)).collect(),
-                    None => players,
-                });
-            }
             atom => rest.push(atom.clone()),
         }
     }
     // CR 400.3, 404.2: the cards in one denoted player's hand or
     // graveyard, read in object order with the filter's characteristics.
     if let ZoneExpr::Hand { of } | ZoneExpr::Graveyard { of } = zone {
-        if controllers.is_some() {
+        if rest
+            .iter()
+            .any(|atom| crate::engine::kir::named_controller(atom).is_some())
+        {
             return Err("an owned-zone set has no controller filter".into());
         }
         let owner = match txn.measured_player(task, of)? {
@@ -1636,7 +1622,16 @@ fn evaluated_set(
                 .collect(),
         ));
     }
-    let (mut objects, _) = txn.kernel_set(txn.kernel_root()?, zone, &Pred(rest))?;
+    let mut objects = match crate::engine::kir::resolved_kernel_set(
+        txn,
+        txn.kernel_root()?,
+        Some(task),
+        zone,
+        &Pred(rest),
+    )? {
+        Resolved::Present(objects) => objects,
+        Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
+    };
     objects.retain(|id| {
         !excluded.contains(id)
             && hosts.iter().all(|host| {
@@ -1644,16 +1639,7 @@ fn evaluated_set(
                     .is_ok_and(|object| object.is_attached_to(*host))
             })
     });
-    Ok(Resolved::Present(match controllers {
-        Some(players) => objects
-            .into_iter()
-            .filter(|id| {
-                txn.current(*id)
-                    .is_ok_and(|object| players.contains(&object.controller))
-            })
-            .collect(),
-        None => objects,
-    }))
+    Ok(Resolved::Present(objects))
 }
 
 fn evaluated_amount(

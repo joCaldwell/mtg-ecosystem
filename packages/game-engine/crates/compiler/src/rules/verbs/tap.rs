@@ -4,27 +4,9 @@ use super::*;
 /// Tap the named or selected permanents (CR 701.26a).
 pub(super) fn tap(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Instruction, Failure> {
     uncounted(cx)?;
-    // CR 115.1a, 608.2h: the player is targeted; the creatures they
-    // control are determined when the instruction resolves.
-    if let ast::ObjectRef::All(all) = what
-        && let Some(player @ ast::PlayerRef::TargetPlayer(_)) = all.filter.controlled_by.as_deref()
-        && present_fields(&all.filter) == ["types", "controlled_by"]
-        && matches!(all.filter.types.as_deref(), Some([kind]) if kind == "creature")
-    {
-        let player = lower_player_ref(cx.program, cx.slots, player.clone(), cx.context)?;
-        return Ok(cx.act(Verb::Tap {
-            what: SetExpr::battlefield(Pred(vec![
-                Atom::Type {
-                    kind: CardKind::Creature,
-                },
-                Atom::ControlledBy { player },
-            ])),
-        }));
-    }
     if is_set(what) {
-        return Ok(cx.act(Verb::Tap {
-            what: lower_board_set(what, cx.context)?,
-        }));
+        let what = referent::board_set(cx, what)?;
+        return Ok(cx.act(Verb::Tap { what }));
     }
     if crate::references::names_source(what) && cx.context != Context::Spell {
         return Ok(cx.act(Verb::Tap {
@@ -60,9 +42,8 @@ pub(super) fn tap(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Instruct
 pub(super) fn untap(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Instruction, Failure> {
     uncounted(cx)?;
     if is_set(what) {
-        return Ok(cx.act(Verb::Untap {
-            what: lower_board_set(what, cx.context)?,
-        }));
+        let what = referent::board_set(cx, what)?;
+        return Ok(cx.act(Verb::Untap { what }));
     }
     if crate::references::names_source(what) && cx.context != Context::Spell {
         return Ok(cx.act(Verb::Untap {
@@ -126,12 +107,6 @@ pub(super) fn attacking_opponent_untap(
     {
         return Err(reject());
     }
-    Ok(cx.act(Verb::Untap {
-        what: SetExpr::battlefield(Pred(vec![
-            Atom::NotType {
-                kind: CardKind::Land,
-            },
-            Atom::ControlledBy { player },
-        ])),
-    }))
+    let what = pilot_board_set(cx, &step.what, Some(&player))?;
+    Ok(cx.act(Verb::Untap { what }))
 }

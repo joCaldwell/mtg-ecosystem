@@ -4460,12 +4460,11 @@ impl<'a, 'e> Walk<'a, 'e> {
             SetExpr::Matching {
                 zone: ZoneExpr::Battlefield,
                 filter,
-            } => self.bound_filter(
-                &ZoneExpr::Battlefield,
-                &self.without_source_exclusion(
-                    self.comparison_terms(&Self::battlefield_count_terms(filter), true)?
-                        .as_ref(),
-                )?,
+            } => self.resolving_board_filter(
+                self.comparison_terms(&Self::battlefield_count_terms(filter), true)?
+                    .as_ref(),
+                false,
+                &self.bound,
             ),
             SetExpr::Matching {
                 zone: zone @ ZoneExpr::Graveyards,
@@ -4517,6 +4516,23 @@ impl<'a, 'e> Walk<'a, 'e> {
             return unaudited("durable result inside a value choice that does not read it");
         }
         Ok(())
+    }
+
+    /// CR 608.2b,h: resolving board sets can read an announced player or
+    /// the event's player before applying the ordinary battlefield predicate.
+    fn resolving_board_filter(
+        &self,
+        filter: &Pred,
+        measured: bool,
+        bound: &[(u32, RefKind)],
+    ) -> Result<(), KirError> {
+        let mut rest = self.without_source_exclusion(filter)?;
+        rest.0.retain(|atom| {
+            !matches!(atom, Atom::ControlledBy { player }
+                if self.supplies_event_player(player)
+                    || matches!(self.player_target(player), Ok(Some(TargetDomain::AnyPlayer | TargetDomain::OpponentPlayer))))
+        });
+        Self::audit_set_filter(&ZoneExpr::Battlefield, &rest, measured, bound)
     }
 
     /// The atoms the core can evaluate for a set in this zone (CR 608.2h).
