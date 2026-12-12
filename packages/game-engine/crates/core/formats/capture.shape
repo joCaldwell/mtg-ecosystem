@@ -279,6 +279,7 @@ $.projection.history[].fact {defender,fact,participant,role}
 $.projection.history[].fact {fact}
 $.projection.history[].fact.active: number
 $.projection.history[].fact.appearance {characteristics,controller,object,zone}
+$.projection.history[].fact.appearance {characteristics,controller,predecessor_of,zone}
 $.projection.history[].fact.appearance {characteristics,controller,zone}
 $.projection.history[].fact.appearance.characteristics {basic,color_identity,colors,kind,legendary,mana_cost,power,subtypes,toughness}
 $.projection.history[].fact.appearance.characteristics.basic: bool
@@ -298,6 +299,9 @@ $.projection.history[].fact.appearance.characteristics.toughness: null
 $.projection.history[].fact.appearance.characteristics.toughness: string
 $.projection.history[].fact.appearance.controller: number
 $.projection.history[].fact.appearance.object: string
+$.projection.history[].fact.appearance.predecessor_of {handle,prior_face}
+$.projection.history[].fact.appearance.predecessor_of.handle: string
+$.projection.history[].fact.appearance.predecessor_of.prior_face: string
 $.projection.history[].fact.appearance.zone {zone}
 $.projection.history[].fact.appearance.zone.zone: string
 $.projection.history[].fact.completion {costs,x}

@@ -339,14 +339,8 @@ fn clone_sculpting_steel_and_entry_copy_exceptions() {
         assert!(!c.legendary && c.has_type(CardKind::Artifact) == art);
     }
     // CR 707.2, 707.9b: a sampled Metamorph keeps the Angel and the artifact exception.
-    let (world, budget) = (SearchWorldWitness::new(&g), Budget::unlimited());
-    let cap = world.capture(PlayerId(0), budget).unwrap();
-    let forest = oracle_id(&g.prepared.catalog, "Forest");
-    let proposal = super::search_projection::proposal(&cap, forest);
-    let SampleBuildOutcome::Complete { game, .. } = world.build(&cap, proposal, budget) else {
-        panic!()
-    };
-    let view = game.test_game().observe_seat(1).view;
+    let (sample, _) = super::search_projection::sampled_root(&g);
+    let view = sample.observe_seat(1).view;
     let printed = oracle_of(&g, CardId(5));
     let meta = view
         .objects

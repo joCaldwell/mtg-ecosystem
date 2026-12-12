@@ -372,7 +372,9 @@ impl SampleBuildWork {
             let object = ObjectId {
                 face: Default::default(),
                 card: id,
-                incarnation: 0,
+                // CR 400.7: reserve zero for an immediate battlefield
+                // predecessor. Only a verified public departure uses it.
+                incarnation: u32::from(super::projection::public_destination(row.zone)),
             };
             if let Some(v) = &row.visible {
                 self.mapping.insert(v.handle.0.clone(), object);
