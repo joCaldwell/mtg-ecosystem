@@ -143,7 +143,7 @@ impl Walk<'_, '_> {
             SetExpr::Matching {
                 zone: ZoneExpr::Battlefield,
                 filter,
-            } => self.audited_relative_filter(filter),
+            } => self.audited_relative_filter(&Self::battlefield_count_terms(filter)),
             SetExpr::Matching {
                 zone: ZoneExpr::Graveyard { of },
                 filter,

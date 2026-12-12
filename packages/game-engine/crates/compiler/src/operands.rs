@@ -1134,6 +1134,7 @@ pub(crate) fn lower_filter_for(
             "untapped" => Atom::Untapped,
             "attacking" => Atom::Attacking,
             "modified" => Atom::Modified,
+            "equipped" => Atom::Equipped,
             "goaded" => Atom::Designated {
                 designation: kir::ObjectDesignation::Goaded,
             },

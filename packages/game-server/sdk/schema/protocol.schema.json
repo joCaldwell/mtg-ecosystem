@@ -1650,6 +1650,20 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 301.5a/d: a current Equipment is attached, whoever controls it.",
+            "properties": {
+              "atom": {
+                "const": "equipped",
+                "type": "string"
+              }
+            },
+            "required": [
+              "atom"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 201.5, 400.7: the referenced object itself. For a move event,\na step's Objects projection denotes any one of those incarnations.",
             "properties": {
               "atom": {
@@ -5693,6 +5707,20 @@
             "properties": {
               "atom": {
                 "const": "modified",
+                "type": "string"
+              }
+            },
+            "required": [
+              "atom"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 301.5a/d: a current Equipment is attached, whoever controls it.",
+            "properties": {
+              "atom": {
+                "const": "equipped",
                 "type": "string"
               }
             },
@@ -18962,6 +18990,20 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 301.5a/d: a current Equipment is attached, whoever controls it.",
+            "properties": {
+              "atom": {
+                "const": "equipped",
+                "type": "string"
+              }
+            },
+            "required": [
+              "atom"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 201.5, 400.7: the referenced object itself. For a move event,\na step's Objects projection denotes any one of those incarnations.",
             "properties": {
               "atom": {
@@ -23514,6 +23556,20 @@
             "properties": {
               "atom": {
                 "const": "modified",
+                "type": "string"
+              }
+            },
+            "required": [
+              "atom"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 301.5a/d: a current Equipment is attached, whoever controls it.",
+            "properties": {
+              "atom": {
+                "const": "equipped",
                 "type": "string"
               }
             },
@@ -42198,6 +42254,20 @@
             "properties": {
               "atom": {
                 "const": "modified",
+                "type": "string"
+              }
+            },
+            "required": [
+              "atom"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 301.5a/d: a current Equipment is attached, whoever controls it.",
+            "properties": {
+              "atom": {
+                "const": "equipped",
                 "type": "string"
               }
             },

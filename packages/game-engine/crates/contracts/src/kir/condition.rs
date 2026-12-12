@@ -965,6 +965,7 @@ fn facts_pred(filter: &Pred, depth: usize, subject: Subject) -> bool {
             Atom::OwnedBy { .. }
             | Atom::SharesCreatureTypeWith { .. }
             | Atom::Counters { .. }
+            | Atom::Equipped
             | Atom::Modified
             | Atom::SourceChosenColor {}
             | Atom::SourceChosenCreatureType {}

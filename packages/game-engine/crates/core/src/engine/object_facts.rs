@@ -86,6 +86,15 @@ impl ObjectFacts for DerivedObject<'_> {
         })
     }
 
+    fn equipped(&self) -> Tri {
+        if self.proposed_face.is_some() {
+            return Tri::Unknown;
+        }
+        self.game
+            .is_equipped(self.object)
+            .map_or(Tri::Unknown, Tri::from)
+    }
+
     fn modified(&self) -> Tri {
         if self.proposed_face.is_some() {
             return Tri::Unknown;

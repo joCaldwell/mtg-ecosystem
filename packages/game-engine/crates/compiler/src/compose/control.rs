@@ -786,6 +786,7 @@ macro_rules! may_fields {
             E::Damage($effect) => $fields,
             E::DeclareTarget($effect) => $fields,
             E::Exile($effect) => $fields,
+            E::GainAbilities($effect) => $fields,
             E::MoveZone($effect) => $fields,
             E::PutCounters($effect) => $fields,
             E::ReturnToHand($effect) => $fields,
@@ -1253,7 +1254,7 @@ impl Site<'_> {
                     action => action,
                 };
                 let own = action.attachment_operands().map(|_| OwnRead {
-                    moved_before: source_moved,
+                    moved_before: moved_before || source_moved,
                     read: std::cell::Cell::new(None),
                 });
                 let condition = self.condition(
@@ -1442,7 +1443,9 @@ impl Site<'_> {
         let used = std::cell::Cell::new(false);
         let siblings = result.as_ref().map(|(siblings, _)| *siblings);
         let leaf = |at: &str, clause: &ast::Condition| {
-            if let Some(read) = self.source_counters(clause, source_moved || siblings.is_none())? {
+            if let Some(read) =
+                self.source_comparison(clause, source_moved || siblings.is_none())?
+            {
                 return Ok(Some(read));
             }
             self.leaf(at, path, clause, siblings, &used)
@@ -1513,54 +1516,82 @@ impl Site<'_> {
         Ok(condition)
     }
 
-    /// CR 122.1, 608.2c, 608.2h: "if it has N or more [kind] counters on
-    /// it", where "it" is this triggered ability's own source
-    /// ([`super::condition::names_own_source`]), reads the source's counters
-    /// at this point of the resolution: live while it is on the battlefield,
-    /// as it last existed there once it left or phased out
-    /// (`retain_source_lki`). CAP-46's card-level phase-out must keep that
-    /// `retain_source_lki` call. The source must function from the
-    /// battlefield, where its departure facts are kept (`source_zone`), and
-    /// nothing earlier in this resolution may have moved it, since the kept
-    /// facts would then not be the object "it" names (CR 400.7,
-    /// `source_moved`; `may_move` decides). Unlike the trigger site,
-    /// "any counter" is refused: no admitted sum over kinds exists.
-    fn source_counters(
+    /// CR 113.7a, 122.1, 608.2c/h: read this triggered source's power or
+    /// counters now, using retained facts after departure or phasing. A
+    /// move by this effect could change the referent (CR 400.7).
+    fn source_comparison(
         &self,
         clause: &ast::Condition,
         source_moved: bool,
     ) -> Result<Option<Cond>, Failure> {
-        let ast::Condition::IsFilter(is) = clause else {
+        let Some(trigger) = self.trigger else {
             return Ok(None);
         };
-        let (Some(trigger), Some(constraint)) =
-            (self.trigger, super::condition::counter_comparison(is))
-        else {
-            return Ok(None);
+        let own = |what: &ast::ObjectRef| {
+            self.context == Context::Triggered
+                && super::condition::names_own_source(what, trigger.roles)
         };
-        if self.context != Context::Triggered
-            || is.time.is_some()
-            || !super::condition::names_own_source(&is.what, trigger.roles)
-        {
-            return Ok(None);
-        }
+        let power = |comparison: &ast::Comparison| -> Result<_, Failure> {
+            let (cmp, n) = compare_fixed(comparison)?;
+            // CR 107.1b: StatOf clamps negative values to zero, which
+            // preserves comparison against a positive lower bound.
+            if cmp != Cmp::AtLeast || n <= Quantity::zero() {
+                return reject("condition:source_power");
+            }
+            Ok((
+                kir::Amount::StatOf {
+                    object: Ref::Source,
+                    stat: kir::Stat::Power,
+                },
+                cmp,
+                n,
+            ))
+        };
+        let (left, cmp, value) = match clause {
+            ast::Condition::IsFilter(is) if is.time.is_none() && own(&is.what) => {
+                if let Some(constraint) = super::condition::counter_comparison(is) {
+                    let (counter, cmp, value) =
+                        crate::operands::lower_counter_comparison(constraint, "condition")
+                            .map_err(|_| {
+                                unsupported("compose.control", "condition:counter_comparison")
+                            })?;
+                    let Some(kind) = counter.filter(kir::CounterKind::admitted) else {
+                        return reject("condition:counter_kind");
+                    };
+                    (
+                        kir::Amount::CountersOn {
+                            object: Ref::Source,
+                            counter: Some(kind),
+                        },
+                        cmp,
+                        value,
+                    )
+                } else if let Some([property]) = is.filter.properties.as_deref()
+                    && property.property == ast::PropertyConstraintProperty::Power
+                    && crate::operands::present_fields(&is.filter) == ["properties"]
+                {
+                    power(&property.comparison)?
+                } else {
+                    return Ok(None);
+                }
+            }
+            ast::Condition::Compare(test)
+                if let ast::Amount::Attribute(attribute) = test.value.as_ref()
+                    && attribute.attribute == ast::PropertyConstraintProperty::Power
+                    && own(&attribute.of) =>
+            {
+                power(&test.comparison)?
+            }
+            _ => return Ok(None),
+        };
         if trigger.zone != mtg_contracts::FunctioningZone::Battlefield {
             return reject("condition:source_zone");
         }
         if source_moved {
             return reject("condition:source_moved");
         }
-        let (counter, cmp, value) =
-            crate::operands::lower_counter_comparison(constraint, "condition")
-                .map_err(|_| unsupported("compose.control", "condition:counter_comparison"))?;
-        let Some(kind) = counter.filter(kir::CounterKind::admitted) else {
-            return reject("condition:counter_kind");
-        };
         Ok(Some(Cond::Compare {
-            left: kir::Amount::CountersOn {
-                object: Ref::Source,
-                counter: Some(kind),
-            },
+            left,
             cmp,
             right: kir::Amount::fixed(value),
         }))
@@ -2242,20 +2273,27 @@ fn wrap(
     }
     let block_units = units(&block);
     let total = block_units.len();
-    // CR 400.7, 608.2c: the first unit before which an earlier instruction
-    // or step may have moved an object; an "instead" condition starting
-    // after it may not read its target now (`condition:object_moved`).
-    let first_move = if instructions
-        .iter()
-        .any(|Instruction::Kernel { node, .. }| may_move(node))
-    {
-        0
-    } else {
-        block_units
+    // CR 400.7, 608.2c: first boundary after a possible move. An
+    // instruction before this block already affects boundary zero.
+    let first_move = |could_move: fn(&Node) -> bool| {
+        if instructions
             .iter()
-            .position(|(_, node)| may_move(node))
-            .unwrap_or(total)
+            .any(|Instruction::Kernel { node, .. }| could_move(node))
+        {
+            0
+        } else {
+            block_units
+                .iter()
+                .position(|(_, node)| could_move(node))
+                .map_or(total, |i| i + 1)
+        }
     };
+    #[derive(Clone, Copy)]
+    struct Moves {
+        first: usize,
+        source: usize,
+        repeated: bool,
+    }
     let mut positions = BTreeMap::new();
     let mut position = |sentence: usize, step: usize| -> Result<usize, Failure> {
         // A boundary after a sentence's last step is the next sentence's start.
@@ -2403,19 +2441,19 @@ fn wrap(
         (mut body, linked): (Vec<Node>, bool),
         nodes: &[Node],
         uses_result: &mut bool,
-        (site, first_move, repeat_moves): (&Site<'_>, usize, bool),
+        (site, moves): (&Site<'_>, Moves),
     ) -> Result<Node, Failure> {
         let body = if body.len() == 1 && !linked {
             body.remove(0)
         } else {
             Node::Seq(body)
         };
-        let moved_before = first_move < child.start;
+        let moved_before = moves.first <= child.start;
         site.node(
             child.kind.expect("wrap"),
             body,
             nodes,
-            (moved_before, moved_before || repeat_moves),
+            (moved_before, moves.source <= child.start || moves.repeated),
             uses_result,
         )
     }
@@ -2425,7 +2463,7 @@ fn wrap(
         tree: &Tree<'_>,
         members: &[Node],
         offset: usize,
-        site: (&Site<'_>, usize, bool),
+        site: (&Site<'_>, Moves),
     ) -> Result<(Vec<Node>, bool), Failure> {
         let (mut nodes, mut uses_result) = (vec![], false);
         let mut at = tree.start;
@@ -2450,7 +2488,7 @@ fn wrap(
         block: &[Instruction],
         units: &[(usize, &Node)],
         first: &[usize],
-        site: (&Site<'_>, usize, bool),
+        site: (&Site<'_>, Moves),
     ) -> Result<(Vec<Node>, bool), Failure> {
         let (mut nodes, mut uses_result) = (vec![], false);
         let mut at = tree.start;
@@ -2488,15 +2526,14 @@ fn wrap(
     }
     // CR 400.7, 608.2c: in a repeated block a later member of one pass
     // runs before the next pass's reads.
-    let repeat_moves =
-        peeled.repeat.is_some() && block_units.iter().any(|(_, node)| may_move(node));
-    let (mut nodes, linked) = render(
-        &root,
-        &block,
-        &block_units,
-        &first,
-        (site, first_move, repeat_moves),
-    )?;
+    let moves = Moves {
+        first: first_move(may_move),
+        // CR 121.1, 608.2h: a draw moves a library card, never the
+        // battlefield source whose power or counters this condition reads.
+        source: first_move(|node| !matches!(node, Node::Do(Verb::Draw { .. })) && may_move(node)),
+        repeated: peeled.repeat.is_some() && block_units.iter().any(|(_, node)| may_move(node)),
+    };
+    let (mut nodes, linked) = render(&root, &block, &block_units, &first, (site, moves))?;
     if linked {
         nodes = vec![Node::Seq(nodes)];
     }

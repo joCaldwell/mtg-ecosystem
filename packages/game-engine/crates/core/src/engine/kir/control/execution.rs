@@ -1589,6 +1589,11 @@ fn performable(txn: &RulesTxn, task: &Task, node: &Node) -> Result<bool, String>
             matches!(counter_placement::counter_removal(txn, task, from, counter, amount)?,
                 Some(ProposedEvent::RemoveCounters { counters, .. }) if counters[0].amount == *amount)
         }
+        // CR 608.2b/d: use execution's target capture without installing
+        // the grant or allocating a timestamp before the choice.
+        Node::Do(verb @ Verb::Continuous { .. }) if mtg_contracts::kir::optional_feasible(node) => {
+            txn.nested_continuous_kind(task, verb)?.is_some()
+        }
         node if node.attachment_operands().is_some() => attach::possible(txn, task, node)?,
         Node::Do(verb) if verb.is_evaluated() => txn.evaluated_performable(task, verb)?,
         // CR 701.20a: revealing cards already looked at is possible exactly
