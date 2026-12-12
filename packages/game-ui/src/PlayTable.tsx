@@ -527,8 +527,11 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   const stack = model.stack;
   // The stack shows in the drawer while it holds anything, open or not.
   const busy = Boolean(!opening && stack && (stack.cards.length > 0 || (stackOrder?.cards.length ?? 0) > 0));
-  const [held] = useStackHold(busy, stackTurn);
+  const [held, release] = useStackHold(busy, stackTurn);
   const stacked = stack && (busy || (held && stackTurn !== undefined && !opening)) ? stack : null;
+  // An empty stack held open can be closed for the rest of the turn; focus
+  // returns to the table as the drawer goes.
+  const closeStack = stacked && !busy ? () => { release(); root.current?.focus(); } : null;
   const aside = Boolean(drawer?.open || stacked);
   const counterCard = counters ? cards.get(counters.id) : undefined;
   const hand = <HandView hand={model.hand} scroll={fit?.handScroll ?? false} inPlay={!opening} />;
@@ -611,8 +614,16 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
       {aside && <aside id={drawer?.open ? drawer.id : undefined} className={styles.drawer} aria-label={drawer?.open ? drawer.title : 'Stack'}
         data-bare={!drawer?.open || drawer.bare || undefined}
         // In play it ends with the felt, over the hand's shelf (as .handRow sizes it).
-        style={fit && !opening ? { '--game-felt-end': `calc(${fit.hand}px * 1.396 + 1.75rem)` } as CSSProperties : undefined}>
-        {stacked && <PlayStack zone={stacked} order={stackOrder} action={stackAction} dots={stackDots} onPoint={setPointed} />}
+        style={fit && !opening ? { '--game-felt-end': `calc(${fit.hand}px * 1.396 + 1.75rem)` } as CSSProperties : undefined}
+        onKeyDown={closeStack ? (e) => {
+          if (e.key !== 'Escape' || e.defaultPrevented) return;
+          e.preventDefault();
+          closeStack();
+        } : undefined}>
+        {stacked && <PlayStack zone={stacked} order={stackOrder} dots={stackDots} onPoint={setPointed} action={<>
+          {stackAction}
+          {closeStack && <button type="button" className={`${styles.close} ${styles.stackClose}`} aria-label="Close stack" onClick={closeStack}><PlayIcon name="close" /></button>}
+        </>} />}
         {drawer?.open && !drawer.bare && <header className={styles.drawerHead}>
           <h2>{drawer.title}</h2>
           <button type="button" className={styles.close} aria-label={`Close ${drawer.title}`} onClick={drawer.onClose}><PlayIcon name="close" /></button>
