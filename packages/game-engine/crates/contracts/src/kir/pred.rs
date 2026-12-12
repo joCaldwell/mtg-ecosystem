@@ -135,6 +135,9 @@ pub enum Atom {
     /// to it, or an Aura attached to it that its controller controls.
     #[serde(deserialize_with = "no_operands")]
     Modified,
+    /// CR 301.5a/d: a current Equipment is attached, whoever controls it.
+    #[serde(deserialize_with = "no_operands")]
+    Equipped,
     /// CR 201.5, 400.7: the referenced object itself. For a move event,
     /// a step's Objects projection denotes any one of those incarnations.
     Is {

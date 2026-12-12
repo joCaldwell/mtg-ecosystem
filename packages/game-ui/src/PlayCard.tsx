@@ -136,8 +136,8 @@ export function cardLabel(card: PlayCard, selected: boolean, count = 1, attacks:
     ...(card.counters ?? []).map((c) => `${c.value ?? ''} ${c.label}`.trim()),
     ...(card.marks ?? []).map((m) => `${m.label}${m.value !== undefined ? ` ${m.value}` : ''}`),
     card.manualStats ? `set to ${card.manualStats}` : null,
-    // Current state the host states, such as a spell's targets and X.
-    ...(card.facts ?? []),
+    // A preview fact can also be a mark, such as Ring-bearer. Speak it once.
+    ...(card.facts ?? []).filter((fact) => !card.marks?.some((m) => m.value === undefined && m.label === fact)),
   ].filter(Boolean).join(', ');
 }
 
@@ -167,7 +167,7 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
   // stack that does not split for it offers any copy that has one.
   const offer = (id: string) => play.adapter.candidate?.(id) ?? null;
   const offers = ids.map(offer);
-  const chosen = offer(card.id) ? card.id : ids.findLast((_, i) => offers[i]) ?? card.id;
+  const chosen = offer(card.id) ? card.id : ids.reduce((last, id, i) => offers[i] ? id : last, card.id);
   const candidate = offers[ids.indexOf(chosen)] ?? offer(chosen);
   // The host's suggested mana, over the whole stack.
   const suggest = offers.flatMap((o) => o?.suggest ?? []);
