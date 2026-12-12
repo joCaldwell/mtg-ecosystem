@@ -1,10 +1,11 @@
-//! Search world reconstruction witnesses: public milled graveyard join and restricted mana pools.
+//! Search world reconstruction witnesses for graveyards, player counters and restricted mana.
 use mtg_core::testkit::*;
 use mtg_witness::{exec, record, setup};
 
 const DREAM_TWIST: &str = record!("d569d969-ce39-4314-b5f0-76b45f5c4c7f");
 const OMEN_HAWKER: &str = record!("215fd0b4-5817-4335-a0ed-1694e44bde41");
 const ANCIENT_ZIGGURAT: &str = record!("0baabe39-72ae-47bd-a095-cbf7eb8a6361");
+const PROLOGUE_TO_PHYRESIS: &str = record!("3f661b58-e8ca-412c-bdac-af151162de12");
 const LIB: usize = 92;
 
 /// Assign the same number of Forests to each seat's hidden library.
@@ -128,10 +129,12 @@ fn search_projection_mill_join_and_restricted_mana_permissions() {
         ),
     ] {
         let mut g = setup(
-            &[raw],
-            &format!("any; 0B {name}; 0B Grizzly Bears; 0B Forest; libs Forest*92"),
+            &[raw, PROLOGUE_TO_PHYRESIS],
+            &format!(
+                "any; 0B {name}; 0B Grizzly Bears; 0B Forest; 1H Prologue to Phyresis; 1B Island*2; libs Forest*92"
+            ),
         );
-        exec(&mut g, script);
+        exec(&mut g, &format!("pass; play 3 pay=4,5; {script}"));
         assert_eq!(g.req().reason, Reason::Priority);
         g.checked_recoverable();
         assert!(matches!(
@@ -146,7 +149,12 @@ fn search_projection_mill_join_and_restricted_mana_permissions() {
         for q in [1, u64::MAX] {
             let b = Budget::new(q);
             let cap = w.capture(PlayerId(0), b).unwrap();
-            let mut built = w.build(&cap, proposal(&cap, forest), b);
+            let mut world = proposal(&cap, forest);
+            let caster = &mut world.seats[1];
+            caster
+                .hidden_hand
+                .push(caster.ordered_library.pop().unwrap());
+            let mut built = w.build(&cap, world, b);
             let (mut sample, root_map) = loop {
                 match built {
                     SampleBuildOutcome::Complete { game, root_map } => break (game, root_map),
@@ -155,6 +163,10 @@ fn search_projection_mill_join_and_restricted_mana_permissions() {
                 }
             };
             let root = obs(&sample);
+            for row in &root.view.players {
+                let expected = if row.player == PlayerId(1) { 0 } else { 1 };
+                assert_eq!(row.poison_counters, expected.into());
+            }
             assert_eq!(
                 root_map.mapped_observation(&root).unwrap(),
                 cap.data().context.observation
