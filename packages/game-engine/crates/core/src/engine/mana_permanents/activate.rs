@@ -41,11 +41,12 @@ fn quote_mana_counter_removal(
     }
     let mut available = pool.available();
     let one = Quantity::from(1);
-    // The ability's own mana cost ("{1}, Remove X counters") is assumed paid
-    // from the same floating pool before its mana is added, so it is extra
-    // demand on that pool: its colored symbols use matching floating mana and
-    // its generic part joins the enclosing generic. Paid by another source
-    // instead, the quote overstates by that cost.
+    // The ability's own mana cost ("{1}, Remove X counters") is paid before
+    // its mana is added. It is counted as extra demand on the floating pool:
+    // its colored symbols use matching floating mana and its generic part
+    // joins the enclosing generic. It never adds to the quote beyond the
+    // enclosing generic, since its own mana can't pay its own cost and
+    // leftover floating mana is the only demand it raises.
     let own = activation.payment_cost()?.unwrap_or(ManaCost {
         generic: Quantity::zero(),
         colored: vec![],
@@ -74,12 +75,12 @@ fn quote_mana_counter_removal(
         }),
         CounterMana::OneOf(_) => uncovered.into_values().max().unwrap_or_default(),
     };
-    let mut generic = cost.generic;
+    let mut generic = cost.generic.clone();
     generic.add(&own.generic);
     for units in available.values() {
         generic.subtract(units);
     }
-    needed.add(&generic.max(Quantity::zero()));
+    needed.add(&generic.max(Quantity::zero()).min(cost.generic));
     Ok(Some(needed))
 }
 
