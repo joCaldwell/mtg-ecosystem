@@ -875,7 +875,7 @@ fn mana_and_cost_games() -> (Vec<Game>, Game) {
     let a = Action::ActivateMana { object: g.obj(1) };
     act_ab(&mut g, 0, 0);
     let source = g.req().index(&Candidate::Action { action: a }).unwrap();
-    let pay = PayAnswer::Activate { source };
+    let pay = PayAnswer::activate(source);
     ans(&mut g, Answer::Pay { pay });
     g.req();
     out.push(g.fork());

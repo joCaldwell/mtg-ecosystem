@@ -26,7 +26,7 @@ fn begin(g: &mut Game, payment: bool) {
             })
             .unwrap();
         Answer::Pay {
-            pay: PayAnswer::Activate { source },
+            pay: PayAnswer::activate(source),
         }
     } else {
         d.activate_mana(obj)

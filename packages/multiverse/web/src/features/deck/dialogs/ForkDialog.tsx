@@ -1,3 +1,4 @@
+import { useDestination, useFolders } from "../../../app/Folders.tsx";
 import { useId, useState, type FormEvent } from "react";
 import { api } from "../../../api/client.ts";
 import { navigate } from "../../../app/routes.ts";
@@ -10,6 +11,8 @@ import { useAttempt } from "./useAttempt.ts";
 // deck's store: the route changes and the fork's own page loads it.
 export function ForkDialog({ onClose }: { onClose: () => void }) {
   const { deckId } = useDeck();
+  const { folderOf } = useFolders();
+  const destination = useDestination(folderOf(deckId)?.id);
   const state = useDeckState();
   const { deck } = state;
   const [name, setName] = useState(`${deck.name} (fork)`);
@@ -19,7 +22,11 @@ export function ForkDialog({ onClose }: { onClose: () => void }) {
   async function submit(e: FormEvent) {
     e.preventDefault();
     if (!name.trim() || busy) return;
-    const result = await attempt(() => api.forkDeck(deckId, name.trim()));
+    const result = await attempt(async () => {
+      const fork = await api.forkDeck(deckId, name.trim());
+      await destination.file(fork.state.deck.id);
+      return fork;
+    });
     if (!result) return;
     onClose();
     navigate({ page: "deck", deckId: result.state.deck.id });
@@ -59,6 +66,7 @@ export function ForkDialog({ onClose }: { onClose: () => void }) {
               data-autofocus=""
             />
           </Field>
+          {destination.field}
           {error ? <ErrorLine>{error}</ErrorLine> : null}
         </Stack>
       </form>

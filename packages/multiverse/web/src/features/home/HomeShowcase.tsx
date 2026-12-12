@@ -23,6 +23,7 @@ type Deck = DeckSummary | PublicDeckTile;
 
 interface OwnerProps {
   selected: DeckSummary;
+  folder?: string;
   decks: DeckSummary[];
   onSelect: (id: number) => void;
   stats: { cards: number; power: string; price: string };
@@ -73,7 +74,7 @@ export function HomeShowcase(props: (OwnerProps | VisitorProps) & { onNew: () =>
     </header>
     <section className={styles.stage} aria-labelledby="featured-title">
       <div className={styles.meta}>
-        {"stats" in props ? <>Edited {ago(props.selected.edited_at)}</> :
+        {"stats" in props ? <>Edited {ago(props.selected.edited_at)}{props.folder && <span className={styles.folder}><Icon name="folder" /> {props.folder}</span>}</> :
           <a href={href({ page: "user", handle: props.selected.owner_handle })}>Shared by {props.selected.owner_handle}</a>}
         {owner && owner.waiting > 0 && <ButtonLink size="sm" variant="glass" className={styles.review}
           href={href({ page: "review", deckId: owner.selected.id })}>

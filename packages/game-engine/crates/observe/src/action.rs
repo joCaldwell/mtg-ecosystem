@@ -219,12 +219,12 @@ impl Composer {
                 Answer::Distribute { amounts }
             }
             Shape::Pay {
-                step: PayStep::Produce { sources },
+                step: PayStep::Produce { sources, .. },
                 ..
             } => {
                 let mut c = Choices::new(0, 0);
-                for &id in sources {
-                    c.pointer[pointer(d, id)?] = 1;
+                for source in sources {
+                    c.pointer[pointer(d, source.candidate)?] = 1;
                 }
                 c.pointer[FINISH_UNDO..].fill(1);
                 let a = select!(c);
@@ -233,7 +233,7 @@ impl Composer {
                         undo_on_failure: a == FINISH_UNDO,
                     }
                 } else {
-                    PayAnswer::Activate { source: a as u32 }
+                    PayAnswer::activate(a as u32)
                 };
                 Answer::Pay { pay }
             }

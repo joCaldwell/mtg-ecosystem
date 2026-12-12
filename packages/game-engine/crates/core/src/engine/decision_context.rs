@@ -849,16 +849,8 @@ fn candidate_label(
                 .into()
             }
             Action::ActivateMana { object } => {
-                // A source with granted abilities is described whole.
-                let granted = txn
-                    .resolve_handle(viewer, object)
-                    .and_then(|id| txn.granted_mana_abilities(id))
-                    .is_ok_and(|abilities| !abilities.is_empty());
-                source = describe(
-                    object,
-                    DecisionSourceKind::ManaAbility,
-                    (!granted).then_some(0),
-                );
+                // The source is described whole; its options name each ability.
+                source = describe(object, DecisionSourceKind::ManaAbility, None);
                 "Activate mana ability".into()
             }
         },
