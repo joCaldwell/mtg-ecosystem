@@ -212,7 +212,7 @@ fn face_account(source: &SourceFace, face: &ParseResult) -> Result<Proof<FaceAcc
         // forms the mana-rider lowerer reads whole ("that spell can't be
         // countered") is read without its references; its steps stay in
         // the block's step map.
-        // CR 508.1h: so is an attack-cost rule in the form its lowerer
+        // CR 508.1h, 509.1d: so is a declaration cost its lowerer
         // reads whole.
         let omit = crate::resolution::closed_subtree(typed);
         let mut paths = AbilityPaths::new(typed);
@@ -3541,6 +3541,19 @@ impl<'a> Walker<'a> {
                         None => Named::Selection,
                     };
                     self.named.push((named, path.to_owned()));
+                }
+                // CR 509.1b: the source measured by this blocker's power
+                // comparison is the only singular antecedent of "it".
+                Reference::Object(ObjectRef::It(_))
+                    if path == "/effect/rule/attackers"
+                        && tree.nodes("/effect").any(|node| {
+                            matches!(node,
+                                AbilityNode::StaticEffect(ast::StaticEffect::CombatRule(effect))
+                                    if crate::rules::source_blocker_power(&effect.what, &effect.rule).is_some())
+                        }) =>
+                {
+                    self.refer(path.to_owned(), source());
+                    names_source = true;
                 }
                 // CR 702.33d: "if it was kicked" asks of the source, the
                 // permanent the kicked spell became.

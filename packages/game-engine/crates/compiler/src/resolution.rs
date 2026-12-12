@@ -45,10 +45,10 @@ pub(super) struct Resolution {
 }
 
 /// The one subtree of `ability` its lowerer reads whole, which the account
-/// and the reference check omit: [`closed_rider`] or [`closed_attack_cost`].
+/// and the reference check omit: [`closed_rider`] or [`closed_declaration_cost`].
 pub(super) fn closed_subtree(ability: &ast::Ability) -> Option<&'static str> {
     closed_rider(ability)
-        .or_else(|| closed_attack_cost(ability))
+        .or_else(|| closed_declaration_cost(ability))
         .or_else(|| closed_activation_clause(ability))
 }
 
@@ -98,23 +98,27 @@ fn non_mana_activation(trigger: &ast::Trigger, condition: &ast::Condition) -> bo
         && crate::operands::present_fields(&is.filter).len() == 2
 }
 
-/// CR 508.1h: an attack-cost static in the exact form its lowerer reads
-/// whole ("unless their controller pays ... for each creature they control
-/// that's attacking you"); its payer and count name the affected creatures'
-/// controller, so the account omits the rule subtree.
-pub(super) fn closed_attack_cost(ability: &ast::Ability) -> Option<&'static str> {
+/// CR 508.1h, 509.1d: the cost lowerer proves the payer and count together. Keep
+/// the affected set and any enclosing condition in the ordinary account.
+pub(super) fn closed_declaration_cost(ability: &ast::Ability) -> Option<&'static str> {
     let ast::Ability::Static(block) = ability else {
         return None;
     };
-    let ast::StaticEffect::CombatRule(effect) = block.effect.as_ref() else {
+    let (effect, path) = match block.effect.as_ref() {
+        ast::StaticEffect::Conditional(guard) if guard.otherwise.is_none() => {
+            (guard.effect.as_ref(), "/effect/effect/rule")
+        }
+        effect => (effect, "/effect/rule"),
+    };
+    let ast::StaticEffect::CombatRule(effect) = effect else {
         return None;
     };
     let ast::CombatRule::DeclarationCost(rule) = effect.rule.as_ref() else {
         return None;
     };
-    crate::rules::attack_cost(&effect.what, rule)
+    crate::rules::declaration_cost(&effect.what, rule)
         .is_ok()
-        .then_some("/effect/rule")
+        .then_some(path)
 }
 
 /// CR 106.6: the riders of a mana ability's spending restriction that the
@@ -255,7 +259,7 @@ impl Resolution {
     /// CR 608.2c: every reference operand the AST prints (`{"ref":..}` or
     /// `{"player":..}`) carries its resolution entry; a deleted entry would
     /// otherwise leave the lowerer reading the operand by shape alone. A
-    /// spending rider the mana-rider lowerer reads whole and an attack-cost
+    /// spending rider the mana-rider lowerer reads whole and a declaration-cost
     /// rule the static lowerer reads whole are the exceptions
     /// ([`closed_subtree`]), as are the literal operands of a cast-keyword
     /// grant (`rules::cast_keyword_operands`).

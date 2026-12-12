@@ -277,17 +277,14 @@ pub enum StaticRule {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         defender: Option<PlayerExpr>,
     },
-    /// CR 508.1d, 508.1h-j: the affected creatures can't attack `defender`
-    /// or, when printed, a planeswalker that player controls, unless the
-    /// attacking player pays `mana` (times `multiplier`, read as the cost is
-    /// determined) for each such creature. The declaration's total is locked
-    /// in once determined and paid before any creature becomes an attacker.
-    AttackCost {
-        #[serde(default, skip_serializing_if = "crate::is_false")]
-        planeswalkers: bool,
+    /// CR 508.1h–j, 509.1d–f: lock one cost for each affected creature,
+    /// even if it blocks several attackers. Read the multiplier at lock.
+    DeclarationCost {
+        declaration: CostDeclaration,
         affects: Scope,
-        defender: PlayerExpr,
         mana: crate::ManaCost,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        hybrid_mana: Vec<crate::ColorHybridSymbol>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         multiplier: Option<Amount>,
     },
@@ -870,6 +867,27 @@ fn damage_event_valid(event: &DamageEvent, d: &crate::Definition) -> bool {
         && (event.involving.is_none() || (event.by.is_none() && event.to.is_none()))
 }
 
+/// CR 508.1b, 509.1a: only an attack names a defending destination.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum CostDeclaration {
+    Attack { defender: AttackDefenderTest },
+    Block,
+}
+
+impl CostDeclaration {
+    fn valid(&self) -> bool {
+        let Self::Attack { defender } = self else {
+            return true;
+        };
+        (defender.player.is_some() || defender.planeswalker_controller.is_some())
+            && defender.player.as_ref().is_none_or(|p| {
+                matches!(p, AttackPlayerTest::Player { who } if *who == PlayerExpr::static_controller())
+            })
+            && defender.planeswalker_controller.as_ref().is_none_or(|p| *p == PlayerExpr::static_controller())
+    }
+}
+
 /// The declaration a `StaticRule::DeclarationLimit` counts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -1112,7 +1130,7 @@ impl StaticRule {
             | Self::CastAsThoughFlash { affects, .. }
             | Self::Block { affects, .. }
             | Self::AttackRestriction { affects, .. }
-            | Self::AttackCost { affects, .. }
+            | Self::DeclarationCost { affects, .. }
             | Self::ActivationProhibition(ActivationProhibition { affects, .. })
             | Self::UntapStep {
                 step: UntapStepRule::Skip { affects } | UntapStepRule::Join { affects, .. },
@@ -3113,19 +3131,26 @@ impl crate::StaticAbility {
                                 }
                             }
                     }
-                    StaticRule::AttackCost {
+                    StaticRule::DeclarationCost {
                         affects,
-                        defender,
+                        declaration,
                         mana,
+                        hybrid_mana,
                         multiplier,
-                        ..
                     } => {
                         on_battlefield
                             && declaration_scope_valid(affects, definition, kind)
-                            && *defender == PlayerExpr::static_controller()
+                            && declaration.valid()
                             && !mana.generic.is_negative()
-                            && (mana.generic > Quantity::zero() || !mana.colored.is_empty())
+                            && (mana.generic > Quantity::zero()
+                                || !mana.colored.is_empty()
+                                || !hybrid_mana.is_empty())
                             && !mana.colored.contains(&crate::Color::C)
+                            && hybrid_mana.len() <= crate::ManaCost::MAX_REPEATED_COLORED
+                            && hybrid_mana
+                                .iter()
+                                .all(crate::ColorHybridSymbol::is_phyrexian)
+                            && (hybrid_mana.is_empty() || multiplier.is_none())
                             && multiplier.as_ref().is_none_or(|m| {
                                 cost_amount(m) && !m.as_fixed().is_some_and(Quantity::is_negative)
                             })

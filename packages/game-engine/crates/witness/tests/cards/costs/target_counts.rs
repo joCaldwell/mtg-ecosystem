@@ -372,7 +372,7 @@ fn target_bounds_combat_restrictions_and_kir_rejections() {
     let mut prop = mtg_witness::lower(record!("ea9709b6-4c37-4d5a-b04d-cd4c42e4f9dd"));
     for a in &mut prop.static_abilities {
         if let StaticEffect::Rule {
-            rule: StaticRule::AttackCost { multiplier, .. },
+            rule: StaticRule::DeclarationCost { multiplier, .. },
             ..
         } = &mut a.effect
         {
