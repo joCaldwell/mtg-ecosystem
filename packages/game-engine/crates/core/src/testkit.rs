@@ -972,7 +972,7 @@ impl GameTestkit for Game {
         player: PlayerId,
         source: &Characteristics,
     ) -> bool {
-        RulesTxn::has_target_domain(self, program, player, source, None, None).unwrap()
+        RulesTxn::has_target_domain(self, program, player, source, None, None, None).unwrap()
     }
     fn history_charge(&self) -> usize {
         RulesTxn::history_charge(self).expect("valid fixture continuation")

@@ -3,8 +3,10 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 mod activate;
+mod cancel;
 mod children;
 mod chosen_sacrifice;
+mod options;
 pub(super) use children::ManaChildren;
 use chosen_sacrifice::ChosenSacrifice;
 mod query;
@@ -87,6 +89,10 @@ pub struct ManaActivation {
     paid: Option<Box<ManaActivationReceipt>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     order: Option<ManaOrder>,
+    /// CR 605.3b: the production named with the activation, used at the
+    /// Color stage while it is still offered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    preset: Option<Vec<Color>>,
 }
 impl ManaActivation {
     /// CR 601.2f, 602.2b: the fixed mana cost plus each announced hybrid
@@ -421,13 +427,6 @@ pub struct ManaConditionEvidence {
     pub check: ConditionEvidence,
 }
 
-/// CR 734.1: whether every receipt can be reversed. A set with a kept
-/// activation is kept whole, which the bounded keep-all/undo-all choice
-/// allows: no reversed ability's mana was spent on a kept one.
-pub(super) fn reversible_receipts(receipts: &[ManaActivationReceipt]) -> bool {
-    receipts.iter().all(|r| !r.kept)
-}
-
 impl RulesTxn {
     /// The printed ability the receipt names, read from the source's facts
     /// as the activation began; none for a granted one, or a source whose
@@ -493,9 +492,24 @@ fn validate_mana_receipt_ability(
                 && receipt.written_taps.is_empty()
                 && receipt.chosen_sacrifice.is_none()
         }
-        ManaAbilityIdentity::Granted { .. } => {
-            receipt.own_tap.is_some()
-                && !receipt.sacrificed
+        // CR 113.7a, 602.2: the grant read from its grantor, never from the
+        // holder, which a sacrifice cost may have moved. A grantor that left
+        // since keeps no definition to compare the holder's sacrifice with.
+        ManaAbilityIdentity::Granted { grant } => {
+            let granted = ability_layers::grant_face_key(txn, grant)
+                .and_then(|key| txn.face_definition(key))
+                .and_then(|definition| ability_layers::granted_ability(definition, grant));
+            let sacrifice = match granted {
+                Ok(mtg_contracts::kir::GrantedAbility::Mana(ability)) => Some(
+                    ability
+                        .costs
+                        .has_source_object_cost(ChosenCostAction::Sacrifice),
+                ),
+                _ => None,
+            };
+            let grantor_left = grant.grantor().is_some_and(|g| txn.current(*g).is_err());
+            sacrifice.map_or(grantor_left, |sacrifice| sacrifice == receipt.sacrificed)
+                && receipt.own_tap.is_some()
                 && receipt.counter_removal.is_none()
                 && receipt.written_taps.is_empty()
                 && receipt.chosen_sacrifice.is_none()

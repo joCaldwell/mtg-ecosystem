@@ -114,7 +114,7 @@ pub(in crate::engine) fn settle_move(
             draft,
             token: None,
         }),
-        |proposed| move_candidates(txn, subject, owner, proposed, context),
+        |proposed, entrant| move_candidates(txn, subject, owner, proposed, entrant, context),
         |chooser, offer| txn.replacement_answer(request(txn, chooser, subject, offer)),
     )
 }
@@ -133,7 +133,7 @@ pub(in crate::engine) fn settle_token_entry(
             draft,
             token: Some(token),
         }),
-        |_| Ok(vec![]),
+        |_, _| Ok(vec![]),
         |_, _| Err("unexpected token entry replacement question".into()),
     )?;
     Ok(())
@@ -212,11 +212,17 @@ fn settle_proposal(
     owner: PlayerId,
     controller: PlayerId,
     mut entry: Option<EntryProposal<'_>>,
-    mut applicable: impl FnMut(Zone) -> Result<Vec<MoveCandidate>, String>,
+    mut applicable: impl FnMut(Zone, Option<&Object>) -> Result<Vec<MoveCandidate>, String>,
     mut answer: impl FnMut(PlayerId, MoveOffer) -> Result<ReplacementAnswer, RuleError>,
 ) -> Result<Option<ZoneRedirect>, RuleError> {
     loop {
-        let mut candidates = applicable(offer.proposed)?;
+        // CR 614.12: a battlefield proposal reads the incoming draft, not
+        // the card in its current zone.
+        let entrant = entry
+            .as_ref()
+            .filter(|_| offer.proposed == Zone::Battlefield)
+            .map(|entry| &*entry.draft);
+        let mut candidates = applicable(offer.proposed, entrant)?;
         if candidates
             .iter()
             .any(|candidate| candidate.destination == offer.proposed)
@@ -322,6 +328,7 @@ fn move_candidates(
     subject: &Object,
     owner: PlayerId,
     destination: Zone,
+    entrant: Option<&Object>,
     context: MoveContext<'_>,
 ) -> Result<Vec<MoveCandidate>, String> {
     let mut rules = vec![];
@@ -402,7 +409,7 @@ fn move_candidates(
         }
     }
     if destination != Zone::Exile {
-        printed_moves(txn, subject, destination, &mut add)?;
+        printed_moves(txn, subject, destination, entrant, &mut add)?;
     }
     Ok(rules)
 }
@@ -411,6 +418,7 @@ fn printed_moves(
     txn: &RulesTxn,
     subject: &Object,
     destination: Zone,
+    entrant: Option<&Object>,
     add: &mut impl FnMut(MoveReplacementKey, Zone),
 ) -> Result<(), String> {
     // CR 113.6, 614.1a: the own-object rule may function in any zone.
@@ -424,7 +432,14 @@ fn printed_moves(
     let token = txn.state.rules.tokens.get(&subject.id.card);
     let is_token = token.is_some_and(|token| token.is_token(subject));
     for source in sources {
-        let abilities = &txn.copiable_definition(source.id)?.static_abilities;
+        // CR 614.12, 708.3: the entrant's own rules are those it would
+        // have on the battlefield; a face-down draft has none.
+        let own_entry = entrant.filter(|_| source.id == subject.id);
+        let abilities = &match own_entry {
+            Some(draft) => battlefield_entry::entry_definition(txn, draft, None)?,
+            None => txn.copiable_definition(source.id)?,
+        }
+        .static_abilities;
         for (index, ability) in abilities.iter().enumerate() {
             let Some((affects, instead)) = printed_move(ability, subject.zone, destination) else {
                 continue;
@@ -443,7 +458,13 @@ fn printed_moves(
                 }
                 _ => false,
             };
-            if matches && !txn.printed_abilities_lost(source.id)? {
+            if matches
+                && !match own_entry {
+                    Some(draft) => battlefield_entry::entry_preview(txn, draft, None)?
+                        .printed_abilities_lost(draft.id)?,
+                    None => txn.printed_abilities_lost(source.id)?,
+                }
+            {
                 add(
                     MoveReplacementKey::Static {
                         source: source.id,

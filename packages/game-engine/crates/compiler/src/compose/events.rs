@@ -51,7 +51,7 @@ use super::*;
 /// | Trigger | Fields read |
 /// | --- | --- |
 /// | `deals-damage` | `what`, `combat`, `to` (required), `grouping` |
-/// | `attacks` | `what`, either `whom` or `alone` |
+/// | `attacks` | `what`, at most one of `whom`, `alone`, `grouping` |
 /// | `attacks-and-isnt-blocked` | `what` |
 /// | `player-attacks` | `who`, `per`, `with`, `count`, `whom`, `whomPermanents`, `whomGrouping` |
 /// | `you-attack` | (none) |
@@ -85,9 +85,11 @@ pub(super) fn typed_fields(trigger: &ast::Trigger) -> Result<(), Failure> {
                 .ok_or_else(|| trigger_field(name, "to"))?;
             shaped(&damage.what, Shape::Damage)?;
         }
+        T::Attacks(attack) if attack.grouping.is_some() => {
+            reads(&["what", "grouping"])?;
+            grouped_attackers(&attack.what)?;
+        }
         T::Attacks(attack) => {
-            // CR 508.3a/e: "one or more creatures attack a player"
-            // needs a group of attackers for one defending seat.
             if attack.alone == Some(true) {
                 reads(&["what", "alone"])?;
             } else {
@@ -260,6 +262,28 @@ fn attacked(attack: &ast::TriggerIsAttacked) -> Result<EventPattern, Failure> {
         }),
         per_defender: true,
     })
+}
+
+/// CR 508.1k/m, 603.2c: one or more matching members of the entire
+/// declaration. The singular count belongs to the member filter.
+fn grouped_attackers(what: &ast::ObjectRef) -> Result<&ast::ObjectFilter, Failure> {
+    if let ast::ObjectRef::Filter(subject) = what
+        && let ast::ObjectRefFilter {
+            filter,
+            count,
+            up_to: None,
+            group_constraints: None,
+            random: None,
+        } = subject.as_ref()
+        && crate::operands::fixed_count(count) == Some(1)
+        && (filter.types.is_some() || filter.subtypes.is_some())
+        && crate::operands::present_fields(filter)
+            .iter()
+            .all(|field| matches!(*field, "types" | "subtypes" | "control" | "non_token"))
+    {
+        return Ok(filter);
+    }
+    Err(trigger_field("attacks", "what"))
 }
 
 /// CR 508.3c–e and 603.2c: count matching members of a completed declaration,
@@ -685,11 +709,7 @@ pub(super) fn pattern(
         }
         T::DealsDamage(damage) => {
             let to_any = matches!(damage.to.as_deref(), Some(ast::TriggerDealsDamageTo::Any));
-            let to_opponent = matches!(
-                damage.to.as_deref(),
-                Some(ast::TriggerDealsDamageTo::PlayerRef(to))
-                    if matches!(**to, ast::PlayerRef::AnOpponent(_))
-            );
+            let to_opponent = damage_to_opponent(damage);
             let to_one_player = to_any && damage.grouping.is_none() && damage.recipients.is_none();
             let combat_any = damage.combat == Some(true) && to_one_player;
             let what = shaped(&damage.what, Shape::Damage);
@@ -697,21 +717,16 @@ pub(super) fn pattern(
             // supplies that player and the recorded damage amount.
             let source_damage =
                 damage.combat.is_none() && to_one_player && matches!(what, Ok(Subject::Source));
-            let typed = if combat_any || source_damage {
+            let typed = if combat_any || source_damage || to_opponent {
                 what.and_then(|what| {
                     Ok(EventPattern::DealsDamage {
                         source: lower_damage_subject(card, &what)?,
-                        combat: combat_any,
-                        recipient: Some(PlayerExpr::EachPlayer),
-                        permanent_recipient: None,
-                    })
-                })
-            } else if damage.combat.is_none() && damage.grouping.is_none() && to_opponent {
-                what.and_then(|what| {
-                    Ok(EventPattern::DealsDamage {
-                        source: lower_damage_subject(card, &what)?,
-                        combat: false,
-                        recipient: Some(PlayerExpr::opponents(Context::Triggered)),
+                        combat: damage.combat == Some(true),
+                        recipient: Some(if to_opponent {
+                            PlayerExpr::opponents(Context::Triggered)
+                        } else {
+                            PlayerExpr::EachPlayer
+                        }),
                         permanent_recipient: None,
                     })
                 })
@@ -733,6 +748,18 @@ pub(super) fn pattern(
                     recipient: Some(PlayerExpr::EachPlayer),
                     permanent_recipient: None,
                 }))
+            })
+        }
+        // CR 508.2a, 508.4: only declared attackers, across all destinations.
+        T::Attacks(attack) if attack.grouping.is_some() => {
+            typed_fields(trigger)?;
+            Ok(EventPattern::AttackDeclaration {
+                player: PlayerExpr::EachPlayer,
+                attackers: crate::operands::lower_event_filter(grouped_attackers(&attack.what)?)?,
+                cmp: kir::Cmp::AtLeast,
+                count: 1,
+                defender: None,
+                per_defender: false,
             })
         }
         // CR 506.5, 508.3a: only one attacker in the whole declaration.
@@ -1252,6 +1279,16 @@ pub(super) fn pattern(
     .map(|event| (event, None))
 }
 
+/// CR 120.3, 603.2: a single occurrence against one opponent binds the
+/// damaged player independently of the damage amount.
+pub(super) fn damage_to_opponent(damage: &ast::TriggerDealsDamage) -> bool {
+    damage.combat != Some(false)
+        && damage.grouping.is_none()
+        && damage.recipients.is_none()
+        && matches!(damage.to.as_deref(), Some(ast::TriggerDealsDamageTo::PlayerRef(to))
+            if matches!(**to, ast::PlayerRef::AnOpponent(_)))
+}
+
 fn grouped_damage(
     card: &Card<'_>,
     damage: &ast::TriggerDealsDamage,
@@ -1531,6 +1568,10 @@ fn discard_event(
             let Some(filter) = card_filter(filter) else {
                 return reject("filter");
             };
+            // CR 113.10: an exclusion in a grant needs the holder's scope.
+            if filter.other.is_some() && crate::references::in_quoted() {
+                return reject("quoted_other");
+            }
             lower_event_filter(&filter)?
         }
         _ => return reject("what"),

@@ -30,6 +30,12 @@ pub(crate) struct Resolved {
 }
 
 impl Resolved {
+    /// Whether this mention denotes the lexical member introduced at `path`.
+    pub(crate) fn names_member(&self, path: &str) -> bool {
+        matches!(&self.entry, RefEntry::Ref(row)
+            if matches!(&*row.r#ref, ResolvedRef::BoundVar(bound) if bound.id == path))
+    }
+
     pub(crate) fn event_object_role(&self) -> Option<mtg_contracts::kir::EventObjectRole> {
         let RefEntry::Ref(entry) = &self.entry else {
             return None;

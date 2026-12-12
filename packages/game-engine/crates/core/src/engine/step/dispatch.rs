@@ -28,6 +28,18 @@ fn step(txn: &mut RulesTxn) -> Result<(), RuleError> {
     if let Some(player) = txn.state.rules.pending_concessions.first().copied() {
         txn.rules_mut().pending_concessions.remove(0);
         txn.apply_departure(player)?;
+    } else if txn
+        .state
+        .rules
+        .pending
+        .as_ref()
+        .is_some_and(|input| matches!(input.answer, Answer::Cancel))
+    {
+        txn.cancel_payment()?;
+    } else if let Frame::Mana { cast } = &txn.state.rules.frame
+        && txn.state.rules.pending.is_none()
+    {
+        txn.spend_free_mana(cast.clone())?;
     } else {
         let frame = txn.working_frame();
         txn.step_frame(frame)?;
@@ -118,9 +130,9 @@ fn step_frame(txn: &mut RulesTxn, frame: Frame) -> Result<(), RuleError> {
                 Action::CastFaceDown { card } => {
                     txn.announce_face_down_spell(input.player, card.card)?;
                 }
-                Action::TurnFaceUp { object } => {
+                Action::TurnFaceUp { object, route } => {
                     txn.begin_special_action(
-                        face_down::SpecialActionKind::TurnFaceUp,
+                        face_down::SpecialActionKind::TurnFaceUp { route },
                         input.player,
                         object,
                     )?;
@@ -207,7 +219,7 @@ fn step_frame(txn: &mut RulesTxn, frame: Frame) -> Result<(), RuleError> {
                 .ok_or("missing accepted mana input")?;
             match &input.answer {
                 Answer::Pay {
-                    pay: PayAnswer::Activate { source },
+                    pay: PayAnswer::Activate { source, .. },
                 } => {
                     let object = input.mana_source(*source)?;
                     txn.begin_payment_mana(&input, object, Frame::Mana { cast })?;
@@ -281,13 +293,15 @@ fn step_frame(txn: &mut RulesTxn, frame: Frame) -> Result<(), RuleError> {
                     if let Some(&slot) = slots.first().filter(|_| slots.len() == 1)
                         && frame.legal_targets.get(slot as usize) != Some(&true)
                     {
-                        let target = *txn
-                            .bound_object_target(&stack, slot as usize)
-                            .ok_or("missing independent modal target")?;
-                        txn.finish_instruction(
-                            frame,
-                            InstructionOutcome::IllegalTarget { target },
-                        )?;
+                        let slot = slot as usize;
+                        let outcome = if let Some(&target) = txn.bound_stack_target(&stack, slot) {
+                            InstructionOutcome::StackTargetIllegal { target }
+                        } else if let Some(&target) = txn.bound_object_target(&stack, slot) {
+                            InstructionOutcome::IllegalTarget { target }
+                        } else {
+                            InstructionOutcome::Effect { actual: None }
+                        };
+                        txn.finish_instruction(frame, outcome)?;
                         return Ok(());
                     }
                 }

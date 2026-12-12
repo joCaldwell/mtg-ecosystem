@@ -619,10 +619,13 @@ fn run_cmd(g: &mut Game, raw: &str) {
                 },
             );
         }
-        "face_up" => Driver::action(
+        // `face_up N` pays morph; `face_up_cost N` a manifested creature
+        // card's mana cost (CR 701.40b).
+        "face_up" | "face_up_cost" => Driver::action(
             g,
             Action::TurnFaceUp {
                 object: resolve_obj(g, rest),
+                route: [FaceUpRoute::ManaCost, FaceUpRoute::Morph][usize::from(cmd == "face_up")],
             },
         ),
         "exile_hand" => Driver::action(
@@ -650,10 +653,12 @@ fn run_cmd(g: &mut Game, raw: &str) {
             };
             activate_printed(g, c, i);
         }
+        // `mana N.O=P`: option O with output P chosen up front.
         "mana" => {
-            let obj = resolve_obj(g, rest);
+            let mut parts = rest.split(['.', '=']);
+            let obj = resolve_obj(g, parts.next().unwrap());
             let d = g.req();
-            let ans = match d.reason {
+            let mut ans = match d.reason {
                 Reason::Mana { .. } => d.activate_mana(obj),
                 _ => d
                     .pick_one(&Candidate::Action {
@@ -661,6 +666,12 @@ fn run_cmd(g: &mut Game, raw: &str) {
                     })
                     .unwrap(),
             };
+            if let Answer::Pay {
+                pay: PayAnswer::Activate { option, output, .. },
+            } = &mut ans
+            {
+                (*option, *output) = (parts.next().map(parse_u32), parts.next().map(parse_u32));
+            }
             g.reply(&d, ans);
         }
         "x" | "num" => {
@@ -702,16 +713,16 @@ fn run_cmd(g: &mut Game, raw: &str) {
                 Driver::pay(g, &lands);
             }
         }
-        "finish" | "finish_undo" => {
+        "finish" | "finish_undo" | "cancel" => {
             let d = next_checked(g);
-            g.reply(
-                &d,
-                Answer::Pay {
-                    pay: PayAnswer::Finish {
-                        undo_on_failure: cmd == "finish_undo",
-                    },
-                },
-            );
+            let pay = PayAnswer::Finish {
+                undo_on_failure: cmd == "finish_undo",
+            };
+            let ans = match cmd {
+                "cancel" => Answer::Cancel,
+                _ => Answer::Pay { pay },
+            };
+            g.reply(&d, ans);
             g.complete_test_mana();
         }
         "opt" => {
@@ -879,12 +890,7 @@ fn run_cmd(g: &mut Game, raw: &str) {
             };
             g.reply(&d, Answer::Pick { picks: vec![picks] });
         }
-        "pass" => {
-            let n = if rest.is_empty() { 1 } else { parse_u32(rest) };
-            for _ in 0..n {
-                Driver::pass(g);
-            }
-        }
+        "pass" => (0..rest.parse().unwrap_or(1)).for_each(|_| Driver::pass(g)),
         "req" => _ = g.req(),
         "choice" => _ = g.next_choice(),
         // Stop before trigger placement, even mid-instruction.
@@ -1364,12 +1370,14 @@ fn check_one(g: &Game, raw: &str) {
                 .is_some();
             assert_eq!(offered, parse_bool(rhs), "{raw}");
         }
-        "can_face_up" => {
+        "can_face_up" | "can_face_up_cost" => {
             let object = resolve_obj(g, arg);
+            let route =
+                [FaceUpRoute::ManaCost, FaceUpRoute::Morph][usize::from(key == "can_face_up")];
             let offered = g
                 .next_test_decision()
                 .index(&Candidate::Action {
-                    action: Action::TurnFaceUp { object },
+                    action: Action::TurnFaceUp { object, route },
                 })
                 .is_some();
             assert_eq!(offered, parse_bool(rhs), "{raw}");
@@ -1581,7 +1589,7 @@ fn check_one(g: &Game, raw: &str) {
         }
         "face_down" => {
             let obj = g.current(resolve_obj(g, arg)).unwrap();
-            assert_eq!(obj.face_down, parse_bool(rhs), "{raw}");
+            assert_eq!(obj.face_down.is_some(), parse_bool(rhs), "{raw}");
         }
         "transforms" => {
             let obj = g.current(resolve_obj(g, arg)).unwrap();

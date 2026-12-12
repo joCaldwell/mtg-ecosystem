@@ -531,7 +531,7 @@ fn project_sampled_world(
                     visible.get(&handle.0).is_some_and(|object| {
                         object.id.card == *card
                             && object.zone == Zone::Battlefield
-                            && !object.face_down
+                            && object.face_down.is_none()
                     })
                 })
                 .ok_or_else(|| history_rejection("copy origin lacks public continuity"))

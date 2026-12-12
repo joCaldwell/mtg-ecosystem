@@ -179,10 +179,16 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
             return Err("snapshot has an impossible transformed object".into());
         }
     }
-    // CR 702.37c, 708.4, 708.9: only a physical card with morph is face
-    // down, and only as a spell on the stack or a permanent; it shows its
+    // CR 702.37c, 708.4, 708.9: a face-down cast is a physical card with
+    // morph, as a spell on the stack or a permanent; a manifested card
+    // (CR 701.40a) is any card, only as a permanent. Either shows its
     // front face and has neither transformed nor been exiled by hideaway.
-    for object in s.rules.objects.values().filter(|o| o.face_down) {
+    for (object, origin) in s
+        .rules
+        .objects
+        .values()
+        .filter_map(|o| Some((o, o.face_down?)))
+    {
         let spell = s
             .rules
             .stack
@@ -194,7 +200,10 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
             || object.transforms != 0
             || object.id.face != CardFace::Front
             || s.rules.tokens.contains_key(&object.id.card)
-            || txn.physical_definition(object.id.card)?.face_down.is_none()
+            || match origin {
+                FaceDown::Cast => txn.physical_definition(object.id.card)?.face_down.is_none(),
+                FaceDown::Manifested => object.zone != Zone::Battlefield,
+            }
         {
             return Err("snapshot has an impossible face-down object".into());
         }

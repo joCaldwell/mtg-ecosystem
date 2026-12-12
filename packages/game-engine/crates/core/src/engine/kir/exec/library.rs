@@ -809,6 +809,7 @@ fn commit_entry_group(
                     accepted: (!tapped && choice.is_some()).then_some(accepted),
                     counters,
                     attacking,
+                    manifested: false,
                 },
             ));
         }

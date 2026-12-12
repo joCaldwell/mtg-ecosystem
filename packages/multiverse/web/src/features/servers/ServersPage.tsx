@@ -1,7 +1,7 @@
+import { useFolders } from "../../app/Folders.tsx";
 import { useState } from "react";
 import { api, errorWords, type DeckSummary, type GameRecord, type GameServerView } from "../../api/client.ts";
 import { useGameServers } from "../../api/useGameServers.ts";
-import { useQuery } from "../../api/useQuery.ts";
 import { useIsPhone } from "../../app/breakpoints.ts";
 import { href, navigate } from "../../app/routes.ts";
 import { ago } from "../../domain/time.ts";
@@ -27,7 +27,7 @@ function gameState(game: GameRecord): string {
 
 export function ServersPage({ deckId, server }: { deckId?: number; server?: string }) {
   const servers = useGameServers();
-  const decks = useQuery(() => api.listDecks(), [], "decks");
+  const { decks } = useFolders();
   const phone = useIsPhone();
   const { toast } = useToast();
   const [renaming, setRenaming] = useState<GameServerView | null>(null);

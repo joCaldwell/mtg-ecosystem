@@ -33,7 +33,7 @@ fn final_chapter(
     object: &Object,
     sources: Option<&[CardId]>,
 ) -> Result<u32, String> {
-    if !object.present_on_battlefield() || object.face_down {
+    if !object.present_on_battlefield() || object.face_down.is_some() {
         return Ok(0);
     }
     let definition = txn.copiable_definition(object.id)?;

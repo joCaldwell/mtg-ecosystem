@@ -4,6 +4,7 @@ import type { SVGAttributes } from "react";
 // the same weight.
 const PATHS = {
   bot: "M2 5h12v9H2zM8 5V2M6.5 2h3M5.5 8v3M10.5 8v3",
+  folder: "M1.5 4a1 1 0 011-1H6l1.5 2h6a1 1 0 011 1v6a1 1 0 01-1 1h-11a1 1 0 01-1-1z",
   grid: "M2 2h5v5H2zM9 2h5v5H9zM2 9h5v5H2zM9 9h5v5H9z",
   home: "M2 7l6-5 6 5 M3.5 6.5V14h9V6.5 M6.5 14V9h3v5",
   play: "M5 2.5L13 8l-8 5.5z",
@@ -39,6 +40,10 @@ const PATHS = {
   link: "M6.6 9.4a2.6 2.6 0 003.7 0l2.3-2.3a2.6 2.6 0 10-3.7-3.7l-.9.9 M9.4 6.6a2.6 2.6 0 00-3.7 0L3.4 8.9a2.6 2.6 0 103.7 3.7l.9-.9",
   // Delete: a lid with its handle, and a tapered bin with two ribs.
   trash: "M2.5 4.5h11 M6.5 4.5V2.8h3v1.7 M4 4.5l.7 8.7h6.6l.7-8.7 M6.7 7v3.8 M9.3 7v3.8",
+  // Deck lifecycle.
+  paper: "M2.5 4v8.5h1 M5.5 2.5h8v11h-8z",
+  theorycrafted: "M5.5 2h5 M6.5 2v4l-4 6.5q-.8 1.5 1 1.5h9q1.8 0 1-1.5L9.5 6V2 M4.5 9.5h7",
+  archived: "M2 2.5h12v3H2z M3 5.5v8h10v-8 M6.5 8h3",
   // Deck actions in the More menu.
   fork: "M4.5 1.5v13 M11.5 1.5V5c0 3-7 3-7 6",
   compare: "M2.5 5.5h10 M10 3l2.5 2.5L10 8 M13.5 10.5h-10 M6 8l-2.5 2.5L6 13",

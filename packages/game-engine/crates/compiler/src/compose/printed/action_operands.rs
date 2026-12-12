@@ -246,9 +246,59 @@ fn explicit_recipient(who: &ast::PlayerRef, head: &[&str]) -> bool {
                 .is_some_and(|group| explicit_recipient(&filtered.base, group));
         }
         _ if each_other_player(who) => &["each", "other", "player"],
+        Filtered(group) if group.random.is_none() => {
+            let ["each", _, "who", clause @ ..] = head else {
+                return false;
+            };
+            return explicit_recipient(&group.base, &head[..2])
+                && printed_player_test(&group.filter, clause);
+        }
         _ => return false,
     };
     head == phrase
+}
+
+// CR 608.2h: the qualifier belongs to this subject. Match the typed
+// comparison, including its bound, before consuming the action's count.
+fn printed_player_test(filter: &ast::PlayerFilter, clause: &[&str]) -> bool {
+    let at_least = |test: &ast::Comparison, n: &str| {
+        test.op == ast::ComparisonOp::Ge
+            && matches!(&*test.value, ast::Amount::Fixed(fixed) if number(n) == Some(fixed.value))
+    };
+    match (
+        crate::operands::player_filter_fields(filter).as_slice(),
+        clause,
+    ) {
+        (["counterConstraints"], ["has", n, "or", "more", kind, "counters"]) => {
+            matches!(filter.counter_constraints.as_deref(), Some([constraint])
+                if matches!(&*constraint.counter,
+                    ast::ObjectFilterCounterConstraintsItemCounter::CounterSpec(spec) if spec.r#type == *kind)
+                && at_least(&constraint.comparison, n))
+        }
+        (["controls"], ["controls", article @ ("a" | "an"), subject @ ..]) => {
+            let controls = filter.controls.as_ref().expect("present field");
+            let object = &controls.filter;
+            if !at_least(&controls.comparison, article) {
+                return false;
+            }
+            match (crate::operands::present_fields(object).as_slice(), subject) {
+                (["cls", "name"], ["permanent", "named", name @ ..]) => {
+                    object.cls == Some(ast::ObjectFilterCls::Permanent)
+                        && object
+                            .name
+                            .as_ref()
+                            .is_some_and(|printed| words(&rules_text(&printed.value)) == name)
+                }
+                (["types", "properties"], [kind, "with", property, n, "or", "greater"]) => {
+                    matches!(object.types.as_deref(), Some([t]) if t == kind)
+                        && matches!(object.properties.as_deref(), Some([test])
+                        if test.property.as_str() == *property && at_least(&test.comparison, n))
+                }
+                _ => false,
+            }
+        }
+        _ => false,
+    }
 }
 
 fn target_recipient(
@@ -610,7 +660,15 @@ fn adjacent_steps(earlier: &str, later: &str) -> bool {
 }
 
 fn prove_clause(text: &str, actions: &[(&str, Action<'_>)]) -> Result<(), String> {
-    let text = rules_text(text);
+    // Catalog names have lexical quotes. Decode them only for a named
+    // permanent test, before dropping quoted abilities.
+    let text = if actions.iter().any(|(_, action)| matches!(action.who,
+        ast::PlayerRef::Filtered(group) if group.filter.controls.as_ref().is_some_and(|c| c.filter.name.is_some())))
+    {
+        rules_text(&crate::normalization::literal_spelling(text))
+    } else {
+        rules_text(text)
+    };
     let words = words(&text);
     let mut at = instruction_start(&words);
     let mut previous: Option<(&str, &ast::PlayerRef)> = None;

@@ -445,7 +445,7 @@ impl SampleBuildWork {
                     designations: history.designations,
                     transforms: 0,
                     exile_permission: None,
-                    face_down: false,
+                    face_down: None,
                     copy: super::projection::install_copy(history.copy.as_ref(), &self.mapping)?,
                     copy_ends: None,
                     deathtouch_damage: false,
@@ -681,8 +681,9 @@ impl RootHandleMap {
                 Action::CastFaceDown { card } => Action::CastFaceDown {
                     card: object(card)?,
                 },
-                Action::TurnFaceUp { object: id } => Action::TurnFaceUp {
+                Action::TurnFaceUp { object: id, route } => Action::TurnFaceUp {
                     object: object(id)?,
+                    route: *route,
                 },
                 Action::ExileFromHand { card } => Action::ExileFromHand {
                     card: object(card)?,

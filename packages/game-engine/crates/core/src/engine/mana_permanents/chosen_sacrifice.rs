@@ -98,7 +98,7 @@ impl ChosenSacrifice {
     pub(super) fn keeps_departure(&self, receipt: &ManaActivationReceipt) -> bool {
         // CR 708.9 reveals a face-down object on departure. CR 610.3c
         // returns the linked card. An inverse cannot undo either change.
-        self.before(receipt).face_down
+        self.before(receipt).face_down.is_some()
             || !self.released_links.is_empty()
             || self.other_departure_changes
     }

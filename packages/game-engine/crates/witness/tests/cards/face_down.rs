@@ -1,7 +1,7 @@
 //! CR 116.2b, 201.2, 406.3, 601.2f, 702.37, 702.143, 708, 734.1, 903.10a: morph, megamorph, foretell,
 //! face-down privacy & quotes.
 use mtg_core::testkit::*;
-use mtg_witness::{check, exec, record, setup};
+use mtg_witness::{check, exec, record, reject_forged, setup};
 
 const HERMIT: &str = record!("69d2e5f3-2f4d-4a36-bcd5-181164ecd894");
 const AINOK: &str = record!("7a5dae5f-29ab-4996-b236-c754de8769bc");
@@ -69,7 +69,7 @@ fn face_down_characteristics_privacy_reveal_and_reversal() {
     );
     exec(&mut g, "cast_down 0; req; chk cost=3; pay 2..=4");
     let spell = g.state.rules.stack[0].source.unwrap();
-    assert!(g.current(spell).unwrap().face_down);
+    assert!(g.current(spell).unwrap().face_down.is_some());
     assert_face_down_2_2(&g.characteristics(spell).unwrap());
     let opp = g.observe_seat(1);
     let (row, own) = (
@@ -243,9 +243,15 @@ fn morph_megamorph_land_legend_and_cast_quotes() {
     );
     exec(&mut g, "cast_down 0; pay 2..=4; settle_stack");
     let ainok = g.obj(0);
+    exec(&mut g, "face_up 0; req");
+    assert!(
+        seen(&g.observe_seat(1), Zone::Battlefield)
+            .oracle_id
+            .is_empty()
+    );
     exec(
         &mut g,
-        "face_up 0; pay 5,6; chk face_down 0=n; chk ctr 0:+1=1; chk pt 0=3/2",
+        "pay 5,6; chk face_down 0=n; chk ctr 0:+1=1; chk pt 0=3/2",
     );
     assert!(g.state.rules.history.records.iter().any(|r| matches!(
         &r.fact, mtg_core::HistoryFact::CountersPlaced { change, route, .. }
@@ -365,5 +371,155 @@ fn foretell_hides_the_card_until_a_later_turn_cast() {
     exec(
         &mut g,
         "to_turn 0; chk can_cast 0=y; cast 0; t 4; req; chk cost=0+R; pay 1; settle_stack; chk zone 4=G1; chk zone 0=G0",
+    );
+}
+
+const REALITY_SHIFT: &str = record!("70dc830e-d05b-4fc7-88dd-879e140b3fbf");
+const ETHEREAL_AMBUSH: &str = record!("c0604afb-eae2-41c8-b390-dbc0f7e025ed");
+const HUMILITY: &str = record!("ed7bdb3e-5c51-4547-9266-76a791e0b2b0");
+const RELMS_SKETCHING: &str = record!("dd6601c6-810d-4883-89d2-5d31419fb1cc");
+const VAULT_SKIRGE: &str = record!("64cf5d59-7bcd-4b0b-a160-c8468d4c0f60");
+const UNWANTED_REMAKE: &str = record!("90aa9113-5148-486b-a1c6-b4230e6d3e41");
+const MANIFEST_DREAD: &str = record!("df5a66d1-61f6-44d9-b464-3ee739e78dce");
+
+#[test]
+fn manifest_puts_library_cards_onto_the_battlefield_face_down() {
+    // CR 701.40a, e: one at a time, an instant included, as private 2/2s.
+    let mut g = setup(
+        &[ETHEREAL_AMBUSH, AINOK, RELMS_SKETCHING],
+        "any; profile=face-down; unstarted; empty; 0H Ethereal Ambush; 0B Forest*3; 0B Island*2; 0L Ainok Survivalist; 0L Lightning Bolt; 0B Forest*2; 0H Relm's Sketching; 0B Island*4",
+    );
+    exec(
+        &mut g,
+        "play 0 pay=1..=5 prio; settle; chk zone 6=B; chk zone 7=B; chk face_down 6=y; chk face_down 7=y; chk pt 7=2/2; chk kind 7=Creature; recover",
+    );
+    // CR 708.5: only their controller may look at them.
+    let rows = |g: &Game, seat| -> Vec<_> {
+        let view = g.observe_seat(seat).view;
+        view.objects.into_iter().filter(|o| o.face_down).collect()
+    };
+    let (own, opp) = (rows(&g, 0), rows(&g, 1));
+    assert!(own.len() == 2 && own.iter().all(|o| !o.oracle_id.is_empty()));
+    assert!(
+        opp.len() == 2
+            && opp
+                .iter()
+                .all(|o| o.oracle_id.is_empty() && o.faces.is_none())
+    );
+    // CR 701.40b-c, 702.37b: a creature card turns up for its mana cost or
+    // its megamorph cost; only the paid megamorph puts a counter. An
+    // instant has no creature route.
+    exec(
+        &mut g,
+        "settle_stack; req; chk can_face_up 6=y; chk can_face_up_cost 6=y; chk can_face_up_cost 7=n; chk can_face_up 7=n; face_up_cost 6; req",
+    );
+    // CR 701.40b: every player sees the card while its cost is paid.
+    assert_eq!(
+        rows(&g, 1)
+            .iter()
+            .filter(|o| !o.oracle_id.is_empty())
+            .count(),
+        1
+    );
+    exec(
+        &mut g,
+        "pay 8,9; chk face_down 6=n; chk ctr 6:+1=0; chk pt 6=2/1; recover",
+    );
+    // CR 707.2, 708.2: a token copy of a manifested instant is a face-up,
+    // nameless 2/2.
+    exec(&mut g, "play 10 t=7 pay=11..=14 prio; settle; recover");
+    assert!(
+        rows(&g, 0).len() == 1
+            && g.observe_seat(1)
+                .view
+                .objects
+                .iter()
+                .any(|o| o.token.is_some() && !o.face_down && o.oracle_id.is_empty())
+    );
+    // CR 613.1f, 702.37e: a face-up Ainok would lose megamorph under
+    // Humility, leaving only its mana-cost route.
+    let mut g = setup(
+        &[ETHEREAL_AMBUSH, AINOK, HUMILITY],
+        "any; profile=face-down; unstarted; empty; 0H Ethereal Ambush; 0B Forest*3; 0B Island*2; 0L Ainok Survivalist; 0L Lightning Bolt; 0B Humility",
+    );
+    exec(
+        &mut g,
+        "play 0 pay=1..=5 prio; settle; req; chk can_face_up 6=n; chk can_face_up_cost 6=y",
+    );
+    // CR 107.4f, 119.4, 701.40b: a manifested Phyrexian creature card turns
+    // up after announcing how its symbol is paid, here with 2 life.
+    let mut g = setup(
+        &[ETHEREAL_AMBUSH, VAULT_SKIRGE],
+        "any; profile=face-down; unstarted; empty; life 0=20; 0H Ethereal Ambush; 0B Forest*3; 0B Island*2; 0L Vault Skirge; 0L Forest; 0B Swamp",
+    );
+    exec(
+        &mut g,
+        "play 0 pay=1..=5 prio; settle; settle_stack; req; face_up_cost 6; req; recover",
+    );
+    reject_forged(
+        &g,
+        |s| s["frame"]["payment"]["hybrid"] = serde_json::json!(["pay_two_life"]),
+        "special action payment invariant",
+    );
+    exec(&mut g, "hyb life; req; recover");
+    reject_forged(
+        &g,
+        |s| {
+            s["frame"]["payment"]
+                .as_object_mut()
+                .unwrap()
+                .remove("hybrid");
+        },
+        "special action payment invariant",
+    );
+    exec(&mut g, "pay 8; chk face_down 6=n; chk life 0=18; recover");
+    // CR 701.40a: the controller of the exiled creature manifests from their own library.
+    let mut g = setup(
+        &[REALITY_SHIFT],
+        "any; profile=face-down; unstarted; empty; 0H Reality Shift; 0B Island*2; 1B Grizzly Bears; 1L Forest",
+    );
+    exec(
+        &mut g,
+        "play 0 t=3 pay=1,2 prio; settle; chk zone 3=E; chk zone 4=B; chk ctrl 4=1; chk face_down 4=y; recover",
+    );
+    // CR 708.9: a conceding owner's manifested card is revealed as it leaves.
+    exec(&mut g, "concede 1; req; recover");
+    assert!(g.observe_seat(0).view.revealed_face_down.len() == 1);
+}
+
+#[test]
+fn manifest_dread_chooses_one_of_two_privately() {
+    // CR 701.62a: the destroyed creature's controller looks at their top two,
+    // manifests one and puts the other into their graveyard.
+    let mut g = setup(
+        &[UNWANTED_REMAKE, AINOK],
+        "any; profile=face-down; unstarted; empty; 0H Unwanted Remake; 0B Plains; 1B Grizzly Bears; 1L Ainok Survivalist; 1L Forest; 1L Island",
+    );
+    exec(
+        &mut g,
+        "play 0 t=2 pay=1 prio; choice; chk reason=1:ChooseInspected; chk offer_slot 0=1..1; chk private 1=2; recover",
+    );
+    // The saved actor is the measured controller, never the caster.
+    reject_forged(
+        &g,
+        |s| {
+            let mut frames = s["frames"].as_array_mut().unwrap().iter_mut();
+            let action = frames.find(|f| f["task"]["stage"]["stage"] == "finish_player_action");
+            action.unwrap()["task"]["stage"]["player"] = 0.into();
+        },
+        "player action",
+    );
+    exec(
+        &mut g,
+        "pickc 4; settle; chk zone 2=G1; chk zone 4=B; chk ctrl 4=1; chk face_down 4=y; chk zone 3=G1; chk zone 5=L1; recover",
+    );
+    // CR 701.62b: with an empty library the action still completes.
+    let mut g = setup(
+        &[MANIFEST_DREAD],
+        "any; profile=face-down; unstarted; empty; 0H Manifest Dread; 0B Forest*2",
+    );
+    exec(
+        &mut g,
+        "play 0 pay=1,2 prio; settle; chk zone 0=G0; recover",
     );
 }

@@ -54,6 +54,7 @@ fn viewer_decision(txn: &RulesTxn, viewer: PlayerId) -> Result<Option<Decision<V
         reason,
         candidates,
         shape: decision.shape,
+        cancel: decision.cancel,
     }))
 }
 fn viewer_reason(
@@ -255,8 +256,9 @@ fn viewer_candidate(
                 Action::CastFaceDown { card } => Action::CastFaceDown {
                     card: handle(card)?,
                 },
-                Action::TurnFaceUp { object } => Action::TurnFaceUp {
+                Action::TurnFaceUp { object, route } => Action::TurnFaceUp {
                     object: handle(object)?,
+                    route,
                 },
                 Action::ExileFromHand { card } => Action::ExileFromHand {
                     card: handle(card)?,

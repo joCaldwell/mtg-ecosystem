@@ -68,7 +68,7 @@ const LABELS: Record<StopStep, string> = {
  * primary command with what was passed; then Log, Effects, Settings and ⋯.
  * Combat opens into its steps while it lasts. */
 export function LiveBar({ turn, round = null, owner, step, own, setup, firstStrike, combats, combatToCome, stops, onStopsChange, rules, primary, passed, notice, full, onCancelFull,
-  back, log, effects, effectMarks, onEffectMarksChange, rows = 'auto', onRowsChange, cardMarks = true, onCardMarksChange, textCards = false, onTextCardsChange, onKeys, effectsAuto, onEffectsAutoChange, moveSound, onMoveSoundChange, menu, menuNote, menuAt }: {
+  back, log, effects, manaWarning, onManaWarningChange, effectMarks, onEffectMarksChange, rows = 'auto', onRowsChange, cardMarks = true, onCardMarksChange, textCards = false, onTextCardsChange, onKeys, effectsAuto, onEffectsAutoChange, moveSound, onMoveSoundChange, menu, menuNote, menuAt }: {
   readonly turn: number;
   /** The turn's round around the table; it replaces the turn number when set. */
   readonly round?: number | null;
@@ -103,6 +103,8 @@ export function LiveBar({ turn, round = null, owner, step, own, setup, firstStri
   /** The Log and Effects drawers share the table's side panel. */
   readonly log: { readonly open: boolean; readonly id: string; readonly onToggle: () => void };
   readonly effects: { readonly count: number; readonly open: boolean; readonly id: string; readonly onToggle: () => void };
+  readonly manaWarning: boolean;
+  readonly onManaWarningChange: (on: boolean) => void;
   readonly effectMarks: boolean;
   readonly onEffectMarksChange?: ((on: boolean) => void) | undefined;
   /** Battlefield rows: auto, or always 2 or 3. */
@@ -227,6 +229,7 @@ export function LiveBar({ turn, round = null, owner, step, own, setup, firstStri
       { kind: 'action', id: 'all', label: 'All stops…', detail: preset, onSelect: () => setEditing(true) },
     ]} />
     <TableMenu label="Settings" {...settings.menu} variant="settings" items={[
+      { kind: 'switch', id: 'mana-warning', label: 'Warn before losing mana', checked: manaWarning, onToggle: () => onManaWarningChange(!manaWarning) },
       ...(onEffectMarksChange ? [{ kind: 'switch', id: 'marks', label: 'Effect marks on cards and life', checked: effectMarks,
         onToggle: () => onEffectMarksChange(!effectMarks) } as const] : []),
       ...(onRowsChange ? [{ kind: 'radio', id: 'rows', label: 'Rows', value: String(rows),

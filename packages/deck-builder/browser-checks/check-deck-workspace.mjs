@@ -22,6 +22,14 @@ const [a, b] = before.cards.filter((c) => !c.maybe && c.role === "card").slice(0
 const commander = before.cards.find((c) => !c.maybe && c.role === "commander");
 assert(maybe && a && b && commander, "populated fixture deck required");
 
+/** The disposable workspace runs without the native card catalogue. */
+async function openWorkspace(context) {
+  const page = await context.newPage(), watch = watchPage(page);
+  await page.route("**/api/games/playable", route => route.fulfill({ json: { sha256: "0".repeat(64), oracle_ids: [] } }));
+  await page.goto(`${origin}/deck/2`);
+  return { page, watch };
+}
+
 const browser = await chromium.launch({ args: BROWSER_ARGS });
 try {
   // ---- Desktop (1440): export scope, add-cards search invalidation, selection & sidebar ----
@@ -31,8 +39,7 @@ try {
       notes: { blocked: new Set(), imageFailures: new Set() },
     });
     await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin });
-    const page = await context.newPage(), watch = watchPage(page);
-    await page.goto(`${origin}/deck/2`);
+    const { page, watch } = await openWorkspace(context);
     await settle(page, watch);
 
     // 1. Export dialog: whole deck, maybe toggle, categories toggle, filtered-maybe default,
@@ -216,8 +223,7 @@ try {
       origin, vp: VIEWPORTS[768], user: 1, frozenNow: "2026-10-20T17:00:00Z",
       notes: { blocked: new Set(), imageFailures: new Set() },
     });
-    const page = await context.newPage(), watch = watchPage(page);
-    await page.goto(`${origin}/deck/2`);
+    const { page, watch } = await openWorkspace(context);
     const list = page.getByRole("region", { name: "Deck list", exact: true });
     const row = list.locator(`button[data-oracle-id="${commander.oracle_id}"]`).first();
     const another = list.locator(`button[data-oracle-id]:not([data-oracle-id="${commander.oracle_id}"])`).first();

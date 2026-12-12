@@ -875,7 +875,7 @@ fn mana_and_cost_games() -> (Vec<Game>, Game) {
     let a = Action::ActivateMana { object: g.obj(1) };
     act_ab(&mut g, 0, 0);
     let source = g.req().index(&Candidate::Action { action: a }).unwrap();
-    let pay = PayAnswer::Activate { source };
+    let pay = PayAnswer::activate(source);
     ans(&mut g, Answer::Pay { pay });
     g.req();
     out.push(g.fork());
@@ -1467,9 +1467,14 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
 
     let mut special = base.clone();
     special["state"]["frame"] = json!({"stage":"special_action","payment":{
-        "kind":"turn_face_up","player":0,"object":obj,"stage":"mana",
+        "kind":{"turn_face_up":{"route":"morph"}},"player":0,"object":obj,"stage":"mana",
         "cost":{"generic":"1","colored":[]},"look_tops":[[0,obj]]
     }});
+    chk_fr(&special["state"]["frame"]);
+    out.push(jstr(&special));
+    // CR 107.4f, 701.40b: an announced Phyrexian symbol on the creature route.
+    special["state"]["frame"]["payment"]["kind"] = json!({"turn_face_up":{"route":"mana_cost"}});
+    special["state"]["frame"]["payment"]["hybrid"] = json!(["pay_two_life"]);
     chk_fr(&special["state"]["frame"]);
     out.push(jstr(&special));
 

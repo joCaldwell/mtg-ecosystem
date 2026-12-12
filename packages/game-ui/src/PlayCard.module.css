@@ -75,6 +75,14 @@
 /* A chosen candidate reads at thumbnail size too: the whole face tints. */
 .card[data-candidate='picked']::after { content: ''; position: absolute; inset: 0; border-radius: inherit; background: color-mix(in srgb, var(--game-good) 28%, transparent); pointer-events: none; }
 .card[data-current]:not([data-candidate]) { outline-color: var(--game-accent); box-shadow: 0 0 0 4px rgb(242 239 230 / .35), 0 .5rem 1.25rem rgb(0 0 0 / .55); }
+/* The host's suggestion (PlayCandidate.suggest) is not a pick: a dotted
+   outline, and the mana it would make as pips on the top edge. */
+.card[data-suggested] { outline: 2px dotted var(--game-accent); outline-offset: 3px; }
+.plan { position: absolute; inset-block-start: -.5rem; inset-inline: 0; z-index: 5; display: flex; justify-content: center; gap: .125rem; pointer-events: none; }
+.plan > * { border-radius: 50%; box-shadow: 0 0 0 2px rgb(10 10 10 / .92); }
+.slot[data-tapped] > .plan { inset-block-start: calc((var(--game-h) - var(--game-w)) / 2 - .5rem); }
+/* Tapped for a cost still being paid (PlayCard.committed): in place, dimmed. */
+.slot[data-committed] > .card { filter: brightness(.5) saturate(.6); }
 /* A card that takes the dragged cards (PlayAdapter.cardDrops): outlined,
    filled while the pointer is over it. */
 .card[data-eligible] { outline: 2px dashed rgb(255 255 255 / .55); }
@@ -121,13 +129,10 @@
   object-fit: cover;
   opacity: 0;
 }
-/* Within the grace period the face is blank; art in time shows at once, art
-   after the text fades in over it, then the text hides. Hidden text stays
-   readable to assistive technology: the image has no alt text. */
+/* Switch to decoded art immediately. Hidden text stays readable to assistive
+   technology because the image has no alt text. */
 .face[data-art='wait'] > .text, .face[data-art='art'] > .text { opacity: 0; }
-.face[data-art='art'] > .image, .face[data-art='fade'] > .image { opacity: 1; }
-.face[data-art='fade'] > .image { transition: opacity 200ms ease-out; }
-.face[data-art='fade'] > .text { opacity: 0; transition: opacity 0s 200ms; }
+.face[data-art='art'] > .image { opacity: 1; }
 .text {
   position: absolute;
   inset: 0;
@@ -406,3 +411,20 @@ button.counters:hover .badge { border-color: rgb(255 255 255 / .6); }
   .card[data-candidate='picked'] { outline-color: Highlight; }
   .card[data-current]:not([data-candidate]) { outline-color: Highlight; }
 }
+
+.plan { flex-wrap: wrap; --game-mana-size: 1.125rem; }
+.plan button {
+  pointer-events: auto;
+  min-inline-size: 0;
+  min-block-size: 0;
+  block-size: var(--game-mana-size);
+  border-radius: 1rem;
+  display: inline-flex;
+  padding: 0;
+  border: none;
+  cursor: pointer;
+  color: var(--game-text);
+  background: var(--game-dialog);
+}
+.plan button:is(:hover, :focus-visible) { outline: 2px solid var(--game-text); }
+.plan svg { inline-size: 1.125rem; block-size: 1.125rem; padding: 2px; fill: currentColor; }

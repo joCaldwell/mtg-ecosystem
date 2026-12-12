@@ -1,9 +1,9 @@
 //! Policies choose a response from the acting seat's permitted observation.
 use mtg_contracts::{CardKind, Catalog, Color, ManaCost, Quantity};
 use mtg_core::{
-    Action, Answer, Candidate, Decision, Flag, JointRule, ObjectHandle, Observation, PayAnswer,
-    PayStep, PlayerId, PlayerTargetEntity, Reason, ReplacementOption, Shape, TurnStep, Viewer,
-    Zone,
+    Action, Answer, Candidate, Decision, FaceUpRoute, Flag, JointRule, ObjectHandle, Observation,
+    PayAnswer, PayStep, PlayerId, PlayerTargetEntity, Reason, ReplacementOption, Shape, TurnStep,
+    Viewer, Zone,
 };
 use serde::{Deserialize, Serialize};
 mod entry_choice;
@@ -218,8 +218,8 @@ enum PaymentAction {
     Cast(String, Zone, mtg_contracts::CardFace),
     /// CR 702.37a: a face-down cast of this card.
     CastFaceDown(ObjectHandle),
-    /// CR 702.37e: turning this permanent face up.
-    TurnFaceUp(ObjectHandle),
+    /// CR 702.37e, 701.40b: turning this permanent face up by a permission.
+    TurnFaceUp(ObjectHandle, FaceUpRoute),
     Activate(ObjectHandle, usize),
 }
 
@@ -377,7 +377,7 @@ pub(crate) fn payment_source(d: &Decision<Viewer>, object: ObjectHandle) -> Resu
         })
         .ok_or("payment source not offered")?;
     Ok(Answer::Pay {
-        pay: PayAnswer::Activate { source },
+        pay: PayAnswer::activate(source),
     })
 }
 pub(crate) fn flag(d: &Decision<Viewer>, flag: Flag) -> Result<Answer, String> {

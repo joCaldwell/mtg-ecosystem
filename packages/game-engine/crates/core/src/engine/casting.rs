@@ -799,7 +799,7 @@ fn proposal_values<'a>(
         entry_selection: None,
         id: ObjectId { face, ..object.id },
         controller: player,
-        face_down,
+        face_down: face_down.then_some(FaceDown::Cast),
         ..object.clone()
     };
     txn.proposal_characteristics(&spell, printed)
@@ -835,7 +835,7 @@ fn face_down_announcement(
     }
     let play_permission = if matches!(object.zone, Zone::Library { .. }) {
         let proposal = Object {
-            face_down: true,
+            face_down: Some(FaceDown::Cast),
             ..object.clone()
         };
         Some(
@@ -899,7 +899,7 @@ fn spell_proposal_obstacle(
         return Ok(Some("no payable additional cost"));
     }
     // A spell names no battlefield source, so no target excludes one.
-    if !txn.has_target_domain(program, player, source, None, None)? {
+    if !txn.has_target_domain(program, player, source, None, None, None)? {
         return Ok(Some("no legal target for this proposal"));
     }
     Ok(None)
@@ -1103,7 +1103,7 @@ fn quote_face_down_cast_cost(
         .objects
         .get_mut(&object.card)
         .ok_or("missing face-down quote card")?
-        .face_down = true;
+        .face_down = Some(FaceDown::Cast);
     fork.casting_cost(
         proposal.original_object,
         viewer,
@@ -1175,7 +1175,7 @@ fn resolution_spell_announcement(
         ) && root.back_face.is_some());
     if !castable
         || txn.validate_cast_permission(player).is_err()
-        || current.face_down
+        || current.face_down.is_some()
         || !txn.play_permission_matches(&permission, player, current, face, false)?
     {
         return Ok(None);
@@ -1452,31 +1452,11 @@ fn spell_announcement_frame(txn: &mut RulesTxn, cast: Casting) -> Result<Frame, 
         return txn.spell_announcement_frame(cast);
     }
     let program = txn.program_for(stack)?;
-    if program.uses_mixed_entity_targets() {
-        return Ok(Frame::EntityTargets { cast });
+    if program.targets.is_empty() {
+        txn.announcement_mana_frame(cast)
+    } else {
+        stack_costs::target_frame(program, cast)
     }
-    Ok(match program.targets.first().map(|target| &target.domain) {
-        None => txn.announcement_mana_frame(cast)?,
-        Some(TargetDomain::Stack { .. }) => Frame::StackTargets { cast },
-
-        Some(TargetDomain::PlayerGraveyardCards { .. }) => {
-            return Err("dependent targets need their player".into());
-        }
-        Some(TargetDomain::AnyDamageTarget | TargetDomain::PlayerOrPlaneswalker) => {
-            Frame::EntityTargets { cast }
-        }
-        Some(TargetDomain::OpponentPlayer | TargetDomain::AnyPlayer) => {
-            Frame::PlayerTargets { cast }
-        }
-        Some(
-            TargetDomain::ControlledBattlefieldPermanent
-            | TargetDomain::BattlefieldPermanent
-            | TargetDomain::OwnGraveyardCreatureCard
-            | TargetDomain::GraveyardCard { .. }
-            | TargetDomain::OwnGraveyardCard
-            | TargetDomain::StackOrBattlefield,
-        ) => Frame::Targets { cast },
-    })
 }
 fn play_origin(zone: PlayZone, player: PlayerId) -> Zone {
     match zone {
@@ -1559,7 +1539,7 @@ fn play_permission_matches(
             controller: player,
             ..object.clone()
         };
-        let definition = txn.proposal_definition(object.id, object.face_down)?;
+        let definition = txn.proposal_definition(object.id, object.face_down.is_some())?;
         let base = txn.proposal_characteristics(&object, &definition.characteristics)?;
         let (spell, characteristics) =
             txn.spell_values(&object, player, definition, base.into_owned(), None)?;
@@ -1830,7 +1810,7 @@ fn valid_stack_play_permission(txn: &RulesTxn, entry: &StackInstance) -> Result<
     };
     if !entry.kind.is_spell()
         || txn.is_spell_copy(entry)
-        || (prior.face_down
+        || (prior.face_down.is_some()
             && (!matches!(entry.cast_from, Zone::Library { .. })
                 || !matches!(id, PlayPermissionId::Static { .. })
                 || txn.state.rules.commanders.history(source.card).is_some()))
@@ -2181,27 +2161,13 @@ fn reverse_cast(
     if stack.id != cast.stack_id || !txn.is_live(stack.controller) {
         return Err("casting reversal source/player invariant".into());
     }
-    // CR 734.1: a kept activation (life paid, riders) keeps the whole set.
-    let undo_mana = undo_mana && mana_permanents::reversible_receipts(&cast.mana_activations);
-    if undo_mana && !cast.mana_activations.is_empty() {
-        let children = cast
-            .mana_activations
-            .iter()
-            .rev()
-            .map(|receipt| EventGroup::Occurrence {
-                proposed: ProposedEvent::ReverseManaActivation {
-                    receipt: Box::new(receipt.clone()),
-                },
-            })
-            .collect();
-        txn.commit_batch(
-            BatchCause::CastReversal {
-                stack_id: cast.stack_id,
-                player: stack.controller,
-            },
-            EventGroup::Ordered { children },
-        )?;
-    }
+    // CR 734.1: each reversible activation is undone; a kept one (life
+    // paid, riders, or mana it consumed) stays.
+    let kept = if undo_mana {
+        txn.undo_cast_mana(stack.controller, cast.stack_id, &cast.mana_activations)?
+    } else {
+        cast.mana_activations.clone()
+    };
     txn.rules_mut().stack.pop();
     // CR 734.1: the reversed spell spent no rule.
     let spent: Vec<EffectId> = txn
@@ -2225,7 +2191,7 @@ fn reverse_cast(
         o.id = cast.original_object;
         o.zone = stack.cast_from;
         // CR 734.1: the card returns as it was, face up and unrevealed.
-        o.face_down = false;
+        o.face_down = None;
         o.controller = owner;
         o.default_controller = owner;
         o.tapped = false;
@@ -2274,7 +2240,7 @@ fn reverse_cast(
     // CR 117.4: keeping a legal mana activation interrupts the old pass
     // round. Undoing all activations restores the pre-attempt live passes.
     let live = txn.live_players();
-    txn.rules_mut().passes = if undo_mana || cast.mana_activations.is_empty() {
+    txn.rules_mut().passes = if kept.is_empty() {
         cast.prior_passes
             .into_iter()
             .filter(|p| live.contains(p))

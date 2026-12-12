@@ -1,8 +1,9 @@
 //! Static-granted mana abilities: Lantern, Gemhide Sliver, Abundant Growth, Humility timestamps,
 //! and departed grantors. CR 106.7, 109.5, 113.7a/10a, 302.6, 303.4, 605.3a, 613.1f/7, 800.4a.
 use super::*;
-use mtg_contracts::kir::{Change, GrantedAbility, StaticEffect};
-use mtg_core::{GrantedAbilityId, ManaAbilityIdentity};
+use crate::granted_activated::grant_of;
+use mtg_contracts::kir::GrantedAbility;
+use mtg_core::ManaAbilityIdentity;
 use mtg_witness::{check, exec, record, setup};
 
 const LANTERN: &str = record!("539f5396-d99a-417d-a84c-dff7930b5900");
@@ -10,28 +11,6 @@ const GEMHIDE: &str = record!("2c09ca09-8e62-4fe3-9b3d-61573dd2ffbc");
 const GROWTH: &str = record!("947a2665-2f4d-4193-8768-118f85334549");
 const CRYPTOLITH_RITE: &str = record!("043f869d-b11c-4c0d-9591-2bf0df7bde55");
 const HUMILITY: &str = record!("ed7bdb3e-5c51-4547-9266-76a791e0b2b0");
-
-fn grant_of(g: &Game, grantor: u32) -> GrantedAbilityId<ObjectId, mtg_core::EffectKey> {
-    let (s, c) = g
-        .definition(CardId(grantor))
-        .unwrap()
-        .static_abilities
-        .iter()
-        .enumerate()
-        .find_map(|(s, a)| match &a.effect {
-            StaticEffect::Continuous { changes, .. } => changes
-                .iter()
-                .position(|c| matches!(c, Change::GrantAbility { .. }))
-                .map(|c| (s as u32, c as u32)),
-            _ => None,
-        })
-        .unwrap();
-    GrantedAbilityId::Static {
-        grantor: g.obj(grantor),
-        static_ability: s,
-        change: c,
-    }
-}
 
 fn granted(g: &Game, grantor: u32) -> Candidate<Rules> {
     Candidate::ManaAbility {

@@ -54,6 +54,8 @@ pub struct PlannedMana {
     pub color: Option<Color>,
     pub bundle: Option<Vec<Color>>,
     pub ability: Option<ManaAbilityIdentity>,
+    /// The offered `ManaSource` option and output index, for a live offer.
+    pub offer: Option<(u32, u32)>,
     pub tap_other: Option<ObjectHandle>,
     /// CR 107.4e, 605.3a: the announced alternative of each hybrid symbol
     /// of the ability's cost, in printed order.
@@ -62,7 +64,8 @@ pub struct PlannedMana {
 struct Source<'a> {
     energy: Quantity,
     object_index: usize,
-    ability: ManaAbilityIdentity,
+    ability: Option<ManaAbilityIdentity>,
+    offer: Option<(u32, u32)>,
     handle: &'a ObjectHandle,
     land: bool,
     taps: bool,
@@ -73,6 +76,9 @@ struct Source<'a> {
     production: ManaProduction,
     choose_bundle: bool,
     colors: Vec<Color>,
+    /// How many colors the whole object can make: the less flexible source
+    /// is used first.
+    flex: usize,
     cost: Option<ManaCost>,
     /// The hybrid announcement this source's `cost` assumes.
     hybrid: Vec<mtg_contracts::HybridPayment>,
@@ -330,7 +336,7 @@ impl Planner<'_> {
                         source.harm,
                         std::cmp::Reverse(useful),
                         source.tap_other.is_some(),
-                        source.colors.len(),
+                        source.flex,
                         source.land,
                         *index,
                     )
@@ -412,7 +418,8 @@ impl Planner<'_> {
             }
             self.plan.push(PlannedMana {
                 source: source.handle.clone(),
-                ability: Some(source.ability.clone()),
+                ability: source.ability.clone(),
+                offer: source.offer,
                 tap_other: tap_other.map(|index| self.view.objects[index].handle.clone()),
                 color,
                 bundle: source.choose_bundle.then(|| symbols.to_vec()),
@@ -1173,6 +1180,25 @@ fn plain_source_sacrifice(ability: &ManaAbility) -> bool {
         )
 }
 
+/// Whether an ability yields the same mana after another object departs:
+/// no condition, and no count or event read when it resolves.
+fn departure_stable(ability: &ManaAbility) -> bool {
+    ability.condition.is_none()
+        && match &ability.production {
+            ManaProduction::Repeated { count, .. } => stable_count(count),
+            ManaProduction::LandsCouldProduce { .. }
+            | ManaProduction::EventProducedType {}
+            | ManaProduction::Instead { .. } => false,
+            ManaProduction::Fixed { .. }
+            | ManaProduction::Bundles { .. }
+            | ManaProduction::AnyColor
+            | ManaProduction::SourceChosenColor
+            | ManaProduction::CommanderColor
+            | ManaProduction::Choose { .. }
+            | ManaProduction::ChooseDevotion {} => true,
+        }
+}
+
 fn stable_count(count: &Amount) -> bool {
     match count {
         Amount::Count {
@@ -1296,21 +1322,8 @@ fn plan_quote(
             // A departed object might enter another zone or cease to exist.
             // Preserve only conditions and production we can read without
             // guessing its destination or recalculating active abilities.
-            let stable_after_departure = ability.condition.is_none()
-                && matches!(identity, ManaAbilityIdentity::Printed { .. })
-                && match &ability.production {
-                    ManaProduction::Repeated { count, .. } => stable_count(count),
-                    ManaProduction::LandsCouldProduce { .. }
-                    | ManaProduction::EventProducedType {}
-                    | ManaProduction::Instead { .. } => false,
-                    ManaProduction::Fixed { .. }
-                    | ManaProduction::Bundles { .. }
-                    | ManaProduction::AnyColor
-                    | ManaProduction::SourceChosenColor
-                    | ManaProduction::CommanderColor
-                    | ManaProduction::Choose { .. }
-                    | ManaProduction::ChooseDevotion {} => true,
-                };
+            let stable_after_departure = matches!(identity, ManaAbilityIdentity::Printed { .. })
+                && departure_stable(ability);
             let productions =
                 match active_production(view, o.controller, Some(o), &ability.production) {
                     ManaProduction::Bundles { options } => options
@@ -1334,7 +1347,8 @@ fn plan_quote(
                     sources.push(Source {
                         object_index,
                         energy: ability.costs.energy().cloned().unwrap_or_default(),
-                        ability: identity.clone(),
+                        ability: Some(identity.clone()),
+                        offer: None,
                         handle: &o.handle,
                         amount: match &production {
                             ManaProduction::Choose { amount, .. } => amount.clone(),
@@ -1347,6 +1361,7 @@ fn plan_quote(
                         tap_other: ability.costs.chosen().cloned(),
                         production: production.clone(),
                         choose_bundle,
+                        flex: colors.len(),
                         colors: colors.clone(),
                         cost,
                         hybrid,
@@ -1364,7 +1379,8 @@ fn plan_quote(
                 sources.push(Source {
                     object_index,
                     energy: Quantity::zero(),
-                    ability: ManaAbilityIdentity::Intrinsic { color },
+                    ability: Some(ManaAbilityIdentity::Intrinsic { color }),
+                    offer: None,
                     handle: &o.handle,
                     amount: 1.into(),
                     land,
@@ -1377,6 +1393,7 @@ fn plan_quote(
                     },
                     choose_bundle: false,
                     colors: vec![color],
+                    flex: 1,
                     cost: None,
                     hybrid: vec![],
                     harm: false,

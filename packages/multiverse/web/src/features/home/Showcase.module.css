@@ -134,3 +134,5 @@
   .rows { grid-template-columns: 1fr; }
   .stats div { padding-inline: var(--s-5); }
 }
+.folder { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.folder svg { vertical-align: middle; }

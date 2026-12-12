@@ -59,6 +59,12 @@ for (const [name, engine] of browsers) {
       await trigger.hover();
       const tooltip = page.getByRole('tooltip');
       await tooltip.waitFor();
+      const next = page.locator('[data-deck-list] button[data-oracle-id]').nth(1);
+      await next.hover();
+      await page.waitForFunction(el => {
+        const preview = document.querySelector('[role="tooltip"]');
+        return preview && el.getAttribute('aria-describedby')?.split(/\s+/).includes(preview.id);
+      }, await next.elementHandle(), { timeout: 250 });
       await tooltip.hover();
       await page.waitForTimeout(350);
       assert.equal(await tooltip.isVisible(), true, 'Pointer can rest over preview text');

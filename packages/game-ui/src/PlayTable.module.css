@@ -143,6 +143,14 @@
   transition: background var(--game-fast), border-color var(--game-fast), box-shadow var(--game-fast);
 }
 .lane[data-stack] { flex: none; background: rgb(242 239 230 / .05); }
+/* The top of a long stack stays in view, without squeezing the front row. */
+.row[data-reserved] .lane[data-stack] {
+  inline-size: calc(2 * var(--game-card-w) + 18px);
+  flex-wrap: nowrap;
+  overflow: auto hidden;
+  scrollbar-width: thin;
+}
+.row[data-reserved] .lane[data-stack]:empty { background: none; }
 /* A lane past its smallest cards overlaps them, keeping each card's left edge
    and title. Every slot takes the shift and the lane's start pads it back, so
    a wrapped line's first card stays inside the lane and the cards stay centred. */
@@ -170,6 +178,9 @@
 .split[data-stacked] { margin-block-start: .375rem; } /* FIT.stackEdge */
 .split > [data-play-slot] { position: absolute; inset-inline-start: 0; inset-block-start: 0; margin: 0; }
 .split > [data-play-slot][data-tapped] { inset-block-start: calc((var(--game-h) - var(--game-card-w)) / 2); z-index: 2; }
+/* Only the tapped card itself takes clicks, so its square slot never covers the untapped top. */
+.split > [data-play-slot][data-tapped] { pointer-events: none; }
+.split > [data-play-slot][data-tapped] > * { pointer-events: auto; }
 /* During a drag each legal destination shows as a faint band; the one under
    the pointer is plainly the target. Only colours change, never sizes. */
 .lane[data-eligible] { border-color: rgb(255 255 255 / .1); background: rgb(255 255 255 / .02); }

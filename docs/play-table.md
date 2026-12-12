@@ -53,8 +53,12 @@ format-1 sessions migrate or restart explicitly, never misread).
 3. **Live client on the table.** Live games render on the shared table: supplied
    candidates light up (mana-only sources don't), hover lists actions, click casts
    or targets, action row above hand holds the rest with contextual Space,
-   attackers/blockers pair by clicking, and mana pays via source clicks or confirmed
-   auto-pay of core advice. Top bar: Back; steps (clickable stop dots, Combat ▾);
+   and attackers/blockers pair by clicking. Equivalent payments run immediately.
+   Otherwise the fixed cost strip preselects dotted advice. Choose outputs on
+   sources, Undo locally, Auto to fill, Pay (Space) to commit, Esc to cancel.
+   Side effects are labelled before commitment. The board holds still through
+   casting, with staged sources dimmed in place and stacks intact. Stops govern
+   priority after payment. Confirm losing floating mana by default. Top bar: Back; steps (clickable stop dots, Combat ▾);
    primary button (Resolve/Pass, ▾ yields/Always pass/Full control, held yield with
    Cancel, or acting seat); auto-pass `↷` chip; Log, Effects, Settings, `⋯`. The
    steps hold the bar's midline and never move: the turn grows leftward, the

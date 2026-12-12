@@ -155,7 +155,7 @@ impl RulesTxn {
                         designations: Default::default(),
                         transforms: 0,
                         exile_permission: None,
-                        face_down: false,
+                        face_down: None,
                         copy: None,
                         copy_ends: None,
                         marked_damage: Quantity::zero(),
@@ -424,7 +424,19 @@ impl Game {
             ..
         }) = self.advance(Budget::unlimited())
         {
-            let remaining = self.payment_pool(player, &cost).unwrap();
+            // CR 106.6: unrestricted mana short of the cost spends the
+            // restricted units this purchase can use as well.
+            let Ok(remaining) = self.payment_pool(player, &cost) else {
+                let pay = PayAnswer::SpendRestricted {
+                    unrestricted: (pool.unrestricted.into_iter())
+                        .filter(|(_, n)| *n > Quantity::zero())
+                        .collect(),
+                    restricted: pool.restricted,
+                };
+                self.respond(player, id, Answer::Pay { pay }).unwrap();
+                self.advance(Budget::unlimited());
+                return;
+            };
             let unrestricted = pool
                 .unrestricted
                 .into_iter()

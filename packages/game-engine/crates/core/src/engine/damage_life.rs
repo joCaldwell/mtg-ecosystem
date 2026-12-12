@@ -157,15 +157,6 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(super) fn validate_entity_targets(
-        &self,
-        player: PlayerId,
-        entities: &[TargetEntity],
-    ) -> Result<(), String> {
-        validate_entity_targets(self, player, entities)
-    }
-
-    #[inline]
     pub(super) fn bind_entity_targets(&mut self, cast: Casting) -> Result<(), String> {
         bind_entity_targets(self, cast)
     }
@@ -404,68 +395,8 @@ fn eligible_entities(txn: &RulesTxn, slot: usize) -> Result<Vec<TargetEntity>, S
     }
     Ok(out)
 }
-fn validate_entity_targets(
-    txn: &RulesTxn,
-    player: PlayerId,
-    entities: &[TargetEntity],
-) -> Result<(), String> {
-    let top = txn.top()?;
-    let program = txn.program()?;
-
-    let mut legal = true;
-    for (slot, target) in entities.iter().enumerate() {
-        legal &= txn.entity_target_legal(*target, top, slot)?;
-    }
-    if player != top.controller
-        || entities.len() != program.targets.len()
-        || !legal
-        || (!program.uses_mixed_entity_targets()
-            && program.targets.iter().any(|spec| {
-                !matches!(
-                    spec.domain,
-                    TargetDomain::AnyDamageTarget | TargetDomain::PlayerOrPlaneswalker
-                )
-            }))
-    {
-        return Err("invalid entity targets".into());
-    }
-    Ok(())
-}
 fn bind_entity_targets(txn: &mut RulesTxn, cast: Casting) -> Result<(), String> {
-    let input = txn
-        .rules_mut()
-        .pending
-        .take()
-        .ok_or("missing entity targets")?;
-    let entities = input.entities()?;
-    txn.validate_entity_targets(input.player, &entities)?;
-    let announced = (0..4)
-        .map(|viewer| {
-            entities
-                .iter()
-                .map(|target| match target {
-                    TargetEntity::Player { .. } => Ok(None),
-                    TargetEntity::Object { object } => txn
-                        .object_handle_id(PlayerId(viewer), *object)
-                        .cloned()
-                        .map(Some),
-                })
-                .collect::<Result<Vec<_>, String>>()
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    let top = txn
-        .rules_mut()
-        .stack
-        .last_mut()
-        .ok_or("missing targeted invocation")?;
-    top.entity_targets.extend(entities);
-    if top.announced_entity_targets.is_empty() {
-        top.announced_entity_targets = announced;
-    } else {
-        for (old, new) in top.announced_entity_targets.iter_mut().zip(announced) {
-            old.extend(new);
-        }
-    }
+    spell_copy::store_entity_tuple(txn, cast.stack_id)?;
     txn.stage_target_triggers()?;
     if cast.origin.is_spell() {
         txn.rules_mut().frame = txn.announcement_mana_frame(cast)?;
@@ -557,12 +488,10 @@ fn validate_damage_bindings(txn: &RulesTxn, entry: &StackInstance) -> Result<(),
         return Err("unexpected spell effect source references".into());
     }
     let program = txn.program_for(entry)?;
-    let damage = program.targets.iter().any(|t| {
-        matches!(
-            t.domain,
-            TargetDomain::AnyDamageTarget | TargetDomain::PlayerOrPlaneswalker
-        )
-    });
+    let damage = program
+        .targets
+        .iter()
+        .any(|t| t.route() == Some(TargetRoute::Entity));
     if entry.source.is_some() {
         let fact = entry
             .source_facts
@@ -587,7 +516,7 @@ fn validate_damage_bindings(txn: &RulesTxn, entry: &StackInstance) -> Result<(),
         if !(damage || mixed)
             || !entry.targets.is_empty()
             || !entry.player_targets.is_empty()
-            || !entry.stack_targets.is_empty()
+            || (!mixed && !entry.stack_targets.is_empty())
             || entry.entity_targets.len() > program.targets.len()
             || entry.announced_entity_targets.len() != 4
             || entry.announced_entity_targets.iter().any(|row| {
@@ -609,45 +538,13 @@ fn validate_damage_bindings(txn: &RulesTxn, entry: &StackInstance) -> Result<(),
     } else if !entry.announced_entity_targets.is_empty() {
         return Err("snapshot entity announcement invariant".into());
     }
-    if mixed {
-        if (txn.stack_entry_complete(entry) || !entry.entity_targets.is_empty())
-            && entry.entity_targets.len() != program.targets.len()
-        {
-            return Err("snapshot mixed entity target count invariant".into());
-        }
-        for (slot, (target, spec)) in entry
-            .entity_targets
-            .iter()
-            .zip(&program.targets)
-            .enumerate()
-        {
-            match *target {
-                TargetEntity::Player { .. } if spec.domain.is_player() => {}
-                TargetEntity::Object { object } if spec.domain.is_battlefield_permanent() => {
-                    // A moved permanent can be legitimately stale (CR 400.7, 608.2b).
-                    if txn
-                        .current(object)
-                        .is_ok_and(|current| current.zone != Zone::Battlefield)
-                        || (0..4).any(|viewer| {
-                            txn.object_handle_id(PlayerId(viewer), object)
-                                .ok()
-                                .is_some_and(|h| {
-                                    entry.announced_entity_targets[viewer as usize][slot].as_ref()
-                                        != Some(h)
-                                })
-                        })
-                    {
-                        return Err("snapshot mixed entity target handle invariant".into());
-                    }
-                }
-                _ => return Err("snapshot mixed entity target slot invariant".into()),
-            }
-        }
+    if mixed && (txn.stack_entry_complete(entry) || txn.bound_target_count(entry) != 0) {
+        spell_copy::validate_mixed_tuple(txn, entry, program)?;
     }
     if (damage || mixed)
         && (!entry.targets.is_empty()
             || !entry.player_targets.is_empty()
-            || !entry.stack_targets.is_empty())
+            || (!mixed && !entry.stack_targets.is_empty()))
     {
         return Err("snapshot wrong damage binding domain".into());
     }

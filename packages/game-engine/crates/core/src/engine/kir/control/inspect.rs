@@ -208,6 +208,9 @@ fn inspected_cards(
 }
 
 fn remember_inspection(txn: &mut RulesTxn, cards: &[ObjectId], shown: Shown) -> Result<(), String> {
+    if shown == Shown::Nobody {
+        return Ok(());
+    }
     let mut hands = BTreeMap::<PlayerId, Vec<ObjectId>>::new();
     let mut libraries = BTreeMap::<PlayerId, Vec<ObjectId>>::new();
     for object in cards {
@@ -223,6 +226,7 @@ fn remember_inspection(txn: &mut RulesTxn, cards: &[ObjectId], shown: Shown) -> 
             // CR 402.3: a player's own hand is always known to them.
             Shown::Only(viewer) if viewer == owner => {}
             Shown::Only(viewer) => txn.remember_looked_hand_cards(viewer, owner, &cards)?,
+            Shown::Nobody => unreachable!("an unshown inspection remembers nothing"),
         }
     }
     for (owner, cards) in libraries {
@@ -234,6 +238,7 @@ fn remember_inspection(txn: &mut RulesTxn, cards: &[ObjectId], shown: Shown) -> 
             // their own library they looked at.
             Shown::Only(viewer) if viewer == owner => txn.remember_library_order(owner, &cards)?,
             Shown::Only(viewer) => txn.remember_looked_library_cards(viewer, &cards),
+            Shown::Nobody => unreachable!("an unshown inspection remembers nothing"),
         }
     }
     Ok(())

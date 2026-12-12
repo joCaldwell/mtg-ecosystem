@@ -48,6 +48,21 @@ pub struct Decision<S: Space> {
     pub reason: Reason<S>,
     pub candidates: Vec<Candidate<S>>,
     pub shape: Shape,
+    /// `Answer::Cancel` is legal: a spell or ability is being put on the
+    /// stack, or a mana ability activated, and can still be reversed (CR 734.1).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cancel: bool,
+}
+
+impl<S: Space> Decision<S> {
+    /// The shape's structural check, plus `Answer::Cancel` where offered.
+    pub fn check(&self, answer: &Answer) -> Result<(), String> {
+        match answer {
+            Answer::Cancel if self.cancel => Ok(()),
+            Answer::Cancel => Err("cancel not offered".into()),
+            _ => self.shape.check(answer),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -154,6 +169,17 @@ pub enum ReplacementOption<S: Space> {
     },
 }
 
+/// CR 116.2b: which permission turns a face-down permanent face up, named
+/// even when both costs are equal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum FaceUpRoute {
+    /// CR 702.37e, 702.168d: its face-up morph or megamorph cost.
+    Morph,
+    /// CR 701.40b: a manifested creature card's mana cost.
+    ManaCost,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Flag {
@@ -200,6 +226,7 @@ pub enum Action<S: Space> {
     },
     TurnFaceUp {
         object: S::Object,
+        route: FaceUpRoute,
     },
     /// CR 116.2b, 702.143a: exile this card from hand face down (foretell).
     ExileFromHand {

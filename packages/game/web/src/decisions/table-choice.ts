@@ -83,7 +83,7 @@ function verbFor(c: Candidate, target: boolean, actionLabel?: string): string {
     case 'cast_back_face': return 'Cast back face';
     case 'cast_granted': return 'Cast';
     case 'cast_face_down': return 'Cast face down';
-    case 'turn_face_up': return 'Turn face up';
+    case 'turn_face_up': return c.action.route === 'mana_cost' ? 'Turn face up for mana cost' : 'Turn face up';
     case 'exile_from_hand': return actionLabel || 'Exile from hand';
     case 'activate_mana': return 'Activate mana ability';
     case 'activate_ability': return 'Activate';

@@ -73,7 +73,7 @@ export function commanderDevelopmentPolicy(
     }
     case 'mana': {
       if(shape.shape!=='pay' || shape.step.step!=='produce') return fail();
-      const source=shape.step.sources.find(i=> {
+      const source=shape.step.sources.map(s=>s.candidate).find(i=> {
         const c=candidates[i];
         return c?.candidate==='action' && c.action.action==='activate_mana' && untappedPlains().some(land=>land.handle===('object' in c.action && c.action.object));
       });

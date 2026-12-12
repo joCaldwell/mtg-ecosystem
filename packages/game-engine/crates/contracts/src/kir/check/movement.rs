@@ -124,6 +124,7 @@ fn pred_names(pred: &Pred, named: Ref) -> bool {
         | Atom::Keyword { .. }
         | Atom::NotKeyword { .. }
         | Atom::Counters { .. }
+        | Atom::Equipped
         | Atom::Modified => false,
     })
 }

@@ -54,7 +54,7 @@ export function PlayPreview({ card, dock, alternate, textOnly, effects, offers, 
     style={{ left: dock.left, top: dock.top, '--game-preview-w': `${dock.width}px` } as CSSProperties}>
     <div ref={frame} className={styles.frame}>
       <div className={styles.card} data-tapped={current.tapped || undefined}>
-        {real ? <PlayFaceView face={real} textOnly={textOnly || !real.image} className={styles.face} />
+        {real ? <PlayFaceView face={real} textOnly={textOnly || !real.image} className={styles.face} priority="high" />
           : <span className={styles.back} />}
         {down && <span className={styles.downMark}>Face-down</span>}
         {stats && (down || face === shown) && <span className={styles.stats}>{stats}</span>}

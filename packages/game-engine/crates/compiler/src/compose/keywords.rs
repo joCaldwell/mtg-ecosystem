@@ -1226,6 +1226,7 @@ pub(super) fn ninjutsu(
                 object: Ref::Source,
             },
             to: Destination::Battlefield {
+                face_down: false,
                 controller: kir::PlayerExpr::you(Context::Activated),
                 tapped: true,
                 counters: vec![],
@@ -3001,6 +3002,7 @@ pub(super) fn triggered(
                 Node::Do(Verb::Move {
                     what: SetExpr::One { object: card },
                     to: kir::Destination::Battlefield {
+                        face_down: false,
                         controller: PlayerExpr::OwnerOf { object: card },
                         tapped: false,
                         counters: vec![kir::EntryCounter {

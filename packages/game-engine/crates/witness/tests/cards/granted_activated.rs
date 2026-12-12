@@ -39,7 +39,7 @@ pub(super) fn grant_of(g: &Game, grantor: u32) -> GrantedAbilityId<ObjectId, mtg
     }
 }
 
-fn act_grant(
+pub(super) fn act_grant(
     object: ObjectId,
     grant: GrantedAbilityId<ObjectId, mtg_core::EffectKey>,
 ) -> Action<Rules> {

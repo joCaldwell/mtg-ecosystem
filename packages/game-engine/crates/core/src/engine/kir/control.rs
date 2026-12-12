@@ -110,6 +110,8 @@ pub(in crate::engine) enum Shown {
     All,
     /// Looked at by this player only.
     Only(PlayerId),
+    /// CR 701.40a, 701.40e: bound without being shown to anyone.
+    Nobody,
 }
 
 /// CR 608.2c-d: `filter` with each value an enclosing choice bound read as
@@ -219,7 +221,9 @@ enum Stage {
     #[default]
     Run,
     AwaitProcedure,
+    /// CR 701.54, 701.62: the player measured as the action began.
     FinishPlayerAction {
+        player: PlayerId,
         chosen: Option<ObjectId>,
     },
     FinishAction {
@@ -369,6 +373,60 @@ impl Task {
         })
     }
 
+    /// CR 701.54a, 701.62a: the player a player action measures as it
+    /// begins: the stack controller, or the controller of the one announced
+    /// target (current or last known) a manifest dread names. `None` when
+    /// that target has no such fact or the node is an object action.
+    pub(in crate::engine) fn acting_player(
+        &self,
+        txn: &RulesTxn,
+    ) -> Result<Option<PlayerId>, String> {
+        use mtg_contracts::kir::KeywordAction;
+        let (
+            Node::Perform {
+                participant,
+                action,
+                ..
+            },
+            _,
+        ) = txn.node_at(self)?
+        else {
+            return Err("missing keyword action node".into());
+        };
+        Ok(match (participant, action) {
+            (Ref::Controller { .. }, KeywordAction::Tempt | KeywordAction::ManifestDread) => {
+                Some(txn.entry(txn.kernel_root()?.stack_id)?.controller)
+            }
+            (target @ Ref::Target { .. }, KeywordAction::ManifestDread) => {
+                match txn.control_players(
+                    self,
+                    &mtg_contracts::kir::PlayerExpr::ControllerOf { object: *target },
+                )?[..]
+                {
+                    [player] => Some(player),
+                    _ => None,
+                }
+            }
+            _ => None,
+        })
+    }
+
+    /// The player saved on the suspended completion of the player action
+    /// at this task's path; a descendant may have iterated further.
+    pub(in crate::engine) fn saved_player_action(&self, txn: &RulesTxn) -> Option<PlayerId> {
+        txn.state.rules.frames.iter().find_map(|frame| match frame {
+            Frame::Kernel { task }
+                if task.path == self.path && self.iterations.starts_with(&task.iterations) =>
+            {
+                match task.stage {
+                    Stage::FinishPlayerAction { player, .. } => Some(player),
+                    _ => None,
+                }
+            }
+            _ => None,
+        })
+    }
+
     pub(in crate::engine) fn pending_action(&self) -> Option<&ActionBinding> {
         match &self.stage {
             Stage::FinishAction { binding } => Some(binding),
@@ -377,21 +435,19 @@ impl Task {
     }
 
     pub(in crate::engine) fn completion(&self, txn: &RulesTxn) -> Result<CompletedAction, String> {
-        if let Stage::FinishPlayerAction { chosen } = self.stage {
-            let (
-                Node::Perform {
-                    participant: Ref::Controller { .. },
-                    action: action @ mtg_contracts::kir::KeywordAction::Tempt,
-                    ..
-                },
-                _,
-            ) = txn.node_at(self)?
-            else {
+        if let Stage::FinishPlayerAction { player, chosen } = self.stage {
+            let (Node::Perform { action, .. }, _) = txn.node_at(self)? else {
                 return Err("missing player action".into());
             };
+            // CR 701.62a: only a temptation names a chosen object.
+            if self.acting_player(txn)? != Some(player)
+                || chosen.is_some() && !action.chooses_object()
+            {
+                return Err("missing player action".into());
+            }
             return Ok(CompletedAction::Player {
                 origin: txn.step_instance(self)?,
-                player: txn.entry(txn.kernel_root()?.stack_id)?.controller,
+                player,
                 action: *action,
                 chosen,
             });

@@ -70,7 +70,11 @@ fn pending_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
         let _ = txn.priority_cache.set(decision.clone());
         return Ok(Some(decision));
     }
-    txn.frame_decision()
+    let mut decision = txn.frame_decision()?;
+    if let Some(decision) = &mut decision {
+        decision.cancel = txn.cancellable()?;
+    }
+    Ok(decision)
 }
 fn frame_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
     let decision = match &txn.state.rules.frame {
@@ -207,6 +211,7 @@ fn frame_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
         Frame::SpendMana { cast } if let Some(decision) = txn.tap_payment_decision(cast)? => {
             decision
         }
+        Frame::Mana { cast } if txn.free_mana(cast)? => return Ok(None),
         Frame::Mana { cast } | Frame::SpendMana { cast } => {
             // CR 601.2g–h: the outer quote belongs to the unfinished top
             // entry. Resolution payments have a paid top, attack/face-up
@@ -226,18 +231,8 @@ fn frame_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
             scope: ManaSourceScope::Mixed,
             ..
         } => {
-            let mut choices = txn.mixed_mana_choices(*player, *source)?;
-            ability_layers::order_grant_offers(txn, &mut choices, |ability| match ability {
-                ManaAbilityIdentity::Granted { grant } => {
-                    let grantor = grant.grantor();
-                    Some((
-                        *grant,
-                        grantor.and_then(|g| txn.object_handle_id(*player, *g).ok()),
-                    ))
-                }
-                ManaAbilityIdentity::Intrinsic { .. } | ManaAbilityIdentity::Printed { .. } => None,
-            });
-            let candidates = choices
+            let candidates = txn
+                .ordered_mana_choices(*player, *source)?
                 .into_iter()
                 .map(|ability| Candidate::ManaAbility { ability })
                 .collect();
@@ -324,7 +319,7 @@ fn check_response(
     let decision = txn
         .decision_for(player)?
         .ok_or("stale or unauthorized decision")?;
-    decision.shape.check(&answer)?;
+    decision.check(&answer)?;
     Ok(ValidatedResponse {
         executor: txn.executor.clone(),
         revision: decision_id,

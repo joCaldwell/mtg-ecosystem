@@ -176,7 +176,7 @@ fn token_copies_entry_payments_morph_privacy_commander_and_saga() {
     let tok = the_token(&g);
     let vals = g.characteristics(tok).unwrap();
     assert!(
-        !g.current(tok).unwrap().face_down
+        g.current(tok).unwrap().face_down.is_none()
             && vals.kind == CardKind::Creature
             && vals.subtypes.is_empty()
             && vals.colors.is_empty()

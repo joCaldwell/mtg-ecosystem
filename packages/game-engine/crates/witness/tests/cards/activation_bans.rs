@@ -92,7 +92,7 @@ fn static_activation_bans_cover_priority_advice_planner_loyalty_and_aura_hosts()
         exec(&mut g, "cast 0");
         let d = g.req();
         let Shape::Pay {
-            step: PayStep::Produce { sources },
+            step: PayStep::Produce { sources, .. },
             ..
         } = &d.shape
         else {
@@ -102,7 +102,7 @@ fn static_activation_bans_cover_priority_advice_planner_loyalty_and_aura_hosts()
             d.index(&Candidate::Action {
                 action: Action::ActivateMana { object: ring }
             })
-            .is_some_and(|i| sources.contains(&i)),
+            .is_some_and(|i| sources.iter().any(|s| s.candidate == i)),
             !rod
         );
         assert_restorable(&g);

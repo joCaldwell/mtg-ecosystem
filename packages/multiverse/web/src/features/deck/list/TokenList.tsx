@@ -29,7 +29,7 @@ export function TokenList({ filter }: { filter?: DeckFilterMatches }) {
     <section className={styles.board} aria-label="Tokens">
       <GroupHeader board title="Tokens" count={line ? undefined : tokens.length} matched={filtering ? shown.length : undefined} />
       <div className={styles.cols}>
-        <div className={shown.length > LONG_LIST ? `${styles.tokens} ${styles.long}` : styles.tokens}>
+        <div data-card-list className={shown.length > LONG_LIST ? `${styles.tokens} ${styles.long}` : styles.tokens}>
         {line
           ? <p className={styles.line}>{line}</p>
           : fold.rows.map((t) => {

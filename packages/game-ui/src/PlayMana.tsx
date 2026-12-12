@@ -39,6 +39,20 @@ export function PlayManaSymbol({ color }: { color: PlayManaColor }) {
   </span>;
 }
 
+/** A cost keeps its own symbol as contributions fill the disc. */
+export function PlayCostPip({ symbol, fill, dotted }: {
+  symbol: string;
+  fill?: readonly { color: PlayManaColor; percent: number }[];
+  dotted?: boolean;
+}) {
+  return <span className={styles.pip} data-suggested={dotted || undefined} aria-hidden="true">
+    {!!fill?.length && <span className={styles.fill}>
+      {fill.map(({ color, percent }) => <i key={color} data-color={color} style={{ width: `${percent}%` }} />)}
+    </span>}
+    <span>{symbol}</span>
+  </span>;
+}
+
 function SlotBody({ slot }: { slot: Slot }) {
   return <><PlayManaSymbol color={slot.color} /><span className={styles.count}>{slot.total}</span></>;
 }
