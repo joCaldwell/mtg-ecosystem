@@ -940,6 +940,7 @@ fn trigger_event(
         intervening_if: None,
         match_if,
         once_each_turn: false,
+        action_once_each_turn: false,
         your_turn: false,
     };
     if let Ok(Some(clause)) = &intervening {
@@ -998,9 +999,12 @@ fn trigger_limit(limit: Option<&ast::TriggerLimit>) -> Result<bool, Failure> {
 /// CR 603.2c: a grouped event capped at once each turn has the same first
 /// occurrence as its per-object form. A condition or an event subject read
 /// can distinguish the occurrences and precludes that fold.
+/// CR 603.2h: "Do this only once each turn" limits the trigger's one
+/// optional action; a payment ("you may pay ... If you do") is not yet an
+/// indicated action.
 fn finish_printed_trigger(
     ability: &mut TriggeredAbility,
-    once: bool,
+    (once, action_once): (bool, bool),
     grouped: bool,
     spell_kind: bool,
 ) -> Result<(), Failure> {
@@ -1019,8 +1023,24 @@ fn finish_printed_trigger(
             "trigger:grouping:event-reference",
         ));
     }
-    let TriggerCondition::Event { once_each_turn, .. } = &mut ability.condition;
+    if action_once
+        && ability
+            .programs()
+            .flat_map(|program| &program.instructions)
+            .any(|instruction| {
+                let Instruction::Kernel { node, .. } = instruction;
+                node.any_node(&mut |node| matches!(node, kir::Node::IfPays { .. }))
+            })
+    {
+        return Err(unsupported("compose.block", "trigger:action_limit:if_pays"));
+    }
+    let TriggerCondition::Event {
+        once_each_turn,
+        action_once_each_turn,
+        ..
+    } = &mut ability.condition;
     *once_each_turn = once;
+    *action_once_each_turn = action_once;
     Ok(())
 }
 
@@ -2445,10 +2465,10 @@ fn compose_face(
                         variable_constraints,
                         action_limit,
                     } = &**ability;
-                    check_block_fields(&[
-                        ("variableConstraints", variable_constraints.is_some()),
-                        ("actionLimit", action_limit.is_some()),
-                    ])?;
+                    check_block_fields(&[("variableConstraints", variable_constraints.is_some())])?;
+                    // CR 603.2h: the AST admits only "Do this only once each
+                    // turn" (maximum 1, period turn).
+                    let action_once = action_limit.is_some();
                     let (once_each_turn, modifiers) = trigger_modifiers
                         .ok_or_else(|| invalid("compose.block", "trigger modifiers"))??;
                     ability_word(word, &result.lines[block].text)?;
@@ -2487,7 +2507,7 @@ fn compose_face(
                         ability.modal = Some(modal);
                         finish_printed_trigger(
                             &mut ability,
-                            once_each_turn,
+                            (once_each_turn, action_once),
                             modifiers.grouped,
                             spell_kind,
                         )?;
@@ -2550,7 +2570,7 @@ fn compose_face(
                     }
                     finish_printed_trigger(
                         &mut ability,
-                        once_each_turn,
+                        (once_each_turn, action_once),
                         modifiers.grouped,
                         spell_kind,
                     )?;

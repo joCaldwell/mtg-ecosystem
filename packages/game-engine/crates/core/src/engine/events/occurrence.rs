@@ -1459,6 +1459,7 @@ fn apply_occurrence_leaf(
                 _txn.rules_mut().mana_ability_uses.clear();
                 _txn.rules_mut().activation_uses.clear();
                 _txn.rules_mut().trigger_uses.clear();
+                _txn.rules_mut().action_uses.clear();
                 _txn.rules_mut().history.rotate(next.number);
                 _txn.retire_random_outcomes(next.number);
                 _txn.retire_votes(next.number);

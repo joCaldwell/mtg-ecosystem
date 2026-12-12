@@ -16765,6 +16765,10 @@
               "event": {
                 "additionalProperties": false,
                 "properties": {
+                  "action_once_each_turn": {
+                    "description": "CR 603.2h: \"[Instruction]. Do this only once each turn.\" The\nability triggers only if its source's controller has not yet\ntaken the indicated action, the program's one optional action,\nthis turn; taking it spends the allowance.",
+                    "type": "boolean"
+                  },
                   "intervening_if": {
                     "anyOf": [
                       {
@@ -37633,6 +37637,10 @@
               "event": {
                 "additionalProperties": false,
                 "properties": {
+                  "action_once_each_turn": {
+                    "description": "CR 603.2h: \"[Instruction]. Do this only once each turn.\" The\nability triggers only if its source's controller has not yet\ntaken the indicated action, the program's one optional action,\nthis turn; taking it spends the allowance.",
+                    "type": "boolean"
+                  },
                   "intervening_if": {
                     "anyOf": [
                       {
@@ -57061,6 +57069,10 @@
               "event": {
                 "additionalProperties": false,
                 "properties": {
+                  "action_once_each_turn": {
+                    "description": "CR 603.2h: \"[Instruction]. Do this only once each turn.\" The\nability triggers only if its source's controller has not yet\ntaken the indicated action, the program's one optional action,\nthis turn; taking it spends the allowance.",
+                    "type": "boolean"
+                  },
                   "intervening_if": {
                     "anyOf": [
                       {

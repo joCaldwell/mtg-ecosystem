@@ -468,6 +468,7 @@ fn project_sampled_world(
         ),
         (!rules.activation_uses.is_empty(), "activation_uses"),
         (!rules.trigger_uses.is_empty(), "trigger_uses"),
+        (!rules.action_uses.is_empty(), "action_uses"),
         (!rules.mana_ability_uses.is_empty(), "mana_ability_uses"),
         (!rules.resolution_triggers.is_empty(), "resolution_triggers"),
     ] {

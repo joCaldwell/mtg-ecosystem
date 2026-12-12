@@ -193,6 +193,7 @@ impl RulesTxn {
                 mana_ability_uses: BTreeSet::new(),
                 activation_uses: BTreeSet::new(),
                 trigger_uses: BTreeSet::new(),
+                action_uses: BTreeSet::new(),
                 tokens: Arc::default(),
                 emblems: Vec::new(),
                 retained_auxiliary_charge: 0,

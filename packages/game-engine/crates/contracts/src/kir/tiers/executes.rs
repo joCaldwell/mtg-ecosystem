@@ -1407,6 +1407,48 @@ fn linked_static_zone(d: &Definition, ability: u32) -> Option<FunctioningZone> {
     }
 }
 
+/// CR 603.2h: "Do this only once each turn" names the indicated action, so
+/// the ability's controller must decide one action: exactly one optional
+/// node of the program, chosen by its controller, at the top of the
+/// program (its body may be a sequence). Two optional actions, a group
+/// chooser, a nested optional action, a payment or a modal program leave
+/// the indicated action ambiguous.
+fn action_allowance(a: &TriggeredAbility) -> Result<(), &'static str> {
+    if a.modal.is_some() {
+        return Err("modal");
+    }
+    let nodes = || {
+        a.program.instructions.iter().map(|instruction| {
+            let Instruction::Kernel { node, .. } = instruction;
+            node
+        })
+    };
+    let mut optional = 0;
+    let mut payment = false;
+    for node in nodes() {
+        node.each_node(&mut |node| match node {
+            kir::Node::Optional { .. } => optional += 1,
+            kir::Node::IfPays { .. } | kir::Node::UnlessPays { .. } => payment = true,
+            _ => {}
+        });
+    }
+    if payment {
+        return Err("payment");
+    }
+    if optional != 1 {
+        return Err("optional_count");
+    }
+    match nodes().find_map(|node| match node {
+        kir::Node::Optional { chooser, .. } => Some(chooser),
+        _ => None,
+    }) {
+        None => Err("nested"),
+        Some(chooser) if chooser.is_group() => Err("group_chooser"),
+        Some(chooser) if !chooser.is_you() => Err("chooser"),
+        Some(_) => Ok(()),
+    }
+}
+
 fn triggered(d: &Definition, a: &TriggeredAbility) -> Result<(), String> {
     let kind = d.characteristics.kind;
     let pattern = a.condition.pattern();
@@ -1468,6 +1510,9 @@ fn triggered(d: &Definition, a: &TriggeredAbility) -> Result<(), String> {
             .any(|event| matches!(event, kir::EventPattern::BecomesTarget { .. }))
     {
         return cell("trigger", "target_announcement:once_each_turn");
+    }
+    if a.condition.action_once_each_turn() {
+        action_allowance(a).map_err(|what| format!("cell:trigger:action_once_each_turn:{what}"))?;
     }
     if let Some(condition) = a.condition.intervening_if() {
         if kir::check_cond(kir::CondSite::Trigger { pattern }, condition).is_err() {

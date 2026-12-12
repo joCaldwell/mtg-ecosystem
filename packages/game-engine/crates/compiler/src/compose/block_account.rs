@@ -4544,8 +4544,13 @@ fn list_tail(after_comma: &str) -> bool {
     }
 }
 
-fn printed_limit(sentence: &str) -> bool {
-    sentence.starts_with("Activate only")
+const ACTION_LIMIT: &str = "Do this only once each turn";
+
+/// `action` admits CR 603.2h's "Do this only once each turn.", printed
+/// exactly when the triggered ability carries its action limit.
+fn printed_limit(sentence: &str, action: bool) -> bool {
+    (action && sentence.starts_with(ACTION_LIMIT))
+        || sentence.starts_with("Activate only")
         || sentence.starts_with("Activate this ability only")
         || sentence.starts_with("Activate no more")
         || sentence.starts_with("This ability triggers only")
@@ -4784,9 +4789,11 @@ fn spans(
                     kept.push((a, b));
                 }
             }
+            let action = matches!(ability,
+                ast::Ability::Triggered(triggered) if triggered.action_limit.is_some());
             let mut n = kept.len();
             let mut limits = vec![];
-            while n > effects.len() && printed_limit(&body[kept[n - 1].0..kept[n - 1].1]) {
+            while n > effects.len() && printed_limit(&body[kept[n - 1].0..kept[n - 1].1], action) {
                 limits.insert(0, kept[n - 1]);
                 n -= 1;
             }
@@ -4795,6 +4802,16 @@ fn spans(
                 || (prefix == 0 && !rest.is_empty() && limits.is_empty())
             {
                 return Err(no("spans:sentences"));
+            }
+            // CR 603.2h: the action limit prints exactly one sentence.
+            if action
+                && limits
+                    .iter()
+                    .filter(|(a, b)| body[*a..*b].starts_with(ACTION_LIMIT))
+                    .count()
+                    != 1
+            {
+                return Err(no("spans:action-limit"));
             }
             // CR 602.5: an activated ability's "Activate only ..." sentence
             // prints its restriction field, as the final sentence, exactly

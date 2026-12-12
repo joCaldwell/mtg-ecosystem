@@ -139,6 +139,7 @@ impl Published {
             mana_ability_uses,
             activation_uses: _,
             trigger_uses: _,
+            action_uses: _,
             tokens,
             emblems,
             retained_auxiliary_charge: _,

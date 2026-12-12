@@ -158,6 +158,7 @@ fn ring(player: PlayerExpr, block: u32) -> Verb {
             intervening_if: None,
             match_if: Some(HistoryQuery::temptations().compare(Cmp::AtLeast, Quantity::from(n))),
             once_each_turn: false,
+            action_once_each_turn: false,
             your_turn: false,
         },
         program: program(nodes),
