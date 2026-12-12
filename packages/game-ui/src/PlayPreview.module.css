@@ -12,10 +12,10 @@
 }
 /* One frame: the face, then its counters and marks in a strip under the image.
    Its edge is the card's edge: one stroke round the face and strip, at the
-   printed card's corner radius (4.75% of the width), so the face fills the
+   printed card's corner radius (4.75% of the face's width), so the face fills the
    frame with no ring and its corners stay concentric with the stroke. */
 .frame {
-  --game-preview-r: calc(var(--game-preview-w, 20rem) * .0475);
+  --game-preview-r: calc((var(--game-preview-w, 20rem) - 2px) * .0475 + 1px);
   inline-size: var(--game-preview-w, 20rem);
   overflow: hidden;
   border-radius: var(--game-preview-r);
