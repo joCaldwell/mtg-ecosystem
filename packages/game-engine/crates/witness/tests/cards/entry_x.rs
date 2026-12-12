@@ -1,4 +1,4 @@
-//! CR 107.3i/m, 202.3e, 400.7, 608.3f, 707.10: entry-trigger X carrier, copied/reanimated X, and {X}{X} costs.
+//! CR 107.3i/m, 202.3e, 400.7, 608.3f, 707.10: entry-trigger X carrier, copied/reanimated X, {X}{X} costs and ravenous.
 use history_query::HistoryFact;
 use mtg_contracts::TargetDomain;
 use mtg_contracts::kir::{Tiers, definition_tiers};
@@ -10,6 +10,8 @@ const REANIMATE: &str = record!("a044474a-cd72-4e9d-bd8d-a08f2de9cdc0");
 const TWINCAST: &str = record!("8f878efc-850f-43d2-a6fe-5ea8d1dd5afb");
 pub(super) const WALKING_BALLISTA: &str = record!("4b515bb0-f275-4400-8032-3173b799ab40");
 const FLOODWATER_DAM: &str = record!("a3947473-0f57-4937-bb1c-f20969144415");
+const TERMAGANT_SWARM: &str = record!("e7d8b8ea-07d7-4b6c-aa49-6a2ad185a304");
+const ZOANTHROPE: &str = record!("e7d79fbe-b02c-41c7-8b0a-6477feb1da7a");
 
 pub(crate) fn permanent_spell_copier() -> Definition {
     let mut copier = mtg_witness::lower(TWINCAST);
@@ -160,4 +162,36 @@ fn double_x_costs_count_both_symbols_on_stack_and_activation() {
         &mut g,
         "act 5; x 2; req; chk reason=Targets; t 11,12; req; chk reason=Pay; chk cost=5; pay 6..=10; settle_stack; chk tap 11=y; chk tap 12=y",
     );
+}
+
+#[test]
+fn ravenous_counters_and_draw_follow_x() {
+    mtg_witness::lower_tiers(ZOANTHROPE, Tiers::EXECUTES);
+    // CR 702.156a, 603.4: X=4 enters with 4 counters and never triggers.
+    let mut g = setup(
+        &[TERMAGANT_SWARM],
+        "any; 0H Termagant Swarm; 0B Forest*5; libs Island*92",
+    );
+    exec(
+        &mut g,
+        "cast 0; x 4; req; pay 1..=5; settle_stack; chk ctr 0:+1=4",
+    );
+    assert_eq!(draws(&g), 0);
+    // X=5 and its copy (CR 707.10) each enter with 5 counters and draw.
+    let mut cat = mtg_witness::catalog(&[TERMAGANT_SWARM]);
+    cat.definitions.push(permanent_spell_copier());
+    cat.definitions
+        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
+    let mut g = Board::from_catalog(cat, "ravenous-witness")
+        .hand(0, "Termagant Swarm")
+        .hand(0, "Synthetic Permanent Spell Copier")
+        .battlefield_n(0, "Forest", 6)
+        .battlefield_n(0, "Island", 2)
+        .libraries("Island", 92)
+        .start();
+    exec(
+        &mut g,
+        "cast 0; x 5; req; pay 2..=7; cast 1; t s0; pay 8..=9; settle_stack; chk ctr 0:+1=5",
+    );
+    assert_eq!(draws(&g), 2);
 }

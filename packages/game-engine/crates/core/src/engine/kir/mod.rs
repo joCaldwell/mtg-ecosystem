@@ -571,18 +571,30 @@ fn announced_x(txn: &RulesTxn, entry: &StackInstance) -> Result<Option<Quantity>
         } if entry.source == Some(cast.spell.object) && id.cast == cast.stack_id => {
             Ok(cast.x.clone())
         }
-        StackKind::Triggered {
-            witness: TriggerEventWitness::ZoneChange { member, change, .. },
-            ..
-        } if entry.source == Some(change.successor) => {
+        StackKind::Triggered { witness, .. } => match entry.source {
+            Some(source) => entry_x(txn, source, witness),
+            None => Ok(None),
+        },
+        _ => Ok(entry.x.clone()),
+    }
+}
+
+/// CR 107.3m: the X a trigger of `source`'s own entry reads: its spell's,
+/// cast or copied (CR 707.10), and zero for any other entry. `None` when
+/// the event is not that entry.
+pub(super) fn entry_x(
+    txn: &RulesTxn,
+    source: ObjectId,
+    witness: &TriggerEventWitness,
+) -> Result<Option<Quantity>, String> {
+    match witness {
+        TriggerEventWitness::ZoneChange { member, change, .. } if change.successor == source => {
             txn.state.rules.history.entry_x(member, change).map(Some)
         }
-        StackKind::Triggered {
-            witness: TriggerEventWitness::TokenEntered { object },
-            ..
-        } if entry.source == Some(*object) => Ok(Some(Quantity::zero())),
-        StackKind::Triggered { .. } => Ok(None),
-        _ => Ok(entry.x.clone()),
+        TriggerEventWitness::TokenEntered { object } if *object == source => {
+            Ok(Some(Quantity::zero()))
+        }
+        _ => Ok(None),
     }
 }
 
