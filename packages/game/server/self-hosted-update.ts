@@ -7,6 +7,7 @@
 import { createHash } from "node:crypto";
 import { closeSync, constants, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, renameSync, rmdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
+import { setImmediate } from "node:timers/promises";
 import { gunzipSync } from "node:zlib";
 import type { GameIdentity } from "../shared/contracts.ts";
 import { validIdentity, type ServerRelease } from "./relay-protocol.ts";
@@ -214,9 +215,14 @@ function stage(root: string, id: string, write: (dir: string) => void) {
     // A previous interrupted attempt may have staged this exact release.
     rmSync(target, { recursive: true, force: true });
     renameSync(pending, target);
-    try { select(root, id); }
-    catch (error) { rmSync(target, { recursive: true, force: true }); throw error; }
-  } finally { rmSync(pending, { recursive: true, force: true }); }
+  } catch (error) { rmSync(pending, { recursive: true, force: true }); throw error; }
+}
+
+function activate(root: string, id: string, signal?: AbortSignal) {
+  try {
+    signal?.throwIfAborted();
+    select(root, id);
+  } catch (error) { rmSync(buildPath(root, id), { recursive: true, force: true }); throw error; }
 }
 
 /** A flat ustar also works with the original updater, which refuses links.
@@ -234,6 +240,7 @@ export function prepareInstall(root: string, selected: string, build: PackagedBu
           linkSync(join(root, path), join(dir, path));
         }
       });
+      activate(root, build.build);
       const dirs = new Set<string>();
       for (const path of paths) {
         if (path === launcher) continue;
@@ -288,5 +295,9 @@ export async function installRelease(root: string, current: PackagedBuild, relea
     }
     signal.throwIfAborted();
   });
+  // Let pending disconnect, withdrawal or shutdown notifications through
+  // after the synchronous archive verification and writes.
+  await setImmediate();
+  activate(root, built.build, signal);
   return built;
 }

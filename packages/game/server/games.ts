@@ -319,7 +319,8 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
         return JSON.parse(existing.record_json) as GameRecord;
       }
       // A reconnect can replace the admitted host while SQL was queued.
-      if (server && (!options.servers?.browser_session_qualified(server) || !sameIdentity(admitted.identity, options.servers.adapter(server)!.identity))) {
+      const host = adapterFor({ server });
+      if (server && (!host || !browserQualified({ server }, host) || !sameIdentity(admitted.identity, host.identity))) {
         admitted.launch_ready = false;
         return null;
       }

@@ -62,6 +62,7 @@ export async function supervise(root: string, selected: string, current: Package
         candidate = await installRelease(root, current, offer, AbortSignal.any([controller.signal, deadline()]));
         draining = true;
         child!.kill("SIGTERM");
+        timer = setTimeout(() => child?.kill("SIGKILL"), 30_000);
       } catch (error) {
         if (!controller.signal.aborted) console.error(`Update failed: ${reason(error)}. Keeping ${short(current)}.`);
         releaseLock();
@@ -80,12 +81,14 @@ export async function supervise(root: string, selected: string, current: Package
       }
       const offer = message.release;
       const key = JSON.stringify(offer);
-      if (key !== offered) attempt?.abort();
-      offered = key;
-      try {
-        if (offer) writePrivate(path, key);
-        else rmSync(path, { force: true });
-      } catch (error) { console.error(`Cannot save update offer: ${reason(error)}`); }
+      if (key !== offered) {
+        attempt?.abort();
+        try {
+          if (offer) writePrivate(path, key);
+          else rmSync(path, { force: true });
+          offered = key;
+        } catch (error) { console.error(`Cannot save update offer: ${reason(error)}`); }
+      }
       // A rollback reconnects at once. Wait for the next periodic offer
       // instead of looping through broken builds on every new hello.
       const skip = failed === offer?.build;
