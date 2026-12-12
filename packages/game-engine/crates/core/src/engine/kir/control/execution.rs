@@ -1507,7 +1507,13 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
                     // price before the payer can activate mana abilities.
                     let locked = txn.bind_resolution_mana(&task, cost, None)?;
                     if cost.colored.is_empty()
-                        || txn.can_pay_for(player, &locked, payments::ManaUse::Resolution)?
+                        || txn.can_pay_for(
+                            player,
+                            &locked,
+                            payments::ManaUse::Resolution {
+                                x_cost: cost.contains_x,
+                            },
+                        )?
                         || txn
                             .state
                             .rules
@@ -1547,6 +1553,19 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
             txn.kernel_results()?
                 .push(InstructionOutcome::Effect { actual });
             txn.return_kernel(task.resume)?;
+        }
+        // CR 608.2c, 611.2c: subsequent effects of a distributed creation
+        // each read only that member's actual result, in action order.
+        _ if let Some(step) = node.verb().and_then(Verb::member_result_step)
+            && let Some(members) = txn.player_action_members(&task)? =>
+        {
+            let mut actions = Vec::new();
+            for (_, member) in members {
+                if !txn.step_objects(&member, step)?.is_empty() {
+                    actions.push(member);
+                }
+            }
+            txn.schedule(task.resume, actions.into_iter())?;
         }
         Node::Do(verb) if verb.is_evaluated() => {
             txn.evaluate_step(task, verb, block)?;

@@ -354,12 +354,47 @@ fn validate_step_address(txn: &RulesTxn, task: &Task) -> Result<(), String> {
     txn.step_order(task)?;
     if let Some((var, players)) = txn.player_action_scope(task)? {
         match (task.iterations.as_slice(), task.bindings.get(&var)) {
-            ([], None) if task.bindings.is_empty() => return Ok(()),
+            ([], None) => {
+                let (root, _) = txn.resolving_node(txn.kernel_root()?)?;
+                if let Node::Choose {
+                    var,
+                    domain: ChoiceDomain::Players { players, .. },
+                    ..
+                } = root
+                    && root.distributes_selection()
+                {
+                    // CR 608.2d, 800.4a: the selected set is the only outer binding.
+                    let offered = txn.control_players(task, players)?;
+                    if let Some(Binding::Players(chosen)) = task.bindings.get(var)
+                        && task.bindings.len() == 1
+                        && chosen.iter().collect::<BTreeSet<_>>().len() == chosen.len()
+                        && chosen.iter().all(|p| {
+                            offered.contains(p)
+                                || (!txn.is_live(*p)
+                                    && txn.state.rules.original_seating.contains(p))
+                        })
+                    {
+                        return Ok(());
+                    }
+                } else if task.bindings.is_empty() {
+                    return Ok(());
+                }
+            }
             ([ordinal], Some(Binding::Players(members)))
                 if let [player] = members.as_slice()
                     && task.bindings.len() == 1
                     && txn.apnap_seats().nth(*ordinal as usize) == Some(*player)
-                    && matches!(txn.node_at(task)?.0, Node::Do(Verb::Draw { .. }))
+                    && (matches!(txn.node_at(task)?.0, Node::Do(Verb::Draw { .. }))
+                        || if let Some(step) = txn
+                            .node_at(task)?
+                            .0
+                            .verb()
+                            .and_then(Verb::member_result_step)
+                        {
+                            !txn.step_objects(task, step)?.is_empty()
+                        } else {
+                            false
+                        })
                     && (!txn.is_live(*player)
                         || txn.control_players(task, players)?.contains(player)) =>
             {

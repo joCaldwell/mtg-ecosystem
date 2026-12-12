@@ -256,7 +256,7 @@ visible_effects! {
     CombatProhibition(handle) {
         origin: VisibleEffectSource<O> => nested,
         affects: CombatProhibitionScope<VisibleTarget<O>> => combat_scope,
-        restriction: CombatRequirement,
+        restriction: CombatRequirement<PlayerId>,
         duration: VisibleDuration,
     },
     // CR 611.2c, 613.1: one resolved continuous effect on its captured

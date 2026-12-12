@@ -1537,7 +1537,7 @@ fn play_permission_matches(
         let definition = txn.proposal_definition(object.id, object.face_down.is_some())?;
         let base = txn.proposal_characteristics(&object, &definition.characteristics)?;
         let (spell, characteristics) =
-            txn.spell_values(&object, player, definition, base.into_owned(), None)?;
+            txn.spell_values(&object, player, definition, base.into_owned())?;
         txn.declaration_predicate(
             filter,
             effects::Holder::permission(player, source, selection),

@@ -1062,6 +1062,7 @@ fn control_env<'a>(
         event,
         announced_x: true,
         single_cost_object: false,
+        exiles_graveyard_source: false,
         chosen_counter_removal: false,
         granted: false,
     }
@@ -1450,17 +1451,6 @@ fn compose_face(
                         listed.iter().cloned().partition(|k| k.keyword == "ward");
                     let text = &result.lines[block].text;
                     let rules_text = ability_word(word, text)?;
-                    // CR 702.116a, 702.141a: the whole keyword needs a
-                    // simultaneous cohort with captured incarnations.
-                    if let Some(retired) = keywords
-                        .iter()
-                        .find(|keyword| matches!(keyword.keyword.as_str(), "myriad" | "encore"))
-                    {
-                        return Err(unsupported(
-                            &format!("faces[{part}].result.lines[{block}].ability"),
-                            format!("keyword:{}", retired.keyword),
-                        ));
-                    }
                     // CR 116.2f, 116.2h: this definition has one hand action.
                     if keywords
                         .iter()
@@ -1730,6 +1720,15 @@ fn compose_face(
                                 return Err(unsupported("keyword", "keyword:dash:source"));
                             }
                             definition.alternative_cost = Some(keywords::dash(one, label, text)?);
+                        }
+                        [one] if one.keyword == "encore" => {
+                            if card.kind != CardKind::Creature || word.is_some() {
+                                return Err(unsupported("keyword", "keyword:encore:source"));
+                            }
+                            definition
+                                .activated
+                                .push(keywords::encore(one, label, text)?);
+                            labels.activated.push(label);
                         }
                         // CR 702.84a: unearth is a graveyard ability of a
                         // permanent card.
