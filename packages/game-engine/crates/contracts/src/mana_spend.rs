@@ -3,10 +3,12 @@
 //! payments (CR 601.2h, 602.2b, 608.2d). They share the KIR characteristic
 //! atoms and linked creature-type choice (CR 205, 607.2d). A spend effect
 //! can prohibit countering the paid spell (CR 101.2, 701.6), or carry the
-//! delayed trigger its mana ability created (CR 106.6, 603.7a, 603.7e).
+//! delayed trigger its mana ability created (CR 106.6, 603.7a, 603.7e), or
+//! make the permanent the paid spell becomes enter with additional counters
+//! (CR 106.6, 614.1c).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use crate::kir::{Atom, CreatureType, Pred};
+use crate::kir::{Amount, Atom, CounterKind, CreatureType, HistoryQuery, Pred};
 use std::collections::BTreeMap;
 
 /// CR 106.6: permissions form a disjunction over purchases. A spend effect
@@ -54,6 +56,17 @@ pub enum ManaSpendEffect {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         origin: Option<ManaOrigin>,
     },
+    /// CR 106.6, 614.1c, 614.12: the permanent the paid spell becomes enters
+    /// with `amount` additional counters of `kind`, once per unit spent
+    /// (CR 106.6a). `amount` stays unevaluated until that permanent enters
+    /// and is read with it as Source; see [`ManaUnitRule::entry_amount`].
+    /// `spell` alone may name "your commander" (`CommanderOf`, CR 903.3d),
+    /// tested on the spell's card.
+    EntryCounters {
+        spell: Pred,
+        kind: CounterKind,
+        amount: Amount,
+    },
 }
 
 /// CR 603.7e: the object whose mana ability produced a unit.
@@ -77,7 +90,10 @@ impl ManaUnitRule {
                 ManaSpendPermit::Resolution {} | ManaSpendPermit::CostContainsX {} => (),
             }
         }
-        if let Some(ManaSpendEffect::CannotBeCountered { spell }) = &mut on_spend {
+        if let Some(
+            ManaSpendEffect::CannotBeCountered { spell } | ManaSpendEffect::EntryCounters { spell, .. },
+        ) = &mut on_spend
+        {
             normalize(spell);
         }
         permit.sort_unstable();
@@ -99,10 +115,48 @@ impl ManaUnitRule {
             Some(ManaSpendEffect::Trigger { origin, .. }) => origin.is_some() != linked,
             _ => true,
         };
+        let entry = match &self.on_spend {
+            Some(ManaSpendEffect::EntryCounters { spell, amount, .. }) => {
+                valid_predicate_at(spell, linked, true) && Self::entry_amount(amount)
+            }
+            _ => true,
+        };
         origin
+            && entry
             && !self.permit.is_empty()
             && self.permit.windows(2).all(|pair| pair[0] < pair[1])
             && self.predicates().all(|pred| valid_predicate(pred, linked))
+    }
+
+    /// CR 106.6, 903.8: the amounts an entry-counter rider carries: a fixed
+    /// positive count, or how many times the entering permanent's card has
+    /// been cast from the command zone this game.
+    pub fn entry_amount(amount: &Amount) -> bool {
+        match amount {
+            Amount::Fixed { value } => *value > Quantity::zero(),
+            Amount::History { query } => **query == HistoryQuery::source_command_casts(),
+            _ => false,
+        }
+    }
+
+    /// CR 106.6, 106.6a, 903.3d: the counters this unit adds to the spell it
+    /// pays for. `commander` says whether that spell is a commander its
+    /// caster owns.
+    pub fn entry_counters(
+        &self,
+        facts: &Characteristics,
+        commander: bool,
+    ) -> Option<(&CounterKind, &Amount)> {
+        match &self.on_spend {
+            Some(ManaSpendEffect::EntryCounters {
+                spell,
+                kind,
+                amount,
+            }) if self.permits_spell(facts) && matches_spell(spell, facts, commander) => {
+                Some((kind, amount))
+            }
+            _ => None,
+        }
     }
 
     fn predicates(&self) -> impl Iterator<Item = &Pred> {
@@ -115,7 +169,7 @@ impl ManaUnitRule {
             })
             .chain(self.on_spend.iter().filter_map(|effect| match effect {
                 ManaSpendEffect::CannotBeCountered { spell } => Some(spell),
-                ManaSpendEffect::Trigger { .. } => None,
+                ManaSpendEffect::Trigger { .. } | ManaSpendEffect::EntryCounters { .. } => None,
             }))
     }
 
@@ -135,7 +189,10 @@ impl ManaUnitRule {
                 ManaSpendPermit::Resolution {} | ManaSpendPermit::CostContainsX {} => (),
             }
         }
-        if let Some(ManaSpendEffect::CannotBeCountered { spell }) = &mut self.on_spend {
+        if let Some(
+            ManaSpendEffect::CannotBeCountered { spell } | ManaSpendEffect::EntryCounters { spell, .. },
+        ) = &mut self.on_spend
+        {
             bind_choice(spell, kind);
         }
         Self::new(self.permit, self.on_spend)
@@ -205,6 +262,18 @@ fn matches(pred: &Pred, facts: &Characteristics) -> bool {
     })
 }
 
+/// CR 903.3d: "cast your commander" tests the spell's card; every other
+/// atom reads characteristics.
+fn matches_spell(pred: &Pred, facts: &Characteristics, commander: bool) -> bool {
+    pred.0.iter().all(|atom| match atom {
+        Atom::CommanderOf { player } if player.is_you() => commander,
+        Atom::AnyOf { alternatives } => alternatives
+            .iter()
+            .any(|pred| matches_spell(pred, facts, commander)),
+        atom => atom.matches_characteristics(facts) == Some(true),
+    })
+}
+
 fn normalize(pred: &mut Pred) {
     for atom in &mut pred.0 {
         match atom {
@@ -225,6 +294,12 @@ fn normalize(pred: &mut Pred) {
 }
 
 fn valid_predicate(pred: &Pred, linked: bool) -> bool {
+    valid_predicate_at(pred, linked, false)
+}
+
+/// `commander`: the predicate is an entry-counter rider's spell test, the
+/// only one that reads designation (CR 903.3d).
+fn valid_predicate_at(pred: &Pred, linked: bool, commander: bool) -> bool {
     pred.0.windows(2).all(|pair| pair[0] < pair[1])
         && pred.0.iter().all(|atom| match atom {
             Atom::AnyOf { alternatives } => {
@@ -232,7 +307,7 @@ fn valid_predicate(pred: &Pred, linked: bool) -> bool {
                     && alternatives.windows(2).all(|pair| pair[0] < pair[1])
                     && alternatives
                         .iter()
-                        .all(|pred| valid_predicate(pred, linked))
+                        .all(|pred| valid_predicate_at(pred, linked, commander))
             }
             Atom::AnyType { kinds } => {
                 !kinds.is_empty() && kinds.windows(2).all(|pair| pair[0] < pair[1])
@@ -247,6 +322,7 @@ fn valid_predicate(pred: &Pred, linked: bool) -> bool {
             | Atom::NotBasic
             | Atom::ManaCostX {} => true,
             Atom::SourceChosenCreatureType {} => linked,
+            Atom::CommanderOf { player } => commander && player.is_you(),
             _ => false,
         })
 }

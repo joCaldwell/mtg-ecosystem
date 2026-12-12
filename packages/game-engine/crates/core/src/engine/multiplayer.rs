@@ -52,6 +52,17 @@ impl CommanderLedger {
                 total
             })
     }
+    /// CR 903.8: every cast of `card` from the command zone this game.
+    pub(super) fn casts_of(&self, card: CardId) -> Quantity {
+        self.records
+            .get(&card)
+            .into_iter()
+            .flat_map(|history| history.command_casts.values())
+            .fold(Quantity::zero(), |mut total, count| {
+                total.add(count);
+                total
+            })
+    }
     pub fn tax(&self, card: CardId, caster: PlayerId) -> Result<Quantity, String> {
         let h = self
             .records

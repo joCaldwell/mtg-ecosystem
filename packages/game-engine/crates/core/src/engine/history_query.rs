@@ -1249,6 +1249,12 @@ fn read_history(
                 .temptations
                 .clone());
         }
+        // CR 903.8, 903.3d: one card's casts from the command zone, keyed
+        // by card like the tax, whoever cast it.
+        if *query == HistoryQuery::source_command_casts() {
+            let card = context.source.ok_or("command casts read without a source")?.card;
+            return Ok(rules.commanders.casts_of(card));
+        }
         if !query.command_zone_casts() {
             return Err("history game aggregate has no retained summary".into());
         }

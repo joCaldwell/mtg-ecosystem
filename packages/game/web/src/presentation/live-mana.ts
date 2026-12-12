@@ -15,13 +15,31 @@ export function livePool(player: Player, names: EffectNames): PlayManaPool {
   return { mana: player.mana as Partial<Record<PlayManaColor, string>>, ...(restricted.length ? { restricted } : {}) };
 }
 
-/** "Spend only to cast creature spells; that spell can't be countered". */
+/** "Spend only to cast creature spells; that spell can't be countered".
+ * A unit that may pay for anything (CR 106.6) states only its rider. */
 function restriction(unit: Unit, names: EffectNames, owner: number): string {
-  const uses = unit.restriction.permit.map((permit) => use(permit, names, owner));
-  const spent = unit.restriction.on_spend;
-  return [`Spend only to ${uses.join(' or ')}`,
-    ...(spent?.effect === 'cannot_be_countered' ? ["that spell can't be countered"] : spent?.effect === 'trigger' ? ['spending it triggers an ability'] : []),
-  ].join('; ');
+  const permits = unit.restriction.permit;
+  const unrestricted = permits.every(open) && ['spell', 'activation', 'resolution'].every((purchase) => permits.some((permit) => permit.purchase === purchase));
+  const uses = permits.map((permit) => use(permit, names, owner));
+  return [...(unrestricted ? [] : [`Spend only to ${uses.join(' or ')}`]), ...rider(unit.restriction.on_spend, names, owner)].join('; ');
+}
+
+function open(permit: Permit): boolean {
+  switch (permit.purchase) {
+    case 'spell': return permit.filter.length === 0;
+    case 'activation': return permit.source.length === 0 && !permit.battlefield;
+    case 'resolution': return true;
+    default: return false;
+  }
+}
+
+function rider(spent: Unit['restriction']['on_spend'], names: EffectNames, owner: number): string[] {
+  switch (spent?.effect) {
+    case 'cannot_be_countered': return ["that spell can't be countered"];
+    case 'trigger': return ['spending it triggers an ability'];
+    case 'entry_counters': return [`spent on ${nounPhrase(spent.spell, 'spells', names, owner) ?? 'certain spells'}, its permanent enters with additional counters`];
+    default: return [];
+  }
 }
 
 function use(permit: Permit, names: EffectNames, owner: number): string {

@@ -1304,6 +1304,7 @@ fn copy_entry(kind: StackKind, controller: PlayerId) -> StackInstance {
         announced_targets: vec![vec![]; 4],
         paid: Some(zero_mana_cost()),
         mana_uncounterable: false,
+        mana_entry_counters: Vec::new(),
         play_cost: PlayCost::Printed,
         cast_children: vec![],
         departure: StackDeparture::Unchanged,

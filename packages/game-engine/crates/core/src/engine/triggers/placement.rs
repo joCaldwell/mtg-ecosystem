@@ -763,6 +763,7 @@ fn trigger_step(txn: &mut RulesTxn, frame: Frame) -> Result<(), String> {
                     announced_targets: vec![vec![]; 4],
                     paid: (!targeted).then_some(zero.clone()),
                     mana_uncounterable: false,
+                    mana_entry_counters: Vec::new(),
                     play_cost: PlayCost::Printed,
                     cast_children: vec![],
                     departure: StackDeparture::Unchanged,

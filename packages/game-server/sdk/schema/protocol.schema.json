@@ -3837,6 +3837,32 @@
               "ability"
             ],
             "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 106.6, 614.1c, 614.12: the permanent the paid spell becomes enters\nwith `amount` additional counters of `kind`, once per unit spent\n(CR 106.6a). `amount` stays unevaluated until that permanent enters\nand is read with it as Source; see [`ManaUnitRule::entry_amount`].\n`spell` alone may name \"your commander\" (`CommanderOf`, CR 903.3d),\ntested on the spell's card.",
+            "properties": {
+              "amount": {
+                "$ref": "#/definitions/Amount"
+              },
+              "effect": {
+                "const": "entry_counters",
+                "type": "string"
+              },
+              "kind": {
+                "$ref": "#/definitions/CounterKind"
+              },
+              "spell": {
+                "$ref": "#/definitions/Pred"
+              }
+            },
+            "required": [
+              "effect",
+              "spell",
+              "kind",
+              "amount"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -13291,6 +13317,32 @@
               "ability"
             ],
             "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 106.6, 614.1c, 614.12: the permanent the paid spell becomes enters\nwith `amount` additional counters of `kind`, once per unit spent\n(CR 106.6a). `amount` stays unevaluated until that permanent enters\nand is read with it as Source; see [`ManaUnitRule::entry_amount`].\n`spell` alone may name \"your commander\" (`CommanderOf`, CR 903.3d),\ntested on the spell's card.",
+            "properties": {
+              "amount": {
+                "$ref": "#/definitions/Amount"
+              },
+              "effect": {
+                "const": "entry_counters",
+                "type": "string"
+              },
+              "kind": {
+                "$ref": "#/definitions/CounterKind"
+              },
+              "spell": {
+                "$ref": "#/definitions/Pred"
+              }
+            },
+            "required": [
+              "effect",
+              "spell",
+              "kind",
+              "amount"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -22047,6 +22099,32 @@
             "required": [
               "effect",
               "ability"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 106.6, 614.1c, 614.12: the permanent the paid spell becomes enters\nwith `amount` additional counters of `kind`, once per unit spent\n(CR 106.6a). `amount` stays unevaluated until that permanent enters\nand is read with it as Source; see [`ManaUnitRule::entry_amount`].\n`spell` alone may name \"your commander\" (`CommanderOf`, CR 903.3d),\ntested on the spell's card.",
+            "properties": {
+              "amount": {
+                "$ref": "#/definitions/Amount"
+              },
+              "effect": {
+                "const": "entry_counters",
+                "type": "string"
+              },
+              "kind": {
+                "$ref": "#/definitions/CounterKind"
+              },
+              "spell": {
+                "$ref": "#/definitions/Pred"
+              }
+            },
+            "required": [
+              "effect",
+              "spell",
+              "kind",
+              "amount"
             ],
             "type": "object"
           }
@@ -32841,6 +32919,32 @@
             "required": [
               "effect",
               "ability"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 106.6, 614.1c, 614.12: the permanent the paid spell becomes enters\nwith `amount` additional counters of `kind`, once per unit spent\n(CR 106.6a). `amount` stays unevaluated until that permanent enters\nand is read with it as Source; see [`ManaUnitRule::entry_amount`].\n`spell` alone may name \"your commander\" (`CommanderOf`, CR 903.3d),\ntested on the spell's card.",
+            "properties": {
+              "amount": {
+                "$ref": "#/definitions/Amount"
+              },
+              "effect": {
+                "const": "entry_counters",
+                "type": "string"
+              },
+              "kind": {
+                "$ref": "#/definitions/CounterKind"
+              },
+              "spell": {
+                "$ref": "#/definitions/Pred"
+              }
+            },
+            "required": [
+              "effect",
+              "spell",
+              "kind",
+              "amount"
             ],
             "type": "object"
           }
@@ -52635,6 +52739,32 @@
             "required": [
               "effect",
               "ability"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 106.6, 614.1c, 614.12: the permanent the paid spell becomes enters\nwith `amount` additional counters of `kind`, once per unit spent\n(CR 106.6a). `amount` stays unevaluated until that permanent enters\nand is read with it as Source; see [`ManaUnitRule::entry_amount`].\n`spell` alone may name \"your commander\" (`CommanderOf`, CR 903.3d),\ntested on the spell's card.",
+            "properties": {
+              "amount": {
+                "$ref": "#/definitions/Amount"
+              },
+              "effect": {
+                "const": "entry_counters",
+                "type": "string"
+              },
+              "kind": {
+                "$ref": "#/definitions/CounterKind"
+              },
+              "spell": {
+                "$ref": "#/definitions/Pred"
+              }
+            },
+            "required": [
+              "effect",
+              "spell",
+              "kind",
+              "amount"
             ],
             "type": "object"
           }

@@ -963,8 +963,7 @@ fn complete_stack_payment(
     order: &[u8],
 ) -> Result<AnnouncementPayment, String> {
     let stack = txn.top()?.clone();
-    let uncounterable =
-        stack.kind.is_spell() && txn.cast_spending_prevents_countering(&stack, cast)?;
+    let riders = txn.cast_spending_riders(&stack, cast)?;
     let chosen = payment
         .terms
         .iter()
@@ -1047,7 +1046,7 @@ fn complete_stack_payment(
         StackKind::Activated { ability, .. } => {
             txn.record_ability_activated(stack.id, stack.source_id()?, stack.controller, ability)?;
         }
-        StackKind::Spell => txn.finish_paid_cast(&stack, cast, uncounterable)?,
+        StackKind::Spell => txn.finish_paid_cast(&stack, cast, riders)?,
         _ => return Err("stack payment completion invariant".into()),
     }
     Ok(AnnouncementPayment::Completed(AnnouncementCompleted {

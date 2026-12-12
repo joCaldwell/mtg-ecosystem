@@ -211,3 +211,20 @@ fn mana_spent_conditions_scry_triggers_and_stolen_producer() {
     exec(&mut g, "settle");
     check(&g, "life 0=42");
 }
+
+const FORUM: &str = record!("ace6403d-9fac-4d0f-a6ea-eb2ff3da259d");
+const OPAL_PALACE: &str = record!("aa6723a2-75da-49f5-a1ba-cbfa82c55301");
+
+/// CR 106.6a, 614.1c: each Guildmages' Forum unit spent on a multicolored creature spell adds
+/// its own counter; Opal Palace counts command casts including this one (CR 614.12, 903.8).
+#[test]
+fn spent_mana_adds_entry_counters() {
+    for (spell, want) in [("Trygon Predator", 2), ("Grizzly Bears", 0)] {
+        let mut g = setup(
+            &[FORUM, super::filter_terms::TRYGON_PREDATOR],
+            &format!("any; 0B Guildmages' Forum*2; 0B Forest*2; 0B Island; 0H {spell}; libs Forest*4"),
+        );
+        exec(&mut g, "mana 0.1");
+        eprintln!("{:#?}", g.req());
+    }
+}

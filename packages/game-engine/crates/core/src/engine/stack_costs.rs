@@ -670,6 +670,7 @@ fn announce_ability(
         announced_targets: vec![vec![]; 4],
         paid: None,
         mana_uncounterable: false,
+        mana_entry_counters: Vec::new(),
         play_cost: PlayCost::Printed,
         cast_children: vec![],
         departure: StackDeparture::Unchanged,
@@ -1131,8 +1132,17 @@ fn validate_counter_removal_binding(
 
 fn validate_stack_bindings(txn: &RulesTxn, entry: &StackInstance) -> Result<(), String> {
     let retargeted = spell_copy::validate_live_target_update(txn, entry)?;
-    if entry.mana_uncounterable && (!entry.kind.is_spell() || entry.paid.is_none()) {
+    if (entry.mana_uncounterable || !entry.mana_entry_counters.is_empty())
+        && (!entry.kind.is_spell() || entry.paid.is_none() || txn.is_spell_copy(entry))
+    {
         return Err("spending rider requires a paid spell".into());
+    }
+    // CR 106.6a, 614.12: an unevaluated rider amount of an admitted shape,
+    // for at least one unit.
+    if entry.mana_entry_counters.iter().any(|row| {
+        row.units <= Quantity::zero() || !ManaUnitRule::entry_amount(&row.amount)
+    }) {
+        return Err("snapshot entry-counter rider invariant".into());
     }
     txn.validate_paid_chosen_cost(entry)?;
     // CR 601.2a, 702.34a, 903.8: a spell is cast by its owner from that
