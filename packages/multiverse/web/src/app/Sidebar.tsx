@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { DeckThumbnail } from "../mtg/index.ts";
+import { Avatar, DeckThumbnail } from "../mtg/index.ts";
+import { artCredit } from "../domain/art.ts";
 import { BrandMark } from "./BrandMark.tsx";
 import { GroupControl, useFolders } from "./Folders.tsx";
 import { FolderGroups, useDeckDrag } from "./FolderGroups.tsx";
@@ -84,6 +85,7 @@ export function Sidebar({ route, brand = true, collapsed = false, onToggle, togg
       : item.page === "memories" ? connected || hasMemories
       : item.page === "activity" ? connected || hasAgentActivity : true));
   const user = session.user;
+  const banner = !collapsed && user?.banner;
   const publicPage = !!user && !!decks.data?.some(deck => deck.visibility === "public");
 
   return (
@@ -192,8 +194,12 @@ export function Sidebar({ route, brand = true, collapsed = false, onToggle, togg
       ]} />}
       {user && <a href={publicPage ? href({ page: "user", handle: user.handle }) : href({ page: "settings" })} className={styles.account}
         aria-label={collapsed ? user.handle : undefined} title={publicPage ? "Your public profile" : "Settings"}>
-        <span className={styles.initial} aria-hidden="true">{Array.from(user.handle)[0]?.toUpperCase()}</span>
-        <span className={styles.label}>{user.handle}</span>
+        {banner && <img key={banner.image_art_crop} className={styles.banner} src={banner.image_art_crop}
+          alt="" title={artCredit(banner, false)} onError={e => { e.currentTarget.hidden = true; }} />}
+        <span className={styles.person}>
+          <Avatar art={user.avatar ?? user.default_avatar} name={user.display_name} />
+          <span className={styles.label}>{user.handle}</span>
+        </span>
       </a>}
     </aside>
   );

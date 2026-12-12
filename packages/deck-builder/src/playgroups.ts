@@ -7,6 +7,7 @@ import { randomInt } from "node:crypto";
 import type { Database } from "./sqlite.ts";
 import { type Actor, requireUi } from "./actor.ts";
 import { creditedArt, type CardArt } from "./art.ts";
+import { avatar } from "./profile-art.ts";
 import { withTransaction } from "./db.ts";
 import { ServiceError } from "./errors.ts";
 import { containsSlur, reservedHandle } from "./handles.ts";
@@ -90,17 +91,14 @@ function nameFor(db: Database, group: GroupRow, viewer: number): string {
 /** Decks a playgroup reads: Playgroups and Public, not withheld (§19.6). */
 const GROUP_DECKS = `d.visibility IN ('playgroups','public') AND d.slug IS NOT NULL AND NOT ${withheldSql("d", "u")}`;
 
-/** Handle plus the commander art of their newest deck the group can read;
+/** Chosen avatar or the newest commander the group can read;
  * no art for someone `hidden` from the viewer by a block. */
 function people(db: Database, ids: number[], hidden: Set<number>): Map<number, Person> {
   const handle = db.prepare("SELECT handle FROM users WHERE id = ?");
-  const newest = db.prepare(`SELECT c.oracle_id, c.name, c.image_art_crop, c.artist FROM decks d JOIN users u ON u.id = d.user_id
-    JOIN deck_cards dc ON dc.deck_id = d.id AND dc.role = 'commander' AND dc.maybe = 0 JOIN cards c ON c.oracle_id = dc.oracle_id
-    WHERE d.user_id = ? AND ${GROUP_DECKS} ORDER BY d.id DESC, c.name LIMIT 1`);
-  return new Map(ids.map(id => {
-    const card = hidden.has(id) ? undefined : newest.get(id) as Parameters<typeof creditedArt>[0] | undefined;
-    return [id, { handle: (handle.get(id) as { handle: string } | undefined)?.handle ?? "deleted_account", avatar: card ? creditedArt(card) : null }];
-  }));
+  return new Map(ids.map(id => [id, {
+    handle: (handle.get(id) as { handle: string } | undefined)?.handle ?? "deleted_account",
+    avatar: hidden.has(id) ? null : avatar(db, id, "playgroups"),
+  }]));
 }
 
 // ---------- groups ----------

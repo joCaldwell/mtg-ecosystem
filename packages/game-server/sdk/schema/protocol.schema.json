@@ -1444,11 +1444,14 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 205.3d, 205.3m: at least one member shares a creature subtype\nwith the object being tested.",
+            "description": "At least one member has a value in common with the candidate.",
             "properties": {
               "atom": {
-                "const": "shares_creature_type_with",
+                "const": "shares_value",
                 "type": "string"
+              },
+              "characteristic": {
+                "$ref": "#/definitions/SharedCharacteristic"
               },
               "set": {
                 "$ref": "#/definitions/SetExpr"
@@ -1456,6 +1459,7 @@
             },
             "required": [
               "atom",
+              "characteristic",
               "set"
             ],
             "type": "object"
@@ -4114,6 +4118,15 @@
           }
         ]
       },
+      "SharedCharacteristic": {
+        "description": "Overlap of current values (CR 201.2a, 205.3m, 105.2c).",
+        "enum": [
+          "name",
+          "creature_type",
+          "color"
+        ],
+        "type": "string"
+      },
       "Stat": {
         "enum": [
           "power",
@@ -4327,6 +4340,138 @@
       "command"
     ],
     "title": "CommandEnvelope",
+    "type": "object"
+  },
+  "draft_check": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false,
+    "definitions": {
+      "DecimalU64Counter": {
+        "maxLength": 20,
+        "pattern": "^(0|[1-9][0-9]{0,18}|1[0-7][0-9]{18}|18[0-3][0-9]{17}|184[0-3][0-9]{16}|1844[0-5][0-9]{15}|18446[0-6][0-9]{14}|184467[0-3][0-9]{13}|1844674[0-3][0-9]{12}|184467440[0-6][0-9]{10}|1844674407[0-2][0-9]{9}|18446744073[0-6][0-9]{8}|1844674407370[0-8][0-9]{6}|18446744073709[0-4][0-9]{5}|184467440737095[0-4][0-9]{4}|1844674407370955[0-0][0-9]{3}|18446744073709551[0-5][0-9]{2}|184467440737095516[0-0][0-9]{1}|1844674407370955161[0-4][0-9]{0}|18446744073709551615)$",
+        "type": "string"
+      }
+    },
+    "properties": {
+      "admissible": {
+        "type": "boolean"
+      },
+      "gates_met": {
+        "items": {
+          "type": "boolean"
+        },
+        "type": "array"
+      },
+      "protocol_version": {
+        "format": "uint32",
+        "maximum": 2,
+        "minimum": 2,
+        "type": "integer"
+      },
+      "revision": {
+        "$ref": "#/definitions/DecimalU64Counter"
+      },
+      "token": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "protocol_version",
+      "revision",
+      "token",
+      "admissible",
+      "gates_met"
+    ],
+    "title": "DraftCheckResponse",
+    "type": "object"
+  },
+  "draft_check_request": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false,
+    "definitions": {
+      "DecimalU64Counter": {
+        "maxLength": 20,
+        "pattern": "^(0|[1-9][0-9]{0,18}|1[0-7][0-9]{18}|18[0-3][0-9]{17}|184[0-3][0-9]{16}|1844[0-5][0-9]{15}|18446[0-6][0-9]{14}|184467[0-3][0-9]{13}|1844674[0-3][0-9]{12}|184467440[0-6][0-9]{10}|1844674407[0-2][0-9]{9}|18446744073[0-6][0-9]{8}|1844674407370[0-8][0-9]{6}|18446744073709[0-4][0-9]{5}|184467440737095[0-4][0-9]{4}|1844674407370955[0-0][0-9]{3}|18446744073709551[0-5][0-9]{2}|184467440737095516[0-0][0-9]{1}|1844674407370955161[0-4][0-9]{0}|18446744073709551615)$",
+        "type": "string"
+      },
+      "Draft": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "answer": {
+                "const": "pick",
+                "type": "string"
+              },
+              "picks": {
+                "items": {
+                  "items": {
+                    "format": "uint32",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "type": "array"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "answer",
+              "picks"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "amounts": {
+                "items": {
+                  "$ref": "#/definitions/ExactQuantity"
+                },
+                "type": "array"
+              },
+              "answer": {
+                "const": "distribute",
+                "type": "string"
+              }
+            },
+            "required": [
+              "answer",
+              "amounts"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "ExactQuantity": {
+        "pattern": "^(0|[1-9][0-9]*|-[1-9][0-9]*)$",
+        "type": "string"
+      }
+    },
+    "properties": {
+      "draft": {
+        "$ref": "#/definitions/Draft"
+      },
+      "expected_revision": {
+        "$ref": "#/definitions/DecimalU64Counter"
+      },
+      "protocol_version": {
+        "format": "uint32",
+        "maximum": 2,
+        "minimum": 2,
+        "type": "integer"
+      },
+      "token": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "protocol_version",
+      "expected_revision",
+      "token",
+      "draft"
+    ],
+    "title": "DraftCheckRequest",
     "type": "object"
   },
   "execution": {
@@ -5551,11 +5696,14 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 205.3d, 205.3m: at least one member shares a creature subtype\nwith the object being tested.",
+            "description": "At least one member has a value in common with the candidate.",
             "properties": {
               "atom": {
-                "const": "shares_creature_type_with",
+                "const": "shares_value",
                 "type": "string"
+              },
+              "characteristic": {
+                "$ref": "#/definitions/SharedCharacteristic"
               },
               "set": {
                 "$ref": "#/definitions/SetExpr"
@@ -5563,6 +5711,7 @@
             },
             "required": [
               "atom",
+              "characteristic",
               "set"
             ],
             "type": "object"
@@ -13685,6 +13834,24 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 121.6, 614.11: one draw, including a child of a replaced draw.",
+            "properties": {
+              "event": {
+                "const": "draw_card",
+                "type": "string"
+              },
+              "except_first_in_draw_step": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "event",
+              "except_first_in_draw_step"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "One draw the controller would attempt when their library is empty.",
             "properties": {
               "event": {
@@ -13699,15 +13866,19 @@
           },
           {
             "additionalProperties": false,
-            "description": "Positive life a single source would cause the controller to gain.",
+            "description": "CR 119.10: positive life one source would cause the player to gain.",
             "properties": {
               "event": {
                 "const": "gain_life",
                 "type": "string"
+              },
+              "player": {
+                "$ref": "#/definitions/PlayerExpr"
               }
             },
             "required": [
-              "event"
+              "event",
+              "player"
             ],
             "type": "object"
           },
@@ -13836,7 +14007,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "Skip the individual draw that would otherwise be attempted.",
+            "description": "CR 614.1a, 614.10, 119.10: the event is replaced by nothing.",
             "properties": {
               "operation": {
                 "const": "skip",
@@ -14747,6 +14918,15 @@
             "type": "object"
           }
         ]
+      },
+      "SharedCharacteristic": {
+        "description": "Overlap of current values (CR 201.2a, 205.3m, 105.2c).",
+        "enum": [
+          "name",
+          "creature_type",
+          "color"
+        ],
+        "type": "string"
       },
       "SourceLabels": {
         "additionalProperties": false,
@@ -19063,11 +19243,14 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 205.3d, 205.3m: at least one member shares a creature subtype\nwith the object being tested.",
+            "description": "At least one member has a value in common with the candidate.",
             "properties": {
               "atom": {
-                "const": "shares_creature_type_with",
+                "const": "shares_value",
                 "type": "string"
+              },
+              "characteristic": {
+                "$ref": "#/definitions/SharedCharacteristic"
               },
               "set": {
                 "$ref": "#/definitions/SetExpr"
@@ -19075,6 +19258,7 @@
             },
             "required": [
               "atom",
+              "characteristic",
               "set"
             ],
             "type": "object"
@@ -21972,6 +22156,15 @@
           }
         ]
       },
+      "SharedCharacteristic": {
+        "description": "Overlap of current values (CR 201.2a, 205.3m, 105.2c).",
+        "enum": [
+          "name",
+          "creature_type",
+          "color"
+        ],
+        "type": "string"
+      },
       "StagedPayment": {
         "additionalProperties": false,
         "properties": {
@@ -23754,11 +23947,14 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 205.3d, 205.3m: at least one member shares a creature subtype\nwith the object being tested.",
+            "description": "At least one member has a value in common with the candidate.",
             "properties": {
               "atom": {
-                "const": "shares_creature_type_with",
+                "const": "shares_value",
                 "type": "string"
+              },
+              "characteristic": {
+                "$ref": "#/definitions/SharedCharacteristic"
               },
               "set": {
                 "$ref": "#/definitions/SetExpr"
@@ -23766,6 +23962,7 @@
             },
             "required": [
               "atom",
+              "characteristic",
               "set"
             ],
             "type": "object"
@@ -30278,6 +30475,18 @@
             "additionalProperties": false,
             "description": "CR 508.1c–d: maximize the sum over a capacity-constrained assignment.\nA paid edge competes only if the submitted answer elected to pay it.",
             "properties": {
+              "default_picks": {
+                "items": {
+                  "items": {
+                    "format": "uint32",
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "type": "array"
+                },
+                "type": "array"
+              },
               "edges": {
                 "items": {
                   "$ref": "#/definitions/WeightedPick"
@@ -30291,7 +30500,8 @@
             },
             "required": [
               "rule",
-              "edges"
+              "edges",
+              "default_picks"
             ],
             "type": "object"
           },
@@ -33317,6 +33527,24 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 121.6, 614.11: one draw, including a child of a replaced draw.",
+            "properties": {
+              "event": {
+                "const": "draw_card",
+                "type": "string"
+              },
+              "except_first_in_draw_step": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "event",
+              "except_first_in_draw_step"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "One draw the controller would attempt when their library is empty.",
             "properties": {
               "event": {
@@ -33331,15 +33559,19 @@
           },
           {
             "additionalProperties": false,
-            "description": "Positive life a single source would cause the controller to gain.",
+            "description": "CR 119.10: positive life one source would cause the player to gain.",
             "properties": {
               "event": {
                 "const": "gain_life",
                 "type": "string"
+              },
+              "player": {
+                "$ref": "#/definitions/PlayerExpr"
               }
             },
             "required": [
-              "event"
+              "event",
+              "player"
             ],
             "type": "object"
           },
@@ -33468,7 +33700,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "Skip the individual draw that would otherwise be attempted.",
+            "description": "CR 614.1a, 614.10, 119.10: the event is replaced by nothing.",
             "properties": {
               "operation": {
                 "const": "skip",
@@ -35549,6 +35781,12 @@
                 },
                 "type": "array"
               },
+              "default_amounts": {
+                "items": {
+                  "$ref": "#/definitions/ExactQuantity"
+                },
+                "type": "array"
+              },
               "gates": {
                 "items": {
                   "$ref": "#/definitions/Gate"
@@ -35567,13 +35805,20 @@
               "shape",
               "total",
               "buckets",
-              "gates"
+              "gates",
+              "default_amounts"
             ],
             "type": "object"
           },
           {
             "additionalProperties": false,
             "properties": {
+              "default_amounts": {
+                "items": {
+                  "$ref": "#/definitions/ExactQuantity"
+                },
+                "type": "array"
+              },
               "groups": {
                 "items": {
                   "$ref": "#/definitions/CombatDistribution"
@@ -35594,7 +35839,8 @@
             "required": [
               "shape",
               "groups",
-              "lethal"
+              "lethal",
+              "default_amounts"
             ],
             "type": "object"
           },
@@ -35652,6 +35898,15 @@
             "type": "object"
           }
         ]
+      },
+      "SharedCharacteristic": {
+        "description": "Overlap of current values (CR 201.2a, 205.3m, 105.2c).",
+        "enum": [
+          "name",
+          "creature_type",
+          "color"
+        ],
+        "type": "string"
       },
       "Slot": {
         "additionalProperties": false,
@@ -41600,6 +41855,12 @@
     },
     {
       "method": "POST",
+      "operation": "check_draft",
+      "path": "/v1/matches/{match_id}/draft-check",
+      "response_schema": "draft_check"
+    },
+    {
+      "method": "POST",
       "operation": "get_payment_advice",
       "path": "/v1/matches/{match_id}/payment-advice",
       "response_schema": "payment_advice"
@@ -43035,11 +43296,14 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 205.3d, 205.3m: at least one member shares a creature subtype\nwith the object being tested.",
+            "description": "At least one member has a value in common with the candidate.",
             "properties": {
               "atom": {
-                "const": "shares_creature_type_with",
+                "const": "shares_value",
                 "type": "string"
+              },
+              "characteristic": {
+                "$ref": "#/definitions/SharedCharacteristic"
               },
               "set": {
                 "$ref": "#/definitions/SetExpr"
@@ -43047,6 +43311,7 @@
             },
             "required": [
               "atom",
+              "characteristic",
               "set"
             ],
             "type": "object"
@@ -49559,6 +49824,18 @@
             "additionalProperties": false,
             "description": "CR 508.1c–d: maximize the sum over a capacity-constrained assignment.\nA paid edge competes only if the submitted answer elected to pay it.",
             "properties": {
+              "default_picks": {
+                "items": {
+                  "items": {
+                    "format": "uint32",
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "type": "array"
+                },
+                "type": "array"
+              },
               "edges": {
                 "items": {
                   "$ref": "#/definitions/WeightedPick"
@@ -49572,7 +49849,8 @@
             },
             "required": [
               "rule",
-              "edges"
+              "edges",
+              "default_picks"
             ],
             "type": "object"
           },
@@ -52679,6 +52957,24 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 121.6, 614.11: one draw, including a child of a replaced draw.",
+            "properties": {
+              "event": {
+                "const": "draw_card",
+                "type": "string"
+              },
+              "except_first_in_draw_step": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "event",
+              "except_first_in_draw_step"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "One draw the controller would attempt when their library is empty.",
             "properties": {
               "event": {
@@ -52693,15 +52989,19 @@
           },
           {
             "additionalProperties": false,
-            "description": "Positive life a single source would cause the controller to gain.",
+            "description": "CR 119.10: positive life one source would cause the player to gain.",
             "properties": {
               "event": {
                 "const": "gain_life",
                 "type": "string"
+              },
+              "player": {
+                "$ref": "#/definitions/PlayerExpr"
               }
             },
             "required": [
-              "event"
+              "event",
+              "player"
             ],
             "type": "object"
           },
@@ -52830,7 +53130,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "Skip the individual draw that would otherwise be attempted.",
+            "description": "CR 614.1a, 614.10, 119.10: the event is replaced by nothing.",
             "properties": {
               "operation": {
                 "const": "skip",
@@ -54877,6 +55177,12 @@
                 },
                 "type": "array"
               },
+              "default_amounts": {
+                "items": {
+                  "$ref": "#/definitions/ExactQuantity"
+                },
+                "type": "array"
+              },
               "gates": {
                 "items": {
                   "$ref": "#/definitions/Gate"
@@ -54895,13 +55201,20 @@
               "shape",
               "total",
               "buckets",
-              "gates"
+              "gates",
+              "default_amounts"
             ],
             "type": "object"
           },
           {
             "additionalProperties": false,
             "properties": {
+              "default_amounts": {
+                "items": {
+                  "$ref": "#/definitions/ExactQuantity"
+                },
+                "type": "array"
+              },
               "groups": {
                 "items": {
                   "$ref": "#/definitions/CombatDistribution"
@@ -54922,7 +55235,8 @@
             "required": [
               "shape",
               "groups",
-              "lethal"
+              "lethal",
+              "default_amounts"
             ],
             "type": "object"
           },
@@ -54980,6 +55294,15 @@
             "type": "object"
           }
         ]
+      },
+      "SharedCharacteristic": {
+        "description": "Overlap of current values (CR 201.2a, 205.3m, 105.2c).",
+        "enum": [
+          "name",
+          "creature_type",
+          "color"
+        ],
+        "type": "string"
       },
       "Slot": {
         "additionalProperties": false,

@@ -165,10 +165,8 @@ export interface PlayPlayer {
   readonly pool?: PlayManaPool;
   /** Command zone and similar small zones, in the rail above the piles. */
   readonly zones: readonly PlayZone[];
-  /** How many creatures attack the viewer now, and what combat damage would
-   * do, as on a seat. */
+  /** How many attackers are marked against the viewer. */
   readonly attackers?: number;
-  readonly incoming?: PlayIncoming | null;
   /** A key hint for showing the viewer's board, such as "0". */
   readonly hint?: string;
   /** This player takes the current turn. */
@@ -209,10 +207,6 @@ export interface PlaySeat {
   readonly attackers?: number;
   /** The seat's colour, 0–5 (0 is the player the viewer plays first): its attackers carry it. */
   readonly tone?: number;
-  /** What the declared attack would do on combat damage, shown on the life
-   * line before it is dealt: the life left, the damage dealt and the
-   * commander damage it adds; or why combat damage would be refused. */
-  readonly incoming?: PlayIncoming | null;
   /** Set once the player has left the game: the seat shrinks to a pill
    * showing `short` (such as "Opp 3, out T9"); `label` is its spoken
    * name. The pill opens the seat's final totals. */
@@ -225,10 +219,6 @@ export interface PlaySeat {
   /** The player's unspent mana: the chip shows it while there is any. */
   readonly pool?: PlayManaPool;
 }
-
-export type PlayIncoming =
-  | { readonly life: number; readonly damage: number; readonly commander: readonly PlayBadge[] }
-  | { readonly refused: string };
 
 export interface PlayTableModel {
   readonly player: PlayPlayer;
@@ -776,7 +766,7 @@ function withoutBoard({ battlefield: _, ...seat }: PlaySeat): PlaySeat { return 
 function playerSeat(player: PlayPlayer, cards: readonly PlayCard[]): PlaySeat {
   return {
     id: player.id ?? 'player', name: player.name, life: player.life, counters: player.counters, damage: player.damage ?? [],
-    keywords: player.keywords ?? [], designations: player.designations, cards, attackers: player.attackers ?? 0, incoming: player.incoming ?? null,
+    keywords: player.keywords ?? [], designations: player.designations, cards, attackers: player.attackers ?? 0,
     ...(player.hint ? { hint: player.hint } : {}), ...(player.tone !== undefined ? { tone: player.tone } : {}),
     ...(player.active ? { active: true } : {}), ...(player.commander ? { commander: player.commander } : {}),
   };

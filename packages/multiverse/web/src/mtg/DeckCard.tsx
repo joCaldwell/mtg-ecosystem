@@ -9,9 +9,9 @@ type View = "cover" | "panorama" | "compact" | "plate";
 const Layout = /* @__PURE__ */ createContext<View>("plate");
 
 /** Only the layout preference persists. Each library has its own gallery. */
-export function useDeckView(page: "decks" | "browse") {
+export function useDeckView(page: "decks" | "browse" | "profile") {
   const [mode, setMode] = useLocalStorage(`${page}.view`, raw => raw === "compact" ? "compact" : "gallery", String);
-  const view: View = mode === "compact" ? "compact" : page === "decks" ? "cover" : "panorama";
+  const view: View = mode === "compact" ? "compact" : page === "browse" ? "panorama" : "cover";
   const switcher = <Segmented className={styles.switcher} label="Deck layout" value={mode} onChange={setMode} options={[
     { value: "gallery", title: "Gallery", label: <><Icon name="grid" /><span className="visually-hidden">Gallery</span></> },
     { value: "compact", title: "Compact", label: <><Icon name="log" /><span className="visually-hidden">Compact</span></> },

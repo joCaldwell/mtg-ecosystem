@@ -113,6 +113,12 @@ test("real public host delivers only human bootstrap and proxies exact bytes und
     if (resume.state.status === "available" && resume.state.observation.decision) {
       const advice = await client.paymentAdvice({ protocol_version: PROTOCOL_VERSION, expected_revision: resume.next, token: resume.state.observation.decision.token });
       assert.equal(advice.advice.kind, "none");
+      const start = performance.now();
+      const checked = await client.checkDraft({ protocol_version: PROTOCOL_VERSION, expected_revision: resume.next,
+        token: resume.state.observation.decision.token, draft: { answer: "pick", picks: [[0]] } });
+      console.log("Local draft check through native relay (ms)", performance.now() - start);
+      assert.ok(checked.admissible);
+      assert.equal((await client.resume()).next, resume.next);
     }
     for (const tail of ["commands/../resume", "%72esume"]) {
       const status = await new Promise<number | undefined>((resolve, reject) => {

@@ -21,7 +21,7 @@ mod span_fields;
 mod step_inventory;
 mod target_evidence;
 pub(crate) mod vocabulary;
-pub(super) use source_exclusions::other_polarity;
+pub(super) use source_exclusions::{attack_count, other_polarity};
 pub(super) use span_fields::SpanFields;
 pub(super) use step_inventory::entries as step_entries;
 pub(super) use target_evidence::{Paths as AbilityPaths, mode_split};

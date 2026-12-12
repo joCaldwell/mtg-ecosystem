@@ -692,10 +692,12 @@ pub enum QuantityEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         max_hand_size: Option<u32>,
     },
+    /// CR 121.6, 614.11: one draw, including a child of a replaced draw.
+    DrawCard { except_first_in_draw_step: bool },
     /// One draw the controller would attempt when their library is empty.
     DrawFromEmptyLibrary,
-    /// Positive life a single source would cause the controller to gain.
-    GainLife,
+    /// CR 119.10: positive life one source would cause the player to gain.
+    GainLife { player: PlayerExpr },
     /// Tokens created under the static's controller's control.
     CreateTokens { origin: ReplacementOrigin },
     /// Counters put on a controlled permanent: one kind, or any kind when
@@ -1368,7 +1370,7 @@ fn predicate_in_layer(filter: &Pred, layer: Layer) -> bool {
         Atom::Power { .. }
         | Atom::Toughness { .. }
         | Atom::Is { .. }
-        | Atom::SharesCreatureTypeWith { .. }
+        | Atom::SharesValue { .. }
         | Atom::ChosenValue { .. }
         | Atom::AttachedTo { .. }
         | Atom::History { .. } => false,
@@ -1433,6 +1435,8 @@ pub(super) fn condition_amount(amount: &Amount) -> bool {
             counter,
         } => counter.as_ref().is_some_and(|c| *c != CounterKind::Loyalty),
         Amount::Count { set } => condition_set(set),
+        // CR 119.1: the static controller's current life total is public.
+        Amount::LifeOf { player } => *player == PlayerExpr::static_controller(),
         Amount::Devotion { player, colors } => {
             *player == PlayerExpr::static_controller()
                 && !colors.is_empty()
@@ -1483,7 +1487,7 @@ fn cda_pred(filter: &Pred, battlefield: bool) -> bool {
         | Atom::SourceChosenCreatureType {}
         | Atom::ChosenValue { .. }
         | Atom::CommanderOf { .. }
-        | Atom::SharesCreatureTypeWith { .. }
+        | Atom::SharesValue { .. }
         | Atom::AttachedTo { .. }
         | Atom::History { .. } => false,
     })
@@ -1628,6 +1632,7 @@ pub(crate) fn cost_amount(amount: &Amount) -> bool {
                 },
             stat: Stat::Power | Stat::Toughness,
         } => predicate_in_layer(filter, Layer::Color),
+        Amount::LifeOf { .. } => false,
         other => condition_amount(other),
     }
 }
@@ -1728,7 +1733,7 @@ pub(crate) fn declaration_pred_valid(filter: &Pred) -> bool {
         | Atom::Equipped
         | Atom::Modified
         | Atom::ChosenValue { .. }
-        | Atom::SharesCreatureTypeWith { .. }
+        | Atom::SharesValue { .. }
         | Atom::AttachedTo { .. }
         | Atom::History { .. } => false,
     })
@@ -3265,9 +3270,20 @@ impl crate::StaticAbility {
                                 QuantityEvent::DrawFromEmptyLibrary => {
                                     matches!(change, crate::QuantityModification::Skip)
                                 }
-                                QuantityEvent::CreateTokens { .. }
-                                | QuantityEvent::GainLife
-                                | QuantityEvent::ProduceMana => {
+                                QuantityEvent::DrawCard { .. } => {
+                                    matches!(change, crate::QuantityModification::Multiply { .. })
+                                }
+                                QuantityEvent::GainLife { player } => match change {
+                                    crate::QuantityModification::Skip => {
+                                        *player == PlayerExpr::EachPlayer
+                                    }
+                                    crate::QuantityModification::Multiply { .. }
+                                    | crate::QuantityModification::Add { .. } => {
+                                        *player == PlayerExpr::static_controller()
+                                    }
+                                    crate::QuantityModification::Subtract { .. } => false,
+                                },
+                                QuantityEvent::CreateTokens { .. } | QuantityEvent::ProduceMana => {
                                     matches!(change, crate::QuantityModification::Multiply { .. })
                                 }
                                 QuantityEvent::PutCounters { counter, .. } => {

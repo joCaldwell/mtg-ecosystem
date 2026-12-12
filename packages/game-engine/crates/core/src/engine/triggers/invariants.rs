@@ -1396,7 +1396,7 @@ fn validate_trigger_branch(
                         && matches!(pattern, EventPattern::BecomesTapped {
                             object: pred, activator: Some(who), untapped: false,payment:None,
                         } if player_in(who, Some(evidence.activator), controller)
-                            && holds(pred, Some(&frozen(facts)), controller, facts.object,
+                            && mana_producer_holds(txn, source, pred, frozen(facts), controller,
                                 &identity(facts.object)))
                 })
                 && !production.buckets.is_empty()

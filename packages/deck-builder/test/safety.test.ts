@@ -143,7 +143,7 @@ test("a profile shows public decks and comments on Public decks only, never play
   } finally { db.close(); }
 });
 
-test("a banner is one printing Scryfall offered for that card, stored with its artist; a chosen name replaces the handle publicly", async () => {
+test("profile art uses a printing Scryfall offered for that card, stored with its artist; a chosen name replaces the handle publicly", async () => {
   const db = testDb();
   try {
     const me = person(db, "painter");
@@ -162,6 +162,11 @@ test("a banner is one printing Scryfall offered for that card, stored with its a
     const saved = updateProfile(db, me, { display_name: "  The   Painter ", banner: { oracle_id: oracle, printing_id: offered } }, lookups.cached);
     assert.deepEqual([saved.display_name, saved.banner], ["The Painter", { oracle_id: oracle, name, image_art_crop: `https://cards.scryfall.io/art_crop/front/${offered}.jpg`, artist: "Ann Artist" }]);
     assert.deepEqual([publicProfile(db, null, "painter").display_name, publicProfile(db, null, "painter").banner], ["The Painter", saved.banner]);
+    assert.throws(() => updateProfile(db, me, { banner: null, avatar: { oracle_id: oracle, printing_id: uncredited } }, lookups.cached), { status: 409 });
+    const picked = updateProfile(db, me, { avatar: { oracle_id: oracle, printing_id: offered } }, lookups.cached);
+    assert.deepEqual([picked.banner, publicProfile(db, null, "painter").avatar], [saved.banner, saved.banner]);
+    updateProfile(db, me, { avatar: null }, lookups.cached);
+    assert.equal(publicProfile(db, null, "painter").avatar, null);
     assert.throws(() => updateProfile(db, agent("bot", me.user_id), { banner: null }, lookups.cached), { status: 403 });
   } finally { db.close(); }
 });

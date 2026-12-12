@@ -824,7 +824,7 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
             if s.rules.turn.step != TurnStep::Draw
                 || s.rules.turn_owner != *player
                 || s.rules.active != txn.is_live(*player).then_some(*player)
-                || *remaining <= Quantity::zero() =>
+                || !remaining.valid() =>
         {
             return Err("snapshot turn draw sequence invariant".into());
         }

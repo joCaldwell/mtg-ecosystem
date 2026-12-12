@@ -110,7 +110,7 @@ const seatName = (session: Session, seat: number) => session.frame.opponents?.[s
 const LOSSES: Record<string, string> = { life: "at 0 life or less", poison: "to 10 poison counters", commander: "to 21 commander damage" };
 
 /** Entries that name their player themselves, or belong to the table. */
-const NAMED = new Set<LogEntry["kind"]>(["attack", "combat-damage", "player-counter", "life", "designation", "defeat", "opponents", "deck", "day-night"]);
+const NAMED = new Set<LogEntry["kind"]>(["attack", "player-counter", "life", "designation", "defeat", "opponents", "deck", "day-night"]);
 
 /** One entry as a sentence that leads with a verb (or, for another player,
  * with their name), from its public view. */
@@ -199,21 +199,10 @@ function sentence(session: Session, raw: LogEntry): LogPart[] {
       return [who ? `${who} ${text}` : text[0]!.toUpperCase() + text.slice(1)];
     }
     case "opponents": return [`Set the table to ${plural(entry.value ?? 0, "opponent")}`];
-    // A dummy's own attack and combat damage lead with its name.
+    // A dummy's own attack leads with its name.
     case "attack": {
       const text = entry.on === false ? "removed " : `attacked ${entry.name ?? who ?? "you"} with `;
       return [by ? `${by} ${text}` : text[0]!.toUpperCase() + text.slice(1), ...names(), ...(entry.on === false ? [" from combat"] : [])];
-    }
-    case "combat-damage": {
-      const text = `dealt ${entry.value ?? 0} combat damage to ${who ?? "you"}`;
-      const parts: LogPart[] = [by ? `${by} ${text}` : text[0]!.toUpperCase() + text.slice(1)];
-      const amounts = entry.amounts ?? [], cards = entry.cards ?? [];
-      // Each commander's part, unless a face-down commander keeps it private.
-      if (cards.length && cards.length === amounts.length) {
-        parts.push(", commander damage: ");
-        cards.forEach((oracle, i) => parts.push(...(i ? [", "] : []), { oracle, name: session.cards[oracle]?.name || "a commander" }, ` ${amounts[i]}`));
-      } else if (amounts.length) parts.push(`, ${amounts.reduce((a, b) => a + b, 0)} of it commander damage`);
-      return parts;
     }
     case "commander-damage": {
       const d = entry.delta ?? 0;
@@ -224,8 +213,7 @@ function sentence(session: Session, raw: LogEntry): LogPart[] {
     // Older sessions logged the loss the table once detected, with its reason.
     case "defeat": return [entry.name ? `${who} lost the game ${LOSSES[entry.name] ?? ""}`.trimEnd() : `Marked ${who} out of the game`];
     case "day-night": return [entry.state === "neither" ? "Cleared day and night" : `Made it ${entry.state}`];
-    // Older sessions logged only the mulligan number.
-    case "mulligan": return [entry.count ? `Mulliganed to ${entry.count}` : "Mulliganed"];
+    case "mulligan": return ["Mulliganed"];
     case "keep": return entry.count ? line(`Kept ${entry.value}, bottomed `) : [`Kept ${entry.value}`];
     case "deck": return [entry.on ? `Dealt ${entry.name ?? "a deck"} to ${who}` : `Put ${who} back to board only`];
     case "effect": return entry.on ? (entry.cards?.length || entry.labels?.length ? line(`Added "${entry.name}" from `) : [`Added "${entry.name}"`]) : [`Ended "${entry.name}"`];

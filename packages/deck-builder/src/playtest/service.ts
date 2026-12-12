@@ -36,7 +36,6 @@ export type {
   PlayerState,
   Opponent,
   Opening,
-  OpeningState,
   PlayerCounter,
   CounterKind,
   DayNight,

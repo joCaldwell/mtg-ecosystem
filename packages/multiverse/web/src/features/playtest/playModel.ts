@@ -134,17 +134,6 @@ export function openingOf(view: PlaytestView, seat: number): Frame["opening"] | 
   return seat === 0 ? view.session.frame.opening : opponentsOf(view)[seat - 1]?.opening ?? null;
 }
 type Opening = NonNullable<Frame["opponents"][number]["opening"]>;
-/** A seat's opening choices as the server computed them; null for a
- * board-only seat. */
-export function openingStateOf(view: PlaytestView, seat: number): { bottom_required: number; can_keep: boolean; can_mulligan: boolean } | null {
-  const c = view.computed;
-  return seat === 0 ? { bottom_required: c.bottom_required, can_keep: c.can_keep, can_mulligan: c.can_mulligan } : c.seats?.[seat - 1] ?? null;
-}
-/** Every seat playing a deck has kept its opening hand: until then the
- * server accepts only opening choices. */
-export function allKept(view: PlaytestView): boolean {
-  return [0, ...opponentsOf(view).map((_, i) => i + 1)].every((seat) => openingOf(view, seat)?.stage !== "choosing");
-}
 /** Whether a seat plays a deck of its own: you always do; an opponent once a
  * deck is chosen for it and while it is in the game. */
 export function playsDeck(view: PlaytestView, seat: number): boolean {
@@ -168,10 +157,8 @@ export function playerState(view: PlaytestView, seat: number) {
 }
 
 export interface ModelOptions {
-  playing: boolean;
   /** Recently drawn cards, marked briefly. */
   drawn: readonly string[];
-  bottomRequired: number;
   /** The top cards are out for a look: the library pile shows its back. */
   looking?: boolean;
   /** The seat whose side the table shows: its hand, piles and panel. You
@@ -185,12 +172,11 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
   const zoneOf = new Map<string, Zone>();
   for (const [zone, ids] of Object.entries(f.zones) as [Zone, string[]][]) for (const id of ids) zoneOf.set(id, zone);
   const nameOf = publicNames(view);
-  /** Whom an attacker attacks: a player, or a planeswalker or battle named
-   * even after it has left the battlefield. */
-  const attackLabel = (seat: number, at?: { id?: string; oracle_id: string }) => {
+  const bearers = new Set([f.player, ...opponentsOf(view)].map((seat) => seat.ring_bearer));
+  const attackLabel = (seat: number, at?: TableObject["attacking_permanent"]) => {
     const who = seat ? seatName(view, seat) : "you";
     if (!at) return `Attacking ${who}`;
-    return at.id ? `Attacking ${nameOf(at.id)} (${who})` : `Attacking ${s.cards[at.oracle_id]?.name ?? "a permanent"} (${who}), which has left`;
+    return at.id ? `Attacking ${nameOf(at.id)} (${who})` : `Attacking ${at.name} (${who}), which has left`;
   };
   const attachments = new Map<string, string[]>();
   for (const id of f.zones.battlefield) {
@@ -201,7 +187,7 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
   function card(id: string): PlayCard {
     const obj = f.objects[id], tc = s.cards[obj.oracle_id], zone = zoneOf.get(id)!;
     const onField = zone === "battlefield";
-    const counters = Object.entries(obj.counters).map(([key, value]) => counterBadge(key, value, options.playing && onField));
+    const counters = Object.entries(obj.counters).map(([key, value]) => counterBadge(key, value, onField));
     const marks: PlayBadge[] = [];
     const tax = taxMark(obj);
     if (tax) marks.push(tax);
@@ -212,7 +198,7 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
     if (obj.foretold) marks.push(foretoldMark(obj.foretold.turn, f.turn !== obj.foretold.turn || f.active !== obj.foretold.seat));
     if (onField && obj.damage) marks.push(damageBadge(obj.damage));
     if (onField && obj.blocking) marks.push(blockingBadge(obj.blocking.map(nameOf)));
-    const bearer = onField && playerState(view, obj.controller).ring_bearer === id;
+    const bearer = onField && bearers.has(id);
     if (bearer) marks.push(RING_BEARER);
     const down = onField && obj.face_down;
     const faces = down ? null : facePair(playFaces(tc), obj.face);
@@ -260,7 +246,7 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
       ...(onField && obj.phased_out ? { phasedOut: true } : {}),
       // Identical permanents group, tapped or not (the tapped ones lie turned
       // over the rest, game-ui tappedParts), attackers apart from the rest whichever
-      // seat each attacks (the stack's badge counts each) but apart by planeswalker or battle; anything attached, a commander, a card
+      // seat each attacks (the stack's badge counts each) but apart by targeted permanent; anything attached, a commander, a card
       // with set power/toughness or a face-down card (a group would tell the
       // cards are the same) stays on its own. The key is a structured tuple,
       // so no free-text name can collide with another field.
@@ -306,27 +292,6 @@ export function seatOf(id: string): number | null {
 export function commandersOf(view: PlaytestView): string[] {
   const f = view.session.frame;
   return Object.keys(f.objects).filter((id) => f.objects[id].role === "commander");
-}
-/** What dealing combat damage now would do to a seat, as the server worked
- * it out by dealing it to a copy of the table (so it never disagrees with
- * the result): the life left, the damage dealt and the commander damage
- * added; or why combat damage would be refused. Null when nothing attacks
- * this seat. */
-export function combatPreview(view: PlaytestView, seat: number):
-  { life: number; damage: number; commander: { id: string; value: number }[] } | { refused: string } | null {
-  const f = view.session.frame, outcome = view.computed.combat;
-  if (!outcome || !f.zones.battlefield.some((id) => f.objects[id].attacking === seat)) return null;
-  if ("refused" in outcome) return { refused: outcome.refused };
-  // Your own commander under a dummy's control counts against you.
-  const o = seat === 0 ? { life: f.life, commander_damage: f.player?.commander_damage ?? {} } : opponentsOf(view)[seat - 1];
-  if (!o) return null;
-  const after = seat === 0 ? { life: outcome.life, commander_damage: outcome.commander_damage ?? {} } : outcome.opponents[seat - 1];
-  if (!after) return null;
-  const commander = Object.entries(after.commander_damage).flatMap(([id, value]) => {
-    const added = value - (o.commander_damage[id] ?? 0);
-    return added > 0 ? [{ id, value: added }] : [];
-  });
-  return { life: after.life, damage: o.life - after.life, commander };
 }
 /** A seat's name in a pill: "Opponent 3" reads "Opp 3". */
 const pillName = (name: string) => name.replace(/^Opponent\b/, "Opp");
@@ -377,8 +342,9 @@ export function buildModel(view: PlaytestView, options: ModelOptions): PlayTable
   // A face-down commander is still that commander for its damage tally, but
   // other players see only its public label until it turns face up (CR 708.5).
   const shown = publicNames(view);
-  const commanderName = (id: string) => f.objects[id].face_down && f.zones.battlefield.includes(id)
-    ? shown(id) : faceOf(view.session.cards[f.objects[id].oracle_id], 0).name;
+  const commanderName = (id: string) => f.objects[id].face_down
+    ? (f.zones.battlefield.includes(id) ? shown(id) : "Face-down commander")
+    : faceOf(view.session.cards[f.objects[id].oracle_id], 0).name;
   /** Commander damage on a player, each commander on its own: partners never
    * add up (CR 903.10a, 702.124). The side's commanders always show on other
    * players; any other shows once it has dealt some, or on its owner while
@@ -412,15 +378,6 @@ export function buildModel(view: PlaytestView, options: ModelOptions): PlayTable
       { key: "initiative", short: "Initiative", label: seat ? `${p.name} has the initiative` : "You have the initiative", icon: "initiative" as const, active: p.initiative },
     ];
   };
-  const incomingOn = (seat: number): PlaySeat["incoming"] => {
-    const preview = options.playing ? combatPreview(view, seat) : null;
-    return preview && ("refused" in preview ? preview : {
-      life: preview.life,
-      damage: preview.damage,
-      commander: preview.commander.map(({ id, value }) => ({ ...commanderDamageBadge(`${DAMAGE_KEY}${id}`, commanderName(id), value),
-        label: `${value} commander damage from ${commanderName(id)} on combat damage`, tone: "bad" as const })),
-    });
-  };
   // The companion zone stays a destination once the deck has a companion.
   const smallZones = (seat: number, suffix: string): PlayZone[] => (["command", "companion"] as const)
     .filter((zone) => zone === "command" || hasCompanion(view, seat))
@@ -437,7 +394,7 @@ export function buildModel(view: PlaytestView, options: ModelOptions): PlayTable
   // Every other player, you among them while another seat's side shows.
   const others = [0, ...opponentsOf(view).map((_, i) => i + 1)].filter((seat) => seat !== side);
   const opponents: PlaySeat[] = others.map((seat) => {
-    const p = playerState(view, seat), live = options.playing && p.defeated_turn === null;
+    const p = playerState(view, seat), live = p.defeated_turn === null;
     return {
       id: seatId(seat),
       name: p.name,
@@ -449,19 +406,18 @@ export function buildModel(view: PlaytestView, options: ModelOptions): PlayTable
       pool: { mana: p.mana },
       damage: damageOn(seat, live),
       designations: designations(seat),
-      cards: options.playing ? roots.filter((id) => f.objects[id].controller === seat).map(card) : [],
+      cards: roots.filter((id) => f.objects[id].controller === seat).map(card),
       // Another board can be shown at full size: its battlefield, and its own
       // command zones in the rail (public, CR 408.2; ids no drop accepts).
-      ...(options.playing ? { battlefield: lanes(seat), zones: smallZones(seat, `:${seatId(seat)}`) } : {}),
+      battlefield: lanes(seat), zones: smallZones(seat, `:${seatId(seat)}`),
       hint: String(seat),
       attackers: attackersOn(seat),
-      incoming: incomingOn(seat),
       out: p.defeated_turn === null ? null
         : { label: `${p.name}, out on turn ${p.defeated_turn}`, short: `${pillName(p.name)}, out T${p.defeated_turn}` },
       ...(f.active === seat ? { active: true } : {}),
     };
   });
-  const battlefield: PlayLane[][] = options.playing ? lanes(side) : [];
+  const battlefield = lanes(side);
   const mine = (zone: Zone) => ownedIds(view, zone, side);
   const top = (zone: Zone) => {
     const ids = mine(zone);
@@ -472,7 +428,7 @@ export function buildModel(view: PlaytestView, options: ModelOptions): PlayTable
   // The top card is public while played revealed or just revealed (the
   // server retires a one-off reveal on the next action); a look in progress
   // shows the back, since those cards are out in the strip.
-  const revealed = options.playing && !options.looking && !!library.length &&
+  const revealed = !options.looking && !!library.length &&
     (me.top_revealed || f.revealed === library[0]);
   return withPlayerAttachments({
     player: {
@@ -481,15 +437,14 @@ export function buildModel(view: PlaytestView, options: ModelOptions): PlayTable
       name: me.name,
       ...commanderOf(side),
       life: me.life,
-      counters: counters(side, options.playing),
+      counters: counters(side, true),
       keywords: me.keywords.map(playerKeywordBadge),
       // Kept by hand: the playtester never empties a pool (CR 106.4 is the player's to apply).
       pool: { mana: me.mana },
       designations: designations(side),
       zones: smallZones(side, ""),
-      damage: damageOn(side, options.playing),
+      damage: damageOn(side, true),
       attackers: attackersOn(side),
-      incoming: incomingOn(side),
       ...(side ? { tone: side } : {}),
       ...(f.active === side ? { active: true } : {}),
     },
@@ -506,10 +461,9 @@ export function buildModel(view: PlaytestView, options: ModelOptions): PlayTable
       { id: "exile", label: "Exile", count: mine("exile").length, top: top("exile") },
       { id: "library", label: "Library", count: library.length,
         top: revealed ? card(library[0]!) : null, revealed,
-        dragId: options.playing && !options.looking ? library[0] ?? null : null },
+        dragId: !options.looking ? library[0] ?? null : null },
     ] satisfies PlayPile[]).map((pile) => (side ? { ...pile, seat: seatId(side) } : pile)),
-    stack: options.playing ? { id: "stack", label: "Stack", cards: f.zones.stack.map(card) } : null,
-    handReveal: options.playing ? "peek" : "full",
+    stack: { id: "stack", label: "Stack", cards: f.zones.stack.map(card) },
     ...(f.effects?.length ? { effects: effectsOf(view) } : {}),
   });
 }

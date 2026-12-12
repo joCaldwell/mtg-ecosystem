@@ -13,6 +13,7 @@ export const validatorTypes = {
   command: 'CommandEnvelope', stream: 'StreamPage', submission: 'SubmissionResult',
   execution: 'CommandExecution', manifest: 'PublicManifest',
   resume: 'SeatResume', bootstrap: 'SeatBootstrap',
+  draft_check_request: 'DraftCheckRequest', draft_check: 'DraftCheckResponse',
   payment_advice_request: 'PaymentAdviceRequest', payment_advice: 'PaymentAdviceResponse',
   autopilot_request: 'AutopilotRequest', autopilot: 'AutopilotResult',
   presentation_descriptor: 'PresentationDescriptor', presentation: 'PresentationArtifact', client_config: 'ClientConfig',

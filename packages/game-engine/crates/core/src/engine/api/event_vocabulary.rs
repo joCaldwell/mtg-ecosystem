@@ -182,6 +182,9 @@ pub enum ProposedEvent {
     /// CR 121.2, 121.4, 903.9b: attempt exactly one card draw.
     DrawAttempt {
         player: PlayerId,
+        /// CR 614.5: replacements already applied to this draw's ancestors.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        inherited: Vec<ReplacementKey>,
     },
     /// Clear damage facts on the specified incarnations. A state-based check
     /// expires the since-check fact while leaving numeric damage marked.

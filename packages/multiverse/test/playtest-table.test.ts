@@ -16,8 +16,6 @@ const cards: Record<string, TableCard> = {
   instant: { oracle_id: "instant", name: "Test Instant", type_line: "Instant", faces: [] },
   sorcery: { oracle_id: "sorcery", name: "Test Sorcery", type_line: "Sorcery", faces: [] },
   land: { oracle_id: "land", name: "Test Land", type_line: "Land", faces: [] },
-  battle: { oracle_id: "battle", name: "Test Battle", type_line: "Battle — Siege", faces: [] },
-  foretell: { oracle_id: "foretell", name: "Test Foretell", type_line: "Instant", oracle_text: "Test text.\nForetell {1}{R}", faces: [] },
 };
 
 function object(id: string, oracle_id: string, extra: Partial<TableObject> = {}): TableObject {
@@ -43,7 +41,7 @@ function table(objects: TableObject[], zones: Partial<Frame["zones"]>, opponents
       },
       past: [], future: [], log: [], ui: { selected: [], pinned: null, viewer: null, draft: { text: "", oracle_id: null, request_id: "r" } },
     },
-    computed: { counts: {} as never, bottom_required: 0, can_keep: false, can_mulligan: false, can_undo: false, can_redo: false, seats: [] },
+    computed: { counts: {} as never, can_undo: false, can_redo: false },
   } as PlaytestView;
 }
 
@@ -58,11 +56,11 @@ function recorder(view: PlaytestView, shown = 0, side = 0, host: Partial<TableHo
     openToken: (seat) => opened.push(`token ${seat}`),
     askAttack: (ids, seat) => opened.push(`attack ${seat}: ${ids.join(" ")}`),
     chooseDeck: (seat) => opened.push(`deck ${seat}`),
-    ...host,
+    tapAttackers: DEFAULT_TOGGLES.tapAttackers, ...host,
   }, shown, side);
   return { play, sent, opened };
 }
-const options: ModelOptions = { playing: true, drawn: [], bottomRequired: 0 };
+const options: ModelOptions = { drawn: [] };
 
 test("an attachment chain renders every link under its host", () => {
   // A is attached to B, and B to C.
@@ -99,11 +97,13 @@ test("F, X and +/- over a selection are one batch each, with a counter kind per 
   ]);
 });
 
-test("drop targets need adapter approval: hand only before keep, companion only when the deck has one", () => {
+test("opening choices leave table moves available, including the companion zone when present", () => {
   const view = table([object("h1", "creature"), object("h2", "creature")], { hand: ["h1", "h2"] });
   view.session.frame.opening.stage = "choosing" as never;
-  const opening = recorder(view).play.adapter;
-  assert.equal(opening.canDrop!(["h1"], { zone: "battlefield", before: null }), false);
+  const { play: { adapter: opening }, sent } = recorder(view);
+  opening.activate("h1", "hand", "click", true);
+  assert.deepEqual(sent, [{ type: "bottom", ids: ["h1"] }]);
+  assert.equal(opening.canDrop!(["h1"], { zone: "battlefield", before: null }), true);
   assert.equal(opening.canDrop!(["h2"], { zone: "hand", before: "h1" }), true);
   const playing = recorder(table([object("h1", "creature")], { hand: ["h1"] })).play.adapter;
   assert.equal(playing.canDrop!(["h1"], { zone: "companion", before: null }), false);
@@ -165,18 +165,18 @@ test("a face-down permanent is a numbered 2/2 that shows its real face only to y
   ]);
 });
 
-test("Foretell: offered for printed foretell in hand; foretold, the card shows a back, its face only in the preview, and its mark", () => {
-  const view = table([object("f", "foretell"), object("i", "instant"), object("x", "foretell", { face_down: true, foretold: { turn: 1, seat: 0 } })],
-    { hand: ["f", "i"], exile: ["x"] });
+test("any hand card can be exiled face down with or without a Foretell mark", () => {
+  const view = table([object("i", "instant"), object("x", "instant", { face_down: true, foretold: { turn: 1, seat: 0 } })],
+    { hand: ["i"], exile: ["x"] });
   const { play, sent } = recorder(view);
-  const menu = (id: string) => play.adapter.menu({ id, ids: [id], group: [id], zone: "hand" });
-  assert.ok(!menu("i").some((item) => item.id === "foretell"));
-  menu("f").find((item) => item.id === "foretell")!.onSelect!();
-  assert.deepEqual(sent, [{ type: "move", ids: ["f"], zone: "exile", row: undefined, index: undefined, intent: "foretell" }]);
+  const menu = play.adapter.menu({ id: "i", ids: ["i"], group: ["i"], zone: "hand" });
+  for (const id of ["foretell", "exile-down"]) menu.find((item) => item.id === id)!.onSelect!();
+  const move = { type: "move", ids: ["i"], zone: "exile", row: undefined, index: undefined };
+  assert.deepEqual(sent, [{ ...move, intent: "foretell" }, { ...move, face_down: true }]);
   const x = cardMaker(view, options)("x");
   // Foretold this turn, it is cast from the next (CR 702.143a): the mark is not lit yet.
   assert.deepEqual([x.faceDown, x.face.name, x.hiddenFace?.name, x.marks?.map((m) => [m.short, m.tone])],
-    [true, "Face-down card", "Test Foretell", [["Foretold", "neutral"]]]);
+    [true, "Face-down card", "Test Instant", [["Foretold", "neutral"]]]);
 });
 
 test("double-click and Play/Cast carry the intent: lands are played, spells go to the stack and resolve to the graveyard", () => {
@@ -266,7 +266,7 @@ test("the log reads by turn with each turn's counts and hides undone steps", () 
   s.frame.turn = 2;
   s.frame.step = 4;
   s.log = [
-    { step: 1, turn: 0, seat: 0, kind: "mulligan", value: 2, count: 6 },
+    { step: 1, turn: 0, seat: 0, kind: "mulligan", value: 2 },
     { step: 1, turn: 0, seat: 0, kind: "keep", value: 6, count: 1, private: true },
     { step: 2, turn: 1, seat: 0, kind: "land", cards: ["creature"], count: 1, from: "hand", to: "battlefield" },
     { step: 3, turn: 2, seat: 0, kind: "draw", cards: ["walker"], count: 1, from: "library", to: "hand", private: true },
@@ -277,7 +277,7 @@ test("the log reads by turn with each turn's counts and hides undone steps", () 
     { step: 4, turn: 2, seat: 1, kind: "draw", count: 2, from: "library", to: "hand", private: true },
   ];
   assert.deepEqual(logTurns(s).map((t) => [t.label, t.counts, t.lines.map((l) => l.text)]), [
-    ["Opening hand", { drawn: 0, lands: 0, spells: 0 }, ["Mulliganed to 6", "Kept 6, bottomed a card"]],
+    ["Opening hand", { drawn: 0, lands: 0, spells: 0 }, ["Mulliganed", "Kept 6, bottomed a card"]],
     ["Turn 1", { drawn: 0, lands: 1, spells: 0 }, ["Played Test Creature"]],
     // A private draw reads as a count, even to its owner.
     ["Turn 2", { drawn: 3, lands: 0, spells: 1 }, ["Drew a card", "Cast Test Walker", "Opponent 1 drew 2 cards"]],
@@ -321,23 +321,21 @@ test("dragging permanents onto a seat marks them attacking it; the table judges 
   assert.equal(play.adapter.canDrop!(["bear"], { zone: "player" }), false);
   assert.equal(play.adapter.canDrop!(["bear"], at(3)), false, "a player marked out is out of the game");
   play.adapter.move(["bear", "animated"], at(2));
-  assert.deepEqual(sent, [{ type: "attack", ids: ["bear", "animated"], defender: 2 }]);
+  assert.deepEqual(sent, [{ type: "attack", ids: ["bear", "animated"], defender: 2, tap: true }]);
   // The menu offers the same, by seat, without the defeated player.
   const menu = play.adapter.menu({ id: "bear", ids: ["bear"], group: ["bear"], zone: "battlefield" });
   const attack = menu.find((item) => item.id === "attack");
-  assert.deepEqual(attack?.items?.map((item) => item.label), ["Opponent 1", "Opponent 2"]);
+  assert.deepEqual(attack?.items?.slice(0, 2).map((item) => item.label), ["Opponent 1", "Opponent 2"]);
   // An opponent's permanent can be taken back; yours can be given away.
   assert.ok(play.adapter.menu({ id: "lent", ids: ["lent"], group: ["lent"], zone: "battlefield" }).some((item) => item.id === "take-control"));
   assert.deepEqual(menu.find((item) => item.id === "control")?.items?.map((item) => item.label), ["Opponent 1", "Opponent 2"]);
 });
-test("attackers show their defender, seats count them, and combat damage reads in the log", () => {
+test("seats count attackers and track manual life and commander damage edits", () => {
   const view = table([
     object("bear", "creature", { tapped: true, attacking: 2, power: "3", toughness: "3" }),
     object("cmdr", "creature", { role: "commander", tapped: true, attacking: 2, power: "5", toughness: "5" }),
     object("theirs", "creature", { controller: 1, owner: 1, token: true }),
   ], { battlefield: ["bear", "cmdr", "theirs"] }, [opponent(1), opponent(2, { life: 33, commander_damage: { cmdr: 16 } })]);
-  // The server deals combat damage to a copy and sends the outcome.
-  view.computed.combat = { life: 40, commander_damage: {}, opponents: [{ life: 40, commander_damage: {} }, { life: 25, commander_damage: { cmdr: 21 } }] };
   const model = buildModel(view, options);
   assert.deepEqual(model.battlefield.flat().flatMap((lane) => lane.cards).map((c) => c.id), ["bear", "cmdr"]);
   const [one, two] = model.opponents!;
@@ -347,28 +345,17 @@ test("attackers show their defender, seats count them, and combat damage reads i
   // Each attacker wears its seat's number in that seat's colour.
   assert.deepEqual(cardMaker(view, options)("bear").attack, { seat: "opponent:2", short: "→ 2", label: "Attacking Opponent 2", tone: 2 });
   assert.deepEqual(model.opponents!.map((seat) => seat.tone), [1, 2]);
-  // The seat previews what combat damage would do: 33 → 25 · 8 damage, +5 commander damage.
-  assert.equal(one.incoming, null);
-  const incoming = two.incoming as unknown as { life: number; damage: number; commander: { short: string; value?: number }[] };
-  assert.deepEqual([incoming.life, incoming.damage], [25, 8]);
-  assert.deepEqual(incoming.commander.map((b) => [b.short, b.value]), [["Test Creature", 5]]);
   // A face-down commander keeps its tally but shows only its public label.
   view.session.frame.objects.cmdr.face_down = true;
   const hidden = buildModel(view, options).opponents![1]!;
-  const named = JSON.stringify([hidden.incoming, hidden.damage]);
+  const named = JSON.stringify(hidden.damage);
   assert.ok(named.includes("Face-down 1") && !named.includes("Test Creature"), named);
   assert.deepEqual(hidden.damage.map((b) => [b.key, b.value]), [["damage:cmdr", 16]]);
   view.session.frame.objects.cmdr.face_down = false;
-  // A refusal shows as the server words it, on every attacked seat.
-  view.computed.combat = { refused: "Set Test Creature's power before combat damage" };
-  assert.deepEqual(buildModel(view, options).opponents!.map((seat) => seat.incoming),
-    [null, { refused: "Set Test Creature's power before combat damage" }]);
   const { play, sent } = recorder(view);
-  play.combatDamage();
-  assert.deepEqual(sent, [{ type: "combat-damage" }]);
   // Choosing the count already seated is still sent: it is the next game's count.
   play.setOpponents(2);
-  assert.deepEqual(sent.splice(1), [{ type: "opponents", count: 2 }]);
+  assert.deepEqual(sent, [{ type: "opponents", count: 2 }]);
   // Commander damage on a seat is its own tally.
   play.adapter.adjustPlayer!("damage:cmdr", 1, "opponent:2");
   play.adapter.adjustPlayer!("poison", 1, "opponent:2");
@@ -380,10 +367,6 @@ test("attackers show their defender, seats count them, and combat damage reads i
   ]);
   const line = (entry: Partial<LogEntry>) => lineText(describe(view.session, { step: 1, turn: 3, seat: 0, ...entry } as LogEntry));
   assert.equal(line({ kind: "attack", target: 2, cards: ["creature", "walker"] }), "Attacked Opponent 2 with Test Creature, Test Walker");
-  assert.equal(line({ kind: "combat-damage", target: 2, value: 7, cards: ["creature"], amounts: [5] }),
-    "Dealt 7 combat damage to Opponent 2, commander damage: Test Creature 5");
-  assert.equal(line({ kind: "combat-damage", target: 2, value: 7, cards: ["creature"], amounts: [5], private: true }),
-    "Dealt 7 combat damage to Opponent 2, 5 of it commander damage");
   assert.equal(line({ kind: "defeat", target: 2, name: "commander" }), "Opponent 2 lost the game to 21 commander damage");
   assert.equal(line({ kind: "control", target: 1, cards: ["creature"] }), "Gave control of Test Creature to Opponent 1");
   assert.equal(line({ kind: "token", target: 1, cards: ["creature"], count: 1 }), "Created Test Creature for Opponent 1");
@@ -522,7 +505,7 @@ test("a draw's Undo undoes the draw, never an edit that landed after it", async 
   assert.deepEqual(raced.posted.map((a) => a.type), ["draw", "next-turn"]);
 });
 test("the bar's phase track: Space steps, drawing into Draw and untapping on Untap while those toggles are on; Next turn follows End", () => {
-  const on = DEFAULT_TOGGLES, quiet = { untap: false, draw: false, skip: false }, skip = { ...on, skip: true };
+  const on = DEFAULT_TOGGLES, quiet = { ...on, untap: false, draw: false, skip: false }, skip = { ...on, skip: true };
   assert.deepEqual(stepForward("untap", on), { type: "phase", phase: "upkeep" });
   assert.deepEqual(stepForward("upkeep", on), { type: "phase", phase: "draw", draw: true });
   assert.deepEqual(stepForward("upkeep", quiet), { type: "phase", phase: "draw" });
@@ -544,7 +527,7 @@ test("the bar's phase track: Space steps, drawing into Draw and untapping on Unt
   // Toggles default on, skip off, from nothing or anything unreadable.
   assert.deepEqual(decodeToggles(null), on);
   assert.deepEqual(decodeToggles("{"), on);
-  assert.deepEqual(decodeToggles('{"draw":false,"skip":true}'), { untap: true, draw: false, skip: true });
+  assert.deepEqual(decodeToggles('{"draw":false,"skip":true}'), { ...on, draw: false, skip: true });
 });
 
 test("a recorded effect reaches the shared Effects panel and marks, lit from its source card", () => {
@@ -571,15 +554,17 @@ test("a drop on an attacker blocks it, the blocker names it, and marked damage s
   assert.deepEqual(sent, [{ type: "block", ids: ["b"], attackers: ["x"] }, { type: "damage", ids: ["b"], delta: 1 }]);
   assert.deepEqual(cardMaker(view, options)("c").marks!.map((m) => m.label), ["Damage marked", "Blocking Test Creature"]);
 });
-test("creatures attack a planeswalker by menu or drop, a battle for the protector the player picks, and name one that has left", () => {
-  const view = table([object("bear", "creature"), object("w", "walker", { controller: 1 }), object("bt", "battle", { controller: 1 }),
-    object("z", "creature", { attacking: 1, attacking_permanent: { oracle_id: "walker" } })], { battlefield: ["bear", "w", "bt", "z"] }, [opponent(1)]);
-  const { play, sent } = recorder(view);
-  const attack = play.adapter.menu({ id: "bear", ids: ["bear"], group: ["bear"], zone: "battlefield" }).find((item) => item.id === "attack")!;
-  assert.deepEqual(attack.items!.map((item) => item.label), ["Opponent 1", "Test Walker (Opponent 1)", "Test Battle — Opponent 1 protects"]);
-  play.adapter.move(["bear"], { zone: "battlefield", card: "w" });
-  assert.deepEqual(sent, [{ type: "attack", ids: ["bear"], defender: 1, permanent: "w" }]);
-  assert.equal(cardMaker(view, options)("z").attack!.label, "Attacking Test Walker (Opponent 1), which has left");
+test("a permanent can attack any other permanent with tapping switched off", () => {
+  const view = table([object("bear", "creature"), object("land", "land", { row: "lands" }), object("down", "instant", { controller: 1, face_down: true })],
+    { battlefield: ["bear", "land", "down"] }, [opponent(1)]);
+  const { play, sent } = recorder(view, 0, 0, { tapAttackers: false });
+  const menu = play.adapter.menu({ id: "land", ids: ["land"], group: ["land"], zone: "battlefield" });
+  menu.find((item) => item.id === "ring-bearer")!.onSelect!();
+  menu.find((item) => item.id === "attack")!.items!.find((item) => item.id === "attack-bear")!.onSelect!();
+  play.adapter.move(["land"], { zone: "battlefield", card: "down" });
+  assert.deepEqual(sent, [{ type: "ring-bearer", seat: 0, id: "land" },
+    { type: "attack", ids: ["land"], defender: 0, permanent: "bear" },
+    { type: "attack", ids: ["land"], defender: 1, permanent: "down" }]);
 });
 test("a card's printed abilities go on the stack, where one shows its source and copies or resolves as an ability", () => {
   const elf = { oracle_id: "elf", name: "Test Elf", faces: [], oracle_text: "Landfall — Whenever a land enters, draw a card.\n{T}: Add {G}. (Reminder.)" };

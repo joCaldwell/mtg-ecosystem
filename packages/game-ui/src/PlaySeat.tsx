@@ -71,8 +71,7 @@ export function PlaySeatView({ seat, width, lit = false, self = false, shown: sh
   const setLife = typeof seat.life === 'number' ? adapter.setLife : undefined;
   const shown = [...seat.counters, ...seat.damage].filter((badge) => !amountIsZero(badge.value));
   const active = seat.designations.filter((d) => d.active);
-  const attackers = seat.attackers ?? 0, incoming = seat.incoming;
-  const outcome = incoming && 'life' in incoming ? incoming : null, refused = incoming && 'refused' in incoming ? incoming.refused : null;
+  const attackers = seat.attackers ?? 0;
   // The host's offer, such as this player as a target; the viewer's own act.
   const candidate = host.candidate?.(seat.id) ?? null;
   // Candidates on a board the field does not show: the chip shows it.
@@ -100,7 +99,7 @@ export function PlaySeatView({ seat, width, lit = false, self = false, shown: sh
   function openMenu(element: HTMLElement, x: number, y: number) { setPanel(null); setMenu({ x, y, element }); }
   const step = (delta: 1 | -1) => setLife && <button type="button" className={styles.step} aria-label={`${seat.name} ${delta < 0 ? 'loses' : 'gains'} one life`}
     onClick={() => setLife(Number(seat.life) + delta, handle)}><PlayIcon name={delta < 0 ? 'minus' : 'plus'} /></button>;
-  const marks = outcome || refused || shown.length > 0 || active.length > 0 || poolHeld(seat.pool);
+  const marks = shown.length > 0 || active.length > 0 || poolHeld(seat.pool);
   // The commander follows the name, quieter; the line ellipsizes as one.
   const named = <>{seat.name}{seat.acting && <span className={styles.acting}>Acting</span>}{seat.commander && <span className={styles.commander} data-play-commander="">{seat.commander}</span>}</>;
   return <section ref={drop.ref} className={styles.seat} style={tone} aria-label={seat.name} data-play-seat={seat.id} data-play-keep=""
@@ -154,14 +153,6 @@ export function PlaySeatView({ seat, width, lit = false, self = false, shown: sh
         {keywords.map((badge) => <PlayBadgeView key={badge.key} badge={badge} className={styles.counter} />)}
       </div>}
       {marks && <div className={styles.chips} role="group" aria-label={`${seat.name}: counters`}>
-        {/* What combat damage would do: the damage, the life it leaves and
-            the commander damage it adds; or why it would be refused. */}
-        {outcome && <span className={styles.incoming} title={`Combat damage: ${outcome.damage} to ${seat.name}, leaving ${outcome.life} life`}>
-          <span aria-hidden="true" className={styles.incomingShown}><PlayIcon name="attack" />{outcome.damage}<span>→</span>{outcome.life}</span>
-          <span className={styles.hidden}>{outcome.damage} damage, leaving {outcome.life} life</span>
-        </span>}
-        {outcome?.commander.map((badge) => <span key={badge.key} className={styles.incoming} title={badge.label}>+{badge.value} {badge.short}</span>)}
-        {refused && <span className={styles.refused} title={refused}>{refused}</span>}
         {/* The viewer's own step on hover and toggle off with a click; every
             counter and designation is also in the panel, by keyboard too. */}
         {/* An icon stands for its counter's name, which stays its label. */}

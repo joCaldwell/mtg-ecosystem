@@ -181,11 +181,16 @@ impl Composer {
                     value: decode_number(action, &upper),
                 }
             }
-            Shape::CombatDistribute { groups, .. } => combat_allocation_to_blockers(groups),
+            Shape::CombatDistribute {
+                default_amounts, ..
+            } => Answer::Distribute {
+                amounts: default_amounts.clone(),
+            },
             Shape::Distribute {
                 total,
                 buckets,
                 gates,
+                ..
             } => {
                 let mut amounts = vec![];
                 let mut remaining = total.clone();
