@@ -4,6 +4,8 @@ use mtg_contracts::kir::{Tiers, definition_tiers};
 use mtg_core::testkit::*;
 use mtg_witness::{exec, record, run_cases, setup};
 
+const DRAGON_TEMPEST: &str = record!("b9bacb46-fd1d-459b-81c2-d7d08fe73848");
+const STONEHOOF_CHIEFTAIN: &str = record!("241d00bf-3301-4385-b559-d50565603dcc");
 const FALTER: &str = record!("d4b50749-a016-4aff-8d70-a1707cabf57b");
 const COSMOTRONIC_WAVE: &str = record!("079ac521-9414-46c1-acd9-2ff2ff047d22");
 const HERO_OF_OXID_RIDGE: &str = record!("f18799c4-ec54-4435-be51-03ea25809289");
@@ -63,6 +65,20 @@ fn keywords(g: &Game, id: ObjectId) -> Vec<KeywordAbility> {
 #[test]
 fn continuous_layers_expiry_land_allowance_protection_and_lieutenants() {
     run_cases(&[
+        (
+            "only the entering flyer gains haste until cleanup",
+            &[DRAGON_TEMPEST],
+            "0B Dragon Tempest; 0H Storm Crow; 0B Storm Crow; 0B Island*2",
+            "play 1 pay=3,4 check; chk has_kw 1=haste; chk no_kw 2=haste; next_turn",
+            "no_kw 1=haste",
+        ),
+        (
+            "only the attacking Bear gains both keywords until cleanup",
+            &[STONEHOOF_CHIEFTAIN],
+            "0B Stonehoof Chieftain; 0B Grizzly Bears*2",
+            "atk 1->1; to Blockers; chk kw 1=trample,indestructible; chk kw 2=-; blk -; next_turn",
+            "kw 1=-",
+        ),
         (
             "sylvan awakening expires at creator next turn",
             &[SYLVAN_AWAKENING],
