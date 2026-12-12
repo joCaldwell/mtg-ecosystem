@@ -64,6 +64,7 @@ $.state.effects[].duration.turn: number
 $.state.effects[].duration.until: string
 $.state.effects[].id: number
 $.state.effects[].kind {affects,effect,from,instead,to}
+$.state.effects[].kind {affects,effect,restriction}
 $.state.effects[].kind {effect,target}
 $.state.effects[].kind.affects {filter,objects,scope}
 $.state.effects[].kind.affects {filter,scope}
@@ -83,6 +84,9 @@ $.state.effects[].kind.from {zone}
 $.state.effects[].kind.from.zone: string
 $.state.effects[].kind.instead {to}
 $.state.effects[].kind.instead.to: string
+$.state.effects[].kind.restriction {attack_player}
+$.state.effects[].kind.restriction.attack_player {player}
+$.state.effects[].kind.restriction.attack_player.player: number
 $.state.effects[].kind.target {card,incarnation}
 $.state.effects[].kind.target.card: number
 $.state.effects[].kind.target.incarnation: number

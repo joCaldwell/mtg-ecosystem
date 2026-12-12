@@ -521,7 +521,12 @@ fn perform_step(
             let attacking = txn.evaluated_entry_attack(&task, attacking)?;
             let quantities = players
                 .into_iter()
-                .map(|creator| (creator, amount.clone(), attacking))
+                .map(|creator| super::operands::Creation {
+                    creator,
+                    count: amount.clone(),
+                    attacking,
+                    member: None,
+                })
                 .collect();
             perform_tokens(txn, &task, quantities, token, tapped, block)
         }
@@ -533,7 +538,7 @@ fn perform_step(
 pub(super) fn perform_tokens(
     txn: &mut RulesTxn,
     task: &Task,
-    quantities: Vec<(PlayerId, Quantity, Option<EntryAttack>)>,
+    quantities: Vec<super::operands::Creation>,
     token: &kir::TokenSpec,
     tapped: bool,
     block: u32,
@@ -543,6 +548,16 @@ pub(super) fn perform_tokens(
         amount: Some(Quantity::zero()),
         ..StepResult::default()
     };
+    let distributed =
+        matches!(token, kir::TokenSpec::Copy { .. }) && txn.player_action_scope(task)?.is_some();
+    let (members, quantities): (Vec<_>, Vec<_>) = quantities
+        .into_iter()
+        .filter(|c| c.count > Quantity::zero())
+        .map(|c| (c.member, (c.creator, c.count, c.attacking)))
+        .unzip();
+    if quantities.is_empty() {
+        return txn.complete_evaluated(task, Some(performed), [empty]);
+    }
     // CR 111.1, 608.2b, 707.2: a copy reads its original as the step is
     // performed; a target or chosen original that left, or a target that
     // became illegal, is not copied. CR 608.2h, 400.7: an original a
@@ -557,10 +572,21 @@ pub(super) fn perform_tokens(
             exceptions,
         } => {
             use mtg_contracts::kir::Ref;
-            if quantities.len() != 1 {
+            if quantities.len() != 1
+                && !(distributed
+                    && quantities
+                        .iter()
+                        .all(|(creator, _, _)| *creator == quantities[0].0))
+            {
                 return Err("token copy names one creator".into());
             }
             let object = match original {
+                // CR 113.7a, 608.2h: an activation that exiled its source
+                // still copies the card as it last existed in its graveyard.
+                Ref::Source => Some(
+                    txn.source_facts(txn.entry(txn.kernel_root()?.stack_id)?)?
+                        .object,
+                ),
                 Ref::EventObject { role } => txn
                     .entry(txn.kernel_root()?.stack_id)?
                     .kind
@@ -616,9 +642,11 @@ pub(super) fn perform_tokens(
     // creations (CR 603.12: "When you do" reads the first).
     let mut result = performed;
     for (occurrence, actual) in &actuals {
-        let Some(creation) = actual.creation.as_ref() else {
+        let Some(creation) = crate::engine::resolution_triggers::created_by(actual) else {
             continue;
         };
+        // CR 614.16: the final path component indexes the simultaneous
+        // proposals, even when an ordered payment precedes the group.
         if !result.events.contains(occurrence) {
             result.events.push(occurrence.clone());
         }
@@ -637,13 +665,35 @@ pub(super) fn perform_tokens(
                 public_card: None,
                 last_known: None,
             }));
+        if distributed {
+            let index = if members.len() == 1 {
+                0
+            } else {
+                *occurrence
+                    .path
+                    .last()
+                    .ok_or("missing creation occurrence")? as usize
+            };
+            let ordinal = members
+                .get(index)
+                .copied()
+                .flatten()
+                .ok_or("missing creation member")?;
+            let mut member = task.clone();
+            member.iterations.push(ordinal);
+            super::operands::record_evaluated_result(txn, &member, result)?;
+            result = StepResult {
+                amount: Some(Quantity::zero()),
+                ..StepResult::default()
+            };
+        }
     }
     if actuals.is_empty() {
         return txn.complete_evaluated(task, Some(result), [empty]);
     }
     txn.complete_evaluated(
         task,
-        Some(result),
+        (!distributed).then_some(result),
         actuals
             .into_iter()
             .map(|(_, actual)| InstructionOutcome::Effect {

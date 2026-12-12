@@ -954,6 +954,14 @@ impl Node {
                 && distributes_player_actions(*var, body))
     }
 
+    /// CR 608.2d-f: a single choice binds the entire set distributed by its child.
+    pub fn distributes_selection(&self) -> bool {
+        matches!(self, Self::Choose { var, domain: ChoiceDomain::Players { .. }, body, .. }
+            if body.distributes_tokens() && matches!(&**body, Self::ForEach {
+                over: Domain::Players { players: PlayerExpr::Is { who: Ref::BoundVar { id } } }, ..
+            } if id == var))
+    }
+
     /// The node at `path` beneath this one, by [`Node::child`].
     pub fn at(&self, path: &[u32]) -> Option<&Self> {
         path.iter().try_fold(self, |node, &index| node.child(index))
@@ -973,6 +981,7 @@ impl Node {
         let mut node = self;
         for (depth, &index) in path.iter().enumerate() {
             let once = match node {
+                Self::Choose { .. } if depth == 0 && self.distributes_selection() => true,
                 Self::Seq(_)
                 | Self::BindObjects { .. }
                 | Self::If { .. }
@@ -997,7 +1006,9 @@ impl Node {
                     body,
                 } => {
                     depth == 0 && distributes_player_actions(*var, body)
-                        || depth == 1 && matches!(self, Self::Seq(_)) && node.distributes_tokens()
+                        || depth == 1
+                            && (matches!(self, Self::Seq(_)) || self.distributes_selection())
+                            && node.distributes_tokens()
                 }
                 Self::ForEach {
                     var,

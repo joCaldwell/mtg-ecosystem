@@ -96,7 +96,7 @@ impl RulesTxn {
         &self,
         object: ObjectId,
         sources: Option<&[CardId]>,
-    ) -> Result<impl Iterator<Item = CombatRequirement>, String> {
+    ) -> Result<impl Iterator<Item = CombatRequirement<PlayerId>>, String> {
         combat_requirements(self, object, sources)
     }
 
@@ -455,7 +455,7 @@ fn combat_requirements(
     txn: &RulesTxn,
     object: ObjectId,
     sources: Option<&[CardId]>,
-) -> Result<impl Iterator<Item = CombatRequirement>, String> {
+) -> Result<impl Iterator<Item = CombatRequirement<PlayerId>>, String> {
     use CombatProhibitionScope as S;
     let mut requirements = txn.combat_statics(object, sources)?;
     let mut creature = None;
@@ -634,7 +634,11 @@ fn settle_entry_attack(
     }
     // CR 508.4, 802.2: each opponent is a defending player; CR 508.4c: no
     // declaration restriction applies.
-    let opponent = |player: PlayerId| player != controller && txn.is_live(player);
+    let opponent = |player: PlayerId| {
+        player != controller
+            && txn.is_live(player)
+            && !matches!(attack, EntryAttack::Chosen { player: Some(seat) } if seat != player)
+    };
     let mut defenders: Vec<_> = txn
         .live_players()
         .into_iter()
@@ -659,8 +663,8 @@ fn settle_entry_attack(
         // CR 508.4a, 506.3c: a specified defender that left the game or
         // battlefield, or stopped being a defending player's planeswalker.
         EntryAttack::Defender { defender } => defenders.contains(&defender).then_some(defender),
-        EntryAttack::Chosen if defenders.is_empty() => None,
-        EntryAttack::Chosen => {
+        EntryAttack::Chosen { .. } if defenders.is_empty() => None,
+        EntryAttack::Chosen { .. } => {
             let question = kir::EntryQuestion::Attack {
                 entrant: entrant.id,
                 defenders,
@@ -719,11 +723,21 @@ fn is_permanent_damage_recipient(txn: &RulesTxn, object: ObjectId) -> Result<boo
 }
 /// CR 508.1d: static and resolved "attacks each combat/this turn if able";
 /// each is its own requirement.
-fn attack_requirements(txn: &RulesTxn, object: ObjectId) -> Result<u32, String> {
-    Ok(txn
-        .combat_requirements(object, None)?
-        .filter(|rule| *rule == CombatRequirement::AttackEachCombat)
-        .count() as u32)
+fn attack_requirements(
+    txn: &RulesTxn,
+    object: ObjectId,
+) -> Result<(u32, BTreeMap<PlayerId, u32>), String> {
+    let mut ordinary = 0;
+    let mut directed = BTreeMap::new();
+    for requirement in txn.combat_requirements(object, None)? {
+        match requirement {
+            CombatRequirement::AttackEachCombat => ordinary += 1,
+            // CR 508.1d, 800.4a: a departed seat has no candidate edge.
+            CombatRequirement::AttackPlayer { player } => *directed.entry(player).or_default() += 1,
+            _ => {}
+        }
+    }
+    Ok((ordinary, directed))
 }
 /// CR 508.1c, 509.1b, 802.3a, 802.4b: the limits on one player's
 /// declaration, folded to the smallest: a total, and for attacks a count
@@ -790,7 +804,7 @@ fn attack_edges(
     allowed: &[u32],
     candidates: &[Candidate<Rules>],
 ) -> Result<Vec<WeightedPick>, String> {
-    let ordinary = attack_requirements(txn, object)?;
+    let (ordinary, directed) = attack_requirements(txn, object)?;
     let goaders = txn.object_designations(txn.current(object)?)?.goaders;
     let base = ordinary + goaders.len() as u32;
     allowed
@@ -805,6 +819,7 @@ fn attack_edges(
                 0
             } else {
                 goaders.iter().filter(|p| **p != defender).count() as u32
+                    + directed.get(&defender).copied().unwrap_or_default()
             };
             Ok(WeightedPick {
                 slot,
