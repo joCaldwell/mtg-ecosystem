@@ -158,10 +158,14 @@ fn crew_tap_triggers_affect_the_vehicle_before_animation() {
             "tap 1=y; pt 0=6/6",
         ),
         (
-            "haste",
-            &[CARAVAN, record!("5e7e1b23-ac4b-4f95-9388-feb099d6779f")],
-            "any; 0B Cultivator's Caravan; 0B Speedway Fanatic; 0B Grizzly Bears; libs Forest*8",
-            "act 0; pickc 1; pickc 2; pick -; req; chk stack=2; recover; settle_stack",
+            "a crew copy keeps both contributors without another haste trigger",
+            &[
+                CARAVAN,
+                record!("5e7e1b23-ac4b-4f95-9388-feb099d6779f"),
+                record!("10777360-c046-43e3-ab44-9d0b926fbbf8"),
+            ],
+            "any; 0B Cultivator's Caravan; 0B Speedway Fanatic; 0B Grizzly Bears; 0H Peter Parker's Camera; 0B Island*3; libs Forest*8",
+            "play 3 pay=4; act 0; pickc 1; pickc 2; pick -; req; chk stack=2; act 3; t s0; pay 5,6; pass 4; req; chk stack=3; recover; settle_stack",
             "tap 1=y; tap 2=y; pt 0=5/5; has_kw 0=Haste",
         ),
     ]);

@@ -348,9 +348,7 @@ pub(super) fn explore(
             })),
             otherwise: Some(Box::new(Node::Seq(vec![
                 Node::Do(Verb::put_counters(
-                    SetExpr::One {
-                        object: object.clone(),
-                    },
+                    SetExpr::One { object },
                     kir::CounterKind::PlusOnePlusOne,
                     Amount::fixed(1),
                 )),
@@ -416,9 +414,7 @@ pub(super) fn connive(
             what: None,
         }),
         Node::Do(Verb::put_counters(
-            SetExpr::One {
-                object: object.clone(),
-            },
+            SetExpr::One { object },
             kir::CounterKind::PlusOnePlusOne,
             Amount::Count {
                 set: SetExpr::Result {

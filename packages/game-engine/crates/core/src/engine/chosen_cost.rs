@@ -1020,7 +1020,10 @@ fn validate_chosen_cost_frame(
 }
 fn validate_paid_chosen_cost(txn: &RulesTxn, entry: &StackInstance) -> Result<(), String> {
     let paid = &entry.chosen_payment;
-    let copy = entry.copy_of.is_some();
+    // CR 707.10. Only an ability copy stores its original controller in
+    // copy_of. A spell copy carries the payer in its paid object facts.
+    let spell_copy = txn.is_spell_copy(entry);
+    let copy = spell_copy || entry.copy_of.is_some();
     let Some(cost) = txn
         .paid_object_cost(entry)?
         // CR 707.10: a copy retains a single object or a total-power cohort.
@@ -1072,7 +1075,7 @@ fn validate_paid_chosen_cost(txn: &RulesTxn, entry: &StackInstance) -> Result<()
     if !payable {
         return Err("snapshot chosen-object cost count or order invariant".into());
     }
-    let payer = Some(entry.copy_of.unwrap_or(entry.controller));
+    let payer = (!spell_copy).then_some(entry.copy_of.unwrap_or(entry.controller));
     validate_paid_objects(txn, entry.source, &cost, chosen, payer, reserve_source_tap)
 }
 /// CR 707.10: a copy announcement carries the original's one printed paid

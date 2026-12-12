@@ -352,7 +352,7 @@ impl Task {
         Ok(ActionBinding {
             origin: txn.step_instance(self)?,
             action: *action,
-            role: object.clone(),
+            role: *object,
             participant,
         })
     }

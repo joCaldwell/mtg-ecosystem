@@ -2711,7 +2711,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                     return unaudited("nested keyword action");
                 }
                 self.bind(*actor, RefKind::Player)?;
-                self.action = Some((*actor, object.clone()));
+                self.action = Some((*actor, *object));
                 let result = self.nested(body, false);
                 self.action = None;
                 self.bound.pop();
