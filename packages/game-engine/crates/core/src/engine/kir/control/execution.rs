@@ -1163,6 +1163,7 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
             let shown_to = match visibility {
                 mtg_contracts::kir::InspectVisibility::Public => Shown::All,
                 mtg_contracts::kir::InspectVisibility::Private => Shown::Only(viewer),
+                mtg_contracts::kir::InspectVisibility::Unshown => Shown::Nobody,
             };
             txn.remember_inspection(&cards, shown_to)?;
             let mut child = task.child(0);

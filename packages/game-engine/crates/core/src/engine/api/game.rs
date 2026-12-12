@@ -155,7 +155,7 @@ impl RulesTxn {
                         designations: Default::default(),
                         transforms: 0,
                         exile_permission: None,
-                        face_down: false,
+                        face_down: None,
                         copy: None,
                         copy_ends: None,
                         marked_damage: Quantity::zero(),

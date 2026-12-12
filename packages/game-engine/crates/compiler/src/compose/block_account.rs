@@ -1032,6 +1032,8 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
         E::CreateReplacement(replacement) => crate::rules::move_exile(replacement).is_ok(),
         E::Variant53(status) => matches!(status.effect, ast::EffectVariant53Effect::BecomeMonarch),
         E::Variant37(phase) => phase.effect == ast::EffectVariant37Effect::PhaseOut,
+        // CR 701.40a: manifest, never cloak.
+        E::Variant27(manifest) => manifest.effect == ast::EffectVariant27Effect::Manifest,
         _ => matches!(
             effect,
             E::Explore(_)

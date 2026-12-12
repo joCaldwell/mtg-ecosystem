@@ -1879,7 +1879,7 @@ fn publish_actuals(
             matches!(
                 object.zone,
                 Zone::Battlefield | Zone::Graveyard { .. } | Zone::Exile | Zone::Command { .. }
-            ) && !object.face_down
+            ) && object.face_down.is_none()
                 && object.exiled_face_down.is_none()
         });
     // Reserve at the settlement boundary, before a trigger can capture a

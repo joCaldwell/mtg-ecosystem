@@ -442,7 +442,7 @@ impl SampleBuildWork {
                     designations: history.designations,
                     transforms: 0,
                     exile_permission: None,
-                    face_down: false,
+                    face_down: None,
                     copy: super::projection::install_copy(history.copy.as_ref(), &self.mapping)?,
                     copy_ends: None,
                     deathtouch_damage: false,

@@ -452,7 +452,7 @@ fn object_candidate_text(txn: &RulesTxn, viewer: PlayerId, handle: &ObjectHandle
         return "Card".into();
     };
     let definition = identified_candidate_object(txn, viewer, id).and_then(|object| {
-        if object.face_down || object.exiled_face_down.is_some() {
+        if object.face_down.is_some() || object.exiled_face_down.is_some() {
             txn.physical_definition(id.card)
                 .ok()
                 .and_then(|card| card.face(object.face()))
@@ -554,7 +554,9 @@ fn trigger_candidate_source(
     // CR 113.7a, 603.10a: a departed permanent's trigger can still name
     // the public occurrence that produced it.
     let public_permanent = |facts: &ObjectBefore| {
-        facts.zone == Zone::Battlefield && !facts.face_down && facts.exiled_face_down.is_none()
+        facts.zone == Zone::Battlefield
+            && facts.face_down.is_none()
+            && facts.exiled_face_down.is_none()
     };
     let source = trigger.source?;
     let (oracle_id, object, ability) = match trigger.ability {

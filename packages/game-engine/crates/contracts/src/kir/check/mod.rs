@@ -662,6 +662,9 @@ struct Walk<'a, 'e> {
     /// cards: an inspection of their library's top, or a choice among one.
     /// The controller is then the owner who orders them (CR 401.4).
     own_library: Vec<u32>,
+    /// CR 701.40a, 701.40e: the member variables of an unshown library
+    /// prefix being manifested one at a time, with the manifesting player.
+    manifested: Vec<(u32, PlayerExpr)>,
     player_filter: bool,
     /// Members bound by enclosing `PlayerExpr::Where` filters, the only
     /// binders a [`HistoryPlayer::BoundVar`] reads.
@@ -898,6 +901,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             graveyard_pools: vec![],
             attachment_choices: vec![],
             own_library: vec![],
+            manifested: vec![],
             player_filter: false,
             filter_members: Vec::new(),
             steps: Vec::new(),
@@ -930,6 +934,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             graveyard_pools: vec![],
             attachment_choices: vec![],
             own_library: vec![],
+            manifested: vec![],
             player_filter: false,
             filter_members: Vec::new(),
             steps: Vec::new(),
@@ -1276,6 +1281,80 @@ impl<'a, 'e> Walk<'a, 'e> {
                 result
             }
         }
+    }
+
+    /// CR 701.40a, 701.40e: a player manifests the top cards of their own
+    /// library one at a time. The prefix is bound without being shown, and
+    /// its only reader is the face-down move of each member under that
+    /// player's control. The player is the controller, or the current or
+    /// last known controller of the sole announced target (CR 608.2h).
+    fn manifest_prefix(
+        &mut self,
+        var: u32,
+        viewer: &PlayerExpr,
+        source: &InspectSource,
+        body: &Node,
+    ) -> Result<(), KirError> {
+        let InspectSource::LibraryTop {
+            player,
+            count,
+            until: None,
+        } = source
+        else {
+            return unaudited("unshown inspection source");
+        };
+        let actor = player.is_you()
+            || matches!(player, PlayerExpr::ControllerOf { object: Ref::Target { slot } }
+                if self.env.targets.len() == 1 && *slot == 0);
+        if !actor || viewer != player || *count == 0 {
+            return unaudited("unshown inspection subject");
+        }
+        let Node::ForEach {
+            var: member,
+            over:
+                Domain::Objects {
+                    set:
+                        SetExpr::Revealed {
+                            var: pool,
+                            filter,
+                            except: None,
+                        },
+                },
+            body: step,
+        } = body
+        else {
+            return unaudited("unshown inspection body");
+        };
+        let Node::Do(Verb::Move {
+            what: SetExpr::One {
+                object: Ref::BoundVar { id },
+            },
+            to:
+                Destination::Battlefield {
+                    controller,
+                    tapped: false,
+                    counters,
+                    face_down: true,
+                },
+        }) = step.as_ref()
+        else {
+            return unaudited("unshown inspection body");
+        };
+        if *pool != var
+            || !filter.is_empty()
+            || id != member
+            || controller != player
+            || !counters.is_empty()
+        {
+            return unaudited("unshown inspection body");
+        }
+        self.single_player(player)?;
+        self.bind(var, RefKind::Inspected)?;
+        self.manifested.push((*member, player.clone()));
+        let result = self.nested(body, true);
+        self.manifested.pop();
+        self.bound.pop();
+        result
     }
 
     fn single_player(&mut self, player: &PlayerExpr) -> Result<(), KirError> {
@@ -2724,6 +2803,9 @@ impl<'a, 'e> Walk<'a, 'e> {
                 body,
             } => {
                 self.single_player(viewer)?;
+                if *visibility == InspectVisibility::Unshown {
+                    return self.manifest_prefix(*var, viewer, source, body);
+                }
                 // CR 701.20e: a look shows cards only to the controller,
                 // who stays the one viewer while the body is performed.
                 if *visibility == InspectVisibility::Private && !viewer.is_you() {

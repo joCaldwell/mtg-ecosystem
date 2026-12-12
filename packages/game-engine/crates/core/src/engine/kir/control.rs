@@ -110,6 +110,8 @@ pub(in crate::engine) enum Shown {
     All,
     /// Looked at by this player only.
     Only(PlayerId),
+    /// CR 701.40a, 701.40e: bound without being shown to anyone.
+    Nobody,
 }
 
 /// CR 608.2c-d: `filter` with each value an enclosing choice bound read as

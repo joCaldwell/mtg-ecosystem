@@ -217,7 +217,7 @@ fn validate_fact_identity(txn: &RulesTxn, fact: &ObjectBefore) -> Result<(), Str
         CopiableView::Fact {
             source: fact.object,
             transforms: fact.transforms,
-            face_down: fact.face_down,
+            face_down: fact.face_down.is_some(),
             copy: fact.copy.as_ref(),
         },
         fact.zone,
@@ -252,8 +252,9 @@ fn validate_characteristic_identity(
     if transforms > 0 && !definition.transforms() {
         return Err("captured facts transformed a card that does not transform".into());
     }
-    // CR 708.2: face-down facts have the face-down copiable values.
-    if face_down && (transforms > 0 || definition.face_down.is_none()) {
+    // CR 708.2: face-down facts have the face-down copiable values. Any
+    // card can be manifested face down (CR 701.40a), never transformed.
+    if face_down && transforms > 0 {
         return Err("captured face-down facts for a card that cannot be face down".into());
     }
     let values = txn.copiable_values(view)?;
@@ -576,7 +577,7 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
             .copiable_values(CopiableView::Fact {
                 source: d.source.object,
                 transforms: d.source.transforms,
-                face_down: d.source.face_down,
+                face_down: d.source.face_down.is_some(),
                 copy: d.source.copy.as_ref(),
             })?
             .keywords()?;

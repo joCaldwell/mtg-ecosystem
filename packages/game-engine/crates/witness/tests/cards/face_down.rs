@@ -69,7 +69,7 @@ fn face_down_characteristics_privacy_reveal_and_reversal() {
     );
     exec(&mut g, "cast_down 0; req; chk cost=3; pay 2..=4");
     let spell = g.state.rules.stack[0].source.unwrap();
-    assert!(g.current(spell).unwrap().face_down);
+    assert!(g.current(spell).unwrap().face_down.is_some());
     assert_face_down_2_2(&g.characteristics(spell).unwrap());
     let opp = g.observe_seat(1);
     let (row, own) = (
@@ -365,5 +365,43 @@ fn foretell_hides_the_card_until_a_later_turn_cast() {
     exec(
         &mut g,
         "to_turn 0; chk can_cast 0=y; cast 0; t 4; req; chk cost=0+R; pay 1; settle_stack; chk zone 4=G1; chk zone 0=G0",
+    );
+}
+
+const REALITY_SHIFT: &str = record!("70dc830e-d05b-4fc7-88dd-879e140b3fbf");
+const ETHEREAL_AMBUSH: &str = record!("c0604afb-eae2-41c8-b390-dbc0f7e025ed");
+
+#[test]
+fn manifest_puts_library_cards_onto_the_battlefield_face_down() {
+    // CR 701.40a, e: one at a time, an instant included, as private 2/2s.
+    let mut g = setup(
+        &[ETHEREAL_AMBUSH, AINOK],
+        "any; profile=face-down; unstarted; empty; 0H Ethereal Ambush; 0B Forest*3; 0B Island*2; 0L Ainok Survivalist; 0L Lightning Bolt",
+    );
+    exec(
+        &mut g,
+        "play 0 pay=1..=5 prio; settle; chk zone 6=B; chk zone 7=B; chk face_down 6=y; chk face_down 7=y; chk pt 7=2/2; chk kind 7=Creature; recover",
+    );
+    // CR 708.5: only their controller may look at them.
+    let rows = |seat| -> Vec<_> {
+        let view = g.observe_seat(seat).view;
+        view.objects.into_iter().filter(|o| o.face_down).collect()
+    };
+    let (own, opp) = (rows(0), rows(1));
+    assert!(own.len() == 2 && own.iter().all(|o| !o.oracle_id.is_empty()));
+    assert!(
+        opp.len() == 2
+            && opp
+                .iter()
+                .all(|o| o.oracle_id.is_empty() && o.faces.is_none())
+    );
+    // CR 701.40a: the controller of the exiled creature manifests from their own library.
+    let mut g = setup(
+        &[REALITY_SHIFT],
+        "any; profile=face-down; unstarted; empty; 0H Reality Shift; 0B Island*2; 1B Grizzly Bears; 1L Forest",
+    );
+    exec(
+        &mut g,
+        "play 0 t=3 pay=1,2 prio; settle; chk zone 3=E; chk zone 4=B; chk ctrl 4=1; chk face_down 4=y; recover",
     );
 }

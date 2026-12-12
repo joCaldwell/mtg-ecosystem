@@ -690,14 +690,8 @@ pub(super) fn perform_card_copies(
                 face: CardFace::Front,
                 incarnation: 0,
             };
-            let object = txn.new_zone_object(
-                id,
-                controller,
-                Zone::Exile,
-                false,
-                None,
-                &Default::default(),
-            );
+            let object =
+                txn.new_zone_object(id, controller, Zone::Exile, None, None, &Default::default());
             txn.rules_mut().objects.insert(card, object);
             result.objects.push(ResultObject {
                 prior: id,

@@ -38,6 +38,7 @@ mod keyword_actions;
 mod library;
 mod life;
 pub(crate) mod look;
+mod manifest;
 mod mill;
 mod move_zone;
 mod phasing;
@@ -1600,6 +1601,7 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         // CR 701.20a-b, 701.20e: a look or a reveal; a reorder of the
         // looked-at prefix is consumed with its put by the block loop.
         E::LookAt(_) => look::inspect(cx, s),
+        E::Variant27(_) => manifest::lower(cx, s),
         E::Reveal(_) => reveal::inspect(cx, s),
         // CR 608.2d: a choice among the cards of an inspected hand.
         E::ChooseObject(_) => choose_object::lower(cx, s),
@@ -1985,7 +1987,6 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         | E::CardName(_)
         | E::Type(_)
         | E::Flip(_)
-        | E::Variant27(_)
         | E::ManifestDread(_)
         | E::TurnFace(_)
         | E::Variant31(_)

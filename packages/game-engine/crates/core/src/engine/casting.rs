@@ -799,7 +799,7 @@ fn proposal_values<'a>(
         entry_selection: None,
         id: ObjectId { face, ..object.id },
         controller: player,
-        face_down,
+        face_down: face_down.then_some(FaceDown::Cast),
         ..object.clone()
     };
     txn.proposal_characteristics(&spell, printed)
@@ -835,7 +835,7 @@ fn face_down_announcement(
     }
     let play_permission = if matches!(object.zone, Zone::Library { .. }) {
         let proposal = Object {
-            face_down: true,
+            face_down: Some(FaceDown::Cast),
             ..object.clone()
         };
         Some(
@@ -1103,7 +1103,7 @@ fn quote_face_down_cast_cost(
         .objects
         .get_mut(&object.card)
         .ok_or("missing face-down quote card")?
-        .face_down = true;
+        .face_down = Some(FaceDown::Cast);
     fork.casting_cost(
         proposal.original_object,
         viewer,
@@ -1175,7 +1175,7 @@ fn resolution_spell_announcement(
         ) && root.back_face.is_some());
     if !castable
         || txn.validate_cast_permission(player).is_err()
-        || current.face_down
+        || current.face_down.is_some()
         || !txn.play_permission_matches(&permission, player, current, face, false)?
     {
         return Ok(None);
@@ -1559,7 +1559,7 @@ fn play_permission_matches(
             controller: player,
             ..object.clone()
         };
-        let definition = txn.proposal_definition(object.id, object.face_down)?;
+        let definition = txn.proposal_definition(object.id, object.face_down.is_some())?;
         let base = txn.proposal_characteristics(&object, &definition.characteristics)?;
         let (spell, characteristics) =
             txn.spell_values(&object, player, definition, base.into_owned(), None)?;
@@ -1830,7 +1830,7 @@ fn valid_stack_play_permission(txn: &RulesTxn, entry: &StackInstance) -> Result<
     };
     if !entry.kind.is_spell()
         || txn.is_spell_copy(entry)
-        || (prior.face_down
+        || (prior.face_down.is_some()
             && (!matches!(entry.cast_from, Zone::Library { .. })
                 || !matches!(id, PlayPermissionId::Static { .. })
                 || txn.state.rules.commanders.history(source.card).is_some()))
@@ -2224,7 +2224,7 @@ fn reverse_cast(
         o.id = cast.original_object;
         o.zone = stack.cast_from;
         // CR 734.1: the card returns as it was, face up and unrevealed.
-        o.face_down = false;
+        o.face_down = None;
         o.controller = owner;
         o.default_controller = owner;
         o.tapped = false;

@@ -171,6 +171,11 @@ pub enum Destination {
         /// placed with its own entry counters.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         counters: Vec<EntryCounter>,
+        /// CR 701.40a, 708.2a: the entrant is manifested, entering face down
+        /// as a 2/2 creature its controller may turn face up for its mana
+        /// cost if it is a creature card (CR 701.40b).
+        #[serde(default, skip_serializing_if = "is_false")]
+        face_down: bool,
     },
     /// CR 400.7, 611.2c, 614.1a: effects on the entrant's incarnation.
     BattlefieldWithEffects {

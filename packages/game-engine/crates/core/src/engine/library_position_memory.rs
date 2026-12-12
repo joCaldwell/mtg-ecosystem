@@ -429,7 +429,7 @@ fn forget_departed_hand_cards(txn: &mut RulesTxn, before: Vec<ObjectId>) -> Resu
         let public = current.is_some_and(|o| {
             !matches!(o.zone, Zone::Hand { .. } | Zone::Library { .. })
                 && o.exiled_face_down.is_none()
-                && !o.face_down
+                && o.face_down.is_none()
         });
         departures.push((card.owner, public.then(|| card.oracle_id.clone())));
     }

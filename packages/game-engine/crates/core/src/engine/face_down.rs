@@ -87,7 +87,7 @@ fn is_face_down(txn: &RulesTxn, id: ObjectId) -> bool {
         .rules
         .objects
         .get(&id.card)
-        .is_some_and(|o| o.id == id && o.face_down)
+        .is_some_and(|o| o.id == id && o.face_down.is_some())
 }
 
 /// CR 702.37e: the stage of paying a morph cost to turn a permanent face up.
@@ -210,7 +210,7 @@ fn special_action_cost(
         // CR 702.37e: a face-down permanent they control whose face-up card
         // has a morph or megamorph ability.
         SpecialActionKind::TurnFaceUp => {
-            if !o.present_on_battlefield() || !o.face_down || o.controller != player {
+            if !o.present_on_battlefield() || o.face_down.is_none() || o.controller != player {
                 return Err("turning face up needs a face-down permanent you control".into());
             }
             Ok(definition

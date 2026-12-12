@@ -620,7 +620,7 @@ fn copy_plan<'txn>(txn: &'txn RulesTxn, frame: &Resolving) -> Result<Option<Copi
         (
             Copied::Spell {
                 original: cast.spell.object,
-                face_down: cast.spell.face_down,
+                face_down: cast.spell.face_down.is_some(),
                 definition: txn.fact_definition(&cast.spell)?,
             },
             announcement,
@@ -1162,7 +1162,7 @@ fn place_spell_copies(
                     source,
                     controller,
                     Zone::Stack,
-                    false,
+                    None,
                     None,
                     &Default::default(),
                 );

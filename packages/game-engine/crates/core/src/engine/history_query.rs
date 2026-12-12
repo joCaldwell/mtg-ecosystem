@@ -57,7 +57,7 @@ impl From<&ObjectBefore> for HistoryAppearance {
             zone: facts.zone,
             controller: facts.controller,
             transforms: facts.transforms,
-            face_down: facts.face_down,
+            face_down: facts.face_down.is_some(),
             copy: facts.copy.clone(),
             characteristics: facts.characteristics.clone(),
         }
@@ -162,7 +162,7 @@ impl CompletedSpell {
             .source_facts
             .as_ref()
             .ok_or("missing spell source facts")?;
-        let (definition, face) = completion_owner(txn, source, facts.face_down)?;
+        let (definition, face) = completion_owner(txn, source, facts.face_down.is_some())?;
         Ok(Self {
             stack_id: entry.id,
             x: entry.x.clone().unwrap_or_default(),

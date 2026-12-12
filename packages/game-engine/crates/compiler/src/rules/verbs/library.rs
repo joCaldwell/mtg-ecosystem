@@ -508,6 +508,7 @@ fn destination(
 ) -> Result<kir::Destination, Failure> {
     if zone_is(to, ast::Zone::Battlefield, None, None) {
         return Ok(kir::Destination::Battlefield {
+            face_down: false,
             controller: player.clone(),
             tapped,
             counters: vec![],

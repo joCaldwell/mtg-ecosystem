@@ -119,10 +119,11 @@ pub struct Object {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exile_permission: Option<ExilePermission>,
     /// CR 708.2a, 702.37c: this spell or permanent is face down, a 2/2
-    /// creature with no text, name, subtypes or mana cost. A zone change
-    /// other than resolving onto the battlefield turns it face up (CR 708.9).
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub face_down: bool,
+    /// creature with no text, name, subtypes or mana cost, and how it came
+    /// to be. A zone change other than resolving onto the battlefield turns
+    /// it face up (CR 708.9).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub face_down: Option<FaceDown>,
     /// CR 707.2, 707.5: the copiable values this permanent entered as a
     /// copy of, fixed for as long as it stays on the battlefield.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -165,6 +166,21 @@ impl StackInstance {
 }
 /// CR 122.1, 613.7c: every counter of one kind other than +1/+1 on a
 /// permanent shares the timestamp of the latest one put on it.
+
+/// CR 708.2a: how a face-down spell or permanent came to be face down,
+/// which decides how it may be turned face up.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FaceDown {
+    /// CR 702.37c, 702.168a: cast face down for a printed face-down cost,
+    /// or resolved from such a spell.
+    Cast,
+    /// CR 701.40a: manifested from a library; turned face up for its mana
+    /// cost if it is a creature card (CR 701.40b) or for a printed
+    /// face-down cost (CR 701.40c).
+    Manifested,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CounterStack {

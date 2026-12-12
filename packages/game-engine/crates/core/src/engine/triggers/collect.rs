@@ -167,7 +167,7 @@ fn source_status_witness(
 ) -> Result<Option<TriggerEventWitness>, String> {
     let current = txn.current(object)?;
     Ok((current.present_on_battlefield()
-        && (status!=mtg_contracts::kir::ObjectStatus::FaceUp || !current.face_down)
+        && (status!=mtg_contracts::kir::ObjectStatus::FaceUp || current.face_down.is_none())
         && txn
             .object_triggered_abilities(object)?
             .into_iter()

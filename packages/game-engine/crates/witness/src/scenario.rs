@@ -1564,7 +1564,7 @@ fn check_one(g: &Game, raw: &str) {
         }
         "face_down" => {
             let obj = g.current(resolve_obj(g, arg)).unwrap();
-            assert_eq!(obj.face_down, parse_bool(rhs), "{raw}");
+            assert_eq!(obj.face_down.is_some(), parse_bool(rhs), "{raw}");
         }
         "transforms" => {
             let obj = g.current(resolve_obj(g, arg)).unwrap();

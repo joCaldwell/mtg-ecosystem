@@ -801,6 +801,7 @@ fn commit_entry_group(
                     attached_to: *host,
                     accepted: (!tapped && choice.is_some()).then_some(accepted),
                     counters,
+                    manifested: false,
                 },
             ));
         }
