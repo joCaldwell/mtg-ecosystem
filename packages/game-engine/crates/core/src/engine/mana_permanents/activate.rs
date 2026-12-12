@@ -40,17 +40,42 @@ fn quote_mana_counter_removal(
         return Err("mana counter removal payer differs from enclosing payment".into());
     }
     let mut available = pool.available();
-    let mut needed = Quantity::zero();
     let one = Quantity::from(1);
+    // The ability's own mana cost ("{1}, Remove X counters") is assumed paid
+    // from the same floating pool before its mana is added, so it is extra
+    // demand on that pool: its colored symbols use matching floating mana and
+    // its generic part joins the enclosing generic. Paid by another source
+    // instead, the quote overstates by that cost.
+    let own = activation.payment_cost()?.unwrap_or(ManaCost {
+        generic: Quantity::zero(),
+        colored: vec![],
+    });
+    for required in own.colored {
+        let units = available.entry(required).or_default();
+        if *units > Quantity::zero() {
+            units.subtract(&one);
+        }
+    }
+    let mut uncovered = BTreeMap::<Color, Quantity>::new();
     for required in cost.colored {
         let units = available.entry(required).or_default();
         if *units > Quantity::zero() {
             units.subtract(&one);
-        } else if colors.contains(&required) {
-            needed.add(&one);
+        } else if colors.colors().contains(&required) {
+            uncovered.entry(required).or_default().add(&one);
         }
     }
+    // CR 106.1a: "any combination" funds every uncovered color; "any one
+    // color" funds only the largest single-color shortfall.
+    let mut needed = match colors {
+        CounterMana::EachOf(_) => uncovered.values().fold(Quantity::zero(), |mut sum, n| {
+            sum.add(n);
+            sum
+        }),
+        CounterMana::OneOf(_) => uncovered.into_values().max().unwrap_or_default(),
+    };
     let mut generic = cost.generic;
+    generic.add(&own.generic);
     for units in available.values() {
         generic.subtract(units);
     }
@@ -671,6 +696,7 @@ fn start_mana_ability(
         ability,
         chosen_prefix: vec![],
         hybrid: vec![],
+        counter_count: None,
         cost_lock,
         resume: txn.save_frame(resume),
         receipts: vec![],
@@ -683,7 +709,7 @@ fn start_mana_ability(
         ManaStage::TapObject | ManaStage::CounterCount
     ) && activation.payment_cost()?.is_none()
     {
-        pay_mana_ability(txn, activation, BTreeMap::new(), vec![], vec![], None)
+        pay_mana_ability(txn, activation, BTreeMap::new(), vec![], vec![])
     } else {
         txn.rules_mut().frame = Frame::ManaAbility {
             activation: Box::new(activation),
@@ -822,7 +848,17 @@ fn permanent_mana_step(txn: &mut RulesTxn, mut a: ManaActivation) -> Result<(), 
             {
                 return Err("counter removal mana source or kind changed".into());
             }
-            pay_mana_ability(txn, a, BTreeMap::new(), vec![], vec![], Some(value.clone()))?;
+            a.counter_count = Some(value.clone());
+            // CR 601.2g-h: with the count announced, a mana cost is paid in
+            // the ability's own payment window.
+            if a.payment_cost()?.is_some() {
+                a.stage = ManaStage::Payment;
+                txn.rules_mut().frame = Frame::ManaAbility {
+                    activation: Box::new(a),
+                };
+            } else {
+                pay_mana_ability(txn, a, BTreeMap::new(), vec![], vec![])?;
+            }
         }
         Answer::Pick { .. } if a.stage == ManaStage::Hybrid => {
             if input.player != a.player {
@@ -865,6 +901,15 @@ fn permanent_mana_step(txn: &mut RulesTxn, mut a: ManaActivation) -> Result<(), 
                 && txn
                     .validate_permanent_mana_costs(a.player, a.source, a.slot())
                     .is_ok()
+                // CR 601.2h: the announced counters are still there to remove.
+                && activation_payment::bind_counter_removal_terms(
+                    txn,
+                    a.player,
+                    a.source,
+                    &a.ability.costs,
+                    a.counter_count.as_ref(),
+                )
+                .is_ok()
             {
                 a.stage = ManaStage::Spend;
                 txn.rules_mut().frame = Frame::ManaAbility {
@@ -879,14 +924,7 @@ fn permanent_mana_step(txn: &mut RulesTxn, mut a: ManaActivation) -> Result<(), 
         }
         Answer::Pay { pay } if a.stage == ManaStage::Spend => {
             let (unrestricted, restricted) = pay.spending().ok_or("expected mana allocation")?;
-            pay_mana_ability(
-                txn,
-                a,
-                unrestricted.clone(),
-                restricted.to_vec(),
-                vec![],
-                None,
-            )?;
+            pay_mana_ability(txn, a, unrestricted.clone(), restricted.to_vec(), vec![])?;
         }
         Answer::Pick { .. } if a.stage == ManaStage::TapObject => {
             let Candidate::Object { object } = *input.one()? else {
@@ -896,7 +934,7 @@ fn permanent_mana_step(txn: &mut RulesTxn, mut a: ManaActivation) -> Result<(), 
             let eligible = txn.next_mana_cost_objects(&a)?;
             if chosen_cost::extend_chosen_objects(cost, &eligible, &mut a.chosen_prefix, object)? {
                 let selected = std::mem::take(&mut a.chosen_prefix);
-                pay_mana_ability(txn, a, BTreeMap::new(), vec![], selected, None)?;
+                pay_mana_ability(txn, a, BTreeMap::new(), vec![], selected)?;
             } else {
                 txn.rules_mut().frame = Frame::ManaAbility {
                     activation: Box::new(a),
@@ -929,13 +967,11 @@ fn pay_mana_ability(
     spending: BTreeMap<Color, Quantity>,
     restricted: Vec<RestrictedMana>,
     selected: Vec<ObjectId>,
-    counter_count: Option<Quantity>,
 ) -> Result<(), String> {
     let selection = ManaOrder {
         spending,
         restricted,
         selected,
-        counter_count,
         order: None,
     };
     let payment = txn.bound_mana_payment(&a, &selection)?;
@@ -965,7 +1001,7 @@ fn bound_mana_payment(
         a.player,
         a.source,
         &a.ability.costs,
-        selection.counter_count.as_ref(),
+        a.counter_count.as_ref(),
     )?;
     if let Some(cost) = a.ability.costs.chosen() {
         if !txn.chosen_cost_payable(
@@ -1017,7 +1053,7 @@ fn bound_mana_payment(
         Quantity::zero(),
         selection.selected.as_slice(),
     );
-    Ok(if selection.counter_count.is_some() {
+    Ok(if a.counter_count.is_some() {
         payment.observing_tap(a.source)
     } else {
         payment
@@ -1148,7 +1184,7 @@ fn settle_mana_ability(
             event,
         });
     }
-    if let Some(count) = selection.counter_count {
+    if let Some(count) = a.counter_count.clone() {
         let cost = a
             .ability
             .costs
@@ -1277,6 +1313,13 @@ fn settle_mana_ability(
     }
     match rules_txn.active_mana_production(a.player, Some(a.source), &a.ability.production)? {
         ManaProduction::Fixed { .. } | ManaProduction::Repeated { .. } => {
+            rules_txn.resolve_mana_ability(a, None, &journal.actuals)
+        }
+        // CR 106.1a: no paid counters add no mana, so no color is chosen.
+        ManaProduction::Choose { .. }
+            if a.ability.production.counter_removal_colors().is_some()
+                && a.counter_count == Some(Quantity::zero()) =>
+        {
             rules_txn.resolve_mana_ability(a, None, &journal.actuals)
         }
         // CR 106.7: no type of mana is defined, so the ability adds none.

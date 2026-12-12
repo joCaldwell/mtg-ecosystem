@@ -225,9 +225,15 @@ fn paid_counter_production(
             role: kir::StepRole::Amount,
         },
     };
-    // CR 107.3a: "Remove X counters: Add X mana in any combination".
-    if let ast::ManaProduction::Combination(combination) = mana {
-        if !matches!(*combination.amount, ast::Amount::X(_)) {
+    // CR 107.3a: "Remove X counters: Add X mana in any combination" or
+    // "of any one color".
+    let printed = match mana {
+        ast::ManaProduction::Combination(combination) => Some(&*combination.amount),
+        ast::ManaProduction::AnyOneColor(any) => Some(&*any.amount),
+        _ => None,
+    };
+    if let Some(amount) = printed {
+        if !matches!(amount, ast::Amount::X(_)) {
             return Err(operand("amount", "chosen_counter_removal_reference"));
         }
         return production(mana, Some(&removed));
@@ -258,6 +264,18 @@ fn paid_counter_production(
         symbols: vec![mana_symbol(&scaled.symbol)?],
         count: Box::new(removed),
     })
+}
+
+/// A printed mana count: X is the ability's bound count; without one it
+/// rejects by name.
+fn bound_count(amount: &ast::Amount, x: Option<&Amount>) -> Result<Amount, Failure> {
+    match (amount, x) {
+        (ast::Amount::X(_), Some(x)) => Ok(x.clone()),
+        (ast::Amount::X(_), None) => Err(unsupported("effects.steps", "mana:x_amount")),
+        (amount, _) => Ok(Amount::Fixed {
+            value: fixed_positive_amount(amount)?,
+        }),
+    }
 }
 
 /// CR 106.1a, 106.7: the complete production of the ability's one AddMana
@@ -317,7 +335,7 @@ fn production(mana: &ast::ManaProduction, x: Option<&Amount>) -> Result<ManaProd
             }
             ManaProduction::Choose {
                 colors,
-                amount: Quantity::from(1),
+                amount: Box::new(Amount::fixed(1)),
                 source_chosen: true,
             }
         }
@@ -340,7 +358,7 @@ fn production(mana: &ast::ManaProduction, x: Option<&Amount>) -> Result<ManaProd
             if bundles.iter().all(|bundle| bundle.len() == 1) {
                 ManaProduction::Choose {
                     colors: bundles.into_iter().map(|bundle| bundle[0]).collect(),
-                    amount: Quantity::from(1),
+                    amount: Box::new(Amount::fixed(1)),
                     source_chosen: false,
                 }
             } else {
@@ -368,23 +386,14 @@ fn production(mana: &ast::ManaProduction, x: Option<&Amount>) -> Result<ManaProd
                 }
             };
             colors.sort();
-            let count = match (&*combination.amount, x) {
-                (ast::Amount::X(_), Some(x)) => x.clone(),
-                (ast::Amount::X(_), None) => {
-                    return Err(unsupported("effects.steps", "mana:x_amount"));
-                }
-                (amount, _) => Amount::Fixed {
-                    value: fixed_positive_amount(amount)?,
-                },
-            };
             ManaProduction::Combination {
                 colors,
-                count: Box::new(count),
+                count: Box::new(bound_count(&combination.amount, x)?),
             }
         }
         M::AnyOneColor(any) => ManaProduction::Choose {
             colors: ALL_COLORS.to_vec(),
-            amount: fixed_positive_amount(&any.amount)?,
+            amount: Box::new(bound_count(&any.amount, x)?),
             source_chosen: false,
         },
         M::What(what)
@@ -943,10 +952,12 @@ pub(crate) fn lower_mana_ability(
     let (production, spend_restriction, kept) = if let Some(output) = ordinary_output {
         output
     } else if let Some(removal) = costs.chosen_counter_removal() {
+        // CR 601.2b, 601.2g-h, 602.2b: the removal is announced, then paid
+        // beside the source's tap or a fixed mana cost.
         if bound_x.is_some()
             || choice.is_some()
-            || !costs.taps_source()
             || costs.0.len() != 2
+            || !(costs.taps_source() || costs.mana().is_some())
             || !hybrid_mana.is_empty()
         {
             return Err(unsupported(
