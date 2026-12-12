@@ -229,7 +229,11 @@ fn sets(own: Slots) -> [(ZoneExpr, Pred, Slots); 12] {
             ARTIFACTS,
         ),
         (ZoneExpr::Graveyards, Pred::default(), GRAVEYARD),
-        (ZoneExpr::Battlefield, c_with(Atom::Attacking), 1 << 2),
+        (
+            ZoneExpr::Battlefield,
+            c_with(Atom::Attacking { defender: None }),
+            1 << 2,
+        ),
         (ZoneExpr::Battlefield, c_with(opp), CREATURES & !own),
         (
             ZoneExpr::Battlefield,
@@ -457,7 +461,7 @@ fn query_matches_expected_board_sets_on_derived_and_permitted_facts() {
             && query::matches_battlefield_pred(&seen(phased), you, &Pred::creatures()) == Tri::No
     );
     assert!(
-        seen(attacker).attacking() == Tri::Yes
+        query::matches_atom(&seen(attacker), you, &Atom::Attacking { defender: None }) == Tri::Yes
             && seen(blocker).blocking() == Tri::Yes
             && seen(grown).blocking() == Tri::Unknown
             && query::matches_permanent_filter(&seen(grown), you, &blocking) == Tri::Unknown

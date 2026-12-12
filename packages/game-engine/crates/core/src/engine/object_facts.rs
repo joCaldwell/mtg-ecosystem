@@ -197,14 +197,16 @@ impl ObjectFacts for DerivedObject<'_> {
     fn controller_is_live(&self) -> Tri {
         self.game.is_live(self.object.controller).into()
     }
-    fn attacking(&self) -> Tri {
-        self.game
-            .state
-            .rules
-            .combat
-            .iter()
-            .any(|attack| attack.attacker == self.object.id)
-            .into()
+    fn attacked(&self) -> Option<Option<crate::query::Attacked>> {
+        Some(
+            self.game
+                .state
+                .rules
+                .combat
+                .iter()
+                .find(|attack| attack.attacker == self.object.id)
+                .map(Attacker::attacked),
+        )
     }
     fn unblocked(&self) -> Tri {
         self.game

@@ -174,7 +174,9 @@ fn lower_sacrifice_filter(filter: &ast::ObjectFilter, context: Context) -> Resul
         let alternatives = alternatives
             .iter()
             .map(|arm| match arm.status.as_deref() {
-                Some([status]) if status == "attacking" => Ok(Pred(vec![Atom::Attacking])),
+                Some([status]) if status == "attacking" => {
+                    Ok(Pred(vec![Atom::Attacking { defender: None }]))
+                }
                 Some([status]) if status == "blocking" => Ok(Pred(vec![Atom::Blocking])),
                 _ => Err(operand("sacrifice_filter", "combat_status")),
             })

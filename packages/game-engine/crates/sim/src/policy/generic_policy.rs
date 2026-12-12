@@ -209,7 +209,8 @@ fn reactive_program(p: &SpellProgram) -> bool {
                 zone: kir::ZoneExpr::Battlefield,
                 filter,
             }) if matches!(filter.0.as_slice(), [
-                kir::Atom::Type { kind: CardKind::Creature }, kir::Atom::Attacking,
+                kir::Atom::Type { kind: CardKind::Creature },
+                kir::Atom::Attacking { defender: None },
             ]))
         })
 }

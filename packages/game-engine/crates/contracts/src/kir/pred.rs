@@ -112,9 +112,14 @@ pub enum Atom {
     Tapped,
     #[serde(deserialize_with = "no_operands")]
     Untapped,
-    /// CR 506.4: an attacking creature.
-    #[serde(deserialize_with = "no_operands")]
-    Attacking,
+    /// CR 506.4: an attacking creature; with `defender`, one attacking a
+    /// player or planeswalker that passes the test (CR 506.2, 508.1b). A
+    /// creature whose planeswalker was removed from combat attacks no one
+    /// (CR 506.4c).
+    Attacking {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        defender: Option<AttackDefenderTest>,
+    },
     #[serde(deserialize_with = "no_operands")]
     Blocking,
     /// CR 509.1h: an attacking creature with no creatures declared as
@@ -180,6 +185,12 @@ pub enum Atom {
 }
 
 impl Atom {
+    /// An attacking test no object reader answers
+    /// ([`AttackDefenderTest::filter_readable`]); every admission rejects it.
+    pub fn unreadable_attack(&self) -> bool {
+        matches!(self, Self::Attacking { defender: Some(test) } if !test.filter_readable())
+    }
+
     /// CR 607.2a: comparison with any member of this source's linked exile.
     pub fn shares_linked_name(&self) -> bool {
         matches!(

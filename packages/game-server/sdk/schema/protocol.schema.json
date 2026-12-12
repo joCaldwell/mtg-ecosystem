@@ -2232,11 +2232,21 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 506.4: an attacking creature.",
+            "description": "CR 506.4: an attacking creature; with `defender`, one attacking a\nplayer or planeswalker that passes the test (CR 506.2, 508.1b). A\ncreature whose planeswalker was removed from combat attacks no one\n(CR 506.4c).",
             "properties": {
               "atom": {
                 "const": "attacking",
                 "type": "string"
+              },
+              "defender": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/AttackDefenderTest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             },
             "required": [
@@ -2526,6 +2536,81 @@
             "required": [
               "atom",
               "alternatives"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "AttackDefenderTest": {
+        "additionalProperties": false,
+        "description": "CR 508.1b, 508.3a–e: the player or planeswalker that was actually\nattacked. The two branches are alternatives, each specific to its kind\nof destination. The planeswalker's controller is read at the event.",
+        "properties": {
+          "planeswalker_controller": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/PlayerExpr"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "player": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/AttackPlayerTest"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "AttackPlayerTest": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "test": {
+                "const": "player",
+                "type": "string"
+              },
+              "who": {
+                "$ref": "#/definitions/PlayerExpr"
+              }
+            },
+            "required": [
+              "test",
+              "who"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "test": {
+                "const": "attached_player",
+                "type": "string"
+              }
+            },
+            "required": [
+              "test"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 702.105a: most life among all players still in the game, including ties.",
+            "properties": {
+              "test": {
+                "const": "most_life",
+                "type": "string"
+              }
+            },
+            "required": [
+              "test"
             ],
             "type": "object"
           }
@@ -6544,11 +6629,21 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 506.4: an attacking creature.",
+            "description": "CR 506.4: an attacking creature; with `defender`, one attacking a\nplayer or planeswalker that passes the test (CR 506.2, 508.1b). A\ncreature whose planeswalker was removed from combat attacks no one\n(CR 506.4c).",
             "properties": {
               "atom": {
                 "const": "attacking",
                 "type": "string"
+              },
+              "defender": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/AttackDefenderTest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             },
             "required": [
@@ -20401,11 +20496,21 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 506.4: an attacking creature.",
+            "description": "CR 506.4: an attacking creature; with `defender`, one attacking a\nplayer or planeswalker that passes the test (CR 506.2, 508.1b). A\ncreature whose planeswalker was removed from combat attacks no one\n(CR 506.4c).",
             "properties": {
               "atom": {
                 "const": "attacking",
                 "type": "string"
+              },
+              "defender": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/AttackDefenderTest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             },
             "required": [
@@ -20696,6 +20801,81 @@
             "required": [
               "atom",
               "alternatives"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "AttackDefenderTest": {
+        "additionalProperties": false,
+        "description": "CR 508.1b, 508.3a–e: the player or planeswalker that was actually\nattacked. The two branches are alternatives, each specific to its kind\nof destination. The planeswalker's controller is read at the event.",
+        "properties": {
+          "planeswalker_controller": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/PlayerExpr"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "player": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/AttackPlayerTest"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "AttackPlayerTest": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "test": {
+                "const": "player",
+                "type": "string"
+              },
+              "who": {
+                "$ref": "#/definitions/PlayerExpr"
+              }
+            },
+            "required": [
+              "test",
+              "who"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "test": {
+                "const": "attached_player",
+                "type": "string"
+              }
+            },
+            "required": [
+              "test"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 702.105a: most life among all players still in the game, including ties.",
+            "properties": {
+              "test": {
+                "const": "most_life",
+                "type": "string"
+              }
+            },
+            "required": [
+              "test"
             ],
             "type": "object"
           }
@@ -25165,11 +25345,21 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 506.4: an attacking creature.",
+            "description": "CR 506.4: an attacking creature; with `defender`, one attacking a\nplayer or planeswalker that passes the test (CR 506.2, 508.1b). A\ncreature whose planeswalker was removed from combat attacks no one\n(CR 506.4c).",
             "properties": {
               "atom": {
                 "const": "attacking",
                 "type": "string"
+              },
+              "defender": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/AttackDefenderTest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             },
             "required": [
@@ -44964,11 +45154,21 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 506.4: an attacking creature.",
+            "description": "CR 506.4: an attacking creature; with `defender`, one attacking a\nplayer or planeswalker that passes the test (CR 506.2, 508.1b). A\ncreature whose planeswalker was removed from combat attacks no one\n(CR 506.4c).",
             "properties": {
               "atom": {
                 "const": "attacking",
                 "type": "string"
+              },
+              "defender": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/AttackDefenderTest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             },
             "required": [
