@@ -574,6 +574,24 @@ test("control and tokens for opponents: owners never change, and tokens leaving 
   assert.equal(reload(t).frame.objects[mine], undefined);
 });
 
+test("moving a seat's Ring-bearer is undoable and independent of temptations", () => {
+  const t = table([], 1);
+  t.act({ type: "token", oracle_id: "id-llanowar", for: 1 });
+  const first = ids(t).battlefield[0];
+  t.act({ type: "ring-bearer", seat: 1, id: first });
+  t.act({ type: "temptations", seat: 1, delta: 2 });
+  t.act({ type: "token", copy_id: first, for: 1 });
+  const second = ids(t).battlefield[1];
+  t.act({ type: "ring-bearer", seat: 1, id: second });
+  t.act({ type: "undo" });
+  assert.equal(seat(t, 1).ring_bearer, first);
+  t.act({ type: "redo" });
+  const saved = getPlaytest(t.db, OWNER, t.deck)!.session.frame.opponents[0];
+  assert.deepEqual([saved.ring_bearer, saved.temptations], [second, 2]);
+  t.act({ type: "control", seat: 0, ids: [second] });
+  assert.equal(seat(t, 1).ring_bearer, undefined);
+});
+
 test("player keywords are independent saved edits for you and a board-only seat", () => {
   const t = table([], 1);
   t.act({ type: "toggle-keyword", name: "hexproof", seat: 0 });
