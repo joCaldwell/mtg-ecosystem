@@ -626,6 +626,7 @@ pub enum Capability {
     /// CR 608.2g, 305.2a: cast or play cards while an instruction resolves.
     ResolutionCastV1,
     GraveyardPlayPermissionV1,
+    LibraryTopPermissionV1,
     PlayerAttachmentsV1,
     LinkedZoneReturnV1,
     PlayerDesignationV1,

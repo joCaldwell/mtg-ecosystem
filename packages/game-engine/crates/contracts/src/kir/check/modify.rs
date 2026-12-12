@@ -16,15 +16,26 @@ impl VerbDesc for Modify {
             Verb::InstallReplacement {
                 rule: rule @ ReplacementRule::Move { .. },
                 until,
-            } => {
-                let slot = walk.audit_resolved_move(rule, until)?;
-                walk.expect(
-                    &Ref::Target { slot },
-                    &[RefKind::Object],
-                    "move replacement target",
-                )
-                .map(drop)
-            }
+            } => match walk.audit_resolved_move(rule, until)? {
+                MoveSubject::Target { target: slot } => walk
+                    .expect(
+                        &Ref::Target { slot },
+                        &[RefKind::Object],
+                        "move replacement target",
+                    )
+                    .map(drop),
+                MoveSubject::Captured { objects: step, .. } => walk
+                    .expect(
+                        &Ref::StepResult {
+                            step,
+                            role: StepRole::Objects,
+                        },
+                        &[RefKind::Pool],
+                        "move replacement damage result",
+                    )
+                    .map(drop),
+                MoveSubject::Matching { .. } => Ok(()),
+            },
             Verb::Attach { what, to } => {
                 walk.expect(what, &[RefKind::Object], "attachment")?;
                 walk.expect(to, &[RefKind::Object, RefKind::Pool], "attachment host")
@@ -405,12 +416,34 @@ impl Walk<'_, '_> {
         }
     }
 
-    fn audit_resolved_move(&self, rule: &ReplacementRule, until: &Until) -> Result<u32, KirError> {
+    fn audit_resolved_move(
+        &self,
+        rule: &ReplacementRule,
+        until: &Until,
+    ) -> Result<MoveSubject<u32, u32>, KirError> {
         if self.env.context != Context::Spell || *until != Until::EndOfTurn {
             return unaudited("resolving move replacement context or duration");
         }
-        let Some(slot) = rule.battlefield_exile_target() else {
+        let Some(subject) = rule.battlefield_exile_subject() else {
             return unaudited("resolving move replacement scope or destination");
+        };
+        if let MoveSubject::Captured { objects: step, .. } = &subject
+            && !matches!(self.steps.get(*step as usize), Some(Some(producer))
+                if producer.signature.verb == EvaluatedVerb::Damage)
+        {
+            return unaudited("move replacement requires a damage result");
+        }
+        let slot = match subject {
+            MoveSubject::Target { target } => target,
+            MoveSubject::Matching { ref filter } | MoveSubject::Captured { ref filter, .. } => {
+                return if super::super::statics::declaration_pred_valid(filter)
+                    && !names_object(filter)
+                {
+                    Ok(subject)
+                } else {
+                    unaudited("move replacement filter")
+                };
+            }
         };
         let [target] = self.env.targets else {
             return unaudited("resolving move replacement needs one permanent target");
@@ -424,7 +457,7 @@ impl Walk<'_, '_> {
         {
             return unaudited("resolving move replacement needs one required permanent target");
         }
-        Ok(slot)
+        Ok(subject)
     }
 }
 

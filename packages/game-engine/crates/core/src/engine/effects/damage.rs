@@ -673,7 +673,7 @@ fn apply_effect_event(
                     | ResolvedEffectKind::PreventDamage { .. }),
                 ) => {
                     *source_block == effect.origin.source_block
-                        && txn.instruction_replacement(frame, rule)?.as_ref() == Some(kind)
+                        && txn.instruction_replacement(frame, member, rule)?.as_ref() == Some(kind)
                 }
                 (
                     Instruction::Kernel {

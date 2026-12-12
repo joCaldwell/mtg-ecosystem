@@ -132,8 +132,8 @@ pub enum Atom {
     /// to it, or an Aura attached to it that its controller controls.
     #[serde(deserialize_with = "no_operands")]
     Modified,
-    /// CR 201.5: the referenced object itself. Only an event pattern
-    /// compares its object with a reference this way.
+    /// CR 201.5, 400.7: the referenced object itself. For a move event,
+    /// a step's Objects projection denotes any one of those incarnations.
     Is {
         object: Ref,
     },
