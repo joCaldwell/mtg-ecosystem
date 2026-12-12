@@ -35,6 +35,8 @@ pub(crate) use tokens::copy_capabilities;
 /// Everything outside a node that its references may read.
 #[derive(Clone, Copy, Debug)]
 pub struct Env<'a> {
+    /// CR 607.2i: optional costs declared on the same printed face.
+    pub linked_costs: &'a [crate::OptionalCostDeclaration],
     pub context: Context,
     /// Where the source's ability functions, distinct from its stack entry (CR 113.6).
     pub source_zone: FunctioningZone,
@@ -617,6 +619,7 @@ fn scan_env() -> Env<'static> {
     Env {
         in_combat: false,
         // A reads scan admits nothing; definition admission decides it.
+        linked_costs: &[],
         linked_type: true,
         granted: false,
         context: Context::Spell,
@@ -1993,6 +1996,22 @@ impl<'a, 'e> Walk<'a, 'e> {
         }
         match amount {
             Amount::Fixed { .. } => Ok(()),
+            Amount::CostPayments { identity } => {
+                if self.scan
+                    || (!self.env.granted
+                        && self.env.context != Context::Spell
+                        && self.env.source_zone == FunctioningZone::Battlefield
+                        && self
+                            .env
+                            .linked_costs
+                            .iter()
+                            .any(|cost| cost.repeatable && cost.identity == *identity))
+                {
+                    Ok(())
+                } else {
+                    kind("unlinked payment count")
+                }
+            }
             // CR 601.2f: read only as a spell cost change's multiplier.
             Amount::SpellTargets { .. } => scope("a spell's target count is read only by its cost"),
             // CR 107.1b: admitted only by `resolving_change`.
@@ -2301,7 +2320,7 @@ impl<'a, 'e> Walk<'a, 'e> {
         let scoped = self.player_filter || !members.is_empty();
         match amount {
             Amount::LifeOf { player } if player.is_you() => Ok(()),
-            Amount::Fixed { .. } | Amount::History { .. } => Ok(()),
+            Amount::Fixed { .. } | Amount::CostPayments { .. } | Amount::History { .. } => Ok(()),
             Amount::Var {
                 of: Ref::AnnouncedX,
             } => Ok(()),
@@ -4245,6 +4264,7 @@ impl<'a, 'e> Walk<'a, 'e> {
         super::tiers::validate_resolution_targets(program).map_err(KirError::Unaudited)?;
         let env = Env {
             in_combat: event.is_some_and(TriggerCondition::only_in_combat),
+            linked_costs: self.env.linked_costs,
             linked_type: false,
             granted: false,
             context: Context::Triggered,
@@ -4394,6 +4414,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 object: Ref::Source,
                 ..
             }
+            | Amount::CostPayments { .. }
             | Amount::History { .. } => Ok(()),
             // CR 102.3, 608.2h: the controller's live opponents.
             Amount::CountPlayers { players } if players.is_opponents_of_you() => Ok(()),

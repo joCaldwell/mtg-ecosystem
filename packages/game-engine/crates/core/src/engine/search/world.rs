@@ -435,6 +435,7 @@ impl SampleBuildWork {
                     attached_to,
                     attachment_timestamp: history.attachment_timestamp,
                     battlefield_entry_timestamp: history.battlefield_entry_timestamp,
+                    completion_costs: history.completion_costs.clone(),
                     battlefield_entry_turn: history.battlefield_entry_turn,
                     control_upkeeps: history.control_upkeeps,
                     keyword_timestamp: history.keyword_timestamp,

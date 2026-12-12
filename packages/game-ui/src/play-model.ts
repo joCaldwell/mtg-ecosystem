@@ -133,6 +133,8 @@ export interface PlayStackTarget {
   readonly card?: string | null;
   readonly seat?: string | null;
   readonly stack?: string | null;
+  /** The host's current legality check. A present target can be illegal. */
+  readonly legal?: boolean;
   /** Gone from where it was chosen: struck through, its arrow dashed. */
   readonly gone?: boolean;
 }
@@ -275,6 +277,8 @@ export interface PlayTableModel {
   readonly hand: PlayZone;
   readonly piles: readonly PlayPile[];
   readonly stack?: PlayZone | null;
+  /** Seats that passed in succession, in priority order. */
+  readonly passed?: readonly string[];
   /** `full` shows every hand card whole, such as while choosing a mulligan;
    * otherwise each card shows through its type line and rises on hover. */
   readonly handReveal?: 'peek' | 'full';

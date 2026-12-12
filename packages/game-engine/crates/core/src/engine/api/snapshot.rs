@@ -103,6 +103,7 @@ impl Game {
             priority_cache: Default::default(),
             in_rule_step: false,
             published: None,
+            table_events: None,
             actual_journal: None,
             prospective_entry: None,
             step_first_batch: None,

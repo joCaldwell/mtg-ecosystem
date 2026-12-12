@@ -32,6 +32,8 @@ testkit_fields! {
         // Reconstructed from the admitted program and a saved node address.
         // Derived accelerator only, never state: what the last publication read.
         pub(in crate::engine) published: Option<Arc<publish::Published>>,
+        // A live host advance opts in. Forks stage only their own events.
+        pub(in crate::engine) table_events: Option<Box<publish::table_events::TableEvents>>,
         // Open only while a bounded procedure records what it publishes.
         pub(in crate::engine) actual_journal: Option<Box<ActualJournal>>,
         // Present only on the private CR 614.12 lookahead fork.
@@ -115,6 +117,7 @@ impl RulesTxn {
                     c.id,
                     Object {
                         entry_selection: None,
+                        completion_costs: None,
                         hideaway: None,
                         exiled_face_down: None,
                         phased_out: None,
@@ -299,6 +302,7 @@ impl RulesTxn {
             state_token: Arc::new(()),
             priority_cache: Default::default(),
             in_rule_step: false,
+            table_events: None,
             actual_journal: None,
             prospective_entry: None,
             step_first_batch: None,
@@ -335,6 +339,7 @@ impl RulesTxn {
             priority_cache: Default::default(),
             in_rule_step: false,
             published: self.published.clone(),
+            table_events: self.table_events.as_ref().map(|_| Box::default()),
             actual_journal: self.actual_journal.clone(),
             prospective_entry: self.prospective_entry.clone(),
             step_first_batch: self.step_first_batch,

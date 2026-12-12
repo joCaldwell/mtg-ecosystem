@@ -120,7 +120,7 @@ impl Walk<'_, '_> {
                 self.audit_quantity(minuend)?;
                 self.audit_quantity(subtrahend)
             }
-            Amount::History { .. } => Ok(()),
+            Amount::CostPayments { .. } | Amount::History { .. } => Ok(()),
             Amount::CountPlayers { players } => self.audit_evaluated_player(players),
             // CR 102.2-102.3, 608.2h: the greatest value for one player of a
             // group; `amount` checks the member binding.

@@ -67,6 +67,22 @@ fn cascade_hit_miss_adventure_chain_and_discover_hand_bottoming() {
     check(&g, "zone 5=E; zone 6=E; zone 7=E; zone 8=E");
     assert_eq!(lib(&g), [9, 10, 11]);
     exec(&mut g, &format!("pick {pick}"));
+    let (_, events) = g.advance_with_table_events(Budget::unlimited());
+    for seat in events {
+        let bottomed: Vec<_> = seat
+            .iter()
+            .filter_map(|event| match event {
+                VisibleTableEvent::Moved {
+                    from: Zone::Exile,
+                    to: Zone::Library { .. },
+                    previous,
+                    successor: None,
+                } => previous.as_ref(),
+                _ => None,
+            })
+            .collect();
+        assert!(bottomed.len() == 3 && bottomed.is_sorted(), "{seat:?}");
+    }
     exec(&mut g, "settle; chk zone 0=B; chk zone 8=B");
     let l = lib(&g);
     assert!(

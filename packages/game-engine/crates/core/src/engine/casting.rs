@@ -797,6 +797,7 @@ fn proposal_values<'a>(
 ) -> Result<std::borrow::Cow<'a, Characteristics>, String> {
     let spell = Object {
         entry_selection: None,
+        completion_costs: None,
         id: ObjectId { face, ..object.id },
         controller: player,
         face_down: face_down.then_some(FaceDown::Cast),
@@ -1357,6 +1358,9 @@ fn begin_spell_announcement(
         txn.printed_departure(&entry)
     };
     txn.rules_mut().stack.push(entry);
+    if let Some(events) = &mut txn.table_events {
+        events.pending.push(publish::table_events::Beat::Push(id));
+    }
     // CR 608.2g: the new spell is topmost, above the resolving owner.
     if let Some(resolution) = &resolution {
         let rules = txn.rules_mut();
@@ -2165,6 +2169,15 @@ fn reverse_cast(
     } else {
         cast.mana_activations.clone()
     };
+    if let Some(events) = &mut txn.table_events {
+        use publish::table_events::{Beat, Exit};
+        events.pending.push(Beat::Depart(
+            stack.id,
+            Exit::Removed,
+            cast.origin.is_spell().then_some(stack.cast_from),
+            None,
+        ));
+    }
     txn.rules_mut().stack.pop();
     // CR 734.1: the reversed spell spent no rule.
     let spent: Vec<EffectId> = txn

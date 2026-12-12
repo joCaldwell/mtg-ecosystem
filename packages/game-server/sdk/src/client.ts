@@ -1,5 +1,5 @@
 import type { CommandEnvelope } from '../generated/command.js';
-import type { StreamPage, StreamEntry } from '../generated/stream.js';
+import type { StreamPage } from '../generated/stream.js';
 import type { SubmissionResult } from '../generated/submission.js';
 import type { CommandExecution } from '../generated/execution.js';
 import type { PublicManifest } from '../generated/manifest.js';
@@ -14,7 +14,8 @@ import type { AutopilotResult } from '../generated/autopilot.js';
 import { autopilotRequest, autopilotResult, command, commandIdentifier, counter, execution, manifest, stream, submission, resume, bootstrap, draftCheckRequest, draftCheckResponse, paymentAdviceRequest, paymentAdviceResponse, ProtocolError } from './validation.ts';
 import { strictJSON } from './strict-json.ts';
 import { requestJSON } from './transport.ts';
-import { resolvePage } from './views.ts';
+import { resolvePage, type ResolvedEntry } from './views.ts';
+export type { ResolvedEntry, ResolvedPage } from './views.ts';
 import type { Observation } from '../generated/stream.js';
 export { ViewMismatch, resolvePage } from './views.ts';
 import { presentationDescriptor, presentationArtifact } from './public.ts';
@@ -25,7 +26,7 @@ export { HttpError, TransportError } from './transport.ts';
 import { ROUTES } from '../generated/routes.ts';
 export { ProtocolError, counter, PROTOCOL_VERSION, PROTOCOL_SCHEMA_SHA256 } from './validation.ts';
 export type { CommandEnvelope, Answer, PayAnswer, ExactQuantity } from '../generated/command.js';
-export type { StreamPage, StreamEntry, ViewChanges, Observation, DecisionContext, DecisionSource, Decision, Shape, Candidate, Action, Reason, Publication, ExecutionStatus, RulesResult, DecimalU64Counter } from '../generated/stream.js';
+export type { StreamPage, StreamEntry, ViewChanges, VisibleTableEvent, VisibleStackOutcome, Observation, DecisionContext, DecisionSource, Decision, Shape, Candidate, Action, Reason, Publication, ExecutionStatus, RulesResult, DecimalU64Counter } from '../generated/stream.js';
 export type { SubmissionResult, RejectionReason } from '../generated/submission.js';
 export type { CommandExecution, CommandExecutionStatus } from '../generated/execution.js';
 export type { PublicManifest, Catalog, Decklist, DeckEntry } from '../generated/manifest.js';
@@ -198,7 +199,7 @@ export class GameClient {
   /** Reconnect from the last entry the consumer processed; no hidden acknowledgment.
    * Views arrive full (`resolvePage`) from `base`, the view at `after`. On
    * ViewMismatch, resume and continue from its cursor and observation. */
-  async *events(options: PollOptions & { base?: Observation | null }): AsyncGenerator<StreamEntry, void, void> {
+  async *events(options: PollOptions & { base?: Observation | null }): AsyncGenerator<ResolvedEntry, void, void> {
     let after = counter(options.after), view = options.base ?? null;
     for (;;) {
       const page = await resolvePage(view, await this.poll({ ...options, after }));

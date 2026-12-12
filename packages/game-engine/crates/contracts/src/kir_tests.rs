@@ -29,6 +29,7 @@ fn lines(s: &str) -> impl Iterator<Item = &str> {
 fn spell(targets: &[TargetSpec]) -> Env<'_> {
     Env {
         in_combat: false,
+        linked_costs: &[],
         linked_type: false,
         granted: false,
         context: Context::Spell,

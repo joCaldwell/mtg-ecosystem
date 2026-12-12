@@ -1,5 +1,5 @@
 import type { AdviceRequest, AutopilotAsk } from '../decisions/payment.ts';
-import type { AutopilotResult, DraftCheckRequest, DraftCheckResponse, Observation, PaymentAdviceResponse, PublicManifest, SeatResume, StreamPage } from '@multiverse/game-server-sdk';
+import type { AutopilotResult, DraftCheckRequest, DraftCheckResponse, Observation, PaymentAdviceResponse, PublicManifest, SeatResume, ResolvedPage } from '@multiverse/game-server-sdk';
 import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
 import type { ExternalStore } from './contracts.ts';
 import { CommandLifecycle, disabledCommand, journalBinding, type CommandContext, type CommandEffects, type CommandSnapshot, type DecisionIntent } from './command.ts';
@@ -18,7 +18,7 @@ export interface ReadTransport {
   resume(signal: AbortSignal): Promise<SeatResume>;
   /** Entries with changes applied to `base`; null when they do not reach the
    *  host's digest, so the caller reads a full view. */
-  poll(after: string, signal: AbortSignal, base: Observation | null): Promise<StreamPage | null>;
+  poll(after: string, signal: AbortSignal, base: Observation | null): Promise<ResolvedPage | null>;
   /** Null means an explicit missing metadata response, never failed validation. */
   presentation(signal: AbortSignal): Promise<PresentationArtifact | null>;
   /** Core's read-only preview of the seat's current payment and its staged
@@ -190,7 +190,7 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
             // Changes apply to the current view; when they do not lead to the
             // host's digest, a full view (resume) replaces it.
             const base = current.state.status === 'available' ? current.state.observation : null;
-            let full: StreamPage | null;
+            let full: ResolvedPage | null;
             try { full = await transport.poll(current.next, pollCancel.signal, base); }
             finally { if (run.pollCancel === pollCancel) run.pollCancel = null; }
             if (!this.#current(run)) return;

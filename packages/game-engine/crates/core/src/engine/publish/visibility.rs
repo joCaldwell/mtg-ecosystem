@@ -1026,6 +1026,7 @@ fn visible_pending_trigger(
         .source
         .map(|source| -> Result<_, String> {
             Ok(VisibleTarget {
+                legal: None,
                 announced: trigger
                     .source_handles
                     .get(viewer.0 as usize)
@@ -1963,12 +1964,27 @@ fn project_stack_entry<
         .announced_targets
         .get(viewer.0 as usize)
         .ok_or("missing announcement viewer")?;
+    // CR 608.2b. Reuse the resolution predicates, keeping presence separate
+    // from legality. Mixed announcements interleave two dense columns.
+    let (mut stack_legal, mut entity_legal) = (Vec::new(), Vec::new());
+    if !instance.stack_targets.is_empty() || !instance.entity_targets.is_empty() {
+        let bindings =
+            choices::target_bindings(txn.program_for(instance)?, txn.bound_target_count(instance))?;
+        for ((_, route, _), legal) in bindings.zip(txn.announced_target_legality(instance)?) {
+            if matches!(route, TargetRoute::Stack | TargetRoute::StackOrBattlefield) {
+                stack_legal.push(legal);
+            } else {
+                entity_legal.push(legal);
+            }
+        }
+    }
     let targets = instance
         .targets
         .iter()
         .enumerate()
         .map(|(slot, target)| {
             Ok(VisibleTarget {
+                legal: Some(txn.object_target_legal(instance, slot, *target)?),
                 announced: announced
                     .get(slot)
                     .ok_or("missing announced target handle")?
@@ -2000,6 +2016,7 @@ fn project_stack_entry<
                     .source
                     .map(|source| -> Result<_, String> {
                         Ok(VisibleTarget {
+                            legal: None,
                             announced: source_handles
                                 .get(viewer.0 as usize)
                                 .ok_or("missing triggered source reference")?
@@ -2026,6 +2043,7 @@ fn project_stack_entry<
             Some(VisibleAbility {
                 handle: H::from(txn.stack_handle_id(viewer, instance.id)?),
                 source: VisibleTarget {
+                    legal: None,
                     announced: source_handles
                         .get(viewer.0 as usize)
                         .ok_or("missing announced ability source")?
@@ -2073,6 +2091,9 @@ fn project_stack_entry<
         .enumerate()
         .map(|(slot, target)| {
             Ok(VisibleStackTarget {
+                legal: *stack_legal
+                    .get(slot)
+                    .ok_or("missing stack target legality")?,
                 announced: H::from(
                     instance
                         .announced_stack_targets
@@ -2092,6 +2113,11 @@ fn project_stack_entry<
             TargetEntity::Player { player } => Ok(VisibleEntityTarget::Player { player: *player }),
             TargetEntity::Object { object } => Ok(VisibleEntityTarget::Object {
                 object: VisibleTarget {
+                    legal: Some(
+                        *entity_legal
+                            .get(slot)
+                            .ok_or("missing entity target legality")?,
+                    ),
                     announced: instance
                         .announced_entity_targets
                         .get(viewer.0 as usize)
@@ -2225,6 +2251,7 @@ fn view_header<O: for<'a> From<&'a HandleId<b'o'>>>(
                 history: history.clone(),
             })
             .collect(),
+        passed: txn.state.rules.passes.clone(),
         priority: matches!(txn.state.rules.frame, Frame::Priority)
             .then_some(txn.state.rules.priority),
         players: vec![],

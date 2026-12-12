@@ -678,6 +678,9 @@ fn announce_ability(
         cast_from,
     };
     txn.rules_mut().stack.push(entry);
+    if let Some(events) = &mut txn.table_events {
+        events.pending.push(publish::table_events::Beat::Push(id));
+    }
     let cast = Casting {
         look_tops: txn.look_tops(None)?,
         sacrifices: vec![],

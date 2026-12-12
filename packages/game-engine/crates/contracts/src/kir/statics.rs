@@ -135,14 +135,6 @@ pub enum StaticEffect {
     EntersWithAnnouncedXCounters {
         kind: CounterKind,
     },
-    /// CR 400.7d, 614.12: read one declared cost on the spell this
-    /// permanent resolves from. Other entries have no payment to read.
-    EntersWithCostCounters {
-        kind: CounterKind,
-        count: Quantity,
-        identity: String,
-        per_payment: bool,
-    },
     Continuous {
         affects: Scope,
         changes: Vec<Change>,
@@ -1203,9 +1195,9 @@ impl StaticEffect {
             } => Capability::EntersTappedV1,
             Self::ChooseOnEntry { .. } => Capability::EntryChoiceV1,
             Self::EnterAsCopy { .. } => Capability::EnterAsCopyV1,
-            Self::EntersWithCounters { .. }
-            | Self::EntersWithAnnouncedXCounters { .. }
-            | Self::EntersWithCostCounters { .. } => Capability::EntryCountersV1,
+            Self::EntersWithCounters { .. } | Self::EntersWithAnnouncedXCounters { .. } => {
+                Capability::EntryCountersV1
+            }
             Self::Rule {
                 rule:
                     StaticRule::CantBeCountered {
@@ -1383,14 +1375,15 @@ pub fn entry_counter_kind(kind: &CounterKind, affects: &Scope) -> bool {
 
 /// CR 107.3, 614.12: a defined value reads the common prior battlefield.
 /// A multiplier scales a counted set, never another multiplier.
-fn entry_amount(amount: &Amount) -> bool {
+fn entry_amount(amount: &Amount, costs: &[crate::OptionalCostDeclaration]) -> bool {
     let counted = |a: &Amount| {
         matches!(a, Amount::Count { set: set @ SetExpr::Matching { .. } }
         if condition_set(set) && !graveyard_other(set))
+            || matches!(a, Amount::CostPayments { identity } if costs.iter().any(|cost| cost.identity == *identity && cost.repeatable))
     };
     match amount {
         Amount::Fixed { value } => *value > Quantity::zero(),
-        Amount::Count { .. } => counted(amount),
+        Amount::CostPayments { .. } | Amount::Count { .. } => counted(amount),
         Amount::Times { factor, of } => *factor > Quantity::zero() && counted(of),
         Amount::Greatest { .. } | Amount::Total { .. } => cost_amount(amount),
         _ => false,
@@ -1669,6 +1662,7 @@ pub(super) fn cda_amount(amount: &Amount) -> bool {
         | Amount::SignedStatOf { .. }
         | Amount::CountersOn { .. }
         | Amount::Total { .. }
+        | Amount::CostPayments { .. }
         | Amount::Distinct {
             characteristic: DistinctCharacteristic::Power,
             ..
@@ -2535,38 +2529,26 @@ impl crate::StaticAbility {
                     invalid("entry-counters:announced-x")
                 }
             }
-            StaticEffect::EntersWithCostCounters {
-                kind,
-                count,
-                identity,
-                ..
-            } => {
-                if on_battlefield
-                    && kind.admitted()
-                    && *count > Quantity::zero()
-                    && definition.spell.as_ref().is_some_and(|spell| {
-                        spell
-                            .optional_additional_costs
-                            .iter()
-                            .any(|cost| cost.identity == *identity)
-                    })
-                {
-                    Ok(())
-                } else {
-                    invalid("entry-counters:unlinked-cost")
-                }
-            }
             StaticEffect::EntersWithCounters {
                 affects,
                 kind,
                 amount,
                 condition,
             } => {
+                let costs = definition
+                    .spell
+                    .as_ref()
+                    .map_or(&[][..], |p| &p.optional_additional_costs);
                 let fixed = matches!(amount, Amount::Fixed { .. });
                 let scope = match affects {
-                    Scope::Source => condition
-                        .as_ref()
-                        .is_none_or(|c| fixed && c.entry_cast_test().is_some()),
+                    Scope::Source => condition.as_ref().is_none_or(|c| {
+                        fixed
+                            && c.entry_cast_test().is_some_and(|(query, _)| {
+                                query
+                                    .paid_identity()
+                                    .is_none_or(|id| costs.iter().any(|cost| cost.identity == id))
+                            })
+                    }),
                     Scope::Matching {
                         filter,
                         member: None,
@@ -2577,7 +2559,7 @@ impl crate::StaticAbility {
                 if on_battlefield
                     && scope
                     && entry_counter_kind(kind, affects)
-                    && entry_amount(amount)
+                    && entry_amount(amount, costs)
                 {
                     Ok(())
                 } else {

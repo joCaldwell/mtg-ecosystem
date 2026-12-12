@@ -2,7 +2,7 @@
 // what changed since its previous view, plus the full view's digest
 // (game-server/src/protocol.rs `Publication::ViewChanged`). These rebuild
 // the full view and check it; a mismatch means "read a full view".
-import type { Observation, StreamPage, ViewChanges, VisibleObject } from '../generated/stream.js';
+import type { Observation, StreamEntry, StreamPage, ViewChanges, VisibleObject, VisibleTableEvent } from '../generated/stream.js';
 import { ProtocolError } from './validation.ts';
 
 /** The consumer's view does not lead to the host's: read a full view (resume). */
@@ -46,19 +46,24 @@ export function applyViewChanges(base: Observation, changes: ViewChanges): Obser
   return top as unknown as Observation;
 }
 
+/** Only a resolved delta carries events. They never enter the base view. */
+export type ResolvedEntry = StreamEntry & { readonly events?: readonly VisibleTableEvent[] };
+export type ResolvedPage = Omit<StreamPage, 'entries'> & { entries: ResolvedEntry[] };
+
 /** `page` with each `view_changed` entry replaced by the full view it
  * describes, starting from `base`, the consumer's view before the page.
  * Throws ViewMismatch without a base or when a digest differs. */
-export async function resolvePage(base: Observation | null, page: StreamPage): Promise<StreamPage> {
+export async function resolvePage(base: Observation | null, page: StreamPage): Promise<ResolvedPage> {
   let view = base;
-  const entries: StreamPage['entries'] = [];
+  const entries: ResolvedEntry[] = [];
   for (const entry of page.entries) {
     const publication = entry.publication;
     if (publication.kind === 'view_changed') {
       if (!view) throw new ViewMismatch('View changes without a base view');
       view = applyViewChanges(view, publication.changes);
       if (await viewDigest(view) !== publication.digest) throw new ViewMismatch('View changes do not match their digest');
-      entries.push({ cursor: entry.cursor, publication: { kind: 'view_replaced', observation: view } });
+      entries.push({ cursor: entry.cursor, publication: { kind: 'view_replaced', observation: view },
+        ...(publication.events ? { events: publication.events } : {}) });
     } else {
       if (publication.kind === 'view_replaced') view = publication.observation;
       entries.push(entry);

@@ -60,6 +60,17 @@ impl Game {
         }
     }
 
+    /// Live hosting only. Simulations and durable replay use ordinary advances.
+    pub fn advance_with_table_events(
+        &mut self,
+        budget: Budget,
+    ) -> (AdvanceReport, [Vec<VisibleTableEvent>; 4]) {
+        self.committed.table_events = Some(Box::default());
+        let report = self.advance_with_report(budget);
+        let events = self.committed.table_events.take().unwrap_or_default();
+        (report, events.published)
+    }
+
     pub fn fork(&self) -> Self {
         Self::from_initial(self.committed.fork())
     }
@@ -100,6 +111,9 @@ impl RulesTxn {
 }
 
 fn commit_staged_state(txn: &mut RulesTxn, mut staged: RulesTxn) {
+    if let (Some(out), Some(suffix)) = (&mut txn.table_events, &mut staged.table_events) {
+        out.pending.append(&mut suffix.pending);
+    }
     txn.state = staged.state;
     txn.trace = staged.trace;
     txn.cast_reversals = staged.cast_reversals;
@@ -202,6 +216,14 @@ impl Game {
                 if valid_before && let Err(violation) = staged.validate_state() {
                     panic!("a transaction broke the state invariant: {violation}");
                 }
+                if let Some(mut suffix) = staged.table_events.take() {
+                    suffix.project(&self.committed, &staged);
+                    if let Some(out) = &mut self.committed.table_events {
+                        for (seat, events) in out.published.iter_mut().zip(suffix.published) {
+                            seat.extend(events);
+                        }
+                    }
+                }
                 self.committed.published = staged.published.take();
                 self.committed.commit_staged_state(staged);
                 self.committed.state_token = Arc::new(());
@@ -262,6 +284,7 @@ fn pre_event(txn: &RulesTxn) -> PreEvent {
         priority_cache: Default::default(),
         in_rule_step: false,
         published: None,
+        table_events: None,
         actual_journal: None,
         prospective_entry: None,
         step_first_batch: None,
