@@ -83,7 +83,7 @@ impl Shape {
             ) => Ok(()),
             (
                 Self::Pay {
-                    step: PayStep::Spend,
+                    step: PayStep::Spend { .. },
                     cost,
                     pool,
                 },

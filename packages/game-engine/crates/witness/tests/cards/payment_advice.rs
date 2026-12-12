@@ -4,6 +4,7 @@ use mtg_core::mana_advice::{
     ActivationAdvice, PaymentAdvice, payment_advice, payment_advice_with_limit,
 };
 use mtg_core::testkit::*;
+use mtg_core::{PlannedMana, staged_payment};
 use mtg_witness::{exec, record, setup};
 
 const BIOMASS_MUTATION: &str = record!("2dbe8aaa-2e34-4552-8da7-cf8ecbbaa7b6");
@@ -11,6 +12,7 @@ const BLOOD_MOON: &str = record!("94fac5fe-97d5-4c12-a80c-8efff9d853ae");
 const THELONITE_HERMIT: &str = record!("69d2e5f3-2f4d-4a36-bcd5-181164ecd894");
 const AINOK_SURVIVALIST: &str = record!("7a5dae5f-29ab-4996-b236-c754de8769bc");
 const LAPIS_ORB: &str = record!("c61ab8e1-ef23-465d-bcd3-f771434988b2");
+const ANCIENT_ZIGGURAT: &str = record!("0baabe39-72ae-47bd-a095-cbf7eb8a6361");
 const DRAGON_HATCHLING: &str = record!("3f48f6a7-906d-4287-8440-06bfabc93b89");
 const DRUDGE_SKELETONS: &str = record!("c180ed02-07f4-4538-9bea-8c249234a8e2");
 const THINK_TWICE: &str = record!("fa85c5a2-8e83-4624-a35a-a0bbf17ecbb4");
@@ -92,7 +94,7 @@ fn current_quote<'a>(
     matches!(
         (&d.reason, step),
         (Reason::Mana { source: None }, PayStep::Produce { .. })
-            | (Reason::SpendMana { source: None }, PayStep::Spend)
+            | (Reason::SpendMana { source: None }, PayStep::Spend { .. })
     )
     .then_some((cost, pool))
 }
@@ -268,6 +270,23 @@ fn payment_advice_plans_blood_moon_restricted_and_privacy() {
             .cast_complete
     );
     exec(&mut g, "recover");
+
+    // Staged Ancient Ziggurat mana pays a creature's pip but nothing of an
+    // instant (CR 106.6), and a click on it commits only where it can pay.
+    let staged = |spell: &str, output: u32, names: &[&str]| {
+        let mut g = setup(&[ANCIENT_ZIGGURAT, THINK_TWICE], &format!("any; empty; 0H {spell}; 0B Ancient Ziggurat; 0B Forest"));
+        exec(&mut g, "cast 0");
+        let view = read(&mut g, 0);
+        let ziggurat = source_named(&view, "Ancient Ziggurat");
+        let plan: Vec<_> = names.iter().map(|name| PlannedMana { source: source_named(&view, name), option: 0, output: Some(output) }).collect();
+        let s = staged_payment(view.decision.as_ref().unwrap(), &plan, &[]).unwrap();
+        (s.paid.covered, s.paid.remaining.generic.to_usize().unwrap(), s.paid.remaining.colored, s.recommended.iter().any(|r| r.source == ziggurat))
+    };
+    assert_eq!(staged("Think Twice", 1, &[]), (false, 1, vec![Color::U], false));
+    assert_eq!(staged("Think Twice", 1, &["Ancient Ziggurat"]), (false, 1, vec![Color::U], false));
+    assert_eq!(staged("Grizzly Bears", 4, &[]), (false, 1, vec![Color::G], true));
+    assert_eq!(staged("Grizzly Bears", 4, &["Ancient Ziggurat"]), (false, 1, vec![], false));
+    assert_eq!(staged("Grizzly Bears", 0, &["Ancient Ziggurat", "Forest"]), (true, 0, vec![], false));
 
     // Privacy: unseen hand card, library order, and morph identity yield identical view & plan.
     let obs = [(false, false, false), (true, false, false), (false, true, false), (false, false, true)].map(|(hand, ord, morph)| {
