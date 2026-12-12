@@ -678,6 +678,7 @@ fn first_uncaptured(pred: &Pred, source: bool) -> Option<&Atom> {
         | Atom::NotSubtype { .. }
         | Atom::Legendary
         | Atom::NotLegendary
+        | Atom::ManaCostX {}
         | Atom::Color { .. }
         | Atom::NotColor { .. } => None,
         Atom::Is {

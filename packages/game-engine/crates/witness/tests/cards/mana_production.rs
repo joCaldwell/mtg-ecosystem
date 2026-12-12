@@ -17,6 +17,9 @@ const SIMIC_GROWTH_CHAMBER: &str = record!("046f5783-cc7b-416a-8cf6-2bcef9c2cc1a
 pub(super) const MANA_FLARE: &str = record!("97159138-c34b-416e-b079-5c952383a243");
 const BURST_OF_ENERGY: &str = record!("b795ecfd-31ac-4a2a-9679-97b088932d93");
 const KINNAN: &str = record!("8d11aa49-d4cd-48b1-aa0f-8548fa733416");
+const ROSHEEN: &str = record!("892d318e-34bd-4fca-a2a1-0c3534c68068");
+const MATTERBENDING_MAGE: &str = record!("94688e25-28cb-45aa-95ea-0d6f547cae57");
+const SOL_RING: &str = record!("6ad8011d-3471-4369-9d68-b264cc027487");
 
 fn production_rows(g: &Game) -> Vec<&ManaProductionFacts> {
     g.trace()
@@ -331,4 +334,93 @@ fn mana_events_reverse_bundled_children_through_nested_payment() {
             );
         }
     }
+}
+
+const LUMBERJACK: &str = record!("383e3fe4-8558-4561-8632-6eadb5d5963c");
+const CRUCIBLE: &str = record!("ecfbebc9-7fc7-474e-8c59-8ede800e082e");
+const AXEBANE: &str = record!("060e0378-e335-4b3d-82aa-ae36639339f6");
+
+/// CR 106.1a, 605.3b: a combination's count is split among its listed colors.
+#[test]
+fn mana_in_any_combination_splits_as_it_resolves() {
+    run_cases(&[
+        (
+            "lumberjack splits three among red and green after the sacrifice",
+            &[LUMBERJACK],
+            "any; profile=mana-production; 0B Orcish Lumberjack; 0B Forest",
+            "mana 0; pickc 1; chk reason=ManaColor; cols R,G,G; req",
+            "zone 1=G0; mana 0=R:1,G:2",
+        ),
+        (
+            "axebane counts defenders as the ability resolves",
+            &[AXEBANE],
+            "any; profile=mana-production; 0B Axebane Guardian*2",
+            "mana 0; cols W,W; req",
+            "mana 0=W:2",
+        ),
+    ]);
+
+    // CR 106.6: the split keeps the Dragon spend restriction.
+    let mut g = setup(
+        &[CRUCIBLE],
+        "any; profile=mana-production; 0B Crucible of the Spirit Dragon; 0B Plains*2; 0L Plains*4",
+    );
+    exec(
+        &mut g,
+        "use 0 pay=1; to_main 0; use 0 pay=2; to_main 0; mana 0; pick 1; num 2; pick 0; chk reason=ManaColor; cols U,B; req",
+    );
+    check(&g, "ctr 0:storage=0; mana 0=-");
+    let mut pool: Vec<_> = (g.state.rules.players[0].restricted_mana.iter())
+        .map(|m| (m.color, m.amount.clone()))
+        .collect();
+    pool.sort();
+    assert_eq!(pool, [(Color::U, 1.into()), (Color::B, 1.into())]);
+}
+
+#[test]
+fn x_only_mana_pays_costs_with_x_and_x_spells_trigger() {
+    use super::{continuous::MIRROR_ENTITY, entry_x::WALKING_BALLISTA};
+    let mut g = setup(
+        &[
+            ROSHEEN,
+            MATTERBENDING_MAGE,
+            SOL_RING,
+            WALKING_BALLISTA,
+            MIRROR_ENTITY,
+        ],
+        "any; 0B Rosheen Meanderer; 0B Matterbending Mage; 0B Mirror Entity; 0B Plains; \
+         0H Sol Ring; 0H Walking Ballista; 1B Colossal Dreadmaw",
+    );
+    // CR 106.6, 107.3: Rosheen's mana can't pay for Sol Ring, but pays
+    // for Walking Ballista's {X}{X} and Mirror Entity's {X}.
+    exec(&mut g, "mana 0; cast 4; finish_undo");
+    check(&g, "zone 4=H0");
+    exec(
+        &mut g,
+        "cast 5; x 1; finish; settle_stack; act 2; x 2; finish; settle_stack",
+    );
+    check(&g, "ctr 5:+1=1; pt 2=2/2");
+    // CR 202.1: only a spell with {X} in its mana cost triggers the Mage.
+    exec(&mut g, "cast 4; mana 3; finish");
+    check(&g, "stack=1");
+    exec(&mut g, "settle_stack");
+    let d = super::evasion::attack(&mut g, &[1]);
+    assert_eq!(super::evasion::offered(&g, &d)[&6], Vec::<u32>::new());
+}
+
+#[test]
+fn x_only_mana_pays_an_opponents_unless_pays_x() {
+    // CR 106.6, 107.3: Esper Sentinel's {X} is a cost with {X}, though its
+    // controller's creature sets X and the payer pays it during resolution.
+    let mut g = setup(
+        &[super::where_x::ESPER_SENTINEL, ROSHEEN, SOL_RING],
+        "any; 1B Esper Sentinel; 0B Rosheen Meanderer; 0B Plains; 0H Sol Ring; libs Island*6",
+    );
+    let hand1 = g.hand_cards(1).len();
+    exec(
+        &mut g,
+        "mana 1; cast 3; pay 2; to_choice; chk reason=0:OptionalEffect; opt y; finish; settle",
+    );
+    check(&g, "zone 3=B");
+    assert_eq!(g.hand_cards(1).len(), hand1);
 }

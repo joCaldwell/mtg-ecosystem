@@ -2849,6 +2849,7 @@ impl Visit for ObjectFilter {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
         walk.node(path, AbilityNode::Filter(self));
+        if let Some(symbols) = &self.mana_cost_contains { walk.fact(path, PrintedCarrier::Symbol(PrintedSymbol::Mana(symbols))); }
         at(path, "characteristicRelations", |path| self.characteristic_relations.visit(path, walk));
         at(path, "allOf", |path| self.all_of.visit(path, walk));
         at(path, "damageHistory", |path| self.damage_history.visit(path, walk));
@@ -4790,6 +4791,7 @@ impl Visit for TriggerCastWhatObjectFilter {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
         walk.node(path, AbilityNode::CastFilter(self));
+        if let Some(symbols) = &self.mana_cost_contains { walk.fact(path, PrintedCarrier::Symbol(PrintedSymbol::Mana(symbols))); }
         at(path, "characteristicRelations", |path| self.characteristic_relations.visit(path, walk));
         at(path, "allOf", |path| self.all_of.visit(path, walk));
         at(path, "damageHistory", |path| self.damage_history.visit(path, walk));
@@ -7990,7 +7992,7 @@ impl Visit for ManaProductionCommanderColor {
 impl Visit for ManaProductionCombination {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
-        if let ManaProductionCombinationOptions::Array(options) = &*self.options { walk.member(path, "options", PrintedCarrier::Options(options.len())); }
+        if let ManaProductionCombinationOptions::Array(options) = &*self.options { walk.member(path, "options", PrintedCarrier::Options(options.len())); walk.fact(path, PrintedCarrier::Symbol(PrintedSymbol::Mana(options))); }
         at(path, "amount", |path| self.amount.visit(path, walk));
         if let Some(value) = self.options.spelling() { at(path, "options", |path| walk.scalar(path, value)); }
     }
@@ -9915,6 +9917,7 @@ impl Visit for ManaSpendingUsePayKeywordCost {
 impl Visit for ManaSpendingUsePayCostContaining {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if !walk.operands { return; }
+        walk.fact(path, PrintedCarrier::Symbol(PrintedSymbol::OneMana(self.symbol.as_str())));
         if let Some(value) = self.symbol.spelling() { at(path, "symbol", |path| walk.scalar(path, value)); }
     }
 }
