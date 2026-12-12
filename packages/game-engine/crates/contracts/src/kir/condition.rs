@@ -439,6 +439,15 @@ impl Checker<'_> {
                     self.player(of)?;
                     require(card_pred(filter), "graveyard_filter")
                 }
+                // CR 107.3m, 603.4: a self-entry trigger reads the X of the
+                // spell that became its source, zero for any other entry.
+                value
+                    if value.is_announced_x()
+                        && matches!(self.site, CondSite::Trigger { pattern }
+                        if *pattern == EventPattern::self_enters()) =>
+                {
+                    Ok(())
+                }
                 // CR 608.2h, 702.30a: the source's control interval, absent
                 // when "you" no longer control it.
                 Amount::UpkeepsInControl {
