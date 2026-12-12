@@ -405,8 +405,8 @@ const COMBAT: [TurnStep; 6] = [
 /// stops; the safety valve (another player's top object targets the seat or
 /// its objects: every yield ends but one chosen at this decision, unless a
 /// matching rule has Stop if targeted off); a holding yield; on a stack, a
-/// matching rule, then the stack rule; on an empty stack, no stop at this
-/// step, its condition unmet, or idle.
+/// matching rule, then the stack rule; on an empty stack, the step and
+/// its condition. Idle skips ordinary stack and step stops only.
 fn verdict(
     stops: &mut PassStops,
     observation: &Observation,
@@ -455,6 +455,13 @@ fn priority(
     if matches!(step, TurnStep::Untap | TurnStep::Cleanup) {
         return Err(StopWhy::Always);
     }
+    let stop_or_idle = |why| {
+        if stops.idle && only_pass_offered(decision) {
+            Ok(PilotWhy::Idle)
+        } else {
+            Err(why)
+        }
+    };
     if let (Some(top), Some(item)) = (view.stack.last(), items.last()) {
         let rule = matching_rule(item, view.viewer, &stops.rules).cloned();
         let (player, objects) = targets(top, view);
@@ -480,7 +487,7 @@ fn priority(
             return Ok(PilotWhy::Rule { key, whose });
         }
         if stops.stack == StackRule::Always || top.controller != view.viewer {
-            return Err(StopWhy::Stack);
+            return stop_or_idle(StopWhy::Stack);
         }
         return Ok(PilotWhy::Own);
     }
@@ -498,9 +505,10 @@ fn priority(
         step,
         TurnStep::DeclareBlockers | TurnStep::FirstStrikeDamage | TurnStep::CombatDamage
     );
+    let when_attacked = !own && block_on && stops.attacked;
     let met = if own {
         !block_on || attacks
-    } else if block_on && stops.attacked {
+    } else if when_attacked {
         view.combat.iter().any(|a| {
             a.defender == view.viewer
                 || a.planeswalker.as_ref().is_some_and(|p| {
@@ -515,10 +523,10 @@ fn priority(
     if !met {
         return Ok(PilotWhy::Condition);
     }
-    if stops.idle && only_pass_offered(decision) {
-        return Ok(PilotWhy::Idle);
+    if when_attacked {
+        return Err(StopWhy::Stop);
     }
-    Err(StopWhy::Stop)
+    stop_or_idle(StopWhy::Stop)
 }
 
 fn only_pass_offered(decision: &Decision<Viewer>) -> bool {
@@ -749,22 +757,29 @@ mod tests {
             serde_json::from_str(include_str!("../tests/pass-moments.json")).unwrap();
         let mut observation: Observation =
             serde_json::from_value(opening["resume"]["state"]["observation"].clone()).unwrap();
-        observation.view.turn.step = TurnStep::End;
         observation.view.turn_owner = PlayerId(1);
         let opened = observation.decision.as_mut().unwrap();
         opened.reason = Reason::Priority;
+        opened.candidates[0] = Candidate::Action {
+            action: Action::ActivateMana {
+                object: ObjectHandle("land".into()),
+            },
+        };
         opened.candidates[1] = Candidate::Action {
             action: Action::Pass,
         };
         let token = opened.id.clone();
         for case in moments["cases"].as_array().unwrap() {
             let name = case["name"].as_str().unwrap();
+            observation.view.turn.step =
+                serde_json::from_value(case["step"].clone()).unwrap_or(TurnStep::End);
+            observation.view.combat =
+                serde_json::from_value(case["combat"].clone()).unwrap_or_default();
             observation.view.stack = serde_json::from_value(case["stack"].clone()).unwrap();
             let mut stops: PassStops = serde_json::from_value(moments["stops"].clone()).unwrap();
-            stops.yields = serde_json::from_value(case.get("yields").cloned().unwrap_or_default())
-                .unwrap_or_default();
-            stops.rules = serde_json::from_value(case.get("rules").cloned().unwrap_or_default())
-                .unwrap_or_default();
+            stops.idle = case["idle"] == true;
+            stops.yields = serde_json::from_value(case["yields"].clone()).unwrap_or_default();
+            stops.rules = serde_json::from_value(case["rules"].clone()).unwrap_or_default();
             let pass = case["pass"].as_bool().unwrap();
             let mut pilot = Autopilot {
                 stops: Some(stops),
@@ -773,17 +788,14 @@ mod tests {
             let status = pilot.status(Some(&observation)).unwrap();
             let verdict = status.open.unwrap();
             assert_eq!(verdict.token, token, "{name}");
-            assert_eq!(
-                matches!(
-                    verdict.verdict,
-                    Verdict::Pass {
-                        floating: false,
-                        ..
-                    }
-                ),
-                pass,
-                "{name}"
+            let passes = matches!(
+                verdict.verdict,
+                Verdict::Pass {
+                    floating: false,
+                    ..
+                }
             );
+            assert_eq!(passes, pass, "{name}");
             if name.starts_with("Pass all") {
                 assert_eq!(status.run, Some(2), "{name}");
             }

@@ -668,7 +668,10 @@ pub(crate) fn lower_static(
         S::ManaSpending(_) => return Err(gap("mana-spending")),
         S::PlayRevealed(_) => return Err(gap("play-revealed")),
         S::RevealFirstDraw(_) => return Err(gap("reveal-first-draw")),
-        S::CommanderEligibility(_) => return Err(gap("commander-eligibility")),
+        // CR 903.3a, 113.6n: "[This card] can be your commander" modifies
+        // deck construction and functions only before the game begins, so it
+        // compiles to nothing in play; admission reads the printed line.
+        S::CommanderEligibility(_) => return Ok(Vec::new()),
         S::CommanderPregameChoice(_) => return Err(gap("commander-pregame-choice")),
         S::BeginOnBattlefield(_) => return Err(gap("opening-hand:begin-on-battlefield")),
         S::Reveal(_) => return Err(gap("reveal")),
