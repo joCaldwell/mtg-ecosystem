@@ -1,3 +1,4 @@
+import { useDestination, useFolders } from "../../app/Folders.tsx";
 // What a reader can do with a shared deck (contract §18.5): take its list as
 // Archidekt text (no account needed), fork it into a deck of their own, or
 // compare it with one of their decks, or suggest changes to its owner (§19.1).
@@ -54,6 +55,7 @@ export function ExportSharedDialog({ shared, onClose }: { shared: PublicDeckStat
 export function ForkSharedDialog({ shared, onClose }: { shared: PublicDeckState; onClose: () => void }) {
   const phone = useIsPhone();
   const formId = useId();
+  const destination = useDestination();
   const [name, setName] = useState(`${shared.deck.name} (fork)`);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -63,6 +65,7 @@ export function ForkSharedDialog({ shared, onClose }: { shared: PublicDeckState;
     setBusy(true); setError(null);
     try {
       const result = await api.forkShared(shared.deck.slug, name.trim());
+      await destination.file(result.state.deck.id);
       onClose();
       navigate({ page: "deck", deckId: result.state.deck.id });
     } catch (err) { setError(`Couldn't copy this deck. ${errorWords(err)}`); } finally { setBusy(false); }
@@ -76,6 +79,7 @@ export function ForkSharedDialog({ shared, onClose }: { shared: PublicDeckState;
             Makes a private Theorycrafted deck of your own with this list, its slots, tags, brief and engines. Nothing of
             {" "}{shared.deck.owner.handle}'s notes, decisions or power records comes with it. It remembers where it came from.
           </Text>
+          {destination.field}
           <Field label="Name for your fork">
             <TextField name="name" required pattern={".*\\S.*"} disabled={busy} value={name} onChange={(e) => setName(e.target.value)} onFocus={(e) => e.currentTarget.select()} data-autofocus="" />
           </Field>
@@ -88,15 +92,11 @@ export function ForkSharedDialog({ shared, onClose }: { shared: PublicDeckState;
 
 export function CompareSharedDialog({ shared, onClose }: { shared: PublicDeckState; onClose: () => void }) {
   const phone = useIsPhone();
-  const [decks, setDecks] = useState<Array<{ id: number; name: string }> | null>(null);
+  const { decks: library, folderOf } = useFolders();
+  const decks = library.data;
   const [mine, setMine] = useState<number | null>(null);
   const [diff, setDiff] = useState<DeckComparison | null>(null);
   const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    let current = true;
-    api.listDecks().then(d => current && setDecks(d), e => current && setError(`Couldn't load your decks. ${errorWords(e)}`));
-    return () => { current = false; };
-  }, []);
   useEffect(() => {
     if (mine == null) { setDiff(null); return; }
     let current = true;
@@ -109,8 +109,9 @@ export function CompareSharedDialog({ shared, onClose }: { shared: PublicDeckSta
       footer={<Button size={phone ? "touch" : "md"} onClick={onClose}>Close</Button>}>
       <Stack gap={6}>
         <Field label="One of your decks">
-          <Select options={[{ value: "", label: "Choose a deck…" }, ...(decks ?? []).map((d) => ({ value: String(d.id), label: d.name }))]} value={String(mine ?? "")} onChange={(value) => setMine(value === "" ? null : Number(value))} data-autofocus="" />
+          <Select options={[{ value: "", label: "Choose a deck…" }, ...(decks ?? []).map((d) => ({ value: String(d.id), label: d.name, detail: folderOf(d.id)?.name }))]} value={String(mine ?? "")} onChange={(value) => setMine(value === "" ? null : Number(value))} data-autofocus="" />
         </Field>
+        {library.error && <ErrorLine>{library.error}</ErrorLine>}
         {decks && decks.length === 0 && <Text tone="muted" as="p">You have no decks yet. Copy this one to start.</Text>}
         {error && <ErrorLine>{error}</ErrorLine>}
         {mine != null && !diff && !error && <Loading />}

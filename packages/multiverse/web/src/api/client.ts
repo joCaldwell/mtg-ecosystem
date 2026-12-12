@@ -404,6 +404,7 @@ export const api = {
   clearFocusOnExit: (report: FocusReport) => navigator.sendBeacon("/api/focus", new Blob([JSON.stringify({ deck_id: null, ...report })], { type: "application/json" })),
   agentConnections: () => request<AgentConnection[]>("GET", "/api/agents"),
   getPreferences: () => request<ReturnType<typeof uiPreferences>>("GET", "/api/preferences"),
+  saveDeckLayout: (layout: DeckLayout) => request<DeckLayout>("PUT", "/api/preferences/folders", layout),
   getSettings: () => request<Settings>("GET", "/api/settings"),
   updateSettings: (patch: { sidebar_collapsed?: boolean; price_source?: PriceSource; budgets?: { global?: number; deck?: number } }) =>
     request<Settings>("PUT", "/api/settings", patch),
@@ -443,3 +444,4 @@ export const api = {
     return request<CardData[]>("GET", `/api/search?${params}`, undefined, signal);
   },
 };
+export type DeckLayout = ReturnType<typeof uiPreferences>["deck_layout"];

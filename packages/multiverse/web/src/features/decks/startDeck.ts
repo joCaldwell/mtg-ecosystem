@@ -18,7 +18,8 @@ export async function freeDeckName(name: string): Promise<string> {
 }
 
 /** Creates a deck, led by `commander` when given, and opens it. */
-export async function startDeck(name: string, commander?: string): Promise<void> {
+export async function startDeck(name: string, commander?: string, file?: (id: number) => Promise<void>): Promise<void> {
   const { state } = await api.createDeck(name, undefined, commander);
+  await file?.(state.deck.id);
   navigate({ page: "deck", deckId: state.deck.id });
 }

@@ -35,8 +35,9 @@ impl RulesTxn {
         object: &Object,
         player: PlayerId,
         spec: &mtg_contracts::TargetSpec,
+        event: Option<&triggers::EventBinding>,
     ) -> bool {
-        graveyard_target_legal_for(self, object, player, spec)
+        graveyard_target_legal_for(self, object, player, spec, event)
     }
 
     #[inline]
@@ -80,7 +81,9 @@ fn graveyard_target_legal_for(
     object: &Object,
     player: PlayerId,
     spec: &mtg_contracts::TargetSpec,
+    event: Option<&triggers::EventBinding>,
 ) -> bool {
+    use mtg_contracts::kir::{Atom, Ref};
     txn.graveyard_target_legal(object, player, &spec.domain)
         && spec.filter.as_ref().is_none_or(|filter| {
             (filter.types.is_empty()
@@ -88,8 +91,17 @@ fn graveyard_target_legal_for(
                     .structural_characteristics(object.id)
                     .is_ok_and(|facts| filter.types.iter().any(|kind| facts.has_type(*kind))))
                 && filter.predicate.as_ref().is_none_or(|predicate| {
-                    crate::query::matches_pred(&txn.object_facts(object), player, predicate)
-                        .is_yes()
+                    let facts = txn.object_facts(object);
+                    predicate.0.iter().all(|atom| match atom {
+                        // CR 400.7e, 608.2b: the exact incarnation bound by
+                        // this trigger, even if the card has moved again.
+                        Atom::IsNot {
+                            object: Ref::EventObject { role },
+                        } => event
+                            .and_then(|e| e.captured_object_at_match(*role))
+                            .is_some_and(|excluded| excluded != object.id),
+                        _ => crate::query::matches_atom(&facts, player, atom).is_yes(),
+                    })
                 })
         })
 }

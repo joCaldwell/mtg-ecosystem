@@ -23,6 +23,13 @@ fn dead_creatures_return_to_hand_or_battlefield_and_read_lki() {
     // Return to hand: self (Michelangelo), aura on opponent's Bears (Demonic Vigor), and both together (CR 400.7 once).
     run_cases(&[
         (
+            "another artifact excludes the dead source but offers its namesake (CR 400.7e)",
+            &[record!("d07d3be3-f69d-4484-8467-cffd43871788")],
+            "0B Myr Retriever; 0G Myr Retriever; 0H Lightning Bolt; 0B Mountain; libs Island*6",
+            "play 2 t=0 pay=3 prio; choice; restore; chk offer_objs=1; t 1; req; restore; settle",
+            "zone 0=G0; zone 1=H0",
+        ),
+        (
             "dead creature returns own card",
             &[MICHELANGELO],
             "0B Michelangelo, On the Scene; 0H Murder; 0B Swamp*3; libs Island*6",
