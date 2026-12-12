@@ -741,6 +741,7 @@ impl Verb {
                     | Destination::ExileLinkedToSource
                     | Destination::ExileUntilSourceLeaves
                     | Destination::OwnerHand
+                    | Destination::OwnerLibraryShuffled
                     | Destination::Battlefield { .. },
             } => whole(what),
             // CR 502.3, 608.2b, 611.2c: one rule per legal member.
