@@ -172,6 +172,16 @@ impl RulesTxn {
         step_entry_attack(self, performing, attack)
     }
 
+    /// CR 608.2h: verify the proposed count in the performing or resumed frame.
+    #[inline]
+    pub(in crate::engine) fn step_token_count(
+        &self,
+        performing: Option<&Task>,
+        amount: &Amount,
+    ) -> Result<Quantity, String> {
+        step_token_count(self, performing, amount)
+    }
+
     /// CR 608.2c, 508.4: for a player action, each creation its members
     /// make (creator and defender, in seat order), from the same list its
     /// performance builds; `None` outside a player action.
@@ -944,6 +954,20 @@ fn step_task<'txn>(
             None => None,
         },
     })
+}
+fn step_token_count(
+    txn: &RulesTxn,
+    performing: Option<&Task>,
+    amount: &Amount,
+) -> Result<Quantity, String> {
+    if let Some(task) = step_task(txn, performing)? {
+        match txn.evaluated_amount(task, amount)? {
+            Resolved::Present(n) => Ok(n),
+            Resolved::Absent(_) => Err("token creation has no count".into()),
+        }
+    } else {
+        txn.kernel_amount(txn.kernel_root()?, amount)
+    }
 }
 fn step_entry_attack(
     txn: &RulesTxn,

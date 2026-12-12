@@ -1,6 +1,6 @@
 import { coinPromptInterrupts, type QueuedCoin } from '../../presentation/coin-feed.ts';
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
-import { CountPrompt, effectBoard, HotkeySheet, panelNames, PlayEffects, PlayLog, PlayManaChooser, type PlayManaChoice, PlayManaSymbol, PlayTable, PlayZoneView, TableAction, TableActionChip, TableActionFind, TableActionNote, TableActions, TableKeep, TableMenu, TableMulligan, TableSetAside, useSpaceAction, type PlayAdapter, type PlayBadge, type PlayCard, type PlayEffect, type PlayMenuItem, type PlayPlace, type PlayMenuTarget, type PlayRows, type PlaySettings, type PlayTableModel, type TableMenuItem } from '@multiverse/game-ui';
+import { CountPrompt, effectBoard, HotkeySheet, panelNames, PlayEffects, PlayLog, PlayManaChooser, type PlayManaChoice, PlayManaSymbol, PlayTable, PlayZoneView, TableAction, TableActionChip, TableActionFind, TableActionNote, TableActions, TableKeep, TableMenu, TableMulligan, TableSetAside, useSpaceAction, useStackHold, type PlayAdapter, type PlayBadge, type PlayCard, type PlayEffect, type PlayMenuItem, type PlayPlace, type PlayMenuTarget, type PlayRows, type PlaySettings, type PlayTableModel, type TableMenuItem } from '@multiverse/game-ui';
 import type { CheckDraft } from '../../session/controller.ts';
 import { useDraftCheck } from '../decisions/useDraftCheck.ts';
 import { bindingKey, type DecisionCompletion, type DecisionRequest, type Label, type Option } from '../../decisions/controls.ts';
@@ -164,6 +164,23 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   // pick can never be confirmed for one frame.
   const state = local.identity === identity ? local : fresh();
   if (state !== local) setLocal(state);
+  // The viewer's simultaneous triggers (CR 603.3b) order in the stack
+  // section, the top row resolving first, from core's listed order; the
+  // answer reads bottom to top, so it is the shown order reversed.
+  const ordering = current && pick && pick.ordered && asked?.reason.reason === 'order_triggers' && asked.shape.shape === 'order'
+    && asked.shape.min === asked.shape.items.length && asked.shape.max === asked.shape.items.length ? pick : null;
+  const [triggerOrder, setTriggerOrder] = useState<{ readonly identity: string; readonly order: readonly number[] } | null>(null);
+  const orderShown = ordering ? triggerOrder?.identity === identity ? triggerOrder.order : ordering.options.map((option) => option.index) : null;
+  const stackOrder = ordering && orderShown ? {
+    cards: orderShown.flatMap((index) => ordering.options.filter((option) => option.index === index).map((option): PlayCard => {
+      const source = option.object ? cardAt(option.object) : undefined, from = option.oracle ? printed.get(option.oracle) : undefined;
+      const text = explanation?.candidates?.[option.index]?.text ?? option.label;
+      return { id: `order:${option.index}`, face: { name: `${sourceName(source?.face.name) ?? from?.name ?? 'Trigger'}: trigger`,
+        image: decisionImage(source, from), typeLine: 'Triggered ability', text },
+        onStack: { ability: true, tone: 0, controller: model.player.name, source: option.object, lines: [text] } };
+    })),
+    onChange: (ids: readonly string[]) => setTriggerOrder({ identity, order: ids.map((id) => Number(id.slice('order:'.length))) }),
+  } : null;
 
   const picture = (image: string | null | undefined) =>
     image ? <img className={styles.thumb} src={image} alt="" referrerPolicy="no-referrer" decoding="async" /> : null;
@@ -724,7 +741,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
         return { label: 'Activate mana ability', grouped: true, ...(suggested && { suggest: suggested.mana, locked: !!suggested.effect }) };
       }
       if (follow === id) return { label: 'Choose mana', grouped: true };
-      if (!current || !pick) return null;
+      if (!current || !pick || ordering) return null;
       const here = offered(id);
       if (!here.length) return null;
       const picked = here.some((option) => state.picks[option.slot]?.includes(option.index));
@@ -780,6 +797,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     if (asked.shape.shape === 'pay') return payRow(title, instruction);
     if (pick && asked.reason.reason === 'opening_hand') return openingRow(asked.reason, pick);
     if (pick && openingAction) return openingActionRow(pick);
+    if (orderShown) return { title, actions: [{ id: 'confirm', label: 'Confirm', disabled: !current, onSelect: () => send([[...orderShown].reverse()]) }],
+      primary: 'confirm', busy: !current };
     if (!pick) return { title, note: instruction, actions: [], busy: !current,
       form: <LiveDecision checkDraft={checkDraft} draft={draft} request={request} labels={labels} enabled={enabled} media={media} onIntent={onIntent} /> };
     const focusId = state.focus;
@@ -1033,6 +1052,19 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [model.opponents]);
+  // S focuses the stack: its first object, or the first trigger being ordered.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key.toLowerCase() !== 's' || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented || e.repeat) return;
+      if ((e.target as HTMLElement | null)?.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"], [role="menu"], [role="dialog"], [popover], dialog')) return;
+      const item = scope.current?.querySelector<HTMLElement>('[data-play-stack] [data-order-id], [data-play-stack] [data-play-card]');
+      if (!item) return;
+      e.preventDefault();
+      item.focus();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
   // Shift shows each card's other face; `?` lists the keys, as in the playtester.
   useEffect(() => {
     const shift = (e: KeyboardEvent) => setAlternate(e.shiftKey);
@@ -1055,10 +1087,13 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   // The pointed-at row lights the table, as core now states that effect.
   const lit = hot ? effects.find((effect) => effect.id === hot) ?? null : null;
   // The playtester's side panel: bare, filled by its feed; the bar's Effects closes it.
+  // The stack holds the panel open from its first object until the turn ends.
+  const [stackHeld, releaseStack] = useStackHold(view.stack.length > 0 || stackOrder !== null, view.turn.number);
+  const effectsShown = effectsOpen || (stackHeld && !logOpen);
   const drawer = logOpen ? { open: true, id: logId, title: 'Log', bare: true, fill: true, onClose: () => setLogOpen(false),
     content: <PlayLog turns={log.turns} names={logNames} follow={log.follow} empty={log.empty} totals={log.totals} /> }
-    : { open: effectsOpen, id: effectsId, title: 'Effects', bare: true, fill: true, onClose: () => { setEffectsOpen(false); setHot(null); },
-    content: <PlayEffects effects={effects} active={lit?.id} seats={shown.opponents} onHover={(effect) => setHot(effect?.id ?? null)}
+    : { open: effectsShown, id: effectsId, title: 'Effects', bare: true, fill: true, onClose: () => { setEffectsOpen(false); releaseStack(); setHot(null); },
+    content: <PlayEffects effects={effects} empty={stackHeld ? 'No ongoing effects' : undefined} active={lit?.id} seats={shown.opponents} onHover={(effect) => setHot(effect?.id ?? null)}
       onShow={(effect: PlayEffect) => { const board = effectBoard(shown, effect); if (board !== undefined) setFocus(board); }} /> };
   // The table waits on another seat: its chip says so. While the viewer
   // holds priority, the top of the stack is what Pass answers: it is ringed.
@@ -1092,11 +1127,13 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const yourMove = !!request && request.player === view.viewer && !passing && !forcing && askState !== 'sent';
   useMoveTitle(yourMove);
   useMoveTone(yourMove, moveSound);
-  // The safety valve ended a yield or overrode a rule: the bar says why.
-  const target = verdict?.verdict === 'stop' && verdict.why.kind === 'valve' && verdict.why.broke ? verdict.why : null;
-  const notice = target ? target.objects.length
-    ? { text: `Targets your ${sourceName(cardAt(target.objects[0]!)?.face.name) ?? 'permanent'}`, media: thumb(target.objects[0], null) }
-    : { text: 'Targets you' } : null;
+  // Why the host stopped here, in the slot beside the primary: the safety
+  // valve (something targets the viewer or theirs) or the viewer's own stop.
+  const why = verdict?.verdict === 'stop' ? verdict.why : null;
+  const notice = why?.kind === 'valve' ? why.objects.length
+    ? { text: `Targets your ${sourceName(cardAt(why.objects[0]!)?.face.name) ?? 'permanent'}`, media: thumb(why.objects[0], null) }
+    : why.player ? { text: 'Targets you' } : null
+    : why?.kind === 'stop' ? { text: 'Your stop', quiet: true } : null;
   const turnLog = (pilotStatus?.passed ?? []).filter((p) => p.turn === view.turn.number).map((p, i) => passEntry(p, i, {
     name: (key) => ruleList.find((r) => sameKey(r.key, key))?.name ?? ruleName(key, undefined),
     object: (id) => sourceName(cardAt(id)?.face.name), image: (p) => decisionImage(p.object ? cardAt(p.object) : undefined, p.oracle ? printed.get(p.oracle) : undefined),
@@ -1131,15 +1168,15 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       manaWarning={manaWarning} onManaWarningChange={onManaWarningChange}
       moveSound={moveSound} onMoveSoundChange={onMoveSoundChange}
       log={{ open: logOpen, id: logId, onToggle: () => { if (!logOpen) { setEffectsOpen(false); setHot(null); } setLogOpen(!logOpen); } }}
-      effects={{ count: effects.length, open: effectsOpen, id: effectsId, onToggle: () => { setEffectsOpen(!effectsOpen); setHot(null); } }}
+      effects={{ count: effects.length, open: effectsShown, id: effectsId, onToggle: () => { setEffectsOpen(!effectsShown); if (effectsShown) releaseStack(); setHot(null); } }}
       effectMarks={effectMarks} onEffectMarksChange={onEffectMarksChange} rows={rows} onRowsChange={onRowsChange}
       cardMarks={cardMarks} onCardMarksChange={onCardMarksChange} textCards={textCards} onTextCardsChange={onTextCardsChange}
       onKeys={() => setKeysOpen(true)}
       effectsAuto={effectsAuto} onEffectsAutoChange={(on) => { onEffectsAutoChange?.(on); if (on && anyEffects) setEffectsOpen(true); }}
       menu={menu} menuNote={menuNote} menuAt={menuAt} />
     <div className={styles.field}>
-      <PlayTable reserveStack model={table} adapter={adapter} settings={settings} label="Live table" prompt={band}
-        selected={NONE} onSelectionChange={() => {}} drawer={drawer} highlight={effectsOpen ? lit : null}
+      <PlayTable model={table} adapter={adapter} settings={settings} label="Live table" prompt={band} stackOrder={stackOrder} stackTurn={view.turn.number}
+        selected={NONE} onSelectionChange={() => {}} drawer={drawer} highlight={effectsShown ? lit : null}
         focus={focus} onFocusChange={setFocus} rollNotice={rollNotice} onTableMenu={(x, y) => menuAt.current?.(x, y)} alternate={alternate}
         {...overlay} />
     </div>

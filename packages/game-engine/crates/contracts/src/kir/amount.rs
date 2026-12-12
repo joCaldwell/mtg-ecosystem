@@ -4,6 +4,10 @@ use super::*;
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "amount", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Amount {
+    /// CR 400.7d, 607.2i: payments of this source's linked repeatable cost.
+    CostPayments {
+        identity: String,
+    },
     History {
         query: Box<HistoryQuery>,
     },
@@ -219,6 +223,7 @@ impl Amount {
             | Self::Devotion { .. }
             | Self::CountersOn { .. }
             | Self::BlockersOf { .. }
+            | Self::CostPayments { .. }
             | Self::History { .. }
             | Self::CountPlayers { .. } => true,
             Self::Times { of, .. } => of.is_resolution_count(),
