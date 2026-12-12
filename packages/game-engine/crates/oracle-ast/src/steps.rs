@@ -10002,6 +10002,7 @@ impl Visit for EffectAddMana {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.printed.is_some() && self.optional.is_some() { walk.clause(path, "optional", PrintedClause::May); }
         if self.riders.is_some() { walk.member(path, "riders", PrintedCarrier::Field); }
+        if self.kept_until.is_some() { walk.member(path, "keptUntil", PrintedCarrier::Field); }
         at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
         at(path, "startingWith", |path| self.starting_with.visit(path, walk));
         at(path, "forEach", |path| self.for_each.visit(path, walk));

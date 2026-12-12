@@ -968,6 +968,9 @@ fn apply_occurrence_leaf(
             let payer = &mut _txn.rules_mut().players[player.0 as usize];
             payer.mana = remaining;
             payer.restricted_mana = buckets;
+            // CR 106.4: unmarked units are spent first; the kept units this
+            // spent are the mark's drop, which a mana reversal restores.
+            payer.clamp_kept_mana();
             EventFacts {
                 player: Some(*player),
                 mana: Some(ManaChange {
@@ -1396,8 +1399,18 @@ fn apply_occurrence_leaf(
             if !_txn.is_live(*player) {
                 return Err("invalid mana clearing player".into());
             }
+            let ending = _txn.state.rules.turn.step;
             let p = &mut _txn.rules_mut().players[player.0 as usize];
-            let previous = std::mem::take(&mut p.mana);
+            // CR 106.4, 500.5, 514.2: kept units stay, and are then the
+            // whole pool, until a cleanup step ends.
+            let previous = p.emptying_mana(ending);
+            let mut kept = std::mem::take(&mut p.kept_mana);
+            if ending == TurnStep::Cleanup {
+                kept.clear();
+            }
+            p.kept_mana = kept;
+            p.clamp_kept_mana();
+            p.mana = p.kept_mana.clone();
             let previous_restricted = std::mem::take(&mut p.restricted_mana);
             triggers::forget_spent_origins(_txn.rules_mut());
             EventFacts {
@@ -1459,6 +1472,7 @@ fn apply_occurrence_leaf(
                 _txn.rules_mut().mana_ability_uses.clear();
                 _txn.rules_mut().activation_uses.clear();
                 _txn.rules_mut().trigger_uses.clear();
+                _txn.rules_mut().action_uses.clear();
                 _txn.rules_mut().history.rotate(next.number);
                 _txn.retire_random_outcomes(next.number);
                 _txn.retire_votes(next.number);
@@ -1642,7 +1656,8 @@ fn apply_occurrence_leaf(
             let mut keys = BTreeSet::new();
             for bucket in buckets {
                 if bucket.amount <= Quantity::zero()
-                    || !keys.insert((bucket.color, &bucket.restriction))
+                    || !keys.insert((bucket.color, &bucket.restriction, bucket.kept))
+                    || (bucket.kept && bucket.restriction.is_some())
                     || bucket
                         .restriction
                         .as_ref()
@@ -1683,6 +1698,13 @@ fn apply_occurrence_leaf(
                     );
                 } else {
                     p.mana.entry(bucket.color).or_default().add(&bucket.amount);
+                    // CR 106.4, 500.5: the mark rises over the kept units.
+                    if bucket.kept {
+                        p.kept_mana
+                            .entry(bucket.color)
+                            .or_default()
+                            .add(&bucket.amount);
+                    }
                 }
             }
             EventFacts {

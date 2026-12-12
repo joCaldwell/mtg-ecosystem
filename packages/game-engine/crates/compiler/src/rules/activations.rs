@@ -616,6 +616,7 @@ pub(crate) fn lower_spend_trigger(
         intervening_if: None,
         match_if: None,
         once_each_turn: false,
+        action_once_each_turn: false,
         your_turn: false,
     };
     let mut program = SpellProgram::instructions(SpellTiming::Instant);
@@ -752,15 +753,43 @@ fn spend_filter(mut filter: ast::ObjectFilter, context: kir::Context) -> Result<
     Ok(pred)
 }
 
-/// CR 106.4, 106.6, 608.2h: lower one printed production and its unit rule.
+/// One printed production, its unit rule and whether it is kept until end
+/// of turn.
+pub(super) type ManaOutput = (ManaProduction, Option<ManaUnitRule>, bool);
+
+/// CR 106.4, 106.6, 608.2h: lower one printed production, its unit rule and
+/// its retention (CR 500.5, 514.2: "Until end of turn, you don't lose this
+/// mana as steps and phases end" keeps it until the cleanup step ends).
 pub(super) fn lower_mana_output(
     step: &ast::Effect,
     added: &ast::EffectAddMana,
     context: kir::Context,
     trigger: Option<u32>,
     bound_choice: Option<ManaProduction>,
-) -> Result<(ManaProduction, Option<ManaUnitRule>), Failure> {
-    super::verbs::reads_only(step, &["who", "mana", "forEach", "restriction", "riders"])?;
+) -> Result<ManaOutput, Failure> {
+    super::verbs::reads_only(
+        step,
+        &[
+            "who",
+            "mana",
+            "forEach",
+            "restriction",
+            "riders",
+            "keptUntil",
+        ],
+    )?;
+    use ast::EffectAddManaKeptUntilDuration as Kept;
+    let kept = match added.kept_until.as_deref().map(|kept| kept.duration) {
+        None => false,
+        Some(Kept::EndOfTurn) => true,
+        // "Until end of combat, you don't lose this mana as steps end."
+        Some(Kept::EndOfCombat) => {
+            return Err(unsupported(
+                "mana",
+                "verb:add-mana:kept-until-end-of-combat",
+            ));
+        }
+    };
     let production = match (bound_choice, &added.for_each) {
         (Some(production), None) => production,
         (Some(_), Some(_)) => return Err(unsupported("mana", "repeated mana choice")),
@@ -772,7 +801,7 @@ pub(super) fn lower_mana_output(
         added.riders.as_deref(),
         trigger,
     )?;
-    Ok((production, rule))
+    Ok((production, rule, kept))
 }
 
 pub(crate) fn lower_mana_ability(
@@ -877,7 +906,7 @@ pub(crate) fn lower_mana_ability(
             .retain(|term| !matches!(term, CostTerm::Mana { cost } if *cost == zero_cost()));
     }
     let sacrifices = costs.has_source_object_cost(ChosenCostAction::Sacrifice);
-    let (production, spend_restriction) = if let Some(output) = ordinary_output {
+    let (production, spend_restriction, kept) = if let Some(output) = ordinary_output {
         output
     } else if let Some(removal) = costs.chosen_counter_removal() {
         if choice.is_some() || !costs.taps_source() || costs.0.len() != 2 || !hybrid_mana.is_empty()
@@ -901,6 +930,11 @@ pub(crate) fn lower_mana_ability(
             "missing chosen counter removal for immediate mana",
         ));
     };
+    // CR 106.4: a mana ability carries no retention; only a resolving
+    // instruction's `Verb::AddMana` keeps its mana until end of turn.
+    if kept {
+        return Err(unsupported("mana", "mana-ability:kept-until"));
+    }
     let ability = ManaAbility {
         restriction,
         condition: None,

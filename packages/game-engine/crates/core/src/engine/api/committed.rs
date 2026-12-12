@@ -202,6 +202,10 @@ pub struct ManaBucket {
     pub amount: Quantity,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub restriction: Option<ManaUnitRule>,
+    /// CR 106.4, 500.5, 514.2: kept until end of turn; it empties only as
+    /// a cleanup step ends. Never restricted.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub kept: bool,
 }
 
 /// CR 106.12a: the activated ability and its own paid tap, when it had one.

@@ -5,6 +5,7 @@ fn mana(amt: i64) -> ProposedEvent {
         color: Color::U,
         amount: q(amt),
         restriction: None,
+        kept: false,
     };
     ProposedEvent::AddMana {
         player: p(0),

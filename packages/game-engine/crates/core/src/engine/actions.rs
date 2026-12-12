@@ -24,6 +24,10 @@ pub enum StackKind {
         /// occurrence (0 for the first).
         #[serde(default, skip_serializing_if = "crate::engine::state::is_zero_count")]
         repeat: u32,
+        /// CR 603.2h, 603.3a: the action allowance this trigger names, fixed
+        /// as it triggered; resolution reads it, never the live source.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        action_use: Option<triggers::ActionUse>,
     },
     Activated {
         ability: ability_layers::ActivatedKey,
