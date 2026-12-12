@@ -891,7 +891,9 @@ fn committed_counter_changes(
     }
 
     let mut counter_players = BTreeSet::new();
-    if let ProposedEvent::GivePlayerCounters { player, .. } = proposed {
+    if let ProposedEvent::GivePlayerCounters { player, .. }
+    | ProposedEvent::RemovePlayerCounters { player, .. } = proposed
+    {
         counter_players.insert(*player);
     }
     if let Some(damage) = &outcome.damage {

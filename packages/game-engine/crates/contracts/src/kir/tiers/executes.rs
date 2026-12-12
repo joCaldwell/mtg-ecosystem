@@ -1094,6 +1094,7 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
     if (a.x_mana > 0 || !a.hybrid_mana.is_empty())
         && (a.functioning_zone != FunctioningZone::Battlefield
             || a.modal.is_some()
+            || a.cost.energy().is_some()
             || a.cost.mana().is_none()
             || !a.hybrid_mana.iter().all(hybrid_symbol)
             // CR 119.4, 601.2h: a Phyrexian life payment beside a printed

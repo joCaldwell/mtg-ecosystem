@@ -225,6 +225,7 @@ enum PaymentAction {
 
 #[derive(Default)]
 struct PaymentAttempt {
+    reserved_energy: Option<Quantity>,
     action: Option<PaymentAction>,
     exclude: Option<ObjectHandle>,
     announced_cost: Option<ManaCost>,
@@ -235,6 +236,7 @@ impl PaymentAttempt {
     fn next_priority(&mut self, view: &mtg_core::PermittedView) {
         self.action = None;
         self.exclude = None;
+        self.reserved_energy = None;
         self.announced_cost = None;
         if self.turn != view.turn.number {
             self.turn = view.turn.number;
@@ -488,6 +490,7 @@ impl Strategy<'_> {
                                 None,
                                 &[],
                                 &[mana_policy::FundingQuote {
+                                    reserved_energy: None,
                                     cost: &cost,
                                     reserved: &[],
                                 }],
@@ -718,10 +721,12 @@ impl Strategy<'_> {
                             &pool.restricted,
                             &[
                                 mana_policy::FundingQuote {
+                                    reserved_energy: self.memory.payment.reserved_energy.as_ref(),
                                     cost: &due,
                                     reserved: &reserved,
                                 },
                                 mana_policy::FundingQuote {
+                                    reserved_energy: self.memory.payment.reserved_energy.as_ref(),
                                     cost,
                                     reserved: &[],
                                 },

@@ -760,6 +760,11 @@ fn apply_mana_reversal(
     let payer = accounts
         .entry(r.player)
         .or_insert_with(|| txn.state.rules.players[r.player.0 as usize].clone());
+    // CR 734.1. Undo runs in reverse, so a later sacrifice has already
+    // been undone. Restore the payer's balance without a placement event.
+    if let Some(paid) = &r.energy_payment {
+        payer.energy_counters.add(&paid.amount);
+    }
     for unit in &r.spent_restricted {
         restricted_mana::credit(&mut payer.restricted_mana, unit);
     }
@@ -822,6 +827,7 @@ fn apply_mana_reversal(
     let rules = txn.rules_mut();
     for (player, account) in accounts {
         let current = &mut rules.players[player.0 as usize];
+        current.energy_counters = account.energy_counters;
         current.mana = account.mana;
         current.restricted_mana = account.restricted_mana;
     }
@@ -1092,6 +1098,11 @@ fn validate_nested_mana_frame(txn: &RulesTxn, frame: &Frame) -> Result<(), Strin
             return Err("nested mana snapshot invariant".into());
         }
         txn.validate_mana_receipt_conditions(&a.receipts)?;
+        if a.paid.is_none()
+            && let Some(amount) = a.ability.costs.energy()
+        {
+            activate::check_energy_budget(txn, txn.saved_frame(a.resume)?, a.player, amount)?;
+        }
         if let Some(selection) = &a.order {
             let payment = txn.bound_mana_payment(a, selection)?;
             validate_order_representative(&payment.orders(txn), selection.order.as_deref())?;
@@ -1100,7 +1111,9 @@ fn validate_nested_mana_frame(txn: &RulesTxn, frame: &Frame) -> Result<(), Strin
         // ability: it carries evidence exactly when that ability has a
         // condition.
         if let Some(paid) = &a.paid {
-            if !txn.mana_receipt_tap_matches(&a.ability, paid)
+            if paid.ability != a.slot().identity()
+                || paid.energy_payment.as_ref().map(|p| &p.amount) != a.ability.costs.energy()
+                || !txn.mana_receipt_tap_matches(&a.ability, paid)
                 || paid.kept != paid.keeps_payment(&a.ability)
             {
                 return Err("snapshot mana tap evidence invariant".into());
