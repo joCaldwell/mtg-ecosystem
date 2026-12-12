@@ -84,6 +84,12 @@ try {
     await page.getByRole('button', { name: 'Compact', exact: true }).click();
     await page.reload(); await heading(page, 'My decks');
     await page.getByRole('button', { name: 'Compact', pressed: true }).waitFor();
+    const { user } = await (await owner.request.get('/api/session')).json();
+    await page.goto(`/u/${user.handle}`);
+    await page.getByRole('button', { name: 'Gallery', pressed: true }).waitFor();
+    await page.getByRole('button', { name: 'Compact', exact: true }).click();
+    await page.reload();
+    await page.getByRole('button', { name: 'Compact', pressed: true }).waitFor();
     await page.goto('/browse');
     await page.getByRole('button', { name: 'Gallery', pressed: true }).waitFor();
     await page.goto(`/play?deck=${deck.id}`); await heading(page, 'New game');

@@ -183,28 +183,40 @@
 }
 
 .account {
+  --avatar-size: var(--h-md);
   display: flex;
-  flex: none;
+  position: relative;
+  isolation: isolate;
   align-items: center;
-  gap: var(--s-4);
+  flex: none;
   min-width: 0;
-  min-height: var(--h-lg);
-  margin: auto var(--s-5) 0;
-  padding: var(--s-5) var(--s-4);
-  border-top: 1px solid var(--line);
+  min-height: var(--tap);
+  margin: auto var(--s-4) var(--s-4);
+  padding: var(--s-3);
+  border-radius: var(--r-lg);
   color: var(--text);
 }
-.initial {
-  flex: none;
-  display: grid;
-  place-items: center;
-  width: var(--h-md);
-  aspect-ratio: 1;
-  border-radius: var(--r-pill);
-  background: var(--sel);
-  color: var(--fill-ink);
-  font-weight: 600;
+.account:hover { background: var(--hover); }
+.person {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: var(--s-4);
+  padding: var(--s-2) var(--s-3);
+  border-radius: var(--r-md);
 }
-.account:hover { background: var(--hover); color: var(--text); }
+.banner {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: var(--art-position);
+  border-radius: inherit;
+}
+.account:has(.banner:not([hidden])) { min-height: 4.5rem; align-items: end; }
+.banner:not([hidden]) + .person { background: var(--glass-hover); backdrop-filter: var(--glass-filter); }
+.account:hover .banner + .person { background: var(--glass-solid); }
 .account .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.collapsed .account { justify-content: center; padding-inline: 0; min-height: var(--tap); }
+.collapsed .account { justify-content: center; padding-inline: 0; }

@@ -107,8 +107,8 @@
   overflow: clip;
   background: linear-gradient(135deg, color-mix(in srgb, var(--deck-tint) 14%, transparent), transparent), var(--surface);
 }
-.feature .visual { inset: 0; height: 100%; }
-.feature .visual::after { content: none; }
+.banner .visual, .feature .visual { inset: 0; height: 100%; }
+.banner .visual::after, .feature .visual::after { content: none; }
 .featureCaption {
   position: relative;
   align-self: end;
@@ -126,4 +126,15 @@
   pointer-events: none;
 }
 .feature .crop img { object-position: var(--art-feature-position, center 36%); }
-.feature .credit { top: var(--s-3); inset-inline-end: var(--s-4); transform: none; }
+.banner .credit, .feature .credit { top: var(--s-3); inset-inline-end: var(--s-4); transform: none; }
+
+/* Keep profile art at full brightness. The identity supplies its own glass. */
+.banner {
+  display: grid;
+  align-items: end;
+  min-block-size: var(--art-feature-height, clamp(13rem, 24vw, 19rem));
+  border-radius: var(--r-lg);
+  overflow: clip;
+}
+.banner .credit { background: var(--glass-hover); color: var(--text); }
+.banner .crop img { object-position: center 30%; }

@@ -200,9 +200,9 @@ export const api = {
   signIn: (provider:string, oauth_query:string, next = "/") => request<{url:string}>("POST","/api/auth/sign-in/social",{provider,callbackURL:location.origin + next,errorCallbackURL:location.origin + next,...(oauth_query && new URLSearchParams(oauth_query).has("sig") ? {oauth_query} : {})}),
   signOut: () => request("POST","/api/auth/sign-out",{}),
   chooseHandle: (handle:string) => request("PATCH","/api/account/handle",{handle}),
-  /** Every artwork of a card, one printing each, for a profile banner. */
+  /** Every artwork of a card, one printing each, for a profile banner or avatar. */
   printings: (oracleId:string) => request<{ printings: ArtPrinting[] }>("GET",`/api/cards/${encodeURIComponent(oracleId)}/printings`),
-  updateProfile: (body:{ display_name?: string; banner?: { oracle_id: string; printing_id: string } | null }) => request<ReturnType<typeof accountInfo>>("PATCH","/api/account/profile",body),
+  updateProfile: (body: { display_name?: string } & Partial<Record<"avatar" | "banner", { oracle_id: string; printing_id: string } | null>>) => request<ReturnType<typeof accountInfo>>("PATCH","/api/account/profile",body),
   exportAccount: () => request<unknown>("GET","/api/account/export"),
   deleteAccount: (handle:string) => request("DELETE","/api/account",{handle}),
   admin: () => request<ReturnType<typeof adminInfo> & { jobs:Settings["jobs"] }>("GET","/api/admin"),
