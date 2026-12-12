@@ -309,7 +309,14 @@ fn x_hybrid_and_sacrifice_cost_invariants() {
         g.expect_decision(0, Reason::SacrificeCost).candidates,
         vec![Candidate::Object { object: g.obj(2) }]
     );
-    exec(&mut g, "pickc 2; settle");
+    let old = g.handle_for(PlayerId(1), g.obj(2)).unwrap();
+    exec(&mut g, "pickc 2; req; restore");
+    let view = g.observe_seat(1).view;
+    let paid = view.stack[0].paid_costs.as_ref().unwrap();
+    assert!(
+        matches!(paid.sacrificed.as_slice(), [bear] if bear.handle == old && bear.name.as_deref() == Some("Grizzly Bears"))
+    );
+    exec(&mut g, "settle");
     check(&g, "zone 2=G0; zone 3=G1");
 }
 
@@ -535,6 +542,17 @@ fn delve_convoke_and_improvise_payments() {
     );
     assert_restorable(&g);
 
+    let view = g.observe_seat(1).view;
+    let paid = view.stack[0].paid_costs.as_ref().unwrap();
+    assert_eq!(
+        paid.convoked_by
+            .iter()
+            .map(|p| p.handle.clone())
+            .collect::<std::collections::BTreeSet<_>>(),
+        (3..=8)
+            .map(|i| g.handle_for(PlayerId(1), g.obj(i)).unwrap())
+            .collect()
+    );
     // Improvise: Organic Extinction taps only own 8 artifacts for generic, leaving {W}{W}.
     let mut g = setup(
         &[ORGANIC],
@@ -550,6 +568,7 @@ fn delve_convoke_and_improvise_payments() {
         if d.reason == Reason::Priority {
             assert!(saw);
             check(&g, "tap 1=n; tap 2=n; tap 3=y; tap 12=y");
+            assert!(g.observe_seat(0).view.stack[0].paid_costs.is_none());
             assert_restorable(&g);
             return;
         }

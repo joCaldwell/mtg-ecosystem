@@ -986,7 +986,60 @@ fn complete_stack_payment(
         Some((term, _)) => txn.chosen_cost_attacks(&term.selected),
         None => vec![],
     };
+    // CR 601.2h, 602.2b, 701.21a, 702.51a. Retain the battlefield
+    // incarnation only for costs that can use it. Improvise also taps
+    // permanents, but never names them as convoking creatures.
+    let convokers = match cast.tap_payment.as_deref() {
+        Some(taps) if !taps.is_empty() && txn.stack_definition(&stack)?.convoke => taps
+            .iter()
+            .map(|&(object, _)| object)
+            .collect::<BTreeSet<_>>(),
+        _ => BTreeSet::new(),
+    };
+    let sacrifices = payment.terms.iter().any(|bound| match &bound.term {
+        CostTerm::Object {
+            cost: ObjectCost::Source { action },
+        } => *action == ChosenCostAction::Sacrifice,
+        CostTerm::Object {
+            cost: ObjectCost::Chosen(cost),
+        } => cost.action == ChosenCostAction::Sacrifice,
+        _ => false,
+    });
+    let before = (!convokers.is_empty() || sacrifices).then(|| txn.pre_event());
     let occurrences = payment.settle(txn, order)?;
+    if let Some(before) = before {
+        let mut receipt = StackPaymentReceipt::default();
+        for paid in &occurrences {
+            let (object, rows) = match paid.proposed {
+                ProposedEvent::Tap { object }
+                    if paid.actual.tapped == Some(true) && convokers.contains(&object) =>
+                {
+                    (object, &mut receipt.convoked_by)
+                }
+                ProposedEvent::Sacrifice { object, .. }
+                    if matches!(paid.actual.action, Some(ZoneAction::Sacrifice { .. })) =>
+                {
+                    (object, &mut receipt.sacrificed)
+                }
+                _ => continue,
+            };
+            // CR 400.7, 708.2a. Use public names before the move so even a
+            // token can be named later. Never read a hidden printing.
+            let names = before.object_names(before.current(object)?)?;
+            rows.push(PaidPermanent {
+                object,
+                handles: before.issued_object_handles(object),
+                name: (!names.is_empty()).then(|| names.join(" // ")),
+            });
+        }
+        if !receipt.convoked_by.is_empty() || !receipt.sacrificed.is_empty() {
+            txn.rules_mut()
+                .stack
+                .last_mut()
+                .ok_or("missing paid invocation")?
+                .paid_costs = Some(Box::new(receipt));
+        }
+    }
     if let Some(removal) = &stack.counter_removal
         && removal.count > Quantity::zero()
     {
