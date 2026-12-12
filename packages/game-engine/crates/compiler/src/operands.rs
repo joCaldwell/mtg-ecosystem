@@ -2149,9 +2149,12 @@ pub(crate) fn present_fields(filter: &ast::ObjectFilter) -> Vec<&'static str> {
         .collect()
 }
 
-pub(crate) fn lower_creature_token(
+/// CR 111.3-111.4: a specified token's recipe, with exactly its printed
+/// name, supertypes, types, colours, subtypes, power and toughness and
+/// abilities. Every printed field is lowered or rejected by name.
+pub(crate) fn lower_token_recipe(
     token: &ast::TokenSpecSpecifiedTokenSpec,
-) -> Result<CreatureToken, Failure> {
+) -> Result<TokenRecipe, Failure> {
     let ast::TokenSpecSpecifiedTokenSpec {
         name,
         power,
@@ -2167,10 +2170,7 @@ pub(crate) fn lower_creature_token(
         attacking_defender,
         blocking,
     } = token;
-    // CR 111.3-111.4: every printed characteristic is lowered or the
-    // recipe rejects under the modifier's name.
     for (field, present) in [
-        ("name", name.is_some()),
         ("attacking", attacking.is_some()),
         ("attacking_defender", attacking_defender.is_some()),
         ("blocking", blocking.is_some()),
@@ -2185,38 +2185,38 @@ pub(crate) fn lower_creature_token(
             .map_err(|_| operand("token_stat", "fixed:range")),
         other => Err(operand("token_stat", variant(other))),
     };
-    if !supertypes.is_empty() {
-        return Err(unsupported(
-            "effects.token",
-            "unsupported token characteristic shape",
-        ));
+    let (mut legendary, mut snow) = (false, false);
+    for supertype in supertypes {
+        match supertype.as_str() {
+            "legendary" => legendary = true,
+            "snow" => snow = true,
+            other => return Err(operand("token", format!("supertype:{other}"))),
+        }
     }
-    let additional_types = match types.as_slice() {
-        [kind] if kind == "creature" => vec![],
-        [a, b] if a == "creature" || b == "creature" => {
-            let secondary = if a == "creature" { b } else { a };
-            match secondary.as_str() {
-                "artifact" => vec![CardKind::Artifact],
-                "enchantment" => vec![CardKind::Enchantment],
-                _ => {
-                    return Err(unsupported(
-                        "effects.token.types",
-                        "unsupported secondary type",
-                    ));
-                }
-            }
-        }
-        _ => {
-            return Err(unsupported(
-                "effects.token.types",
-                "unsupported token types",
-            ));
-        }
+    let kind_of = |name: &str| match name {
+        "creature" => Ok(CardKind::Creature),
+        "artifact" => Ok(CardKind::Artifact),
+        "enchantment" => Ok(CardKind::Enchantment),
+        other => Err(operand("token", format!("type:{other}"))),
     };
-    let (Some(power), Some(toughness)) = (power, toughness) else {
-        return Err(operand("token_stat", "missing_power_or_toughness"));
+    let mut kinds = types
+        .iter()
+        .map(|t| kind_of(t))
+        .collect::<Result<Vec<_>, _>>()?;
+    // The creature type leads a multi-type recipe (`TokenRecipe::kind`).
+    if let Some(at) = kinds.iter().position(|k| *k == CardKind::Creature) {
+        kinds[..=at].rotate_right(1);
+    }
+    let Some((&kind, additional_types)) = kinds.split_first() else {
+        return Err(operand("token", "type:none"));
     };
-    let (power, toughness) = (stat(power)?, stat(toughness)?);
+    let (power, toughness) = match (power, toughness) {
+        (Some(power), Some(toughness)) => {
+            (Some(stat(power)?.into()), Some(stat(toughness)?.into()))
+        }
+        (None, None) => (None, None),
+        _ => return Err(operand("token_stat", "missing_power_or_toughness")),
+    };
     let colors = colors.iter().map(color).collect();
     // CR 702.73a: a token with changeling is every creature type.
     let changeling = |keyword: &ast::KeywordInstance| {
@@ -2256,41 +2256,54 @@ pub(crate) fn lower_creature_token(
         })
         .collect::<Result<Vec<_>, _>>()?
         .concat();
-    let mut static_abilities = vec![];
+    let mut printed = PrintedAbilities {
+        keywords,
+        ..PrintedAbilities::default()
+    };
+    // CR 113.10a, 605.1a: a quoted ability lowers in the resolving quoted
+    // frame, its source the token; a mana ability stays one.
     for grant in abilities.iter().flatten() {
         let ast::GainedAbility::Quoted(quoted) = grant else {
-            return Err(operand("token", "abilities"));
+            return Err(operand("token", "abilities:unquoted"));
         };
-        let ast::Ability::Static(ability) = &*quoted.ability else {
-            return Err(operand("token", "abilities"));
-        };
-        let ast::StaticEffect::CrewContribution(x) = &*ability.effect else {
-            return Err(operand("token", "abilities"));
-        };
-        let contribution = crate::rules::cost_contribution(x, true)?;
-        static_abilities.push(mtg_contracts::StaticAbility {
-            functioning_zone: mtg_contracts::FunctioningZone::Battlefield,
-            effect: kir::StaticEffect::Rule {
-                rule: kir::StaticRule::CostContribution { contribution },
-                condition: None,
-            },
-        });
+        if let ast::Ability::Static(ability) = &*quoted.ability {
+            let ast::StaticEffect::CrewContribution(x) = &*ability.effect else {
+                return Err(operand("token", "abilities:static"));
+            };
+            let contribution = crate::rules::cost_contribution(x, true)?;
+            printed.static_abilities.push(mtg_contracts::StaticAbility {
+                functioning_zone: mtg_contracts::FunctioningZone::Battlefield,
+                effect: kir::StaticEffect::Rule {
+                    rule: kir::StaticRule::CostContribution { contribution },
+                    condition: None,
+                },
+            });
+            continue;
+        }
+        match crate::compose::resolving_quoted(&quoted.ability)? {
+            QuotedAbility::Mana(ability) => printed.mana_abilities.push(ability),
+            QuotedAbility::Activated(ability) => printed.activated.push(ability),
+            QuotedAbility::Triggered(ability) => printed.triggered.push(ability),
+            QuotedAbility::Static(_) => return Err(operand("token", "abilities:static")),
+        }
     }
-    let token = CreatureToken {
-        static_abilities,
-        additional_types,
-        colors,
+    let recipe = TokenRecipe {
+        name: name.clone(),
+        legendary,
+        snow,
+        kind,
+        additional_types: additional_types.to_vec(),
         subtypes: subtypes.clone(),
         all_creature_types,
-        power: power.into(),
-        toughness: toughness.into(),
-        keywords,
+        colors,
+        power,
+        toughness,
+        abilities: printed,
     };
-    token
+    recipe
         .validate()
         .map_err(|e| unsupported("effects.token", e))?;
-
-    Ok(token)
+    Ok(recipe)
 }
 
 /// CR 115.1d, 601.2c: one printed target occurrence. The controller

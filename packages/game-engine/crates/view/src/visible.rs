@@ -1194,9 +1194,9 @@ pub struct DecisionContext {
 pub struct VisibleToken {
     pub name: String,
     pub keywords: Vec<KeywordAbility>,
-    /// Identifies the checked predefined template when all active printed abilities
-    /// equal the template, including costs and output, and it prints a mana ability.
-    /// Today only Treasure and Gold qualify. Omitted means unproved. This identifies
+    /// Identifies the checked predefined template (CR 111.10) when the token's whole
+    /// recipe is the template's, all active printed abilities equal it, including
+    /// costs and output, and it prints a mana ability. Omitted means unproved. This identifies
     /// abilities. Read the object row for usability and use the existing token
     /// identity for display.
     #[serde(default, skip_serializing_if = "Option::is_none")]

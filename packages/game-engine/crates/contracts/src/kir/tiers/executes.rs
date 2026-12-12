@@ -2538,11 +2538,7 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
         }
         .validate_static(d)?;
     }
-    activation_surfaces(d)?;
-    u32::try_from(d.triggered.len()).map_err(|_| "trigger ability index limit")?;
-    for a in &d.triggered {
-        triggered(d, a)?;
-    }
+    ability_surfaces(d)?;
     for a in d.granted_triggered() {
         if a.functioning_zone == FunctioningZone::Exile {
             triggered(d, a)?;
@@ -2550,13 +2546,12 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
             triggered_mana_body(a)?;
         }
     }
-    mana_spent_triggers(d)?;
     Ok(())
 }
 
-/// CR 111.3, 602.2, 605.3: a predefined token's abilities use the same
-/// decision and resolution surfaces as abilities on printed permanents.
-pub(in crate::kir) fn activation_surfaces(d: &Definition) -> Result<(), String> {
+/// CR 602.2, 603.1, 605.3: the decision and resolution surfaces of a face's
+/// own mana, activated and triggered abilities.
+pub(super) fn ability_surfaces(d: &Definition) -> Result<(), String> {
     for a in &d.mana_abilities {
         kir::check_printed_mana(d, a)?;
     }
@@ -2564,6 +2559,11 @@ pub(in crate::kir) fn activation_surfaces(d: &Definition) -> Result<(), String> 
     for a in &d.activated {
         activated(d, a)?;
     }
+    u32::try_from(d.triggered.len()).map_err(|_| "trigger ability index limit")?;
+    for a in &d.triggered {
+        triggered(d, a)?;
+    }
+    mana_spent_triggers(d)?;
     Ok(())
 }
 

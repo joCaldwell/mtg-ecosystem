@@ -1,9 +1,13 @@
-//! Checked predefined artifact tokens (CR 111.4, 111.10a–c,f,g).
+//! Token recipes (CR 111.3–4) and the curated predefined-token table (CR
+//! 111.10), one row per entry whose abilities existing KIR expresses.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use kir::Amount;
 use std::sync::LazyLock;
 
+/// CR 111.10: the table key of a predefined token. KIR carries only the
+/// [`TokenRecipe`]; this identity is derived from a whole recipe that equals
+/// a row ([`PredefinedToken::of`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum PredefinedToken {
@@ -12,20 +16,29 @@ pub enum PredefinedToken {
     Food,
     Clue,
     Blood,
+    Walker,
+    Shard,
+    Powerstone,
+    Junk,
+    Lander,
+    Mutagen,
+    Vibranium,
+    Heartwood,
 }
 
-struct Recipe {
-    kind: PredefinedToken,
-    subtype: &'static str,
-    abilities: PrintedAbilities,
-}
-
-#[derive(Default)]
+/// CR 111.3, 707.2: the ability lists of a token's text, in printed order.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct PrintedAbilities {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub mana_abilities: Vec<ManaAbility>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub activated: Vec<ActivatedAbility>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub triggered: Vec<TriggeredAbility>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub static_abilities: Vec<StaticAbility>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub keywords: Vec<KeywordAbility>,
 }
 
@@ -38,132 +51,467 @@ impl PrintedAbilities {
             && self.static_abilities == definition.static_abilities
             && self.keywords == definition.keywords
     }
+
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
-// The archived spelling is the artifact subtype. CR 111.4 adds " Token"
-// to that subtype for the name because these token effects specify no name.
-static RECIPES: LazyLock<[Recipe; 5]> = LazyLock::new(|| {
-    [
-        Recipe {
-            kind: PredefinedToken::Treasure,
-            subtype: "Treasure",
-            abilities: mana([CostTerm::TapSource, sacrifice()]),
-        },
-        Recipe {
-            kind: PredefinedToken::Gold,
-            subtype: "Gold",
-            abilities: mana([sacrifice()]),
-        },
-        Recipe {
-            kind: PredefinedToken::Food,
-            subtype: "Food",
-            abilities: activated(
-                [generic(2), CostTerm::TapSource, sacrifice()],
-                Verb::GainLife {
-                    player: PlayerExpr::you(Context::Activated),
-                    amount: Amount::fixed(3),
-                },
+/// CR 111.3–4, 111.10: the whole set of characteristics a token-creating
+/// effect defines, its "text". A token has nothing the recipe leaves out.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TokenRecipe {
+    /// CR 111.4: without a name, the token is named for its subtypes plus
+    /// "Token".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub legendary: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub snow: bool,
+    pub kind: CardKind,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub additional_types: Vec<CardKind>,
+    pub subtypes: Vec<String>,
+    /// CR 702.73a: the token has changeling.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub all_creature_types: bool,
+    pub colors: Vec<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub power: Option<Quantity>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub toughness: Option<Quantity>,
+    #[serde(default, skip_serializing_if = "PrintedAbilities::is_empty")]
+    pub abilities: PrintedAbilities,
+}
+
+impl TokenRecipe {
+    /// A colorless, abilityless token of `kind` with `subtypes`.
+    fn of(kind: CardKind, subtypes: &[&str]) -> Self {
+        Self {
+            name: None,
+            legendary: false,
+            snow: false,
+            kind,
+            additional_types: vec![],
+            subtypes: subtypes.iter().map(|s| (*s).into()).collect(),
+            all_creature_types: false,
+            colors: vec![],
+            power: None,
+            toughness: None,
+            abilities: PrintedAbilities::default(),
+        }
+    }
+
+    /// An abilityless creature token with these colours, subtypes, power
+    /// and toughness.
+    pub fn creature(
+        colors: Vec<Color>,
+        subtypes: Vec<String>,
+        power: Quantity,
+        toughness: Quantity,
+    ) -> Self {
+        Self {
+            subtypes,
+            colors,
+            power: Some(power),
+            toughness: Some(toughness),
+            ..Self::of(CardKind::Creature, &[])
+        }
+    }
+
+    fn with(mut self, abilities: PrintedAbilities) -> Self {
+        self.abilities = abilities;
+        self
+    }
+
+    pub fn is_creature(&self) -> bool {
+        self.kind == CardKind::Creature || self.additional_types.contains(&CardKind::Creature)
+    }
+
+    /// CR 111.4: the named token's name, or its subtypes plus "Token".
+    pub fn token_name(&self) -> String {
+        self.name
+            .clone()
+            .unwrap_or_else(|| format!("{} Token", self.subtypes.join(" ")))
+    }
+
+    pub fn characteristics(&self) -> Characteristics {
+        Characteristics {
+            kind: self.kind,
+            hybrid_mana: vec![],
+            additional_types: self.additional_types.clone(),
+            subtypes: self.subtypes.clone(),
+            all_creature_types: self.all_creature_types,
+            basic: false,
+            legendary: self.legendary,
+            snow: self.snow,
+            mana_cost: mana_cost(0),
+            colors: self.colors.clone(),
+            color_identity: self.colors.clone(),
+            power: self.power.clone(),
+            toughness: self.toughness.clone(),
+            loyalty: None,
+            mana_cost_x: 0,
+            front_face_mana_value: None,
+        }
+    }
+
+    /// CR 111.3–4, 707.2: a recipe token's copiable values are its recipe
+    /// alone. Nothing of the creator's card is kept, face up or face down
+    /// (CR 708.2a, 708.5). Runtime origin evidence lives on the token
+    /// identity, outside these values.
+    pub fn definition(&self, oracle_id: String) -> Definition {
+        let mut definition = token_definition(oracle_id, self.token_name(), self.characteristics());
+        let abilities = self.abilities.clone();
+        definition.mana_abilities = abilities.mana_abilities;
+        definition.activated = abilities.activated;
+        definition.triggered = abilities.triggered;
+        definition.static_abilities = abilities.static_abilities;
+        definition.keywords = abilities.keywords;
+        definition
+    }
+
+    /// The reviewed recipe shapes. The checker audits the mana, activated
+    /// and triggered abilities as printed ones (`kir::check` tokens).
+    /// - Types: a creature, alone or also an artifact or an enchantment, or
+    ///   a lone artifact or enchantment; only a creature has P/T (CR 208.1).
+    /// - A noncreature type's rules subtypes the engine runs (no Aura or
+    ///   Equipment); distinct, alphabetic subtypes, at least one unless named.
+    /// - Distinct real colors (CR 105.1); distinct keywords, none whose rules
+    ///   a token recipe does not carry (flash, flanking, landwalk, the
+    ///   unreviewed protections); statics only crew contributions.
+    pub fn validate(&self) -> Result<(), String> {
+        let creature = self.is_creature();
+        let types_ok = match self.kind {
+            CardKind::Creature => matches!(
+                self.additional_types.as_slice(),
+                [] | [CardKind::Artifact] | [CardKind::Enchantment]
             ),
-        },
-        Recipe {
-            kind: PredefinedToken::Clue,
-            subtype: "Clue",
-            abilities: draw([generic(2), sacrifice()]),
-        },
-        Recipe {
-            kind: PredefinedToken::Blood,
-            subtype: "Blood",
-            abilities: draw([
-                generic(1),
-                CostTerm::TapSource,
-                CostTerm::Object {
-                    cost: ObjectCost::Chosen(ChosenObjectCost {
-                        action: ChosenCostAction::Discard,
-                        filter: kir::Pred(vec![]),
-                        count: 1,
-                        minimum_power: None,
-                        another: false,
-                    }),
-                },
-                sacrifice(),
-            ]),
-        },
+            CardKind::Artifact | CardKind::Enchantment => self.additional_types.is_empty(),
+            _ => false,
+        };
+        let keywords = &self.abilities.keywords;
+        if !types_ok
+            || creature != (self.power.is_some() && self.toughness.is_some())
+            || self.power.is_some() != self.toughness.is_some()
+            || self.name.as_deref().is_some_and(|name| name.trim().is_empty())
+            || self.abilities.static_abilities.iter().any(|ability|!matches!(ability,
+                StaticAbility{functioning_zone:FunctioningZone::Battlefield,effect:StaticEffect::Rule{
+                    rule:kir::StaticRule::CostContribution{contribution},condition:None,
+                }} if contribution.valid()
+            ))
+            || ((!creature || !self.additional_types.is_empty())
+                && self.subtypes.iter().any(|s| {
+                    unsupported_rules_subtype(s) || matches!(s.as_str(), "Aura" | "Equipment")
+                }))
+            || keywords.contains(&KeywordAbility::ProtectionFromEachColor)
+            || keywords.contains(&KeywordAbility::ProtectionFromEverything)
+            || keywords.iter().any(|k| k.basic_landwalk_type().is_some())
+            || keywords.contains(&KeywordAbility::Flash)
+            // CR 702.25a: a token recipe carries no flanking trigger.
+            || keywords.contains(&KeywordAbility::Flanking)
+            || keywords
+                .iter()
+                .enumerate()
+                .any(|(i, k)| keywords[..i].contains(k))
+            || self.colors.contains(&Color::C)
+            || self.colors.iter().collect::<BTreeSet<_>>().len() != self.colors.len()
+            || (self.subtypes.is_empty() && self.name.is_none())
+            || self
+                .subtypes
+                .iter()
+                .any(|s| s.is_empty() || !s.chars().all(|c| c.is_ascii_alphabetic() || c == '-'))
+            || self.subtypes.iter().collect::<BTreeSet<_>>().len() != self.subtypes.len()
+        {
+            return Err("unsupported token characteristics".into());
+        }
+        Ok(())
+    }
+}
+
+struct Row {
+    kind: PredefinedToken,
+    recipe: TokenRecipe,
+}
+
+impl Row {
+    /// The archived spelling: the row's name, else its one subtype (CR
+    /// 111.4, 111.10).
+    fn spelling(&self) -> &str {
+        self.recipe
+            .name
+            .as_deref()
+            .unwrap_or(self.recipe.subtypes[0].as_str())
+    }
+}
+
+/// CR 111.10: one row per entry whose whole definition existing KIR
+/// expresses, citing its rule. Refused by name in the compiler: Incubator
+/// (111.10i, a double-faced token), the Roles (111.10j-r, Auras that attach
+/// as they're created) and Map (111.10s: "target creature you control
+/// explores" has no executed participant).
+static ROWS: LazyLock<Vec<Row>> = LazyLock::new(|| {
+    use CardKind::{Artifact, Creature, Enchantment};
+    use PredefinedToken as P;
+    let row = |kind, recipe| Row { kind, recipe };
+    vec![
+        // 111.10a: "{T}, Sacrifice this token: Add one mana of any color."
+        row(
+            P::Treasure,
+            TokenRecipe::of(Artifact, &["Treasure"]).with(mana(
+                [CostTerm::TapSource, sacrifice()],
+                ManaProduction::AnyColor,
+                None,
+            )),
+        ),
+        // 111.10b: "{2}, {T}, Sacrifice this token: You gain 3 life."
+        row(
+            P::Food,
+            TokenRecipe::of(Artifact, &["Food"]).with(activated(
+                [generic(2), CostTerm::TapSource, sacrifice()],
+                SpellTiming::Instant,
+                vec![],
+                [Verb::GainLife {
+                    player: you(),
+                    amount: Amount::fixed(3),
+                }],
+            )),
+        ),
+        // 111.10c: "Sacrifice this token: Add one mana of any color."
+        row(
+            P::Gold,
+            TokenRecipe::of(Artifact, &["Gold"]).with(mana(
+                [sacrifice()],
+                ManaProduction::AnyColor,
+                None,
+            )),
+        ),
+        // 111.10d: a 2/2 black Zombie creature token named Walker.
+        row(
+            P::Walker,
+            TokenRecipe {
+                name: Some("Walker".into()),
+                colors: vec![Color::B],
+                power: Some(2.into()),
+                toughness: Some(2.into()),
+                ..TokenRecipe::of(Creature, &["Zombie"])
+            },
+        ),
+        // 111.10e: "{2}, Sacrifice this token: Scry 1, then draw a card."
+        // CR 701.22a: scry 1 is the library-top partition to the bottom.
+        row(
+            P::Shard,
+            TokenRecipe::of(Enchantment, &["Shard"]).with(activated(
+                [generic(2), sacrifice()],
+                SpellTiming::Instant,
+                vec![],
+                [
+                    Verb::PartitionLibraryTop {
+                        player: you(),
+                        amount: Amount::fixed(1),
+                        destination: kir::LibraryPartitionDestination::Bottom,
+                    },
+                    draw_one(),
+                ],
+            )),
+        ),
+        // 111.10f: "{2}, Sacrifice this token: Draw a card."
+        row(
+            P::Clue,
+            TokenRecipe::of(Artifact, &["Clue"]).with(activated(
+                [generic(2), sacrifice()],
+                SpellTiming::Instant,
+                vec![],
+                [draw_one()],
+            )),
+        ),
+        // 111.10g: "{1}, {T}, Discard a card, Sacrifice this token: Draw a card."
+        row(
+            P::Blood,
+            TokenRecipe::of(Artifact, &["Blood"]).with(activated(
+                [
+                    generic(1),
+                    CostTerm::TapSource,
+                    CostTerm::Object {
+                        cost: ObjectCost::Chosen(ChosenObjectCost {
+                            action: ChosenCostAction::Discard,
+                            filter: kir::Pred(vec![]),
+                            count: 1,
+                            minimum_power: None,
+                            another: false,
+                        }),
+                    },
+                    sacrifice(),
+                ],
+                SpellTiming::Instant,
+                vec![],
+                [draw_one()],
+            )),
+        ),
+        // 111.10h: "{T}: Add {C}. This mana can't be spent to cast a
+        // nonartifact spell."
+        row(
+            P::Powerstone,
+            TokenRecipe::of(Artifact, &["Powerstone"]).with(powerstone_mana()),
+        ),
+        // 111.10t: "{T}, Sacrifice this token: Exile the top card of your
+        // library. You may play that card this turn. Activate only as a
+        // sorcery."
+        row(
+            P::Junk,
+            TokenRecipe::of(Artifact, &["Junk"]).with(PrintedAbilities {
+                activated: vec![activated_ability(
+                    [CostTerm::TapSource, sacrifice()],
+                    SpellTiming::MainPhase,
+                    vec![],
+                    vec![Instruction::Kernel {
+                        node: kir::Node::Seq(vec![
+                            kir::Node::Do(Verb::ExileLibraryTop {
+                                player: you(),
+                                amount: Amount::fixed(1),
+                                until: None,
+                            }),
+                            kir::Node::Do(Verb::GrantPlay {
+                                what: kir::SetExpr::LiveResult {
+                                    step: 0,
+                                    zone: kir::ResultZone::Exile,
+                                    filter: kir::Pred(vec![]),
+                                },
+                                action: kir::PlayAction::Play,
+                                until: kir::Until::EndOfTurn,
+                            }),
+                        ]),
+                        source_block: 0,
+                    }],
+                )],
+                ..PrintedAbilities::default()
+            }),
+        ),
+        // 111.10u: "{2}, {T}, Sacrifice this token: Search your library for
+        // a basic land card, put it onto the battlefield tapped, then
+        // shuffle."
+        row(
+            P::Lander,
+            TokenRecipe::of(Artifact, &["Lander"]).with(activated(
+                [generic(2), CostTerm::TapSource, sacrifice()],
+                SpellTiming::Instant,
+                vec![],
+                [
+                    Verb::Search {
+                        player: you(),
+                        search: kir::SearchSpec {
+                            filter: kir::Pred(vec![
+                                kir::Atom::Type {
+                                    kind: CardKind::Land,
+                                },
+                                kir::Atom::Basic,
+                            ]),
+                            maximum: Amount::fixed(1),
+                            to: kir::Destination::Battlefield {
+                                controller: you(),
+                                tapped: true,
+                                counters: vec![],
+                            },
+                            group: None,
+                            reveal: false,
+                            from: kir::SelectionZone::Library,
+                            optional: false,
+                        },
+                    },
+                    Verb::Shuffle { player: you() },
+                ],
+            )),
+        ),
+        // 111.10v: "{1}, {T}, Sacrifice this token: Put a +1/+1 counter on
+        // target creature. Activate only as a sorcery."
+        row(
+            P::Mutagen,
+            TokenRecipe::of(Artifact, &["Mutagen"]).with(activated(
+                [generic(1), CostTerm::TapSource, sacrifice()],
+                SpellTiming::MainPhase,
+                vec![
+                    TargetSpec::new(0, "line:0:0", TargetDomain::BattlefieldPermanent).with_filter(
+                        PermanentFilter {
+                            types: vec![CardKind::Creature],
+                            non_types: vec![],
+                            non_colors: vec![],
+                            opponent: false,
+                            tapped: false,
+                            power: None,
+                            predicate: None,
+                        },
+                    ),
+                ],
+                [Verb::PutCounters {
+                    parts: vec![kir::CounterPart {
+                        on: kir::SetExpr::One {
+                            object: kir::Ref::Target { slot: 0 },
+                        },
+                        counter: kir::CounterKind::PlusOnePlusOne,
+                        amount: Amount::fixed(1),
+                    }],
+                }],
+            )),
+        ),
+        // 111.10w: indestructible and "{T}: Add {C}. This mana can't be
+        // spent to cast a nonartifact spell."
+        row(
+            P::Vibranium,
+            TokenRecipe::of(Artifact, &["Vibranium"]).with(PrintedAbilities {
+                keywords: vec![KeywordAbility::Indestructible],
+                ..powerstone_mana()
+            }),
+        ),
+        // 111.10x: a red and green Heartwood artifact token with "{T}: Add
+        // {R} or {G}."
+        row(
+            P::Heartwood,
+            TokenRecipe {
+                colors: vec![Color::R, Color::G],
+                ..TokenRecipe::of(Artifact, &["Heartwood"]).with(mana(
+                    [CostTerm::TapSource],
+                    ManaProduction::Choose {
+                        colors: vec![Color::R, Color::G],
+                        amount: 1.into(),
+                        source_chosen: false,
+                    },
+                    None,
+                ))
+            },
+        ),
     ]
 });
 
 impl PredefinedToken {
     /// The exact spelling of a predefined token in the typed source record.
     pub fn from_name(spelling: &str) -> Option<Self> {
-        RECIPES
-            .iter()
-            .find(|recipe| recipe.subtype == spelling)
-            .map(|recipe| recipe.kind)
+        ROWS.iter()
+            .find(|row| row.spelling() == spelling)
+            .map(|row| row.kind)
     }
 
-    pub fn name(self) -> &'static str {
-        self.recipe().subtype
+    /// CR 111.10: the row's whole recipe.
+    pub fn recipe(self) -> &'static TokenRecipe {
+        &ROWS
+            .iter()
+            .find(|row| row.kind == self)
+            .expect("every predefined token kind has a row")
+            .recipe
     }
 
     pub fn printed_abilities(self) -> &'static PrintedAbilities {
         &self.recipe().abilities
     }
 
-    fn recipe(self) -> &'static Recipe {
-        RECIPES
-            .iter()
-            .find(|recipe| recipe.kind == self)
-            .expect("every predefined token kind has a definition")
-    }
-
-    /// CR 111.3–4, 111.10, 707.2: a token has its own copiable values.
-    /// Runtime origin evidence lives on the token identity, outside these values.
-    pub fn definition(self, oracle_id: String) -> Definition {
-        let recipe = self.recipe();
-        let abilities = self.printed_abilities();
-        let mut definition = token_definition(
-            oracle_id,
-            format!("{} Token", recipe.subtype),
-            Characteristics {
-                kind: CardKind::Artifact,
-                additional_types: vec![],
-                subtypes: vec![recipe.subtype.into()],
-                all_creature_types: false,
-                basic: false,
-                legendary: false,
-                snow: false,
-                hybrid_mana: vec![],
-                mana_cost: mana_cost(0),
-                colors: vec![],
-                color_identity: vec![],
-                power: None,
-                toughness: None,
-                loyalty: None,
-                mana_cost_x: 0,
-                front_face_mana_value: None,
-            },
-        );
-        definition.activated = abilities.activated.clone();
-        definition.mana_abilities = abilities.mana_abilities.clone();
-        definition.triggered = abilities.triggered.clone();
-        definition.static_abilities = abilities.static_abilities.clone();
-        definition.keywords = abilities.keywords.clone();
-        definition
-    }
-}
-
-impl CreatureToken {
-    /// CR 111.3–4: the effect that creates a token defines its characteristics,
-    /// so a recipe token's copiable values are its recipe alone. Nothing of the
-    /// creator's card is kept, face up or face down (CR 708.2a, 708.5).
-    pub fn definition(&self, oracle_id: String) -> Definition {
-        let mut definition = token_definition(
-            oracle_id,
-            format!("{} Token", self.subtypes.join(" ")),
-            self.characteristics(),
-        );
-        definition.keywords = self.keywords.clone();
-        definition.static_abilities = self.static_abilities.clone();
-        definition
+    /// CR 111.10: the predefined token a whole recipe is: name, types,
+    /// subtypes, colors, P/T and every ability equal a row. A recipe its
+    /// effect modified or added to is none.
+    pub fn of(recipe: &TokenRecipe) -> Option<Self> {
+        ROWS.iter()
+            .find(|row| row.recipe == *recipe)
+            .map(|row| row.kind)
     }
 }
 
@@ -236,13 +584,28 @@ fn sacrifice() -> CostTerm {
     }
 }
 
-fn mana(terms: impl Into<Vec<CostTerm>>) -> PrintedAbilities {
+fn you() -> PlayerExpr {
+    PlayerExpr::you(Context::Activated)
+}
+
+fn draw_one() -> Verb {
+    Verb::Draw {
+        player: you(),
+        amount: Amount::fixed(1),
+    }
+}
+
+fn mana(
+    terms: impl Into<Vec<CostTerm>>,
+    production: ManaProduction,
+    spend_restriction: Option<ManaUnitRule>,
+) -> PrintedAbilities {
     PrintedAbilities {
         mana_abilities: vec![ManaAbility {
             costs: ActivationCost(terms.into()),
             hybrid_mana: vec![],
-            production: ManaProduction::AnyColor,
-            spend_restriction: None,
+            production,
+            spend_restriction,
             riders: vec![],
             source_block: 0,
             restriction: None,
@@ -252,30 +615,68 @@ fn mana(terms: impl Into<Vec<CostTerm>>) -> PrintedAbilities {
     }
 }
 
-fn draw(terms: impl Into<Vec<CostTerm>>) -> PrintedAbilities {
-    activated(
-        terms,
-        Verb::Draw {
-            player: PlayerExpr::you(Context::Activated),
-            amount: Amount::fixed(1),
+/// CR 106.6, 111.10h: "{T}: Add {C}. This mana can't be spent to cast a
+/// nonartifact spell": it pays for an artifact spell, any activation and
+/// any payment while resolving.
+fn powerstone_mana() -> PrintedAbilities {
+    mana(
+        [CostTerm::TapSource],
+        ManaProduction::Fixed {
+            symbols: vec![Color::C],
         },
+        Some(ManaUnitRule::new(
+            vec![
+                ManaSpendPermit::Spell {
+                    filter: kir::Pred(vec![kir::Atom::Type {
+                        kind: CardKind::Artifact,
+                    }]),
+                },
+                ManaSpendPermit::Activation {
+                    source: kir::Pred::default(),
+                    battlefield: false,
+                },
+                ManaSpendPermit::Resolution {},
+            ],
+            None,
+        )),
     )
 }
 
-fn activated(terms: impl Into<Vec<CostTerm>>, verb: Verb) -> PrintedAbilities {
+fn activated(
+    terms: impl Into<Vec<CostTerm>>,
+    timing: SpellTiming,
+    targets: Vec<TargetSpec>,
+    verbs: impl IntoIterator<Item = Verb>,
+) -> PrintedAbilities {
+    let instructions = verbs.into_iter().map(|verb| Instruction::act(verb, 0));
     PrintedAbilities {
-        activated: vec![ActivatedAbility {
-            keyword: None,
-            x_mana: 0,
-            hybrid_mana: vec![],
-            modal: None,
-            cost_changes: vec![],
-            functioning_zone: FunctioningZone::Battlefield,
-            restriction: None,
-            cost: ActivationCost(terms.into()),
-            program: SpellProgram::instructions(SpellTiming::Instant)
-                .with_instructions([Instruction::act(verb, 0)]),
-        }],
+        activated: vec![activated_ability(
+            terms,
+            timing,
+            targets,
+            instructions.collect(),
+        )],
         ..PrintedAbilities::default()
+    }
+}
+
+fn activated_ability(
+    terms: impl Into<Vec<CostTerm>>,
+    timing: SpellTiming,
+    targets: Vec<TargetSpec>,
+    instructions: Vec<Instruction>,
+) -> ActivatedAbility {
+    let mut program = SpellProgram::instructions(timing).with_instructions(instructions);
+    program.targets = targets;
+    ActivatedAbility {
+        keyword: None,
+        x_mana: 0,
+        hybrid_mana: vec![],
+        modal: None,
+        cost_changes: vec![],
+        functioning_zone: FunctioningZone::Battlefield,
+        restriction: None,
+        cost: ActivationCost(terms.into()),
+        program,
     }
 }

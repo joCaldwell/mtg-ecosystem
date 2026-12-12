@@ -12,6 +12,9 @@ const RIP: &str = record!("087f9ad7-e74f-40e2-8102-1ed2925d0418");
 const ALLOY_ANIMIST: &str = record!("4acacdd2-a736-43a2-ad67-891b9bd124f8");
 const DRESS_DOWN: &str = record!("c1cbbda0-e02b-4b9c-8669-ea87ca629520");
 const TURN_TO_FROG: &str = record!("74c4c1e2-c50d-4c8f-889a-0d5674dc6d67");
+const KHER_KEEP: &str = record!("79638767-fbc7-451a-b29f-d93f2ac6f102");
+const AWAKENING_ZONE: &str = record!("f955bc96-d602-4142-a9a2-87009cc7028c");
+const ARGOTHIAN_OPPORTUNIST: &str = record!("cc9d3868-9814-4506-80b3-660bc462ff98");
 
 fn token_row(g: &Game, seat: u8, obj: ObjectId) -> VisibleToken {
     let h = g.handle_for(PlayerId(seat), obj).unwrap();
@@ -33,14 +36,14 @@ fn assert_tok(g: &Game, obj: ObjectId, kind: PredefinedToken) {
     let c = g.characteristics(obj).unwrap();
     assert!(
         c.kind == CardKind::Artifact
-            && c.subtypes == [kind.name()]
+            && c.subtypes == kind.recipe().subtypes
             && c.power.is_none()
             && c.toughness.is_none()
             && c.colors.is_empty()
     );
     assert_eq!(
         g.state.rules.tokens[&obj.card].definition,
-        kind.definition(format!("token:{}", obj.card.0))
+        kind.recipe().definition(format!("token:{}", obj.card.0))
     );
     assert_eq!(
         mana_tmpl(g, 0, obj),
@@ -248,4 +251,36 @@ fn predefined_tokens_mana_template_blood_privacy_replacements_and_food() {
     exec(&mut g, &format!("use {} pay=2,3 check", food.card.0));
     check(&g, "life 0=43");
     assert!(g.object_id(food.card).is_none());
+}
+
+/// CR 111.4: a named recipe token shows its name; CR 111.3, 605.1a: its
+/// quoted mana ability stays a mana ability; CR 111.10h: a Powerstone is
+/// its row.
+#[test]
+fn recipe_tokens_named_quoted_mana_and_powerstone() {
+    let g = run(
+        &[KHER_KEEP],
+        "any; 0B Kher Keep; 0B Mountain*2",
+        "use 0 pay=1,2",
+        "tok 0:Kobolds of Kher Keep=1",
+    );
+    let [kobold] = g
+        .tokens(0, Some("Kobolds of Kher Keep"))
+        .try_into()
+        .unwrap();
+    assert_eq!(token_row(&g, 1, kobold).name, "Kobolds of Kher Keep");
+    run(
+        &[AWAKENING_ZONE],
+        "1B Awakening Zone; libs Island*6",
+        "to_choice; opt y; settle; mana T0; req",
+        "tok 1=0; mana 1=C:1",
+    );
+    let g = run(
+        &[ARGOTHIAN_OPPORTUNIST],
+        "0H Argothian Opportunist; 0B Forest*3",
+        "play 0 pay=1,2,3; settle",
+        "tok 0:Powerstone Token=1; tap T0=y",
+    );
+    let [stone] = g.tokens(0, Some("Powerstone Token")).try_into().unwrap();
+    assert_eq!(mana_tmpl(&g, 0, stone), Some(PredefinedToken::Powerstone));
 }

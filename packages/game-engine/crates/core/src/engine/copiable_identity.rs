@@ -617,7 +617,7 @@ fn token_creator_oracle_id<'t>(
     // repeats one, so a longer walk is a corrupt state, not a creator.
     for _ in 0..=txn.state.rules.tokens.len() {
         let next = match &token.spec {
-            tokens::TokenTemplate::Created(_) | tokens::TokenTemplate::Predefined { .. } => {
+            tokens::TokenTemplate::Recipe(_) => {
                 let (Some(origin), Some(recipe)) = (&token.origin, token.spec.creation_recipe())
                 else {
                     return Ok(None);

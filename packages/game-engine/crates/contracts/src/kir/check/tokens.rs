@@ -33,11 +33,10 @@ impl VerbDesc for Tokens {
                 ..
             } => {
                 match token {
-                    TokenSpec::Creature { spec } => spec.validate().map_err(KirError::Type)?,
+                    TokenSpec::Recipe(recipe) => recipe.validate().map_err(KirError::Type)?,
                     TokenSpec::Copy { original } => {
                         walk.expect(original, &[RefKind::Object, RefKind::Pool], "copy original")?;
                     }
-                    TokenSpec::Predefined { .. } => {}
                 }
                 walk.player(controller)?;
                 walk.amount(count)
@@ -112,8 +111,10 @@ impl Walk<'_, '_> {
     /// CR 107.3, 608.2h: the count is a positive fixed number or a quantity
     /// the shared evaluator reads once as the step is performed
     /// (`audit_evaluated` has checked it); zero creates nothing.
-    /// A positive fixed number of plain creature tokens for "you" keeps its
-    /// Hosting review.
+    /// CR 111.3, 602.2, 603.1, 605.3: a recipe's mana, activated and
+    /// triggered abilities check as the same abilities printed on a
+    /// permanent would. A positive fixed number of creature tokens for "you"
+    /// with none of them keeps its Hosting review.
     fn audit_evaluated_tokens(
         &self,
         controller: &PlayerExpr,
@@ -152,18 +153,28 @@ impl Walk<'_, '_> {
                 return unaudited("token copy controller");
             }
         }
-        if let TokenSpec::Predefined { kind } = token {
-            super::super::tiers::activation_surfaces(&kind.definition(String::new()))
-                .map_err(KirError::Unaudited)?;
-        }
+        let plain = match token {
+            TokenSpec::Recipe(recipe) => {
+                let abilities = &recipe.abilities;
+                let plain = abilities.mana_abilities.is_empty()
+                    && abilities.activated.is_empty()
+                    && abilities.triggered.is_empty();
+                if !plain {
+                    super::super::tiers::token_ability_tiers(&recipe.definition(String::new()))?;
+                }
+                plain
+                    && recipe.kind == CardKind::Creature
+                    && recipe.additional_types.is_empty()
+                    && !recipe.legendary
+            }
+            TokenSpec::Copy { .. } => false,
+        };
         if count.as_fixed().is_some() {
             Self::fixed_at_least(count, 1, "token count")?;
             if count.as_fixed().and_then(Quantity::to_u32).is_none() {
                 return kind("token count above the supported range");
             }
-            if you
-                && matches!(token, TokenSpec::Creature { spec } if spec.additional_types.is_empty())
-            {
+            if you && plain {
                 return Ok(Tiers::HOSTING);
             }
         }
@@ -316,13 +327,14 @@ pub(crate) fn copy_capabilities(
     }
 }
 
-/// CR 111.10: predefined artifact tokens; CR 111.3-111.4: creature tokens,
-/// with the reviewed multi-type, hexproof/shroud and fixed-colour
-/// protection (CR 702.16) surfaces.
+/// CR 111.10: noncreature (predefined) tokens; CR 111.3-111.4: creature
+/// tokens, with the reviewed multi-type, hexproof/shroud, indestructible
+/// (CR 702.12) and fixed-colour protection (CR 702.16) surfaces.
 fn capabilities(token: &TokenSpec, out: &mut BTreeSet<Capability>) {
     match token {
-        TokenSpec::Predefined { .. } => {
+        TokenSpec::Recipe(spec) if !spec.is_creature() => {
             out.insert(Capability::PredefinedArtifactTokensV1);
+            out.extend(indestructible(spec));
         }
         // CR 701.36a, 707.2: populate's capability names every token copy;
         // a copy of a permanent not proved a token also needs
@@ -330,24 +342,33 @@ fn capabilities(token: &TokenSpec, out: &mut BTreeSet<Capability>) {
         TokenSpec::Copy { .. } => {
             out.insert(Capability::PopulateV1);
         }
-        TokenSpec::Creature { spec } => {
+        TokenSpec::Recipe(spec) => {
             out.insert(Capability::CreatureTokensV1);
             if !spec.additional_types.is_empty() {
                 out.insert(Capability::MultiTypeCreatureTokensV1);
             }
-            if spec
-                .keywords
+            out.extend(indestructible(spec));
+            let keywords = &spec.abilities.keywords;
+            if keywords
                 .iter()
                 .any(|k| matches!(k, KeywordAbility::Hexproof | KeywordAbility::Shroud))
             {
                 out.insert(Capability::AttachmentsV1);
             }
             out.extend(
-                spec.keywords
+                keywords
                     .iter()
                     .filter(|k| k.fixed_protection_color().is_some())
                     .filter_map(|k| crate::intrinsic_keyword_capability(*k)),
             );
         }
     }
+}
+
+fn indestructible(recipe: &TokenRecipe) -> Option<Capability> {
+    recipe
+        .abilities
+        .keywords
+        .contains(&KeywordAbility::Indestructible)
+        .then_some(Capability::IndestructibleV1)
 }

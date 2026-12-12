@@ -17,7 +17,7 @@ use crate::{
 };
 
 mod executes;
-pub(super) use executes::{activation_surfaces, validate_resolution_targets};
+pub(super) use executes::validate_resolution_targets;
 
 /// CR 113.3: the `Executes` tier of a definition: its card shell and every
 /// non-kernel surface has an executor ([`executes`]) and every kernel node
@@ -325,6 +325,29 @@ pub(crate) fn activation_cost_object(a: &crate::ActivatedAbility) -> bool {
 /// declared capabilities. Every instruction still checks in its own context
 /// when another program or cast path already limits the result to Executes.
 fn definition_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
+    let mut tiers = ability_execution_tiers(d)?;
+    executes::surfaces(d).map_err(KirError::Unaudited)?;
+    if !reviewed_cast_and_activation_paths(d) {
+        tiers = Tiers::EXECUTES;
+    }
+    if let Some(back) = &d.back_face {
+        tiers = tiers.meet(definition_execution_tiers(back)?);
+    }
+    Ok(tiers)
+}
+
+/// CR 111.3, 602.2, 603.1, 605.3: a token recipe's abilities check as the
+/// same abilities printed on a permanent: their programs, mana rows and
+/// activation and trigger surfaces. A token has no printed card shell.
+pub(super) fn token_ability_tiers(d: &Definition) -> Result<Tiers, KirError> {
+    let tiers = ability_execution_tiers(d)?;
+    executes::ability_surfaces(d).map_err(KirError::Unaudited)?;
+    Ok(tiers)
+}
+
+/// The kernel programs and mana rows of a face's abilities, each checked in
+/// its own context.
+fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
     let mut tiers = Tiers::ALL;
     let mut add = |p: &SpellProgram,
                    context: Context,
@@ -479,13 +502,6 @@ fn definition_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
                 }
             }
         }
-    }
-    executes::surfaces(d).map_err(KirError::Unaudited)?;
-    if !reviewed_cast_and_activation_paths(d) {
-        tiers = Tiers::EXECUTES;
-    }
-    if let Some(back) = &d.back_face {
-        tiers = tiers.meet(definition_execution_tiers(back)?);
     }
     Ok(tiers)
 }

@@ -324,10 +324,9 @@ pub enum PlayerCounterKind {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "token", rename_all = "snake_case", deny_unknown_fields)]
 pub enum TokenSpec {
-    /// CR 111.3-111.4: a creature token with exactly these characteristics.
-    Creature { spec: CreatureToken },
-    /// CR 111.10: a predefined token.
-    Predefined { kind: PredefinedToken },
+    /// CR 111.3-111.4, 111.10: a token with exactly this recipe's
+    /// characteristics; a predefined token's row, as its effect modified it.
+    Recipe(TokenRecipe),
     /// CR 111.1, 707.2: a token that's a copy of one token on the
     /// battlefield, read as the step is performed. Its copiable values
     /// are the original's definition; counters, status and other

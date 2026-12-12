@@ -8493,61 +8493,6 @@
           }
         ]
       },
-      "CreatureToken": {
-        "additionalProperties": false,
-        "description": "CR 111.3–4: precisely defined creature tokens, never copied card definitions.",
-        "properties": {
-          "additional_types": {
-            "items": {
-              "$ref": "#/definitions/CardKind"
-            },
-            "type": "array"
-          },
-          "all_creature_types": {
-            "description": "CR 702.73a: the token has changeling.",
-            "type": "boolean"
-          },
-          "colors": {
-            "items": {
-              "$ref": "#/definitions/Color"
-            },
-            "type": "array"
-          },
-          "keywords": {
-            "items": {
-              "$ref": "#/definitions/KeywordAbility"
-            },
-            "type": "array"
-          },
-          "power": {
-            "$ref": "#/definitions/ExactQuantity"
-          },
-          "static_abilities": {
-            "description": "CR 111.3, 707.2: the static abilities printed in the recipe.",
-            "items": {
-              "$ref": "#/definitions/StaticAbility"
-            },
-            "type": "array"
-          },
-          "subtypes": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "toughness": {
-            "$ref": "#/definitions/ExactQuantity"
-          }
-        },
-        "required": [
-          "colors",
-          "subtypes",
-          "power",
-          "toughness",
-          "keywords"
-        ],
-        "type": "object"
-      },
       "DamageEvent": {
         "additionalProperties": false,
         "description": "CR 609.7a, 615.1, 614.1a: the damage events a static damage rule watches,\nread when the damage would be dealt. `by` matches the damage source's\ndamage-time facts, `to` the recipient and `involving` either (\"dealt to\nand dealt by\"). Absent parts match every source or recipient.",
@@ -13315,16 +13260,6 @@
         },
         "type": "array"
       },
-      "PredefinedToken": {
-        "enum": [
-          "treasure",
-          "gold",
-          "food",
-          "clue",
-          "blood"
-        ],
-        "type": "string"
-      },
       "PreventionAmount": {
         "description": "CR 615.1, 615.10: how much of one damage event a prevention prevents.",
         "oneOf": [
@@ -13451,6 +13386,43 @@
             "type": "object"
           }
         ]
+      },
+      "PrintedAbilities": {
+        "additionalProperties": false,
+        "description": "CR 111.3, 707.2: the ability lists of a token's text, in printed order.",
+        "properties": {
+          "activated": {
+            "items": {
+              "$ref": "#/definitions/ActivatedAbility"
+            },
+            "type": "array"
+          },
+          "keywords": {
+            "items": {
+              "$ref": "#/definitions/KeywordAbility"
+            },
+            "type": "array"
+          },
+          "mana_abilities": {
+            "items": {
+              "$ref": "#/definitions/ManaAbility"
+            },
+            "type": "array"
+          },
+          "static_abilities": {
+            "items": {
+              "$ref": "#/definitions/StaticAbility"
+            },
+            "type": "array"
+          },
+          "triggered": {
+            "items": {
+              "$ref": "#/definitions/TriggeredAbility"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
       },
       "QuantityEvent": {
         "description": "The event a quantity replacement watches (CR 111.1, 121.2a, 122.6, 614.1a).",
@@ -16133,37 +16105,79 @@
         "oneOf": [
           {
             "additionalProperties": false,
-            "description": "CR 111.3-111.4: a creature token with exactly these characteristics.",
+            "description": "CR 111.3-111.4, 111.10: a token with exactly this recipe's\ncharacteristics; a predefined token's row, as its effect modified it.",
             "properties": {
-              "spec": {
-                "$ref": "#/definitions/CreatureToken"
+              "abilities": {
+                "$ref": "#/definitions/PrintedAbilities"
               },
-              "token": {
-                "const": "creature",
-                "type": "string"
-              }
-            },
-            "required": [
-              "token",
-              "spec"
-            ],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "description": "CR 111.10: a predefined token.",
-            "properties": {
+              "additional_types": {
+                "items": {
+                  "$ref": "#/definitions/CardKind"
+                },
+                "type": "array"
+              },
+              "all_creature_types": {
+                "description": "CR 702.73a: the token has changeling.",
+                "type": "boolean"
+              },
+              "colors": {
+                "items": {
+                  "$ref": "#/definitions/Color"
+                },
+                "type": "array"
+              },
               "kind": {
-                "$ref": "#/definitions/PredefinedToken"
+                "$ref": "#/definitions/CardKind"
+              },
+              "legendary": {
+                "type": "boolean"
+              },
+              "name": {
+                "description": "CR 111.4: without a name, the token is named for its subtypes plus\n\"Token\".",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "power": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/ExactQuantity"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "snow": {
+                "type": "boolean"
+              },
+              "subtypes": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
               },
               "token": {
-                "const": "predefined",
+                "const": "recipe",
                 "type": "string"
+              },
+              "toughness": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/ExactQuantity"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             },
             "required": [
               "token",
-              "kind"
+              "kind",
+              "subtypes",
+              "colors"
             ],
             "type": "object"
           },
@@ -26697,61 +26711,6 @@
         ],
         "type": "string"
       },
-      "CreatureToken": {
-        "additionalProperties": false,
-        "description": "CR 111.3–4: precisely defined creature tokens, never copied card definitions.",
-        "properties": {
-          "additional_types": {
-            "items": {
-              "$ref": "#/definitions/CardKind"
-            },
-            "type": "array"
-          },
-          "all_creature_types": {
-            "description": "CR 702.73a: the token has changeling.",
-            "type": "boolean"
-          },
-          "colors": {
-            "items": {
-              "$ref": "#/definitions/Color"
-            },
-            "type": "array"
-          },
-          "keywords": {
-            "items": {
-              "$ref": "#/definitions/KeywordAbility"
-            },
-            "type": "array"
-          },
-          "power": {
-            "$ref": "#/definitions/ExactQuantity"
-          },
-          "static_abilities": {
-            "description": "CR 111.3, 707.2: the static abilities printed in the recipe.",
-            "items": {
-              "$ref": "#/definitions/StaticAbility"
-            },
-            "type": "array"
-          },
-          "subtypes": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "toughness": {
-            "$ref": "#/definitions/ExactQuantity"
-          }
-        },
-        "required": [
-          "colors",
-          "subtypes",
-          "power",
-          "toughness",
-          "keywords"
-        ],
-        "type": "object"
-      },
       "CreatureType": {
         "description": "A validated choice from CR 205.3m, serialized by its printed name.",
         "type": "string"
@@ -32340,12 +32299,21 @@
         "type": "array"
       },
       "PredefinedToken": {
+        "description": "CR 111.10: the table key of a predefined token. KIR carries only the\n[`TokenRecipe`]; this identity is derived from a whole recipe that equals\na row ([`PredefinedToken::of`]).",
         "enum": [
           "treasure",
           "gold",
           "food",
           "clue",
-          "blood"
+          "blood",
+          "walker",
+          "shard",
+          "powerstone",
+          "junk",
+          "lander",
+          "mutagen",
+          "vibranium",
+          "heartwood"
         ],
         "type": "string"
       },
@@ -32475,6 +32443,43 @@
             "type": "object"
           }
         ]
+      },
+      "PrintedAbilities": {
+        "additionalProperties": false,
+        "description": "CR 111.3, 707.2: the ability lists of a token's text, in printed order.",
+        "properties": {
+          "activated": {
+            "items": {
+              "$ref": "#/definitions/ActivatedAbility"
+            },
+            "type": "array"
+          },
+          "keywords": {
+            "items": {
+              "$ref": "#/definitions/KeywordAbility"
+            },
+            "type": "array"
+          },
+          "mana_abilities": {
+            "items": {
+              "$ref": "#/definitions/ManaAbility"
+            },
+            "type": "array"
+          },
+          "static_abilities": {
+            "items": {
+              "$ref": "#/definitions/StaticAbility"
+            },
+            "type": "array"
+          },
+          "triggered": {
+            "items": {
+              "$ref": "#/definitions/TriggeredAbility"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
       },
       "QuantityEvent": {
         "description": "The event a quantity replacement watches (CR 111.1, 121.2a, 122.6, 614.1a).",
@@ -36471,37 +36476,79 @@
         "oneOf": [
           {
             "additionalProperties": false,
-            "description": "CR 111.3-111.4: a creature token with exactly these characteristics.",
+            "description": "CR 111.3-111.4, 111.10: a token with exactly this recipe's\ncharacteristics; a predefined token's row, as its effect modified it.",
             "properties": {
-              "spec": {
-                "$ref": "#/definitions/CreatureToken"
+              "abilities": {
+                "$ref": "#/definitions/PrintedAbilities"
               },
-              "token": {
-                "const": "creature",
-                "type": "string"
-              }
-            },
-            "required": [
-              "token",
-              "spec"
-            ],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "description": "CR 111.10: a predefined token.",
-            "properties": {
+              "additional_types": {
+                "items": {
+                  "$ref": "#/definitions/CardKind"
+                },
+                "type": "array"
+              },
+              "all_creature_types": {
+                "description": "CR 702.73a: the token has changeling.",
+                "type": "boolean"
+              },
+              "colors": {
+                "items": {
+                  "$ref": "#/definitions/Color"
+                },
+                "type": "array"
+              },
               "kind": {
-                "$ref": "#/definitions/PredefinedToken"
+                "$ref": "#/definitions/CardKind"
+              },
+              "legendary": {
+                "type": "boolean"
+              },
+              "name": {
+                "description": "CR 111.4: without a name, the token is named for its subtypes plus\n\"Token\".",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "power": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/ExactQuantity"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "snow": {
+                "type": "boolean"
+              },
+              "subtypes": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
               },
               "token": {
-                "const": "predefined",
+                "const": "recipe",
                 "type": "string"
+              },
+              "toughness": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/ExactQuantity"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             },
             "required": [
               "token",
-              "kind"
+              "kind",
+              "subtypes",
+              "colors"
             ],
             "type": "object"
           },
@@ -40183,7 +40230,7 @@
                 "$ref": "#/definitions/PredefinedToken"
               }
             ],
-            "description": "Identifies the checked predefined template when all active printed abilities\nequal the template, including costs and output, and it prints a mana ability.\nToday only Treasure and Gold qualify. Omitted means unproved. This identifies\nabilities. Read the object row for usability and use the existing token\nidentity for display."
+            "description": "Identifies the checked predefined template (CR 111.10) when the token's whole\nrecipe is the template's, all active printed abilities equal it, including\ncosts and output, and it prints a mana ability. Omitted means unproved. This identifies\nabilities. Read the object row for usability and use the existing token\nidentity for display."
           },
           "name": {
             "type": "string"
@@ -45492,61 +45539,6 @@
         ],
         "type": "string"
       },
-      "CreatureToken": {
-        "additionalProperties": false,
-        "description": "CR 111.3–4: precisely defined creature tokens, never copied card definitions.",
-        "properties": {
-          "additional_types": {
-            "items": {
-              "$ref": "#/definitions/CardKind"
-            },
-            "type": "array"
-          },
-          "all_creature_types": {
-            "description": "CR 702.73a: the token has changeling.",
-            "type": "boolean"
-          },
-          "colors": {
-            "items": {
-              "$ref": "#/definitions/Color"
-            },
-            "type": "array"
-          },
-          "keywords": {
-            "items": {
-              "$ref": "#/definitions/KeywordAbility"
-            },
-            "type": "array"
-          },
-          "power": {
-            "$ref": "#/definitions/ExactQuantity"
-          },
-          "static_abilities": {
-            "description": "CR 111.3, 707.2: the static abilities printed in the recipe.",
-            "items": {
-              "$ref": "#/definitions/StaticAbility"
-            },
-            "type": "array"
-          },
-          "subtypes": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "toughness": {
-            "$ref": "#/definitions/ExactQuantity"
-          }
-        },
-        "required": [
-          "colors",
-          "subtypes",
-          "power",
-          "toughness",
-          "keywords"
-        ],
-        "type": "object"
-      },
       "CreatureType": {
         "description": "A validated choice from CR 205.3m, serialized by its printed name.",
         "type": "string"
@@ -51135,12 +51127,21 @@
         "type": "array"
       },
       "PredefinedToken": {
+        "description": "CR 111.10: the table key of a predefined token. KIR carries only the\n[`TokenRecipe`]; this identity is derived from a whole recipe that equals\na row ([`PredefinedToken::of`]).",
         "enum": [
           "treasure",
           "gold",
           "food",
           "clue",
-          "blood"
+          "blood",
+          "walker",
+          "shard",
+          "powerstone",
+          "junk",
+          "lander",
+          "mutagen",
+          "vibranium",
+          "heartwood"
         ],
         "type": "string"
       },
@@ -51270,6 +51271,43 @@
             "type": "object"
           }
         ]
+      },
+      "PrintedAbilities": {
+        "additionalProperties": false,
+        "description": "CR 111.3, 707.2: the ability lists of a token's text, in printed order.",
+        "properties": {
+          "activated": {
+            "items": {
+              "$ref": "#/definitions/ActivatedAbility"
+            },
+            "type": "array"
+          },
+          "keywords": {
+            "items": {
+              "$ref": "#/definitions/KeywordAbility"
+            },
+            "type": "array"
+          },
+          "mana_abilities": {
+            "items": {
+              "$ref": "#/definitions/ManaAbility"
+            },
+            "type": "array"
+          },
+          "static_abilities": {
+            "items": {
+              "$ref": "#/definitions/StaticAbility"
+            },
+            "type": "array"
+          },
+          "triggered": {
+            "items": {
+              "$ref": "#/definitions/TriggeredAbility"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
       },
       "Publication": {
         "oneOf": [
@@ -55329,37 +55367,79 @@
         "oneOf": [
           {
             "additionalProperties": false,
-            "description": "CR 111.3-111.4: a creature token with exactly these characteristics.",
+            "description": "CR 111.3-111.4, 111.10: a token with exactly this recipe's\ncharacteristics; a predefined token's row, as its effect modified it.",
             "properties": {
-              "spec": {
-                "$ref": "#/definitions/CreatureToken"
+              "abilities": {
+                "$ref": "#/definitions/PrintedAbilities"
               },
-              "token": {
-                "const": "creature",
-                "type": "string"
-              }
-            },
-            "required": [
-              "token",
-              "spec"
-            ],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "description": "CR 111.10: a predefined token.",
-            "properties": {
+              "additional_types": {
+                "items": {
+                  "$ref": "#/definitions/CardKind"
+                },
+                "type": "array"
+              },
+              "all_creature_types": {
+                "description": "CR 702.73a: the token has changeling.",
+                "type": "boolean"
+              },
+              "colors": {
+                "items": {
+                  "$ref": "#/definitions/Color"
+                },
+                "type": "array"
+              },
               "kind": {
-                "$ref": "#/definitions/PredefinedToken"
+                "$ref": "#/definitions/CardKind"
+              },
+              "legendary": {
+                "type": "boolean"
+              },
+              "name": {
+                "description": "CR 111.4: without a name, the token is named for its subtypes plus\n\"Token\".",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "power": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/ExactQuantity"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "snow": {
+                "type": "boolean"
+              },
+              "subtypes": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
               },
               "token": {
-                "const": "predefined",
+                "const": "recipe",
                 "type": "string"
+              },
+              "toughness": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/ExactQuantity"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             },
             "required": [
               "token",
-              "kind"
+              "kind",
+              "subtypes",
+              "colors"
             ],
             "type": "object"
           },
@@ -59302,7 +59382,7 @@
                 "$ref": "#/definitions/PredefinedToken"
               }
             ],
-            "description": "Identifies the checked predefined template when all active printed abilities\nequal the template, including costs and output, and it prints a mana ability.\nToday only Treasure and Gold qualify. Omitted means unproved. This identifies\nabilities. Read the object row for usability and use the existing token\nidentity for display."
+            "description": "Identifies the checked predefined template (CR 111.10) when the token's whole\nrecipe is the template's, all active printed abilities equal it, including\ncosts and output, and it prints a mana ability. Omitted means unproved. This identifies\nabilities. Read the object row for usability and use the existing token\nidentity for display."
           },
           "name": {
             "type": "string"

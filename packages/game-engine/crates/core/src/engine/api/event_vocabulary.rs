@@ -5,8 +5,9 @@ use crate::engine::*;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum TokenCreationSpec {
+    /// CR 111.3-111.4: make tokens with exactly this recipe's values.
     Recipe {
-        token: Box<mtg_contracts::kir::TokenSpec>,
+        token: Box<mtg_contracts::TokenRecipe>,
     },
     /// CR 707.2: read the chosen token's copiable values.
     Copy { original: ObjectId },

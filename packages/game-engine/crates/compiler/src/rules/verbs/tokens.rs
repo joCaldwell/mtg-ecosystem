@@ -105,17 +105,15 @@ pub(super) fn copied_permanent(
     }
 }
 
-/// CR 111.10: the predefined artifact tokens with standard templates; CR
-/// 111.3-111.4: a creature token with exactly its printed characteristics.
+/// CR 111.3-111.4: a token with exactly its printed characteristics; CR
+/// 111.10: a predefined token's row (no effect modifies one yet).
 /// Returns whether the tokens enter tapped (CR 614.1c).
 fn recipe(token: &ast::TokenSpec) -> Result<(kir::TokenSpec, bool), Failure> {
     let predefined = match token {
         ast::TokenSpec::CopyOf(_) => return Err(operand("token", "copy_of")),
         ast::TokenSpec::SpecifiedTokenSpec(spec) => {
             return Ok((
-                kir::TokenSpec::Creature {
-                    spec: lower_creature_token(spec)?,
-                },
+                kir::TokenSpec::Recipe(lower_token_recipe(spec)?),
                 spec.tapped == Some(true),
             ));
         }
@@ -133,7 +131,10 @@ fn recipe(token: &ast::TokenSpec) -> Result<(kir::TokenSpec, bool), Failure> {
     }
     let kind = PredefinedToken::from_name(predefined.as_str())
         .ok_or_else(|| operand("token", format!("predefined:{}", variant(predefined))))?;
-    Ok((kir::TokenSpec::Predefined { kind }, *tapped == Some(true)))
+    Ok((
+        kir::TokenSpec::Recipe(kind.recipe().clone()),
+        *tapped == Some(true),
+    ))
 }
 
 /// CR 107.3, 608.2h: how many tokens, as an amount the executor reads when

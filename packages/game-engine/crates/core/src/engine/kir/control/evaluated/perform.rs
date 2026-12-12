@@ -562,8 +562,8 @@ pub(super) fn perform_tokens(
                 }
             }
         }
-        token => TokenCreationSpec::Recipe {
-            token: Box::new(token.clone()),
+        mtg_contracts::kir::TokenSpec::Recipe(recipe) => TokenCreationSpec::Recipe {
+            token: Box::new(recipe.clone()),
         },
     };
     let cause = txn.instruction_cause(txn.kernel_root()?, block)?;

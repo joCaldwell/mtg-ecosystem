@@ -940,18 +940,12 @@ pub(super) fn token_equipment(
             Node::Do(Verb::CreateTokens {
                 controller: PlayerExpr::you(Context::Triggered),
                 count: kir::Amount::fixed(1),
-                token: kir::TokenSpec::Creature {
-                    spec: CreatureToken {
-                        static_abilities: vec![],
-                        additional_types: vec![],
-                        colors,
-                        subtypes: subtypes.into_iter().map(str::to_owned).collect(),
-                        all_creature_types: false,
-                        power: Quantity::from(size),
-                        toughness: Quantity::from(size),
-                        keywords: vec![],
-                    },
-                },
+                token: kir::TokenSpec::Recipe(TokenRecipe::creature(
+                    colors,
+                    subtypes.into_iter().map(str::to_owned).collect(),
+                    Quantity::from(size),
+                    Quantity::from(size),
+                )),
                 tapped: false,
             }),
             crate::rules::attach_to_result(kir::Ref::Source, host, 0),
@@ -2889,18 +2883,18 @@ pub(super) fn triggered(
                 Node::Do(Verb::CreateTokens {
                     controller: PlayerExpr::you(Context::Triggered),
                     count: kir::Amount::fixed(i64::from(n)),
-                    token: kir::TokenSpec::Creature {
-                        spec: CreatureToken {
-                            static_abilities: vec![],
-                            additional_types: vec![],
-                            colors: vec![Color::W, Color::B],
-                            subtypes: vec!["Spirit".into()],
-                            all_creature_types: false,
-                            power: Quantity::from(1),
-                            toughness: Quantity::from(1),
+                    token: kir::TokenSpec::Recipe(TokenRecipe {
+                        abilities: PrintedAbilities {
                             keywords: vec![KeywordAbility::Flying],
+                            ..PrintedAbilities::default()
                         },
-                    },
+                        ..TokenRecipe::creature(
+                            vec![Color::W, Color::B],
+                            vec!["Spirit".into()],
+                            Quantity::from(1),
+                            Quantity::from(1),
+                        )
+                    }),
                     tapped: false,
                 }),
                 block,

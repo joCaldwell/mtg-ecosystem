@@ -37,7 +37,7 @@ mod controller_library;
 
 pub mod equipped_trigger;
 pub mod predefined_tokens;
-pub use predefined_tokens::PredefinedToken;
+pub use predefined_tokens::{PredefinedToken, PrintedAbilities, TokenRecipe};
 
 pub use controller_library::matches_fixed_amount;
 
@@ -904,94 +904,6 @@ impl PermanentFilter {
 pub enum CreaturePowerFilter {
     AtLeast { value: Quantity },
     AtMost { value: Quantity },
-}
-/// CR 111.3–4: precisely defined creature tokens, never copied card definitions.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct CreatureToken {
-    /// CR 111.3, 707.2: the static abilities printed in the recipe.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub static_abilities: Vec<StaticAbility>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub additional_types: Vec<CardKind>,
-    pub colors: Vec<Color>,
-    pub subtypes: Vec<String>,
-    /// CR 702.73a: the token has changeling.
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub all_creature_types: bool,
-    pub power: Quantity,
-    pub toughness: Quantity,
-    pub keywords: Vec<KeywordAbility>,
-}
-impl CreatureToken {
-    pub fn characteristics(&self) -> Characteristics {
-        Characteristics {
-            kind: CardKind::Creature,
-            hybrid_mana: vec![],
-            additional_types: self.additional_types.clone(),
-            subtypes: self.subtypes.clone(),
-            all_creature_types: self.all_creature_types,
-            basic: false,
-            legendary: false,
-            snow: false,
-            mana_cost: ManaCost {
-                generic: Quantity::zero(),
-                colored: vec![],
-            },
-            colors: self.colors.clone(),
-            color_identity: self.colors.clone(),
-            power: Some(self.power.clone()),
-            toughness: Some(self.toughness.clone()),
-            loyalty: None,
-            mana_cost_x: 0,
-            front_face_mana_value: None,
-        }
-    }
-
-    pub fn validate(&self) -> Result<(), String> {
-        if !matches!(
-            self.additional_types.as_slice(),
-            [] | [CardKind::Artifact] | [CardKind::Enchantment]
-        ) || self.static_abilities.iter().any(|ability|!matches!(ability,
-            StaticAbility{functioning_zone:FunctioningZone::Battlefield,effect:StaticEffect::Rule{
-                rule:kir::StaticRule::CostContribution{contribution},condition:None,
-            }} if contribution.valid()
-        )) || (!self.additional_types.is_empty()
-            && self.subtypes.iter().any(|s| {
-                unsupported_rules_subtype(s) || matches!(s.as_str(), "Aura" | "Equipment")
-            }))
-            || self
-                .keywords
-                .contains(&KeywordAbility::ProtectionFromEachColor)
-            || self
-                .keywords
-                .contains(&KeywordAbility::ProtectionFromEverything)
-            || self
-                .keywords
-                .iter()
-                .any(|k| k.basic_landwalk_type().is_some())
-            || self.keywords.contains(&KeywordAbility::Flash)
-            || self.keywords.contains(&KeywordAbility::Indestructible)
-            // CR 702.25a: a token recipe carries no flanking trigger.
-            || self.keywords.contains(&KeywordAbility::Flanking)
-            || self.colors.contains(&Color::C)
-            || self.colors.iter().collect::<BTreeSet<_>>().len() != self.colors.len()
-            || self.subtypes.is_empty()
-            || self
-                .subtypes
-                .iter()
-                .any(|s| s.is_empty() || !s.chars().all(|c| c.is_ascii_alphabetic() || c == '-'))
-            || self.subtypes.iter().collect::<BTreeSet<_>>().len() != self.subtypes.len()
-            || self
-                .keywords
-                .iter()
-                .enumerate()
-                .any(|(i, k)| self.keywords[..i].contains(k))
-        {
-            return Err("unsupported creature token characteristics".into());
-        }
-        Ok(())
-    }
 }
 // Tagged operations are deliberate; unknown variants and fields reject.
 // https://serde.rs/enum-representations.html
@@ -3199,9 +3111,9 @@ fn trigger_capabilities(ability: &TriggeredAbility) -> Vec<Capability> {
                     matches!(
                         verb,
                         kir::Verb::CreateTokens {
-                            token: kir::TokenSpec::Creature { .. },
+                            token: kir::TokenSpec::Recipe(recipe),
                             ..
-                        }
+                        } if recipe.is_creature()
                     )
                 })
             },

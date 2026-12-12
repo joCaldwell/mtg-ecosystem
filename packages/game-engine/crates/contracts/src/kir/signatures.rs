@@ -1170,7 +1170,7 @@ pub fn distributes_player_actions(var: u32, body: &Node) -> bool {
             match verb {
                 Verb::CreateTokens {
                     controller,
-                    token: TokenSpec::Creature { .. } | TokenSpec::Predefined { .. },
+                    token: TokenSpec::Recipe(_),
                     ..
                 } => member(controller),
                 // CR 121.2c, 608.2h: each member's count is read before

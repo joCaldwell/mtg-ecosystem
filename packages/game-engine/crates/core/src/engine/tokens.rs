@@ -2,7 +2,7 @@
 //! CR 111.1–4, 111.7–8, 122.6, 603.6a, 614.1 and 707.2.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use mtg_contracts::{CreatureToken, PredefinedToken, kir::TokenSpec};
+use mtg_contracts::{TokenRecipe, kir::TokenSpec};
 
 // Generic live-object cap. Physical token identities are never reused,
 // including after a token ceases; history is retained independently.
@@ -100,10 +100,8 @@ pub struct TokenOrigin {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged, deny_unknown_fields)]
 pub enum TokenTemplate {
-    Created(CreatureToken),
-    Predefined {
-        kind: PredefinedToken,
-    },
+    /// CR 111.3-111.4: a token with exactly this recipe's values.
+    Recipe(TokenRecipe),
     /// CR 707.12: a copy of a card, made in that card's zone by the
     /// resolving instruction its identity's `origin` names, which alone may
     /// cast it (CR 707.12a). Not a token: it never enters the battlefield
@@ -144,8 +142,7 @@ pub enum TokenTemplate {
 impl TokenTemplate {
     pub(super) fn creation_recipe(&self) -> Option<TokenSpec> {
         match self {
-            Self::Created(spec) => Some(TokenSpec::Creature { spec: spec.clone() }),
-            Self::Predefined { kind } => Some(TokenSpec::Predefined { kind: *kind }),
+            Self::Recipe(recipe) => Some(TokenSpec::Recipe(recipe.clone())),
             Self::TokenCopy { .. } | Self::SpellCopy { .. } | Self::CardCopy { .. } => None,
         }
     }
@@ -172,7 +169,7 @@ impl TokenTemplate {
                 copied_oracle_id, ..
             } => copied_oracle_id.as_deref(),
             Self::CardCopy { card_oracle_id, .. } => Some(card_oracle_id),
-            Self::Created(_) | Self::Predefined { .. } => None,
+            Self::Recipe(_) => None,
         }
     }
 }
@@ -192,9 +189,7 @@ impl TokenIdentity {
         match self.spec {
             TokenTemplate::SpellCopy { .. } => IdentityForm::SpellCopy,
             TokenTemplate::CardCopy { .. } => IdentityForm::CardCopy,
-            TokenTemplate::Created(_)
-            | TokenTemplate::Predefined { .. }
-            | TokenTemplate::TokenCopy { .. } => IdentityForm::Token,
+            TokenTemplate::Recipe(_) | TokenTemplate::TokenCopy { .. } => IdentityForm::Token,
         }
     }
     pub(super) fn is_copy(&self) -> bool {
@@ -940,20 +935,20 @@ fn apply_token_creation(
     if !txn.is_live(controller) || count == 0 {
         return Err("invalid token creator or count".into());
     }
-    let (original, token, predefined) = match spec {
+    let (original, token) = match spec {
         // CR 707.2: any present battlefield permanent, or the resolving
         // ability's departed source (`token_copy_view`); which face is up,
         // or whether it is face down, is `copiable_values`' question.
-        TokenCreationSpec::Copy { original } => (Some(*original), None, None),
-        TokenCreationSpec::Recipe { token } => match token.as_ref() {
-            TokenSpec::Creature { spec } => {
-                spec.validate()?;
-                (None, Some(Box::new(spec.clone())), None)
-            }
-            TokenSpec::Predefined { kind } => (None, None, Some(*kind)),
-            TokenSpec::Copy { .. } => return Err("token copy recipe has no original".into()),
-        },
+        TokenCreationSpec::Copy { original } => (Some(*original), None),
+        TokenCreationSpec::Recipe { token } => {
+            token.validate()?;
+            (None, Some(token.clone()))
+        }
     };
+    // CR 111.10: a predefined token is one whose whole recipe is its row's.
+    let predefined = token
+        .as_deref()
+        .and_then(mtg_contracts::PredefinedToken::of);
     let timestamp = txn.allocate_timestamp(common)?;
     let local;
     let prior = match common {
@@ -1004,17 +999,10 @@ fn apply_token_creation(
                 },
                 token_copy_definition(base.as_ref().ok_or("token copy has no original")?, card),
             ),
-            TokenCreationSpec::Recipe { token } => match token.as_ref() {
-                TokenSpec::Creature { spec } => (
-                    TokenTemplate::Created(spec.clone()),
-                    spec.definition(format!("token:{}", card.0)),
-                ),
-                TokenSpec::Predefined { kind } => (
-                    TokenTemplate::Predefined { kind: *kind },
-                    kind.definition(format!("token:{}", card.0)),
-                ),
-                TokenSpec::Copy { .. } => unreachable!("rejected above"),
-            },
+            TokenCreationSpec::Recipe { token } => (
+                TokenTemplate::Recipe(token.as_ref().clone()),
+                token.definition(format!("token:{}", card.0)),
+            ),
         };
         objects.extend(txn.enter_token(
             (prior, timestamp),
@@ -1146,11 +1134,10 @@ fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
                 }
             }
             Ok(match &t.spec {
-                TokenTemplate::Created(spec) => {
-                    spec.validate()?;
-                    spec.definition(format!("token:{}", id.0))
+                TokenTemplate::Recipe(recipe) => {
+                    recipe.validate()?;
+                    recipe.definition(format!("token:{}", id.0))
                 }
-                TokenTemplate::Predefined { kind } => kind.definition(format!("token:{}", id.0)),
                 TokenTemplate::TokenCopy {
                     original,
                     original_face_down,

@@ -1811,14 +1811,22 @@ fn object_core(
         // CR 702.26b, 708.2, 613.1f: prove the active printed text from the
         // current public incarnation and the same ability layers for every seat.
         let mana_template = match &token.spec {
-            super::super::tokens::TokenTemplate::Predefined { kind }
+            super::super::tokens::TokenTemplate::Recipe(recipe)
                 if object.present_on_battlefield() && !object.face_down =>
             {
-                let abilities = kind.printed_abilities();
-                (!abilities.mana_abilities.is_empty()
-                    && abilities.matches(definition)
-                    && !txn.printed_abilities_lost_with_sources(object.id, static_sources)?)
-                .then_some(*kind)
+                match mtg_contracts::PredefinedToken::of(recipe) {
+                    Some(kind)
+                        if !recipe.abilities.mana_abilities.is_empty()
+                            && recipe.abilities.matches(definition)
+                            && !txn.printed_abilities_lost_with_sources(
+                                object.id,
+                                static_sources,
+                            )? =>
+                    {
+                        Some(kind)
+                    }
+                    _ => None,
+                }
             }
             _ => None,
         };

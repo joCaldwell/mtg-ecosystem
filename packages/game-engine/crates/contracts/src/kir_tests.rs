@@ -13,6 +13,7 @@ $C|[{"atom":"type","kind":"creature"}]
 $SRC|{"set":"one","object":{"ref":"source"}}
 $T0|{"set":"one","object":{"ref":"target","slot":0}}
 $G1S|{"do":{"verb":"gain_life","player":{"player":"is","who":{"ref":"controller","role":"spell_controller"}},"amount":{"amount":"fixed","value":"1"}}}
+$GERM|{"token":"recipe","kind":"creature","colors":[],"subtypes":["Germ"],"power":"0","toughness":"0"}
 $G1T|{"do":{"verb":"gain_life","player":{"player":"is","who":{"ref":"controller","role":"ability_controller"}},"amount":{"amount":"fixed","value":"1"}}}
 "#;
 fn k<T: serde::de::DeserializeOwned>(s: &str) -> T {
@@ -572,7 +573,7 @@ err|open|{"cond":"all","conditions":[]}
             && copies(&perm) == BTreeSet::from([Capability::PermanentCopyTokensV1])
     );
     let lw: Node = k(
-        r#"{"seq":[{"do":{"verb":"create_tokens","controller":$YT,"count":{"amount":"fixed","value":"1"},"token":{"token":"creature","spec":{"colors":[],"subtypes":["Germ"],"power":"0","toughness":"0","keywords":[]}}}},{"choose":{"var":0,"chooser":{"by":"decision","player":{"player":"controller_of","object":{"ref":"source"}}},"domain":{"domain":"objects","set":{"set":"live_result","step":0,"zone":"battlefield","filter":[]},"minimum":{"amount":"fixed","value":"1"},"maximum":{"amount":"fixed","value":"1"}},"body":{"do":{"verb":"attach","what":{"ref":"source"},"to":{"ref":"bound_var","id":0}}}}}]}"#,
+        r#"{"seq":[{"do":{"verb":"create_tokens","controller":$YT,"count":{"amount":"fixed","value":"1"},"token":$GERM}},{"choose":{"var":0,"chooser":{"by":"decision","player":{"player":"controller_of","object":{"ref":"source"}}},"domain":{"domain":"objects","set":{"set":"live_result","step":0,"zone":"battlefield","filter":[]},"minimum":{"amount":"fixed","value":"1"},"maximum":{"amount":"fixed","value":"1"}},"body":{"do":{"verb":"attach","what":{"ref":"source"},"to":{"ref":"bound_var","id":0}}}}}]}"#,
     );
     assert!(
         check(&lw, &env)
@@ -583,11 +584,11 @@ err|open|{"cond":"all","conditions":[]}
     run_table(
         r#"
 ua|{"choose":{"var":0,"chooser":{"by":"decision","player":$YT},"domain":{"domain":"objects","set":{"set":"matching","zone":{"zone":"graveyard","of":$YT},"filter":[]},"minimum":{"amount":"fixed","value":"1"},"maximum":{"amount":"fixed","value":"1"}},"body":{"do":{"verb":"create_tokens","controller":$YT,"count":{"amount":"fixed","value":"1"},"token":{"token":"copy","original":{"ref":"bound_var","id":0}}}}}}
-ua|{"seq":[{"do":{"verb":"create_tokens","controller":$YT,"count":{"amount":"fixed","value":"1"},"token":{"token":"creature","spec":{"colors":[],"subtypes":["Germ"],"power":"0","toughness":"0","keywords":[]}}}},{"choose":{"var":0,"chooser":{"by":"decision","player":$YT},"domain":{"domain":"objects","set":{"set":"live_result","step":0,"zone":"battlefield","filter":[]},"minimum":{"amount":"fixed","value":"0"},"maximum":{"amount":"fixed","value":"2"}},"body":{"do":{"verb":"attach","what":{"ref":"source"},"to":{"ref":"bound_var","id":0}}}}}]}
+ua|{"seq":[{"do":{"verb":"create_tokens","controller":$YT,"count":{"amount":"fixed","value":"1"},"token":$GERM}},{"choose":{"var":0,"chooser":{"by":"decision","player":$YT},"domain":{"domain":"objects","set":{"set":"live_result","step":0,"zone":"battlefield","filter":[]},"minimum":{"amount":"fixed","value":"0"},"maximum":{"amount":"fixed","value":"2"}},"body":{"do":{"verb":"attach","what":{"ref":"source"},"to":{"ref":"bound_var","id":0}}}}}]}
 "#,
         &env,
     );
-    let rec: TokenSpec = k(r#"{"token":"predefined","kind":"treasure"}"#);
+    let rec: TokenSpec = k("$GERM");
     let at = |raw, p: &[u32]| {
         Instruction::Kernel {
             node: k(raw),
@@ -596,8 +597,8 @@ ua|{"seq":[{"do":{"verb":"create_tokens","controller":$YT,"count":{"amount":"fix
         .token_recipe_at(p)
         .cloned()
     };
-    let opt = r#"{"seq":[$G1T,{"optional":{"chooser":$YT,"node":{"do":{"verb":"create_tokens","controller":$YT,"count":{"amount":"fixed","value":"1"},"token":{"token":"predefined","kind":"treasure"}}}}}]}"#;
-    let eopp = r#"{"for_each":{"var":1,"over":{"over":"players","players":$OT},"body":{"do":{"verb":"create_tokens","controller":{"player":"is","who":{"ref":"bound_var","id":1}},"count":{"amount":"fixed","value":"1"},"token":{"token":"predefined","kind":"treasure"}}}}}"#;
+    let opt = r#"{"seq":[$G1T,{"optional":{"chooser":$YT,"node":{"do":{"verb":"create_tokens","controller":$YT,"count":{"amount":"fixed","value":"1"},"token":$GERM}}}}]}"#;
+    let eopp = r#"{"for_each":{"var":1,"over":{"over":"players","players":$OT},"body":{"do":{"verb":"create_tokens","controller":{"player":"is","who":{"ref":"bound_var","id":1}},"count":{"amount":"fixed","value":"1"},"token":$GERM}}}}"#;
     assert!(
         at(opt, &[1, 0]) == Some(rec.clone())
             && at(opt, &[1]).is_none()
