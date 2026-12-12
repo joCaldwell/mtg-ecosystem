@@ -809,8 +809,8 @@ fn indexed_static_source(txn: &RulesTxn, object: &Object) -> bool {
             .copiable_definition(object.id)
             .is_ok_and(|definition| definition.static_abilities.is_empty())
 }
-/// One row per printed line of the static abilities that function on the
-/// battlefield (CR 604.1).
+/// One row per printed static line that can still apply after the source
+/// has entered the battlefield (CR 604.1, 614.12).
 fn static_rows(definition: &Definition) -> Vec<mtg_view::VisibleStatic> {
     let Some(labels) = definition.source_labels.as_ref() else {
         return vec![];
@@ -818,7 +818,9 @@ fn static_rows(definition: &Definition) -> Vec<mtg_view::VisibleStatic> {
     let mut rows: Vec<mtg_view::VisibleStatic> = Vec::new();
     let mut seen = Vec::new();
     for (index, ability) in definition.static_abilities.iter().enumerate() {
-        if ability.functioning_zone != FunctioningZone::Battlefield {
+        if ability.functioning_zone != FunctioningZone::Battlefield
+            || ability.effect.replaces_only_own_entry()
+        {
             continue;
         }
         let Some(&block) = labels.statics.get(index) else {
