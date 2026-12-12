@@ -152,13 +152,17 @@ fn public_candidate_order(
     // These choices already present the sequence of cards the viewer
     // looked at (CR 701.20e, 701.22a, 701.25a). Searching a library
     // does not grant that positional information (CR 701.23a).
+    // Ordering cards from hand also uses OrderLibraryTop. In that
+    // case present the usual viewer-handle order, never physical IDs.
     if matches!(
         reason,
-        Reason::ChooseInspected
-            | Reason::LibraryPartition { .. }
-            | Reason::OrderLibraryTop
-            | Reason::OrderLibraryBottom
-    ) {
+        Reason::ChooseInspected | Reason::LibraryPartition { .. } | Reason::OrderLibraryBottom
+    ) || (matches!(reason, Reason::OrderLibraryTop)
+        && candidates.iter().filter_map(object).all(|id| {
+            txn.current(id)
+                .is_ok_and(|o| matches!(o.zone, Zone::Library { .. }))
+        }))
+    {
         return (candidates, shape);
     }
     let positions: Vec<usize> = (0..candidates.len())
