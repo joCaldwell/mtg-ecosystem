@@ -954,23 +954,7 @@ pub(super) fn token_equipment(
                 },
                 tapped: false,
             }),
-            Node::Choose {
-                var: host,
-                chooser: kir::ChoiceBy::decision(PlayerExpr::you(Context::Triggered)),
-                domain: kir::ChoiceDomain::Objects {
-                    set: kir::SetExpr::LiveResult {
-                        step: 0,
-                        zone: kir::ResultZone::Battlefield,
-                        filter: kir::Pred::default(),
-                    },
-                    minimum: kir::Amount::fixed(1),
-                    maximum: kir::Amount::fixed(1),
-                },
-                body: Box::new(Node::Do(Verb::Attach {
-                    what: kir::Ref::Source,
-                    to: kir::Ref::BoundVar { id: host },
-                })),
-            },
+            crate::rules::attach_to_result(kir::Ref::Source, host, 0),
         ]),
         block,
     )];

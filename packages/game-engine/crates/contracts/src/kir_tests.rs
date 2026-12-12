@@ -567,7 +567,7 @@ err|open|{"cond":"all","conditions":[]}
             && copies(&perm) == BTreeSet::from([Capability::PermanentCopyTokensV1])
     );
     let lw: Node = k(
-        r#"{"seq":[{"do":{"verb":"create_tokens","controller":$YT,"count":{"amount":"fixed","value":"1"},"token":{"token":"creature","spec":{"colors":[],"subtypes":["Germ"],"power":"0","toughness":"0","keywords":[]}}}},{"choose":{"var":0,"chooser":{"by":"decision","player":$YT},"domain":{"domain":"objects","set":{"set":"live_result","step":0,"zone":"battlefield","filter":[]},"minimum":{"amount":"fixed","value":"1"},"maximum":{"amount":"fixed","value":"1"}},"body":{"do":{"verb":"attach","what":{"ref":"source"},"to":{"ref":"bound_var","id":0}}}}}]}"#,
+        r#"{"seq":[{"do":{"verb":"create_tokens","controller":$YT,"count":{"amount":"fixed","value":"1"},"token":{"token":"creature","spec":{"colors":[],"subtypes":["Germ"],"power":"0","toughness":"0","keywords":[]}}}},{"choose":{"var":0,"chooser":{"by":"decision","player":{"player":"controller_of","object":{"ref":"source"}}},"domain":{"domain":"objects","set":{"set":"live_result","step":0,"zone":"battlefield","filter":[]},"minimum":{"amount":"fixed","value":"1"},"maximum":{"amount":"fixed","value":"1"}},"body":{"do":{"verb":"attach","what":{"ref":"source"},"to":{"ref":"bound_var","id":0}}}}}]}"#,
     );
     assert!(
         check(&lw, &env)
