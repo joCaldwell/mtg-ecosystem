@@ -317,7 +317,7 @@ impl Scripted {
 }
 
 /// The Foundations fallback: passes priority, keeps its opening hand, returns
-/// its commander to the command zone and answers every other decision with
+/// its commander to the command zone, completes required attacks and answers other decisions with
 /// each slot's first `min` allowed candidates.
 pub fn fallback(input: &PolicyInput<'_>) -> Result<Answer, String> {
     let observation = input.observation;
@@ -333,6 +333,14 @@ pub fn fallback(input: &PolicyInput<'_>) -> Result<Answer, String> {
             flag: Flag::CommandZone,
         },
         Reason::OpeningHand { .. } => Candidate::Flag { flag: Flag::Keep },
+        Reason::Attackers => {
+            let Shape::Pick { slots, rules } = &decision.shape else {
+                return Err("missing attack slots".into());
+            };
+            let answer = greedy(slots, rules, |i, _| (slots[i].allowed.clone(), 0));
+            decision.shape.check(&answer)?;
+            return Ok(answer);
+        }
         _ => return minimum_pick(&decision.shape),
     };
     decision.pick_one(&wanted)

@@ -1,4 +1,4 @@
-import type { DecisionContext, Decision, Answer } from '@multiverse/game-server-sdk';
+import { weightedPicks, type DecisionContext, type Decision, type Answer } from '@multiverse/game-server-sdk';
 import { lethalError, lethalFirst } from './combat-damage.ts';
 import { parseQuantity } from './quantity.ts';
 import { COLOR_NAMES, counterName, decisionTitle } from './titles.ts';
@@ -633,6 +633,8 @@ export function pickError(shape: Extract<Decision['shape'], { shape: 'pick' }>, 
       const indices = picks.flat();
       if (rule.candidates.some((c) => indices.filter((i) => i === c).length > rule.count))
         return `Choose each marked candidate at most ${rule.count} times.`;
+    } else if (rule.rule === 'maximize') {
+      if (!weightedPicks(shape, picks)) return 'Choose attacks that satisfy the most requirements.';
     } else if (rule.rule === 'filled') {
       // CR 508.1c, 509.1b: a slot listed n times counts n times once it holds a pick.
       const n = rule.slots.filter((i) => (picks[i]?.length ?? 0) > 0).length;

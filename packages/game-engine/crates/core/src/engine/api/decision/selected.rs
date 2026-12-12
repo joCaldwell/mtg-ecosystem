@@ -225,6 +225,11 @@ fn validate_pending(txn: &RulesTxn, pending: &PendingInput) -> Result<(), String
     pending.decision.shape.check(&pending.answer)?;
     let original = &pending.decision;
     let unchanged = current.shape == original.shape && current.candidates == original.candidates;
+    // CR 508.1d: the shape includes exact defender weights and costs.
+    // A restored answer must have used that same complete offer.
+    if matches!(txn.state.rules.frame, Frame::Attackers) && !unchanged {
+        return Err("attack offer changed".into());
+    }
     if matches!(current.candidates.first(), Some(Candidate::CostTerm { .. }))
         && (!unchanged || original.id != pending.decision_id)
     {

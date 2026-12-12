@@ -29,7 +29,7 @@ try {
     bundle: true, minify: true, platform: 'browser', format: 'esm', target: 'es2023',
     metafile: true, legalComments: 'inline',
   });
-  const allowed = new Set(['src/browser.ts', 'src/client.ts', 'src/validation.ts', 'src/strict-json.ts',
+  const allowed = new Set(['src/browser.ts', 'src/client.ts', 'src/assignment.ts', 'src/validation.ts', 'src/strict-json.ts',
     'src/public.ts', 'src/transport.ts', 'src/views.ts', 'generated/presentation-identity.ts', 'generated/validators.js', 'generated/routes.ts', 'generated/protocol.ts']);
   for (const input of Object.keys(result.metafile.inputs)) {
     if (!allowed.has(input)) throw new Error(`Unexpected browser runtime dependency: ${input}`);

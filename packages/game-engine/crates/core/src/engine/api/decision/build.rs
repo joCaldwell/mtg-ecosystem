@@ -263,6 +263,14 @@ fn public_candidate_order(
                             slots.sort_unstable();
                             JointRule::Distinct { slots }
                         }
+                        JointRule::Maximize { mut edges } => {
+                            for edge in &mut edges {
+                                edge.slot = s(&edge.slot);
+                                edge.candidate = m(&edge.candidate);
+                            }
+                            edges.sort_by_key(|e| (e.slot, e.candidate));
+                            JointRule::Maximize { edges }
+                        }
                         rule @ JointRule::Total { .. } => rule,
                         // A slot listed twice counts twice: sort, no dedup.
                         JointRule::Filled { slots, min, max } => {
