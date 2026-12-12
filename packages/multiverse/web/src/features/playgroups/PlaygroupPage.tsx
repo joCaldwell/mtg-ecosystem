@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState } from "react";
 import { api, errorWords, type FeedItem, type Playgroup } from "../../api/client.ts";
 import { useQuery } from "../../api/useQuery.ts";
 import { useInbox } from "../../app/Inbox.tsx";
@@ -6,27 +6,21 @@ import { useIsPhone } from "../../app/breakpoints.ts";
 import { APP_TITLE, href, navigate } from "../../app/routes.ts";
 import { ago } from "../../domain/time.ts";
 import { Avatar, DeckCard, DeckGrid, DeckArt } from "../../mtg/index.ts";
-import { Button, ButtonLink, ConfirmDialog, EmptyState, ErrorLine, ErrorPanel, Loading, Menu, type MenuItem, Page, Stack, Tabs, Text, TextArea, Toolbar, ToolbarSeparator, useToast } from "../../ui/index.ts";
+import { Button, ButtonLink, ConfirmDialog, EmptyState, ErrorLine, ErrorPanel, Loading, Menu, type MenuItem, Page, Stack, Tabs, Text, Toolbar, ToolbarSeparator, useToast } from "../../ui/index.ts";
 import { ReportDialog, type ReportTarget } from "../safety/SafetyMenu.tsx";
+import { Chat } from "./Chat.tsx";
 import { InviteDialog } from "./InviteDialog.tsx";
 import { PlaygroupDialog } from "./PlaygroupDialog.tsx";
 import { DeckTile } from "./parts.tsx";
 import { PostBody } from "./post.tsx";
 import styles from "./Playgroups.module.css";
 
-const POST_LENGTH = 1000;
 type Open = "invite" | "edit" | "leave" | { remove: string } | { report: ReportTarget } | null;
 
-/** A playgroup (contract §18.8): members only. The feed is the primary social
- *  feed; members sit beside it with who is online. */
 export function PlaygroupPage({ id }: { id: number }) {
   const query = useQuery(() => api.playgroup(id), [id], { resources: ["playgroups"] });
-  const inbox = useInbox();
   const group = query.data?.playgroup;
-  // Reading the feed reads the mentions in it.
-  const unread = inbox.inbox?.playgroups.mentions.some(m => m.playgroup_id === id) ?? false;
-  useEffect(() => { if (group && unread) void api.markMentionsSeen({ playgroup_id: id }).then(inbox.reload, () => {}); }, [group?.id, unread]);
-  if (query.error && !group) {
+  if (query.error && (!group || /no playgroup/i.test(query.error))) {
     const missing = /no playgroup/i.test(query.error);
     return <Page>{missing ? <EmptyState heading="h1" icon="people" title="You're not in this playgroup" action={<ButtonLink href={href({ page: "playgroups" })}>Your playgroups</ButtonLink>} />
       : <ErrorPanel heading="h1" title="Couldn't load this playgroup" onRetry={query.reload}>{query.error}</ErrorPanel>}</Page>;
@@ -38,7 +32,19 @@ export function PlaygroupPage({ id }: { id: number }) {
 function Group({ group, reload }: { group: Playgroup; reload: () => void }) {
   const phone = useIsPhone(), size = phone ? "touch" : "md";
   const { toast } = useToast();
-  const [tab, setTab] = useState("feed");
+  const [tab, setTab] = useState("chat");
+  const inbox = useInbox();
+  const mentions = inbox.inbox?.playgroups.mentions.filter(m => m.playgroup_id === group.id) ?? [];
+  const latestMention = mentions[0]?.post_id;
+  useEffect(() => {
+    if (tab !== "chat" || !latestMention) return;
+    const read = () => {
+      if (!document.hidden) void api.markMentionsSeen({ playgroup_id: group.id }).then(inbox.reload, () => {});
+    };
+    read();
+    document.addEventListener("visibilitychange", read);
+    return () => document.removeEventListener("visibilitychange", read);
+  }, [group.id, tab, latestMention]);
   const [open, setOpen] = useState<Open>(null);
   const [busy, setBusy] = useState(false), [error, setError] = useState<string | null>(null);
   useEffect(() => { document.title = `${group.name} · ${APP_TITLE}`; return () => { document.title = APP_TITLE; }; }, [group.name]);
@@ -80,22 +86,30 @@ function Group({ group, reload }: { group: Playgroup; reload: () => void }) {
     </section>
     <div className={styles.body}>
       <div>
-        <Tabs className={styles.tabs} value={tab} onChange={setTab} tabs={[{ id: "feed", label: "Feed" }, { id: "decks", label: group.decks.length ? `Decks ${group.decks.length}` : "Decks" }]} />
-        {tab === "feed" ? <>
-          {others > 0 && <Composer group={group} onPosted={reload} />}
-          {group.feed.length === 0
-            ? <EmptyState icon="people" title={others > 0 ? "Nothing here yet" : "Invite your playgroup"} action={others > 0 ? undefined : <Button onClick={() => setOpen("invite")}>Invite</Button>} />
-            : <ul className={styles.feed}>{group.feed.map((item, i) => <Item key={`${item.kind}-${"id" in item ? item.id : i}`} item={item}
-              onDelete={item.kind === "post" ? () => act(() => api.deletePost(item.id), "Post deleted.") : undefined}
-              onReport={item.kind === "post" ? () => setOpen({ report: { kind: "post", id: item.id, handle: item.person.handle } }) : undefined}
-              you={group.members.find(m => m.you)?.handle} />)}</ul>}
-        </> : group.decks.length === 0
+        <Tabs className={styles.tabs} value={tab} onChange={setTab} aria-label="Playgroup" tabs={[
+          { id: "chat", label: "Chat", badge: tab !== "chat" && mentions.length ? mentions.length : undefined },
+          { id: "activity", label: "Activity" },
+          { id: "decks", label: group.decks.length ? `Decks ${group.decks.length}` : "Decks" },
+        ]} />
+        <div hidden={tab !== "chat"}>
+          <Chat group={group} active={tab === "chat"} reload={reload}
+            onDelete={async id => {
+              try { await api.deletePost(id); reload(); }
+              catch (e) { toast(`Couldn't delete the message. ${errorWords(e)}`, { tone: "error" }); }
+            }}
+            onReport={message => setOpen({ report: { kind: "post", id: message.id, handle: message.person.handle } })} />
+        </div>
+        {tab === "activity" && (group.activity.length === 0
+          ? <EmptyState icon="people" title="No activity yet" />
+          : <ul className={styles.feed}>{group.activity.map((item, i) => <Item key={i} item={item}
+              you={group.members.find(m => m.you)?.handle} />)}</ul>)}
+        {tab === "decks" && (group.decks.length === 0
           ? <EmptyState icon="decks" title="No playgroup decks yet" />
           : <DeckGrid view="panorama">{group.decks.map(d => <DeckCard key={d.slug} name={d.name} href={href({ page: "shared", slug: d.slug })}
             art={d.commander_art} identity={d.color_identity} commanders={d.commander_art.map(c => c.name).join(" + ") || <Text tone="faint">No commander yet</Text>}>
             {d.card_count !== 100 && <span data-wide>{d.card_count} of 100</span>}
             <span data-end>{d.owner}</span>
-          </DeckCard>)}</DeckGrid>}
+          </DeckCard>)}</DeckGrid>)}
       </div>
       <aside className={styles.side} aria-labelledby="members-title">
         <h2 id="members-title">Members</h2>
@@ -134,43 +148,13 @@ function Group({ group, reload }: { group: Playgroup; reload: () => void }) {
   </div>;
 }
 
-function Composer({ group, onPosted }: { group: Playgroup; onPosted: () => void }) {
-  const phone = useIsPhone();
-  const [body, setBody] = useState(""), [busy, setBusy] = useState(false), [error, setError] = useState<string | null>(null);
-  const text = body.trim();
-  async function post(e: FormEvent) {
-    e.preventDefault();
-    if (!text || busy) return;
-    setBusy(true); setError(null);
-    try { await api.post(group.id, text); setBody(""); onPosted(); }
-    catch (err) { setError(`Couldn't post. ${errorWords(err)}`); }
-    setBusy(false);
-  }
-  return <form className={styles.composer} method="post" onSubmit={post}>
-    <div className={styles.composerRow}>
-      <TextArea autosize rows={1} maxLength={POST_LENGTH} value={body} disabled={busy} placeholder="Post to the playgroup…" aria-label="Post to the playgroup"
-        onChange={e => setBody(e.target.value)} onKeyDown={e => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) void post(e); }} />
-      <Button size={phone ? "touch" : "md"} variant="primary" type="submit" disabled={busy || !text}>{busy ? "Posting…" : "Post"}</Button>
-    </div>
-    {body.length > POST_LENGTH - 100 && <Text size="xs" tone="faint">{POST_LENGTH - body.length} characters left</Text>}
-    {error && <ErrorLine>{error}</ErrorLine>}
-  </form>;
-}
-
-function Item({ item, you, onDelete, onReport }: { item: FeedItem; you?: string; onDelete?: () => void; onReport?: () => void }) {
+function Item({ item, you }: { item: FeedItem; you?: string }) {
   const who = <b>{item.person.handle === you ? "you" : item.person.handle}</b>;
   const deck = "deck" in item ? <a href={href({ page: "shared", slug: item.deck.slug })}><b>{item.deck.name}</b></a> : null;
-  const menu: MenuItem[] = item.kind !== "post" ? [] : [
-    ...(item.person.handle !== you && onReport ? [{ id: "report", label: "Report post…", onSelect: onReport }] : []),
-    ...(item.can_delete && onDelete ? [{ id: "delete", label: "Delete post", tone: "cut" as const, onSelect: onDelete }] : []),
-  ];
   return <li className={styles.item}>
     <Avatar art={item.person.avatar} />
     <div>
-      {item.kind === "post" ? <>
-        <p className={styles.line}>{who}{item.hidden && <Text tone="warn"> (hidden by an admin)</Text>}</p>
-        <p className={styles.quote}><PostBody body={item.body} /></p>
-      </> : item.kind === "joined" ? <p className={styles.line}>{who} joined the playgroup</p>
+      {item.kind === "joined" ? <p className={styles.line}>{who} joined the playgroup</p>
         : item.kind === "shared" ? <>
           <p className={styles.line}>{who} shared a new deck</p>
           <div className={styles.deckRow}><DeckTile href={href({ page: "shared", slug: item.deck.slug })} name={item.deck.name} art={item.deck.commander_art} meta={`${item.deck.card_count} cards`} /></div>
@@ -182,10 +166,7 @@ function Item({ item, you, onDelete, onReport }: { item: FeedItem; you?: string;
           <p className={styles.quote}><PostBody body={item.excerpt} /></p>
         </>}
     </div>
-    <div className={styles.itemEnd}>
-      <time className={styles.when} dateTime={item.at}>{ago(item.at)}</time>
-      {menu.length > 0 && <Menu icon="more" label="Post actions" variant="ghost" size="sm" align="end" items={menu} />}
-    </div>
+    <time className={styles.when} dateTime={item.at}>{ago(item.at)}</time>
   </li>;
 }
 

@@ -1,6 +1,6 @@
 // Playgroups (contract §18.8, §19): small invite-only groups whose members
-// read each other's Playgroups decks, see each other online and post to a
-// shared feed. Every action here is UI-only; agents read Playgroups decks
+// read each other's Playgroups decks, see each other online and chat in a
+// private group. Every action here is UI-only; agents read Playgroups decks
 // through the ordinary deck reads (requireViewableDeck) and nothing else.
 
 import { randomInt } from "node:crypto";
@@ -22,7 +22,7 @@ const NAME_LENGTH = 40;
 const BASE62 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
 /** 12 base62 characters, about 71 bits: a link is a bearer secret. */
 export const LINK_CODE = /^[0-9A-Za-z]{12}$/;
-const FEED_LENGTH = 60;
+const WINDOW_SIZE = 60;
 const HIDDEN_NAME = "Playgroup";
 
 type GroupRow = { id: number; user_id: number; name: string; banner_oracle_id: string | null; links_off: number; created_at: string };
@@ -361,8 +361,8 @@ export function deletePost(db: Database, actor: Actor, postId: number) {
 // ---------- reading ----------
 
 type DeckRef = { slug: string; name: string; commander_art: CardArt[] };
+type Message = { id: number; at: string; person: Person; body: string; can_delete: boolean; hidden: boolean };
 export type FeedItem =
-  | { kind: "post"; id: number; at: string; person: Person; body: string; can_delete: boolean; hidden: boolean }
   | { kind: "joined"; at: string; person: Person }
   | { kind: "shared"; at: string; person: Person; deck: DeckRef & { card_count: number } }
   | { kind: "changed"; at: string; person: Person; deck: DeckRef; added: string[]; cut: string[] }
@@ -382,27 +382,26 @@ function deckRef(db: Database, id: number): DeckRef & { card_count: number } {
   return { ...deck, commander_art: cards.map(creditedArt).filter((c): c is CardArt => c !== null) };
 }
 
-function feed(db: Database, viewer: number, group: GroupRow, members: number[], who: Map<number, Person>): FeedItem[] {
-  const hidden = hiddenPeople(db, viewer, members);
-  const shown = members.filter(m => !hidden.has(m));
+function timeline(db: Database, viewer: number, group: GroupRow, shown: number[], who: Map<number, Person>) {
   const marks = shown.map(() => "?").join(",") || "NULL";
-  const items: FeedItem[] = [];
+  const messages: Message[] = [];
   const posts = db.prepare(`SELECT p.id, p.user_id, p.body, p.created_at, u.standing,
       EXISTS (SELECT 1 FROM moderation_targets t WHERE t.kind = 'post' AND t.ref = p.id AND t.hidden_at IS NOT NULL) AS hidden
-    FROM playgroup_posts p JOIN users u ON u.id = p.user_id WHERE p.playgroup_id = ? AND p.user_id IN (${marks}) ORDER BY p.id DESC LIMIT ${FEED_LENGTH}`)
+    FROM playgroup_posts p JOIN users u ON u.id = p.user_id WHERE p.playgroup_id = ? AND p.user_id IN (${marks}) ORDER BY p.id DESC LIMIT ${WINDOW_SIZE}`)
     .all(group.id, ...shown) as { id: number; user_id: number; body: string; created_at: string; standing: string; hidden: number }[];
   for (const p of posts) {
     // A hidden post and a banned poster's posts are withheld from everyone but the poster (§19.6).
     if ((p.hidden || p.standing === "banned") && p.user_id !== viewer) continue;
-    items.push({ kind: "post", id: p.id, at: p.created_at, person: who.get(p.user_id)!, body: p.body, hidden: !!p.hidden,
+    messages.push({ id: p.id, at: p.created_at, person: who.get(p.user_id)!, body: p.body, hidden: !!p.hidden,
       can_delete: p.user_id === viewer || group.user_id === viewer });
   }
+  const items: FeedItem[] = [];
   for (const m of db.prepare(`SELECT user_id, joined_at FROM playgroup_members WHERE playgroup_id = ? AND user_id IN (${marks})`).all(group.id, ...shown) as { user_id: number; joined_at: string }[])
     items.push({ kind: "joined", at: m.joined_at, person: who.get(m.user_id)! });
   // A deck counts as new to the group when it was shared after its owner joined; older ones are on the Decks tab.
   const decks = db.prepare(`SELECT d.id, d.user_id, s.at FROM decks d JOIN users u ON u.id = d.user_id JOIN group_since s ON s.deck_id = d.id
       JOIN playgroup_members m ON m.playgroup_id = ? AND m.user_id = d.user_id
-    WHERE d.user_id IN (${marks}) AND ${GROUP_DECKS} AND s.at >= m.joined_at ORDER BY s.at DESC LIMIT ${FEED_LENGTH}`).all(group.id, ...shown) as { id: number; user_id: number; at: string }[];
+    WHERE d.user_id IN (${marks}) AND ${GROUP_DECKS} AND s.at >= m.joined_at ORDER BY s.at DESC LIMIT ${WINDOW_SIZE}`).all(group.id, ...shown) as { id: number; user_id: number; at: string }[];
   for (const d of decks) items.push({ kind: "shared", at: d.at, person: who.get(d.user_id)!, deck: deckRef(db, d.id) });
   // Changes since a deck reached the group and its owner joined, one line per deck per UTC day.
   const changes = db.prepare(`SELECT l.deck_id, d.user_id, date(l.ts) AS day, MAX(l.ts) AS at,
@@ -410,7 +409,7 @@ function feed(db: Database, viewer: number, group: GroupRow, members: number[], 
     FROM log l JOIN log_cards lc ON lc.log_id = l.id JOIN decks d ON d.id = l.deck_id JOIN users u ON u.id = d.user_id JOIN group_since s ON s.deck_id = d.id
       JOIN playgroup_members m ON m.playgroup_id = ? AND m.user_id = d.user_id
     WHERE d.user_id IN (${marks}) AND ${GROUP_DECKS} AND l.kind != 'reject' AND l.hidden = 0 AND l.ts > s.at AND l.ts > m.joined_at AND lc.action IN ('add','cut')
-    GROUP BY l.deck_id, day ORDER BY at DESC LIMIT ${FEED_LENGTH}`).all(group.id, ...shown) as { deck_id: number; user_id: number; at: string; cards: string }[];
+    GROUP BY l.deck_id, day ORDER BY at DESC LIMIT ${WINDOW_SIZE}`).all(group.id, ...shown) as { deck_id: number; user_id: number; at: string; cards: string }[];
   for (const c of changes) {
     const cards = JSON.parse(c.cards) as { action: "add" | "cut"; name: string }[];
     const { card_count: _n, ...deck } = deckRef(db, c.deck_id);
@@ -424,12 +423,15 @@ function feed(db: Database, viewer: number, group: GroupRow, members: number[], 
       AND NOT EXISTS (SELECT 1 FROM comments_off o WHERE o.deck_id = d.id)
       AND NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.user_id = c.user_id AND b.blocked_id = d.user_id) OR (b.user_id = d.user_id AND b.blocked_id = c.user_id))
       AND NOT EXISTS (SELECT 1 FROM moderation_targets t WHERE t.kind = 'comment' AND t.ref = c.id AND t.hidden_at IS NOT NULL)
-    ORDER BY c.id DESC LIMIT ${FEED_LENGTH}`).all(group.id, ...shown, ...shown) as { deck_id: number; user_id: number; body: string; created_at: string }[];
+    ORDER BY c.id DESC LIMIT ${WINDOW_SIZE}`).all(group.id, ...shown, ...shown) as { deck_id: number; user_id: number; body: string; created_at: string }[];
   for (const c of comments) {
     const { card_count: _n, ...deck } = deckRef(db, c.deck_id);
     items.push({ kind: "comment", at: c.created_at, person: who.get(c.user_id)!, deck, excerpt: c.body.length > 140 ? `${c.body.slice(0, 139)}…` : c.body });
   }
-  return items.sort((a, b) => a.at < b.at ? 1 : a.at > b.at ? -1 : 0).slice(0, FEED_LENGTH);
+  return {
+    messages: messages.reverse(),
+    activity: items.sort((a, b) => a.at < b.at ? 1 : a.at > b.at ? -1 : 0).slice(0, WINDOW_SIZE),
+  };
 }
 
 /** The playgroup page: members only. `online` answers whether someone has
@@ -459,7 +461,7 @@ export function playgroupPage(db: Database, actor: Actor, groupId: number, onlin
       my_link: mine ? linkView(mine) : null,
       active_links: (db.prepare(`SELECT COUNT(*) n FROM playgroup_links WHERE playgroup_id = ? AND ${live}`).get(group.id) as { n: number }).n,
       decks,
-      feed: feed(db, actor.user_id, group, members, who),
+      ...timeline(db, actor.user_id, group, members.filter(id => !hidden.has(id)), who),
     },
   };
 }
@@ -503,7 +505,7 @@ export function playgroupInbox(db: Database, actor: Actor) {
   };
 }
 
-/** Reading a playgroup's feed, or dismissing one mention, marks mentions read. */
+/** Reading a playgroup's chat, or dismissing one mention, marks mentions read. */
 export function markMentionsSeen(db: Database, actor: Actor, input: { playgroup_id?: unknown; post_id?: unknown }) {
   requireUi(actor, "mark mentions read");
   if (input.post_id != null) db.prepare("UPDATE playgroup_mentions SET seen_at = datetime('now') WHERE user_id = ? AND post_id = ? AND seen_at IS NULL").run(actor.user_id, Number(input.post_id));
