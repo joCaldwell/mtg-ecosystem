@@ -616,13 +616,9 @@ impl Walk<'_, '_> {
                     filter,
                 },
                 Destination::Exile { .. } | Destination::OwnerHand,
-            ) => Self::audit_set_filter(
-                &ZoneExpr::Battlefield,
-                &self.without_source_exclusion(&self.without_attachment_host(filter))?,
-                true,
-                &self.bound,
-            )
-            .map(|()| Tiers::EXECUTES),
+            ) => self
+                .resolving_board_filter(&self.without_attachment_host(filter), true, &self.bound)
+                .map(|()| Tiers::EXECUTES),
             (
                 SetExpr::Matching {
                     zone: ZoneExpr::Graveyards,

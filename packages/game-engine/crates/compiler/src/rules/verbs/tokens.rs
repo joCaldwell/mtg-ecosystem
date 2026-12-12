@@ -223,20 +223,14 @@ fn amount(
         // CR 608.2h: "for each [card] [event] this way" counts the linked
         // step's actual cards.
         if let Some(linked) = card_result::linked_count(cx, for_each)? {
-            let factor = fixed_positive_amount(count)?;
-            return Ok(if factor == Quantity::from(1) {
-                linked
-            } else {
-                Amount::Times {
-                    factor,
-                    of: Box::new(linked),
-                }
-            });
+            return per_count(count, linked);
         }
-        return lower_for_each(for_each, count, cx.context);
+        return board_for_each(cx, for_each, count);
     }
     match count {
-        ast::Amount::X(_) => Ok(cx.bound_x().unwrap_or_else(Amount::announced_x)),
+        ast::Amount::Count(counted) if counted.of.controlled_by.is_some() => {
+            named_board_count(cx, &counted.of)
+        }
         ast::Amount::Count(counted) => lower_count(counted, cx.context),
         ast::Amount::CounterCount(_) => source_counter_amount(count),
         // CR 122.1: "N for each counter on this" keeps the source's counter
