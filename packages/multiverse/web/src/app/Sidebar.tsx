@@ -133,7 +133,7 @@ export function Sidebar({ route, brand = true, collapsed = false, onToggle, togg
             const count = deckWaiting.get(deck.id) ?? 0;
             const pending = count > 0 || deck.pending_items + deck.pending_document_edits > 0;
             const waitingText = count > 0 ? `${count} ${count === 1 ? "change" : "changes"} waiting` : "waiting on you";
-            const label = `${deck.name}, ${DECK_CATEGORY_LABELS[deck.category]}${deck.visibility !== "private" ? `, ${deck.visibility}` : ""}${pending ? `, ${waitingText}` : ""}`;
+            const label = `${deck.name}${pending ? ` ${waitingText}` : ""}, ${DECK_CATEGORY_LABELS[deck.category]}${deck.visibility !== "private" ? `, ${deck.visibility}` : ""}`;
             return (
               <a
                 key={deck.id}
@@ -147,7 +147,7 @@ export function Sidebar({ route, brand = true, collapsed = false, onToggle, togg
                 href={href({ page: "deck", deckId: deck.id })}
                 className={[open ? styles.current : "", fork ? styles.fork : "", deck.category === "archived" ? styles.archived : ""].join(" ")}
                 aria-current={open ? "page" : undefined}
-                aria-label={label}
+                aria-label={collapsed ? label : undefined}
                 title={label}
               >
                 {/* The thumbnail takes the dot's column. Expanded rows count what waits at
@@ -158,8 +158,10 @@ export function Sidebar({ route, brand = true, collapsed = false, onToggle, togg
                   <Dot tone="neutral" className={collapsed && pending ? styles.pending : styles.fallback} />
                 </span>
                 <span className={styles.name}>{deck.name}</span>
+                {!collapsed && deck.category === "paper" && <span className="visually-hidden">Paper</span>}
                 {!collapsed && <span className={styles.status}>
-                  {count > 0 && <span className={styles.count} aria-hidden="true">{count}</span>}
+                  {count > 0 && <span className={styles.count}>{count}<span className="visually-hidden"> {count === 1 ? "change" : "changes"} waiting</span></span>}
+                  {pending && !count && <span className="visually-hidden">waiting on you</span>}
                   {deck.visibility !== "private" && <span role="img" title={VISIBILITY_LABEL[deck.visibility]} aria-label={VISIBILITY_LABEL[deck.visibility]}>
                     <Icon name={VISIBILITY_ICON[deck.visibility]} />
                   </span>}
