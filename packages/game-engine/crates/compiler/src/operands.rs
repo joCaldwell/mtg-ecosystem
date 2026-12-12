@@ -1381,7 +1381,7 @@ fn player_group(base: &ast::PlayerRef, context: Context) -> Result<PlayerExpr, F
     match base {
         ast::PlayerRef::EachOpponent(_) => Ok(PlayerExpr::opponents(context)),
         ast::PlayerRef::EachPlayer(_) => Ok(PlayerExpr::EachPlayer),
-        other => Err(operand("player_count", format!("base:{}", variant(other)))),
+        other => Err(operand("player", format!("base:{}", variant(other)))),
     }
 }
 
@@ -1441,7 +1441,7 @@ fn player_measure(
                 .iter()
                 .any(|atom| matches!(atom, Atom::ControlledBy { .. }))
             {
-                return Err(operand("player_count", "controls:controller"));
+                return Err(operand("player", "controls:controller"));
             }
             filter.0.push(Atom::ControlledBy { player: who });
             (
@@ -1479,7 +1479,7 @@ fn player_measure(
         }
         _ => {
             return Err(operand(
-                "player_count",
+                "player",
                 format!("filter:{}", fields.join("+")),
             ));
         }
@@ -1523,7 +1523,7 @@ fn player_test_value(amount: &ast::Amount, context: Context) -> Result<Amount, F
                 set: SetExpr::Matching { zone, filter },
             } = &counted
             else {
-                return Err(operand("player_count", "value:count"));
+                return Err(operand("player", "value:count"));
             };
             let yours = match zone {
                 kir::ZoneExpr::Hand { of } => of.is_you(),
@@ -1534,7 +1534,7 @@ fn player_test_value(amount: &ast::Amount, context: Context) -> Result<Amount, F
                 _ => false,
             };
             if !yours {
-                return Err(operand("player_count", "value:not_yours"));
+                return Err(operand("player", "value:not_yours"));
             }
             Ok(counted)
         }
@@ -1544,7 +1544,7 @@ fn player_test_value(amount: &ast::Amount, context: Context) -> Result<Amount, F
                 player_test_value(&sum.b, context)?,
             ],
         }),
-        other => Err(operand("player_count", format!("value:{}", variant(other)))),
+        other => Err(operand("player", format!("value:{}", variant(other)))),
     }
 }
 
