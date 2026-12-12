@@ -1,5 +1,5 @@
 //! CR 107.1a, 122.6, 608.2h, 613.4c, 614.12: dynamic static counts, evaluated token counts, halves, and entry counters.
-use mtg_contracts::kir::{CounterKind, SetExpr, StaticEffect, Verb, ZoneExpr};
+use mtg_contracts::kir::Verb;
 use mtg_core::testkit::*;
 use mtg_witness::{exec, record, run, run_cases, setup};
 
@@ -12,6 +12,11 @@ const ENDLESS_RANKS: &str = record!("69d4ecac-4735-4667-bfc1-c8800b436d08");
 const INFERNAL_CONTRACT: &str = record!("4372205f-45e6-49c7-b1fd-13a41e20d4de");
 const DIREGRAF: &str = record!("fd62ad01-601f-4250-bc2a-8ef3982e45c4");
 const GARGOYLE: &str = record!("a175de44-3a7e-4165-8f9a-8173c0df13d6");
+const GRUMGULLY: &str = record!("fa4afcf7-9cf7-4f67-95b9-1f7fe66bf332");
+const OATH: &str = record!("ea168acc-22a1-4ba5-affd-fb813b93535a");
+const CUSTODI: &str = record!("c7a8daff-9913-4970-8765-52ba9d9d01db");
+const ZEGANA: &str = record!("311e9368-696a-47e7-aa2f-3ef1b1a92e2b");
+const GUILDGATE: &str = record!("ad1712d8-809f-410c-8b91-ffe6fb8a69a1");
 
 fn eval_tokens(d: &Definition) -> bool {
     crate::has_verb(
@@ -56,24 +61,50 @@ fn dynamic_counts_evaluated_tokens_halves_and_entry_counters() {
     let ranks = mtg_witness::lower(ENDLESS_RANKS);
     let dbg = format!("{:?}", ranks.triggered);
     assert!(dbg.contains("Half") && !dbg.contains("round_up: true") && eval_tokens(&ranks));
-    assert!(
-        mtg_witness::lower(GARGOYLE)
-            .static_abilities
-            .iter()
-            .any(|a| matches!(
-                &a.effect,
-                StaticEffect::EntersWithCounters {
-                    kind: CounterKind::PlusOnePlusOne,
-                    per: Some(SetExpr::Matching {
-                        zone: ZoneExpr::Battlefield,
-                        ..
-                    }),
-                    ..
-                }
-            ))
-    );
 
     run_cases(&[
+        (
+            "Gatekeeper Gargoyle counts only its controller's Gates",
+            &[GARGOYLE, GUILDGATE],
+            "0H Gatekeeper Gargoyle; 0B Azorius Guildgate*2; 1B Azorius Guildgate; 0B Island*6",
+            "play 0 pay=4..=9 check",
+            "ctr 0:+1=2",
+        ),
+        (
+            "Grumgully cannot grant itself a counter",
+            &[GRUMGULLY],
+            "0H Grumgully, the Generous; 0B Mountain; 0B Forest*2",
+            "play 0 pay=1..=3 check",
+            "zone 0=B; ctr 0:+1=0",
+        ),
+        (
+            "Human Soulbinders counts Grumgully and an opponent's bear without a bonus",
+            &[GRUMGULLY, CUSTODI],
+            "0B Grumgully, the Generous; 1B Grizzly Bears; 0H Custodi Soulbinders; 0B Plains*4",
+            "play 2 pay=3..=6 check",
+            "ctr 2:+1=2; pt 2=2/2",
+        ),
+        (
+            "Grumgully keeps a non-Human Ballista alive at X zero",
+            &[GRUMGULLY, super::entry_x::WALKING_BALLISTA],
+            "0B Grumgully, the Generous; 0H Walking Ballista",
+            "play 1 x=0 check",
+            "zone 1=B; ctr 1:+1=1; pt 1=1/1",
+        ),
+        (
+            "Oath adds to starting loyalty",
+            &[OATH, super::planeswalker::JACE],
+            "0B Oath of Gideon; 0H Jace Beleren; 0B Island*3",
+            "play 1 pay=2..=4 check",
+            "ctr 1:loyalty=4",
+        ),
+        (
+            "Zegana uses greatest friendly power then draws for her own power",
+            &[ZEGANA],
+            "0H Prime Speaker Zegana; 0B Forest*3; 0B Island*3; 0B Grizzly Bears; 1B Colossal Dreadmaw; libs Island*6",
+            "play 0 pay=1..=6 check",
+            "ctr 0:+1=2; pt 0=3/3; hand 0=3",
+        ),
         (
             "Infernal Contract rounds half of 7 up",
             &[INFERNAL_CONTRACT],
