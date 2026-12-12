@@ -282,7 +282,7 @@ export function AddBar() {
           className={styles.drop}
           onMouseDown={(e) => { if (e.target instanceof Element && e.target.closest('[role="option"]')) e.preventDefault(); }}
         >
-          <div ref={resultList} id={listId} tabIndex={-1} role={rows.length > 0 ? "listbox" : undefined} aria-label={rows.length > 0 ? "Card search results" : undefined} className={styles.results}>
+          <div ref={resultList} data-card-list id={listId} tabIndex={-1} role={rows.length > 0 ? "listbox" : undefined} aria-label={rows.length > 0 ? "Card search results" : undefined} className={styles.results}>
             {loading ? (
               <Text role="status" tone="muted" as="div" className={styles.none}>Searching…</Text>
             ) : error ? (

@@ -1,19 +1,24 @@
 //! Answers a human seat asked the host to give for it, so a routine run of
-//! decisions costs the client one round trip: finishing a spell's payment
-//! with core's payment advice (auto-pay), and the passes and empty combat
+//! decisions costs the client one round trip: running a spell's payment
+//! from the client's plan or core's payment advice (auto-pay), and the passes and empty combat
 //! declarations its priority stops make (packages/game/web/src/decisions/
 //! priority-stops.ts `autoPass` and `declareNothing`), its yields and its
 //! Always pass rules. The host passes only where those certainly pass; Full
-//! control and everything else stay with the client. Volatile host memory:
+//! control and everything else stay with the client, as does any priority
+//! while the seat has mana in its pool. Volatile host memory:
 //! a restarted worker forgets it and the client answers as before. Every answer goes through
 //! the seat's own validated command path.
-use crate::protocol::{PassRule, PassStops, RuleWhose, StackRule, TriggerKey, YieldUntil};
+use crate::protocol::{
+    PassRule, PassStops, PlannedMana, RuleWhose, StackRule, TriggerKey, YieldUntil,
+};
+use mtg_contracts::{Color, Quantity};
 use mtg_core::mana_advice::{PaymentAdvice, payment_advice};
 use mtg_core::{
-    Action, Answer, Candidate, Decision, DecisionToken, GrantedAbilityId, ManaAbilityIdentity,
-    ObjectHandle, Observation, PayAnswer, PayStep, PermittedView, PlayerId, Reason, Shape,
-    StackHandle, TurnStep, Viewer, VisibleEntityTarget, VisibleStackEntry, VisibleTriggerAbility,
+    Action, Answer, Candidate, Decision, DecisionToken, GrantedAbilityId, ObjectHandle,
+    Observation, PayAnswer, PayStep, PermittedView, PlayerId, Reason, Shape, StackHandle, TurnStep,
+    Viewer, VisibleEntityTarget, VisibleStackEntry, VisibleTriggerAbility,
 };
+use std::collections::VecDeque;
 
 #[derive(Default)]
 pub struct Autopilot {
@@ -22,51 +27,78 @@ pub struct Autopilot {
     pub skip: Option<DecisionToken>,
     pub pay: Option<Paying>,
 }
-/// An auto-pay in progress: the stack entry it pays for, and the activation
-/// sent last while its mana ability or color choice may still follow.
+/// An auto-pay in progress: the stack entry it pays for and the
+/// activations still to run, in order.
 pub struct Paying {
     pub stack: StackHandle,
     /// Whether the entry was still being put on the stack when the run began.
     casting: Option<bool>,
     /// Set once the run spends: the payment is then done.
     spent: bool,
-    step: Option<(
-        ObjectHandle,
-        ManaAbilityIdentity,
-        Option<mtg_contracts::Color>,
-    )>,
+    /// Each step with the mana and reversibility its option showed when
+    /// the run began, if offered then: a changed option hands back.
+    plan: VecDeque<(PlannedMana, Option<Shown>)>,
 }
 impl Paying {
-    pub fn new(stack: StackHandle) -> Self {
+    pub fn new(stack: StackHandle, plan: Vec<PlannedMana>, observation: &Observation) -> Self {
+        let decision = observation.decision.as_ref();
+        let plan = (plan.into_iter())
+            .map(|step| {
+                let shown = decision.and_then(|decision| shown(decision, &step));
+                (step, shown)
+            })
+            .collect();
         Self {
             stack,
             casting: None,
             spent: false,
-            step: None,
+            plan,
         }
     }
+}
+
+/// What an option adds and whether it reverses.
+type Shown = (Vec<Color>, bool);
+
+/// The offered source a step names, and what its option adds (the chosen
+/// output, else every output) and whether it reverses.
+fn shown(decision: &Decision<Viewer>, step: &PlannedMana) -> Option<Shown> {
+    let Shape::Pay {
+        step: PayStep::Produce { sources, .. },
+        ..
+    } = &decision.shape
+    else {
+        return None;
+    };
+    let offered = sources.iter().find(|offer| {
+        matches!(decision.candidates.get(offer.candidate as usize),
+            Some(Candidate::Action { action: Action::ActivateMana { object } }) if *object == step.source)
+    })?;
+    let option = offered.options.get(step.option as usize)?;
+    let mana = match step.output {
+        Some(output) => option.outputs.get(output as usize)?.clone(),
+        None => option.outputs.concat(),
+    };
+    Some((mana, option.reversible))
 }
 
 impl Autopilot {
     /// The answer the seat asked for at this observation, if any. A payment
     /// it cannot continue ends the auto-pay and leaves the decision to the seat.
-    pub fn answer(
-        &mut self,
-        catalog: &mtg_contracts::Catalog,
-        observation: &Observation,
-    ) -> Option<Answer> {
+    pub fn answer(&mut self, observation: &Observation) -> Option<Answer> {
         let decision = observation.decision.as_ref()?;
         if decision.player != observation.view.viewer || self.skip.as_ref() == Some(&decision.id) {
             return None;
         }
         if let Some(paying) = &mut self.pay {
-            match pay(paying, catalog, observation, decision) {
+            match pay(paying, observation, decision) {
                 Some(answer) => return Some(answer),
                 None => self.pay = None,
             }
         }
         let stops = self.stops.as_mut()?;
         match decision.reason {
+            Reason::Priority if floating(observation) => None,
             Reason::Priority => passes(stops, observation, decision)
                 .then(|| offered_pass(decision))
                 .flatten(),
@@ -87,13 +119,13 @@ impl Autopilot {
     }
 }
 
-/// The decision this payment needs next: the planned source's mana ability
-/// or color, else core's advice for the payment decision. A cast or
-/// activation ends once its entry is on the stack; any payment ends once it
-/// has spent.
+/// The decision this payment needs next: once the pool covers the cost
+/// at hand (the payment's or a planned source's own), finish and spend it;
+/// otherwise activate the next planned source with its chosen option and
+/// output. A cast or activation ends once its entry is on the stack; any
+/// payment ends once it has spent, or when the plan no longer matches.
 fn pay(
     paying: &mut Paying,
-    catalog: &mtg_contracts::Catalog,
     observation: &Observation,
     decision: &Decision<Viewer>,
 ) -> Option<Answer> {
@@ -106,90 +138,94 @@ fn pay(
     if paying.spent || (casting && entry.cast_complete) {
         return None;
     }
-    match &decision.reason {
-        Reason::ManaAbility { source } => {
-            let (planned, ability, _) = paying.step.as_ref()?;
-            if source != planned {
-                return None;
+    let (Reason::Mana { source } | Reason::SpendMana { source }) = &decision.reason else {
+        return None;
+    };
+    let Shape::Pay { cost, pool, step } = &decision.shape else {
+        return None;
+    };
+    if let Some(spend) = pool.spend(cost) {
+        let pay = match step {
+            PayStep::Produce { .. } => PayAnswer::Finish {
+                undo_on_failure: true,
+            },
+            PayStep::Spend => {
+                paying.spent = source.is_none();
+                spend
             }
-            pick_one(
-                decision,
-                |c| matches!(c, Candidate::ManaAbility { ability: offered } if offered == ability),
-            )
-        }
-        Reason::ManaColor {
-            source: Some(source),
-        } => {
-            let (planned, _, color) = paying.step.as_ref()?;
-            let color = (*color)?;
-            if source != planned {
-                return None;
-            }
-            pick_one(
-                decision,
-                |c| matches!(c, Candidate::Color { color: offered } if *offered == color),
-            )
-        }
-        _ => {
-            paying.step = None;
-            match payment_advice(catalog, observation)? {
-                PaymentAdvice::Answer { stack, answer } => {
-                    paying.spent =
-                        matches!(&answer, Answer::Pay { pay } if pay.spending().is_some());
-                    (stack == paying.stack).then_some(answer)
-                }
-                PaymentAdvice::Plan { stack, activations } => {
-                    let first = activations
-                        .into_iter()
-                        .next()
-                        .filter(|_| stack == paying.stack)?;
-                    let Shape::Pay {
-                        step: PayStep::Produce { sources },
-                        ..
-                    } = &decision.shape
-                    else {
-                        return None;
-                    };
-                    let offered: Vec<u32> = sources
-                        .iter()
-                        .copied()
-                        .filter(|&index| {
-                            matches!(decision.candidates.get(index as usize),
-                                Some(Candidate::Action { action: Action::ActivateMana { object } }) if *object == first.source)
-                        })
-                        .collect();
-                    let [source] = offered.as_slice() else {
-                        return None;
-                    };
-                    paying.step = Some((first.source, first.ability, first.color));
-                    Some(Answer::Pay {
-                        pay: PayAnswer::Activate { source: *source },
-                    })
-                }
-            }
-        }
+        };
+        return Some(Answer::Pay { pay });
     }
+    let PayStep::Produce { sources, .. } = step else {
+        return None;
+    };
+    let (next, expected) = paying.plan.pop_front()?;
+    let now = shown(decision, &next)?;
+    if expected.is_some_and(|expected| expected != now) {
+        return None;
+    }
+    let offered = sources.iter().find(|offer| {
+        matches!(decision.candidates.get(offer.candidate as usize),
+            Some(Candidate::Action { action: Action::ActivateMana { object } }) if *object == next.source)
+    })?;
+    Some(Answer::Pay {
+        pay: PayAnswer::Activate {
+            source: offered.candidate,
+            option: Some(next.option),
+            output: next.output,
+        },
+    })
 }
 
-/// A one-slot pick of the single matching candidate.
-fn pick_one(
-    decision: &Decision<Viewer>,
-    matches: impl Fn(&Candidate<Viewer>) -> bool,
-) -> Option<Answer> {
-    let found: Vec<u32> = (0..decision.candidates.len() as u32)
-        .filter(|&i| matches(&decision.candidates[i as usize]))
-        .collect();
-    let (Shape::Pick { slots, .. }, [index]) = (&decision.shape, found.as_slice()) else {
-        return None;
-    };
-    let [slot] = slots.as_slice() else {
-        return None;
-    };
-    (slot.subject.is_none() && slot.min <= 1 && slot.max >= 1 && slot.allowed.contains(index)).then(
-        || Answer::Pick {
-            picks: vec![vec![*index]],
-        },
-    )
+/// The seat's activations for a payment it asked the host to run: the
+/// client's own plan, else core's advice. None when neither applies.
+pub fn plan(
+    catalog: &mtg_contracts::Catalog,
+    observation: &Observation,
+    client: Option<Vec<PlannedMana>>,
+) -> Option<(StackHandle, Vec<PlannedMana>)> {
+    if let Some(plan) = client {
+        let decision = observation.decision.as_ref()?;
+        let open = matches!(decision.reason, Reason::Mana { source: None })
+            && matches!(
+                decision.shape,
+                Shape::Pay {
+                    step: PayStep::Produce { .. },
+                    ..
+                }
+            );
+        let stack = observation.view.stack.last()?.handle.clone()?;
+        return open.then_some((stack, plan));
+    }
+    Some(match payment_advice(catalog, observation)? {
+        PaymentAdvice::Answer { stack, .. } => (stack, vec![]),
+        PaymentAdvice::Plan { stack, activations } => (
+            stack,
+            activations
+                .into_iter()
+                .map(|step| PlannedMana {
+                    source: step.source,
+                    option: step.option,
+                    output: step.output,
+                })
+                .collect(),
+        ),
+    })
+}
+
+/// The seat's unspent mana: the host never passes priority over it.
+fn floating(observation: &Observation) -> bool {
+    let view = &observation.view;
+    view.players
+        .iter()
+        .find(|player| player.player == view.viewer)
+        .is_some_and(|player| {
+            !player.restricted_mana.is_empty()
+                || player
+                    .mana
+                    .values()
+                    .any(|amount| *amount != Quantity::zero())
+        })
 }
 
 /// table-choice.ts `offeredPass`: the pass of a one-choice priority pick.
@@ -492,7 +528,12 @@ mod tests {
             serde_json::from_value(opening["resume"]["state"]["observation"].clone()).unwrap();
         observation.view.turn.step = TurnStep::End;
         observation.view.turn_owner = PlayerId(1);
-        let decision = observation.decision.clone().unwrap();
+        let opened = observation.decision.as_mut().unwrap();
+        opened.reason = Reason::Priority;
+        opened.candidates[1] = Candidate::Action {
+            action: Action::Pass,
+        };
+        let decision = opened.clone();
         for case in moments["cases"].as_array().unwrap() {
             observation.view.stack = serde_json::from_value(case["stack"].clone()).unwrap();
             let mut stops: PassStops = serde_json::from_value(moments["stops"].clone()).unwrap();
@@ -500,8 +541,25 @@ mod tests {
                 .unwrap_or_default();
             stops.rules = serde_json::from_value(case.get("rules").cloned().unwrap_or_default())
                 .unwrap_or_default();
-            let pass = passes(&mut stops, &observation, &decision);
+            let pass = passes(&mut stops.clone(), &observation, &decision);
             assert_eq!(pass, case["pass"].as_bool().unwrap(), "{}", case["name"]);
+            // The same moment with mana in the seat's pool stays the seat's.
+            let mut pilot = Autopilot {
+                stops: Some(stops),
+                ..Autopilot::default()
+            };
+            let mut floating = observation.clone();
+            let seat = floating.view.viewer;
+            let player = floating.view.players.iter_mut().find(|p| p.player == seat);
+            let mana = &mut player.unwrap().mana;
+            mana.insert(mtg_contracts::Color::G, Quantity::from_u64(1));
+            assert_eq!(pilot.answer(&floating), None, "{}", case["name"]);
+            assert_eq!(
+                pilot.answer(&observation).is_some(),
+                pass,
+                "{}",
+                case["name"]
+            );
         }
     }
 }

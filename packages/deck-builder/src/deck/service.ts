@@ -1,3 +1,4 @@
+import { forgetFiledDeck } from "../folders.ts";
 import { memoRead } from "../read-context.ts";
 import { analyzeMana, type ManaCard } from "./mana.ts";
 import { roleEligibility } from "./roles.ts";
@@ -151,6 +152,7 @@ export function deleteDeck(db: Database, actor: Actor, deckId: number): void {
   const deck = requireEditableDeck(db, actor, deckId);
   withTransaction(db, () => {
     db.prepare("DELETE FROM decks WHERE id = ?").run(deckId);
+    forgetFiledDeck(db, actor, deckId);
     // The deck no longer exists; its name stays in the audit summary.
     recordActivity(db, actor, "delete_deck", null, `Deleted deck ${deckId} "${deck.name}" and its associated records`);
   });

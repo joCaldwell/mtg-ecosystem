@@ -1,3 +1,5 @@
+import { DECK_CATEGORY_OPTIONS } from "../../domain/deckCategory.ts";
+import { useFolderFilter } from "../../app/Folders.tsx";
 import { usePlaySetup } from "../../app/PlaySetup.tsx";
 import { useIsPhone } from "../../app/breakpoints.ts";
 import { useState } from "react";
@@ -54,28 +56,34 @@ function DeckPicker({ index, decks, current, precons, onClose, onPick }: {
   const [source, setSource] = useState(current.startsWith("precon:") ? "precons" : "mine");
   const [selected, setSelected] = useState(current);
   const [search, setSearch] = useState("");
+  const [category, setCategory] = useState("all");
   const [color, setColor] = useState("");
   const query = search.trim().toLowerCase();
+  const folder = useFolderFilter();
   const mine = source === "mine";
   const pool = precons.data?.precons;
-  const rows = (mine ? decks : pool ?? []).filter(deck =>
-    (!query || [deck.name, ...deck.commanders].some(name => name.toLowerCase().includes(query))) &&
+  const choices = mine ? decks.filter(deck => folder.matches(deck.id) && (category === "all" || deck.category === category)) : pool ?? [];
+  const rows = choices.filter(deck =>
+    (!query || [deck.name, ...deck.commanders, mine ? folder.name(deck.id) : ""].some(name => name.toLowerCase().includes(query))) &&
     (!color || (color === "C" ? deck.color_identity === "" : deck.color_identity?.includes(color))));
-  const match = index > 0 && mine && !query && !color;
+  const match = index > 0 && mine && category === "all" && !folder.active && !query && !color;
   const valid = (match && selected === "self") || rows.some(deck => keyOf(deck) === selected);
   return <Dialog title={index ? `Choose Bot ${index}’s deck` : "Choose your deck"} width="lg" placement={phone ? "sheet" : "center"} onClose={onClose}
     bodyClassName={styles.picker} footer={<>
       <Button variant="ghost" onClick={onClose}>Cancel</Button>
       <Button variant="primary" disabled={!valid} onClick={() => onPick(selected)}>Use this deck</Button>
     </>}>
-    <TextField data-autofocus type="search" aria-label="Search decks" placeholder="Search by deck or commander" value={search} onChange={e => setSearch(e.target.value)} />
+    <TextField data-autofocus type="search" aria-label="Search decks" placeholder={mine && folder.control ? "Search decks, commanders or folders" : "Search by deck or commander"} value={search} onChange={e => setSearch(e.target.value)} />
     <div className={styles.filters}>
       {index > 0 ? <Segmented label="Deck library" value={source} onChange={setSource} options={[
         { value: "mine", label: `My decks ${decks.length}` }, { value: "precons", label: pool ? `Precons ${pool.length}` : "Precons" },
       ]} /> : <strong>My decks ({decks.length})</strong>}
+      {mine && folder.control}
+      {mine && <Select fitLabel aria-label="Lifecycle" filterActive={category !== "all"} value={category} onChange={setCategory}
+        options={[{ value: "all", label: "All lifecycles" }, ...DECK_CATEGORY_OPTIONS]} />}
       <Select fitLabel aria-label="Colour" options={colors} value={color} onChange={setColor} filterActive={!!color} />
     </div>
-    <div className={styles.results} key={JSON.stringify([source, query, color])}>
+    <div className={styles.results} key={JSON.stringify([source, query, color, category, folder.value])}>
       {match && <button type="button" aria-pressed={selected === "self"} onClick={() => setSelected("self")}>
         <span className={styles.thumb}><Icon name="decks" /></span>
         <span className={styles.details}><strong>Match your deck</strong><span>Follows your choice if you switch decks</span></span>
@@ -86,7 +94,7 @@ function DeckPicker({ index, decks, current, precons, onClose, onPick }: {
           const key = keyOf(deck);
           return <button key={key} title={deck.name + " — " + commander(deck)} type="button" aria-pressed={selected === key} onClick={() => setSelected(key)}>
             <span className={styles.thumb}><DeckThumbnail cards={deck.commander_art} className={styles.crop} /></span>
-            <span className={styles.details}><strong>{deck.name}</strong><span>{commander(deck)}</span></span>
+            <span className={styles.details}><strong>{deck.name}</strong><span>{commander(deck)}</span>{mine && !folder.active && folder.control && <span className={styles.filed}><Icon name="folder" size={12} /> {folder.name(deck.id)}</span>}</span>
             {deck.color_identity != null && <ColorIdentity colors={deck.color_identity} />}
             <span>{selected === key && <Icon name="check" />}</span>
           </button>;

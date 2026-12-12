@@ -1399,7 +1399,7 @@ impl Worker {
             let Some(token) = observation.decision.as_ref().map(|d| d.id.clone()) else {
                 continue;
             };
-            if let Some(answer) = self.autopilot[index].answer(&self.catalog, &observation) {
+            if let Some(answer) = self.autopilot[index].answer(&observation) {
                 return Ok(Some((seat, token, answer)));
             }
         }
@@ -1471,14 +1471,12 @@ impl Worker {
         {
             return Ok(false);
         }
-        use mtg_core::mana_advice::{PaymentAdvice, payment_advice};
-        let (PaymentAdvice::Answer { stack, .. } | PaymentAdvice::Plan { stack, .. }) =
-            match payment_advice(&self.catalog, &observation) {
-                Some(advice) => advice,
-                None => return Ok(false),
-            };
+        let Some((stack, plan)) = crate::autopilot::plan(&self.catalog, &observation, pay.plan)
+        else {
+            return Ok(false);
+        };
         pilot.skip = None;
-        pilot.pay = Some(crate::autopilot::Paying::new(stack));
+        pilot.pay = Some(crate::autopilot::Paying::new(stack, plan, &observation));
         Ok(true)
     }
     /// One automated answer, submitted as the seat's own command. Pacing and
@@ -2411,12 +2409,35 @@ mod tests {
             if let Some(PaymentAdvice::Answer { stack, .. } | PaymentAdvice::Plan { stack, .. }) =
                 payment_advice(&worker.catalog, &observation)
             {
+                // A planned option that no longer adds what it showed hands back.
+                let (handle, plan) =
+                    crate::autopilot::plan(&worker.catalog, &observation, None).unwrap();
+                assert!(!plan.is_empty());
+                let mut changed = observation.clone();
+                let pay = crate::autopilot::Paying::new(handle, plan, &observation);
+                let mut host = crate::autopilot::Autopilot {
+                    pay: Some(pay),
+                    ..Default::default()
+                };
+                let Some(mtg_core::Shape::Pay {
+                    step: mtg_core::PayStep::Produce { sources, .. },
+                    ..
+                }) = changed.decision.as_mut().map(|d| &mut d.shape)
+                else {
+                    panic!("auto-pay starts at a Produce step");
+                };
+                for option in sources.iter_mut().flat_map(|s| &mut s.options) {
+                    option.reversible = !option.reversible;
+                }
+                assert_eq!(host.answer(&changed), None);
+                assert!(host.pay.is_none());
                 let expected_revision = Counter::new(worker.host.viewer_cursors[0]);
                 let (next, paying) = pilot(
                     &mut worker,
                     Some(AutoPay {
                         expected_revision,
                         token: decision.id,
+                        plan: None,
                     }),
                 );
                 assert!(paying);
@@ -2938,9 +2959,9 @@ mod tests {
         assert_eq!(worker.head.state_sha256, before.state_sha256);
         assert_eq!(worker.game.journal(), &journal);
         assert_eq!(worker.host.viewer_cursors, cursor);
-        for other in 0..4 {
+        for (other, remaining) in worker.host.remaining_ns.iter().enumerate() {
             assert_eq!(
-                worker.host.remaining_ns[other],
+                *remaining,
                 DECISION_CLOCK_NS
                     - if other == usize::from(seat) {
                         7_000_000_000

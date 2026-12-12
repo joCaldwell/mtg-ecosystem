@@ -129,13 +129,10 @@
   object-fit: cover;
   opacity: 0;
 }
-/* Within the grace period the face is blank; art in time shows at once, art
-   after the text fades in over it, then the text hides. Hidden text stays
-   readable to assistive technology: the image has no alt text. */
+/* Switch to decoded art immediately. Hidden text stays readable to assistive
+   technology because the image has no alt text. */
 .face[data-art='wait'] > .text, .face[data-art='art'] > .text { opacity: 0; }
-.face[data-art='art'] > .image, .face[data-art='fade'] > .image { opacity: 1; }
-.face[data-art='fade'] > .image { transition: opacity 200ms ease-out; }
-.face[data-art='fade'] > .text { opacity: 0; transition: opacity 0s 200ms; }
+.face[data-art='art'] > .image { opacity: 1; }
 .text {
   position: absolute;
   inset: 0;
@@ -414,3 +411,20 @@ button.counters:hover .badge { border-color: rgb(255 255 255 / .6); }
   .card[data-candidate='picked'] { outline-color: Highlight; }
   .card[data-current]:not([data-candidate]) { outline-color: Highlight; }
 }
+
+.plan { flex-wrap: wrap; --game-mana-size: 1.125rem; }
+.plan button {
+  pointer-events: auto;
+  min-inline-size: 0;
+  min-block-size: 0;
+  block-size: var(--game-mana-size);
+  border-radius: 1rem;
+  display: inline-flex;
+  padding: 0;
+  border: none;
+  cursor: pointer;
+  color: var(--game-text);
+  background: var(--game-dialog);
+}
+.plan button:is(:hover, :focus-visible) { outline: 2px solid var(--game-text); }
+.plan svg { inline-size: 1.125rem; block-size: 1.125rem; padding: 2px; fill: currentColor; }

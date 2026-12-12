@@ -23,7 +23,13 @@
   letter-spacing: -0.04em;
 }
 
-.collapsed .brand { justify-content: center; padding-inline: 0; }
+.brand:has(.toggle) {
+  display: grid;
+  grid-template-columns: calc(var(--sidebar-rail-w) - 1px) minmax(0, 1fr);
+  padding-inline: 0 var(--s-4);
+}
+.toggle { justify-self: center; }
+.collapsed .brand { padding-inline: 0; }
 .brandName {
   min-width: 0;
   display: flex;
@@ -88,9 +94,11 @@
   font-variant-numeric: tabular-nums;
 }
 
+.heading h2 { font: inherit; margin-inline-end: auto; }
 .heading {
+  display: flex; align-items: center; gap: var(--s-2);
   flex: none;
-  margin: var(--s-7) var(--s-5) var(--s-3);
+  margin: var(--s-5) var(--s-5) var(--s-3);
   padding-inline: var(--s-4);
   color: var(--faint);
   font-size: var(--text-sm);
@@ -165,7 +173,7 @@
 .thumb:has([data-loaded]):not(:has([data-failed])) + .fallback { visibility: hidden; }
 
 /* Larger desktop collections are searchable without leaving the current deck.
-   These controls are absent from the compact rail and the tablet drawer. */
+   The compact rail has no filter. */
 .filter { padding: 0 var(--s-5) var(--s-4); }
 .noMatches { display: grid; gap: var(--s-4); padding: var(--s-4); color: var(--muted); font-size: var(--text-sm); }
 .noMatches button { justify-self: start; color: var(--text); text-decoration: underline; text-underline-offset: var(--s-1); }

@@ -470,11 +470,11 @@ test('auto-pay starts only from advice for the open decision and ends when the h
   const produce = (token: string, unrestricted: Record<string, string>, objects = ['land-a', 'lotus']): Decision => ({
     player: 0, token, reason: { reason: 'mana', source: null },
     candidates: objects.map((object) => ({ candidate: 'action', action: { action: 'activate_mana', object } })),
-    shape: { shape: 'pay', cost, pool: pool(unrestricted), step: { step: 'produce', sources: objects.map((_, i) => i) } },
+    shape: { shape: 'pay', cost, pool: pool(unrestricted), step: { step: 'produce', sources: objects.map((_, i) => ({ candidate: i, options: [] })), equivalent: false } },
   });
   const common = (token: string, revision = '7') => ({ protocol_version: 2, revision, token });
   const plan = (token: string): PaymentAdviceResponse => ({ ...common(token), kind: 'plan', stack: 'stack-1', activations: [
-    { source: 'land-a', ability: { ability: 'intrinsic', color: 'G' }, pool_after: pool({ G: '1' }) },
+    { source: 'land-a', option: 0, color: 'G', pool_after: pool({ G: '1' }) },
   ] });
   const finish = (token: string): PaymentAdviceResponse => ({ ...common(token), kind: 'answer', stack: 'stack-1', answer: { answer: 'pay', pay: { step: 'finish', undo_on_failure: true } } });
 
@@ -504,8 +504,8 @@ test('auto-pay starts only from advice for the open decision and ends when the h
   assert.deepEqual(results.map((r) => r.advice), ['failed', 'failed', finish('t1')]);
 
   // Click-to-pay sources & formatting
-  const sources = paymentSources(produce('t1', {}, ['land-a', 'lotus', 'lotus']), [{ handle: 'land-a', name: 'Card A' }], null)!;
-  assert.deepEqual(sources.map((s) => [s.index, s.handle]), [[0, 'land-a'], [1, null], [2, null]]);
+  const sources = paymentSources(produce('t1', {}, ['land-a', 'lotus']))!;
+  assert.deepEqual(sources.map((s) => [s.index, s.handle]), [[0, 'land-a'], [1, 'lotus']]);
   assert.equal(paymentStack(first, view()), 'stack-1');
   assert.equal(paymentStack(first, view(true)), 'stack-1');
   assert.equal(costText(cost), '{3}{G}');

@@ -64,9 +64,7 @@ impl<S: Space> Decision<S> {
         };
         if matches!(self.shape, Shape::Pay { .. }) {
             Answer::Pay {
-                pay: PayAnswer::Activate {
-                    source: self.test_index(row),
-                },
+                pay: PayAnswer::activate(self.test_index(row)),
             }
         } else {
             self.select(row)

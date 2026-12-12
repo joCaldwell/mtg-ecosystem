@@ -2555,7 +2555,9 @@ $.state.objects{}.zone.zone: string
 $.state.original_seating[]: number
 $.state.passes: []
 $.state.pending {decision,input}
+$.state.pending.decision {cancel,candidates,player,reason,shape,token}
 $.state.pending.decision {candidates,player,reason,shape,token}
+$.state.pending.decision.cancel: bool
 $.state.pending.decision.candidates[] {candidate,choice}
 $.state.pending.decision.candidates[] {candidate,counter}
 $.state.pending.decision.candidates[] {candidate,object}

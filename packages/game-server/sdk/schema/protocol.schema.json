@@ -31,6 +31,16 @@
           "expected_revision": {
             "$ref": "#/definitions/DecimalU64Counter"
           },
+          "plan": {
+            "description": "Activations the server runs in order; absent means the server plans.",
+            "items": {
+              "$ref": "#/definitions/PlannedMana"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "token": {
             "type": "string"
           }
@@ -130,6 +140,33 @@
         },
         "required": [
           "until"
+        ],
+        "type": "object"
+      },
+      "PlannedMana": {
+        "additionalProperties": false,
+        "description": "One planned activation: `option` and `output` index the source's\n`ManaSource.options` and that option's `outputs` as last offered.",
+        "properties": {
+          "option": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "output": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "source": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "option"
         ],
         "type": "object"
       },
@@ -1044,6 +1081,20 @@
             "required": [
               "answer",
               "pay"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 734.1: abandon the spell or ability being put on the stack (or the\nmana ability being activated) and reverse every reversible activation.\nLegal only when the decision's `cancel` is set.",
+            "properties": {
+              "answer": {
+                "const": "cancel",
+                "type": "string"
+              }
+            },
+            "required": [
+              "answer"
             ],
             "type": "object"
           }
@@ -3224,7 +3275,24 @@
         "oneOf": [
           {
             "additionalProperties": false,
+            "description": "`source` is a `ManaSource.candidate`. With `option`, that ability\nstarts at once; with `output` too, its production is chosen up front.",
             "properties": {
+              "option": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "output": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
               "source": {
                 "format": "uint32",
                 "minimum": 0,
@@ -18542,6 +18610,20 @@
               "pay"
             ],
             "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 734.1: abandon the spell or ability being put on the stack (or the\nmana ability being activated) and reverse every reversible activation.\nLegal only when the decision's `cancel` is set.",
+            "properties": {
+              "answer": {
+                "const": "cancel",
+                "type": "string"
+              }
+            },
+            "required": [
+              "answer"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -19830,73 +19912,6 @@
         "pattern": "^(0|[1-9][0-9]*|-[1-9][0-9]*)$",
         "type": "string"
       },
-      "GrantedAbilityId": {
-        "description": "CR 113.10a, 613.1f: a granted ability named by its grant, never by a\nposition in the recipient's current list, so another grant leaving\nnever renames it.\n- `Static`: the granting object, the index of its printed static\n  ability and that static's change. Once the grantor leaves, its handle\n  no longer resolves.\n- `Effect`: a resolved continuous effect (CR 611.2c), the grant step\n  of the face whose instruction created it, and that step's change.\n  Once the effect ends, its handle no longer resolves; an ability on the\n  stack still stands alone (CR 113.7a).",
-        "oneOf": [
-          {
-            "additionalProperties": false,
-            "properties": {
-              "change": {
-                "format": "uint32",
-                "maximum": 9007199254740991,
-                "minimum": 0,
-                "type": "integer"
-              },
-              "grant": {
-                "const": "static",
-                "type": "string"
-              },
-              "grantor": {
-                "type": "string"
-              },
-              "static_ability": {
-                "format": "uint32",
-                "maximum": 9007199254740991,
-                "minimum": 0,
-                "type": "integer"
-              }
-            },
-            "required": [
-              "grant",
-              "grantor",
-              "static_ability",
-              "change"
-            ],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "properties": {
-              "change": {
-                "format": "uint32",
-                "maximum": 9007199254740991,
-                "minimum": 0,
-                "type": "integer"
-              },
-              "effect": {
-                "type": "string"
-              },
-              "grant": {
-                "const": "effect",
-                "type": "string"
-              },
-              "step": {
-                "format": "uint32",
-                "maximum": 9007199254740991,
-                "minimum": 0,
-                "type": "integer"
-              }
-            },
-            "required": [
-              "grant",
-              "effect",
-              "step",
-              "change"
-            ],
-            "type": "object"
-          }
-        ]
-      },
       "HistoryAggregate": {
         "oneOf": [
           {
@@ -20525,65 +20540,6 @@
           }
         ]
       },
-      "ManaAbilityIdentity": {
-        "description": "The intrinsic ability for a basic land type, an index into this source's\nprinted mana abilities, or a mana ability a battlefield static grants it\nnow, named by its grant (`VisibleObject::granted_abilities`, CR 113.10a).",
-        "oneOf": [
-          {
-            "additionalProperties": false,
-            "properties": {
-              "ability": {
-                "const": "intrinsic",
-                "type": "string"
-              },
-              "color": {
-                "$ref": "#/definitions/Color"
-              }
-            },
-            "required": [
-              "ability",
-              "color"
-            ],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "properties": {
-              "ability": {
-                "const": "printed",
-                "type": "string"
-              },
-              "index": {
-                "format": "uint32",
-                "maximum": 9007199254740991,
-                "minimum": 0,
-                "type": "integer"
-              }
-            },
-            "required": [
-              "ability",
-              "index"
-            ],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "properties": {
-              "ability": {
-                "const": "granted",
-                "type": "string"
-              },
-              "grant": {
-                "$ref": "#/definitions/GrantedAbilityId"
-              }
-            },
-            "required": [
-              "ability",
-              "grant"
-            ],
-            "type": "object"
-          }
-        ]
-      },
       "ManaOrigin": {
         "additionalProperties": false,
         "description": "CR 603.7e: the object whose mana ability produced a unit.",
@@ -20857,7 +20813,26 @@
         "oneOf": [
           {
             "additionalProperties": false,
+            "description": "`source` is a `ManaSource.candidate`. With `option`, that ability\nstarts at once; with `output` too, its production is chosen up front.",
             "properties": {
+              "option": {
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "output": {
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
               "source": {
                 "format": "uint32",
                 "maximum": 9007199254740991,
@@ -20980,9 +20955,6 @@
       "PaymentActivation": {
         "additionalProperties": false,
         "properties": {
-          "ability": {
-            "$ref": "#/definitions/ManaAbilityIdentity"
-          },
           "color": {
             "anyOf": [
               {
@@ -20991,6 +20963,22 @@
               {
                 "type": "null"
               }
+            ]
+          },
+          "option": {
+            "description": "`PlannedMana.option` and `.output` for this activation.",
+            "format": "uint32",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "output": {
+            "format": "uint32",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
             ]
           },
           "pool_after": {
@@ -21002,7 +20990,7 @@
         },
         "required": [
           "source",
-          "ability",
+          "option",
           "pool_after"
         ],
         "type": "object"
@@ -27086,6 +27074,10 @@
       "Decision": {
         "additionalProperties": false,
         "properties": {
+          "cancel": {
+            "description": "`Answer::Cancel` is legal: a spell or ability is being put on the\nstack, or a mana ability activated, and can still be reversed (CR 734.1).",
+            "type": "boolean"
+          },
           "candidates": {
             "items": {
               "$ref": "#/definitions/Candidate"
@@ -30436,6 +30428,106 @@
         ],
         "type": "object"
       },
+      "ManaEffect": {
+        "description": "A side effect of a mana ability beyond adding mana.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "Damage to its controller; amount when fixed.",
+            "properties": {
+              "amount": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/ExactQuantity"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "effect": {
+                "const": "damage",
+                "type": "string"
+              }
+            },
+            "required": [
+              "effect",
+              "amount"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Life paid or lost; amount when fixed.",
+            "properties": {
+              "amount": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/ExactQuantity"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "effect": {
+                "const": "life",
+                "type": "string"
+              }
+            },
+            "required": [
+              "effect",
+              "amount"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Sacrifices the source itself, or (false) a chosen permanent.",
+            "properties": {
+              "effect": {
+                "const": "sacrifice",
+                "type": "string"
+              },
+              "source": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "effect",
+              "source"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Taps or otherwise uses another chosen object.",
+            "properties": {
+              "effect": {
+                "const": "tap_other",
+                "type": "string"
+              }
+            },
+            "required": [
+              "effect"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "effect": {
+                "const": "other",
+                "type": "string"
+              }
+            },
+            "required": [
+              "effect"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "ManaLandController": {
         "description": "Whose lands a \"could produce\" ability inspects, relative to the mana\nability's controller (CR 109.5, 102.3).",
         "enum": [
@@ -30443,6 +30535,52 @@
           "opponents"
         ],
         "type": "string"
+      },
+      "ManaOption": {
+        "additionalProperties": false,
+        "description": "One mana ability of a source, as it would act now (CR 605.3).",
+        "properties": {
+          "cost": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/ManaCost"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The mana the ability's own cost needs, paid in a nested payment."
+          },
+          "effects": {
+            "items": {
+              "$ref": "#/definitions/ManaEffect"
+            },
+            "type": "array"
+          },
+          "outputs": {
+            "description": "The mana each choosable production adds, one entry per choice;\n`PayAnswer::Activate.output` names one. Empty when the choices are\ntoo many to list (the color is then asked as the ability resolves).",
+            "items": {
+              "items": {
+                "$ref": "#/definitions/Color"
+              },
+              "type": "array"
+            },
+            "type": "array"
+          },
+          "restricted": {
+            "description": "The mana carries a spend restriction (CR 106.6).",
+            "type": "boolean"
+          },
+          "reversible": {
+            "description": "CR 734.1: a cancelled payment reverses this activation; false when\nit is kept whole (life paid, a rider such as damage).",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "outputs",
+          "reversible"
+        ],
+        "type": "object"
       },
       "ManaOrigin": {
         "additionalProperties": false,
@@ -30786,6 +30924,29 @@
         "required": [
           "generic",
           "colored"
+        ],
+        "type": "object"
+      },
+      "ManaSource": {
+        "additionalProperties": false,
+        "description": "One offered source: its candidate (`Action::ActivateMana`) and the mana\nabilities `PayAnswer::Activate.option` may name. Option order is the\nsource's ability pick order, deterministic for a source in one state.",
+        "properties": {
+          "candidate": {
+            "format": "uint32",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "options": {
+            "items": {
+              "$ref": "#/definitions/ManaOption"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "candidate",
+          "options"
         ],
         "type": "object"
       },
@@ -31823,13 +31984,14 @@
         "oneOf": [
           {
             "additionalProperties": false,
+            "description": "`equivalent`: every legal way to pay leaves the same board (design\nE): an empty pool, no convoke, improvise or delve, and sources whose\noptions are one mana each, free of costs, side effects and spend\nrestrictions, of which exactly one multiset pays.",
             "properties": {
+              "equivalent": {
+                "type": "boolean"
+              },
               "sources": {
                 "items": {
-                  "format": "uint32",
-                  "maximum": 9007199254740991,
-                  "minimum": 0,
-                  "type": "integer"
+                  "$ref": "#/definitions/ManaSource"
                 },
                 "type": "array"
               },
@@ -31840,7 +32002,8 @@
             },
             "required": [
               "step",
-              "sources"
+              "sources",
+              "equivalent"
             ],
             "type": "object"
           },
@@ -45941,6 +46104,10 @@
       "Decision": {
         "additionalProperties": false,
         "properties": {
+          "cancel": {
+            "description": "`Answer::Cancel` is legal: a spell or ability is being put on the\nstack, or a mana ability activated, and can still be reversed (CR 734.1).",
+            "type": "boolean"
+          },
           "candidates": {
             "items": {
               "$ref": "#/definitions/Candidate"
@@ -49291,6 +49458,106 @@
         ],
         "type": "object"
       },
+      "ManaEffect": {
+        "description": "A side effect of a mana ability beyond adding mana.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "Damage to its controller; amount when fixed.",
+            "properties": {
+              "amount": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/ExactQuantity"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "effect": {
+                "const": "damage",
+                "type": "string"
+              }
+            },
+            "required": [
+              "effect",
+              "amount"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Life paid or lost; amount when fixed.",
+            "properties": {
+              "amount": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/ExactQuantity"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "effect": {
+                "const": "life",
+                "type": "string"
+              }
+            },
+            "required": [
+              "effect",
+              "amount"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Sacrifices the source itself, or (false) a chosen permanent.",
+            "properties": {
+              "effect": {
+                "const": "sacrifice",
+                "type": "string"
+              },
+              "source": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "effect",
+              "source"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Taps or otherwise uses another chosen object.",
+            "properties": {
+              "effect": {
+                "const": "tap_other",
+                "type": "string"
+              }
+            },
+            "required": [
+              "effect"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "effect": {
+                "const": "other",
+                "type": "string"
+              }
+            },
+            "required": [
+              "effect"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "ManaLandController": {
         "description": "Whose lands a \"could produce\" ability inspects, relative to the mana\nability's controller (CR 109.5, 102.3).",
         "enum": [
@@ -49298,6 +49565,52 @@
           "opponents"
         ],
         "type": "string"
+      },
+      "ManaOption": {
+        "additionalProperties": false,
+        "description": "One mana ability of a source, as it would act now (CR 605.3).",
+        "properties": {
+          "cost": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/ManaCost"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The mana the ability's own cost needs, paid in a nested payment."
+          },
+          "effects": {
+            "items": {
+              "$ref": "#/definitions/ManaEffect"
+            },
+            "type": "array"
+          },
+          "outputs": {
+            "description": "The mana each choosable production adds, one entry per choice;\n`PayAnswer::Activate.output` names one. Empty when the choices are\ntoo many to list (the color is then asked as the ability resolves).",
+            "items": {
+              "items": {
+                "$ref": "#/definitions/Color"
+              },
+              "type": "array"
+            },
+            "type": "array"
+          },
+          "restricted": {
+            "description": "The mana carries a spend restriction (CR 106.6).",
+            "type": "boolean"
+          },
+          "reversible": {
+            "description": "CR 734.1: a cancelled payment reverses this activation; false when\nit is kept whole (life paid, a rider such as damage).",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "outputs",
+          "reversible"
+        ],
+        "type": "object"
       },
       "ManaOrigin": {
         "additionalProperties": false,
@@ -49641,6 +49954,29 @@
         "required": [
           "generic",
           "colored"
+        ],
+        "type": "object"
+      },
+      "ManaSource": {
+        "additionalProperties": false,
+        "description": "One offered source: its candidate (`Action::ActivateMana`) and the mana\nabilities `PayAnswer::Activate.option` may name. Option order is the\nsource's ability pick order, deterministic for a source in one state.",
+        "properties": {
+          "candidate": {
+            "format": "uint32",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "options": {
+            "items": {
+              "$ref": "#/definitions/ManaOption"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "candidate",
+          "options"
         ],
         "type": "object"
       },
@@ -50678,13 +51014,14 @@
         "oneOf": [
           {
             "additionalProperties": false,
+            "description": "`equivalent`: every legal way to pay leaves the same board (design\nE): an empty pool, no convoke, improvise or delve, and sources whose\noptions are one mana each, free of costs, side effects and spend\nrestrictions, of which exactly one multiset pays.",
             "properties": {
+              "equivalent": {
+                "type": "boolean"
+              },
               "sources": {
                 "items": {
-                  "format": "uint32",
-                  "maximum": 9007199254740991,
-                  "minimum": 0,
-                  "type": "integer"
+                  "$ref": "#/definitions/ManaSource"
                 },
                 "type": "array"
               },
@@ -50695,7 +51032,8 @@
             },
             "required": [
               "step",
-              "sources"
+              "sources",
+              "equivalent"
             ],
             "type": "object"
           },
