@@ -240,6 +240,7 @@ $.profile.match_profile: string
 $.profile.reconstruction_schema: string
 $.profile.rules_digest: string
 $.profile.starting_player: number
+$.projection {battlefield,graveyard_grants,history,players,timestamp_count}
 $.projection {battlefield,history,players,timestamp_count}
 $.projection.battlefield{} {attached_to,attachment_timestamp,battlefield_entry_timestamp,battlefield_entry_turn,control_upkeeps,copy,counters,keyword_rank,keyword_timestamp,loyalty_counters,loyalty_used_turn,plus_one_counters}
 $.projection.battlefield{} {attached_to,attachment_timestamp,battlefield_entry_timestamp,battlefield_entry_turn,control_upkeeps,counters,keyword_rank,keyword_timestamp,loyalty_counters,loyalty_used_turn,plus_one_counters}
@@ -268,6 +269,9 @@ $.projection.battlefield{}.keyword_timestamp: number
 $.projection.battlefield{}.loyalty_counters: string
 $.projection.battlefield{}.loyalty_used_turn: null
 $.projection.battlefield{}.plus_one_counters: string
+$.projection.graveyard_grants{} {rank,timestamp}
+$.projection.graveyard_grants{}.rank: number
+$.projection.graveyard_grants{}.timestamp: number
 $.projection.history[] {combat,fact,player,turn}
 $.projection.history[] {fact,player,turn}
 $.projection.history[].combat: number

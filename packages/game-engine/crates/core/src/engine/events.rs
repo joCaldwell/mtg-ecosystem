@@ -9,6 +9,8 @@ pub(super) struct MoveContext<'a> {
     pub(super) prior: Option<&'a RulesTxn>,
     pub(super) occurrence: Option<(u64, &'a [u32])>,
     pub(super) member: u32,
+    /// One timing boundary for library members, independent of replacement authority.
+    pub(super) member_time: Option<u64>,
     pub(super) completing_spell: Option<StackId>,
     /// CR 702.143a: the player whose exile-from-hand special action this
     /// move is.
@@ -42,6 +44,7 @@ impl MoveContext<'_> {
             prior,
             occurrence: Some((batch, path)),
             member: 0,
+            member_time: None,
             completing_spell,
             hand_exile,
         }

@@ -263,6 +263,18 @@ fn apply_move(
             }
         }
     }
+    // CR 400.7, 613.7d/m: only the final destination earns a time.
+    // The new nonbattlefield object already has its owner's APNAP rank.
+    if matches!(destination, Zone::Graveyard { .. })
+        && ability_layers::graveyard_grantor(txn.physical_definition(object.card)?)
+    {
+        let boundary = movement.member_time.or_else(|| {
+            movement
+                .prior
+                .map(|prior| prior.state.rules.timestamps.next())
+        });
+        entering.keyword_timestamp = Some(timestamps::allocate_shared(txn, boundary)?);
+    }
     if *destination == Zone::Exile && !exile_counters.is_empty() {
         let timestamp = txn.allocate_timestamp(movement.prior)?;
         let placements = battlefield_entry::place_entry_counters(

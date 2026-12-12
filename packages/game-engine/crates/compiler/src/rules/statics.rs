@@ -429,6 +429,26 @@ pub(crate) fn lower_static(
             {
                 return host_filter_fold(is, &x.effect, site);
             }
+            if let S::Modify(modification) = &*x.effect
+                && !crate::references::in_quoted()
+            {
+                let mut remaining = Vec::new();
+                if take_graveyard_guard(&x.condition, &mut remaining) {
+                    let mut guard = None;
+                    for part in remaining {
+                        guard = and(guard, Some(condition(part)?));
+                    }
+                    let mut abilities = modify(modification, site)?;
+                    for ability in &mut abilities {
+                        let StaticEffect::Continuous { condition, .. } = &mut ability.effect else {
+                            return Err(gap("conditional:graveyard-grant"));
+                        };
+                        ability.functioning_zone = FunctioningZone::Graveyard;
+                        *condition = and(condition.take(), guard.clone());
+                    }
+                    return Ok(abilities);
+                }
+            }
             let guard = condition(&x.condition)?;
             let mut abilities = lower_static(&x.effect, site)?;
             for a in &mut abilities {
@@ -1695,6 +1715,40 @@ fn names_source_subject(what: &ast::ObjectRef) -> bool {
         what,
         ast::ObjectRef::This(_) | ast::ObjectRef::SelfObject(_)
     ) || crate::references::names_source(what)
+}
+
+/// CR 113.6b, 604.2: only a required conjunct can establish the zone
+/// where this static functions. Keep every other test for normal lowering.
+fn take_graveyard_guard<'a>(
+    clause: &'a ast::Condition,
+    remaining: &mut Vec<&'a ast::Condition>,
+) -> bool {
+    match clause {
+        ast::Condition::Conditions(group)
+            if group.condition == ast::ConditionConditionsCondition::AllOf
+                && !group.conditions.is_empty() =>
+        {
+            let mut found = false;
+            for part in &group.conditions {
+                found |= take_graveyard_guard(part, remaining);
+            }
+            found
+        }
+        ast::Condition::IsFilter(is)
+            if is.time.is_none()
+                && matches!(&*is.what, ast::ObjectRef::This(this) if this.noun == "card")
+                && crate::operands::present_fields(&is.filter) == ["zone"]
+                && is.filter.zone.as_deref().is_some_and(|z| {
+                    matches!(graveyard_zone(z), Ok(ZoneExpr::Graveyard { .. }))
+                }) =>
+        {
+            true
+        }
+        _ => {
+            remaining.push(clause);
+            false
+        }
+    }
 }
 
 fn static_leaf(path: &str, clause: &ast::Condition) -> Result<Option<Cond>, Failure> {
