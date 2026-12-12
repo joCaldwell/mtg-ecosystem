@@ -1714,11 +1714,28 @@ struct Walker<'a> {
     out: Vec<RefEntry>,
 }
 
+/// CR 700.2, 706.3a–b: a mode or a die result has its own list of
+/// instructions. Results from a different row cannot be antecedents.
+fn instruction_scope(path: &str) -> (&str, &str) {
+    let (mode, local) = mode_split(path);
+    if let Some((_, row)) = local.rsplit_once("/table/rows/")
+        && let Some((_, rest)) = index(row)
+    {
+        return path.split_at(path.len() - rest.len());
+    }
+    (mode, local)
+}
+
 /// CR 700.2: whether the objects of an instruction at `at` can be what
 /// `path`'s reference names: an instruction in another mode of the same
 /// modal choice cannot, even when that mode ran first.
 fn in_scope(at: &str, path: &str) -> bool {
-    let (mode, _) = mode_split(at);
+    let (mode, _) = instruction_scope(at);
+    if mode.contains("/table/rows/") {
+        return path
+            .strip_prefix(mode)
+            .is_some_and(|rest| rest.starts_with('/'));
+    }
     let Some(options) = mode.rfind("/options/") else {
         return true;
     };
@@ -2255,7 +2272,8 @@ fn refs(
 /// sentence, or a later step of its sentence. Within one mode the order is
 /// the mode's own sentences' (CR 700.2, 608.2c).
 fn after(step: &str, path: &str) -> bool {
-    let ((step_mode, step_local), (path_mode, path_local)) = (mode_split(step), mode_split(path));
+    let ((step_mode, step_local), (path_mode, path_local)) =
+        (instruction_scope(step), instruction_scope(path));
     if !step_mode.is_empty() && step_mode == path_mode {
         return after(step_local, path_local);
     }
@@ -4193,8 +4211,7 @@ impl<'a> Walker<'a> {
         }
         // Later pronouns may name what this instruction introduced, or the
         // new object a moved one became (CR 400.7).
-        // A mode's sentence is an instruction of its own (CR 700.2).
-        let (_, local) = mode_split(path);
+        let (_, local) = instruction_scope(path);
         if !local.is_empty()
             && step_of(local) == Some(local)
             && let Some(produced) = effect.and_then(evidence::produced)

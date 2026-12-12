@@ -224,6 +224,13 @@ fn attach_on_resolution() {
             "tap 1=n; pt 1=4/4; attach 2=-",
         ),
         (
+            "die result attaches the source to the Goblin created in that row",
+            &[record!("61ff247e-a119-4f35-af62-2645d6762bba"), SEASON],
+            "any; seed=7; 0H Goblin Morningstar; 0B Doubling Season; 0B Mountain*2",
+            "play 0 pay=2,3 prio; choice; chk reason=0:ResolveObjectChoice; pickc T1; settle_stack",
+            "tok 0=2; attach 0=T1; pt T1=2/1",
+        ),
+        (
             "current Equipment controller chooses among multiplied tokens",
             &[
                 FIST,

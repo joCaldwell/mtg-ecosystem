@@ -552,9 +552,9 @@ impl Walker<'_> {
         {
             return Ok(false);
         }
-        // CR 700.2: another mode's objects are not this mode's.
-        let (option, _) = mode_split(path);
-        let (at_option, _) = mode_split(at);
+        // CR 700.2, 706.3a: only the chosen mode or row supplies objects.
+        let (option, _) = instruction_scope(path);
+        let (at_option, _) = instruction_scope(at);
         if !at_option.is_empty() && at_option != option {
             return Ok(false);
         }
@@ -953,8 +953,8 @@ impl Walker<'_> {
         grouped: bool,
     ) -> Proof<Option<Referent>> {
         let path = anaphor.path;
-        let (_, at_local) = mode_split(at);
-        let (_, path_local) = mode_split(path);
+        let (_, at_local) = instruction_scope(at);
+        let (_, path_local) = instruction_scope(path);
         // "Where X is ..." defines an amount of its own sentence's
         // instructions, which have not acted yet.
         let binding = path_local.split('/').nth(3) == Some("bindings");

@@ -24,8 +24,10 @@ pub(super) fn lower(cx: &mut StepCx<'_>, e: &ast::EffectAttach) -> Result<Instru
     }
     let ast::ObjectRef::Filter(choice) = &*e.what else {
         let what = permanent(cx, &e.what)?;
-        let to = permanent(cx, host)?;
-        return Ok(cx.act(Verb::Attach { what, to }));
+        return Ok(Instruction::Kernel {
+            source_block: cx.source_block,
+            node: attach(cx, what, host)?,
+        });
     };
     if crate::operands::fixed_count(&choice.count) != Some(1)
         || choice.up_to.is_some()
@@ -43,7 +45,26 @@ pub(super) fn lower(cx: &mut StepCx<'_>, e: &ast::EffectAttach) -> Result<Instru
     let bound = cx.vars.bind();
     let var = bound.id();
     let what = Ref::BoundVar { id: var };
-    let body = match card_result::step_result(cx, host)? {
+    let body = attach(cx, what, host)?;
+    Ok(Instruction::Kernel {
+        source_block: cx.source_block,
+        node: kir::Node::Choose {
+            var,
+            chooser: kir::ChoiceBy::decision(PlayerExpr::you(cx.context)),
+            domain: kir::ChoiceDomain::Objects {
+                set,
+                minimum: kir::Amount::fixed(1),
+                maximum: kir::Amount::fixed(1),
+            },
+            body: Box::new(body),
+        },
+    })
+}
+
+/// CR 608.2c: both a named and a chosen attachment can refer to
+/// the previous instruction's token as their host.
+fn attach(cx: &mut StepCx<'_>, what: Ref, host: &ast::ObjectRef) -> Result<kir::Node, Failure> {
+    Ok(match card_result::step_result(cx, host)? {
         Some((
             SetExpr::Pool {
                 pool: Ref::StepResult { step, .. },
@@ -61,19 +82,6 @@ pub(super) fn lower(cx: &mut StepCx<'_>, e: &ast::EffectAttach) -> Result<Instru
             what,
             to: permanent(cx, host)?,
         }),
-    };
-    Ok(Instruction::Kernel {
-        source_block: cx.source_block,
-        node: kir::Node::Choose {
-            var,
-            chooser: kir::ChoiceBy::decision(PlayerExpr::you(cx.context)),
-            domain: kir::ChoiceDomain::Objects {
-                set,
-                minimum: kir::Amount::fixed(1),
-                maximum: kir::Amount::fixed(1),
-            },
-            body: Box::new(body),
-        },
     })
 }
 
