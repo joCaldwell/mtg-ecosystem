@@ -283,7 +283,7 @@ export function candidateOption(
 /** Spend field ids for restricted pool buckets, by index; colour ids are single letters. */
 const RESTRICTED = 'restricted:';
 /** CR 106.6: what a restricted unit may pay for, in short. */
-const PURCHASE = { spell: 'spells', activation: 'abilities', resolution: 'costs while resolving', cost_contains_x: 'costs containing {X}' } as const;
+const PURCHASE = { spell: 'spells', activation: 'abilities', resolution: 'costs while resolving', cost_contains_x: 'costs that contain {X}' } as const;
 export function decisionSurface(
   request: Decision,
   labels: readonly Label[],
