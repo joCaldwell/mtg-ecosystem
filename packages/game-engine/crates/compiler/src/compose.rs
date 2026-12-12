@@ -527,6 +527,9 @@ fn granted_keyword(
     let ast::GainedAbility::Keyword(g) = grant else {
         return Ok(None);
     };
+    if g.keyword.keyword == mtg_contracts::SQUAD_COST {
+        return Err(unsupported("keyword", "keyword:squad:external-grant"));
+    }
     let ast::GainedAbilityKeyword {
         keyword,
         protection_attachment_exception: None,
@@ -1055,6 +1058,7 @@ fn control_env<'a>(
     kir::Env {
         // Definition admission decides it, as for X.
         in_combat: true,
+        linked_costs: &[],
         linked_type: true,
         context,
         source_zone,
@@ -1464,6 +1468,20 @@ fn compose_face(
                             "keyword:multiple_hand_exile_actions",
                         ));
                     }
+                    // CR 702.157b: instances need independent declaration keys.
+                    if keywords
+                        .iter()
+                        .filter(|k| k.keyword == mtg_contracts::SQUAD_COST)
+                        .count()
+                        + usize::from(definition.spell.as_ref().is_some_and(|p| {
+                            p.optional_additional_costs
+                                .iter()
+                                .any(|cost| cost.identity == mtg_contracts::SQUAD_COST)
+                        }))
+                        > 1
+                    {
+                        return Err(unsupported("keyword", "keyword:squad:multiple-instances"));
+                    }
                     match keywords.as_slice() {
                         // CR 702.124a: a partner ability modifies deck
                         // construction and functions before the game
@@ -1661,21 +1679,34 @@ fn compose_face(
                                 .push(keywords::typecycling(one, label, text)?);
                             labels.activated.push(label);
                         }
-                        // CR 702.33a/c: both forms announce the same linked
-                        // optional cost. Multikicker allows repeated payment.
-                        [one] if matches!(one.keyword.as_str(), "kicker" | "multikicker") => {
+                        [one]
+                            if matches!(
+                                one.keyword.as_str(),
+                                "kicker" | "multikicker" | "squad"
+                            ) =>
+                        {
+                            let declaration = keywords::linked_cost(one, label, text)?;
+                            let squad = declaration.identity == mtg_contracts::SQUAD_COST;
                             let spell = definition
                                 .spell
                                 .as_mut()
                                 .filter(|s| {
-                                    !s.optional_additional_costs
-                                        .iter()
-                                        .any(|c| c.identity == mtg_contracts::KICKER_COST)
+                                    !(squad && spell_kind
+                                        || s.optional_additional_costs
+                                            .iter()
+                                            .any(|c| c.identity == declaration.identity))
                                 })
-                                .ok_or_else(|| unsupported("keyword", "keyword:kicker:source"))?;
-                            spell
-                                .optional_additional_costs
-                                .push(keywords::kicker(one, label, text)?);
+                                .ok_or_else(|| {
+                                    unsupported(
+                                        "keyword",
+                                        format!("keyword:{}:source", declaration.identity),
+                                    )
+                                })?;
+                            spell.optional_additional_costs.push(declaration);
+                            if squad {
+                                definition.triggered.push(keywords::squad(label));
+                                labels.triggered.push(label);
+                            }
                         }
                         // CR 702.27a: buyback uses the same announcement as kicker.
                         [one] if one.keyword == mtg_contracts::BUYBACK_COST => {

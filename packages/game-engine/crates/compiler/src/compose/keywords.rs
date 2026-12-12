@@ -14,9 +14,7 @@
 //!   and the fallback to the creature when attachment becomes illegal.
 //! - Storm (702.40) with multiple or other target domains needs more
 //!   retargeting shapes. Alternate and modal forms need frozen selections.
-//! - Squad (702.157) and offspring (702.175) need a paid-cost entry
-//!   trigger that can copy the entrant's current or last known copiable
-//!   values, including the offspring power and toughness exception.
+//! - Offspring (702.175) needs a copy with a power and toughness exception.
 //! - Replicate (702.56) needs a cast trigger that expands a count of linked
 //!   payments into spell copies with independent optional retargeting.
 //! - Splice (702.47) needs a private hand reveal during announcement and
@@ -35,7 +33,6 @@ use super::*;
 pub(super) fn missing_machinery(name: &str) -> Option<&'static str> {
     match name {
         "bestow" => Some("keyword:bestow:cast-characteristics-and-aura-fallback"),
-        "squad" => Some("keyword:squad:entry-payment-count-and-permanent-copies"),
         "offspring" => Some("keyword:offspring:entry-payment-and-copiable-base-stats"),
         "replicate" => Some("keyword:replicate:cast-payment-count-and-retargetable-copies"),
         "splice" => Some("keyword:splice:private-reveal-and-spell-text-composition"),
@@ -351,6 +348,7 @@ const NAMED: &[&str] = &[
     "job select",
     "kicker",
     "multikicker",
+    "squad",
     "buyback",
     "evoke",
     "echo",
@@ -506,10 +504,10 @@ pub(super) fn admit(keyword: &mut ast::KeywordInstance) -> Result<(), Failure> {
         return Err(gap(format!("keyword:{name}")));
     }
     let allowed: &[&str] = match name {
-        "kicker" | "multikicker" | "buyback" | "evoke" | "echo" | "entwine" | "escalate"
-        | "overload" | "unearth" | "encore" | "dash" | "escape" | "cycling" | "ninjutsu"
-        | "flashback" | "morph" | "megamorph" | "outlast" | "spectacle" | "disturb"
-        | "foretell" | "madness" | "miracle" => &["cost"],
+        "kicker" | "multikicker" | "squad" | "buyback" | "evoke" | "echo" | "entwine"
+        | "escalate" | "overload" | "unearth" | "encore" | "dash" | "escape" | "cycling"
+        | "ninjutsu" | "flashback" | "morph" | "megamorph" | "outlast" | "spectacle"
+        | "disturb" | "foretell" | "madness" | "miracle" => &["cost"],
         "enchant" if keyword.enchant_player.is_some() => &["enchantPlayer"],
         "enchant" | "affinity" | "landwalk" => &["filter"],
         "equip" if keyword.filter.is_none() => &["cost"],
@@ -1785,29 +1783,52 @@ pub(super) fn face_down(
     })
 }
 
-/// CR 702.33a/c: one printed fixed mana cost. Variable or nonmana costs
-/// need cost-specific announcements; multiple kicker declarations need a
-/// separate link for each printed cost (CR 702.33b/f).
-pub(super) fn kicker(
+/// CR 702.33a/c, 702.157a: one linked optional mana declaration per keyword.
+pub(super) fn linked_cost(
     keyword: &ast::KeywordInstance,
     block: u32,
     text: &str,
 ) -> Result<OptionalCostDeclaration, Failure> {
-    let repeatable = keyword.keyword == "multikicker";
+    let (identity, name, repeatable) = match keyword.keyword.as_str() {
+        "kicker" => (mtg_contracts::KICKER_COST, "Kicker", false),
+        "multikicker" => (mtg_contracts::KICKER_COST, "Multikicker", true),
+        "squad" => (mtg_contracts::SQUAD_COST, "Squad", true),
+        other => return Err(unsupported("keyword", format!("keyword:{other}"))),
+    };
     Ok(OptionalCostDeclaration {
-        identity: mtg_contracts::KICKER_COST.into(),
+        identity: identity.into(),
         source_block: block,
         terms: vec![CostTerm::Mana {
-            cost: keyword_mana(
-                keyword,
-                if repeatable { "Multikicker" } else { "Kicker" },
-                text,
-            )?,
+            cost: keyword_mana(keyword, name, text)?,
         }],
         repeatable,
         permanent_completion: None,
         condition: None,
     })
+}
+
+/// CR 702.157a, 603.4: each payment creates a copy. CR 113.7a, 608.2h:
+/// the source-copy recipe reads last known copiable values after departure.
+pub(super) fn squad(block: u32) -> TriggeredAbility {
+    let mut condition = TriggerCondition::on(EventPattern::self_enters());
+    let TriggerCondition::Event { intervening_if, .. } = &mut condition;
+    *intervening_if = Some(
+        kir::HistoryQuery::paid_cost(mtg_contracts::SQUAD_COST)
+            .compare(kir::Cmp::AtLeast, 1.into()),
+    );
+    let count = Amount::CostPayments {
+        identity: mtg_contracts::SQUAD_COST.into(),
+    };
+    TriggeredAbility {
+        chapter: None,
+        functioning_zone: FunctioningZone::Battlefield,
+        condition,
+        modal: None,
+        program: SpellProgram::instructions(SpellTiming::Instant).with_instructions([kernel(
+            source_copy(Context::Triggered, count, false, None),
+            block,
+        )]),
+    }
 }
 
 /// CR 702.27a: "Buyback [cost]" is an optional additional cost of this spell.
@@ -2734,11 +2755,16 @@ fn trigger_on(pattern: EventPattern, program: SpellProgram) -> TriggeredAbility 
     }
 }
 
-/// CR 707.2: one copy of the source per member of the enclosing player action.
-fn source_copy(context: Context, tapped: bool, attacking: Option<kir::AttackEntry>) -> kir::Node {
+/// CR 707.2: copies of the source for the resolving ability’s controller.
+fn source_copy(
+    context: Context,
+    count: Amount,
+    tapped: bool,
+    attacking: Option<kir::AttackEntry>,
+) -> kir::Node {
     kir::Node::Do(Verb::CreateTokens {
         controller: PlayerExpr::you(context),
-        count: Amount::fixed(1),
+        count,
         token: kir::TokenSpec::Copy {
             original: Ref::Source,
             exceptions: vec![],
@@ -2783,7 +2809,7 @@ pub(super) fn encore(
             players: PlayerExpr::opponents(Context::Activated),
         },
         body: Box::new(Node::Seq(vec![
-            source_copy(Context::Activated, false, None),
+            source_copy(Context::Activated, Amount::fixed(1), false, None),
             Node::Do(Verb::RestrictCombat {
                 affects: CombatProhibitionScope::Target {
                     target: tokens.clone(),
@@ -3293,6 +3319,7 @@ pub(super) fn triggered(
                     },
                     body: Box::new(source_copy(
                         Context::Triggered,
+                        Amount::fixed(1),
                         true,
                         Some(kir::AttackEntry::Chosen {
                             player: Some(Ref::BoundVar { id: 2 }),

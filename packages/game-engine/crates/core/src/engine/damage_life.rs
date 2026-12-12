@@ -197,6 +197,7 @@ fn object_before(txn: &RulesTxn, object: ObjectId) -> Result<ObjectBefore, Strin
     let o = txn.current(object)?;
     Ok(ObjectBefore {
         entry_selection: o.entry_selection,
+        completion_costs: o.completion_costs.clone(),
         transforms: o.transforms,
         face_down: o.face_down,
         copy: txn.effective_copy(o).cloned(),

@@ -1208,6 +1208,8 @@ pub enum SpellResolution {
 pub const BUYBACK_COST: &str = "buyback";
 /// CR 702.33a/c: the one linked kicker declaration of an admitted spell.
 pub const KICKER_COST: &str = "kicker";
+/// CR 702.157b: only one printed squad declaration is admitted per face.
+pub const SQUAD_COST: &str = "squad";
 /// CR 702.74a: the alternative cost whose payment makes the entering
 /// permanent's controller sacrifice it.
 pub const EVOKE_COST: &str = "evoke";

@@ -435,11 +435,16 @@ pub(crate) fn lower_static(
                     .map_err(|_| gap("enters-with-counters:kind"))?;
                 return Ok(vec![ability(
                     Battlefield,
-                    StaticEffect::EntersWithCostCounters {
+                    StaticEffect::EntersWithCounters {
+                        affects: Scope::Source,
                         kind,
-                        count: fixed_nonnegative(&counters.count)?,
-                        identity: mtg_contracts::KICKER_COST.into(),
-                        per_payment: false,
+                        amount: Amount::Fixed {
+                            value: fixed_nonnegative(&counters.count)?,
+                        },
+                        condition: Some(
+                            kir::HistoryQuery::paid_cost(mtg_contracts::KICKER_COST)
+                                .compare(kir::Cmp::AtLeast, 1.into()),
+                        ),
                     },
                 )]);
             }
@@ -506,8 +511,7 @@ pub(crate) fn lower_static(
                         return Err(gap("entry-choice:conditional"));
                     }
                     StaticEffect::EntersWithCounters { .. }
-                    | StaticEffect::EntersWithAnnouncedXCounters { .. }
-                    | StaticEffect::EntersWithCostCounters { .. } => {
+                    | StaticEffect::EntersWithAnnouncedXCounters { .. } => {
                         return Err(gap("enters-with-counters:conditional"));
                     }
                     // CR 604.3a(5): a conditional value is not a CDA.
@@ -795,8 +799,18 @@ pub(crate) fn lower_static(
                 }
                 match x.multiplier.as_deref() {
                     None => Amount::Fixed { value: count },
-                    Some(ast::Amount::Count(amount)) => {
-                        let counted = entry_count(&amount.of)?;
+                    Some(multiplier) => {
+                        let counted = match multiplier {
+                            ast::Amount::Count(amount) => entry_count(&amount.of)?,
+                            ast::Amount::KickerCount(amount)
+                                if crate::references::names_source(&amount.of) =>
+                            {
+                                Amount::CostPayments {
+                                    identity: mtg_contracts::KICKER_COST.into(),
+                                }
+                            }
+                            _ => return Err(gap("enters-with-counters:multiplier")),
+                        };
                         if count == Quantity::from(1) {
                             counted
                         } else {
@@ -806,20 +820,6 @@ pub(crate) fn lower_static(
                             }
                         }
                     }
-                    Some(ast::Amount::KickerCount(amount))
-                        if crate::references::names_source(&amount.of) =>
-                    {
-                        return Ok(vec![ability(
-                            Battlefield,
-                            StaticEffect::EntersWithCostCounters {
-                                kind,
-                                count,
-                                identity: mtg_contracts::KICKER_COST.into(),
-                                per_payment: true,
-                            },
-                        )]);
-                    }
-                    Some(_) => return Err(gap("enters-with-counters:multiplier")),
                 }
             };
             ability(

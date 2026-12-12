@@ -285,6 +285,7 @@ fn program(
 ) -> Result<(), String> {
     let in_combat = event.is_some_and(TriggerCondition::only_in_combat);
     validate_program(
+        &[],
         p,
         context,
         source_zone,
@@ -300,6 +301,7 @@ fn program(
 }
 
 fn validate_program(
+    linked_costs: &[crate::OptionalCostDeclaration],
     p: &SpellProgram,
     context: Context,
     source_zone: FunctioningZone,
@@ -372,6 +374,7 @@ fn validate_program(
     }
     validate_target_bindings(p, Some(context), modal, event)?;
     let env = kir::Env {
+        linked_costs,
         in_combat,
         linked_type,
         granted: false,
@@ -518,7 +521,7 @@ fn normalize_group_amount(amount: &mut kir::Amount) -> bool {
             | PlayerExpr::Union { .. }
             | PlayerExpr::Where { .. } => return false,
         },
-        Amount::Fixed { .. } => {}
+        Amount::CostPayments { .. } | Amount::Fixed { .. } => {}
     }
     true
 }
@@ -1221,6 +1224,7 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
             return cell("activated", "off_battlefield_cost");
         }
         return validate_program(
+            &[],
             &a.program,
             Context::Activated,
             a.functioning_zone,
@@ -1323,6 +1327,9 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
         if a.modal.as_ref().and_then(|m| m.selections.get(&0)) != Some(p) {
             attachment_source(d, p)?;
             validate_program(
+                d.spell
+                    .as_ref()
+                    .map_or(&[], |spell| &spell.optional_additional_costs),
                 p,
                 Context::Activated,
                 a.functioning_zone,
@@ -1600,6 +1607,9 @@ fn triggered(d: &Definition, a: &TriggeredAbility) -> Result<(), String> {
         if a.modal.as_ref().and_then(|m| m.selections.get(&0)) != Some(p) {
             attachment_source(d, p)?;
             validate_program(
+                d.spell
+                    .as_ref()
+                    .map_or(&[], |spell| &spell.optional_additional_costs),
                 p,
                 Context::Triggered,
                 a.functioning_zone,
@@ -2654,6 +2664,7 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
         for variant in d.spell_programs() {
             if d.modal_spell.as_ref().and_then(|m| m.selections.get(&0)) != Some(variant) {
                 validate_program(
+                    &[],
                     variant,
                     Context::Spell,
                     FunctioningZone::Stack,

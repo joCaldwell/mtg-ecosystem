@@ -363,6 +363,10 @@ fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
                    linked_type: bool|
      -> Result<(), KirError> {
         let env = Env {
+            linked_costs: d
+                .spell
+                .as_ref()
+                .map_or(&[], |p| &p.optional_additional_costs),
             in_combat,
             linked_type,
             context,

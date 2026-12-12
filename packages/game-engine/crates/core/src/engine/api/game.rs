@@ -115,6 +115,7 @@ impl RulesTxn {
                     c.id,
                     Object {
                         entry_selection: None,
+                        completion_costs: None,
                         hideaway: None,
                         exiled_face_down: None,
                         phased_out: None,

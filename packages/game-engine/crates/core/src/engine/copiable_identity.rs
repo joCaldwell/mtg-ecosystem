@@ -193,6 +193,10 @@ impl CopiedValues {
 }
 
 impl ValuesKey {
+    pub(crate) fn card(self) -> CardId {
+        self.card
+    }
+
     /// The face these values are printed on (CR 712.15).
     #[inline]
     pub(crate) fn face(self) -> CardFace {
