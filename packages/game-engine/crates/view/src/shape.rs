@@ -191,25 +191,104 @@ impl ManaPool {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "step", rename_all = "snake_case", deny_unknown_fields)]
 pub enum PayStep {
-    Produce { sources: Vec<u32> },
+    /// `equivalent`: every legal way to pay leaves the same board (design
+    /// E): an empty pool, no convoke, improvise or delve, and sources whose
+    /// options are one mana each, free of costs, side effects and spend
+    /// restrictions, of which exactly one multiset pays.
+    Produce {
+        sources: Vec<ManaSource>,
+        equivalent: bool,
+    },
     Spend,
+}
+
+/// One offered source: its candidate (`Action::ActivateMana`) and the mana
+/// abilities `PayAnswer::Activate.option` may name. Option order is the
+/// source's ability pick order, deterministic for a source in one state.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ManaSource {
+    pub candidate: u32,
+    pub options: Vec<ManaOption>,
+}
+
+/// One mana ability of a source, as it would act now (CR 605.3).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ManaOption {
+    /// The mana each choosable production adds, one entry per choice;
+    /// `PayAnswer::Activate.output` names one. Empty when the choices are
+    /// too many to list (the color is then asked as the ability resolves).
+    pub outputs: Vec<Vec<Color>>,
+    /// The mana carries a spend restriction (CR 106.6).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub restricted: bool,
+    /// The mana the ability's own cost needs, paid in a nested payment.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost: Option<ManaCost>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub effects: Vec<ManaEffect>,
+    /// CR 734.1: a cancelled payment reverses this activation; false when
+    /// it is kept whole (life paid, a rider such as damage).
+    pub reversible: bool,
+}
+
+/// A side effect of a mana ability beyond adding mana.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "effect", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ManaEffect {
+    /// Damage to its controller; amount when fixed.
+    Damage {
+        amount: Option<Quantity>,
+    },
+    /// Life paid or lost; amount when fixed.
+    Life {
+        amount: Option<Quantity>,
+    },
+    /// Sacrifices the source itself, or (false) a chosen permanent.
+    Sacrifice {
+        source: bool,
+    },
+    /// Taps or otherwise uses another chosen object.
+    TapOther,
+    Other,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "answer", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Answer {
-    Pick { picks: Vec<Vec<u32>> },
-    Order { order: Vec<u32> },
-    Distribute { amounts: Vec<Quantity> },
-    Number { value: Quantity },
-    Pay { pay: PayAnswer },
+    Pick {
+        picks: Vec<Vec<u32>>,
+    },
+    Order {
+        order: Vec<u32>,
+    },
+    Distribute {
+        amounts: Vec<Quantity>,
+    },
+    Number {
+        value: Quantity,
+    },
+    Pay {
+        pay: PayAnswer,
+    },
+    /// CR 734.1: abandon the spell or ability being put on the stack (or the
+    /// mana ability being activated) and reverse every reversible activation.
+    /// Legal only when the decision's `cancel` is set.
+    Cancel,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "step", rename_all = "snake_case", deny_unknown_fields)]
 pub enum PayAnswer {
+    /// `source` is a `ManaSource.candidate`. With `option`, that ability
+    /// starts at once; with `output` too, its production is chosen up front.
     Activate {
         source: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        option: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        output: Option<u32>,
     },
     Finish {
         undo_on_failure: bool,
@@ -224,6 +303,14 @@ pub enum PayAnswer {
 }
 
 impl PayAnswer {
+    /// Activate a source and let the engine ask for its ability and output.
+    pub fn activate(source: u32) -> Self {
+        Self::Activate {
+            source,
+            option: None,
+            output: None,
+        }
+    }
     pub fn spending(&self) -> Option<(&BTreeMap<Color, Quantity>, &[RestrictedMana])> {
         match self {
             Self::Spend { unrestricted } => Some((unrestricted, &[])),

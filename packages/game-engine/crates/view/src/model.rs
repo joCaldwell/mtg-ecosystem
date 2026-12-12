@@ -48,6 +48,21 @@ pub struct Decision<S: Space> {
     pub reason: Reason<S>,
     pub candidates: Vec<Candidate<S>>,
     pub shape: Shape,
+    /// `Answer::Cancel` is legal: a spell or ability is being put on the
+    /// stack, or a mana ability activated, and can still be reversed (CR 734.1).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cancel: bool,
+}
+
+impl<S: Space> Decision<S> {
+    /// The shape's structural check, plus `Answer::Cancel` where offered.
+    pub fn check(&self, answer: &Answer) -> Result<(), String> {
+        match answer {
+            Answer::Cancel if self.cancel => Ok(()),
+            Answer::Cancel => Err("cancel not offered".into()),
+            _ => self.shape.check(answer),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

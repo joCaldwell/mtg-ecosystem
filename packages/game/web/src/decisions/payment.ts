@@ -1,25 +1,24 @@
-import type { Answer, Decision, Observation, PaymentActivation, PassStops, PaymentAdviceResponse } from '@multiverse/game-server-sdk';
-import { candidateOption, type DecisionContext, type Label } from './controls.ts';
+import type { Answer, AutopilotRequest, Decision, Observation, PassStops, PaymentAdviceResponse } from '@multiverse/game-server-sdk';
+export type PlannedMana = NonNullable<NonNullable<AutopilotRequest['pay']>['plan']>[number];
+/** The seat's pass stops (none: the host passes nothing) and the payment to auto-pay. */
+export interface AutopilotAsk {
+  readonly stops: { readonly [K in keyof PassStops]: PassStops[K] extends readonly (infer T)[] ? readonly T[] : PassStops[K] } | null;
+  readonly pay?: { readonly revision: string; readonly token: string; readonly plan?: PlannedMana[] };
+}
 
 export type { PaymentActivation, PaymentAdviceResponse } from '@multiverse/game-server-sdk';
 
-/** Paying a spell's mana cost on the table (CR 601.2g–h). Core offers every
- * source and decides legality; the table lights the offered mana abilities
- * and a click activates one. Payment advice is core's read-only preview of
- * the current payment (`POST /v1/matches/{id}/payment-advice`): a plan of
- * activations with the pool after each, or one exact answer. Auto-pay asks
- * the host to follow that advice (Pilot). */
-
 type View = Observation['view'];
-type PayShape = Extract<Decision['shape'], { shape: 'pay' }>;
+export type PayShape = Extract<Decision['shape'], { shape: 'pay' }>;
 /** A pool as any generated wire type states it: exact amounts per color,
  * and restricted units in core's canonical order. */
 interface ManaPool {
   readonly unrestricted: { readonly [color: string]: string | undefined };
   readonly restricted?: readonly { readonly amount: string; readonly color: string }[];
 }
+type Produce = Extract<PayShape['step'], { step: 'produce' }>;
+type ManaOption = Produce['sources'][number]['options'][number];
 type ManaCost = PayShape['cost'];
-type Candidate = Decision['candidates'][number];
 
 /** The stack entry the decision's payment belongs to, when core's advice
  * can address it: the viewer's own producing or spending step, for the top
@@ -32,37 +31,22 @@ export function paymentStack(decision: Decision | null | undefined, view: View):
   return own ? view.stack.at(-1)?.handle ?? null : null;
 }
 
-/** One offered payment source: a mana ability of `handle` the table lights,
- * or (no handle) another source the prompt bar offers as a button. */
-export interface PaymentSource {
+interface PaymentSource {
   readonly index: number;
-  readonly label: string;
-  readonly handle: string | null;
-  readonly object: string | null;
-  readonly oracle: string | null;
+  readonly options: readonly ManaOption[];
+  readonly handle: string;
 }
 
-/** The sources of a producing payment step, in core's order. A mana ability
- * lights its object; when one object carries several offered sources, each
- * stays a separate prompt button. Other costs (such as paying life) are
- * always prompt buttons. */
-export function paymentSources(request: Decision, labels: readonly Label[], context: DecisionContext | null | undefined): readonly PaymentSource[] | null {
+/** Each producing source names one permanent and all of its abilities. */
+export function paymentSources(request: Decision): PaymentSource[] | null {
   if (request.shape.shape !== 'pay' || request.shape.step.step !== 'produce') return null;
-  const sources = request.shape.step.sources.map((index): PaymentSource => {
-    const option = candidateOption(request, labels, context, index);
-    return { index, label: option.label, handle: manaSource(request.candidates[index]), object: option.object ?? null, oracle: option.oracle ?? null };
+  return request.shape.step.sources.flatMap(({ candidate: index, options }) => {
+    const c = request.candidates[index];
+    return c?.candidate === 'action' && c.action.action === 'activate_mana'
+      ? [{ index, options, handle: c.action.object }] : [];
   });
-  const count = new Map<string, number>();
-  for (const source of sources) if (source.handle) count.set(source.handle, (count.get(source.handle) ?? 0) + 1);
-  return sources.map((source) => source.handle && count.get(source.handle)! > 1 ? { ...source, handle: null } : source);
-}
-function manaSource(c: Candidate | undefined): string | null {
-  return c?.candidate === 'action' && c.action.action === 'activate_mana' ? c.action.object : null;
 }
 
-export function activateAnswer(index: number): Answer {
-  return { answer: 'pay', pay: { step: 'activate', source: index } };
-}
 /** Finishing production; `undo` returns the produced mana if the payment fails. */
 export function finishAnswer(undo: boolean): Answer {
   return { answer: 'pay', pay: { step: 'finish', undo_on_failure: undo } };
@@ -91,15 +75,6 @@ export function onlySpend(shape: PayShape): Answer | null {
     if (take > 0n) spent.set(color, (spent.get(color) ?? 0n) + take);
   }
   return { answer: 'pay', pay: { step: 'spend', unrestricted: Object.fromEntries([...spent].map(([color, amount]) => [color, String(amount)])) } };
-}
-
-/** What an advised answer does, in words. */
-export function answerText(answer: Answer): string {
-  if (answer.answer !== 'pay') return 'answer';
-  const pay = answer.pay;
-  if (pay.step === 'finish') return 'finish producing mana';
-  if (pay.step === 'activate') return 'activate a source';
-  return `spend ${poolText({ unrestricted: pay.unrestricted, restricted: pay.step === 'spend_restricted' ? pay.restricted : [] })}`;
 }
 
 /** "{4}{G}{U}", core's exact generic amount included. */
@@ -146,7 +121,7 @@ export function adviceAt(read: AdviceRead | null, revision: string | null, token
  * finishes the open payment by core's advice inside the host, so the whole
  * payment costs one round trip. True when the host started paying and the
  * payment moved past that decision; null without a session. */
-export type Pilot = (request: { readonly stops: PassStops | null; readonly pay?: { readonly revision: string; readonly token: string } }) => Promise<boolean | null>;
+export type Pilot = (request: AutopilotAsk) => Promise<boolean | null>;
 
 /** A confirmed auto-pay: spell `stack`, the decision it started from and
  * the plan core advised, shown on the table while the host pays. */
@@ -155,7 +130,7 @@ export interface AutoPayRun {
   /** The entry was resolving, not being put on the stack, when the run began. */
   readonly resolving: boolean;
   readonly token: string;
-  readonly plan: readonly PaymentActivation[];
+  readonly plan: readonly PlannedMana[];
 }
 
 /** A run from advice for the current decision at `revision`, or null when
@@ -167,26 +142,6 @@ export function startAutoPay(advice: PaymentAdviceResponse | 'failed' | null, de
 }
 
 export type ManaColor = 'W' | 'U' | 'B' | 'R' | 'G' | 'C';
-const COLORS: readonly ManaColor[] = ['W', 'U', 'B', 'R', 'G', 'C'];
-/** The mana each source makes in an advised plan, by source handle: what
- * its step added to the pool (`start` is the pool before the plan). */
-export function planMana(plan: readonly PaymentActivation[], start: ManaPool): ReadonlyMap<string, readonly ManaColor[]> {
-  const total = (pool: ManaPool, color: ManaColor) => BigInt(pool.unrestricted[color] ?? '0')
-    + (pool.restricted ?? []).reduce((n, unit) => unit.color === color ? n + BigInt(unit.amount) : n, 0n);
-  const made = new Map<string, ManaColor[]>();
-  let before = start;
-  for (const step of plan) {
-    // A pip per mana, at most four of one colour.
-    const gained = COLORS.flatMap((color) => {
-      const more = total(step.pool_after, color) - total(before, color);
-      return Array<ManaColor>(more > 0n ? Number(more > 4n ? 4n : more) : 0).fill(color);
-    });
-    made.set(step.source, [...(made.get(step.source) ?? []), ...(gained.length ? gained : step.color ? [step.color] : [])]);
-    before = step.pool_after;
-  }
-  return made;
-}
-
 const MANA_REASONS = new Set(['mana', 'spend_mana', 'mana_ability', 'mana_color']);
 
 /** A run on the latest observation: running while its decision is open.
@@ -198,4 +153,102 @@ export function autoPayState(run: AutoPayRun, decision: Decision | null | undefi
   const entry = view.stack.find((row) => row.handle === run.stack);
   if (!run.resolving) return !entry || entry.cast_complete ? 'done' : 'stopped';
   return entry && decision?.player === view.viewer && MANA_REASONS.has(decision.reason.reason) ? 'stopped' : 'done';
+}
+
+/** An exact offered activation. Only the wire indices go back to the host. */
+export interface Production {
+  plan: PlannedMana;
+  mana: ManaColor[];
+  ability: ManaOption;
+  effect: string;
+}
+
+export function productions(source: PaymentSource, name: string): Production[] {
+  return source.options.flatMap((ability, option) => {
+    const effects = ability.effects?.map((e) => {
+      switch (e.effect) {
+        case 'damage': return e.amount ? `${e.amount} damage` : 'damage';
+        case 'life': return e.amount ? `${e.amount} life` : 'life';
+        case 'sacrifice': return e.source ? `sacrifice ${name}` : 'sacrifice';
+        case 'tap_other': return 'tap another';
+        case 'other': return 'additional effect';
+      }
+    });
+    const effect = effects?.join(', ') || (ability.reversible ? '' : 'irreversible');
+    return (ability.outputs.length ? ability.outputs : [[]]).map((mana, output) => ({
+      plan: { source: source.handle, option, ...(ability.outputs.length && { output }) }, mana, ability, effect,
+    }));
+  });
+}
+
+// Generic spending follows contracts/src/mana_spend.rs. Keep quantities exact
+// and grouped by colour, even for very large X.
+const ORDER: ManaColor[] = ['C', 'B', 'G', 'W', 'U', 'R'];
+type Pool = Map<ManaColor, bigint>;
+function allocate(pool: Pool, cost: ManaCost) {
+  const missing: ManaColor[] = [];
+  const colored = cost.colored.map((color) => {
+    const have = pool.get(color) ?? 0n;
+    if (have) pool.set(color, have - 1n);
+    else missing.push(color);
+    return { color, open: !have };
+  });
+  const generic: Pool = new Map();
+  let due = BigInt(cost.generic);
+  for (const color of ORDER) {
+    const have = pool.get(color) ?? 0n;
+    const take = have < due ? have : due;
+    pool.set(color, have - take);
+    due -= take;
+    if (take) generic.set(color, take);
+  }
+  return { colored, generic, missing, due, covered: !missing.length && !due };
+}
+
+/** Preview the staged pool. A producer that needs funding opens a nested
+ * cost. Its output joins the pool only after that cost has been paid. */
+export function preview(shape: PayShape, plan: readonly Production[]) {
+  const pool: Pool = new Map(ORDER.map((color) => [color, BigInt(shape.pool.unrestricted[color] ?? '0')]));
+  const add = (color: ManaColor, count = 1n) => pool.set(color, (pool.get(color) ?? 0n) + count);
+  for (const unit of shape.pool.restricted ?? []) add(unit.color, BigInt(unit.amount));
+  const pending: Production[] = [];
+  for (const step of plan) {
+    pending.push(step);
+    while (pending.length) {
+      const { ability, mana } = pending.at(-1)!;
+      if (ability.cost) {
+        if (!allocate(new Map(pool), ability.cost).covered) break;
+        allocate(pool, ability.cost);
+      }
+      for (const c of mana) add(c);
+      pending.pop();
+    }
+  }
+  const paid = allocate(pool, shape.cost);
+  return { ...paid, covered: paid.covered && !pending.length, funding: pending.at(-1)?.ability.cost };
+}
+
+/** Prefer still-needed symbols, then a harmless production for generic.
+ * A tie or a side effect always leaves the choice on the source. */
+export function rankOutputs(choices: Production[], paid: ReturnType<typeof preview>) {
+  const need = paid.funding?.colored ?? paid.missing;
+  const rank = (p: Production) => (p.mana.some(c => need.includes(c)) ? 0 : 4)
+    + (p.effect ? 2 : 0) + (p.ability.cost || p.ability.restricted ? 1 : 0);
+  choices.sort((a, b) => rank(a) - rank(b));
+  const best = choices[0];
+  return best && !best.effect && best.mana.length && (!choices[1] || rank(choices[1]) > rank(best)) ? best : null;
+}
+
+/** Keep manual picks in order, fill from core, then prune redundant
+ * suggestions. A partial suggestion can still fund a nested ability. */
+export function fillPlan(shape: PayShape, manual: readonly Production[], advice: readonly Production[]) {
+  const result = [...manual];
+  for (const step of advice) {
+    if (preview(shape, result).covered) break;
+    if (!result.some(p => p.plan.source === step.plan.source)) result.push(step);
+  }
+  for (let i = result.length - 1; i >= manual.length; i--) {
+    if (preview(shape, result.filter((_, j) => j !== i)).covered) result.splice(i, 1);
+  }
+  return result;
 }

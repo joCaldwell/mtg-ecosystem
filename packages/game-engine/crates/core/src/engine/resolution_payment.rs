@@ -233,7 +233,7 @@ fn resolution_payment_step(
         }
         (
             Answer::Pay {
-                pay: PayAnswer::Activate { source },
+                pay: PayAnswer::Activate { source, .. },
             },
             ResolutionPaymentStage::Mana,
         ) => {

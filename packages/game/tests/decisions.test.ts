@@ -156,7 +156,7 @@ test('distribute and payment preserve exact quantities, bounds, gates and finish
   assert.equal(completeValues(shared, [['0', '0'], ['1', '2'], ['2', '2']]), null);
   const cost = { generic: '9007199254740993', colored: ['U' as const] };
   const pool = { unrestricted: { U: '2', C: '9007199254740994' } };
-  const pay: Decision = { ...structuredBase, reason: { reason: 'mana', source: null }, shape: { shape: 'pay', cost, pool, step: { step: 'produce', sources: [1] } } };
+  const pay: Decision = { ...structuredBase, reason: { reason: 'mana', source: null }, shape: { shape: 'pay', cost, pool, step: { step: 'produce', sources: [{ candidate: 1, options: [] }], equivalent: false } } };
   for (const [id, expected] of [['1', { step: 'activate', source: 1 }], ['finish', { step: 'finish', undo_on_failure: false }], ['finish-undo', { step: 'finish', undo_on_failure: true }]] as const) {
     assert.deepEqual(completeDecision(pay, [], { ...emptyDraft, selected: [id] }), { answer: 'pay', pay: expected });
   }

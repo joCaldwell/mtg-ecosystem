@@ -81,7 +81,7 @@ fn flashback_and_jump_start_graveyard_costs() {
     );
     exec(
         &mut g,
-        "cast 0; req; chk reason=Targets; t 1; finish_undo; req; chk reason=0:SacrificeCost; chk offer_objs=2; pickc 2; req; chk reason=0:SacrificeCost; chk offer_objs=3; pickc 3; req; chk reason=0:SacrificeCost; chk offer_objs=4; pickc 4; req; chk reason=0:Priority; chk zone 2=G0; chk zone 3=G0; chk zone 4=G0; chk zone 1=G0; settle; recover; chk zone 0=E; chk zone 1=B; chk zone 5=B",
+        "cast 0; req; chk reason=Targets; t 1; req; chk reason=0:SacrificeCost; chk offer_objs=2; pickc 2; req; chk reason=0:SacrificeCost; chk offer_objs=3; pickc 3; req; chk reason=0:SacrificeCost; chk offer_objs=4; pickc 4; req; chk reason=0:Priority; chk zone 2=G0; chk zone 3=G0; chk zone 4=G0; chk zone 1=G0; settle; recover; chk zone 0=E; chk zone 1=B; chk zone 5=B",
     );
 
     // Jump-start (Chemister's Insight): needs hand card; private discard before exile.

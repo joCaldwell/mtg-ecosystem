@@ -227,6 +227,16 @@ impl RulesTxn {
     }
 
     #[inline]
+    pub(in crate::engine) fn free_mana(&self, cast: &Casting) -> Result<bool, String> {
+        free_mana(self, cast)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn spend_free_mana(&mut self, cast: Casting) -> Result<(), String> {
+        spend_free_mana(self, cast)
+    }
+
+    #[inline]
     pub(super) fn finish_mana_frame(&self, cast: Casting) -> Result<Frame, String> {
         finish_mana_frame(self, cast)
     }
@@ -551,6 +561,10 @@ fn tap_payment_decision(txn: &RulesTxn, cast: &Casting) -> Result<Option<Decisio
     let available = txn
         .mana_payment_pool(entry.controller, txn.announced_mana_use(entry)?)?
         .available();
+    // The pool already pays: no tap choice is asked (CR 702.51a lets it tap none).
+    if mtg_contracts::mana_spend::payment(cost, &available).is_some() {
+        return Ok(None);
+    }
     let mut total_due = cost.generic.clone();
     total_due.add(&Quantity::from(cost.colored.len() as i64));
     for n in available.values() {
@@ -812,16 +826,45 @@ fn spend_mana_step(txn: &mut RulesTxn, mut cast: Casting) -> Result<(), String> 
     let (unrestricted, restricted) = pay.spending().ok_or("expected mana allocation")?;
     cast.spending = Some(unrestricted.clone());
     cast.spending_restricted = restricted.to_vec();
-    if txn.invocation_chosen_cost(txn.top()?)?.is_some()
-        || txn.invocation_counter_placement(txn.top()?)?.is_some()
-    {
-        txn.rules_mut().frame = RulesTxn::chosen_cost_frame(cast);
-        Ok(())
-    } else if txn.invocation_sacrifice(txn.top()?).is_some() {
-        txn.rules_mut().frame = Frame::SacrificeCost { cast };
-        Ok(())
-    } else {
-        txn.payment_step(cast)
+    enter_spent_stage(txn, cast)
+}
+/// The cost stage after the mana spend is chosen.
+fn spent_frame(txn: &RulesTxn, cast: Casting) -> Result<Frame, String> {
+    Ok(
+        if txn.invocation_chosen_cost(txn.top()?)?.is_some()
+            || txn.invocation_counter_placement(txn.top()?)?.is_some()
+        {
+            RulesTxn::chosen_cost_frame(cast)
+        } else if txn.invocation_sacrifice(txn.top()?).is_some() {
+            Frame::SacrificeCost { cast }
+        } else {
+            Frame::Payment { cast, order: None }
+        },
+    )
+}
+/// CR 601.2g-h: a {0} total with no card alternatives has nothing to
+/// produce or spend, so its mana window offers no decision.
+fn free_mana(txn: &RulesTxn, cast: &Casting) -> Result<bool, String> {
+    Ok(txn.mana_due(txn.top()?, cast)? == zero_mana_cost()
+        && txn.delve_decision(cast)?.is_none()
+        && txn.tap_payment_decision(cast)?.is_none()
+        && matches!(
+            finish_mana_frame(txn, cast.clone())?,
+            Frame::SpendMana { .. }
+        ))
+}
+/// Step a free mana window straight to the cost stage after the spend.
+fn spend_free_mana(txn: &mut RulesTxn, mut cast: Casting) -> Result<(), String> {
+    cast.spending = Some(BTreeMap::new());
+    enter_spent_stage(txn, cast)
+}
+fn enter_spent_stage(txn: &mut RulesTxn, cast: Casting) -> Result<(), String> {
+    match spent_frame(txn, cast)? {
+        Frame::Payment { cast, order: None } => txn.payment_step(cast),
+        frame => {
+            txn.rules_mut().frame = frame;
+            Ok(())
+        }
     }
 }
 fn payment_step(txn: &mut RulesTxn, cast: Casting) -> Result<(), String> {
