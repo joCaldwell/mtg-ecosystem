@@ -16,16 +16,19 @@ import {
 import { createPortal } from "react-dom";
 import type { CardInfo } from "./CardInfo.ts";
 import { useCardLookup } from "./CardLookup.tsx";
+import { cardImageUrl } from "./cardImage.ts";
 
 const CardSheet = lazy(() => import("./CardSheet.tsx").then(m => ({ default: m.CardSheet })));
-const HoverCard = lazy(() => import("./CardHoverView.tsx").then(m => ({ default: m.HoverCard })));
 
-/** How long the pointer must rest on a card name before the hover card appears. */
+/** Inline references and keyboard focus retain their deliberate pause. */
 export const HOVER_DELAY_MS = 500;
+const LIST_DELAY_MS = 350;
+const ART_INTENT_MS = 50;
 
 interface Shown {
   card: CardInfo;
   anchor: DOMRect;
+  HoverCard: typeof import("./CardHoverView.tsx").HoverCard;
 }
 
 interface HoverApi {
@@ -64,6 +67,7 @@ export function CardHoverProvider({ children }: { children: ReactNode }) {
   // hover must remain hoverable, including with magnification/large pointers:
   // https://www.w3.org/WAI/WCAG22/Understanding/content-on-hover-or-focus.html
   const leave = useCallback(() => {
+    if (!keyboardActive.current && !document.getElementById(tooltipId)) { hide(); return; }
     window.clearTimeout(leaveTimer.current);
     leaveTimer.current = window.setTimeout(() => {
       const anchor = anchorEl.current;
@@ -80,30 +84,57 @@ export function CardHoverProvider({ children }: { children: ReactNode }) {
       // replace an explicit keyboard preview or undo Escape dismissal.
       if (!keyboard && keyboardActive.current) { deferredPointer.current = { card, el }; return; }
       if (keyboard) { keyboardActive.current = true; deferredPointer.current = null; }
+      const list = keyboard ? null : el.closest("[data-card-list]");
+      const scanning = list?.contains(anchorEl.current) && document.getElementById(tooltipId);
       hide();
       // Touch screens emulate a hover on tap; there the card opens as a sheet
       // instead (CardSheet), so a tap never leaves a stray hover card behind.
       if (!keyboard && typeof window.matchMedia === "function" && window.matchMedia("(hover: none)").matches) return;
       anchorEl.current = el;
       const mine = epoch.current;
-      timer.current = window.setTimeout(() => {
+      // Fetch the view and picture during the pause. A sweep across unopened
+      // rows must not enable instant previews or resolve names on the server.
+      const view = import("./CardHoverView.tsx").catch(() => null);
+      if (list && !scanning && el.dataset.previewImage) {
+        const src = el.dataset.previewImage;
+        window.setTimeout(() => {
+          if (epoch.current !== mine || !el.isConnected) return;
+          const image = new Image();
+          image.fetchPriority = "high";
+          image.src = src;
+        }, ART_INTENT_MS);
+      }
+      const reveal = async () => {
         timer.current = undefined;
         if (!el.isConnected) return;
-        const anchor = el.getBoundingClientRect();
-        if (typeof card !== "string") {
-          setShown({ card, anchor });
-          return;
+        const info = typeof card === "string" ? await lookup(card).catch(() => null) : card;
+        const module = await view;
+        if (module && info && epoch.current === mine && el.isConnected) {
+          setShown({ card: info, anchor: el.getBoundingClientRect(), HoverCard: module.HoverCard });
         }
-        lookup(card).then(
-          (info) => {
-            if (info && epoch.current === mine && el.isConnected) setShown({ card: info, anchor });
-          },
-          () => {},
-        );
-      }, HOVER_DELAY_MS);
+      };
+      if (scanning) void reveal();
+      else timer.current = window.setTimeout(reveal, list ? LIST_DELAY_MS : HOVER_DELAY_MS);
     },
-    [hide, lookup],
+    [hide, lookup, tooltipId],
   );
+
+  useEffect(() => {
+    const el = anchorEl.current;
+    if (!shown || !el || keyboardActive.current) return;
+    // Only after a preview opens, warm one row in each direction in display order.
+    const list = el.closest("[data-card-list]");
+    if (!list) return;
+    const rows = [...list.querySelectorAll<HTMLElement>("[data-preview-image]")];
+    const index = rows.indexOf(el);
+    if (index < 0) return;
+    for (const row of [rows[index - 1], rows[index + 1]]) {
+      if (!row?.dataset.previewImage || !row.getClientRects().length) continue;
+      const image = new Image();
+      image.fetchPriority = "low";
+      image.src = row.dataset.previewImage;
+    }
+  }, [shown]);
 
   useLayoutEffect(() => {
     const el = anchorEl.current;
@@ -165,6 +196,7 @@ export function CardHoverProvider({ children }: { children: ReactNode }) {
       document.removeEventListener("mousemove", onMove, true);
       window.clearTimeout(timer.current);
       window.clearTimeout(leaveTimer.current);
+      epoch.current++;
       inspectionEpoch.current++;
     };
   }, [hide, leave, show, tooltipId]);
@@ -184,7 +216,7 @@ export function CardHoverProvider({ children }: { children: ReactNode }) {
     <Ctx.Provider value={api}>
       {children}
       <Suspense fallback={null}>{inspected && <CardSheet key={inspected.name} card={inspected} sheet onClose={() => { inspectionEpoch.current++; setInspected(null); }} />}
-      {shown && createPortal(<HoverCard key={shown.card.name} id={tooltipId} shown={shown} onLeave={leave} />,
+      {shown && createPortal(<shown.HoverCard key={shown.card.oracle_id ?? shown.card.name} id={tooltipId} shown={shown} onLeave={leave} />,
         anchorEl.current?.closest("dialog:modal, [role=dialog]") ?? document.body)}</Suspense>
     </Ctx.Provider>
   );
@@ -193,13 +225,12 @@ export function CardHoverProvider({ children }: { children: ReactNode }) {
 const NO_HANDLERS = { onMouseEnter: () => {}, onMouseLeave: () => {}, onFocus: () => {}, onBlur: () => {} };
 
 /**
- * Spread the result on any element that names a card. After the pointer rests
- * for HOVER_DELAY_MS the hover card appears beside it; leaving hides it at
- * once. Given a name it resolves the card through `useCardLookup`; given a
- * CardInfo it shows that after the same delay. Focus uses the same preview;
- * pointer travel into its contents keeps it open and Escape dismisses it.
+ * Spread on an element naming a card. Within one data-card-list a visible
+ * preview follows the pointer immediately. Moving into the preview keeps it
+ * open and Escape dismisses it.
  */
 export function useCardHover(): (card: string | CardInfo) => {
+  "data-preview-image"?: string;
   onMouseEnter: (e: ReactMouseEvent<HTMLElement>) => void;
   onMouseLeave: () => void;
   onFocus: (e: ReactFocusEvent<HTMLElement>) => void;
@@ -210,6 +241,7 @@ export function useCardHover(): (card: string | CardInfo) => {
     (card) =>
       api
         ? {
+            "data-preview-image": typeof card === "string" ? undefined : cardImageUrl(card),
             onMouseEnter: (e) => api.show(card, e.currentTarget),
             onMouseLeave: api.leave,
             onFocus: (e) => api.show(card, e.currentTarget, true),
