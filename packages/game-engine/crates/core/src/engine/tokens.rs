@@ -234,12 +234,14 @@ pub(super) fn origin_recipe<'p>(
         .token_recipe_at(&origin.path)
 }
 
+/// CR 111.1, 608.2h: whether the recipe at `origin` made a token whose
+/// saved spec is `created` ([`TokenSpec::made`]).
 pub(super) fn matches_origin_recipe(
     program: &SpellProgram,
     origin: &TokenOrigin,
-    expected: &TokenSpec,
+    created: &TokenSpec,
 ) -> bool {
-    origin_recipe(program, origin) == Some(expected)
+    origin_recipe(program, origin).is_some_and(|recipe| recipe.made(created))
 }
 
 // CR 707.2: the immutable definition excludes counters, marked damage,
@@ -942,6 +944,9 @@ fn apply_token_creation(
         TokenCreationSpec::Copy { original } => (Some(*original), None),
         TokenCreationSpec::Recipe { token } => {
             token.validate()?;
+            if !token.evaluated() {
+                return Err("token power and toughness not determined".into());
+            }
             (None, Some(token.clone()))
         }
     };
@@ -1136,6 +1141,9 @@ fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
             Ok(match &t.spec {
                 TokenTemplate::Recipe(recipe) => {
                     recipe.validate()?;
+                    if !recipe.evaluated() {
+                        return Err("snapshot token power and toughness not determined".into());
+                    }
                     recipe.definition(format!("token:{}", id.0))
                 }
                 TokenTemplate::TokenCopy {

@@ -16142,12 +16142,13 @@
               "power": {
                 "anyOf": [
                   {
-                    "$ref": "#/definitions/ExactQuantity"
+                    "$ref": "#/definitions/Amount"
                   },
                   {
                     "type": "null"
                   }
-                ]
+                ],
+                "description": "CR 608.2h: \"X/X ... where X is ...\" is read once, as the token is\ncreated; the created token's recipe holds the fixed result."
               },
               "snow": {
                 "type": "boolean"
@@ -16165,7 +16166,7 @@
               "toughness": {
                 "anyOf": [
                   {
-                    "$ref": "#/definitions/ExactQuantity"
+                    "$ref": "#/definitions/Amount"
                   },
                   {
                     "type": "null"
@@ -36513,12 +36514,13 @@
               "power": {
                 "anyOf": [
                   {
-                    "$ref": "#/definitions/ExactQuantity"
+                    "$ref": "#/definitions/Amount"
                   },
                   {
                     "type": "null"
                   }
-                ]
+                ],
+                "description": "CR 608.2h: \"X/X ... where X is ...\" is read once, as the token is\ncreated; the created token's recipe holds the fixed result."
               },
               "snow": {
                 "type": "boolean"
@@ -36536,7 +36538,7 @@
               "toughness": {
                 "anyOf": [
                   {
-                    "$ref": "#/definitions/ExactQuantity"
+                    "$ref": "#/definitions/Amount"
                   },
                   {
                     "type": "null"
@@ -55404,12 +55406,13 @@
               "power": {
                 "anyOf": [
                   {
-                    "$ref": "#/definitions/ExactQuantity"
+                    "$ref": "#/definitions/Amount"
                   },
                   {
                     "type": "null"
                   }
-                ]
+                ],
+                "description": "CR 608.2h: \"X/X ... where X is ...\" is read once, as the token is\ncreated; the created token's recipe holds the fixed result."
               },
               "snow": {
                 "type": "boolean"
@@ -55427,7 +55430,7 @@
               "toughness": {
                 "anyOf": [
                   {
-                    "$ref": "#/definitions/ExactQuantity"
+                    "$ref": "#/definitions/Amount"
                   },
                   {
                     "type": "null"

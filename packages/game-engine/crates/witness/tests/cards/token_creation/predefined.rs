@@ -15,6 +15,7 @@ const TURN_TO_FROG: &str = record!("74c4c1e2-c50d-4c8f-889a-0d5674dc6d67");
 const KHER_KEEP: &str = record!("79638767-fbc7-451a-b29f-d93f2ac6f102");
 const AWAKENING_ZONE: &str = record!("f955bc96-d602-4142-a9a2-87009cc7028c");
 const ARGOTHIAN_OPPORTUNIST: &str = record!("cc9d3868-9814-4506-80b3-660bc462ff98");
+const FLESH_CARVER: &str = record!("8fcaaf1c-c99b-4f28-bf95-7115a11e803d");
 
 fn token_row(g: &Game, seat: u8, obj: ObjectId) -> VisibleToken {
     let h = g.handle_for(PlayerId(seat), obj).unwrap();
@@ -255,9 +256,16 @@ fn predefined_tokens_mana_template_blood_privacy_replacements_and_food() {
 
 /// CR 111.4: a named recipe token shows its name; CR 111.3, 605.1a: its
 /// quoted mana ability stays a mana ability; CR 111.10h: a Powerstone is
-/// its row.
+/// its row; CR 608.2h: an X/X reads its dead source's pumped power once,
+/// and the saved token restores.
 #[test]
 fn recipe_tokens_named_quoted_mana_and_powerstone() {
+    run(
+        &[FLESH_CARVER],
+        "0B Flesh Carver; 0H Giant Growth; 0H Murder; 0B Forest; 0B Swamp*3",
+        "play 1 t=0 pay=3; play 2 t=0 pay=4,5,6; settle; restore",
+        "tok 0:Horror Token=1; pt T0=5/5",
+    );
     let g = run(
         &[KHER_KEEP],
         "any; 0B Kher Keep; 0B Mountain*2",

@@ -2151,9 +2151,12 @@ pub(crate) fn present_fields(filter: &ast::ObjectFilter) -> Vec<&'static str> {
 
 /// CR 111.3-111.4: a specified token's recipe, with exactly its printed
 /// name, supertypes, types, colours, subtypes, power and toughness and
-/// abilities. Every printed field is lowered or rejected by name.
+/// abilities. Every printed field is lowered or rejected by name. A fixed
+/// power or toughness is a constant; any other ("X/X ... where X is ...")
+/// lowers through `amount`, the step's shared amount lowering (CR 608.2h).
 pub(crate) fn lower_token_recipe(
     token: &ast::TokenSpecSpecifiedTokenSpec,
+    amount: &mut dyn FnMut(&ast::Amount) -> Result<kir::Amount, Failure>,
 ) -> Result<TokenRecipe, Failure> {
     let ast::TokenSpecSpecifiedTokenSpec {
         name,
@@ -2179,11 +2182,11 @@ pub(crate) fn lower_token_recipe(
             return Err(operand("token", field));
         }
     }
-    let stat = |value: &ast::Amount| match value {
+    let mut stat = |value: &ast::Amount| match value {
         ast::Amount::Fixed(n) => u32::try_from(n.value)
-            .map(i64::from)
+            .map(|n| kir::Amount::fixed(i64::from(n)))
             .map_err(|_| operand("token_stat", "fixed:range")),
-        other => Err(operand("token_stat", variant(other))),
+        other => amount(other),
     };
     let (mut legendary, mut snow) = (false, false);
     for supertype in supertypes {
@@ -2211,9 +2214,7 @@ pub(crate) fn lower_token_recipe(
         return Err(operand("token", "type:none"));
     };
     let (power, toughness) = match (power, toughness) {
-        (Some(power), Some(toughness)) => {
-            (Some(stat(power)?.into()), Some(stat(toughness)?.into()))
-        }
+        (Some(power), Some(toughness)) => (Some(stat(power)?), Some(stat(toughness)?)),
         (None, None) => (None, None),
         _ => return Err(operand("token_stat", "missing_power_or_toughness")),
     };

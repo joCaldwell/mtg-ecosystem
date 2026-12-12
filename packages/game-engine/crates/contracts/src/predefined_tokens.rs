@@ -78,10 +78,12 @@ pub struct TokenRecipe {
     #[serde(default, skip_serializing_if = "is_false")]
     pub all_creature_types: bool,
     pub colors: Vec<Color>,
+    /// CR 608.2h: "X/X ... where X is ..." is read once, as the token is
+    /// created; the created token's recipe holds the fixed result.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub power: Option<Quantity>,
+    pub power: Option<Amount>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub toughness: Option<Quantity>,
+    pub toughness: Option<Amount>,
     #[serde(default, skip_serializing_if = "PrintedAbilities::is_empty")]
     pub abilities: PrintedAbilities,
 }
@@ -115,10 +117,67 @@ impl TokenRecipe {
         Self {
             subtypes,
             colors,
-            power: Some(power),
-            toughness: Some(toughness),
+            power: Some(Amount::fixed(power)),
+            toughness: Some(Amount::fixed(toughness)),
             ..Self::of(CardKind::Creature, &[])
         }
+    }
+
+    /// CR 608.2h: whether the power and toughness are fixed numbers, as a
+    /// created token's are once determined.
+    pub fn evaluated(&self) -> bool {
+        [&self.power, &self.toughness]
+            .into_iter()
+            .flatten()
+            .all(|stat| stat.as_fixed().is_some())
+    }
+
+    /// CR 107.1b, 608.2h: this recipe with the power and toughness its
+    /// creation determined, each never below zero.
+    pub fn with_stats(&self, power: Quantity, toughness: Quantity) -> Self {
+        let fixed = |q: Quantity| Some(Amount::fixed(q.max(Quantity::zero())));
+        Self {
+            power: self.power.as_ref().and(fixed(power)),
+            toughness: self.toughness.as_ref().and(fixed(toughness)),
+            ..self.clone()
+        }
+    }
+
+    /// CR 111.3, 608.2h: whether `created` is a token's recipe this recipe
+    /// made. Every field is equal, except that a power or toughness this
+    /// recipe computes is the non-negative number the creation determined;
+    /// a fixed one stays equal.
+    pub fn made(&self, created: &Self) -> bool {
+        let Self {
+            name,
+            legendary,
+            snow,
+            kind,
+            additional_types,
+            subtypes,
+            all_creature_types,
+            colors,
+            power,
+            toughness,
+            abilities,
+        } = self;
+        let stat = |printed: &Option<Amount>, saved: &Option<Amount>| match (printed, saved) {
+            (Some(printed), Some(saved)) if printed.as_fixed().is_none() => {
+                saved.as_fixed().is_some_and(|q| !q.is_negative())
+            }
+            _ => printed == saved,
+        };
+        *name == created.name
+            && *legendary == created.legendary
+            && *snow == created.snow
+            && *kind == created.kind
+            && *additional_types == created.additional_types
+            && *subtypes == created.subtypes
+            && *all_creature_types == created.all_creature_types
+            && *colors == created.colors
+            && stat(power, &created.power)
+            && stat(toughness, &created.toughness)
+            && *abilities == created.abilities
     }
 
     fn with(mut self, abilities: PrintedAbilities) -> Self {
@@ -150,8 +209,8 @@ impl TokenRecipe {
             mana_cost: mana_cost(0),
             colors: self.colors.clone(),
             color_identity: self.colors.clone(),
-            power: self.power.clone(),
-            toughness: self.toughness.clone(),
+            power: self.power.as_ref().and_then(Amount::as_fixed).cloned(),
+            toughness: self.toughness.as_ref().and_then(Amount::as_fixed).cloned(),
             loyalty: None,
             mana_cost_x: 0,
             front_face_mana_value: None,
@@ -196,6 +255,10 @@ impl TokenRecipe {
         if !types_ok
             || creature != (self.power.is_some() && self.toughness.is_some())
             || self.power.is_some() != self.toughness.is_some()
+            || [&self.power, &self.toughness]
+                .into_iter()
+                .flatten()
+                .any(|stat| stat.as_fixed().is_some_and(Quantity::is_negative))
             || self.name.as_deref().is_some_and(|name| name.trim().is_empty())
             || self.abilities.static_abilities.iter().any(|ability|!matches!(ability,
                 StaticAbility{functioning_zone:FunctioningZone::Battlefield,effect:StaticEffect::Rule{
@@ -294,8 +357,8 @@ static ROWS: LazyLock<Vec<Row>> = LazyLock::new(|| {
             TokenRecipe {
                 name: Some("Walker".into()),
                 colors: vec![Color::B],
-                power: Some(2.into()),
-                toughness: Some(2.into()),
+                power: Some(Amount::fixed(2)),
+                toughness: Some(Amount::fixed(2)),
                 ..TokenRecipe::of(Creature, &["Zombie"])
             },
         ),

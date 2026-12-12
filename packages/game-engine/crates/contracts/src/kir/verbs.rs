@@ -335,6 +335,17 @@ pub enum TokenSpec {
     Copy { original: Ref },
 }
 
+impl TokenSpec {
+    /// CR 111.1, 608.2h: whether `created`, a created token's saved spec,
+    /// is one this spec made ([`TokenRecipe::made`]).
+    pub fn made(&self, created: &Self) -> bool {
+        match (self, created) {
+            (Self::Recipe(recipe), Self::Recipe(created)) => recipe.made(created),
+            _ => self == created,
+        }
+    }
+}
+
 /// CR 613.1: the layer a continuous change applies in.
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,

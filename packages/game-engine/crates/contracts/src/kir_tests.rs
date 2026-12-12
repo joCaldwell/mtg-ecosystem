@@ -13,7 +13,7 @@ $C|[{"atom":"type","kind":"creature"}]
 $SRC|{"set":"one","object":{"ref":"source"}}
 $T0|{"set":"one","object":{"ref":"target","slot":0}}
 $G1S|{"do":{"verb":"gain_life","player":{"player":"is","who":{"ref":"controller","role":"spell_controller"}},"amount":{"amount":"fixed","value":"1"}}}
-$GERM|{"token":"recipe","kind":"creature","colors":[],"subtypes":["Germ"],"power":"0","toughness":"0"}
+$GERM|{"token":"recipe","kind":"creature","colors":[],"subtypes":["Germ"],"power":{"amount":"fixed","value":"0"},"toughness":{"amount":"fixed","value":"0"}}
 $G1T|{"do":{"verb":"gain_life","player":{"player":"is","who":{"ref":"controller","role":"ability_controller"}},"amount":{"amount":"fixed","value":"1"}}}
 "#;
 fn k<T: serde::de::DeserializeOwned>(s: &str) -> T {

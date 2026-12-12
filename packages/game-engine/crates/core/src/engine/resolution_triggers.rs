@@ -1351,7 +1351,10 @@ pub(super) fn created_members_match(
             .iter()
             .filter(|(_, identity)| identity.origin.as_ref() == Some(origin))
             .map(|(&card, identity)| {
-                let recipe_matches = identity.spec.creation_recipe().as_ref() == Some(recipe)
+                let recipe_matches = identity
+                    .spec
+                    .creation_recipe()
+                    .is_some_and(|created| recipe.made(&created))
                     || matches!(
                         (&identity.spec, recipe),
                         (TokenTemplate::TokenCopy { .. }, TokenSpec::Copy { .. })

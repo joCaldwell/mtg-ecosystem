@@ -33,7 +33,12 @@ impl VerbDesc for Tokens {
                 ..
             } => {
                 match token {
-                    TokenSpec::Recipe(recipe) => recipe.validate().map_err(KirError::Type)?,
+                    TokenSpec::Recipe(recipe) => {
+                        recipe.validate().map_err(KirError::Type)?;
+                        for stat in recipe.power.iter().chain(&recipe.toughness) {
+                            walk.amount(stat)?;
+                        }
+                    }
                     TokenSpec::Copy { original } => {
                         walk.expect(original, &[RefKind::Object, RefKind::Pool], "copy original")?;
                     }
@@ -110,7 +115,8 @@ impl Walk<'_, '_> {
     /// event's object (CR 608.2h) creates tokens of one exact recipe.
     /// CR 107.3, 608.2h: the count is a positive fixed number or a quantity
     /// the shared evaluator reads once as the step is performed
-    /// (`audit_evaluated` has checked it); zero creates nothing.
+    /// (`audit_evaluated` has checked it); zero creates nothing. A computed
+    /// power or toughness audits as the same kind of quantity.
     /// CR 111.3, 602.2, 603.1, 605.3: a recipe's mana, activated and
     /// triggered abilities check as the same abilities printed on a
     /// permanent would. A positive fixed number of creature tokens for "you"
@@ -155,6 +161,17 @@ impl Walk<'_, '_> {
         }
         let plain = match token {
             TokenSpec::Recipe(recipe) => {
+                // CR 608.2h: a computed power or toughness is read once, as
+                // the tokens are created, for every creator alike; a
+                // per-member read would differ between creators.
+                for stat in recipe.power.iter().chain(&recipe.toughness) {
+                    if stat.as_fixed().is_none() {
+                        if self.player_group.is_some() {
+                            return unaudited("token stat read per member");
+                        }
+                        self.audit_quantity(stat)?;
+                    }
+                }
                 let abilities = &recipe.abilities;
                 let plain = abilities.mana_abilities.is_empty()
                     && abilities.activated.is_empty()
@@ -163,6 +180,7 @@ impl Walk<'_, '_> {
                     super::super::tiers::token_ability_tiers(&recipe.definition(String::new()))?;
                 }
                 plain
+                    && recipe.evaluated()
                     && recipe.kind == CardKind::Creature
                     && recipe.additional_types.is_empty()
                     && !recipe.legendary

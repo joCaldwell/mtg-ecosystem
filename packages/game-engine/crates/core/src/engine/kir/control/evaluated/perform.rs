@@ -562,6 +562,24 @@ pub(super) fn perform_tokens(
                 }
             }
         }
+        // CR 608.2h: a computed power or toughness is determined once, as
+        // the tokens are created; CR 107.2: a number that can't be
+        // determined is 0.
+        mtg_contracts::kir::TokenSpec::Recipe(recipe) if !recipe.evaluated() => {
+            let stat = |amount: &Option<Amount>| -> Result<Quantity, String> {
+                Ok(match amount {
+                    Some(amount) => match txn.evaluated_amount(task, amount)? {
+                        Resolved::Present(value) => value,
+                        Resolved::Absent(_) => Quantity::zero(),
+                    },
+                    None => Quantity::zero(),
+                })
+            };
+            let (power, toughness) = (stat(&recipe.power)?, stat(&recipe.toughness)?);
+            TokenCreationSpec::Recipe {
+                token: Box::new(recipe.with_stats(power, toughness)),
+            }
+        }
         mtg_contracts::kir::TokenSpec::Recipe(recipe) => TokenCreationSpec::Recipe {
             token: Box::new(recipe.clone()),
         },

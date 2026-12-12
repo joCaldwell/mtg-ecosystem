@@ -4,10 +4,11 @@ use super::*;
 /// CR 111.1-111.4, 111.10, 608.2f, 608.2h: the resolving controller, or the
 /// players the step names, create tokens of one exact recipe: a
 /// predefined artifact (Treasure, Gold, Food, Clue) or a creature token with
-/// printed characteristics, entering tapped if printed. The number is fixed, the announced X, the
-/// sentence's bound X or "for each [filter]", read when the step is
-/// performed. Event results ("that many"), copies, printed names, abilities
-/// and entry modifiers reject by name.
+/// printed characteristics, entering tapped if printed. The number, and a
+/// recipe's computed power and toughness, are fixed, the announced X, the
+/// sentence's bound X or another shared amount, read once when the step is
+/// performed (CR 608.2h). Copies with exceptions and entry modifiers
+/// reject by name.
 /// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 pub(super) fn lower(
     cx: &mut StepCx<'_>,
@@ -19,8 +20,8 @@ pub(super) fn lower(
     if let ast::TokenSpec::CopyOf(copy) = token {
         return copy_of(cx, who, count, for_each, copy);
     }
-    let (token, tapped) = recipe(token)?;
     let count = amount(cx, count, for_each)?;
+    let (token, tapped) = recipe(cx, token)?;
     let controller = match who {
         None | Some(ast::PlayerRef::You(_)) => PlayerExpr::you(cx.context),
         Some(who) if crate::compose::attached_player::attacking_opponent(who) => {
@@ -108,12 +109,14 @@ pub(super) fn copied_permanent(
 /// CR 111.3-111.4: a token with exactly its printed characteristics; CR
 /// 111.10: a predefined token's row (no effect modifies one yet).
 /// Returns whether the tokens enter tapped (CR 614.1c).
-fn recipe(token: &ast::TokenSpec) -> Result<(kir::TokenSpec, bool), Failure> {
+fn recipe(cx: &mut StepCx<'_>, token: &ast::TokenSpec) -> Result<(kir::TokenSpec, bool), Failure> {
     let predefined = match token {
         ast::TokenSpec::CopyOf(_) => return Err(operand("token", "copy_of")),
         ast::TokenSpec::SpecifiedTokenSpec(spec) => {
             return Ok((
-                kir::TokenSpec::Recipe(lower_token_recipe(spec)?),
+                kir::TokenSpec::Recipe(lower_token_recipe(spec, &mut |stat| {
+                    pilot_amount(cx, stat)
+                })?),
                 spec.tapped == Some(true),
             ));
         }
@@ -144,9 +147,10 @@ fn amount(
     count: &ast::Amount,
     for_each: Option<&ast::ObjectFilter>,
 ) -> Result<Amount, Failure> {
-    let bound = cx.bound_x();
+    // CR 107.3: a bound X the count does not print is the recipe's
+    // ("X/X ... where X is ..."); the step's unconsumed check sees it.
     if let Some(for_each) = for_each {
-        if bound.is_some() {
+        if cx.x.is_some() && matches!(count, ast::Amount::X(_)) {
             return Err(operand("forEach", "per_object_amount"));
         }
         // CR 608.2h: "for each [card] [event] this way" counts the linked
@@ -165,8 +169,7 @@ fn amount(
         return lower_for_each(for_each, count, cx.context);
     }
     match count {
-        ast::Amount::X(_) => Ok(bound.unwrap_or_else(Amount::announced_x)),
-        _ if bound.is_some() => Err(unsupported("bindings", "unconsumed count binding")),
+        ast::Amount::X(_) => Ok(cx.bound_x().unwrap_or_else(Amount::announced_x)),
         ast::Amount::Count(counted) => lower_count(counted, cx.context),
         ast::Amount::CounterCount(_) => source_counter_amount(count),
         // CR 122.1: "N for each counter on this" keeps the source's counter
