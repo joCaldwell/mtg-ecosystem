@@ -36,5 +36,5 @@
   inline-size: 1.5rem;
   block-size: 1rem;
   border-radius: 3px;
-  object-fit: cover;
+  object-fit: contain;
 }

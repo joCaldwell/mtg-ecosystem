@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import type { PlayCard } from '@multiverse/game-ui';
 import type { TrailStep } from '../session/read-state.ts';
 import type { ReadSession, ReadSnapshot } from '../session/controller.ts';
-import { livePlayModel, printedSources, publicZoneImages, type CardImages } from '../presentation/live-play.ts';
+import { livePlayModel, printedSources, textOnlyImages, type CardImages } from '../presentation/live-play.ts';
 import { SessionStatus } from '../features/table/SessionStatus.tsx';
 import { GameSurface, TableActionNote, TableBar } from '@multiverse/game-ui';
 import { LivePlayTable } from '../features/live/LivePlayTable.tsx';
@@ -22,13 +22,13 @@ import styles from './LiveSessionTable.module.css';
 
 /** Shared standalone/product composition. Host owns routing; one session owns
  * all authorization, reads, discovery, journal and command effects. */
-export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyActions, diagnostics = false, stopped, images = publicZoneImages, tokenPrintings, requestFetch, account, back }: {
+export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyActions, diagnostics = false, stopped, images = textOnlyImages, tokenPrintings, requestFetch, account, back }: {
   readonly session: ReadSession<File>; readonly snapshot: ReadSnapshot;
   readonly headingLevel?: 1 | 2; readonly emptyActions?: ReactNode; readonly diagnostics?: boolean;
   /** The host's word for a game that is not live ("Paused", "Seat 4 wins"):
    * input is off and the bar says it. A rules outcome the session read wins. */
   readonly stopped?: string | undefined;
-  /** Where card images come from: the product's own origin, or public zones only. */
+  /** Where card images come from: the product's own origin, or text only. */
   readonly images?: CardImages;
   /** Same-origin token printings route; without it tokens stay bare. */
   readonly tokenPrintings?: string | undefined;

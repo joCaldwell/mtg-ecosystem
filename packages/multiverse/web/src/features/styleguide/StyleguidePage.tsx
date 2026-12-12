@@ -84,7 +84,7 @@ const ICONS: IconName[] = [
 ];
 
 // Stored, credited Scryfall art (the same crop ArtExamples credits).
-const AKIRI_ART = "https://cards.scryfall.io/art_crop/front/3/b/3b951e0c-a4dd-4a20-87c6-eaa947e33aa4.jpg?1783937085";
+const AKIRI_ART = "/api/card-images/public/art/front/3b951e0c-a4dd-4a20-87c6-eaa947e33aa4@1783937085";
 
 const LONG_OPTIONS = Array.from({ length: 24 }, (_, i) => ({ value: String(i + 1), label: `Option ${i + 1}` }));
 

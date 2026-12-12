@@ -28,16 +28,16 @@ test('live table preserves exact totals, private hand image rules, and own-origi
   assert.ok(restricted?.color === 'R' && restricted.amount === '2' && /creature spells/.test(restricted.label));
   assert.equal(table.opponents?.[0]?.counters.find(b => b.key === 'poison')?.value, '9007199254740993');
   assert.ok(table.hand.cards.length > 0 && table.hand.cards.every(c => !c.face.image));
-  assert.ok(table.player.zones[0]!.cards[0]?.face.image);
+  assert.equal(table.player.zones[0]!.cards[0]?.face.image, null);
 
   const route = ownOriginImages('/api/card-images');
   const own = livePlayModel(changed, metadata, route)!;
-  assert.ok(own.hand.cards.length > 0 && own.hand.cards.every(c => c.face.image?.startsWith('/api/card-images/normal/front/')));
+  assert.ok(own.hand.cards.length > 0 && own.hand.cards.every(c => c.face.image?.startsWith('/api/card-images/private/grid/front/')));
   assert.ok(![...own.hand.cards, ...own.player.zones.flatMap(z => z.cards)].some(c => c.face.image?.includes('scryfall')));
   const id = '09ac862f-0a51-44dd-b86f-9412b8218b13';
-  assert.equal(route(`https://cards.scryfall.io/normal/front/0/9/${id}.jpg?1791578423`, 'hand'), `/api/card-images/normal/front/0/9/${id}.jpg?1791578423`);
+  assert.equal(route(`https://cards.scryfall.io/normal/front/0/9/${id}.jpg?1791578423`, 'hand'), `/api/card-images/private/grid/front/${id}@1791578423`);
   for (const other of [`https://cards.scryfall.io/png/front/0/9/${id}.png`, `https://evil.example/normal/front/0/9/${id}.jpg`, `https://cards.scryfall.io/normal/front/0/9/${id}.jpg?x=1`]) assert.equal(route(other, 'battlefield'), null);
-  for (const bad of ['https://evil.example/api', '//evil.example/api', '/\\evil.example', 'api/card-images', '/api/card-images/', '/api/../x', '/api?x', '/api#x', '']) assert.equal(ownOriginImages(bad)(`https://cards.scryfall.io/normal/front/0/9/${id}.jpg`, 'hand'), null);
+  for (const bad of ['/api/card-images/public', 'https://evil.example/api', '//evil.example/api', '/\\evil.example', 'api/card-images', '/api/card-images/', '/api/../x', '/api?x', '/api#x', '']) assert.equal(ownOriginImages(bad)(`https://cards.scryfall.io/normal/front/0/9/${id}.jpg?1791578423`, 'hand'), null);
   assert.equal(livePlayModel({ ...changed, state: { status: 'pending' } }, metadata), null);
   assert.ok(livePlayModel(changed, null)!.hand.cards.every(v => v.face.name === 'Unidentified card' && !v.face.image));
 });
@@ -83,7 +83,7 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   const obj = fd.state.observation.view.objects.find(o => o.zone.zone === 'hand' && printed.get(o.oracle_id)?.image)!;
   obj.zone = { zone: 'battlefield' };
   const findCard = (m: NonNullable<ReturnType<typeof livePlayModel>>) => m.battlefield.flat().flatMap(l => l.cards).find(c => c.id === obj.handle)!;
-  assert.ok(decisionImage(findCard(livePlayModel(fd, metadata, route)!), printed.get(obj.oracle_id))?.startsWith('/api/card-images/'));
+  assert.ok(decisionImage(findCard(livePlayModel(fd, metadata, route)!), printed.get(obj.oracle_id))?.startsWith('/api/card-images/private/grid/'));
   // CR 308.1: the execution type is primary, but Kindred prints first.
   const kindred = facesOf({ ...obj, oracle_id: '', characteristics: {
     ...obj.characteristics!, kind: 'enchantment', additional_types: ['kindred'], subtypes: ['Treefolk', 'Aura'], legendary: false, basic: false, snow: false,
@@ -94,7 +94,7 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   assert.deepEqual(hidden.face, { name: 'Face-down', typeLine: null, stats: null });
   assert.equal(hidden.hiddenFace?.name, printed.get(obj.oracle_id)?.name, 'its controller sees a face-down card (CR 708.5)');
   assert.equal(decisionImage(hidden, printed.get(obj.oracle_id)), null);
-  assert.ok(decisionImage(undefined, printed.get(obj.oracle_id))?.startsWith('/api/card-images/'));
+  assert.ok(decisionImage(undefined, printed.get(obj.oracle_id))?.startsWith('/api/card-images/private/grid/'));
   // CR 406.3, 702.143a: a foretold card is a card back to every seat, its face only to its owner, marked for all.
   const ex = structuredClone(fd);
   if (ex.state.status !== 'available') assert.fail();
@@ -123,11 +123,11 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   const spirit = findCard(livePlayModel(fd, metadata, route)!);
   assert.deepEqual([spirit.face.name, spirit.face.text, spirit.phasedOut], ['Spirit', 'Flying, first strike', true]);
   // Its creator's one Spirit printing gives art and text; two different Spirits leave it bare.
-  const creator = metadata.cards[0]!.oracle_id, art = 'https://cards.scryfall.io/normal/front/a/b/abcdef01-2345-6789-abcd-ef0123456789.jpg';
+  const creator = metadata.cards[0]!.oracle_id, art = '/api/card-images/private/grid/front/abcdef01-2345-6789-abcd-ef0123456789@1';
   const sprite = { oracle_id: 's1', name: 'Spirit', type_line: 'Token Creature — Spirit', oracle_text: 'Flying', power: '1', toughness: '1', image_normal: art };
   Object.assign(obj, { token: { ...obj.token!, creator_oracle_id: creator }, copy_exceptions: [] });
   const made = findCard(livePlayModel(fd, metadata, route, new Map([[creator, [sprite]]]))!).face;
-  assert.deepEqual([made.image, made.typeLine, made.text], [`/api/card-images/normal/front/a/b/abcdef01-2345-6789-abcd-ef0123456789.jpg`, 'Token Creature — Spirit', 'Flying']);
+  assert.deepEqual([made.image, made.typeLine, made.text], [`/api/card-images/private/grid/front/abcdef01-2345-6789-abcd-ef0123456789@1`, 'Token Creature — Spirit', 'Flying']);
   assert.equal(findCard(livePlayModel(fd, metadata, route, new Map([[creator, [sprite, { ...sprite, oracle_id: 's2' }]]]))!).face.image, null);
 
   // Stack targets, X, repeated modes, flashback, back face, monarch trigger, aura attachment
@@ -150,7 +150,7 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
       mana_value: '9007199254740995', selected_additional_costs: ['kicker', 'kicker'], hybrid_colors: ['U', 'pay_two_life'], mode_mask: 5, chosen_modes: [0, 0, 2], flashback: true, cant_be_countered: true, handle: 's1' },
     { spell: null, controller: 0, cast_complete: true, targets: [], triggered: { handle: 'trigger-1', ability: { origin: 'rule', label: 'The monarch draws a card' } } },
   ];
-  const stTable = livePlayModel(st, metadata)!;
+  const stTable = livePlayModel(st, metadata, route)!;
   const stackSpell = stTable.stack!.cards[0]!;
   assert.equal(stackSpell.id, 's1'); assert.equal(stackSpell.face.name, 'Back Name');
   assert.deepEqual(stTable.passed, ['seat:3', 'seat:0']);
@@ -209,9 +209,16 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   // A trigger whose source has gone names every face of its printed card.
   sp.state.observation.view.stack = [{ spell: null, controller: 0, cast_complete: true, targets: [], handle: 'tr',
     triggered: { handle: 'ta', ability: { origin: 'intrinsic', index: 0 }, oracle_id: halves.oracle_id, source: { announced: 'gone', current: null } } }];
-  const spModel = livePlayModel(sp, { ...metadata, cards: [...metadata.cards, halves] })!;
+  sp.state.observation.view.effects = [{ effect: 'prevent_damage', handle: 'fog', kind: 'combat',
+    origin: { source: { announced: 'gone', current: null }, oracle_id: imaged.oracle_id, controller: 0 },
+    duration: { duration: 'end_of_turn', turn: sp.state.observation.view.turn.number } }];
+  const spModel = livePlayModel(sp, { ...metadata, cards: [...metadata.cards, halves] }, route)!;
   const splitCard = spModel.hand.cards.find(c => c.id === inHand.handle)!;
   assert.deepEqual([splitCard.face.name, splitCard.otherFace?.name], ['Left // Right', 'Right']);
+  const privatePrint = printed.get(imaged.oracle_id)!.image!;
+  assert.match(privatePrint, /^\/api\/card-images\/private\/grid\//);
+  assert.deepEqual([splitCard.face.image, spModel.stack?.cards[0]?.face.image, spModel.effects?.[0]?.source.image], [privatePrint, privatePrint, privatePrint]);
+  assert.equal(route(privatePrint.replace('/private/', '/public/'), 'hand'), null);
   assert.equal(spModel.stack?.cards[0]?.face.name, 'Left // Right: trigger');
   // Every visible object off the stack is named for decision options.
   assert.equal(spModel.objects.size, sp.state.observation.view.objects.filter(o => o.zone.zone !== 'stack').length);

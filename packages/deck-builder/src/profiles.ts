@@ -7,6 +7,7 @@ import type { Database } from "./sqlite.ts";
 import { type Actor, requireUi } from "./actor.ts";
 import { creditedArt, isScryfallArtCrop, type CardArt } from "./art.ts";
 import { accountInfo } from "./accounts.ts";
+import { imageKey } from "./image-source.ts";
 import { avatar, chosenArt } from "./profile-art.ts";
 import { withTransaction } from "./db.ts";
 import { ServiceError } from "./errors.ts";
@@ -149,9 +150,10 @@ const CACHE_MS = 24 * 3600_000, CACHE_CARDS = 500;
 export function createArtPrintings(fetchImpl: Fetch = fetch) {
   const cache = new Map<string, { at: number; printings: ArtPrinting[] }>();
   return {
-    async lookup(oracleId: string): Promise<ArtPrinting[]> {
+    async lookup(account: number, oracleId: string): Promise<ArtPrinting[]> {
       if (!UUID.test(oracleId)) throw new ServiceError("That is not a card id", 400);
-      const hit = cache.get(oracleId);
+      const key = account + "/" + oracleId;
+      const hit = cache.get(key);
       if (hit && Date.now() - hit.at < CACHE_MS) return hit.printings;
       const url = `https://api.scryfall.com/cards/search?${new URLSearchParams({ q: `oracleid:${oracleId}`, unique: "art", order: "released", dir: "desc" })}`;
       const down = () => new ServiceError("Scryfall didn't answer. Try again in a moment.", 502);
@@ -166,16 +168,24 @@ export function createArtPrintings(fetchImpl: Fetch = fetch) {
         const face = c.card_faces?.[0];
         const crop = c.image_uris?.art_crop ?? face?.image_uris?.art_crop;
         const artist = (c.image_uris ? c.artist : face?.artist ?? c.artist)?.trim();
-        if ((c.oracle_id ?? face?.oracle_id) !== oracleId || !c.id || !UUID.test(c.id) || !artist || !isScryfallArtCrop(crop)) return [];
+        if ((c.oracle_id ?? face?.oracle_id) !== oracleId || !c.id || !UUID.test(c.id) || !artist || !isScryfallArtCrop(crop) || !imageKey(crop)?.startsWith("art/front/" + c.id + "@")) return [];
         return [{ id: c.id, oracle_id: oracleId, set: String(c.set ?? ""), set_name: String(c.set_name ?? ""), collector_number: String(c.collector_number ?? ""), released_at: String(c.released_at ?? ""), image_art_crop: crop, artist }];
       });
-      cache.delete(oracleId);
-      cache.set(oracleId, { at: Date.now(), printings });
+      cache.delete(key);
+      cache.set(key, { at: Date.now(), printings });
       if (cache.size > CACHE_CARDS) cache.delete(cache.keys().next().value!);
       return printings;
     },
-    cached(oracleId: string): ArtPrinting[] | null {
-      const hit = cache.get(oracleId);
+    offered(account: number, source: string) {
+      for (const [key, hit] of cache) {
+        if (key.startsWith(account + "/") && Date.now() - hit.at < CACHE_MS &&
+            hit.printings.some(p => p.image_art_crop === source)) return true;
+      }
+      return false;
+    },
+    cached(account: number, oracleId: string): ArtPrinting[] | null {
+      const key = account + "/" + oracleId;
+      const hit = cache.get(key);
       return hit && Date.now() - hit.at < CACHE_MS ? hit.printings : null;
     },
   };

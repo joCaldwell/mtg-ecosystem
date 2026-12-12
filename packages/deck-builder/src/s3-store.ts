@@ -1,3 +1,4 @@
+import { Readable } from "node:stream";
 import { createReadStream, statSync } from "node:fs";
 
 export type BucketObject = { Key?: string; LastModified?: Date; Size?: number };
@@ -24,10 +25,23 @@ export async function s3Store(prefix: "BACKUP" | "CARD_IMAGES") {
       const ContentLength = typeof body === "string" ? statSync(body).size : body.length;
       await client.send(new PutObjectCommand({ Bucket, Key, Body, ContentLength, ContentType, IfNoneMatch: replace ? undefined : "*" }));
     },
-    async read(Key: string) {
-      const { Body } = await client.send(new GetObjectCommand({ Bucket, Key }));
-      if (!Body) throw new Error("Missing object body");
-      return Buffer.from(await Body.transformToByteArray());
+    async read(Key: string, limit = 2 * 1024 * 1024) {
+      const signal = AbortSignal.timeout(10_000);
+      const { Body } = await client.send(new GetObjectCommand({ Bucket, Key }), { abortSignal: signal });
+      if (!(Body instanceof Readable)) throw new Error("Missing object body");
+      const chunks: Buffer[] = [];
+      let size = 0;
+      const stop = () => Body.destroy();
+      signal.addEventListener("abort", stop, { once: true });
+      try {
+        for await (const chunk of Body) {
+          size += chunk.length;
+          if (size > limit) throw new Error("Oversized object");
+          chunks.push(chunk);
+        }
+        signal.throwIfAborted();
+        return Buffer.concat(chunks);
+      } finally { signal.removeEventListener("abort", stop); }
     },
     async list() {
       const objects: BucketObject[] = []; let ContinuationToken: string | undefined;

@@ -15,7 +15,7 @@ const identity = { protocol_version: 2, match_id: opening.resume.match_id, engin
 // The producer's exact metadata for this capture, so cards carry their names.
 const presentation = readFileSync(new URL('../../fixtures/foundations-opening/presentation.json', import.meta.url));
 const presentationSha = createHash('sha256').update(presentation).digest('hex');
-// EFFECTS_SHOTS=<dir> saves review screenshots (and lets card art load).
+// EFFECTS_SHOTS=<dir> saves review screenshots.
 const shots = process.env.EFFECTS_SHOTS;
 // Settles transitions and art before each review shot.
 const shoot = async (page: Page, info: TestInfo, name: string) => { if (shots && info.project.name === 'chromium') { await page.waitForTimeout(400); await page.screenshot({ path: `${shots}/${name}.png` }); } };
@@ -55,7 +55,6 @@ async function host(page: Page, effects = true, edit?: (view: Extract<SeatResume
   edit?.(view);
   await page.route('**/client-config.json', route => route.fulfill({ json: { client_config_version: 1, server_origin: 'http://127.0.0.1:18741' } }));
   await page.route(`**/presentation/${presentationSha}.json`, route => route.fulfill({ body: presentation, contentType: 'application/json' }));
-  if (!shots) await page.route('https://cards.scryfall.io/**', route => route.fulfill({ status: 503 }));
   await page.route('**/v1/**', async route => {
     const incoming = route.request(), path = new URL(incoming.url()).pathname;
     if (path.endsWith('/manifest')) { await route.fulfill({ json: { ...identity, profile: opening.profile, decks: [deck, deck, deck, deck], starting_player: 0, catalog } }); return; }

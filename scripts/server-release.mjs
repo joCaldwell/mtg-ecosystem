@@ -53,6 +53,7 @@ const ENGINE_INPUT_PATHS = [
   'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml',
   'packages/game-engine/crates', 'packages/game-engine/tests/fixtures',
   'packages/game-server/Cargo.toml', 'packages/game-server/build.rs', 'packages/game-server/src',
+  'packages/game-server/tools/pool-symbols.json',
   'packages/game-server/tools/client-artifacts.ts', 'packages/game-server/tools/presentation.schema.json',
 ];
 const SDK_INPUT_PATHS = [

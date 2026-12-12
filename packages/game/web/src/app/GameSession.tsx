@@ -15,7 +15,7 @@ export interface GameSessionProps {
   readonly stopped?: string | undefined;
   /** Host transport for the app-selected same-origin game proxy. */
   readonly requestFetch?: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
-  /** Same-origin card image route; without it only public zones show images. */
+  /** The product image route. Standalone tables use text faces. */
   readonly cardImages?: string;
   /** Same-origin token printings route; without it tokens stay bare. */
   readonly tokenPrintings?: string;

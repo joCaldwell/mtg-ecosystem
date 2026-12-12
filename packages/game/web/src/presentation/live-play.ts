@@ -54,24 +54,27 @@ export function printedCards(metadata: PresentationArtifact | null, tokens: Toke
   return printed;
 }
 
-/** Which image a face may show. The product maps every printing to its own
- * origin; a host without one keeps external images to public zones, so a
- * third party never learns a private card from an image request. */
+/** Standalone inspection has no product session or image route. */
 export type CardImages = (url: string, zone: ZoneName) => string | null;
-export const publicZoneImages: CardImages = (url, zone) => zone === 'battlefield' || zone === 'command' || zone === 'stack' ? url : null;
-const SCRYFALL_IMAGE = /^https:\/\/cards\.scryfall\.io\/((?:small|normal|large)\/(?:front|back)\/[0-9a-f]\/[0-9a-f]\/[0-9a-f-]{36}\.jpg(?:\?\d{1,12})?)$/;
+export const textOnlyImages: CardImages = () => null;
+const UUID = '[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}';
+const SCRYFALL_IMAGE = new RegExp(`^https://cards\\.scryfall\\.io/(?:normal|small|large)/(front|back)/([a-f0-9])/([a-f0-9])/(${UUID})\\.jpg\\?(\\d{1,12})$`);
+const PRIVATE_GRID = new RegExp(`^/api/card-images/private/grid/(?:front|back)/${UUID}@\\d{1,12}$`);
 // A same-origin, root-relative path: `/segment/segment`. Absolute URLs,
 // protocol-relative `//host` and `/\host` (browsers read both as a host),
 // queries, fragments and dot segments are refused.
 const OWN_ORIGIN_ROUTE = /^(?:\/(?!\.{1,2}(?:\/|$))[A-Za-z0-9._~-]+)+$/;
 export const isOwnOriginRoute = (route: string): boolean => OWN_ORIGIN_ROUTE.test(route);
-/** Every zone through the host's own-origin image route (deck-builder
- * `/api/card-images`), so no third party learns which cards a seat sees,
- * private hand included. Anything but an exact Scryfall card image stays text,
- * and a route that is not a same-origin path shows every card as text. */
+/** Every zone, log, effect and stack source shares the private namespace.
+ * Native artifacts carry source facts, product token printings are already routed. */
 export function ownOriginImages(route: string): CardImages {
-  if (!isOwnOriginRoute(route)) return () => null;
-  return (url) => { const path = SCRYFALL_IMAGE.exec(url)?.[1]; return path ? `${route}/${path}` : null; };
+  if (route !== '/api/card-images') return textOnlyImages;
+  return url => {
+    if (PRIVATE_GRID.test(url)) return url;
+    const m = SCRYFALL_IMAGE.exec(url);
+    if (!m || m[4]![0] !== m[2] || m[4]![1] !== m[3]) return null;
+    return route + '/private/grid/' + m[1] + '/' + m[4] + '@' + m[5];
+  };
 }
 
 /** Each other player's colour on the table, by player: the seats in view
@@ -98,7 +101,7 @@ export interface LiveTableModel extends PlayTableModel {
   readonly objects: ReadonlyMap<string, PlayCard>;
 }
 
-export function livePlayModel(read: SeatResume, metadata: PresentationArtifact | null, images: CardImages = publicZoneImages, tokens: TokenPrintings = NO_TOKENS): LiveTableModel | null {
+export function livePlayModel(read: SeatResume, metadata: PresentationArtifact | null, images: CardImages = textOnlyImages, tokens: TokenPrintings = NO_TOKENS): LiveTableModel | null {
   if (read.state.status !== 'available') return null;
   if (metadata && metadata.catalog_sha256 !== read.catalog_sha256) throw new Error('Presentation catalog mismatch');
   const { view } = read.state.observation;
@@ -553,7 +556,7 @@ export interface PrintedSource {
  * multi-face card is left out: which face applies is unknown without its
  * object. With no object the zone is unknown too, so the image follows the
  * private-zone rule. */
-export function printedSources(metadata: PresentationArtifact | null, images: CardImages = publicZoneImages, zone: ZoneName = 'hand'): ReadonlyMap<string, PrintedSource> {
+export function printedSources(metadata: PresentationArtifact | null, images: CardImages = textOnlyImages, zone: ZoneName = 'hand'): ReadonlyMap<string, PrintedSource> {
   return new Map((metadata?.cards ?? []).flatMap((card) => {
     const face = card.faces.length === 1 ? card.faces[0] : undefined;
     return face ? [[card.oracle_id, { oracle_id: card.oracle_id, name: face.name, image: face.image_url ? images(face.image_url, zone) : null }] as const] : [];

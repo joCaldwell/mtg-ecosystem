@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after } from "node:test";
 import { createApp } from "../src/app.ts";
-import { cardImageSource, createCardImages } from "../src/card-images.ts";
+import { createCardImages } from "../src/card-images.ts";
 import { OWNER } from "./actors.ts";
 import { testDb } from "./helpers.ts";
 // ---- Public host lifecycle and lease cleanup ----
@@ -12,33 +12,55 @@ import { testDb } from "./helpers.ts";
 // ---- Card image proxy (privacy, caching, bounded JPEG validation, memory budget) ----
 
 const ID = "09ac862f-0a51-44dd-b86f-9412b8218b13";
-const IMG_PATH = `/api/card-images/normal/front/0/9/${ID}.jpg`;
+const IMG_PATH = `/api/card-images/private/grid/front/${ID}@1791578423`;
+const WEBP = Buffer.from("UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA", "base64");
+const reads: string[] = [];
 const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4]);
 
 const upstream: Array<{ url: string; init: RequestInit }> = [];
 let reply: () => Response = () => new Response(JPEG, { headers: { "Content-Type": "image/jpeg" } });
 const db = testDb();
+db.prepare("UPDATE cards SET image_normal = ? WHERE oracle_id='id-forest'").run(`https://cards.scryfall.io/normal/front/0/9/${ID}.jpg?1791578423`);
 let signedIn = true, actorId = OWNER.user_id;
 const app = createApp(db, {
   mode: "local",
   resolveUiActor: () => (signedIn ? { ...OWNER, user_id: actorId } : null),
-  cardImages: { fetch: async (url, init) => { upstream.push({ url, init }); return reply(); } },
+  cardImages: { store: {
+    async read(key) {
+      reads.push(key);
+      if (key.startsWith("art/")) return WEBP;
+      throw Error("Missing");
+    },
+    close() {},
+  }, fetch: async (url, init) => { upstream.push({ url, init }); return reply(); } },
 });
 await new Promise<void>(r => app.server.listen(0, "127.0.0.1", r));
 const base = `http://127.0.0.1:${(app.server.address() as { port: number }).port}`;
 after(async () => { await app.close(); db.close(); });
 
-test("card images allow only exact Scryfall paths, isolate cache per account, reject bad bodies and bound memory", async () => {
-  assert.equal(cardImageSource(IMG_PATH, "?1791578423"), `https://cards.scryfall.io/normal/front/0/9/${ID}.jpg?1791578423`);
-  for (const [p, q] of [
-    [`/api/card-images/normal/front/1/9/${ID}.jpg`, ""], [`/api/card-images/png/front/0/9/${ID}.png`, ""],
-    [`/api/card-images/normal/front/0/9/${ID.toUpperCase()}.jpg`, ""], [`/api/card-images/normal/front/0/9/../${ID}.jpg`, ""],
-    [IMG_PATH, "?x=1"], ["/api/card-images/", ""],
-  ] as const) assert.equal(cardImageSource(p, q), null);
+test("only exact catalog images reach the bucket and public art is immutable", async () => {
+  signedIn = false;
+  const path = IMG_PATH.replace("private/grid", "public/art");
+  const res = await fetch(base + path);
+  assert.equal(res.headers.get("cache-control"), "public, max-age=31536000, immutable");
+  assert.equal(res.headers.get("content-type"), "image/webp");
+  assert.deepEqual(Buffer.from(await res.arrayBuffer()), WEBP);
+  for (const other of [path + "0", path + "?x=1", path.replace("front", "back"), path.replace(ID, ID.toUpperCase()), "/api/card-images/public/catalog/sync.lock"])
+    assert.equal((await fetch(base + other)).status, 404);
+  assert.deepEqual(reads.filter(k => !k.startsWith("catalog/")), [`art/front/${ID}@1791578423`]);
+  assert.equal(upstream.length, 0);
+  assert.equal((await fetch(base + IMG_PATH)).status, 401);
+  signedIn = true;
+  const privateArt = path.replace("/public/", "/private/");
+  assert.equal((await fetch(base + privateArt)).headers.get("cache-control"), "no-store");
+  assert.equal(reads.filter(k => k.startsWith("art/")).length, 2, "public bytes never warm the private cache");
+});
 
+test("a bucket miss falls back per account with bounded downloads and no private browser cache", async () => {
   upstream.length = 0;
-  const first = await fetch(`${base}${IMG_PATH}?1791578423`);
+  const first = await fetch(`${base}${IMG_PATH}`);
   assert.equal(first.status, 200);
+  assert.equal(reads.at(-1), `grid/front/${ID}@1791578423`);
   assert.equal(first.headers.get("content-type"), "image/jpeg");
   assert.equal(first.headers.get("cache-control"), "no-store");
   assert.equal(first.headers.get("x-content-type-options"), "nosniff");
@@ -47,17 +69,16 @@ test("card images allow only exact Scryfall paths, isolate cache per account, re
   assert.equal(upstream[0]!.init.redirect, "error");
   assert.ok(new Headers(upstream[0]!.init.headers).get("user-agent"));
   assert.equal(new Headers(upstream[0]!.init.headers).get("cookie"), null);
-  const head = await fetch(`${base}${IMG_PATH}?1791578423`, { method: "HEAD" });
+  const head = await fetch(`${base}${IMG_PATH}`, { method: "HEAD" });
   assert.equal(head.status, 200);
   assert.equal(head.headers.get("content-length"), String(JPEG.length));
   assert.equal(upstream.length, 1, "cached for same account");
   actorId = 99;
-  assert.equal((await fetch(`${base}${IMG_PATH}?1791578423`)).status, 200);
+  assert.equal((await fetch(`${base}${IMG_PATH}`)).status, 200);
   assert.equal(upstream.length, 2, "isolated cache for other account");
   actorId = OWNER.user_id;
-  signedIn = false; assert.equal((await fetch(`${base}${IMG_PATH}?1791578423`)).status, 401); signedIn = true;
+  signedIn = false; assert.equal((await fetch(`${base}${IMG_PATH}`)).status, 401); signedIn = true;
   assert.equal((await fetch(`${base}${IMG_PATH}`, { method: "POST" })).status, 405);
-  assert.equal((await fetch(`${base}/api/card-images/normal/front/1/9/${ID}.jpg`)).status, 404);
 
   const badCases: Array<() => Response> = [
     () => new Response("<html>", { headers: { "Content-Type": "text/html" } }),
@@ -67,24 +88,24 @@ test("card images allow only exact Scryfall paths, isolate cache per account, re
     () => { throw new Error("offline"); },
   ];
   for (const [i, make] of badCases.entries()) {
-    reply = make; upstream.length = 0;
-    const res = await fetch(`${base}${IMG_PATH}?${i + 1}`);
+    actorId = 100 + i; reply = make; upstream.length = 0;
+    const res = await fetch(`${base}${IMG_PATH}`);
     assert.equal(res.status, 502);
     assert.equal(res.headers.get("cache-control"), "no-store");
-    await fetch(`${base}${IMG_PATH}?${i + 1}`);
+    await fetch(`${base}${IMG_PATH}`);
     assert.equal(upstream.length, 2, "not cached");
   }
 
   // In-flight memory budget
   const release: Array<() => void> = [];
-  const images = createCardImages({
+  const images = createCardImages(db, async work => work(), () => false, {
     cacheBytes: 4 * 1024 * 1024,
     fetch: () => new Promise(resolve => release.push(() => resolve(new Response(JPEG, { headers: { "Content-Type": "image/jpeg" } })))),
   });
   const serve = (v: number) => {
     const out = { status: 0, headers: {} as Record<string, string> };
     const res = { setHeader: (k: string, val: string) => { out.headers[k] = val; }, writeHead: (s: number, h: Record<string, string>) => { out.status = s; Object.assign(out.headers, h); }, end: () => {} };
-    return images.serve({ method: "GET" } as never, res as never, new URL(`http://x${IMG_PATH}?${v}`), "1").then(() => out);
+    return images.serve({ method: "GET" } as never, res as never, new URL(`http://x${IMG_PATH}`), v).then(() => out);
   };
   const f1 = serve(1), f2 = serve(2);
   const full = await serve(3);

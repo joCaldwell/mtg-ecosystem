@@ -60,7 +60,6 @@ test('a published lost call queues beside its source or under the seat strip', a
     client_config_version: 1, server_origin: 'http://127.0.0.1:18741',
   } }));
   await page.route(`**/presentation/${digest}.json`, (route) => route.fulfill({ body: presentation, contentType: 'application/json' }));
-  if (!shots) await page.route('https://cards.scryfall.io/**', (route) => route.fulfill({ status: 503 }));
   await page.route('**/v1/**', (route) => {
     const url = new URL(route.request().url()), path = url.pathname;
     if (path.endsWith('/manifest')) return route.fulfill({ json: {
@@ -97,7 +96,7 @@ test('a published lost call queues beside its source or under the seat strip', a
   await expect(panel.getByText('Tails', { exact: true })).toBeVisible();
   await expect(panel.getByText('called heads', { exact: true })).toBeVisible();
   await expect(panel.getByText('Lost', { exact: true })).toBeVisible();
-  await expect(panel.locator('img')).toHaveAttribute('src', card.image_uris.normal);
+  await expect(panel.locator('img')).toHaveCount(0);
   await expect(page.getByRole('status').filter({ hasText: 'Mana Crypt, Seat 2, Tails, called heads, Lost' })).toHaveCount(1);
   const source = page.locator(`[data-play-field] [data-play-id="${handle}"]`);
   const sourceBox = await source.boundingBox(), panelBox = await panel.boundingBox();

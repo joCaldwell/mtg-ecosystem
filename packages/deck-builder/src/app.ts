@@ -95,7 +95,8 @@ import { answerInvite, createLink, createPlaygroup, createPost, deletePost, invi
 import { linkPreview, withPreview } from "./preview.ts";
 import { readPlaytest, startPlaytest, changePlaytest, savePlaytestUi, saveObservation, tableCard } from "./playtest/service.ts";
 import { logging } from "./logging.ts";
-import { CARD_IMAGE_ROUTE, createCardImages, type CardImageOptions } from "./card-images.ts";
+import { CARD_IMAGE_ROUTE, imagePath } from "./image-source.ts";
+import { createCardImages, type CardImageOptions } from "./card-images.ts";
 
 export const APP_VERSION = "2.0.0";
 const WEB_DIST = join(PKG_ROOT, "web", "dist");
@@ -196,7 +197,6 @@ export function createApp(db: Database, opts: AppOptions = {}) {
   const mode = opts.mode ?? getMode();
   const auth = mode === "hosted" ? opts.auth ?? (process.env.BETTER_AUTH_SECRET ? createHostedAuth(db) : undefined) : undefined;
   const rateLimit = createRateLimiter();
-  const cardImages = createCardImages(opts.cardImages);
   const artPrintings = createArtPrintings(opts.scryfallFetch);
   const resolveActor = opts.resolveUiActor ?? ((req:IncomingMessage, requestMode:Mode) => resolveUiActor(req,requestMode,auth));
   const routes: Array<{ method: string; pattern: RegExp; handler: PublicHandler; mutates: boolean; anonymous: boolean }> = [];
@@ -226,7 +226,7 @@ export function createApp(db: Database, opts: AppOptions = {}) {
     route("GET", /^\/api\/account$/, actor => accountInfo(db, actor));
     route("PATCH", /^\/api\/account\/handle$/, (actor,_p,body) => chooseHandle(db,actor,String(body.handle ?? "")));
     // Profile art must be a printing the lookup below offered; saving reads only its cache.
-    route("PATCH", /^\/api\/account\/profile$/, (actor,_p,body) => updateProfile(db,actor,body,id => artPrintings.cached(id)));
+    route("PATCH", /^\/api\/account\/profile$/, (actor,_p,body) => updateProfile(db,actor,body,id => artPrintings.cached(actor.user_id, id)));
     route("GET", /^\/api\/account\/export$/, actor => exportAccount(db,actor));
     route("DELETE", /^\/api\/account$/, (actor,_p,body) => {
       deleteAccount(db,actor,String(body.handle ?? ""));
@@ -788,12 +788,23 @@ export function createApp(db: Database, opts: AppOptions = {}) {
 
   const gate=databaseGate(db);
   const withDatabase = <T>(work:()=>T|Promise<T>):Promise<T> => mode === "hosted" ? gate.run(work) : Promise.resolve(work());
+  const cardImages = createCardImages(db, withDatabase, artPrintings.offered, opts.cardImages);
   const server: Server = createServer((req, res) => logging.request(req, res, async () => {
     securityHeaders(res,mode);
     if(mode === "hosted")res.setHeader("Cache-Control","no-store");
     const url = new URL(req.url ?? "/", "http://127.0.0.1");
-    const json = (status: number, data: unknown) => {
-      const body = JSON.stringify(data);
+    // Only project browser card fields. Native presentation bytes, stored
+    // snapshots, agent responses and idempotency records keep source facts.
+    let backdrop: ReturnType<typeof visitBackdrop> = null;
+    const json = (status: number, data: unknown, publicImages = false) => {
+      const body = JSON.stringify(data, function (field, value) {
+        if (typeof value !== "string" || !field.startsWith("image_")) return value;
+        switch (field) {
+          case "image_normal": case "image_small": case "image_back": case "image_art_crop":
+            return imagePath(value, publicImages || this === backdrop ? "public" : "private");
+          default: return value;
+        }
+      });
       const playtest = PLAYTEST_PATH.test(url.pathname), packed = playtest ? compressed(req, body) : null;
       if (!packed) {
         res.writeHead(status, { "Content-Type": "application/json", ...(playtest ? { Vary: "Accept-Encoding" } : {}) });
@@ -859,15 +870,14 @@ export function createApp(db: Database, opts: AppOptions = {}) {
         if (serveStatic(url.pathname, res, null, req)) return;
         return json(404, { error: `Not found: ${req.method} ${url.pathname}` });
       }
-      // Own-origin card art for signed-in players: the browser never asks a
-      // third party for the cards it shows, private hand cards included.
-      // No database work, so it stays outside the SQL reservation.
+      // The image service takes a short database reservation for catalog
+      // membership only. No bucket or upstream read holds the gate.
       if (url.pathname.startsWith(CARD_IMAGE_ROUTE)) {
         const actor = await resolveActor(req, mode);
         logging.actor(actor);
-        if (mode === "hosted") rateLimit(actor ? "card_image" : "unauthenticated", actor ? String(actor.user_id) : clientIp(req));
-        if (!actor) return json(401, { error: "Sign in is required" });
-        return await cardImages.serve(req, res, url, String(actor.user_id));
+        res.setHeader("Cache-Control", "no-store");
+        if (mode === "hosted") rateLimit("card_image", actor ? String(actor.user_id) : "ip/" + ipBucket(clientIp(req)));
+        return await cardImages.serve(req, res, url, actor?.via === "ui" ? actor.user_id : null);
       }
       // Profile art printings come from Scryfall (profiles.ts); the wait stays
       // outside the SQL reservation. Signed-in people in the app only.
@@ -878,7 +888,10 @@ export function createApp(db: Database, opts: AppOptions = {}) {
         if (!actor) return json(401, { error: "Sign in is required" });
         rateLimit("ui", String(actor.user_id));
         if (actor.via !== "ui") return json(403, { error: "Profile art is chosen in the app" });
-        return json(200, { printings: await artPrintings.lookup(printings[1]!) });
+        const id = printings[1]!;
+        if (!await withDatabase(() => db.prepare("SELECT 1 FROM cards WHERE oracle_id = ?").get(id)))
+          return json(404, { error: "Card not found" });
+        return json(200, { printings: await artPrintings.lookup(actor.user_id, id) });
       }
       // Coordinator owns short reentrant SQL reservations. Native I/O must
       // never run under the HTTP handler's database reservation.
@@ -901,7 +914,8 @@ export function createApp(db: Database, opts: AppOptions = {}) {
         logging.actor(sessionActor);
         const providers = [process.env.DISCORD_CLIENT_ID && process.env.DISCORD_CLIENT_SECRET ? "discord" : null, process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET ? "google" : null].filter(Boolean);
         if (mode === "hosted" && !sessionActor) rateLimit("unauthenticated",clientIp(req));
-        return json(200,{mode,providers,backdrop:visitBackdrop(db),legal:auth?.legal ?? null,invites_required:auth?.invitesRequired ?? true,claim_open:!sessionActor && !!auth?.claimsEnabled && !!db.prepare("SELECT 1 FROM users WHERE id=1 AND auth_id IS NULL").get(),
+        backdrop = visitBackdrop(db);
+        return json(200,{mode,providers,backdrop,legal:auth?.legal ?? null,invites_required:auth?.invitesRequired ?? true,claim_open:!sessionActor && !!auth?.claimsEnabled && !!db.prepare("SELECT 1 FROM users WHERE id=1 AND auth_id IS NULL").get(),
           user:sessionActor ? accountInfo(db,sessionActor) : null,
           ...(mode === "hosted" && sessionActor ? { ui_request_budget: { count: LIMITS.ui.count, window_ms: LIMITS.ui.window } } : {}),
         });
@@ -990,7 +1004,9 @@ export function createApp(db: Database, opts: AppOptions = {}) {
           global_resources: outcome?.command.global_resources,
           ...(outcome?.command.deck_ids.length ? { deck_ids: outcome.command.deck_ids } : target ? { deck_id: Number(target) } : {}),
         });
-        return json(200, result);
+        // Even a public profile or shared deck can include extra material
+        // for a signed-in owner or moderator. Browse is always public.
+        return json(200, result, r.anonymous && (!actor || url.pathname === "/api/public/decks"));
       }
       if ((req.method === "GET" || req.method === "HEAD") && !url.pathname.startsWith("/api/") && serveStatic(url.pathname, res, actor, req))
         return;
@@ -1042,6 +1058,7 @@ export function createApp(db: Database, opts: AppOptions = {}) {
     close: async () => {
       await application?.close();
       await agents.close();
+      await cardImages.close();
       await new Promise<void>((resolve) => {
         for (const responses of listeners.values()) for (const res of responses) res.end();
         server.close(() => resolve());

@@ -25,6 +25,8 @@ npm run images:seed -- --dry-run
 npm run images:seed -- --upload
 ```
 
+Run `node scripts/vendor-symbols.mjs` to refetch Scryfall mana SVGs. Review and commit the drawings, asset prefix and native pool pins together.
+
 ### Database restore
 
 ```sh
