@@ -90,6 +90,15 @@ pub enum KeywordAction {
     Surveil,
     Explore,
     Connive,
+    /// CR 701.54d: completed even if no selection was possible.
+    Tempt,
+}
+
+impl KeywordAction {
+    /// CR 701.54a: the action itself chooses an object, when one can be.
+    pub fn chooses_object(self) -> bool {
+        self == Self::Tempt
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -279,6 +288,8 @@ pub enum EventPattern {
         #[serde(default, skip_serializing_if = "Pred::is_empty")]
         card: Pred,
     },
+    /// CR 705.2: only the flipper wins or loses a called flip.
+    CoinFlip { player: PlayerExpr, won: bool },
     /// CR 701.25c-d: a player completes a keyword action, once the process
     /// completes even if some or all of it was impossible. An instruction
     /// of 0 is no event.
@@ -435,6 +446,7 @@ impl EventPattern {
             Self::StepBegins { .. }
             | Self::Draws { .. }
             | Self::GainsLife { .. }
+            | Self::CoinFlip { .. }
             | Self::KeywordAction {
                 subject: ActionSubject::Player(_),
                 ..
@@ -524,6 +536,7 @@ impl EventPattern {
             | Self::Sacrifices { .. }
             | Self::Discards { .. }
             | Self::Mills { .. }
+            | Self::CoinFlip { .. }
             | Self::KeywordAction { .. }
             | Self::LandPlayed { .. }
             | Self::Moves { .. }
@@ -572,6 +585,7 @@ impl EventPattern {
             Self::Sacrifices { .. } => "sacrifices",
             Self::Discards { .. } => "discards",
             Self::Mills { .. } => "mills",
+            Self::CoinFlip { .. } => "coin_flip",
             Self::KeywordAction { .. } => "keyword_action",
             Self::LandPlayed { .. } => "land_played",
             Self::Moves { .. } => "moves",
@@ -684,6 +698,15 @@ impl EventPattern {
 
     /// CR 603.2c: each alternative must supply the exact role read by
     /// the body. A source-keyed damage group has one dealer.
+    /// CR 701.54d: the role is bound only when the action actually chose
+    /// an object; a condition reads it absent as unsatisfied.
+    pub fn may_supply_object(&self, role: EventObjectRole) -> bool {
+        role == EventObjectRole::Chosen
+            && self.alternatives().all(|event| {
+                matches!(event, Self::KeywordAction { action, .. } if action.chooses_object())
+            })
+    }
+
     pub fn supplies_object(&self, role: EventObjectRole) -> bool {
         self.alternatives().all(|event| match event {
             Self::Grouped {
@@ -901,6 +924,7 @@ impl EventPattern {
             Self::StepBegins { .. }
             | Self::Draws { .. }
             | Self::GainsLife { .. }
+            | Self::CoinFlip { .. }
             | Self::KeywordAction {
                 subject: ActionSubject::Player(_),
                 ..
@@ -1356,7 +1380,16 @@ fn check_event_branches(
         _ => {}
     }
     if let EventPattern::KeywordAction { subject, action } = pattern
-        && matches!(subject, ActionSubject::Player(_)) != (*action == KeywordAction::Surveil)
+        && (!matches!(
+            (subject, action),
+            (
+                ActionSubject::Player(_),
+                KeywordAction::Surveil | KeywordAction::Tempt
+            ) | (
+                ActionSubject::Object(_),
+                KeywordAction::Connive | KeywordAction::Explore
+            )
+        ))
     {
         return Err(KirError::Scope("keyword action subject".into()));
     }
@@ -1375,6 +1408,7 @@ fn check_event_branches(
         | EventPattern::Sacrifices { player, .. }
         | EventPattern::Discards { player, .. }
         | EventPattern::Mills { player, .. }
+        | EventPattern::CoinFlip { player, .. }
         | EventPattern::KeywordAction {
             subject: ActionSubject::Player(player),
             ..
@@ -1535,7 +1569,12 @@ fn check_event_branches(
                 | EventPattern::BecomesBlocked { .. }
                 | EventPattern::BlockingPair { .. }
         ) && any_atom(object, &|a| {
-            matches!(a, Atom::Designated { .. } | Atom::Tapped | Atom::Untapped)
+            matches!(a, Atom::Tapped | Atom::Untapped)
+                || (matches!(a, Atom::Designated { .. })
+                    && !matches!(
+                        pattern,
+                        EventPattern::Attacks { .. } | EventPattern::BlockingPair { .. }
+                    ))
         }) {
             return Err(KirError::Unaudited("event status atom".into()));
         }

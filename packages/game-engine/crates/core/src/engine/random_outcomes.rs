@@ -90,12 +90,31 @@ impl RulesTxn {
 
 #[inline]
 fn record_coin_flip(txn: &mut RulesTxn, player: PlayerId, coin: FlippedCoin) -> Result<(), String> {
-    record_random_outcome(txn, player, RecordedOutcome::Coin { coins: vec![coin] })
+    let won = coin.won;
+    let outcome = record_random_outcome(txn, player, RecordedOutcome::Coin { coins: vec![coin] })?;
+    // CR 705.2: a heads/tails instruction has no winner or loser.
+    if let Some(won) = won {
+        txn.collect_flip_triggers(outcome, player, won)?;
+    }
+    Ok(())
+}
+
+/// CR 705.2: check a pending trigger against its own retained flip.
+pub(super) fn matches_flip(txn: &RulesTxn, id: u64, player: PlayerId, won: bool) -> bool {
+    let outcomes = &txn.state.rules.random_outcomes;
+    outcomes
+        .binary_search_by_key(&id, |row| row.id)
+        .is_ok_and(|i| {
+            let row = &outcomes[i];
+            row.player == player
+                && matches!(&row.outcome, RecordedOutcome::Coin { coins }
+            if matches!(coins.as_slice(), [coin] if coin.won == Some(won)))
+        })
 }
 
 #[inline]
 fn record_die_roll(txn: &mut RulesTxn, player: PlayerId, die: RolledDie) -> Result<(), String> {
-    record_random_outcome(txn, player, RecordedOutcome::Dice { dice: vec![die] })
+    record_random_outcome(txn, player, RecordedOutcome::Dice { dice: vec![die] }).map(drop)
 }
 
 /// The resolving instruction's source as each seat is permitted to know it
@@ -132,7 +151,7 @@ fn record_random_outcome(
     txn: &mut RulesTxn,
     player: PlayerId,
     outcome: RecordedOutcome,
-) -> Result<(), String> {
+) -> Result<u64, String> {
     let source = capture_source(txn)?;
     let rules = txn.rules_mut();
     let id = rules.next_random_outcome;
@@ -145,7 +164,7 @@ fn record_random_outcome(
         source,
         outcome,
     });
-    Ok(())
+    Ok(id)
 }
 
 fn retire_random_outcomes(txn: &mut RulesTxn, number: u64) {

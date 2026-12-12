@@ -14,13 +14,13 @@
 //!             `hyb <W|U|B|R|G|life|2>,...`, `col <W|U|B|R|G>`, `cols <W,U,...>`,
 //!             `pick <i1,i2|->`, `pickc <c1,c2|->`, `pickp <s1,...>`, `ctype <Type>`, `mode <i1,...>`,
 //!             `order <i1,...>`, `orderc <c1,...>`, `inst <i>`, `add_cost <i|->`
-//!   Stepping: `pass [N]`, `choice`, `to <Step>`, `to_main <s>`, `to_turn <s>`, `to_choice`,
+//!   Stepping: `pass [N]`, `choice`, `to <Step>`, `to_main <s>`, `to_turn <s>`, `to_choice`, `to_pending`,
 //!             `atk <c>-><seat>,...|-`, `blk <b>-><a|->,...|-`, `dmg_dist <c>=<N>,...`,
 //!             `settle`, `settle_stack`, `settle_order`, `next_turn`, `concede <s>`, `restore`, `recover`,
 //!             `chk <expectation>`
 //!
 //! Expectations (`;` separated; `<c>` may be a card id or `T0`/`T-1` for tokens):
-//!   `life <s>=<N>`, `poison <s>=<N>`, `zone <c>=<B|H0..H3|G0..G3|L0..L3|C0..C3|E|S|gone>`, `pt <c>=<P>/<T>`,
+//!   `life <s>=<N>`, `poison|energy <s>=<N>`, `zone <c>=<B|H0..H3|G0..G3|L0..L3|C0..C3|E|S|gone>`, `pt <c>=<P>/<T>`,
 //!   `ctr <c>:<kind>=<N>`, `tap <c>=<y|n>`, `dmg <c>=<N>`, `ctrl <c>=<s>`, `inc <c>=<N>`,
 //!   `attach <c>=<t|p0|->`, `phased <c>=<y|n>`, `hand <s>=<N>`, `gy <s>=<N>`, `lib <s>=<N>`, `exile=<N>`,
 //!   `stack=<N>`, `triggers=<N>`, `tok <s>[:<Name>]=<N>`, `kw <c>=<k1,k2|->`, `has_kw <c>=<k>`, `no_kw <c>=<k>`,
@@ -899,6 +899,22 @@ fn run_cmd(g: &mut Game, raw: &str) {
         }
         "req" => _ = g.req(),
         "choice" => _ = g.next_choice(),
+        // Stop before trigger placement, even mid-instruction.
+        "to_pending" => {
+            for _ in 0..128 {
+                if !g.state.rules.pending_triggers.is_empty() {
+                    return;
+                }
+                match g.advance(Budget::new(1)) {
+                    Advance::Suspended { .. } => {}
+                    Advance::AwaitingDecision(d) if d.reason == Reason::Priority => {
+                        g.reply(&d, d.pass())
+                    }
+                    other => panic!("unexpected advance {other:?}"),
+                }
+            }
+            panic!("missing pending triggers");
+        }
         "to_choice" => {
             advance_auto(g, |_, d| {
                 !matches!(
@@ -1049,13 +1065,14 @@ fn check_one(g: &Game, raw: &str) {
             let seat = parse_u8(arg);
             assert_eq!(g.life(seat), Quantity::from(parse_i64(rhs)), "{raw}");
         }
-        "poison" => {
-            let seat = usize::from(parse_u8(arg));
-            assert_eq!(
-                g.state.rules.players[seat].poison_counters,
-                Quantity::from(parse_i64(rhs)),
-                "{raw}"
-            );
+        "poison" | "energy" => {
+            let player = &g.state.rules.players[usize::from(parse_u8(arg))];
+            let balance = if key == "energy" {
+                &player.energy_counters
+            } else {
+                &player.poison_counters
+            };
+            assert_eq!(*balance, Quantity::from(parse_i64(rhs)), "{raw}");
         }
         "zone" => {
             let card = resolve_card(g, arg);

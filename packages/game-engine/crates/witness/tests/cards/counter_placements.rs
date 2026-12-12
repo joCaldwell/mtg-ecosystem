@@ -16,18 +16,8 @@ fn zenith_game(watcher: &str, card: &str) -> Game {
             "0H Black Sun's Zenith; 0B Swamp*3; 0B {card}; 0B Doubling Season; 0B Colossal Dreadmaw; 1B Colossal Dreadmaw; 0H Unsummon; 0B Island; libs Island*2"
         ),
     );
-    exec(&mut g, "cast 0; x 1; pay 1..=3");
-    for _ in 0..128 {
-        if !g.state.rules.pending_triggers.is_empty() {
-            return g;
-        }
-        match g.advance(Budget::new(1)) {
-            Advance::Suspended { .. } => {}
-            Advance::AwaitingDecision(d) if d.reason == Reason::Priority => exec(&mut g, "pass"),
-            o => panic!("unexpected {o:?}"),
-        }
-    }
-    panic!("missing pending triggers");
+    exec(&mut g, "cast 0; x 1; pay 1..=3; to_pending");
+    g
 }
 
 fn token_counts(g: &Game) -> Vec<u32> {

@@ -221,6 +221,9 @@ enum Stage {
     #[default]
     Run,
     AwaitProcedure,
+    FinishPlayerAction {
+        chosen: Option<ObjectId>,
+    },
     FinishAction {
         binding: Box<ActionBinding>,
     },
@@ -270,8 +273,8 @@ enum AskKind {
     ObjectPayment {
         payer: PlayerId,
     },
-    #[serde(rename = "life")]
-    PayLife {
+    #[serde(rename = "scalar_payment")]
+    ScalarPayment {
         payer: PlayerId,
         amount: Quantity,
     },
@@ -336,7 +339,15 @@ where
 
 impl Task {
     fn participant(&self, txn: &RulesTxn) -> Result<ActionBinding, String> {
-        let (Node::Perform { object, action, .. }, _) = txn.node_at(self)? else {
+        let (
+            Node::Perform {
+                participant: object,
+                action,
+                ..
+            },
+            _,
+        ) = txn.node_at(self)?
+        else {
             return Err("missing keyword action node".into());
         };
         let entry = txn.entry(txn.kernel_root()?.stack_id)?;
@@ -368,6 +379,25 @@ impl Task {
     }
 
     pub(in crate::engine) fn completion(&self, txn: &RulesTxn) -> Result<CompletedAction, String> {
+        if let Stage::FinishPlayerAction { chosen } = self.stage {
+            let (
+                Node::Perform {
+                    participant: Ref::Controller { .. },
+                    action: action @ mtg_contracts::kir::KeywordAction::Tempt,
+                    ..
+                },
+                _,
+            ) = txn.node_at(self)?
+            else {
+                return Err("missing player action".into());
+            };
+            return Ok(CompletedAction::Player {
+                origin: txn.step_instance(self)?,
+                player: txn.entry(txn.kernel_root()?.stack_id)?.controller,
+                action: *action,
+                chosen,
+            });
+        }
         let binding = self
             .pending_action()
             .ok_or("missing pending keyword action")?;
@@ -388,7 +418,7 @@ impl Task {
                 _ => None,
             })
             .collect();
-        Ok(CompletedAction {
+        Ok(CompletedAction::Object {
             binding: binding.clone(),
             placements,
         })
@@ -624,6 +654,7 @@ impl Task {
             Stage::Step(StepProgress::Moves { controller, .. }) => controller,
             Stage::Run
             | Stage::FinishAction { .. }
+            | Stage::FinishPlayerAction { .. }
             | Stage::AwaitProcedure
             | Stage::Complete { .. }
             | Stage::Step(_)
@@ -635,7 +666,7 @@ impl Task {
             | Stage::Ask(AskKind::PickPlayers { chooser, .. }) => Some(chooser),
             Stage::Ask(AskKind::OptionalDraws { ref remaining, .. })
             | Stage::Ask(AskKind::Vote { ref remaining, .. }) => remaining.first().copied(),
-            Stage::Ask(AskKind::PayLife { payer, .. })
+            Stage::Ask(AskKind::ScalarPayment { payer, .. })
             | Stage::Ask(AskKind::ObjectPayment { payer }) => Some(payer),
         }
     }

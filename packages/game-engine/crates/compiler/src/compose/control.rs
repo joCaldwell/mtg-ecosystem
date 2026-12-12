@@ -2018,6 +2018,7 @@ fn payment(costs: &[ast::Cost], x: Option<kir::Amount>) -> Result<ResolutionCost
                 }
             })
         }
+        ast::Cost::Energy(pay) if x.is_none() => super::costs::energy(pay),
         ast::Cost::PayLife(life) if life.multiplier.is_none() => Ok(ResolutionCost::PayLife {
             amount: kir::Amount::Fixed {
                 value: fixed_positive_amount(&life.amount)?,
@@ -2532,7 +2533,9 @@ pub(super) fn keeps_objects(node: &Node) -> bool {
         Node::UnlessPays { payment, node, .. } | Node::IfPays { payment, node, .. } => {
             matches!(
                 payment,
-                ResolutionCost::Mana { .. } | ResolutionCost::PayLife { .. }
+                ResolutionCost::Mana { .. }
+                    | ResolutionCost::PayLife { .. }
+                    | ResolutionCost::RemovePlayerCounters { .. }
             ) && keeps_objects(node)
         }
         _ => false,
@@ -2615,6 +2618,7 @@ fn may_move(node: &Node) -> bool {
             ResolutionCost::Mana { .. }
             | ResolutionCost::TapSource
             | ResolutionCost::PayLife { .. }
+            | ResolutionCost::RemovePlayerCounters { .. }
             | ResolutionCost::RemoveSourceCounters { .. }
             | ResolutionCost::PlaceCounters { .. }
             | ResolutionCost::Loyalty { .. } => false,

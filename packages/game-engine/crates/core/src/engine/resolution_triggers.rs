@@ -34,6 +34,10 @@ enum CreatorProgram {
         grant: ability_layers::GrantKey,
         key: copiable_identity::ValuesKey,
     },
+    Emblem {
+        grant: emblems::Emblem,
+        index: u32,
+    },
     Triggered {
         index: u32,
     },
@@ -83,8 +87,17 @@ struct Firing {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+enum Origin {
+    Card(Box<ObjectBefore>),
+    // CR 603.7e, 800.4a: retain the actual event and its match proof even
+    // after the live command-zone grant has left with its owner.
+    Emblem(Box<StackKind>),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ResolutionTrigger {
-    source: ObjectId,
+    origin: Origin,
     /// CR 113.7a, 712.15: the values whose program created this trigger.
     source_key: copiable_identity::ValuesKey,
     /// CR 701.27g: the source's transform count when this trigger was
@@ -102,7 +115,6 @@ pub struct ResolutionTrigger {
     step: TurnStep,
     turn_owner: PlayerId,
     controller_upkeeps: u64,
-    source_facts: ObjectBefore,
     capture: Option<Capture>,
     firing: Option<Firing>,
     retired: bool,
@@ -125,8 +137,24 @@ fn began_since(turn: &TurnState, from: Option<(usize, TurnStep)>, step: TurnStep
 }
 
 impl ResolutionTrigger {
-    pub(super) fn source(&self) -> ObjectId {
-        self.source
+    fn facts(&self) -> Option<&ObjectBefore> {
+        match &self.origin {
+            Origin::Card(facts) => Some(facts),
+            Origin::Emblem(_) => None,
+        }
+    }
+    pub(super) fn source(&self) -> Option<ObjectId> {
+        self.facts().map(|facts| facts.object)
+    }
+    fn card_source(&self) -> Result<ObjectId, String> {
+        self.source()
+            .ok_or_else(|| "expected card-origin trigger".into())
+    }
+    pub(super) fn emblem(&self) -> Option<(emblems::Emblem, u32)> {
+        match self.creator_program {
+            CreatorProgram::Emblem { grant, index } => Some((grant, index)),
+            _ => None,
+        }
     }
 }
 
@@ -158,6 +186,13 @@ impl CreatorProgram {
                 ability: EffectiveTriggerAbility::Intrinsic { index },
                 ..
             } => Ok(Self::Triggered { index }),
+            StackKind::Triggered {
+                ability: EffectiveTriggerAbility::Emblem { emblem, index },
+                ..
+            } => Ok(Self::Emblem {
+                grant: emblem,
+                index,
+            }),
             StackKind::Triggered { .. } => Err("a resolution trigger cannot create another".into()),
         }
     }
@@ -188,6 +223,14 @@ impl CreatorProgram {
                 .map(|a| &a.program),
             Self::Triggered { index } => {
                 definition.triggered.get(index as usize).map(|a| &a.program)
+            }
+            Self::Emblem { grant, index } => {
+                let (_, kir::Verb::CreateEmblem { triggered, .. }) =
+                    *definition.grant_steps().get(grant.step as usize)?
+                else {
+                    return None;
+                };
+                Some(&triggered.get(index as usize)?.program)
             }
             Self::PermanentCompletion => None,
             Self::OpeningHand => match &definition.opening_hand_action {
@@ -322,8 +365,8 @@ impl ResolutionTrigger {
     }
 
     pub(super) fn refresh_source(&mut self, facts: &ObjectBefore) {
-        if self.source == facts.object && self.firing.is_none() && !self.retired {
-            self.source_facts = facts.clone();
+        if self.source() == Some(facts.object) && self.firing.is_none() && !self.retired {
+            self.origin = Origin::Card(Box::new(facts.clone()));
         }
     }
 }
@@ -619,13 +662,23 @@ fn register_resolution_trigger(
     }
     // CR 608.2h, 702.26b: use the creating invocation's last-known
     // appearance when its source has left or phased out.
-    let source_facts = txn.source_facts(entry)?;
+    let creator_program = CreatorProgram::of(txn, entry)?;
+    let (origin, source_key, source_transforms) = match creator_program {
+        CreatorProgram::Emblem { grant, .. } => {
+            (Origin::Emblem(Box::new(entry.kind.clone())), grant.face, 0)
+        }
+        _ => (
+            Origin::Card(Box::new(txn.source_facts(entry)?)),
+            entry.program_key()?,
+            txn.current(entry.source_id()?).map_or(0, |o| o.transforms),
+        ),
+    };
     let row = ResolutionTrigger {
-        source: entry.source_id()?,
-        source_key: entry.program_key()?,
-        source_transforms: txn.current(entry.source_id()?).map_or(0, |o| o.transforms),
+        origin,
+        source_key,
+        source_transforms,
         controller: entry.controller,
-        creator_program: CreatorProgram::of(txn, entry)?,
+        creator_program,
         cursor: frame.cursor,
         first_batch: txn.state.rules.next_batch_id,
         turn: txn.state.rules.turn.number,
@@ -633,7 +686,6 @@ fn register_resolution_trigger(
         step: txn.state.rules.turn.step,
         turn_owner: txn.state.rules.turn_owner,
         controller_upkeeps: txn.state.rules.players[usize::from(entry.controller.0)].upkeeps,
-        source_facts,
         capture,
         firing: None,
         retired: false,
@@ -674,7 +726,6 @@ fn register_permanent_completion(
     // admission fence's sole static exception. The resolved spell and its
     // controller supply the delayed ability's source and controller.
     let row = ResolutionTrigger {
-        source: source_facts.object,
         source_key: copiable_identity::ValuesKey::of_spell(source_facts.object),
         source_transforms: 0,
         controller,
@@ -690,7 +741,7 @@ fn register_permanent_completion(
             target: source_facts.object,
             actual: movement,
         }),
-        source_facts,
+        origin: Origin::Card(Box::new(source_facts)),
         firing: None,
         retired: false,
     };
@@ -719,7 +770,6 @@ fn reveal_opening_hand_card(
     txn.rules_mut().next_stack_id = creator.0.checked_add(1).ok_or("stack ID resource limit")?;
     let source_facts = txn.object_before(object)?;
     let row = ResolutionTrigger {
-        source: object,
         source_key: txn.values_key(object)?,
         source_transforms: source_facts.transforms,
         controller: player,
@@ -731,7 +781,7 @@ fn reveal_opening_hand_card(
         step: txn.state.rules.turn.step,
         turn_owner: txn.state.rules.turn_owner,
         controller_upkeeps: txn.state.rules.players[usize::from(player.0)].upkeeps,
-        source_facts,
+        origin: Origin::Card(Box::new(source_facts)),
         capture: None,
         firing: None,
         retired: false,
@@ -741,11 +791,9 @@ fn reveal_opening_hand_card(
     Ok(())
 }
 fn opening_hand_revealed(txn: &RulesTxn, object: ObjectId) -> bool {
-    txn.state
-        .rules
-        .resolution_triggers
-        .values()
-        .any(|row| row.creator_program == CreatorProgram::OpeningHand && row.source == object)
+    txn.state.rules.resolution_triggers.values().any(|row| {
+        row.creator_program == CreatorProgram::OpeningHand && row.source() == Some(object)
+    })
 }
 fn stamp_opening_hand_turn_owner(txn: &mut RulesTxn, owner: PlayerId) {
     for row in txn.rules_mut().resolution_triggers.values_mut() {
@@ -1075,7 +1123,7 @@ fn validate_exile_capture(
             txn,
             creator,
             index,
-            row.source,
+            row.card_source()?,
             source_block,
             row.turn,
             row.first_batch,
@@ -1196,11 +1244,11 @@ fn fire_resolution_trigger(
     if row.firing.is_some() || row.retired {
         return Err("resolution trigger already fired".into());
     }
-    let (controller, source_facts) = (row.controller, row.source_facts.clone());
+    let (controller, source_facts) = (row.controller, row.facts().cloned());
     let id = txn.enqueue_trigger(
         EffectiveTriggerAbility::Followup { creator },
         controller,
-        Some(source_facts),
+        source_facts,
         None,
         None,
         None,
@@ -1228,7 +1276,7 @@ fn resolution_trigger_created_token(
         return Ok(false);
     };
     for (&creator, row) in txn.state.rules.resolution_triggers.iter() {
-        if row.source != source || row.firing.is_none() {
+        if row.source() != Some(source) || row.firing.is_none() {
             continue;
         }
         let program = txn.resolution_trigger_program(creator)?;
@@ -1284,7 +1332,7 @@ fn resolution_capture_members(txn: &RulesTxn, frame: &Resolving) -> Result<Vec<O
 
 /// CR 111.1, 603.7c, 607.3: read the exact ordered result of the producing
 /// instruction. Identity rows remain available after any members cease to exist.
-fn created_members_match(
+pub(super) fn created_members_match(
     txn: &RulesTxn,
     origin: &TokenOrigin,
     source: ObjectId,
@@ -1339,7 +1387,7 @@ impl RulesTxn {
     pub(super) fn validate_resolution_trigger_invocation(
         &self,
         creator: StackId,
-        source: ObjectId,
+        source: Option<ObjectId>,
         controller: PlayerId,
         id: TriggerId,
         occurrence: &TriggerOccurrenceId,
@@ -1421,7 +1469,7 @@ fn resolution_trigger_history_charge(txn: &RulesTxn) -> usize {
 fn validate_resolution_trigger_invocation(
     txn: &RulesTxn,
     creator: StackId,
-    source: ObjectId,
+    source: Option<ObjectId>,
     controller: PlayerId,
     id: TriggerId,
     occurrence: &TriggerOccurrenceId,
@@ -1434,7 +1482,7 @@ fn validate_resolution_trigger_invocation(
         .get(&creator)
         .ok_or("missing resolution trigger origin")?;
     if row.retired
-        || row.source != source
+        || row.source() != source
         || row.controller != controller
         || !row.firing.as_ref().is_some_and(|f| {
             f.trigger == id && &f.occurrence == occurrence && &f.witness == witness
@@ -1469,7 +1517,8 @@ fn validate_event_capture(
     };
     // The creator's binding is available on the stack or while detached.
     // After its release, accepted-input replay proves the registration.
-    if !txn.state.rules.cards.contains_key(&event_object.card)
+    if matches!(&row.origin,Origin::Emblem(invocation) if invocation.event_binding()?.captured_object_at_match(role) != Some(event_object))
+        || !txn.state.rules.cards.contains_key(&event_object.card)
         || !valid_capture_incarnation(txn, event_object)
         || txn.entry(creator).is_ok_and(|entry| {
             entry
@@ -1545,64 +1594,86 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
     for (&creator, row) in &rules.resolution_triggers {
         let expired = row.watch_expired(rules.turn.number);
         if creator.0 >= rules.next_stack_id
-                || row.first_batch > rules.next_batch_id
-                || row.turn == 0
-                || row.position() > rules.turn.position()
-                || (row.turn == rules.turn.number
-                    && rules.turn.schedule.begun.get(row.phase as usize).is_none_or(|entry| entry.phase != row.step.phase()))
-                || !seated(row.turn_owner)
-                || (row.turn == rules.turn.number && row.turn_owner != rules.turn_owner)
-                || !seated(row.controller)
-                || row.controller_upkeeps > rules.players[usize::from(row.controller.0)].upkeeps
-                || row.source != row.source_facts.object
-                || rules.objects.get(&row.source.card).is_some_and(|object| {
-                    object.id.incarnation < row.source.incarnation
-                        || (object.id == row.source && object.zone != row.source_facts.zone)
+            || row.first_batch > rules.next_batch_id
+            || row.turn == 0
+            || row.position() > rules.turn.position()
+            || (row.turn == rules.turn.number
+                && rules
+                    .turn
+                    .schedule
+                    .begun
+                    .get(row.phase as usize)
+                    .is_none_or(|entry| entry.phase != row.step.phase()))
+            || !seated(row.turn_owner)
+            || (row.turn == rules.turn.number && row.turn_owner != rules.turn_owner)
+            || !seated(row.controller)
+            || row.controller_upkeeps > rules.players[usize::from(row.controller.0)].upkeeps
+            || (row.firing.is_none() && row.retired != (expired || !txn.is_live(row.controller)))
+            || in_flight.contains(&creator) != (row.firing.is_some() && !row.retired)
+        {
+            return Err("resolution trigger time or retirement invariant".into());
+        }
+        let from_completion = row.creator_program == CreatorProgram::PermanentCompletion;
+
+        if let Origin::Card(facts) = &row.origin {
+            let source = facts.object;
+            if row.emblem().is_some()
+                || rules.objects.get(&source.card).is_some_and(|object| {
+                    object.id.incarnation < source.incarnation
+                        || (object.id == source && object.zone != facts.zone)
                 })
                 || rules
                     .cards
-                    .get(&row.source.card)
-                    .is_none_or(|card| card.owner != row.source_facts.owner)
-                || !seated(row.source_facts.controller)
-                || !seated(row.source_facts.default_controller)
-                || (row.firing.is_none()
-                    && row.retired != (expired || !txn.is_live(row.controller)))
-                || in_flight.contains(&creator) != (row.firing.is_some() && !row.retired)
+                    .get(&source.card)
+                    .is_none_or(|card| card.owner != facts.owner)
+                || !seated(facts.controller)
+                || !seated(facts.default_controller)
                 // CR 712.15: only a transforming card changes face or count.
                 || (row.source_transforms > 0
-                    && !txn.physical_definition(row.source.card)?.transforms())
-                || rules.objects.get(&row.source.card).is_some_and(|object| {
-                    object.id == row.source && object.transforms < row.source_transforms
+                    && !txn.physical_definition(source.card)?.transforms())
+                || rules.objects.get(&source.card).is_some_and(|object| {
+                    object.id == source && object.transforms < row.source_transforms
                 })
-        {
-            return Err("resolution trigger origin invariant".into());
-        }
-        txn.validate_fact_identity(&row.source_facts)?;
-        let from_completion = row.creator_program == CreatorProgram::PermanentCompletion;
-        if matches!(
-            row.creator_program,
-            CreatorProgram::Spell { .. } | CreatorProgram::PermanentCompletion
-        ) && (row.source_facts.zone != Zone::Stack
-            || row.source_facts.controller != row.controller)
-        {
-            return Err("resolution trigger spell controller invariant".into());
-        }
-        // CR 103.6b: a reveal row's source is the card in its revealer's
-        // hand at registration, and no invocation holds its creator id.
-        if row.creator_program == CreatorProgram::OpeningHand
-            && (row.source_facts.zone
-                != (Zone::Hand {
-                    owner: row.controller,
-                })
-                || row.source_facts.owner != row.controller
-                || row.cursor != 0
-                || row.capture.is_some()
-                || txn.entry(creator).is_ok())
-        {
-            return Err("resolution trigger opening-hand invariant".into());
+            {
+                return Err("resolution trigger origin invariant".into());
+            }
+            txn.validate_fact_identity(facts)?;
+
+            if matches!(
+                row.creator_program,
+                CreatorProgram::Spell { .. } | CreatorProgram::PermanentCompletion
+            ) && (facts.zone != Zone::Stack || facts.controller != row.controller)
+            {
+                return Err("resolution trigger spell controller invariant".into());
+            }
+            // CR 103.6b: a reveal row's source is the card in its revealer's
+            // hand at registration, and no invocation holds its creator id.
+            if row.creator_program == CreatorProgram::OpeningHand
+                && (facts.zone
+                    != (Zone::Hand {
+                        owner: row.controller,
+                    })
+                    || facts.owner != row.controller
+                    || row.cursor != 0
+                    || row.capture.is_some()
+                    || txn.entry(creator).is_ok())
+            {
+                return Err("resolution trigger opening-hand invariant".into());
+            }
+        } else if let Origin::Emblem(invocation) = &row.origin {
+            let (grant, index) = row.emblem().ok_or("missing command-zone origin")?;
+            if row.source_transforms != 0
+                || row.source_key != grant.face
+                || txn
+                    .entry(creator)
+                    .is_ok_and(|entry| entry.kind != **invocation)
+            {
+                return Err("wrong emblem creator key".into());
+            }
+            txn.validate_emblem_registration(invocation, grant, index, row.controller)?;
         }
         if let Ok(entry) = txn.entry(creator)
-            && (entry.source_id()? != row.source
+            && (entry.source != row.source()
                 || entry.controller != row.controller
                 || CreatorProgram::of(txn, entry)? != row.creator_program
                 || entry.paid.is_none()
@@ -1661,6 +1732,7 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
                     // The checker admits only a direct `Do(CreateTokens)`
                     // producer (`kir::tiers::is_controller_token_creation`),
                     // so its recipe and origin are at the empty path.
+                    let source = row.card_source()?;
                     let holds = capture_from
                         .zip(producer.and_then(|(instruction, _)| instruction.token_recipe_at(&[])))
                         .is_some_and(|(instruction, recipe)| {
@@ -1672,7 +1744,7 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
                                     instruction,
                                     path: Vec::new(),
                                 },
-                                row.source,
+                                source,
                                 row.controller,
                                 recipe,
                                 created,
@@ -1689,15 +1761,17 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
                     let capture_target = *target;
                     let landed = Zone::Battlefield;
                     let bound = if from_completion {
-                        movement.from == Zone::Stack && capture_target == row.source
+                        movement.from == Zone::Stack && capture_target == row.card_source()?
                     } else {
                         capture_from.is_some()
                             && movement.from
                                 == (Zone::Graveyard {
                                     owner: row.controller,
                                 })
-                            && capture_target == row.source
-                            && row.source_facts.owner == row.controller
+                            && capture_target == row.card_source()?
+                            && row
+                                .facts()
+                                .is_some_and(|facts| facts.owner == row.controller)
                             && producer.is_some_and(|(i, _)| i.token_recipe_at(&[]).is_none())
                     };
                     if !bound
@@ -1785,9 +1859,7 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
                 else {
                     return Err("reflexive trigger is missing performed evidence".into());
                 };
-                use mtg_contracts::kir::{
-                    Atom, Destination, EventObjectRole, EventPattern, Ref, SetExpr, Verb,
-                };
+                use mtg_contracts::kir::{Atom, EventObjectRole, EventPattern, Ref, SetExpr, Verb};
                 let Node::Seq(nodes) = txn.resolution_trigger_root(row)? else {
                     return Err("reflexive trigger without its sequence".into());
                 };
@@ -1819,26 +1891,18 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
                 let Some(movement) = movement else {
                     continue;
                 };
-                let expected = match verb {
-                    Verb::Move {
-                        to: Destination::Exile { .. },
-                        ..
-                    } => Zone::Exile,
-                    Verb::Move {
-                        to: Destination::Battlefield { .. },
-                        ..
-                    } => Zone::Battlefield,
-                    _ => return Err("reflexive movement without a result zone".into()),
-                };
                 let Verb::Move {
                     what: SetExpr::One { object },
-                    ..
+                    to,
                 } = verb
                 else {
                     return Err("reflexive movement without its producer".into());
                 };
+                let expected = RulesTxn::result_zone(
+                    kir::move_result_zone(to).ok_or("reflexive movement without a result zone")?,
+                );
                 let matching_subject = match object {
-                    Ref::Source => movement.previous == row.source,
+                    Ref::Source => movement.previous == row.card_source()?,
                     Ref::EventObject {
                         role: EventObjectRole::ZoneChangeSuccessor,
                     } if let CreatorProgram::Triggered { index } = row.creator_program => {
@@ -1853,8 +1917,8 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
                                     object: Ref::Source,
                                 }) =>
                             {
-                                movement.previous.card == row.source.card
-                                    && row.source.incarnation.checked_add(1)
+                                movement.previous.card == row.card_source()?.card
+                                    && row.card_source()?.incarnation.checked_add(1)
                                         == Some(movement.previous.incarnation)
                                     && matches!(movement.from, Zone::Graveyard { .. })
                             }
@@ -1863,7 +1927,7 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
                                     object: Ref::Source,
                                 }) =>
                             {
-                                movement.previous == row.source
+                                movement.previous == row.card_source()?
                                     && movement.from == Zone::Battlefield
                             }
                             _ => true,

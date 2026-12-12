@@ -206,6 +206,11 @@ pub(super) fn search(
             optional: false,
         },
     });
+    // CR 400.7j: the printed move belongs to Search. Shuffle has
+    // its own instruction and never supplies the found permanent.
+    if matches!(search.verb(), Some(Verb::Search { search, .. }) if search.battlefield_result()) {
+        crate::references::lowered(&steps[at - 1], cx.program.instructions.len());
+    }
     let shuffle = cx.act(Verb::Shuffle { player });
     Ok((vec![search, shuffle], at + 1))
 }

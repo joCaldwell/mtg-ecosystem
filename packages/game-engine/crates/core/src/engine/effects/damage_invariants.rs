@@ -125,7 +125,7 @@ fn static_change_vocabulary(txn: &RulesTxn) -> impl Iterator<Item = &Change> {
         .catalog
         .definitions
         .iter()
-        .flat_map(|d| &d.static_abilities)
+        .flat_map(|d| d.static_abilities.iter().chain(d.emblem_statics()))
         .filter_map(|a| match &a.effect {
             StaticEffect::Continuous { changes, .. } => Some(changes),
             _ => None,
@@ -204,6 +204,8 @@ fn validate_fact_identity(txn: &RulesTxn, fact: &ObjectBefore) -> Result<(), Str
     if !fact.designations.valid(fact.zone, seats)
         || !fact.effective_designations.valid(fact.zone, seats)
         || fact.designations.monstrous != fact.effective_designations.monstrous
+        || (fact.designations.ring_bearer && fact.phased_out.is_none())
+            != fact.effective_designations.ring_bearer
         || !fact
             .designations
             .goaders
@@ -279,6 +281,20 @@ fn validate_characteristic_identity(
     base.power = c.power.clone();
     base.toughness = c.toughness.clone();
     let vocabulary = || txn.continuous_change_vocabulary();
+    if zone == Zone::Battlefield
+        && c.legendary
+        && !base.legendary
+        && vocabulary().any(|change| {
+            matches!(
+                change,
+                Change::AddSupertype {
+                    supertype: mtg_contracts::kir::Supertype::Legendary
+                }
+            )
+        })
+    {
+        base.legendary = true;
+    }
     let creature_subtypes_set = || {
         vocabulary().any(|change| {
             matches!(

@@ -38,6 +38,8 @@ impl AttachmentHost {
 #[serde(deny_unknown_fields)]
 pub struct Player {
     #[serde(default, skip_serializing_if = "tokens::quantity_is_zero")]
+    pub temptations: Quantity,
+    #[serde(default, skip_serializing_if = "tokens::quantity_is_zero")]
     pub poison_counters: Quantity,
     #[serde(default, skip_serializing_if = "tokens::quantity_is_zero")]
     pub energy_counters: Quantity,
@@ -326,6 +328,10 @@ impl Object {
             return Err("insufficient counters to pay the cost".into());
         }
         Ok(self.remove_counters(kind, amount))
+    }
+    /// CR 701.54e: the effective designation does not depend on creature type.
+    pub(in crate::engine) fn ring_bearer(&self) -> bool {
+        self.present_on_battlefield() && self.designations.ring_bearer
     }
     pub fn present_on_battlefield(&self) -> bool {
         self.zone == Zone::Battlefield && self.phased_out.is_none()

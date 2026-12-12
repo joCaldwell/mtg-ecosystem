@@ -1122,12 +1122,23 @@ fn visible_trigger_ability<
                 _ => return Err("missing announced installer".into()),
             },
         },
-        EffectiveTriggerAbility::Followup { .. } => VisibleTriggerAbility::Followup {},
+        EffectiveTriggerAbility::Followup { creator } => match txn
+            .state
+            .rules
+            .resolution_triggers
+            .get(&creator)
+            .and_then(|row| row.emblem())
+        {
+            Some((grant, index)) => VisibleTriggerAbility::Emblem {
+                label: txn.emblem_line(&grant, index)?.into(),
+            },
+            None => VisibleTriggerAbility::Followup {},
+        },
         EffectiveTriggerAbility::Rule { ability } => VisibleTriggerAbility::Rule {
             label: ability.label().into(),
         },
-        EffectiveTriggerAbility::Emblem { emblem, .. } => VisibleTriggerAbility::Emblem {
-            label: txn.emblem_line(txn.emblem(emblem)?)?.into(),
+        EffectiveTriggerAbility::Emblem { emblem, index } => VisibleTriggerAbility::Emblem {
+            label: txn.emblem_line(&emblem, index)?.into(),
         },
     })
 }
@@ -1349,6 +1360,7 @@ fn project_player<O: for<'a> From<&'a HandleId<b'o'>>>(
     let sources = index.map(|index| index.static_sources.as_slice());
     Ok(VisiblePlayer {
         monarch: txn.state.rules.monarch == Some(player),
+        temptations: p.temptations.clone(),
         poison_counters: p.poison_counters.clone(),
         energy_counters: p.energy_counters.clone(),
         exile: vec![],
@@ -2157,13 +2169,7 @@ fn view_header<O: for<'a> From<&'a HandleId<b'o'>>>(
             .rules
             .emblems
             .iter()
-            .map(|emblem| {
-                Ok(VisibleEmblem {
-                    owner: emblem.owner,
-                    creator: txn.face_definition(emblem.face)?.oracle_id.clone(),
-                    abilities: vec![txn.emblem_line(emblem)?.into()],
-                })
-            })
+            .map(|emblem| emblems::visible(txn, emblem))
             .collect::<Result<_, String>>()?,
         combat: txn
             .state

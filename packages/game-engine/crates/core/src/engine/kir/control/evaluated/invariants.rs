@@ -333,7 +333,10 @@ fn step_order(txn: &RulesTxn, task: &Task) -> Result<Vec<(u32, u32)>, String> {
         order.extend([(0, iteration), (u32::MAX, 0)]);
     }
     // A completion follows every descendant of this action.
-    if matches!(task.stage, Stage::FinishAction { .. }) {
+    if matches!(
+        task.stage,
+        Stage::FinishAction { .. } | Stage::FinishPlayerAction { .. }
+    ) {
         order.push((u32::MAX, 0));
     }
     Ok(order)
@@ -525,6 +528,17 @@ fn validate_step_address(txn: &RulesTxn, task: &Task) -> Result<(), String> {
                 }
                 scope.insert(*var, kir::RefKind::Number);
             }
+            Node::Perform {
+                actor,
+                participant: Ref::Controller { .. },
+                ..
+            } => {
+                if bound_player(task, *actor)? != txn.entry(txn.kernel_root()?.stack_id)?.controller
+                {
+                    return Err("incorrect player action controller".into());
+                }
+                scope.insert(*actor, kir::RefKind::Player);
+            }
             Node::Perform { actor, .. } => {
                 task.action_parent(txn)?.ok_or("unbound keyword action")?;
                 scope.insert(*actor, kir::RefKind::Player);
@@ -705,16 +719,53 @@ fn validate_saved_step_results(
         address.path.clone_from(path);
         address.iterations.clone_from(iterations);
         let node = txn.node_at(&address)?.0;
-        let signature = node
-            .verb()
-            .and_then(kir::producer_signature)
-            .ok_or("result does not name an evaluated step")?;
         let order = txn.step_order(&address)?;
         if let Some(active) = active
             && order >= txn.step_order(active)?
         {
             return Err("step result does not precede current work".into());
         }
+        if node.projects_number() {
+            if !result.events.is_empty() || !result.objects.is_empty() || !result.players.is_empty()
+            {
+                return Err("numeric projection contains unrelated results".into());
+            }
+            let amount = result
+                .amount
+                .as_ref()
+                .and_then(Quantity::to_u32)
+                .ok_or("invalid numeric step result")?;
+            if node.called_choice() {
+                if amount > 1 {
+                    return Err("invalid called result".into());
+                }
+            } else if let Some(player) = node.repeated_flipper() {
+                // The terminating pass is a loss or the flipper has left.
+                let mut choice = path.clone();
+                choice.extend([0, 0]);
+                let pass = |i| {
+                    results
+                        .0
+                        .get(&(choice.clone(), vec![i]))
+                        .and_then(|r| r.amount.as_ref())
+                };
+                if amount >= REPEAT_LIMIT
+                    || (0..amount).any(|i| pass(i) != Some(&Quantity::from(1)))
+                    || match pass(amount) {
+                        Some(v) => *v != Quantity::zero(),
+                        None => txn.chooser(&address, player)?.is_some(),
+                    }
+                    || pass(amount + 1).is_some()
+                {
+                    return Err("invalid successful repeat count".into());
+                }
+            }
+            continue;
+        }
+        let signature = node
+            .verb()
+            .and_then(kir::producer_signature)
+            .ok_or("result does not name an evaluated step")?;
         if !signature.projections.contains(&StepRole::Objects) && !result.objects.is_empty() {
             return Err("step result has objects outside its projection".into());
         }
@@ -727,6 +778,7 @@ fn validate_saved_step_results(
         }
         txn.validate_result(result, first_batch, signature.verb)?;
         if let Some(verb) = node.verb() {
+            validate_battlefield_result(txn, &address, verb, result)?;
             let group = kir::group_movement_player(verb).or_else(|| match verb {
                 Verb::Draw { player, .. }
                     if *player == PlayerExpr::EachPlayer || player.is_opponents_of_you() =>
@@ -744,6 +796,135 @@ fn validate_saved_step_results(
         {
             validate_member_discard(txn, &address, domain, result)?;
         }
+    }
+    Ok(())
+}
+
+/// CR 400.7j, 611.2c: a saved arrival must have settled, and a
+/// continuous step reports exactly the identities it captured.
+fn validate_battlefield_result(
+    txn: &RulesTxn,
+    task: &Task,
+    verb: &Verb,
+    result: &StepResult,
+) -> Result<(), String> {
+    let rules = &txn.state.rules;
+    let count = result.objects.len();
+    match verb {
+        Verb::Search { search, .. } => {
+            if !search.battlefield_result()
+                || count > 1
+                || result.players.len() != count
+                || result.objects.iter().any(|o| {
+                    o.public_card.is_some()
+                        || o.last_known.is_some()
+                        || result.players != [o.controller_before]
+                        || rules.cards[&o.prior.card].owner != o.controller_before
+                })
+            {
+                return Err("invalid searched battlefield result".into());
+            }
+        }
+        Verb::Move {
+            what,
+            to: Destination::Battlefield { .. },
+        } => match what {
+            SetExpr::LiveResult {
+                step,
+                zone: ResultZone::Exile,
+                ..
+            } => {
+                let earlier = txn.read_step_result(task, *step)?;
+                for object in &result.objects {
+                    if !earlier.is_some_and(|prior| {
+                        prior.objects.iter().any(|member| {
+                            member.destination == Some(Zone::Exile)
+                                && member.successor == Some(object.prior)
+                        })
+                    }) {
+                        return Err("return outside its exiled result".into());
+                    }
+                }
+            }
+            SetExpr::One {
+                object: Ref::Target { .. } | Ref::Source | Ref::EventObject { .. },
+            } => {
+                if count > 1 {
+                    return Err("multiple arrivals for one move".into());
+                }
+            }
+            _ => return Ok(()),
+        },
+        Verb::Continuous {
+            what:
+                SetExpr::LiveResult {
+                    zone: ResultZone::Battlefield,
+                    ..
+                },
+            until,
+            ..
+        } => return validate_captured_result(txn, task, until, result),
+        _ => return Ok(()),
+    }
+    if result.events.len() != count || result.amount != Some(Quantity::from(count as i64)) {
+        return Err("invalid battlefield arrival count".into());
+    }
+    for (event, object) in result.events.iter().zip(&result.objects) {
+        let successor = object.successor.ok_or("missing battlefield successor")?;
+        let owner = rules.cards[&object.prior.card].owner;
+        if object.destination != Some(Zone::Battlefield)
+            || !rules
+                .history
+                .confirms_entry(rules.turn.number, verb, owner, successor, Some(event))
+        {
+            return Err("unconfirmed step arrival".into());
+        }
+    }
+    Ok(())
+}
+
+/// CR 611.2c: a continuous instruction reports its exact captured set.
+fn validate_captured_result(
+    txn: &RulesTxn,
+    task: &Task,
+    until: &Until,
+    result: &StepResult,
+) -> Result<(), String> {
+    let frame = txn.kernel_root()?;
+    let rules = &txn.state.rules;
+    let capture = rules
+        .effects
+        .iter()
+        .chain(&rules.pending_effects)
+        .find(|effect| {
+            effect.origin.stack_id == frame.stack_id
+                && effect.origin.cursor == frame.cursor
+                && effect.origin.path == task.path
+        });
+    let matches = match capture.map(|effect| &effect.kind) {
+        Some(ResolvedEffectKind::Continuous { targets, .. }) => targets
+            .iter()
+            .copied()
+            .eq(result.objects.iter().map(|o| o.prior)),
+        // A bound can already have ended during the same resolution.
+        None => matches!(until, Until::AsLongAs { .. }),
+        _ => false,
+    };
+    if !matches
+        || result.objects.is_empty()
+        || result.amount != Some(Quantity::from(result.objects.len() as i64))
+        || !result.events.is_empty()
+        || !result.players.is_empty()
+        || result
+            .objects
+            .iter()
+            .any(|o| o.public_card.is_some() || o.last_known.is_some())
+        || !result
+            .objects
+            .windows(2)
+            .all(|pair| pair[0].prior < pair[1].prior)
+    {
+        return Err("invalid captured battlefield result".into());
     }
     Ok(())
 }
@@ -883,6 +1064,7 @@ fn validate_result(
             | EvaluatedVerb::Mill
             | EvaluatedVerb::ExileLibraryTop
             | EvaluatedVerb::Move
+            | EvaluatedVerb::Search
             | EvaluatedVerb::Destroy
     );
     let rules = &txn.state.rules;

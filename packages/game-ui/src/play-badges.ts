@@ -1,4 +1,4 @@
-import type { PlayAmount, PlayBadge, PlayCard, PlayFace } from './play-model.ts';
+import type { PlayAmount, PlayBadge, PlayCard, PlayEffect, PlayFace, PlayTableModel } from './play-model.ts';
 
 /** Badges and faces both tables build the same way; each host supplies its
  * own numbers and names. */
@@ -97,4 +97,22 @@ export function rollLine(roll: RollRecord): string {
   const n = roll.dice.length, sides = new Set(roll.dice.map((d) => d.sides));
   const dice = sides.size === 1 ? `${n === 1 ? 'a ' : n}d${roll.dice[0]!.sides}` : roll.dice.map((d) => `d${d.sides}`).join(', ');
   return `Rolled ${dice}: ${roll.dice.map((d) => d.value).join(', ')}`;
+}
+
+/** The model with one effect line per card attached to a player, so the
+ * Effects panel names whom each enchants and pointing at the line lights
+ * both the card and the player's chip. */
+export function withPlayerAttachments<M extends PlayTableModel>(model: M): M {
+  const names = new Map([[model.player.id ?? 'player', model.player.name], ...(model.opponents ?? []).map((seat) => [seat.id, seat.name] as const)]);
+  const added: PlayEffect[] = [];
+  const add = (card: PlayCard) => {
+    const seat = card.enchanting?.seat;
+    if (seat !== undefined) added.push({ id: `attached:${card.id}`, text: 'Attached', source: { name: card.face.name, image: card.face.image ?? null, id: card.id },
+      affects: names.get(seat) ?? card.enchanting!.label, ends: 'while', endsLabel: 'While attached', duration: 'while attached', seats: [seat],
+      mark: { icon: 'link', tone: 'neutral' } });
+    card.attachments?.forEach(add);
+  };
+  for (const row of model.battlefield) for (const lane of row) lane.cards.forEach(add);
+  for (const seat of model.opponents ?? []) for (const row of seat.battlefield ?? []) for (const lane of row) lane.cards.forEach(add);
+  return added.length ? { ...model, effects: [...model.effects ?? [], ...added] } : model;
 }

@@ -1030,7 +1030,10 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
         ),
         E::Variant25(change) => matches!(change.effect, ast::EffectVariant25Effect::Transform),
         E::CreateReplacement(replacement) => crate::rules::move_exile(replacement).is_ok(),
-        E::Variant53(status) => matches!(status.effect, ast::EffectVariant53Effect::BecomeMonarch),
+        E::Variant53(status) => matches!(
+            status.effect,
+            ast::EffectVariant53Effect::BecomeMonarch | ast::EffectVariant53Effect::RingTempts
+        ),
         E::Variant37(phase) => phase.effect == ast::EffectVariant37Effect::PhaseOut,
         // CR 701.40a: manifest, never cloak.
         E::Variant27(manifest) => manifest.effect == ast::EffectVariant27Effect::Manifest,
@@ -1207,6 +1210,8 @@ fn admitted_trigger(trigger: &ast::Trigger) -> bool {
     }
     use ast::Trigger as T;
     match trigger {
+        T::Variant59(t) => t.trigger == ast::TriggerVariant59Trigger::RingTempts,
+        T::Variant51(t) => t.trigger == ast::TriggerVariant51Trigger::ChoosesRingBearer,
         T::BecomesStatus(t) => t.status == ast::TriggerBecomesStatusStatus::Monstrous,
         T::Recipient(t) => t.trigger == ast::TriggerRecipientTrigger::Crews,
         T::Variant34(t) => matches!(
@@ -1234,6 +1239,7 @@ fn admitted_trigger(trigger: &ast::Trigger) -> bool {
                 | T::DealsDamage(_)
                 | T::Dies(_)
                 | T::Discards(_)
+                | T::CoinFlip(_)
                 | T::Mills(_)
                 | T::Variant50(_)
                 | T::Draws(_)
@@ -1270,6 +1276,8 @@ fn admitted_condition(condition: &ast::Condition) -> bool {
             | C::ControlsSubset(_)
             | C::Count(_)
             | C::DamageHistory(_)
+            | C::RingTempted(_)
+            | C::RingBearerChoice(_)
             | C::Designation(_)
             | C::IsFilter(_)
             | C::Kicked(_)
@@ -1304,6 +1312,7 @@ fn admitted_cost(cost: &ast::Cost) -> bool {
             | C::Blight(_)
             | C::Exile(_)
             | C::Mana(_)
+            | C::Energy(_)
             | C::PayLife(_)
             | C::PutCounters(_)
             | C::RemoveCounters(_)
@@ -4583,13 +4592,14 @@ fn spans(
                 .into_iter()
                 .map(|(a, b)| (prefix + a, prefix + b))
                 .collect();
-            // CR 601.2b, 700.2a: the two sentences of a conditional modal
-            // header belong to the same declaration. The modal lowerer
-            // checks the words, including whether the alternate is optional.
+            // CR 601.2b, 700.2a/d: a conditional count or permission to
+            // repeat completes the same declaration. The modal lowerer
+            // checks both sentences against the declared choice.
             let sentences = match (sentences.as_slice(), effects) {
                 ([(start, _), (_, end)], [effect])
                     if matches!(effect.steps.as_slice(),
-                        [ast::Effect::Modal(modal)] if modal.conditional_count.is_some()) =>
+                        [ast::Effect::Modal(modal)] if modal.conditional_count.is_some()
+                            || modal.allow_repeat.is_some()) =>
                 {
                     vec![(*start, *end)]
                 }
@@ -4874,7 +4884,7 @@ fn spans(
 /// | a mana symbol (`{2}`, `{G}`, `{C}`, `{S}`, `{X}`, hybrid `{W/B}`, `{2/U}`, Phyrexian `{U/P}`) | one entry of a `symbols` array, spelled as printed |
 /// | one plain mana symbol opening a spent-to-cast condition | that condition's color and minimum of one |
 /// | `{T}` | a `tap-self` cost |
-/// | `{E}` | one unit of a fixed `get-counters` energy count |
+/// | `{E}` | one unit of a fixed energy award or payment |
 /// | "two" … "ten" before a symbol | that many of it ("Add six {G}") |
 ///
 /// An "… instead" sentence folded onto a self-replacement step prints its
@@ -5057,6 +5067,37 @@ fn spent_mana_symbol(check: Option<turn_facts::Check>, symbol: &str) -> bool {
     };
     value == Quantity::from(1)
         && ingest::mana_cost(symbol).is_ok_and(|cost| cost.colored == [color])
+}
+
+/// CR 107.14. Prove the whole Pay clause independently of any award.
+pub(super) fn energy_clause(term: &str, cost: &ast::CostEnergy) -> bool {
+    let Some(body) = term.strip_prefix("Pay ") else {
+        return false;
+    };
+    let ast::Amount::Fixed(n) = cost.amount.as_ref() else {
+        return false;
+    };
+    let Some((word, rest)) = body.split_once("{E}") else {
+        return false;
+    };
+    let count = if word.is_empty() {
+        if !rest.trim_start_matches("{E}").is_empty() {
+            return false;
+        }
+        1 + (rest.len() / 3) as u64
+    } else {
+        let Ok(factor) = symbol_factor(word) else {
+            return false;
+        };
+        if !rest.is_empty()
+            || factor == 1
+            || !word.trim_end().bytes().all(|b| b.is_ascii_alphabetic())
+        {
+            return false;
+        }
+        factor
+    };
+    u64::try_from(n.value) == Ok(count)
 }
 
 /// An exact printed count word immediately before a symbol. For non-ASCII

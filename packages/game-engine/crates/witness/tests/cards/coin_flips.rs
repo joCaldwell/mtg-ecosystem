@@ -168,3 +168,39 @@ fn called_uncalled_and_triggered_coin_flips_publish_and_resolve() {
     }
     assert_eq!(seen, [true; 2]);
 }
+
+/// CR 705.2, 701.10: a bare win, then two independent runs ending in a loss.
+/// Only the flipper makes Treasure. The other seats observe every win.
+#[test]
+fn called_flips_repeat_and_count_only_their_own_wins() {
+    let mut g = setup(
+        &[
+            record!("68c4f86f-ff12-44a6-8f18-f2ee9753b2cd"),
+            record!("ba7cc6be-e575-4592-ada7-bbad3ae2225b"),
+            record!("7dec219b-96d1-4d4c-b3ac-15eda9d2ccc6"),
+            record!("502849a6-8e65-40f3-b348-a41c4f939768"),
+        ],
+        "seed=5; 0B Tavern Scoundrel; 0B Mountain*8; 0B Grizzly Bears; 0H Crazed Firecat; \
+         1B Okaun, Eye of Chaos; 0B Zndrsplt, Eye of Wisdom; 2B Tavern Scoundrel; libs Island*10",
+    );
+    exec(
+        &mut g,
+        "act 0; pay 1; pickc 9; choice; order 0,1; settle_stack",
+    );
+    check(&g, "tok 0=2; pt 11=6/6; hand 0=2");
+    // Recover after the first win, with more flips and the counter award outstanding.
+    exec(&mut g, "cast 10; pay 2..=8; pass 4; req; to_pending");
+    let mut g = restore_snapshot(&g, &g.snapshot().unwrap());
+    exec(&mut g, "choice; order 0,1,2,3; settle_stack");
+    check(&g, "pt 10=6/6; tok 0=6; pt 11=24/24; hand 0=3");
+    exec(&mut g, "to BeginCombat; settle_order");
+    check(&g, "tok 0=10; tok 2=0; pt 11=96/96; hand 0=5");
+    let flips = g.observe_seat(0).view.random_outcomes;
+    assert_eq!(
+        flips
+            .iter()
+            .map(|o| the_coin(o).won.unwrap())
+            .collect::<Vec<_>>(),
+        [true, true, true, false, true, true, false]
+    );
+}

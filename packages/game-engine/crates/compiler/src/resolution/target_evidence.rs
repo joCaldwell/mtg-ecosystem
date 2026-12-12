@@ -2,7 +2,7 @@
 //! including targets scoped to a modal choice or the reflexive ability.
 use super::vocabulary::{ResolvedRefStepResult, StepResultRole};
 use super::*;
-use crate::rules::card_result::{movement_mention, recorded_mention};
+use crate::rules::card_result::{land_mention, movement_mention, recorded_mention};
 
 /// CR 700.2: the mode a path lies in, and the path within it.
 pub(crate) fn mode_split(path: &str) -> (&str, &str) {
@@ -398,7 +398,14 @@ impl<'a> Paths<'a> {
                 (self.effect(consumer), field),
                 (Some(ast::Effect::MoveZone(_)), "what")
                     | (Some(ast::Effect::PutCounters(_)), "on")
-                    | (Some(ast::Effect::GainAbilities(_)), "what")
+                    | (
+                        Some(
+                            ast::Effect::GainAbilities(_)
+                                | ast::Effect::Variant105(_)
+                                | ast::Effect::ModifyCharacteristics(_)
+                        ),
+                        "what"
+                    )
                     | (Some(ast::Effect::GrantPlayPermission(_)), "permission")
                     | (Some(ast::Effect::PlayCard(_)), "instruction")
             )
@@ -410,7 +417,10 @@ impl<'a> Paths<'a> {
                 |object| movement_mention(object, kir::ResultZone::Exile)
             }
             Some(ast::Effect::MoveZone(producer)) if producer.to.zone == ast::Zone::Battlefield => {
-                |object| movement_mention(object, kir::ResultZone::Battlefield)
+                |object| {
+                    movement_mention(object, kir::ResultZone::Battlefield)
+                        .or_else(|| land_mention(object))
+                }
             }
             Some(ast::Effect::CreateToken(_)) => recorded_mention,
             _ => return false,

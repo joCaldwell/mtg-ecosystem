@@ -60,6 +60,7 @@ pub struct PlannedMana {
     pub hybrid: Vec<mtg_contracts::HybridPayment>,
 }
 struct Source<'a> {
+    energy: Quantity,
     object_index: usize,
     ability: ManaAbilityIdentity,
     handle: &'a ObjectHandle,
@@ -79,6 +80,7 @@ struct Source<'a> {
     harm: bool,
 }
 struct Planner<'a> {
+    energy: Quantity,
     catalog: &'a Catalog,
     view: &'a PermittedView,
     reserved: &'a [&'a ObjectHandle],
@@ -295,7 +297,7 @@ impl Planner<'_> {
                 .iter()
                 .enumerate()
                 .filter(|(index, source)| !self.used[source.object_index] && !skipped[*index])
-                .filter(|(_, source)| self.can_use(source))
+                .filter(|(_, source)| source.energy <= self.energy && self.can_use(source))
                 .filter(|(_, source)| {
                     source.tap_other.is_none() || self.tap_helper(source).is_some()
                 })
@@ -342,7 +344,10 @@ impl Planner<'_> {
                 self.departed.clone(),
                 self.pool.clone(),
                 self.plan.len(),
+                self.energy.clone(),
             );
+            // CR 118.3, 605.3a. Reserve before recursively paying for this source.
+            self.energy.subtract(&self.sources[i].energy);
             self.used[self.sources[i].object_index] = true;
             let paid = self.fund_source_cost(i, work)?;
             let source = &self.sources[i];
@@ -355,6 +360,7 @@ impl Planner<'_> {
             {
                 (self.used, self.tapped, self.departed, self.pool) =
                     (saved.0, saved.1, saved.2, saved.3);
+                self.energy = saved.5;
                 self.plan.truncate(saved.4);
                 if let Some(pools) = &mut self.pools_after {
                     pools.truncate(saved.4);
@@ -1070,13 +1076,18 @@ pub fn plan_with_reservations(
         view,
         exclude,
         eligible,
-        &[FundingQuote { cost, reserved }],
+        &[FundingQuote {
+            cost,
+            reserved,
+            reserved_energy: None,
+        }],
         true,
     )
 }
 
 /// A mana quote with the other objects its caller needs to keep for payment.
 pub struct FundingQuote<'a> {
+    pub reserved_energy: Option<&'a Quantity>,
     pub cost: &'a ManaCost,
     pub reserved: &'a [&'a ObjectHandle],
 }
@@ -1188,7 +1199,23 @@ fn plan_quote(
     quote: &FundingQuote<'_>,
     allow_sacrifice: bool,
 ) -> Option<std::collections::VecDeque<PlannedMana>> {
-    let FundingQuote { cost, reserved } = *quote;
+    let FundingQuote {
+        cost,
+        reserved,
+        reserved_energy,
+    } = *quote;
+    let mut energy = view
+        .players
+        .iter()
+        .find(|p| p.player == view.viewer)?
+        .energy_counters
+        .clone();
+    if let Some(amount) = reserved_energy {
+        if energy < *amount {
+            return None;
+        }
+        energy.subtract(amount);
+    }
     let pool = spendable_pool(view)?;
     let mut scoped_mana = BTreeMap::<Color, Quantity>::new();
     for unit in eligible {
@@ -1306,6 +1333,7 @@ fn plan_quote(
                 for (cost, hybrid) in hybrid_costs(ability) {
                     sources.push(Source {
                         object_index,
+                        energy: ability.costs.energy().cloned().unwrap_or_default(),
                         ability: identity.clone(),
                         handle: &o.handle,
                         amount: match &production {
@@ -1335,6 +1363,7 @@ fn plan_quote(
             {
                 sources.push(Source {
                     object_index,
+                    energy: Quantity::zero(),
                     ability: ManaAbilityIdentity::Intrinsic { color },
                     handle: &o.handle,
                     amount: 1.into(),
@@ -1359,6 +1388,7 @@ fn plan_quote(
         return None;
     }
     let mut planner = Planner {
+        energy,
         catalog,
         view,
         reserved,
@@ -1399,6 +1429,7 @@ pub fn hybrid_plan(
             None,
             &[],
             &[FundingQuote {
+                reserved_energy: None,
                 cost: &total,
                 reserved: &[],
             }],

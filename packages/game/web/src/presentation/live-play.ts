@@ -1,5 +1,5 @@
 import type { Observation, SeatResume } from '@multiverse/game-server-sdk';
-import { blockingBadge, commanderDamageBadge, commanderTaxMark, counterBadge, damageBadge, EXILED_FACE_DOWN, facePair, foretoldMark, handBadge, playerKeywordBadge } from '@multiverse/game-ui/badges';
+import { blockingBadge, commanderDamageBadge, commanderTaxMark, counterBadge, damageBadge, EXILED_FACE_DOWN, facePair, foretoldMark, handBadge, playerKeywordBadge, withPlayerAttachments } from '@multiverse/game-ui/badges';
 import type { PlayBadge, PlayCard, PlayEffect, PlayFace, PlayLane, PlayPile, PlaySeat, PlayTableModel, PlayZone } from '@multiverse/game-ui';
 import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
 import { liveEffects, type EffectNames } from './live-effects.ts';
@@ -176,6 +176,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     const goaders = object.designations?.goaders.map(name) ?? [];
     const facts = [
       object.designations?.monstrous ? 'Monstrous' : null,
+      object.designations?.ring_bearer ? 'Ring-bearer' : null,
       goaders.length ? `Goaded by ${goaders.join(', ')}` : null,
       isCommander ? 'Commander' : null,
       faces?.active_face === 'back' ? `Active face: Back, ${faces.back_name}` : null,
@@ -206,7 +207,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     // own. A ready copy the engine offers (attack, {T} ability) still parts
     // through game-ui candidateSplit.
     const { handle: _, tapped: _t, mana_ability_used: _m, entered_this_turn: _e, attack_ready: _a, zone: _z, ...rest } = object;
-    const stackKey = object.zone.zone === 'battlefield' && !object.attached_to && !attached.length && !object.face_down
+    const stackKey = object.zone.zone === 'battlefield' && !object.attached_to && object.attached_player == null && !attached.length && !object.face_down
       ? JSON.stringify([rest, attack ? attackLabel(attack) : null, blocking.get(object.handle) ?? null, facts.filter((fact) => fact !== ENTERED)]) : null;
     return {
       id: object.handle,
@@ -219,6 +220,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
       counters: counters(object),
       marks: [
         ...(object.designations?.monstrous ? [{ key: 'monstrous', short: 'Monstrous', label: 'Monstrous' }] : []),
+        ...(object.designations?.ring_bearer ? [{ key: 'ring-bearer', short: 'Ring', label: 'Ring-bearer' }] : []),
         ...(goaders.length ? [{ key: 'goaded', short: 'Goaded', label: `Goaded by ${goaders.join(', ')}` }] : []),
         ...(tax ? [tax] : []),
         ...(foretold !== null ? [foretoldMark(foretold, view.turn.number > foretold)] : []),
@@ -231,6 +233,9 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
       ...(attached.length ? { attachments: attached.map(card) } : {}),
       ...(attack ? { attack: { seat: seatHandle(attack.defender), short: attack.defender_removed ? '→ none' : attack.defender === view.viewer ? '→ You' : `→ ${attack.defender + 1}`,
         label: attackLabel(attack), tone } } : {}),
+      ...(object.attached_player != null ? { enchanting: { seat: seatHandle(object.attached_player),
+        short: object.attached_player === view.viewer ? 'You' : String(object.attached_player + 1),
+        label: `Attached to ${name(object.attached_player)}`, tone: tones.get(object.attached_player) ?? 0 } } : {}),
     };
   };
   const field = view.objects.filter((object) => object.zone.zone === 'battlefield' && !object.attached_to);
@@ -248,7 +253,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
   const zone = (id: string, label: string, objects: readonly VisibleObject[]): PlayZone => ({ id, label, cards: objects.map(card) });
   const command = (id: string, owner: number): PlayZone => {
     const emblems = (view.emblems ?? []).filter((e) => e.owner === owner).map((e, index) => ({
-      id: `emblem:${owner}:${index}`, name: printed.get(e.creator)?.faces[0]?.name ?? 'Unknown creator', text: e.abilities.join('\n'),
+      id: `emblem:${owner}:${index}`, name: e.name ?? printed.get(e.creator)?.faces[0]?.name ?? 'Unknown creator', text: e.abilities.join('\n'),
     }));
     return { ...zone(id, 'Command', inZone('command', owner)), ...(emblems.length ? { emblems } : {}) };
   };
@@ -256,6 +261,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
   const badges = (player: View['players'][number]): PlayBadge[] => [
     ...(player.poison_counters && player.poison_counters !== '0' ? [{ key: 'poison', short: 'Poison', label: 'Poison counters', value: player.poison_counters, icon: 'poison' as const, tone: 'bad' as const }] : []),
     ...(player.energy_counters && player.energy_counters !== '0' ? [{ key: 'energy', short: 'Energy', label: 'Energy counters', value: player.energy_counters, icon: 'energy' as const }] : []),
+    ...(player.temptations && player.temptations !== '0' ? [{ key: 'temptations', short: 'Ring', label: 'Times tempted by the Ring', value: player.temptations }] : []),
     handBadge(player.hand_count),
   ];
   const designations = (player: View['players'][number]) => player.monarch ? [{ key: 'monarch', short: 'Monarch', label: 'The monarch', icon: 'monarch' as const, active: true }] : [];
@@ -338,7 +344,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
       source: { name: face.name, image: face.image ?? null, id: aliases.get(object.handle) ?? object.handle } };
   }));
   const effects = [...liveEffects(view.effects ?? [], names), ...statics];
-  return {
+  return withPlayerAttachments({
     player: {
       id: seatHandle(view.viewer), name: name(view.viewer), ...commander(view.viewer), life: viewer?.life ?? '0', counters: viewer ? badges(viewer) : [],
       keywords: viewer?.keywords?.map(playerKeywordBadge) ?? [],
@@ -360,7 +366,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     // seat never shows the table between two opening choices.
     ...(view.setup ? { handReveal: 'full' as const } : {}),
     ...(effects.length ? { effects } : {}),
-  };
+  });
 }
 
 const words = (value: string) => value[0]!.toUpperCase() + value.slice(1).replaceAll('_', ' ');

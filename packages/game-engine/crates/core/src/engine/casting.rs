@@ -2105,6 +2105,7 @@ fn activate_selected_intrinsic_mana(
         chosen_sacrifice: None,
         written_taps: vec![],
         counter_removal: None,
+        energy_payment: None,
         ability,
         cost_events: vec![own_tap],
         kept: false,

@@ -966,6 +966,30 @@ fn spell_and_combat_games() -> (Vec<Game>, Game) {
     assert_eq!(g.req().reason, Reason::ResolveEntityChoice);
     out.push(g);
 
+    // CR 107.14. Suspended scalar offer and the paid mana output choice.
+    let term = json!({"term":"remove_player_counters","counter":"energy","amount":"1"});
+    let award = j::<Value>(energy);
+    let payment = json!({"op":"kernel","source_block":0,"node":{"if_pays":{
+        "payer":award["node"]["do"]["player"], "payment":term,
+        "node":{"do":{"verb":"draw","player":award["node"]["do"]["player"],"amount":{"amount":"fixed","value":"1"}}}
+    }}});
+    let mut cat = edit_sp(W, "Unsummon", |p| {
+        (p.targets, p.instructions) = (vec![], vec![j(energy), jval(payment)]);
+    });
+    patch_def(&mut cat, "Sol Ring", |r| {
+        let ability = &mut r.mana_abilities[0];
+        ability.costs.0.push(jval(term));
+        ability.production = mtg_contracts::ManaProduction::AnyColor;
+    });
+    let mut g = g4(cat, "Unsummon", "0:Island;0:Sol Ring", "Forest");
+    cast_res(&mut g, 0, None, &[1]);
+    assert_eq!(g.req().reason, Reason::OptionalEffect);
+    out.push(g.fork());
+    g.answer_optional(false);
+    act_mana(&mut g, 2);
+    assert!(matches!(g.req().reason, Reason::ManaColor { .. }));
+    out.push(g);
+
     // Activation orders (ability & mana)
     let mut cat = qty_repl_cat();
     let act_ab_j = r#"{"cost":[{"term":"tap_source"},{"term":"object","cost":{"subject":"chosen","action":"sacrifice","filter":[{"atom":"type","kind":"creature"}],"count":1,"another":false}}],"functioning_zone":"battlefield","program":{"timing":"instant","functioning_zone":"stack","targets":[],"resolution":"instructions","instructions":[{"op":"kernel","source_block":0,"node":{"do":{"verb":"draw","player":{"player":"is","who":{"ref":"controller","role":"ability_controller"}},"amount":{"amount":"fixed","value":"1"}}}}]}}"#;
@@ -1355,7 +1379,7 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
     });
     patch_def(&mut cat, "Grizzly Bears", |d| {
         d.static_abilities.push(j(r#"{"effect":{"rule":{"rule":{"contribution":{"abilities":["crew"],"value":{"amount":"2","value":"power_plus"}},"rule":"cost_contribution"}}},"functioning_zone":"battlefield"}"#));
-        d.triggered.push(j(r#"{"condition":{"event":{"pattern":{"event":"enters","object":[{"atom":"is","object":{"ref":"source"}}]}}},"functioning_zone":"battlefield","program":{"functioning_zone":"stack","instructions":[{"node":{"perform":{"action":"connive","actor":0,"body":{"seq":[{"do":{"amount":{"amount":"fixed","value":"1"},"player":{"player":"is","who":{"id":0,"ref":"bound_var"}},"verb":"draw"}},{"do":{"amount":{"amount":"fixed","value":"1"},"player":{"player":"is","who":{"id":0,"ref":"bound_var"}},"verb":"discard"}},{"do":{"parts":[{"amount":{"amount":"count","set":{"filter":[{"atom":"not_type","kind":"land"}],"set":"result","step":1}},"counter":{"counter":"plus_one_plus_one"},"on":{"object":{"ref":"event_object","role":"entered"},"set":"one"}}],"verb":"put_counters"}}]},"object":{"ref":"event_object","role":"entered"}}},"op":"kernel","source_block":0}],"resolution":"instructions","targets":[],"timing":"instant"}}"#));
+        d.triggered.push(j(r#"{"condition":{"event":{"pattern":{"event":"enters","object":[{"atom":"is","object":{"ref":"source"}}]}}},"functioning_zone":"battlefield","program":{"functioning_zone":"stack","instructions":[{"node":{"perform":{"action":"connive","actor":0,"body":{"seq":[{"do":{"amount":{"amount":"fixed","value":"1"},"player":{"player":"is","who":{"id":0,"ref":"bound_var"}},"verb":"draw"}},{"do":{"amount":{"amount":"fixed","value":"1"},"player":{"player":"is","who":{"id":0,"ref":"bound_var"}},"verb":"discard"}},{"do":{"parts":[{"amount":{"amount":"count","set":{"filter":[{"atom":"not_type","kind":"land"}],"set":"result","step":1}},"counter":{"counter":"plus_one_plus_one"},"on":{"object":{"ref":"event_object","role":"entered"},"set":"one"}}],"verb":"put_counters"}}]},"participant":{"ref":"event_object","role":"entered"}}},"op":"kernel","source_block":0}],"resolution":"instructions","targets":[],"timing":"instant"}}"#));
         d.triggered.push(j(r#"{"condition":{"event":{"pattern":{"event":"becomes_tapped","object":[{"atom":"is","object":{"ref":"source"}}],"payment":{"keyword":"crew","source":[{"atom":"type","kind":"artifact"},{"atom":"subtype","subtype":"Vehicle"}]}}}},"functioning_zone":"battlefield","program":{"functioning_zone":"stack","instructions":[{"node":{"do":{"changes":[{"change":"power_toughness","power":{"amount":"fixed","value":"1"},"toughness":{"amount":"fixed","value":"1"}}],"until":"end_of_turn","verb":"continuous","what":{"object":{"ref":"event_object","role":"ability_source"},"set":"one"}}},"op":"kernel","source_block":1}],"resolution":"instructions","targets":[],"timing":"instant"}}"#));
     });
     let mut g = g4(

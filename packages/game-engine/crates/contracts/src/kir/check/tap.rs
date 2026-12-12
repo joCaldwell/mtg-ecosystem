@@ -8,7 +8,8 @@ pub(super) struct Status;
 impl VerbDesc for Status {
     fn operands(&self, walk: &mut Walk<'_, '_>, verb: &Verb) -> Result<(), KirError> {
         match verb {
-            Verb::Tap { what } | Verb::Untap { what } | Verb::PhaseOut { what } => walk.set(what),
+            Verb::Tap { what } | Verb::PhaseOut { what } => walk.set(what),
+            Verb::Untap { what } => walk.battlefield_recipient(what),
             Verb::ChangeFace { what, .. } => {
                 walk.expect(what, &[RefKind::Object], "object").map(drop)
             }
@@ -26,6 +27,15 @@ impl VerbDesc for Status {
             foreign(verb)
         };
         match operands {
+            // CR 701.26b: only untap reads such an arrival.
+            Evaluated::TapStatus {
+                what:
+                    SetExpr::LiveResult {
+                        zone: ResultZone::Battlefield,
+                        ..
+                    },
+                ..
+            } if matches!(verb, Verb::Untap { .. }) => Ok(Tiers::EXECUTES),
             // CR 702.26b: the same battlefield permanent operands as a tap.
             Evaluated::TapStatus { what, .. } | Evaluated::PhaseOut { what } => {
                 walk.check_tap_status(what)?;
@@ -131,7 +141,8 @@ impl Walk<'_, '_> {
             } if *step as usize + 1 == self.steps.len()
                 && self.steps[*step as usize]
                     .as_ref()
-                    .is_some_and(|p| p.signature.verb == EvaluatedVerb::Continuous) =>
+                    .and_then(|p| p.signature)
+                    .is_some_and(|s| s.verb == EvaluatedVerb::Continuous) =>
             {
                 Ok(())
             }
@@ -172,7 +183,11 @@ fn tap_capabilities(what: &SetExpr, out: &mut BTreeSet<Capability>) {
 
 fn untap_capabilities(what: &SetExpr, out: &mut BTreeSet<Capability>) {
     match what {
-        SetExpr::One { .. } => {
+        SetExpr::One { .. }
+        | SetExpr::LiveResult {
+            zone: ResultZone::Battlefield,
+            ..
+        } => {
             out.insert(Capability::UntapPermanentV1);
         }
         SetExpr::Matching { .. }

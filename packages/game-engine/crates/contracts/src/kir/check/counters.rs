@@ -105,6 +105,19 @@ impl VerbDesc for Counters {
             (Verb::DesignateObjects { on, designation }, None) => {
                 match (designation, on) {
                     (
+                        ObjectDesignation::RingBearer,
+                        SetExpr::Pool {
+                            pool: Ref::BoundVar { id },
+                        },
+                    ) if walk
+                        .action
+                        .is_some_and(|(_, actor)| matches!(actor, Ref::Controller { .. })) =>
+                    {
+                        if walk.bound_kind(*id) != Some(RefKind::Pool) {
+                            return unaudited("chosen permanent");
+                        }
+                    }
+                    (
                         ObjectDesignation::Monstrous,
                         SetExpr::One {
                             object: Ref::Source,

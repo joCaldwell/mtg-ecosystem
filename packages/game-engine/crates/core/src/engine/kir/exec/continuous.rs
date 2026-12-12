@@ -175,6 +175,7 @@ fn fixed_resolved_change(
         Change::RemoveKeywords { .. }
         | Change::ForbidKeywords { .. }
         | Change::GrantAbility { .. }
+        | Change::AddSupertype { .. }
         | Change::SetCardTypes { .. }
         | Change::RemoveCardTypes { .. } => {
             return Err("resolving continuous change has no audited executor".into());

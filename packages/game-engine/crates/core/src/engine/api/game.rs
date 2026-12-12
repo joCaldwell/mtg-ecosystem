@@ -237,6 +237,7 @@ impl RulesTxn {
                 rule_steps: 0,
                 players: (0..4)
                     .map(|p| Player {
+                        temptations: Quantity::zero(),
                         poison_counters: Quantity::zero(),
                         energy_counters: Quantity::zero(),
                         upkeeps: 0,

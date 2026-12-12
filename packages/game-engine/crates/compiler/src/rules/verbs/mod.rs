@@ -673,6 +673,9 @@ fn pilot_amount_relative(
         ast::Amount::X(_) => Ok(cx.bound_x().unwrap_or_else(Amount::announced_x)),
         ast::Amount::DiceResult(result) => crate::operands::read_die_result(result),
         ast::Amount::VoteCount(count) => crate::operands::read_vote_count(&count.choice),
+        ast::Amount::Variant(event) if let ast::AmountVariant::CoinFlip(wins) = event.as_ref() => {
+            coin::wins(cx, wins)
+        }
         ast::Amount::ThatMuch(_) => card_result::counted(cx, amount),
         ast::Amount::PerPlayerExtremum(extremum) => card_result::greatest_discarded(cx, extremum),
         ast::Amount::Plus(sum) => Ok(Amount::Sum {
@@ -1825,6 +1828,11 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         E::Discover(e) => exile::discover(cx, e),
         E::Variant53(e) => {
             reads_only(s, &["who"])?;
+            if e.effect == ast::EffectVariant53Effect::RingTempts
+                && matches!(e.who.as_ref(), ast::PlayerRef::You(_))
+            {
+                return Ok(emblem::tempt(cx));
+            }
             if e.effect != ast::EffectVariant53Effect::BecomeMonarch
                 || !matches!(&*e.who, ast::PlayerRef::You(_))
             {
