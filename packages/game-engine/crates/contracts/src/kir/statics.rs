@@ -2093,6 +2093,11 @@ pub fn granted_activated_supported(affects: &Scope, a: &crate::ActivatedAbility)
         && a.cost.removed_counters().is_none()
         && !a
             .cost
+            .0
+            .iter()
+            .any(|term| matches!(term, crate::CostTerm::RemovePlayerCounters { .. }))
+        && !a
+            .cost
             .has_source_object_cost(crate::ChosenCostAction::EXILE_FROM_GRAVEYARD)
 }
 
@@ -2215,14 +2220,17 @@ pub fn granted_mana_supported(
     a: &crate::ManaAbility,
 ) -> bool {
     let stable = affects.filter().is_none_or(|filter| !untap_status(&filter));
-    stable && condition.is_none() && {
-        a.costs.taps_source()
+    stable
+        && condition.is_none()
+        && {
+            a.costs.taps_source()
                 && a.costs.chosen().is_none()
                 && !a.costs.has_source_object_cost(crate::ChosenCostAction::Sacrifice)
                 && a.costs.mana().is_none()
                 // CR 107.4e: hybrid symbols are mana costs too.
                 && a.hybrid_mana.is_empty()
                 && a.costs.removed_counters().is_none()
+                && !a.costs.0.iter().any(|term| matches!(term, crate::CostTerm::RemovePlayerCounters { .. }))
                 && a.costs.life()
                     .is_none_or(|life| *life >= Quantity::from(1))
                 && a.restriction.is_none()
@@ -2231,7 +2239,7 @@ pub fn granted_mana_supported(
                 && a.spend_restriction.is_none()
                 && !a.production.reads_source_chosen()
                 && super::mana_production_supported(&a.production)
-    }
+        }
 }
 
 /// CR 113.6b, 611.3, 613.1f: the owner binds "you". Only read

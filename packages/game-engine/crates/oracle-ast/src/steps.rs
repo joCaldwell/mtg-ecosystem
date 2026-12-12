@@ -3986,6 +3986,7 @@ impl Visit for CostTapSelf {
 impl Visit for CostEnergy {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
+        walk.fact(path, PrintedCarrier::Symbol(PrintedSymbol::Energy(&self.amount)));
         at(path, "amount", |path| self.amount.visit(path, walk));
     }
 }

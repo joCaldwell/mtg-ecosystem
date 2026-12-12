@@ -89,6 +89,11 @@ pub enum ProposedEvent {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         tapped: bool,
     },
+    RemovePlayerCounters {
+        player: PlayerId,
+        counter: mtg_contracts::kir::PlayerCounterKind,
+        amount: Quantity,
+    },
     GivePlayerCounters {
         player: PlayerId,
         poison: Quantity,

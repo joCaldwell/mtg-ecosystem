@@ -1301,6 +1301,7 @@ fn admitted_cost(cost: &ast::Cost) -> bool {
             | C::Blight(_)
             | C::Exile(_)
             | C::Mana(_)
+            | C::Energy(_)
             | C::PayLife(_)
             | C::PutCounters(_)
             | C::RemoveCounters(_)
@@ -4854,7 +4855,7 @@ fn spans(
 /// | a mana symbol (`{2}`, `{G}`, `{C}`, `{S}`, `{X}`, hybrid `{W/B}`, `{2/U}`, Phyrexian `{U/P}`) | one entry of a `symbols` array, spelled as printed |
 /// | one plain mana symbol opening a spent-to-cast condition | that condition's color and minimum of one |
 /// | `{T}` | a `tap-self` cost |
-/// | `{E}` | one unit of a fixed `get-counters` energy count |
+/// | `{E}` | one unit of a fixed energy award or payment |
 /// | "two" … "ten" before a symbol | that many of it ("Add six {G}") |
 ///
 /// An "… instead" sentence folded onto a self-replacement step prints its
@@ -5037,6 +5038,37 @@ fn spent_mana_symbol(check: Option<turn_facts::Check>, symbol: &str) -> bool {
     };
     value == Quantity::from(1)
         && ingest::mana_cost(symbol).is_ok_and(|cost| cost.colored == [color])
+}
+
+/// CR 107.14. Prove the whole Pay clause independently of any award.
+pub(super) fn energy_clause(term: &str, cost: &ast::CostEnergy) -> bool {
+    let Some(body) = term.strip_prefix("Pay ") else {
+        return false;
+    };
+    let ast::Amount::Fixed(n) = cost.amount.as_ref() else {
+        return false;
+    };
+    let Some((word, rest)) = body.split_once("{E}") else {
+        return false;
+    };
+    let count = if word.is_empty() {
+        if !rest.trim_start_matches("{E}").is_empty() {
+            return false;
+        }
+        1 + (rest.len() / 3) as u64
+    } else {
+        let Ok(factor) = symbol_factor(word) else {
+            return false;
+        };
+        if !rest.is_empty()
+            || factor == 1
+            || !word.trim_end().bytes().all(|b| b.is_ascii_alphabetic())
+        {
+            return false;
+        }
+        factor
+    };
+    u64::try_from(n.value) == Ok(count)
 }
 
 /// An exact printed count word immediately before a symbol. For non-ASCII

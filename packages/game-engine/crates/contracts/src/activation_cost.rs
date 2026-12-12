@@ -2,7 +2,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 
 use super::{Color, FunctioningZone, ManaCost, Quantity, RemoveCounterCost};
-use crate::kir::{CounterKind, Pred, cost_characteristic_predicate};
+use crate::kir::{CounterKind, PlayerCounterKind, Pred, cost_characteristic_predicate};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -130,6 +130,11 @@ pub enum CostTerm<M = ManaCost, A = Quantity> {
     PayLife {
         amount: A,
     },
+    /// CR 107.14, 118.3. A fixed debit from the payer.
+    RemovePlayerCounters {
+        counter: PlayerCounterKind,
+        amount: Quantity,
+    },
     /// CR 107.1c, 122.1: remove a fixed or announced quantity from the source.
     RemoveSourceCounters {
         cost: RemoveCounterCost,
@@ -152,6 +157,10 @@ impl<M: Clone, A> CostTerm<M, A> {
         match self {
             Self::PayLife { amount } => CostTerm::PayLife {
                 amount: life(amount),
+            },
+            Self::RemovePlayerCounters { counter, amount } => CostTerm::RemovePlayerCounters {
+                counter: *counter,
+                amount: amount.clone(),
             },
             Self::Mana { cost } => CostTerm::Mana { cost: cost.clone() },
             Self::TapSource => CostTerm::TapSource,
@@ -223,7 +232,7 @@ impl ActivationCost {
             return false;
         }
         let battlefield = zone == FunctioningZone::Battlefield;
-        let mut seen = [false; 8];
+        let mut seen = [false; 9];
         for term in &self.0 {
             let (slot, valid) = match term {
                 CostTerm::Mana { cost } => (
@@ -252,6 +261,21 @@ impl ActivationCost {
                 CostTerm::Object {
                     cost: ObjectCost::Chosen(cost),
                 } => (3, battlefield && cost.valid()),
+                CostTerm::RemovePlayerCounters { counter, amount } => (
+                    8,
+                    battlefield
+                        && *counter == PlayerCounterKind::Energy
+                        && *amount > Quantity::zero()
+                        && (!immediate || self.taps_source())
+                        && self.0.iter().all(|t| {
+                            matches!(
+                                t,
+                                CostTerm::Mana { .. }
+                                    | CostTerm::TapSource
+                                    | CostTerm::RemovePlayerCounters { .. }
+                            )
+                        }),
+                ),
                 CostTerm::PayLife { amount } => (4, *amount > Quantity::zero()),
                 CostTerm::RemoveSourceCounters { cost } => (
                     5,
@@ -337,6 +361,16 @@ impl ActivationCost {
 
     pub fn life(&self) -> Option<&Quantity> {
         self.0.iter().find_map(CostTerm::life)
+    }
+
+    pub fn energy(&self) -> Option<&Quantity> {
+        self.0.iter().find_map(|term| match term {
+            CostTerm::RemovePlayerCounters {
+                counter: PlayerCounterKind::Energy,
+                amount,
+            } => Some(amount),
+            _ => None,
+        })
     }
 
     pub fn removed_counters(&self) -> Option<&RemoveCounterCost> {
