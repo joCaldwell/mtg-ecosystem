@@ -474,6 +474,7 @@ pub fn mana_ability_tiers(a: &ManaAbility) -> Result<Tiers, KirError> {
                 event: None,
                 announced_x: false,
                 single_cost_object: false,
+                exiles_graveyard_source: false,
                 chosen_counter_removal,
             };
             let mut walk = Walk::new(&env);

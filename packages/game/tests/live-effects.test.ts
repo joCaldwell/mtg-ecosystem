@@ -236,14 +236,15 @@ test('changes say each layer, or null when one cannot be said exactly', () => {
 });
 
 test('combat requirements read singular and plural', () => {
-  assert.equal(requirement('cant_attack_or_block', false), 'can’t attack or block');
-  assert.equal(requirement('cant_be_blocked', false), 'can’t be blocked');
-  assert.equal(requirement('assign_combat_damage_with_toughness', false), 'assigns combat damage equal to its toughness rather than its power');
-  assert.equal(requirement('assign_combat_damage_with_toughness', true), 'assign combat damage equal to their toughness rather than their power');
-  assert.equal(requirement('unlimited_blocks', false), 'can block any number of creatures');
-  assert.equal(requirement('attack_as_though_no_defender', true), 'can attack as though they didn’t have defender');
-  assert.equal(requirement({ additional_blocks: 1 }, false), 'can block an additional creature each combat');
-  assert.equal(requirement({ additional_blocks: 2 }, false), 'can block 2 additional creatures each combat');
+  assert.equal(requirement('cant_attack_or_block', false, names), 'can’t attack or block');
+  assert.equal(requirement('cant_be_blocked', false, names), 'can’t be blocked');
+  assert.equal(requirement('assign_combat_damage_with_toughness', false, names), 'assigns combat damage equal to its toughness rather than its power');
+  assert.equal(requirement('assign_combat_damage_with_toughness', true, names), 'assign combat damage equal to their toughness rather than their power');
+  assert.equal(requirement('unlimited_blocks', false, names), 'can block any number of creatures');
+  assert.equal(requirement('attack_as_though_no_defender', true, names), 'can attack as though they didn’t have defender');
+  assert.equal(requirement({ additional_blocks: 1 }, false, names), 'can block an additional creature each combat');
+  assert.equal(requirement({ additional_blocks: 2 }, false, names), 'can block 2 additional creatures each combat');
+  assert.equal(requirement({ attack_player: { player: 2 } }, false, names), 'attacks Seat 3 if able');
 });
 
 test('noun phrases cover simple predicates and reject the rest', () => {

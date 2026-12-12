@@ -588,8 +588,28 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                         use CombatProhibitionScope as S;
                         once && *until == e.duration.until
                             && affects.admits_until(until)
-                            && restriction == saved_restriction
+                            && match saved_restriction {
+                                mtg_contracts::kir::CombatRequirement::AttackPlayer { player } => {
+                                    *player != e.origin.controller
+                                        && txn.state.rules.original_seating.contains(player)
+                                        && restriction.resolve(Some(*player)).as_ref()
+                                            == Some(saved_restriction)
+                                }
+                                _ => restriction.resolve(None).as_ref() == Some(saved_restriction),
+                            }
                             && match (affects, saved_scope) {
+                                (
+                                    S::Target {
+                                        target:
+                                            SetExpr::Pool {
+                                                pool: Ref::StepResult { step, .. },
+                                            },
+                                    },
+                                    S::Target { target },
+                                ) => {
+                                    e.target_handles.len() == 4
+                                        && created_by_sibling(txn, e, *step, *target)
+                                }
                                 // CR 608.2b: one announced member, or one
                                 // legal member of an announced group or of a
                                 // variable occurrence's sole slot (CR 601.2c).
@@ -981,6 +1001,24 @@ fn variable_occurrence(txn: &RulesTxn, effect: &ResolvedEffect, slots: &[u32]) -
         })
 }
 
+/// CR 111.1, 611.2c: both effects name original incarnations created by
+/// the same instruction's earlier sibling, even after those tokens left.
+fn created_by_sibling(
+    txn: &RulesTxn,
+    effect: &ResolvedEffect,
+    step: u32,
+    target: ObjectId,
+) -> bool {
+    let origin = &effect.origin;
+    target.incarnation == 0 && txn.state.rules.tokens.get(&target.card)
+        .and_then(|token| token.origin.as_ref())
+        .is_some_and(|created| created.stack_id == origin.stack_id
+            && created.key == origin.source_key
+            && created.instruction == origin.cursor
+            && matches!((origin.path.split_last(), created.path.split_last()),
+                (Some((later, a)), Some((earlier, b))) if a == b && *earlier == step && earlier < later))
+}
+
 fn captured_by_sibling(txn: &RulesTxn, effect: &ResolvedEffect, targets: &[ObjectId]) -> bool {
     let rules = &txn.state.rules;
     rules
@@ -1158,12 +1196,15 @@ fn valid_continuous_capture(
             SetExpr::Pool {
                 pool:
                     Ref::StepResult {
-                        step: 0,
+                        step,
                         role: StepRole::Objects,
                     },
             } => {
                 targets.windows(2).all(|pair| pair[0] < pair[1])
-                    && txn.captured_by_sibling(effect, targets)
+                    && ((*step == 0 && txn.captured_by_sibling(effect, targets))
+                        || targets
+                            .iter()
+                            .all(|&target| created_by_sibling(txn, effect, *step, target)))
             }
             _ => false,
         }

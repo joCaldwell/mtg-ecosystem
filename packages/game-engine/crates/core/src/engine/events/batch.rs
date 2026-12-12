@@ -941,54 +941,93 @@ fn commit_batch_inner(
         // count, entry and exceptions, for its controller. CR 119.4,
         // 614.12a: only the life its controller pays as it enters precedes
         // it.
-        let Some((
-            ProposedEvent::CreateTokens {
-                controller,
-                source,
-                count,
-                spec: TokenCreationSpec::Copy { exceptions, .. },
-                tapped,
-                attacking,
-            },
-            payments,
-        )) = events.split_last()
-        else {
-            return Err("copy creation is one creation event".into());
-        };
-        if !payments.iter().all(
-            |event| matches!(event, ProposedEvent::LoseLife { player, .. } if player == controller),
-        ) {
-            return Err("copy creation is one creation event".into());
-        }
+        use mtg_contracts::kir::{Amount, Ref, TokenSpec, Verb};
         let frame = txn.kernel_root()?;
         let entry = txn.entry(frame.stack_id)?;
         let (node, block) = txn.resolving_node(frame)?;
-        let proposed = Quantity::from(i64::from(*count));
-        if !node.any_verb(&mut |verb| {
-            super::tokens::copies_token(verb)
-                && matches!(
-                    verb,
-                    mtg_contracts::kir::Verb::CreateTokens {
-                        count: mtg_contracts::kir::Amount::Fixed { value },
-                        tapped: recipe_tapped,
-                        token: mtg_contracts::kir::TokenSpec::Copy {
-                            exceptions: recipe_exceptions,
-                            ..
-                        },
-                        attacking: recipe_attacking,
-                        ..
-                    } if *value == proposed && recipe_tapped == tapped
-                        && txn.step_entry_attack(performing, recipe_attacking.as_ref()).is_ok_and(|a| a == *attacking)
-                        && recipe_exceptions == exceptions
-                )
-        }) {
-            return Err("copy creation requires a token copy recipe".into());
+        let source_id = entry.source_id()?;
+        let payments = events
+            .iter()
+            .take_while(|event| {
+                matches!(event,
+            ProposedEvent::LoseLife { player, .. } if *player == entry.controller)
+            })
+            .count();
+        let copies = &events[payments..];
+        let Some(ProposedEvent::CreateTokens {
+            count,
+            spec:
+                spec @ TokenCreationSpec::Copy {
+                    original,
+                    exceptions,
+                },
+            tapped,
+            ..
+        }) = copies.first()
+        else {
+            return Err("expected a copy creation".into());
+        };
+        let mut entrants = Vec::new();
+        for event in copies {
+            let ProposedEvent::CreateTokens {
+                controller,
+                source,
+                count: n,
+                spec: copy,
+                tapped: tap,
+                attacking,
+            } = event
+            else {
+                return Err("mixed token copy batch".into());
+            };
+            if *controller != entry.controller
+                || *source != source_id
+                || n != count
+                || copy != spec
+                || tap != tapped
+            {
+                return Err("unbound token copy event".into());
+            }
+            entrants.push((*controller, *attacking));
         }
-        if *controller != entry.controller
-            || *source != entry.source_id()?
-            || cause != txn.instruction_cause(frame, block)?
+        let proposed = Quantity::from(i64::from(*count));
+        if cause != txn.instruction_cause(frame, block)?
+            || !node.any_verb(&mut |verb| {
+                let Verb::CreateTokens {
+                    controller,
+                    count: amount @ Amount::Fixed { value },
+                    tapped: recipe_tapped,
+                    token:
+                        TokenSpec::Copy {
+                            original: reference,
+                            exceptions: recipe_exceptions,
+                        },
+                    attacking,
+                    ..
+                } = verb
+                else {
+                    return false;
+                };
+                *value == proposed
+                    && recipe_tapped == tapped
+                    && recipe_exceptions == exceptions
+                    && (*reference != Ref::Source
+                        || txn.source_facts(entry).is_ok_and(|f| f.object == *original))
+                    && match txn
+                        .member_entry_attacks(performing, (controller, amount, attacking.as_ref()))
+                    {
+                        Ok(Some(expected)) => expected == entrants,
+                        Ok(None) => {
+                            entrants.len() == 1
+                                && txn
+                                    .step_entry_attack(performing, attacking.as_ref())
+                                    .is_ok_and(|a| a == entrants[0].1)
+                        }
+                        Err(_) => false,
+                    }
+            })
         {
-            return Err("unbound token copy event".into());
+            return Err("copy creation requires a token copy recipe".into());
         }
     }
 
@@ -1404,6 +1443,20 @@ fn apply_group(
             let mut orders = BTreeMap::new();
             for (index, event) in occurrences.iter().enumerate() {
                 let before = common.facts(&[event], authority.entry_overrides())?;
+                // CR 111.1, 608.2f: a copy wave has one chooser. Validate it
+                // in the staged leaf pass below against the common pre-state.
+                // Independent trial forks would reuse the first entrant's ID
+                // for every member's choice, before replacement counts settle.
+                if matches!(
+                    event,
+                    ProposedEvent::CreateTokens {
+                        spec: TokenCreationSpec::Copy { .. },
+                        ..
+                    }
+                ) {
+                    facts.push(before);
+                    continue;
+                }
                 let mut validation = common.fork();
                 path.push(u32::try_from(index).map_err(|_| "event path resource limit")?);
                 let movement = MoveContext::for_leaf(batch, path, cause, Some(&common));

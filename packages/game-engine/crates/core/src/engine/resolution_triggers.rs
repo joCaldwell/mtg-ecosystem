@@ -910,26 +910,31 @@ fn execute_delayed_trigger(
             .instructions
             .get(producer as usize)
             .ok_or("missing delayed capture instruction")?;
-        // The checker admits only a direct `Do(CreateTokens)` producer
-        // (`kir::tiers::is_controller_token_creation`): its recipe and the
-        // created tokens' origin are at the empty path.
-        let capture = if let Some(recipe) = instruction.token_recipe_at(&[]) {
-            let created = match outcome {
-                InstructionOutcome::Effect {
-                    actual:
-                        Some(EventFacts {
-                            creation: Some(creation),
-                            ..
-                        }),
-                } if creation.controller == entry.controller => creation.objects.clone(),
-                InstructionOutcome::Effect { actual: None } => vec![],
-                _ => return Err("invalid delayed capture creation outcome".into()),
+        let capture = if let Some((path, recipe)) = instruction.controller_creation() {
+            // CR 111.1, 603.7c: capture every actual creation, even tokens
+            // already gone. Later steps in the group may install effects.
+            let outcomes = match outcome {
+                InstructionOutcome::Kernel { outcomes } => outcomes.as_slice(),
+                _ => std::slice::from_ref(outcome),
             };
+            let mut created = Vec::new();
+            for outcome in outcomes {
+                if let InstructionOutcome::Effect {
+                    actual: Some(actual),
+                } = outcome
+                    && let Some(creation) = created_by(actual)
+                {
+                    if creation.controller != entry.controller {
+                        return Err("invalid delayed capture controller".into());
+                    }
+                    created.extend_from_slice(&creation.objects);
+                }
+            }
             let origin = TokenOrigin {
                 stack_id: frame.stack_id,
                 key: entry.program_key()?,
                 instruction: producer,
-                path: Vec::new(),
+                path: path.to_vec(),
             };
             if !created_members_match(
                 txn,
@@ -941,7 +946,7 @@ fn execute_delayed_trigger(
             ) {
                 return Err("invalid delayed capture creation".into());
             }
-            Some(Capture::Created { created })
+            (path.is_empty() || !created.is_empty()).then_some(Capture::Created { created })
         } else if let Some(slot) = instruction.battlefield_exile_target(&program.targets) {
             let target = *txn
                 .bound_object_target(entry, slot as usize)
@@ -1351,6 +1356,15 @@ fn resolution_capture_members(txn: &RulesTxn, frame: &Resolving) -> Result<Vec<O
         .collect())
 }
 
+/// CR 111.1, 603.7c, 614.16: a member result and Capture::Created
+/// both use the objects of the actual creation after replacements.
+pub(super) fn created_by(actual: &EventFacts) -> Option<&TokenCreation> {
+    actual
+        .creation
+        .as_ref()
+        .filter(|creation| !creation.objects.is_empty())
+}
+
 /// CR 111.1, 603.7c, 607.3: read the exact ordered result of the producing
 /// instruction. Identity rows remain available after any members cease to exist.
 pub(super) fn created_members_match(
@@ -1758,20 +1772,19 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
                 ) {
                     return Err("resolution trigger has no capture producer".into());
                 } else if let Some(Capture::Created { created }) = &row.capture {
-                    // The checker admits only a direct `Do(CreateTokens)`
-                    // producer (`kir::tiers::is_controller_token_creation`),
-                    // so its recipe and origin are at the empty path.
                     let source = row.card_source()?;
                     let holds = capture_from
-                        .zip(producer.and_then(|(instruction, _)| instruction.token_recipe_at(&[])))
-                        .is_some_and(|(instruction, recipe)| {
+                        .zip(
+                            producer.and_then(|(instruction, _)| instruction.controller_creation()),
+                        )
+                        .is_some_and(|(instruction, (path, recipe))| {
                             created_members_match(
                                 txn,
                                 &TokenOrigin {
                                     stack_id: creator,
                                     key: row.creator_key(),
                                     instruction,
-                                    path: Vec::new(),
+                                    path: path.to_vec(),
                                 },
                                 source,
                                 row.controller,
@@ -1805,7 +1818,7 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
                             && row
                                 .facts()
                                 .is_some_and(|facts| facts.owner == row.controller)
-                            && producer.is_some_and(|(i, _)| i.token_recipe_at(&[]).is_none())
+                            && producer.is_some_and(|(i, _)| i.controller_creation().is_none())
                     };
                     if !bound
                         || movement.previous != capture_target

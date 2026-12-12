@@ -731,7 +731,7 @@ fn apply_effect_event(
                 ) => {
                     *source_block == effect.origin.source_block
                         && txn
-                            .combat_prohibition_kinds(frame, affects, *restriction)?
+                            .combat_prohibition_kinds(frame, member, affects, *restriction)?
                             .contains(kind)
                 }
                 (

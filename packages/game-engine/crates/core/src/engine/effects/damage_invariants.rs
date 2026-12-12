@@ -181,9 +181,12 @@ fn historical_chosen_colors(txn: &RulesTxn, colors: &[mtg_contracts::Color]) -> 
 }
 
 fn historical_granted_keyword(txn: &RulesTxn, keyword: KeywordAbility) -> bool {
-    txn.continuous_change_vocabulary().any(
-        |change| matches!(change, Change::AddKeywords { keywords } if keywords.contains(&keyword)),
-    )
+    // CR 611.2c: a granted keyword can also come from a nested step,
+    // including a grant on a player action's creation result.
+    let grants = |change: &Change| matches!(change, Change::AddKeywords { keywords } if keywords.contains(&keyword));
+    txn.static_change_vocabulary().any(grants)
+        || catalog_programs(txn).flat_map(|p| &p.instructions).any(|Instruction::Kernel { node, .. }|
+            node.any_verb(&mut |verb| matches!(verb, Verb::Continuous { changes, .. } if changes.iter().any(grants))))
 }
 
 fn validate_fact_counters(fact: &ObjectBefore) -> Result<(), String> {

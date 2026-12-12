@@ -275,17 +275,6 @@ fn is_entry_effect_move(instruction: &Instruction) -> bool {
     )
 }
 
-/// CR 111.1, 701.7a: one creation, whose actual result is the created set.
-fn is_controller_token_creation(instruction: &Instruction, context: Context) -> bool {
-    matches!(
-        instruction,
-        Instruction::Kernel {
-            node: kir::Node::Do(kir::Verb::CreateTokens { controller, .. }),
-            ..
-        } if *controller == kir::PlayerExpr::you(context)
-    )
-}
-
 /// One ordinary instruction program of any context.
 fn program(
     p: &SpellProgram,
@@ -304,6 +293,7 @@ fn program(
         false,
         false,
         false,
+        false,
         in_combat,
         false,
     )
@@ -317,6 +307,7 @@ fn validate_program(
     announced_x: bool,
     modal: bool,
     single_cost_object: bool,
+    exiles_graveyard_source: bool,
     chosen_counter_removal: bool,
     in_combat: bool,
     linked_type: bool,
@@ -390,6 +381,7 @@ fn validate_program(
         event,
         announced_x,
         single_cost_object,
+        exiles_graveyard_source,
         chosen_counter_removal,
     };
     // CR 608.2c, n: the resolving spell's own shuffle or exile completes
@@ -451,7 +443,7 @@ fn validate_program(
                             (is_entry_effect_move(instruction)
                                 && context == Context::Activated
                                 && exiles)
-                                || is_controller_token_creation(instruction, context)
+                                || instruction.controller_creation().is_some()
                         })
                 });
             if !admitted {
@@ -1228,11 +1220,17 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
         if a.restriction.is_some() || a.cost.0.len() != 2 || a.cost.mana().is_none() {
             return cell("activated", "off_battlefield_cost");
         }
-        return program(
+        return validate_program(
             &a.program,
             Context::Activated,
             a.functioning_zone,
             None,
+            false,
+            false,
+            false,
+            d.characteristics.kind == CardKind::Creature,
+            false,
+            false,
             false,
         );
     }
@@ -1332,6 +1330,7 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
                 a.x_mana > 0,
                 false,
                 super::activation_cost_object(a),
+                false,
                 a.cost.chosen_counter_removal().is_some(),
                 a.only_in_combat(),
                 false,
@@ -1606,6 +1605,7 @@ fn triggered(d: &Definition, a: &TriggeredAbility) -> Result<(), String> {
                 a.functioning_zone,
                 Some(&a.condition),
                 d.trigger_reads_x(a),
+                false,
                 false,
                 false,
                 false,
@@ -2661,6 +2661,7 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
                     d.cost_announces_x(),
                     d.modal_spell.is_some(),
                     super::spell_cost_object(variant),
+                    false,
                     false,
                     false,
                     false,
