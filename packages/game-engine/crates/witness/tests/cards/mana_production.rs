@@ -330,3 +330,44 @@ fn mana_events_reverse_bundled_children_through_nested_payment() {
         }
     }
 }
+
+const LUMBERJACK: &str = record!("383e3fe4-8558-4561-8632-6eadb5d5963c");
+const CRUCIBLE: &str = record!("ecfbebc9-7fc7-474e-8c59-8ede800e082e");
+const AXEBANE: &str = record!("060e0378-e335-4b3d-82aa-ae36639339f6");
+
+/// CR 106.1a, 605.3b: a combination's count is split among its listed colors.
+#[test]
+fn mana_in_any_combination_splits_as_it_resolves() {
+    run_cases(&[
+        (
+            "lumberjack splits three among red and green after the sacrifice",
+            &[LUMBERJACK],
+            "any; profile=mana-production; 0B Orcish Lumberjack; 0B Forest",
+            "mana 0; pickc 1; chk reason=ManaColor; cols R,G,G; req",
+            "zone 1=G0; mana 0=R:1,G:2",
+        ),
+        (
+            "axebane counts defenders as the ability resolves",
+            &[AXEBANE],
+            "any; profile=mana-production; 0B Axebane Guardian*2",
+            "mana 0; cols W,W; req",
+            "mana 0=W:2",
+        ),
+    ]);
+
+    // CR 106.6: the split keeps the Dragon spend restriction.
+    let mut g = setup(
+        &[CRUCIBLE],
+        "any; profile=mana-production; 0B Crucible of the Spirit Dragon; 0B Plains*2; 0L Plains*4",
+    );
+    exec(
+        &mut g,
+        "use 0 pay=1; to_main 0; use 0 pay=2; to_main 0; mana 0; pick 1; num 2; pick 0; chk reason=ManaColor; cols U,B; req",
+    );
+    check(&g, "ctr 0:storage=0; mana 0=-");
+    let mut pool: Vec<_> = (g.state.rules.players[0].restricted_mana.iter())
+        .map(|m| (m.color, m.amount.clone()))
+        .collect();
+    pool.sort();
+    assert_eq!(pool, [(Color::U, 1.into()), (Color::B, 1.into())]);
+}

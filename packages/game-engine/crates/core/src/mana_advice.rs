@@ -694,6 +694,13 @@ fn production_colors(
             }
         }
         ManaProduction::Bundles { options } => options.iter().flatten().copied().collect(),
+        ManaProduction::Combination { colors, count } => {
+            if count.as_fixed().is_some() || repeated_amount(count, source, |_, _| 1) > Quantity::zero() {
+                colors.clone()
+            } else {
+                vec![]
+            }
+        }
         ManaProduction::AnyColor => vec![Color::W, Color::U, Color::B, Color::R, Color::G],
         ManaProduction::ChooseDevotion {} => [Color::W, Color::U, Color::B, Color::R, Color::G]
             .into_iter()
@@ -962,9 +969,9 @@ fn could_produce_table(
         // CR 106.7, 113.10a: granted abilities are abilities the land has.
         let granted = granted_mana(o).map(|(_, a)| a);
         for ability in printed_mana(o, definition, &loss).iter().chain(granted) {
-            if let Some(color) = ability.production.counter_removal_color() {
+            if let Some(colors) = ability.production.counter_removal_colors() {
                 // CR 106.7: the hypothetical type ignores the chosen cost.
-                types.insert(color);
+                types.extend(colors);
                 continue;
             }
             match &ability.production {
@@ -1186,6 +1193,9 @@ fn departure_stable(ability: &ManaAbility) -> bool {
     ability.condition.is_none()
         && match &ability.production {
             ManaProduction::Repeated { count, .. } => stable_count(count),
+            ManaProduction::Combination { count, .. } => {
+                count.as_fixed().is_some() || stable_count(count)
+            }
             ManaProduction::LandsCouldProduce { .. }
             | ManaProduction::EventProducedType {}
             | ManaProduction::Instead { .. } => false,
@@ -1329,6 +1339,15 @@ fn plan_quote(
                     ManaProduction::Bundles { options } => options
                         .iter()
                         .cloned()
+                        .map(|symbols| (ManaProduction::Fixed { symbols }, true))
+                        .collect(),
+                    // CR 106.1a: a fixed count offers each split as a
+                    // bundle; a count read as it resolves offers none.
+                    ManaProduction::Combination { colors, count } => count
+                        .as_fixed()
+                        .and_then(|n| ManaProduction::combinations(colors, n, mtg_contracts::MAX_MANA_BUNDLES))
+                        .unwrap_or_default()
+                        .into_iter()
                         .map(|symbols| (ManaProduction::Fixed { symbols }, true))
                         .collect(),
                     production => vec![(

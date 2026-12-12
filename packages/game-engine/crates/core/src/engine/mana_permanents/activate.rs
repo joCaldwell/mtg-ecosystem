@@ -19,10 +19,10 @@ fn quote_mana_counter_removal(
     if activation.stage != ManaStage::CounterCount || activation.player != viewer {
         return Ok(None);
     }
-    let color = activation
+    let colors = activation
         .ability
         .production
-        .counter_removal_color()
+        .counter_removal_colors()
         .ok_or("missing paid counter mana symbol")?;
     let parent = txn.saved_frame(activation.resume)?;
     if matches!(parent, Frame::Priority) {
@@ -46,7 +46,7 @@ fn quote_mana_counter_removal(
         let units = available.entry(required).or_default();
         if *units > Quantity::zero() {
             units.subtract(&one);
-        } else if required == color {
+        } else if colors.contains(&required) {
             needed.add(&one);
         }
     }
@@ -743,6 +743,25 @@ fn permanent_mana_request(
             a.stage == ManaStage::Payment,
             txn.activation_mana_use(a.source, None)?,
         ),
+        // CR 106.1a, 605.3b: the controller splits a combination's count
+        // among its colors as the ability resolves.
+        ManaStage::Color if let Some((colors, total)) = txn.combination_split(a, &[])? => {
+            let buckets = (0..colors.len() as u32)
+                .map(|candidate| Bucket {
+                    candidate,
+                    min: Quantity::zero(),
+                    max: total.clone(),
+                })
+                .collect();
+            Ok(txn.decision(
+                a.player,
+                Reason::ManaColor {
+                    source: Some(a.source),
+                },
+                colors.into_iter().map(|color| Candidate::Color { color }).collect(),
+                Shape::distribution(total, buckets, vec![]),
+            ))
+        }
         ManaStage::Color => {
             let candidates = mana_color_choices(txn, a)?;
             Ok(txn.pick(
@@ -883,6 +902,18 @@ fn permanent_mana_step(txn: &mut RulesTxn, mut a: ManaActivation) -> Result<(), 
         }
         Answer::Pick { .. } if a.stage == ManaStage::Color => {
             produce_mana_choice(txn, a, input.one()?, &[])?
+        }
+        Answer::Distribute { .. } if a.stage == ManaStage::Color => {
+            let units = input
+                .allocations()?
+                .into_iter()
+                .filter(|(_, amount)| *amount > Quantity::zero())
+                .map(|(candidate, amount)| match candidate {
+                    Candidate::Color { color } => Ok((*color, amount)),
+                    _ => Err("invalid mana combination split".to_string()),
+                })
+                .collect::<Result<_, _>>()?;
+            txn.produce_mana_units(a, units)?
         }
         _ => return Err("nested mana frame/input invariant".into()),
     }
@@ -1206,6 +1237,27 @@ fn settle_mana_ability(
         rules_txn.rules_mut().mana_ability_uses.insert(k);
     }
     a.paid = Some(Box::new(receipt));
+    if let Some((colors, total)) = rules_txn.combination_split(&a, &journal.actuals)? {
+        // CR 106.1a, 605.3b: no mana splits nothing; the split named with
+        // the activation needs no pick.
+        let preset = a.preset.as_deref().filter(|preset| {
+            Quantity::from(preset.len() as i64) == total
+                && preset.iter().all(|color| colors.contains(color))
+        });
+        let units = match preset {
+            _ if total == Quantity::zero() => Some(vec![]),
+            Some(preset) => Some(preset.iter().map(|c| (*c, Quantity::from(1))).collect()),
+            None => None,
+        };
+        if let Some(units) = units {
+            return rules_txn.produce_mana_units(a, units);
+        }
+        a.stage = ManaStage::Color;
+        rules_txn.rules_mut().frame = Frame::ManaAbility {
+            activation: Box::new(a),
+        };
+        return Ok(());
+    }
     match rules_txn.active_mana_production(a.player, Some(a.source), &a.ability.production)? {
         ManaProduction::Fixed { .. } | ManaProduction::Repeated { .. } => {
             rules_txn.resolve_mana_ability(a, None, &journal.actuals)
@@ -1253,6 +1305,9 @@ fn mana_color_choices(txn: &RulesTxn, a: &ManaActivation) -> Result<Vec<Candidat
                 .cloned()
                 .map(|symbols| Candidate::ManaBundle { symbols })
                 .collect(),
+            ManaProduction::Combination { .. } => {
+                return Err("a mana combination is split, not picked".into());
+            }
             production => txn
                 .mana_colors(a.player, production, Some(a.source))?
                 .into_iter()

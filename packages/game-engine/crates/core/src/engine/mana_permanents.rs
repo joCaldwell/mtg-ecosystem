@@ -573,8 +573,8 @@ fn counter_removal_receipt_matches(ability: &ManaAbility, receipt: &ManaActivati
         return ability.costs.chosen_counter_removal().is_none()
             && receipt.counter_removal.is_none();
     };
-    let (Some(color), Some(tap), Some(tap_facts)) = (
-        ability.production.counter_removal_color(),
+    let (Some(colors), Some(tap), Some(tap_facts)) = (
+        ability.production.counter_removal_colors(),
         &receipt.own_tap,
         &receipt.own_tap_facts,
     ) else {
@@ -609,8 +609,13 @@ fn counter_removal_receipt_matches(ability: &ManaAbility, receipt: &ManaActivati
             if event < tap {
                 balance.subtract(&paid.count);
             }
-            receipt.credits.first().is_some_and(
-                |credit| matches!(credit.buckets.as_slice(), [bucket] if bucket.color == color),
+            // A combination's receipt waits uncredited for its split.
+            receipt.credits.first().map_or(
+                matches!(ability.production, ManaProduction::Combination { .. }),
+                |credit| {
+                    !credit.buckets.is_empty()
+                        && credit.buckets.iter().all(|b| colors.contains(&b.color))
+                },
             )
         }
     };

@@ -648,6 +648,28 @@ impl Strategy<'_> {
             (_, Shape::Order { items, min, .. }) => Answer::Order {
                 order: items.iter().take(*min as usize).copied().collect(),
             },
+            // CR 106.1a: a combination split goes wholly to the planned color.
+            (
+                Reason::ManaColor { .. },
+                Shape::Distribute {
+                    total,
+                    default_amounts,
+                    ..
+                },
+            ) => {
+                let preferred = self.memory.mana_color.take();
+                let index = d.candidates.iter().position(
+                    |c| matches!(c, Candidate::Color { color } if Some(*color) == preferred),
+                );
+                Answer::Distribute {
+                    amounts: match index {
+                        Some(index) => (0..default_amounts.len())
+                            .map(|i| if i == index { total.clone() } else { Quantity::zero() })
+                            .collect(),
+                        None => default_amounts.clone(),
+                    },
+                }
+            }
             (
                 _,
                 Shape::Distribute {

@@ -191,7 +191,7 @@ fn mana_outputs(
     let outputs = match txn.active_mana_production(player, Some(source), &ability.production)? {
         ManaProduction::Fixed { symbols } => vec![symbols.clone()],
         production @ ManaProduction::Repeated { symbols, count } => {
-            if production.counter_removal_color().is_some() {
+            if production.counter_removal_colors().is_some() {
                 return Ok(vec![]);
             }
             let amount = txn.immediate_mana_count(player, Some(source), count)?;
@@ -201,6 +201,20 @@ fn mana_outputs(
             vec![output]
         }
         ManaProduction::Bundles { options } => options.clone(),
+        // CR 106.1a: each split of an immediate count is one output.
+        production @ ManaProduction::Combination { colors, count } => {
+            if production.counter_removal_colors().is_some() {
+                return Ok(vec![]);
+            }
+            let amount = match count.as_fixed() {
+                Some(amount) => amount.clone(),
+                None => txn.immediate_mana_count(player, Some(source), count)?,
+            };
+            match ManaProduction::combinations(colors, &amount, MAX_OUTPUTS) {
+                Some(outputs) if amount <= Quantity::from(MAX_OUTPUT_MANA as i64) => outputs,
+                _ => return Ok(vec![]),
+            }
+        }
         ManaProduction::ChooseDevotion {} => return Ok(vec![]),
         production => {
             let amount = match production {

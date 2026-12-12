@@ -346,6 +346,13 @@ fn chosen_funding_options(
         let bundles = match txn.active_mana_production(player, Some(source), &ability.production)? {
             ManaProduction::Fixed { symbols } => vec![symbols.clone()],
             ManaProduction::Bundles { options } => options.clone(),
+            ManaProduction::Combination { colors, count } => match count
+                .as_fixed()
+                .and_then(|n| ManaProduction::combinations(colors, n, mtg_contracts::MAX_MANA_BUNDLES))
+            {
+                Some(bundles) => bundles,
+                None => return Ok(None),
+            },
             ManaProduction::Choose {
                 colors,
                 amount,
