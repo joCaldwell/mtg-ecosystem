@@ -3311,6 +3311,15 @@ pub(crate) fn bind_graveyard_target(
     };
     let mut printed = filter.clone();
     printed.zone = None;
+    // CR 400.7e: only the account's proved successor can be excluded
+    // here. A grant has a separate source scope (CR 113.10).
+    let successor = kir::EventObjectRole::ZoneChangeSuccessor;
+    let exclude_successor = printed.other == Some(true)
+        && !crate::references::in_quoted()
+        && crate::references::other(filter).and_then(|r| r.event_object_role()) == Some(successor);
+    if exclude_successor {
+        printed.other = None;
+    }
     let permanent = printed.permanent.take();
     let requires_multicolored = printed.multicolored.take();
     // CR 107.3, 202.3, 601.2b-c: the only dynamic property admitted here
@@ -3324,6 +3333,11 @@ pub(crate) fn bind_graveyard_target(
         printed.properties = None;
     }
     let mut predicate = lower_card_filter(&printed).map_err(|_| invalid_filter())?;
+    if exclude_successor {
+        predicate.0.push(Atom::IsNot {
+            object: Ref::EventObject { role: successor },
+        });
+    }
     if at_most_x {
         predicate.0.push(Atom::ManaValue {
             cmp: Cmp::AtMost,

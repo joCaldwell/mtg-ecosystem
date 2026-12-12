@@ -1475,6 +1475,21 @@ impl Walker<'_> {
     /// CR 115.3: "another target" can exclude an earlier target occurrence.
     /// CR 201.5: in a permanent's ability "another" can exclude the source.
     pub(super) fn other(&mut self, parent: &str, path: &str) -> Proof<()> {
+        // CR 113.6, 701.9a, 702.29d: each alternative describes the
+        // discarded card relative to the observing permanent. The other
+        // alternative is not a second object in the same event.
+        if self.permanent
+            && self.kind == "triggered"
+            && event_mention(parent)
+            && let Some(at) = parent.strip_suffix("/what/filter")
+            && matches!(
+                self.paths.trigger(at),
+                Some(ast::Trigger::Cycle(_) | ast::Trigger::Discards(_))
+            )
+        {
+            self.refer(path.to_owned(), source());
+            return Ok(());
+        }
         if let Some(object) = parent.strip_suffix("/filter")
             && let Some(ast::ObjectRef::Target(target)) = self.paths.object(object)
             && let Some(own) = self.paths.selection_id(object)
@@ -1517,7 +1532,25 @@ impl Walker<'_> {
                 [] => {}
                 _ => return Err(no("other:ambiguous-target")),
             }
-            if target.filter.zone.is_none()
+            // CR 603.10a, 400.7e: the dying source is the antecedent,
+            // but its graveyard card is the event's new object.
+            if self.source_event_role() == Some(EventObjectRole::Died)
+                && target.filter.cls == Some(ast::ObjectFilterCls::Card)
+                && target
+                    .filter
+                    .zone
+                    .as_deref()
+                    .is_some_and(|z| z.zone == ast::Zone::Graveyard)
+                && self.source_is_only_target_antecedent(object, own)
+            {
+                self.refer(
+                    path.to_owned(),
+                    event_object(EventObjectRole::ZoneChangeSuccessor),
+                );
+                return Ok(());
+            }
+            if !self.left
+                && target.filter.zone.is_none()
                 && matches!(
                     target.filter.cls,
                     None | Some(ast::ObjectFilterCls::Permanent | ast::ObjectFilterCls::Token)
@@ -1669,7 +1702,6 @@ impl Walker<'_> {
         };
         if !self.permanent
             || !matches!(self.kind, "activated" | "triggered")
-            || self.left
             || self.instruction_moved
             || !self.introduced.is_empty()
             || !object
