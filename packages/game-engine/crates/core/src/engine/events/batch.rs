@@ -351,7 +351,8 @@ fn facts(
                     objects.insert(*original);
                 }
             }
-            ProposedEvent::GivePlayerCounters { player, .. } => {
+            ProposedEvent::GivePlayerCounters { player, .. }
+            | ProposedEvent::RemovePlayerCounters { player, .. } => {
                 players.insert(*player);
             }
             ProposedEvent::PutCounters { object, .. }
@@ -1049,7 +1050,33 @@ fn commit_batch_inner(
             return Err("counter cost must pay once from the activating source".into());
         }
     }
-    let authority = if let BoundBatch::Mana(paid) = bound {
+    // CR 601.2h, 605.3. Each debit must be the bound member of this
+    // activation. Ordered settlement also checks its position and balance.
+    let mut debits = events.iter().filter_map(|event| match event {
+        ProposedEvent::RemovePlayerCounters {
+            player,
+            counter,
+            amount,
+        } => Some((*player, *counter, amount)),
+        _ => None,
+    });
+    let debit = debits.next();
+    let mut terms = payment
+        .iter()
+        .flatten()
+        .filter_map(|term| term.player_debit());
+    let authority = if let Some((payer,object,kind,amount)) = terms.next() {
+        if terms.next().is_some() || debits.next().is_some() || debit != Some((payer,kind,amount))
+            || !matches!(cause, BatchCause::AbilityActivation {player,source,..} | BatchCause::ManaActivation {player,source,..} if player == payer && source == object) {
+            return Err("unbound player counter payment".into());
+        }
+        BatchAuthority::BoundPayment(payment)
+    } else if debit.is_some() {
+        if !matches!(bound, BoundBatch::None) || txn.accepted_counter_payment()? != (cause.clone(),group.clone()) {
+            return Err("unbound resolution counter payment".into());
+        }
+        BatchAuthority::ScalarPayment
+    } else if let BoundBatch::Mana(paid) = bound {
         BatchAuthority::ActivateMana(paid)
     } else if !payment.is_empty() {
             BatchAuthority::BoundPayment(payment)

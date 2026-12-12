@@ -7778,6 +7778,28 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 107.14, 118.3. A fixed debit from the payer.",
+            "properties": {
+              "amount": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "counter": {
+                "$ref": "#/definitions/PlayerCounterKind"
+              },
+              "term": {
+                "const": "remove_player_counters",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "counter",
+              "amount"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 107.1c, 122.1: remove a fixed or announced quantity from the source.",
             "properties": {
               "cost": {
@@ -7911,6 +7933,28 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 107.14, 118.3. A fixed debit from the payer.",
+            "properties": {
+              "amount": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "counter": {
+                "$ref": "#/definitions/PlayerCounterKind"
+              },
+              "term": {
+                "const": "remove_player_counters",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "counter",
+              "amount"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 107.1c, 122.1: remove a fixed or announced quantity from the source.",
             "properties": {
               "cost": {
@@ -8038,6 +8082,28 @@
             },
             "required": [
               "term",
+              "amount"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 107.14, 118.3. A fixed debit from the payer.",
+            "properties": {
+              "amount": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "counter": {
+                "$ref": "#/definitions/PlayerCounterKind"
+              },
+              "term": {
+                "const": "remove_player_counters",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "counter",
               "amount"
             ],
             "type": "object"
@@ -25793,6 +25859,28 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 107.14, 118.3. A fixed debit from the payer.",
+            "properties": {
+              "amount": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "counter": {
+                "$ref": "#/definitions/PlayerCounterKind"
+              },
+              "term": {
+                "const": "remove_player_counters",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "counter",
+              "amount"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 107.1c, 122.1: remove a fixed or announced quantity from the source.",
             "properties": {
               "cost": {
@@ -25926,6 +26014,28 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 107.14, 118.3. A fixed debit from the payer.",
+            "properties": {
+              "amount": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "counter": {
+                "$ref": "#/definitions/PlayerCounterKind"
+              },
+              "term": {
+                "const": "remove_player_counters",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "counter",
+              "amount"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 107.1c, 122.1: remove a fixed or announced quantity from the source.",
             "properties": {
               "cost": {
@@ -26053,6 +26163,28 @@
             },
             "required": [
               "term",
+              "amount"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 107.14, 118.3. A fixed debit from the payer.",
+            "properties": {
+              "amount": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "counter": {
+                "$ref": "#/definitions/PlayerCounterKind"
+              },
+              "term": {
+                "const": "remove_player_counters",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "counter",
               "amount"
             ],
             "type": "object"
@@ -44411,6 +44543,28 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 107.14, 118.3. A fixed debit from the payer.",
+            "properties": {
+              "amount": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "counter": {
+                "$ref": "#/definitions/PlayerCounterKind"
+              },
+              "term": {
+                "const": "remove_player_counters",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "counter",
+              "amount"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 107.1c, 122.1: remove a fixed or announced quantity from the source.",
             "properties": {
               "cost": {
@@ -44544,6 +44698,28 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 107.14, 118.3. A fixed debit from the payer.",
+            "properties": {
+              "amount": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "counter": {
+                "$ref": "#/definitions/PlayerCounterKind"
+              },
+              "term": {
+                "const": "remove_player_counters",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "counter",
+              "amount"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 107.1c, 122.1: remove a fixed or announced quantity from the source.",
             "properties": {
               "cost": {
@@ -44671,6 +44847,28 @@
             },
             "required": [
               "term",
+              "amount"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 107.14, 118.3. A fixed debit from the payer.",
+            "properties": {
+              "amount": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "counter": {
+                "$ref": "#/definitions/PlayerCounterKind"
+              },
+              "term": {
+                "const": "remove_player_counters",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "counter",
               "amount"
             ],
             "type": "object"

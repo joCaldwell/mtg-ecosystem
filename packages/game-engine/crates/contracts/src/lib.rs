@@ -1463,6 +1463,7 @@ impl ModeCost {
             [CostTerm::TapSource] => refuse("tap_source"),
             [CostTerm::Object { .. }] => refuse("object_source"),
             [CostTerm::PayLife { .. }] => refuse("pay_life"),
+            [CostTerm::RemovePlayerCounters { .. }] => refuse("remove_player_counters"),
             [CostTerm::RemoveSourceCounters { .. }] => refuse("remove_source_counters"),
             [CostTerm::Loyalty { .. }] => refuse("loyalty"),
             _ => refuse("multiple"),

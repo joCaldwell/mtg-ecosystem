@@ -286,6 +286,50 @@ fn can_reserve_intrinsic_tap(txn: &RulesTxn, source: ObjectId) -> Result<bool, S
     )
 }
 
+/// CR 118.3, 601.2g–h, 605.3a. The live balance already reflects paid
+/// activations. Leave enough for every still unpaid enclosing cost.
+pub(super) fn check_energy_budget<'a>(
+    txn: &'a RulesTxn,
+    mut frame: &'a Frame,
+    player: PlayerId,
+    price: &Quantity,
+) -> Result<(), String> {
+    let mut required = price.clone();
+    loop {
+        match frame {
+            Frame::ManaAbility { activation } => {
+                if activation.player == player
+                    && activation.paid.is_none()
+                    && let Some(amount) = activation.ability.costs.energy()
+                {
+                    required.add(amount);
+                }
+                frame = txn.saved_frame(activation.resume)?;
+            }
+            Frame::ManaSourceChoice { resume, .. } => frame = txn.saved_frame(*resume)?,
+            Frame::Mana { cast } if !cast.origin.is_spell() => {
+                let entry = txn.top()?;
+                if entry.controller == player
+                    && let Some(amount) =
+                        txn.stack_cost_terms(entry).and_then(ActivationCost::energy)
+                {
+                    required.add(amount);
+                }
+                break;
+            }
+            _ => break,
+        }
+    }
+    if !txn.can_pay_counters(
+        player,
+        mtg_contracts::kir::PlayerCounterKind::Energy,
+        &required,
+    ) {
+        return Err("energy reserved for an enclosing payment".into());
+    }
+    Ok(())
+}
+
 fn validate_permanent_mana_costs(
     txn: &RulesTxn,
     player: PlayerId,
@@ -334,6 +378,9 @@ fn validate_permanent_mana_costs(
         }
         frame => frame,
     };
+    if let Some(amount) = a.costs.energy() {
+        check_energy_budget(txn, frame, player, amount)?;
+    }
     if let Some(budget) = remaining_payment_budget(txn, frame, source, &a.costs)? {
         if !budget.available() {
             return Err("mana source would consume a reserved payer".into());
@@ -992,6 +1039,7 @@ fn settle_mana_ability(
         chosen_sacrifice: None,
         written_taps: vec![],
         counter_removal: None,
+        energy_payment: None,
         ability: a.slot.identity(),
         cost_events: vec![],
         kept: false,
@@ -1007,6 +1055,26 @@ fn settle_mana_ability(
         .collect::<Result<Vec<_>, String>>()?;
     let history = rules_txn.state.rules.history.clone();
     let (occurrences, journal) = rules_txn.with_actual_journal(|txn| payment.settle(txn, order))?;
+    if let Some(amount) = a.ability.costs.energy() {
+        // CR 107.14. Retain the exact debit, separate from the source tap.
+        let mut debits = journal.actuals.iter().filter_map(|actual| {
+            let change = actual.counters()?;
+            let mut spent = change.previous.clone();
+            spent.subtract(&change.current);
+            (change.holder == (CounterHolder::Player { player:a.player })
+                && matches!(&change.counter, mtg_contracts::kir::CounterKind::Named { name } if name == "energy")
+                && spent == *amount && change.placed_by.is_empty()
+                && journal.events.contains(&actual.id)).then_some(actual.id.clone())
+        });
+        let event = debits.next().ok_or("missing energy debit")?;
+        if debits.next().is_some() {
+            return Err("duplicate energy debit".into());
+        }
+        receipt.energy_payment = Some(PaidEnergy {
+            amount: amount.clone(),
+            event,
+        });
+    }
     if let Some(count) = selection.counter_count {
         let cost = a
             .ability

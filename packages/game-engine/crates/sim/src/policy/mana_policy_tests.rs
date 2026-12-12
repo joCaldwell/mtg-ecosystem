@@ -80,6 +80,15 @@ fn granted_hybrid_counted_and_conditional_mana_planning() {
     v.objects[0].granted_abilities = granted;
     assert_eq!(plan_for(&c, &v, &blue, None).unwrap()[0].ability, want_g);
 
+    // CR 107.14. A quote spends each energy counter at most once.
+    insert_mana_fixture(&mut c, lower(c!("61c89b11-65c9-4fda-bbcd-d84de25df801")));
+    let mut hubs = empty_policy_view();
+    hubs.objects = vec![land(&c, "Aether Hub", 3); 2];
+    hubs.objects[1].handle = ObjectHandle("second hub".into());
+    hubs.players[3].energy_counters = 1.into();
+    assert!(plan_for(&c, &hubs, &mc(&[U, U]), None).is_none());
+    assert!(plan_for(&c, &hubs, &blue, None).is_some());
+
     let mut hv = empty_policy_view();
     let pair = ColorHybridSymbol {
         colors: [Mana(W), Mana(U)],

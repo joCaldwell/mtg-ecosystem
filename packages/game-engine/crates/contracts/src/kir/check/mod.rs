@@ -3266,6 +3266,20 @@ impl<'a, 'e> Walk<'a, 'e> {
                     return unaudited("unsupported required resolution payment");
                 }
                 match payment {
+                    ResolutionCost::RemovePlayerCounters {
+                        counter: crate::kir::PlayerCounterKind::Energy,
+                        amount,
+                    } if *amount > Quantity::zero()
+                        && payer.is_you()
+                        && reflexive.is_none()
+                        && matches!(
+                            node,
+                            Node::IfPays {
+                                required: false,
+                                x: None,
+                                ..
+                            }
+                        ) => {}
                     ResolutionCost::PayLife { amount } => {
                         self.nonnegative_control_amount(amount)?
                     }

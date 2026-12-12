@@ -268,8 +268,8 @@ enum AskKind {
     ObjectPayment {
         payer: PlayerId,
     },
-    #[serde(rename = "life")]
-    PayLife {
+    #[serde(rename = "scalar_payment")]
+    ScalarPayment {
         payer: PlayerId,
         amount: Quantity,
     },
@@ -633,7 +633,7 @@ impl Task {
             | Stage::Ask(AskKind::PickPlayers { chooser, .. }) => Some(chooser),
             Stage::Ask(AskKind::OptionalDraws { ref remaining, .. })
             | Stage::Ask(AskKind::Vote { ref remaining, .. }) => remaining.first().copied(),
-            Stage::Ask(AskKind::PayLife { payer, .. })
+            Stage::Ask(AskKind::ScalarPayment { payer, .. })
             | Stage::Ask(AskKind::ObjectPayment { payer }) => Some(payer),
         }
     }

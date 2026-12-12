@@ -966,6 +966,30 @@ fn spell_and_combat_games() -> (Vec<Game>, Game) {
     assert_eq!(g.req().reason, Reason::ResolveEntityChoice);
     out.push(g);
 
+    // CR 107.14. Suspended scalar offer and the paid mana output choice.
+    let term = json!({"term":"remove_player_counters","counter":"energy","amount":"1"});
+    let award = j::<Value>(energy);
+    let payment = json!({"op":"kernel","source_block":0,"node":{"if_pays":{
+        "payer":award["node"]["do"]["player"], "payment":term,
+        "node":{"do":{"verb":"draw","player":award["node"]["do"]["player"],"amount":{"amount":"fixed","value":"1"}}}
+    }}});
+    let mut cat = edit_sp(W, "Unsummon", |p| {
+        (p.targets, p.instructions) = (vec![], vec![j(energy), jval(payment)]);
+    });
+    patch_def(&mut cat, "Sol Ring", |r| {
+        let ability = &mut r.mana_abilities[0];
+        ability.costs.0.push(jval(term));
+        ability.production = mtg_contracts::ManaProduction::AnyColor;
+    });
+    let mut g = g4(cat, "Unsummon", "0:Island;0:Sol Ring", "Forest");
+    cast_res(&mut g, 0, None, &[1]);
+    assert_eq!(g.req().reason, Reason::OptionalEffect);
+    out.push(g.fork());
+    g.answer_optional(false);
+    act_mana(&mut g, 2);
+    assert!(matches!(g.req().reason, Reason::ManaColor { .. }));
+    out.push(g);
+
     // Activation orders (ability & mana)
     let mut cat = qty_repl_cat();
     let act_ab_j = r#"{"cost":[{"term":"tap_source"},{"term":"object","cost":{"subject":"chosen","action":"sacrifice","filter":[{"atom":"type","kind":"creature"}],"count":1,"another":false}}],"functioning_zone":"battlefield","program":{"timing":"instant","functioning_zone":"stack","targets":[],"resolution":"instructions","instructions":[{"op":"kernel","source_block":0,"node":{"do":{"verb":"draw","player":{"player":"is","who":{"ref":"controller","role":"ability_controller"}},"amount":{"amount":"fixed","value":"1"}}}}]}}"#;

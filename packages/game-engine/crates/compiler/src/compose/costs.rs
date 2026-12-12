@@ -9,6 +9,14 @@ use super::*;
 
 pub(crate) mod chosen;
 
+/// CR 107.14. Energy always charges the payer, never the source.
+pub(super) fn energy<M, A>(pay: &ast::CostEnergy) -> Result<CostTerm<M, A>, Failure> {
+    Ok(CostTerm::RemovePlayerCounters {
+        counter: kir::PlayerCounterKind::Energy,
+        amount: fixed_positive_amount(&pay.amount)?,
+    })
+}
+
 fn duplicate() -> Failure {
     unsupported("compose.cost", "repeated cost term")
 }
@@ -133,6 +141,7 @@ pub(super) fn printed(costs: &[ast::Cost], line: PrintedCosts<'_>) -> Result<(),
                     .collect::<String>()
             }
             ast::Cost::Sacrifice(_) => term.starts_with("Sacrifice "),
+            ast::Cost::Energy(pay) => block_account::energy_clause(term, pay),
             ast::Cost::PayLife(_) => term.starts_with("Pay "),
             ast::Cost::RemoveCounters(_) => term.starts_with("Remove "),
             ast::Cost::PutCounters(_) => chosen && term.starts_with("Put "),
@@ -280,6 +289,7 @@ pub(crate) fn announced_terms(
             | ast::Cost::Return(_) => CostTerm::Object {
                 cost: ObjectCost::Chosen(chosen::lower(cost)?),
             },
+            ast::Cost::Energy(pay) => energy(pay)?,
             ast::Cost::PayLife(pay) => {
                 if pay.multiplier.is_some() {
                     return Err(multiplied());
