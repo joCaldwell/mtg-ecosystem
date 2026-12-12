@@ -46,7 +46,7 @@ try {
   await more.click();
   await page.keyboard.press("Tab");
   assert.equal(await more.getAttribute("aria-expanded"), "false");
-  assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("role")), "combobox");
+  assert.ok(await focused(button(page.getByRole("heading", { level: 1 }), list.deck.name)), "Tab advances from deck actions to rename");
   await more.press("Enter");
   await page.waitForFunction(() => !!document.activeElement?.closest('[focusgroup~="menu"]'));
   const firstItem = await page.evaluate(() => document.activeElement?.textContent);

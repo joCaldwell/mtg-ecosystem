@@ -141,9 +141,29 @@ function userFrom(cookie = ""): number | null {
   return row ? row.id : null;
 }
 
+// The disposable app has no native host. Serve only its read-only setup data
+// through the same authenticated application extension as the product.
+const sha256 = "0".repeat(64);
+const gameReads = new Map<string, unknown>([
+  ["/api/games", { games: [] }],
+  ["/api/games/servers", { site_host: true, servers: [] }],
+  ["/api/games/precons", { precons: [] }],
+  ["/api/games/playable", { sha256, oracle_ids: [] }],
+  ["/api/games/playable/decks", { sha256, deck_ids: [] }],
+]);
+
 const app = createApp(db, {
   mode: "hosted",
   auth,
+  application: () => ({
+    matches: url => gameReads.has(url.pathname),
+    async handle({ req, url, json }) {
+      if (req.method !== "GET") return json(405, { error: "GET required" });
+      json(200, gameReads.get(url.pathname));
+    },
+    start() {},
+    async close() {},
+  }),
   webDist: dist,
   isApplicationPath: (await import(resolve(PRODUCT, "src", "page-paths.ts"))).isApplicationPath,
   port: PORT,

@@ -36,8 +36,6 @@ try {
   assert.ok(deck, 'Source-backed populated deck fixture required');
   const before = await (await owner.request.get(`/api/decks/${deck.id}`)).json();
   const page = await owner.newPage();
-  // The deck-builder fixture runs without the native game extension.
-  await page.route('**/api/games**', route => route.fulfill({ json: { site_host: true, servers: [], games: [], precons: [] } }));
   const errors = [], gameRequests = [];
   page.on('pageerror', error => errors.push(error.message));
   page.on('request', request => { if (/\/(v1|presentation)\//.test(new URL(request.url()).pathname)) gameRequests.push(request.url()); });
