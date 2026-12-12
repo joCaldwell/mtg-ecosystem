@@ -1183,6 +1183,32 @@ impl StaticRule {
 }
 
 impl StaticEffect {
+    /// CR 614.1c–d, 614.12: only replaces the source's own entry. A scope
+    /// matching a class of entrants can still apply after the source enters.
+    pub fn replaces_only_own_entry(&self) -> bool {
+        match self {
+            Self::ChooseOnEntry { .. }
+            | Self::EnterAsCopy { .. }
+            | Self::PayLifeOrEnterTapped { .. }
+            | Self::RevealOrEnterTapped { .. }
+            | Self::EntersWithAnnouncedXCounters { .. } => true,
+            Self::EntersTapped { affects, .. } | Self::EntersWithCounters { affects, .. } => {
+                matches!(affects, Scope::Source)
+            }
+            Self::Rule { rule, .. } => matches!(
+                rule,
+                StaticRule::Replacement {
+                    effect: ReplacementRule::Move {
+                        affects: Scope::Source,
+                        to: ZoneExpr::Battlefield,
+                        ..
+                    }
+                }
+            ),
+            Self::Continuous { .. } | Self::DefinePowerToughness { .. } => false,
+        }
+    }
+
     pub(crate) fn capability(&self, kind: CardKind) -> Capability {
         match self {
             Self::EntersTapped {
