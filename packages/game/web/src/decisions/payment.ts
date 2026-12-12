@@ -182,7 +182,7 @@ export function productions(source: PaymentSource, name: string): Production[] {
 }
 
 // Generic spending follows contracts/src/mana_spend.rs. Keep quantities exact
-// and only expand the first few generic pips, even for very large X.
+// and grouped by colour, even for very large X.
 const ORDER: ManaColor[] = ['B', 'G', 'W', 'U', 'R', 'C'];
 type Pool = Map<ManaColor, bigint>;
 function allocate(pool: Pool, cost: ManaCost) {
@@ -193,14 +193,14 @@ function allocate(pool: Pool, cost: ManaCost) {
     else missing.push(color);
     return { color, open: !have };
   });
-  const generic: ManaColor[] = [];
+  const generic: Pool = new Map();
   let due = BigInt(cost.generic);
   for (const color of ORDER) {
     const have = pool.get(color) ?? 0n;
     const take = have < due ? have : due;
     pool.set(color, have - take);
     due -= take;
-    for (let i = 0; i < take && generic.length < 8; i++) generic.push(color);
+    if (take) generic.set(color, take);
   }
   return { colored, generic, missing, due, covered: !missing.length && !due };
 }

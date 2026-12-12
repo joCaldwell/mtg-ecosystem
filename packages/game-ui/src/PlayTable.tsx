@@ -430,14 +430,32 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     if (overlayPlacement === 'card' && overlayAnchor) {
       const slot = Array.from(frame.querySelectorAll<HTMLElement>('[data-play-ids]'))
         .find((el) => decodeHandles(el.dataset.playIds).includes(overlayAnchor));
-      const card = slot?.querySelector(':scope > [data-play-card]')?.getBoundingClientRect();
-      const floor = (promptRef.current?.getBoundingClientRect().top ?? outer.bottom) - outer.top - gap;
+      const face = slot?.querySelector(':scope > [data-play-card]');
+      const card = face?.getBoundingClientRect();
+      const field = frame.querySelector('[data-play-field]')?.getBoundingClientRect() ?? outer;
+      const floor = promptRef.current?.getBoundingClientRect().top ?? field.bottom;
       const width = overlayRef.current!.offsetWidth, height = overlayRef.current!.offsetHeight;
-      const left = card ? (card.right + gap + width < outer.right ? card.right + gap : card.left - gap - width) - outer.left : (outer.width - width) / 2;
-      const top = card ? card.top - outer.top + (card.height - height) / 2 : floor - height;
-      const beside = { left: Math.max(gap, Math.min(left, outer.width - width - gap)), top: Math.max(gap, Math.min(top, floor - height)),
-        maxHeight: Math.max(0, floor - gap), maxWidth: outer.width - 2 * gap };
-      setOverlayBox((prev) => JSON.stringify(prev) === JSON.stringify(beside) ? prev : beside);
+      // Place the chooser above its source on clear felt. If a row above
+      // blocks it, try sliding it along the source before using its face.
+      const middle = card ? card.left + card.width / 2 : field.left + field.width / 2;
+      const top = Math.min(card?.top ?? floor, floor) - gap - height;
+      const obstacles = Array.from(frame.querySelectorAll('[data-play-field] [data-play-card]'))
+        .filter(el => el !== face).map(el => el.getBoundingClientRect())
+        .filter(rect => rect.top < top + height && rect.bottom > top);
+      const left = [middle - width / 2, ...obstacles.flatMap(rect => [rect.left - width - 4, rect.right + 4])]
+        .map(x => Math.max(field.left, Math.min(x, field.right - width)))
+        .filter(x => x <= middle && x + width >= middle)
+        .sort((a, b) => Math.abs(a + width / 2 - middle) - Math.abs(b + width / 2 - middle))
+        .find(x => !obstacles.some(rect => rect.left < x + width && rect.right > x));
+      const above = left !== undefined && top >= field.top;
+      const position = card && !above ? {
+        left: card.left - outer.left, top: card.top - outer.top,
+        width: card.width, maxHeight: card.height,
+      } : {
+        left: (left ?? field.left) - outer.left, top: Math.max(field.top, top) - outer.top,
+        maxWidth: field.width, maxHeight: floor - field.top - gap,
+      };
+      setOverlayBox(prev => JSON.stringify(prev) === JSON.stringify(position) ? prev : position);
       return;
     }
     const rail = frame.querySelector('[data-play-rail]')?.getBoundingClientRect();

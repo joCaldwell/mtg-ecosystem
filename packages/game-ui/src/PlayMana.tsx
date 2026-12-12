@@ -31,11 +31,25 @@ function slotTitle(slot: Slot): string {
   return [`${slot.total} ${NAMES[slot.color]} mana`, ...slot.restricted.map((unit) => `${unit.amount} restricted: ${unit.label}`)].join('\n');
 }
 
-export function PlayManaSymbol({ color, open }: { color: PlayManaColor; open?: boolean }) {
+export function PlayManaSymbol({ color }: { color: PlayManaColor }) {
   const [loaded, setLoaded] = useState(false), [failed, setFailed] = useState(false);
-  return <span className={styles.symbol} data-color={color} data-open={open || undefined} data-loaded={loaded || undefined} aria-hidden="true">
-    {!open && !failed && <img src={`${SYMBOLS}${color}.svg`} alt="" width={16} height={16} decoding="async" draggable={false}
+  return <span className={styles.symbol} data-color={color} data-loaded={loaded || undefined} aria-hidden="true">
+    {!failed && <img src={`${SYMBOLS}${color}.svg`} alt="" width={16} height={16} decoding="async" draggable={false}
       onLoad={() => setLoaded(true)} onError={() => setFailed(true)} />}
+  </span>;
+}
+
+/** A cost keeps its own symbol as contributions fill the disc. */
+export function PlayCostPip({ symbol, fill, dotted }: {
+  symbol: string;
+  fill?: readonly { color: PlayManaColor; percent: number }[];
+  dotted?: boolean;
+}) {
+  return <span className={styles.pip} data-suggested={dotted || undefined} aria-hidden="true">
+    {!!fill?.length && <span className={styles.fill}>
+      {fill.map(({ color, percent }) => <i key={color} data-color={color} style={{ width: `${percent}%` }} />)}
+    </span>}
+    <span>{symbol}</span>
   </span>;
 }
 

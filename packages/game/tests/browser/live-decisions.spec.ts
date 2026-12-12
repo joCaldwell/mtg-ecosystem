@@ -149,6 +149,7 @@ test('mana payment lights its offered sources, and auto-pay previews and starts 
   // Planned sources are suggested, not chosen.
   const lit = page.getByRole('button', { name: /^Choosable: .*auto-pay would use it for/ });
   await expect(lit).toHaveCount(2);
+  await expect(page.getByRole('img', { name: /^\{1\}\{G\}, covered by advice/ })).toHaveText('1G');
   await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeDisabled();
   await page.getByRole("region", { name: "Live table", exact: true }).focus();
   await page.keyboard.press('Space');

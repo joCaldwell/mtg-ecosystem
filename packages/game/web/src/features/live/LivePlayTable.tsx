@@ -440,7 +440,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const fill = shape ? fillPlan(shape, manual, suggestion) : [];
   const plan = edited?.picks ?? suggestion;
   const paid = shape ? preview(shape, plan) : null;
-  const committed = shape && !edited?.picks && !running && suggestion.length ? preview(shape, []) : null;
+  const projected = shape && !running && fill.length > manual.length ? preview(shape, fill) : null;
+  const committed = shape && projected && !edited?.picks ? preview(shape, []) : paid;
   const undo = manual.length ? () => stage(manual.slice(0, -1)) : null;
   const cancel = () => {
     if (asked?.cancel) respond({ answer: 'cancel' });
@@ -504,11 +505,10 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       else respond(finishAnswer(true));
     }
   };
-  // A plan can also hand back a choice of output or an alternative
-  // payment such as convoke. Only a covered cost gets the Space shortcut.
-  const canPay = paid?.covered || (plan.length && (!payStack || !pilot || plan.some(p => !p.mana.length)));
-  const partial = !canPay && !paid?.funding && offeredAdvice?.kind === 'none';
-  const finish = !canPay && !plan.length && (partial || !payStack || !pilot || adviceNow === 'failed');
+  // Keep the secondary route to an output prompt or an alternative
+  // cost (such as convoke) separate from paying a fully funded plan.
+  const proceed = !paid?.covered && !paid?.funding && !chooser &&
+    (!payStack || !pilot || offeredAdvice?.kind === 'none' || adviceNow === 'failed' || plan.some(p => !p.mana.length));
   const paySpace = ready && produce && !chooser && paid?.covered ? pay : null;
   const staged = running ? plan : manual;
   const tapKey = JSON.stringify(staged.map(p => p.plan.source));
@@ -907,26 +907,15 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const yieldNote = yieldPrimary && !holding && <TableActionNote key="yield">{yieldLabel(yieldPrimary.held)}
     <TableAction tone="plain" aria-label={`Cancel: ${yieldLabel(yieldPrimary.held)}`} onClick={yieldPrimary.onCancel}>Cancel</TableAction></TableActionNote>;
   const notes = yieldNote || status ? <>{yieldNote}{status}</> : null;
-  function adjustment() {
-    if (!shape || !payStack || !topEntry?.spell || payResolving) return '';
-    const tax = origin.tax;
-    const base = view.objects.find(o => o.handle === topEntry.spell)?.characteristics?.mana_cost;
-    // The base cost excludes hybrid symbols. Count only the announced
-    // mana choices, so paying life never looks like a reduction.
-    const hybrid = topEntry.hybrid_colors ?? [];
-    const symbols = hybrid.reduce((sum, c) => sum + (c === 'pay_two_life' ? 0n : c === 'pay_two_generic' ? 2n : 1n), 0n);
-    const before = base && !topEntry.x ? BigInt(base.generic) + BigInt(base.colored.length) + symbols
-      : !hybrid.length && topEntry.mana_value ? BigInt(topEntry.mana_value) : null;
-    const reduced = before !== null && !topEntry.selected_additional_costs?.length && !topEntry.flashback
-      ? before + tax - BigInt(shape.cost.generic) - BigInt(shape.cost.colored.length) : 0n;
-    return [tax > 0n && `+${tax} tax`, reduced > 0n && `−${reduced} reduction`].filter(Boolean).join(' ');
-  }
+  const spell = payStack && !payResolving && topEntry?.spell ? topEntry : null;
   const payingFor = reason?.reason === 'mana' && reason.source ? reason.source : payStack;
   const prompt = produce && shape && paid && !equivalent ? <PaymentStrip name={payingFor ? nameOf(payingFor) : 'Pay mana'}
-    shape={shape} paid={paid} committed={committed} plan={plan} pool={model.player.pool} adjustment={adjustment()}
-    pay={finish ? () => respond(finishAnswer(true)) : canPay || (partial && plan.length) ? pay : null} auto={fill.length > manual.length ? () => stage(fill) : null}
+    shape={shape} paid={paid} committed={committed!} projected={projected} plan={plan} pool={model.player.pool}
+    spell={spell} base={spell && view.objects.find(o => o.handle === spell.spell)?.characteristics}
+    tax={spell ? origin.tax : 0n} printed={spell?.spell ? cardAt(spell.spell)?.face.manaCost : null}
+    pay={paid.covered && !chooser ? pay : null} auto={fill.length > manual.length ? () => stage(fill) : null}
     undo={undo} cancel={cancel} busy={!ready} alert={attention}
-    verb={finish ? 'Finish' : !paid.covered && (canPay || partial) ? 'Activate' : 'Pay'} /> : row ? <TableActions className={`${styles.row} ${gridOpen ? styles.inGrid : ''}`} label={row.title} busy={row.busy}>
+    proceed={proceed ? plan.length ? pay : () => respond(finishAnswer(true)) : null} /> : row ? <TableActions className={`${styles.row} ${gridOpen ? styles.inGrid : ''}`} label={row.title} busy={row.busy}>
     <TableActionNote className={styles.say} divided={!row.aside && (row.actions.length > 0 || !!row.chips?.length)}>
       <b title={row.about ?? undefined}>{row.title}</b>{row.note && <span className={styles.line} title={row.note} role="status">{row.note}</span>}
     </TableActionNote>
