@@ -989,11 +989,13 @@ fn complete_stack_payment(
     // CR 601.2h, 602.2b, 701.21a, 702.51a. Retain the battlefield
     // incarnation only for costs that can use it. Improvise also taps
     // permanents, but never names them as convoking creatures.
-    let convoke = cast
-        .tap_payment
-        .as_ref()
-        .is_some_and(|taps| !taps.is_empty())
-        && txn.stack_definition(&stack)?.convoke;
+    let convokers = match cast.tap_payment.as_deref() {
+        Some(taps) if !taps.is_empty() && txn.stack_definition(&stack)?.convoke => taps
+            .iter()
+            .map(|&(object, _)| object)
+            .collect::<BTreeSet<_>>(),
+        _ => BTreeSet::new(),
+    };
     let sacrifices = payment.terms.iter().any(|bound| match &bound.term {
         CostTerm::Object {
             cost: ObjectCost::Source { action },
@@ -1003,18 +1005,14 @@ fn complete_stack_payment(
         } => cost.action == ChosenCostAction::Sacrifice,
         _ => false,
     });
-    let before = (convoke || sacrifices).then(|| txn.pre_event());
+    let before = (!convokers.is_empty() || sacrifices).then(|| txn.pre_event());
     let occurrences = payment.settle(txn, order)?;
     if let Some(before) = before {
         let mut receipt = StackPaymentReceipt::default();
-        // BoundPayment settles one occurrence per fixed mana action before
-        // ordered nonmana terms. A separate tap cost cannot join convoke.
-        for (index, paid) in occurrences.iter().enumerate() {
+        for paid in &occurrences {
             let (object, rows) = match paid.proposed {
                 ProposedEvent::Tap { object }
-                    if convoke
-                        && index < payment.fixed.len()
-                        && paid.actual.tapped == Some(true) =>
+                    if paid.actual.tapped == Some(true) && convokers.contains(&object) =>
                 {
                     (object, &mut receipt.convoked_by)
                 }

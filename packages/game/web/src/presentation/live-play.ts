@@ -591,6 +591,7 @@ function paidLine(verb: string, objects?: readonly VisiblePaidObject[]): string 
   }
   const labels = [...counts].map(([label, n]) => {
     if (n === 1) return label;
+    if (label === 'unnamed permanent') return `${n} unnamed permanents`;
     // Shorten regular token plurals and keep printed card names intact.
     const token = label.match(/^(.+[bdgklmnprt]) Token$/u);
     return token ? `${n} ${token[1]}s` : `${label} ×${n}`;
