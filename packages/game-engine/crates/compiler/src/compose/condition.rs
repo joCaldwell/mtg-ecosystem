@@ -479,6 +479,33 @@ fn lower_clause(
         // CR 400.7, 608.2h: "if it was a [filter]" / "if it's a [card
         // filter]": the characteristics of the object the site binds the
         // mention to, as it is now or as it last existed.
+        C::RingTempted(t) if matches!(t.who.as_ref(), ast::PlayerRef::You(_)) => {
+            let (cmp, value) = compared(site, &t.comparison)?;
+            kir::HistoryQuery::temptations().compare(cmp, value)
+        }
+        C::RingBearerChoice(c) if matches!(c.who.as_ref(), ast::PlayerRef::You(_)) => {
+            // CR 701.54a: the creature chosen as Ring-bearer, as chosen.
+            Cond::Satisfies {
+                object: Ref::EventObject {
+                    role: kir::EventObjectRole::Chosen,
+                },
+                filter: crate::operands::lower_static_filter(&c.chosen)?,
+            }
+        }
+        C::IsFilter(is)
+            if site.at == ReadAt::Resolution
+                && is.time.is_none()
+                && matches!(
+                    is.what.as_ref(),
+                    ast::ObjectRef::SelfObject(_) | ast::ObjectRef::This(_)
+                )
+                && is.filter.ring_bearer.is_some() =>
+        {
+            source(crate::operands::lower_object_filter(
+                &is.filter,
+                site.you.clone(),
+            )?)
+        }
         C::IsFilter(is) => {
             let ast::ConditionIsFilter { what, filter, time } = is.as_ref();
             // CR 611.2c: a duration binds its captured recipient only as an
@@ -936,6 +963,12 @@ fn source_status(status: &ast::ConditionStatus) -> Option<Atom> {
         return None;
     }
     match status.as_str() {
+        "monstrous" => Some(Atom::Designated {
+            designation: kir::ObjectDesignation::Monstrous,
+        }),
+        "goaded" => Some(Atom::Designated {
+            designation: kir::ObjectDesignation::Goaded,
+        }),
         "attacking" => Some(Atom::Attacking),
         "blocking" => Some(Atom::Blocking),
         "tapped" => Some(Atom::Tapped),
@@ -1069,4 +1102,16 @@ pub(crate) fn counter_comparison(
         }
         _ => None,
     }
+}
+
+/// CR 400.7d, 601.2a: "you cast it from your hand" on this entrant.
+pub(crate) fn own_hand_cast(cast: &ast::ConditionWasCast) -> bool {
+    matches!(cast.what.as_ref(), ast::ObjectRef::It(_))
+        && matches!(cast.by.as_deref(), Some(ast::PlayerRef::You(_)))
+        && cast
+            .from
+            .as_deref()
+            .is_some_and(|zone| is_zone(zone, ast::Zone::Hand, true))
+        && cast.not_from.is_none()
+        && cast.when.is_none()
 }

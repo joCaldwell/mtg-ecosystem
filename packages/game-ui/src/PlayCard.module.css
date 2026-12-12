@@ -361,6 +361,8 @@ button.counters:hover .badge { border-color: rgb(255 255 255 / .6); }
   white-space: nowrap;
   pointer-events: none;
 }
+/* The player it is attached to: a link glyph before the seat. */
+.attack[data-attached] { display: inline-flex; align-items: center; gap: .2rem; }
 /* A stack split between seats: each seat's count in its colour. */
 .attack[data-split] { display: inline-flex; gap: .4rem; border-color: rgb(255 255 255 / .3); color: var(--game-soft); }
 .attack[data-split] > [data-tone='0'] { color: var(--game-seat-0); }

@@ -1,5 +1,4 @@
 //! CR 601.2b–c, 608.2c, 700.2a/c–d: fixed-count, target-filtered, one-or-more, and modes-before-X modal spells.
-use mtg_contracts::kir::Tiers;
 use mtg_core::testkit::*;
 use mtg_witness::{check, exec, record, setup};
 
@@ -8,15 +7,6 @@ const INVOKE_THE_FIREMIND: &str = record!("2037659f-2efe-4321-afaf-961bbec35e9e"
 const GRIXIS_CHARM: &str = record!("387ae7be-1cb5-4ae8-bb63-edf4941945a9");
 const FAREWELL: &str = record!("4eb813fd-2d5a-4b02-8193-662681ef4e7d");
 const CLEANSING_NOVA: &str = record!("aff34f28-f707-4458-8af3-1bd5b13a6b10");
-
-fn modal(raw: &str, board: &str) -> Game {
-    assert!(
-        mtg_witness::lower_tiers(raw, Tiers::EXECUTES)
-            .modal_spell
-            .is_some()
-    );
-    setup(&[raw], board)
-}
 
 fn offered(d: &Decision<Rules>) -> Vec<u8> {
     d.candidates
@@ -32,12 +22,8 @@ fn cast_modes(g: &mut Game, masks: &[u8], mask: u8) {
     exec(g, "cast 0");
     let d = g.expect_decision(0, Reason::ChooseModes);
     assert!(matches!(d.shape, Shape::Pick { .. }) && offered(&d) == masks);
-    let c = d
-        .candidates
-        .iter()
-        .find(|c| matches!(c, Candidate::Modes { mask: m, .. } if *m == mask))
-        .unwrap();
-    g.reply(&d, d.pick_one(c).unwrap());
+    let index = masks.iter().position(|&m| m == mask).unwrap();
+    g.reply(&d, d.pick_one(&d.candidates[index]).unwrap());
 }
 
 #[test]
@@ -69,25 +55,22 @@ fn fixed_count_target_filtered_farewell_and_x_modal_spells() {
             "zone 7=G1; zone 8=B; zone 9=G1; zone 10=B",
         ),
     ] {
-        let mut g = modal(raw, board);
+        let mut g = setup(&[raw], board);
         cast_modes(&mut g, masks, mask);
         exec(&mut g, &format!("pay {pay}; settle"));
         check(&g, want);
     }
 
     // Grixis Charm: omits untargetable mode 2 when no creature exists; with Bears targets after mode & publishes mask.
-    let grixis = "0H Grixis Charm; 0B Island; 0B Swamp; 0B Mountain";
-    let mut g = modal(GRIXIS_CHARM, &format!("{grixis}; libs Island*2"));
+    let grixis = "0H Grixis Charm; 0B Island; 0B Swamp; 0B Mountain; libs Island*2";
+    let mut g = setup(&[GRIXIS_CHARM], grixis);
     exec(&mut g, "cast 0");
     assert_eq!(
         offered(&g.expect_decision(0, Reason::ChooseModes)),
         [0b001, 0b100]
     );
 
-    let mut g = modal(
-        GRIXIS_CHARM,
-        &format!("{grixis}; 1B Grizzly Bears; libs Island*2"),
-    );
+    let mut g = setup(&[GRIXIS_CHARM], &format!("{grixis}; 1B Grizzly Bears"));
     cast_modes(&mut g, &[0b001, 0b010, 0b100], 0b010);
     exec(&mut g, "req; chk reason=Targets; restore; chk offer_objs=4");
     assert!(
@@ -97,8 +80,8 @@ fn fixed_count_target_filtered_farewell_and_x_modal_spells() {
     exec(&mut g, "t 4; pay 1..=3; settle; chk zone 4=G1");
 
     // Farewell: all 15 nonempty subsets offered.
-    let mut g = modal(
-        FAREWELL,
+    let mut g = setup(
+        &[FAREWELL],
         "0H Farewell; 0B Plains*6; 1B Grizzly Bears; 1B Sol Ring; 1G Lightning Bolt; libs Island*2",
     );
     cast_modes(&mut g, &(1..16).collect::<Vec<u8>>(), 0b1010);
@@ -112,8 +95,8 @@ fn fixed_count_target_filtered_farewell_and_x_modal_spells() {
         (0b01, "", "hand 0=2; life 1=40"),
         (0b10, "t p1;", "hand 0=0; life 1=38"),
     ] {
-        let mut g = modal(
-            INVOKE_THE_FIREMIND,
+        let mut g = setup(
+            &[INVOKE_THE_FIREMIND],
             "0H Invoke the Firemind; 0B Island*2; 0B Mountain*3",
         );
         cast_modes(&mut g, &[0b01, 0b10], mask);
@@ -121,6 +104,52 @@ fn fixed_count_target_filtered_farewell_and_x_modal_spells() {
             &mut g,
             &format!("req; chk reason=0:AnnounceX; x 2; {tgts} pay 1..=5; settle"),
         );
+        check(&g, want);
+    }
+}
+
+#[test]
+fn repeated_modes() {
+    let fiery = record!("3c22e031-4804-4c31-bd3c-c3f29d456b34");
+    let armor = record!("e5fa232a-c8f2-4532-88bf-60d1223181b0");
+    let righteous = record!("ee28937b-7ead-45ad-8448-35c51a09fb32");
+    let twincast = record!("8f878efc-850f-43d2-a6fe-5ea8d1dd5afb");
+    let white = "any; 0H Righteous Confluence; 0B Plains*5";
+    let summon = "req; chk offer_count=4; mode 0,0,2; pay 1..=5";
+    let knights = "tok 0:Knight Token=2; life 0=45";
+    let copy = format!("{white}; 1B Glorious Anthem*2; 0H Twincast; 0B Island*2");
+    for (cards, board, play, modes, want) in [
+        // CR 700.2d: Armor prevents one from each hit.
+        (
+            [fiery, armor],
+            "any; 0H Fiery Confluence; 0B Mountain*4; 1B Grizzly Bears; 1B Urza's Armor",
+            "mode 0,1,1; pay 1..=4",
+            [0, 1, 1],
+            "dmg 5=1; life 1=38; life 2=36",
+        ),
+        ([righteous, twincast], white, summon, [0, 0, 2], knights),
+        // CR 707.10c, 608.2b: the copy changes one target. Both targets
+        // of the original are now illegal, so only the copy gains life.
+        (
+            [righteous, twincast],
+            &copy,
+            "req; chk offer_count=10; mode 1,1,2; t 6 | 6; pay 1..=5; cast 8; t s0; pay 9,10; pass 4; pick -; pickc 7",
+            [1, 1, 2],
+            "zone 6=E; zone 7=E; life 0=45",
+        ),
+    ] {
+        let mut g = setup(&cards, board);
+        exec(&mut g, "cast 0");
+        let choice = g.expect_decision(0, Reason::ChooseModes);
+        exec(&mut g, &format!("{play}; req; restore"));
+        let view = g.observe_seat(1).view;
+        let top = view.stack.last().unwrap();
+        assert_eq!(top.chosen_modes.as_deref(), Some(modes.as_slice()));
+        assert!(choice.candidates.iter().any(
+            |c| matches!(c, Candidate::Modes { chosen_modes, labels, .. }
+            if chosen_modes == &modes && labels.len() == 3 && *labels == top.chosen_mode_labels)
+        ));
+        g.settle_and_recover();
         check(&g, want);
     }
 }

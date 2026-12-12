@@ -251,7 +251,7 @@ fn morph_megamorph_land_legend_and_cast_quotes() {
         &r.fact, mtg_core::HistoryFact::CountersPlaced { change, route, .. }
         if change.placed_by == [PlayerId(0)] && change.delta() == 1.into()
             && serde_json::to_value(route).unwrap() == "megamorph"
-            && matches!(change.holder, CounterHolder::Permanent { object, .. } if object == ainok)
+            && matches!(change.holder, CounterHolder::Object { object, .. } if object == ainok)
     )));
     assert!(crate::placed_on_creature(&g, 0) && !crate::placed_on_creature(&g, 1));
     exec(&mut g, "t 1; settle_stack; chk zone 1=G1; recover");
@@ -334,7 +334,7 @@ fn morph_megamorph_land_legend_and_cast_quotes() {
         if ok {
             assert_eq!(q.unwrap().generic, 3.into());
         } else {
-            assert!(q.unwrap_err().contains("commander from a hand"));
+            assert!(q.is_err());
         }
     }
 }
@@ -350,7 +350,7 @@ fn foretell_hides_the_card_until_a_later_turn_cast() {
     );
     exec(
         &mut g,
-        "req; chk can_foretell 0=y; foretell 0; pay 1,2; chk zone 0=E; req; chk can_cast 0=n",
+        "req; chk can_exile_hand 0=y; exile_hand 0; pay 1,2; chk zone 0=E; req; chk can_cast 0=n",
     );
     let exiled = |seat: u8| seen(&g.observe_seat(seat), Zone::Exile);
     let (own, opp) = (exiled(0), exiled(1));

@@ -160,14 +160,34 @@ pub enum CardKind {
     Enchantment,
     Artifact,
     Planeswalker,
+    Kindred,
 }
 impl CardKind {
-    /// CR 205.2a: every card type the engine represents, in declaration
-    /// order. Kindred and battle cards are rejected at
-    /// admission, so a counted set of card types (Tarmogoyf's) is complete
-    /// over these. Representing another type adds a variant, which
-    /// [`CardKind::card_type_index`] then fails to compile without.
-    pub const CARD_TYPES: [CardKind; 7] = [
+    /// CR 308.1: a kindred card uses its other type for casting and resolution.
+    pub fn accepts_kindred(self) -> bool {
+        matches!(
+            self,
+            Self::Artifact | Self::Enchantment | Self::Instant | Self::Sorcery
+        )
+    }
+
+    /// CR 303.4, 205.3h,m: the Aura and optional Curse subtypes,
+    /// independent of a kindred enchantment's creature types.
+    pub fn supports_aura(self, additional: &[Self], subtypes: &[String]) -> bool {
+        let kindred = additional.contains(&Self::Kindred);
+        let mut types = subtypes
+            .iter()
+            .map(String::as_str)
+            .filter(|s| !kindred || !kir::is_creature_subtype(s));
+        self == Self::Enchantment
+            && types.next() == Some("Aura")
+            && matches!(types.next(), None | Some("Curse"))
+            && types.next().is_none()
+    }
+
+    /// CR 205.2a: all admitted card types in declaration order. Battle
+    /// remains outside the admitted set.
+    pub const CARD_TYPES: [CardKind; 8] = [
         Self::Land,
         Self::Creature,
         Self::Instant,
@@ -175,6 +195,7 @@ impl CardKind {
         Self::Enchantment,
         Self::Artifact,
         Self::Planeswalker,
+        Self::Kindred,
     ];
 
     /// This card type's position in [`CardKind::CARD_TYPES`]. Exhaustive,
@@ -188,6 +209,7 @@ impl CardKind {
             Self::Enchantment => 4,
             Self::Artifact => 5,
             Self::Planeswalker => 6,
+            Self::Kindred => 7,
         }
     }
 }
@@ -267,15 +289,11 @@ impl Characteristics {
         value
     }
 
-    /// CR 303.4, 205.3h: Aura supplies the attachment rule. Curse is an
-    /// additional printed subtype with no intrinsic rule.
+    /// CR 303.4, 205.3c,h,m: creature types on a kindred Aura are
+    /// independent of its enchantment subtypes.
     pub fn has_supported_aura_subtypes(&self) -> bool {
-        self.kind == CardKind::Enchantment
-            && match self.subtypes.as_slice() {
-                [aura] => aura == "Aura",
-                [aura, curse] => aura == "Aura" && curse == "Curse",
-                _ => false,
-            }
+        self.kind
+            .supports_aura(&self.additional_types, &self.subtypes)
     }
 
     fn is_attachment(&self) -> bool {
@@ -315,13 +333,15 @@ impl Characteristics {
         self.kind == kind || self.additional_types.contains(&kind)
     }
 
-    /// Whether `subtype` is one of this object's subtypes. An object that
-    /// is every creature type has each CR 205.3m creature type while it is a
-    /// creature (CR 205.3d: kindred is not an admitted card type).
+    /// CR 205.3d,m, 308.2: creatures and kindreds share creature types.
+    pub fn can_have_creature_types(&self) -> bool {
+        self.has_type(CardKind::Creature) || self.has_type(CardKind::Kindred)
+    }
+
     pub fn has_subtype(&self, subtype: &str) -> bool {
         self.subtypes.iter().any(|s| s == subtype)
             || (self.all_creature_types
-                && self.has_type(CardKind::Creature)
+                && self.can_have_creature_types()
                 && kir::is_creature_subtype(subtype))
     }
 }
@@ -400,9 +420,13 @@ pub enum Capability {
     FaceDownCastV1,
     /// CR 103.6: an action taken from the opening hand before the first turn.
     OpeningHandActionV1,
-    /// CR 116.2h, 702.143a: a special action exiling this card from its
-    /// owner's hand, to be cast from exile on a later turn.
+    /// CR 116.2f-h, 702.143a, 702.62a: a special action exiling this card
+    /// from its owner's hand, foretold or with counters.
     HandExileV1,
+    /// CR 702.62: suspend's marker; its abilities need their own.
+    SuspendV1,
+    /// CR 702.62a, 701.56a: time counters.
+    TimeCountersV1,
     /// CR 707.5, 614.1c: a permanent may enter as a copy of one on the
     /// battlefield.
     EnterAsCopyV1,
@@ -622,6 +646,7 @@ pub enum Capability {
     /// CR 608.2g, 305.2a: cast or play cards while an instruction resolves.
     ResolutionCastV1,
     GraveyardPlayPermissionV1,
+    LibraryTopPermissionV1,
     PlayerAttachmentsV1,
     LinkedZoneReturnV1,
     PlayerDesignationV1,
@@ -649,6 +674,9 @@ pub enum FunctioningZone {
     Graveyard,
     Battlefield,
     Stack,
+    /// CR 702.62a: the abilities of a card in exile, such as suspend's
+    /// triggered abilities.
+    Exile,
     /// CR 114.4: an emblem's abilities, admitted only inside
     /// `Verb::CreateEmblem`.
     Command,
@@ -856,7 +884,7 @@ pub struct PermanentFilter {
 
 impl PermanentFilter {
     /// The explicit type alternatives must require a creature (CR 601.2c).
-    /// The compiler makes the implied type of a creature subtype explicit.
+    /// A subtype alone may also name a kindred permanent (CR 308.2).
     pub fn requires_creature(&self) -> bool {
         self.types == [CardKind::Creature]
     }
@@ -881,6 +909,9 @@ pub enum CreaturePowerFilter {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CreatureToken {
+    /// CR 111.3, 707.2: the static abilities printed in the recipe.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub static_abilities: Vec<StaticAbility>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub additional_types: Vec<CardKind>,
     pub colors: Vec<Color>,
@@ -921,7 +952,11 @@ impl CreatureToken {
         if !matches!(
             self.additional_types.as_slice(),
             [] | [CardKind::Artifact] | [CardKind::Enchantment]
-        ) || (!self.additional_types.is_empty()
+        ) || self.static_abilities.iter().any(|ability|!matches!(ability,
+            StaticAbility{functioning_zone:FunctioningZone::Battlefield,effect:StaticEffect::Rule{
+                rule:kir::StaticRule::CostContribution{contribution},condition:None,
+            }} if contribution.valid()
+        )) || (!self.additional_types.is_empty()
             && self.subtypes.iter().any(|s| {
                 unsupported_rules_subtype(s) || matches!(s.as_str(), "Aura" | "Equipment")
             }))
@@ -1092,7 +1127,7 @@ impl Instruction {
                 kir::SetExpr::One {
                     object: kir::Ref::Target { slot },
                 },
-            to: kir::Destination::Exile,
+            to: kir::Destination::Exile { .. },
         } = self.verb()?
         else {
             return None;
@@ -1428,6 +1463,7 @@ impl ModeCost {
             [CostTerm::TapSource] => refuse("tap_source"),
             [CostTerm::Object { .. }] => refuse("object_source"),
             [CostTerm::PayLife { .. }] => refuse("pay_life"),
+            [CostTerm::RemovePlayerCounters { .. }] => refuse("remove_player_counters"),
             [CostTerm::RemoveSourceCounters { .. }] => refuse("remove_source_counters"),
             [CostTerm::Loyalty { .. }] => refuse("loyalty"),
             _ => refuse("multiple"),
@@ -1824,6 +1860,9 @@ pub struct ActivatedAbility {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ActivationKeyword {
+    Crew,
+    /// Named alongside Crew by a contribution, never an admitted activation.
+    Saddle,
     Equip,
     Cycling,
 }
@@ -2179,6 +2218,10 @@ pub enum KeywordAbility {
     // creature without flanking" reads. Each printed instance is its own
     // trigger, and nothing grants or removes the marker alone.
     Flanking,
+    // CR 702.62a-b: suspend's hand action and two exile triggers are
+    // compiled abilities; this marker is what "suspended" and "has suspend"
+    // read. A grant of suspend carries the triggers with it.
+    Suspend,
 }
 impl<'de> Deserialize<'de> for KeywordAbility {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
@@ -2220,6 +2263,7 @@ impl<'de> Deserialize<'de> for KeywordAbility {
             "fear" => Ok(Self::Fear),
             "skulk" => Ok(Self::Skulk),
             "flanking" => Ok(Self::Flanking),
+            "suspend" => Ok(Self::Suspend),
 
             other => Err(de::Error::unknown_variant(
                 other,
@@ -2259,6 +2303,7 @@ impl<'de> Deserialize<'de> for KeywordAbility {
                     "fear",
                     "skulk",
                     "flanking",
+                    "suspend",
                 ],
             )),
         }
@@ -2344,16 +2389,55 @@ pub enum ExileDesignation {
     Foretold,
 }
 
-/// CR 116.2h, 702.143a: "Foretell [cost]": while this card is in its
-/// owner's hand, they may pay `cost` during their turn any time they have
-/// priority to exile it face down (CR 406.3). On a later turn they may cast
-/// it from exile for `cast_cost` rather than its mana cost (CR 118.9).
+/// CR 116.2f-h: a special action exiling this card from its owner's hand
+/// for `cost`, taken any time they have priority and `timing` allows.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct HandExileAction {
     pub cost: ManaCost,
-    pub designation: ExileDesignation,
-    pub cast_cost: ManaCost,
+    pub timing: HandExileTiming,
+    pub exiled: HandExiled,
+}
+
+/// When the owner may take a [`HandExileAction`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum HandExileTiming {
+    /// CR 702.143a: during their own turn.
+    OwnersTurn,
+    /// CR 702.62a, c: only if they could begin to cast this card by
+    /// putting it onto the stack from their hand.
+    CouldBeginToCast,
+}
+
+/// How the card is exiled by a [`HandExileAction`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "exiled", rename_all = "snake_case", deny_unknown_fields)]
+pub enum HandExiled {
+    /// CR 702.143a, c-d, 406.3: face down and foretold; on a later turn its
+    /// owner may cast it from exile for `cast_cost` rather than its mana
+    /// cost (CR 118.9).
+    Foretold { cast_cost: ManaCost },
+    /// CR 702.62a: face up, with `amount` counters of `counter` on it.
+    WithCounters {
+        counter: kir::CounterKind,
+        amount: u32,
+    },
+}
+
+impl HandExileAction {
+    /// The designation the exiled card carries, if any.
+    pub fn designation(&self) -> Option<ExileDesignation> {
+        matches!(self.exiled, HandExiled::Foretold { .. }).then_some(ExileDesignation::Foretold)
+    }
+
+    /// The cost to cast the card from exile under its designation.
+    pub fn cast_cost(&self) -> Option<&ManaCost> {
+        match &self.exiled {
+            HandExiled::Foretold { cast_cost } => Some(cast_cost),
+            HandExiled::WithCounters { .. } => None,
+        }
+    }
 }
 
 /// CR 702.37a-b, e: "[Morph] [cost]": the card may be cast as a 2/2
@@ -2482,9 +2566,20 @@ impl Definition {
             })
     }
 
+    /// CR 107.3a/i, 601.2b: a spell's own cast trigger shares its X.
+    /// Only printed triggers are checked against this definition.
+    pub(crate) fn trigger_reads_x(&self, ability: &TriggeredAbility) -> bool {
+        self.entry_trigger_reads_x(ability)
+            || (matches!(
+                self.characteristics.kind,
+                CardKind::Instant | CardKind::Sorcery
+            ) && self.cost_announces_x()
+                && ability.functioning_zone == FunctioningZone::Stack
+                && ability.condition.pattern().casts_source())
+    }
+
     /// CR 107.3m: an ability that triggers when this permanent enters reads
-    /// the X of the spell that became it as it resolved. Any other entry,
-    /// and every other triggered ability, has no announced X.
+    /// the X of the spell that became it as it resolved.
     /// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
     pub fn entry_trigger_reads_x(&self, ability: &TriggeredAbility) -> bool {
         self.cost_announces_x()
@@ -2746,6 +2841,9 @@ impl Definition {
             set.insert(Capability::PlayerAttachmentsV1);
         }
         match self.characteristics.kind {
+            // CR 308.1: no independent cast capability. Admission rejects
+            // Kindred as a primary type.
+            CardKind::Kindred => {}
             CardKind::Land => {
                 set.insert(Capability::LandPlayV1);
                 if self.characteristics.basic {
@@ -2911,7 +3009,15 @@ impl Definition {
                 }
             } else if terms.has_source_object_cost(ChosenCostAction::Discard) {
                 Capability::DiscardSourceCostV1
-            } else if terms.has_source_object_cost(ChosenCostAction::EXILE_FROM_GRAVEYARD) {
+            } else if terms.exiles_source() {
+                if ability.functioning_zone == FunctioningZone::Battlefield {
+                    if terms.taps_source() {
+                        set.insert(Capability::TapSourceCostV1);
+                    }
+                    if terms.mana().is_some() {
+                        set.insert(Capability::ManaActivationCostV1);
+                    }
+                }
                 Capability::ExileSourceCostV1
             } else if terms.tap_life_sacrifice() {
                 set.extend([
@@ -2971,8 +3077,11 @@ impl Definition {
         if self.face_down.is_some() {
             set.insert(Capability::FaceDownCastV1);
         }
-        if self.hand_exile.is_some() {
+        if let Some(action) = &self.hand_exile {
             set.insert(Capability::HandExileV1);
+            if let HandExiled::WithCounters { counter, .. } = &action.exiled {
+                kir::counter_capabilities(counter, &mut set);
+            }
         }
         if let Some(action) = &self.opening_hand_action {
             set.insert(Capability::OpeningHandActionV1);
@@ -3154,6 +3263,7 @@ fn trigger_capabilities(ability: &TriggeredAbility) -> Vec<Capability> {
             object,
             activator: None,
             untapped: false,
+            ..
         } if *object == Pred::source() => Capability::SourceTapTriggerV1,
         E::Attacks { .. }
         | E::AttackDeclaration { .. }
@@ -3342,6 +3452,7 @@ pub(crate) fn intrinsic_keyword_capability(keyword: KeywordAbility) -> Option<Ca
         | KeywordAbility::Fear
         | KeywordAbility::Skulk => Capability::EvasionKeywordsV1,
         KeywordAbility::Flanking => Capability::FlankingV1,
+        KeywordAbility::Suspend => Capability::SuspendV1,
         KeywordAbility::Hexproof | KeywordAbility::Shroud => Capability::AttachmentsV1,
     })
 }

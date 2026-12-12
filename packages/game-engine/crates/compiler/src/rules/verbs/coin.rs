@@ -1,4 +1,4 @@
-//! CR 705.1-705.2: "flip a coin" with its printed outcomes. The controller
+//! CR 705.1-705.2: a bare flip, a flip until loss, or printed outcomes. The controller
 //! flips one coin; a won/lost outcome makes the flip a called one (CR
 //! 705.2: only the flipper wins or loses it), a heads/tails outcome an
 //! uncalled one. It lowers to one [`kir::Node::Choose`] settled by the
@@ -8,7 +8,7 @@
 //!
 //! Each outcome lowers as its own sentences into a program of its own. An
 //! outcome that announces a target (CR 601.2c) or changes anything but
-//! instructions, a flip any later step follows, another flipper, count or
+//! instructions, trailing steps after branches, another flipper, count or
 //! printed field, mixed called and uncalled outcomes and a repeated outcome
 //! reject under `verb:flip-coin:<detail>`.
 //!
@@ -20,7 +20,7 @@ fn reject(detail: &str) -> Failure {
     step("flip-coin", detail)
 }
 
-/// The flip at `s`, the last step of its block, and its outcomes lowered
+/// The flip at `s` and its outcomes lowered
 /// through `branch` while the coin's variable is bound.
 pub(super) fn lower(
     cx: &mut StepCx<'_>,
@@ -36,12 +36,12 @@ pub(super) fn lower(
     let ast::Effect::FlipCoin(flip) = s else {
         return Err(reject("unlowered"));
     };
-    reads_only(s, &["who", "count", "outcomes"])?;
+    reads_only(s, &["who", "count", "until", "outcomes"])?;
     if !matches!(flip.count.as_ref(), ast::Amount::Fixed(one) if one.value == 1) {
         return Err(reject("count"));
     }
     // Later steps would read instructions the outcomes lowered on their own.
-    if !last {
+    if !last && flip.until.is_none() {
         return Err(reject("following_steps"));
     }
     let player = pilot_player(cx, &flip.who)?;
@@ -49,11 +49,13 @@ pub(super) fn lower(
         return Err(reject("flipper"));
     }
     let outcomes = flip.outcomes.as_deref().unwrap_or_default();
-    if outcomes.is_empty() {
-        return Err(reject("outcomes"));
+    if flip.until.is_some() && !outcomes.is_empty() {
+        return Err(reject("until_outcomes"));
     }
     use ast::CoinFlipOutcomeResult as R;
-    let called = matches!(outcomes[0].result, R::Win | R::Lose);
+    let called = outcomes
+        .first()
+        .is_none_or(|o| matches!(o.result, R::Win | R::Lose));
     let mut seen = Vec::with_capacity(outcomes.len());
     for outcome in outcomes {
         if matches!(outcome.result, R::Win | R::Lose) != called {
@@ -88,17 +90,65 @@ pub(super) fn lower(
     } else {
         kir::Node::Seq(branches)
     };
+    let choice = kir::Node::Choose {
+        var,
+        chooser: kir::ChoiceBy::Random { player },
+        domain: kir::ChoiceDomain::Value {
+            kind: kir::ValueDomain::Coin { called },
+        },
+        body: Box::new(body),
+    };
+    // CR 705.2: test the result of this pass, including the final loss.
+    let node = if flip.until.is_some() {
+        kir::Node::Repeat {
+            body: Box::new(kir::Node::Seq(vec![choice])),
+            again: kir::Cond::Compare {
+                left: step_amount(),
+                cmp: kir::Cmp::Exactly,
+                right: Amount::fixed(1),
+            },
+            more: None,
+        }
+    } else {
+        choice
+    };
     Ok(Instruction::Kernel {
         source_block: cx.source_block,
-        node: kir::Node::Choose {
-            var,
-            chooser: kir::ChoiceBy::Random { player },
-            domain: kir::ChoiceDomain::Value {
-                kind: kir::ValueDomain::Coin { called },
-            },
-            body: Box::new(body),
-        },
+        node,
     })
+}
+
+/// A flip is the first step of its pass, and its repetition the first step of the joined sequence.
+fn step_amount() -> Amount {
+    Amount::Var {
+        of: Ref::StepResult {
+            step: 0,
+            role: kir::StepRole::Amount,
+        },
+    }
+}
+
+/// CR 608.2c: “for each flip you won” refers to this immediately preceding run.
+pub(super) fn wins(
+    cx: &mut StepCx<'_>,
+    count: &ast::AmountVariantCoinFlip,
+) -> Result<Amount, Failure> {
+    let instructions = &cx.program.instructions;
+    let from = instructions
+        .len()
+        .checked_sub(1)
+        .ok_or_else(|| reject("missing_repeat"))?;
+    if count.scope != ast::AmountVariantLifeChangeScope::Contextual
+        || !matches!(count.who.as_ref(), ast::PlayerRef::You(_))
+        || from < cx.floor.instructions
+        || !matches!(&instructions[from], Instruction::Kernel { node, source_block }
+            if *source_block == cx.source_block && node.repeated_flipper().is_some())
+        || cx.result_from.is_some_and(|previous| previous != from)
+    {
+        return Err(reject("win_scope"));
+    }
+    cx.result_from = Some(from);
+    Ok(step_amount())
 }
 
 /// One printed outcome of a random instruction (a coin's side, a die

@@ -618,7 +618,10 @@ fn validate_activation(
             }
             FunctioningZone::Hand => !txn.hand_activation_source_payable(player, object),
             FunctioningZone::Graveyard => !txn.graveyard_activation_source_payable(player, object),
-            FunctioningZone::Stack | FunctioningZone::Any | FunctioningZone::Command => true,
+            FunctioningZone::Stack
+            | FunctioningZone::Exile
+            | FunctioningZone::Any
+            | FunctioningZone::Command => true,
         }
     {
         return Err("invalid activated ability source/permission".into());
@@ -868,8 +871,10 @@ fn validate_resolving_children(
     {
         return Err("snapshot resolving invocation invariant".into());
     }
-    for (instruction, outcome) in program.instructions.iter().zip(&frame.outcomes) {
-        txn.validate_counter_outcome(frame, instruction, outcome)?;
+    for (cursor, (instruction, outcome)) in
+        program.instructions.iter().zip(&frame.outcomes).enumerate()
+    {
+        txn.validate_counter_outcome(frame, cursor as u32, instruction, outcome)?;
         if matches!(
             instruction.verb(),
             Some(mtg_contracts::kir::Verb::Move {
@@ -921,10 +926,19 @@ fn revalidate_actions_departure(txn: &mut RulesTxn) -> Result<(), String> {
     {
         txn.rules_mut().pending = None;
     }
+    txn.revalidate_transfer_departure()?;
     txn.revalidate_search_departure()
 }
 fn validate_actions_state(txn: &RulesTxn) -> Result<(), String> {
-    for entry in &txn.state.rules.stack {
+    let rules = &txn.state.rules;
+    // CR 608.2m: a resolving invocation held by its frame keeps its
+    // source-exile payment evidence after leaving the stack.
+    let detached = rules.detached.values().filter(|entry| {
+        txn.stack_cost_terms(entry).is_some_and(|terms| {
+            terms.has_source_object_cost(ChosenCostAction::EXILE_FROM_BATTLEFIELD)
+        })
+    });
+    for entry in rules.stack.iter().chain(detached) {
         let StackKind::Activated {
             ability,
             source_handles,

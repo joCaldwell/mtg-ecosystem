@@ -3,6 +3,7 @@ use super::*;
 use crate::{FunctioningZone as FZ, Instruction, PermanentFilter, SpellProgram, SpellTiming};
 
 const SUBS: &str = r#"
+$FIND|{"do":{"verb":"search","player":$YS,"search":{"filter":[{"atom":"type","kind":"land"},{"atom":"basic"}],"maximum":{"amount":"fixed","value":"1"},"to":{"to":"battlefield","controller":$YS,"tapped":true}}}}
 $YS|{"player":"is","who":{"ref":"controller","role":"spell_controller"}}
 $YT|{"player":"is","who":{"ref":"controller","role":"ability_controller"}}
 $OS|{"player":"opponents_of","of":{"player":"is","who":{"ref":"controller","role":"spell_controller"}}}
@@ -105,6 +106,7 @@ err|0|{"event":"becomes_tapped","object":$C,"activator":{"player":"each_player"}
 err|0|{"event":"cast","caster":{"player":"each_player"},"spell":[{"atom":"tapped"}]}
 err|0|{"event":"attacks","attacker":[{"atom":"any_of","alternatives":[[{"atom":"untapped"}]]}]}
 err|1|{"event":"dies","object":[{"atom":"type","kind":"creature"},{"atom":"is_not","object":{"ref":"attached_to"}}]}
+err|1|{"event":"becomes_tapped","object":[],"payment":{"keyword":"crew","source":[{"atom":"any_of","alternatives":[[{"atom":"is_not","object":{"ref":"attached_to"}}],$C]}]}}
 "#,
     ) {
         let s: Vec<_> = l.splitn(3, '|').collect();
@@ -165,7 +167,11 @@ ua|{"do":{"verb":"destroy","what":{"set":"matching","zone":{"zone":"battlefield"
 ua|{"do":{"verb":"destroy","what":{"set":"matching","zone":{"zone":"battlefield"},"filter":[{"atom":"controlled_by","player":{"player":"each_player"}}]}}}
 scope|{"do":{"verb":"destroy","what":{"set":"matching","zone":{"zone":"battlefield"},"filter":[{"atom":"mana_value","cmp":"at_most","value":{"amount":"var","of":{"ref":"announced_x"}}}]}}}
 scope|{"do":{"verb":"destroy","what":{"set":"matching","zone":{"zone":"battlefield"},"filter":[{"atom":"controlled_by","player":$YT}]}}}
-ex|{"do":{"verb":"search","player":$YS,"search":{"filter":[{"atom":"type","kind":"land"},{"atom":"basic"}],"maximum":{"amount":"fixed","value":"1"},"to":{"to":"battlefield","controller":$YS,"tapped":true}}}}
+ex|{"seq":[$FIND,{"do":{"verb":"untap","what":{"set":"live_result","zone":"battlefield","step":0}}}]}
+ua|{"seq":[$FIND,{"do":{"verb":"phase_out","what":{"set":"live_result","zone":"battlefield","step":0}}}]}
+ua|{"seq":[$FIND,{"do":{"verb":"put_counters","parts":[{"on":{"set":"pool","pool":{"ref":"step_result","step":0,"role":"objects"}},"counter":{"counter":"plus_one_plus_one"},"amount":{"amount":"fixed","value":"1"}}]}}]}
+ua|{"seq":[$FIND,{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"count","set":{"set":"pool","pool":{"ref":"step_result","step":0,"role":"objects"}}}}}]}
+ua|{"seq":[$FIND,{"do":{"verb":"untap","what":{"set":"matching","zone":{"zone":"battlefield"},"filter":[{"atom":"is_not","object":{"ref":"step_result","step":0,"role":"objects"}}]}}}]}
 ex|{"do":{"verb":"search","player":$YS,"search":{"filter":[{"atom":"type","kind":"land"},{"atom":"basic"}],"maximum":{"amount":"fixed","value":"1"},"to":{"to":"owner_hand"}}}}
 ex|{"do":{"verb":"partition_library_top","player":$YS,"amount":{"amount":"fixed","value":"2"},"destination":"graveyard"}}
 type|{"choose":{"var":0,"chooser":{"by":"vote","starting":$YS},"domain":{"domain":"words","words":["a"]},"body":$G1S}}
@@ -285,7 +291,38 @@ a vote starts with its controller|{"choose":{"var":0,"chooser":{"by":"vote","sta
 
 #[test]
 fn continuous_durations_tiers_conditions_choices_reflexives_and_names() {
+    // CR 400.7h: the live spell can receive a grant, but the move
+    // executor cannot yet retire it through a step result.
+    run_table(
+        r#"ua|{"seq":[{"do":{"verb":"play","what":$SRC,"action":"play","without_mana_cost":true}},{"do":{"verb":"move","what":{"set":"live_result","step":0,"zone":"stack"},"to":{"to":"owner_hand"}}}]}"#,
+        &Env {
+            source_zone: FZ::Exile,
+            ..trig(&[], None)
+        },
+    );
     let ct = target(TargetDomain::BattlefieldPermanent, true);
+    // Granted triggers have no printed index to record a once-per-turn use.
+    let mut a = crate::TriggeredAbility::suspend_upkeep(0);
+    let TriggerCondition::Event { once_each_turn, .. } = &mut a.condition;
+    *once_each_turn = true;
+    let limited = Node::Seq(vec![
+        k(r#"{"do":{"verb":"move","what":$T0,"to":{"to":"exile"}}}"#),
+        Node::Do(Verb::Continuous {
+            what: SetExpr::LiveResult {
+                step: 0,
+                zone: ResultZone::Exile,
+                filter: Pred::default(),
+            },
+            changes: vec![Change::GrantAbility {
+                ability: GrantedAbility::Triggered(a),
+            }],
+            until: Until::Indefinite,
+        }),
+    ]);
+    assert!(matches!(
+        check(&limited, &spell(&ct)),
+        Err(KirError::Type(_))
+    ));
     let mut env = spell(&ct);
     (env.context, env.source_zone) = (Context::Triggered, FZ::Graveyard);
     let bf = Env {
@@ -303,6 +340,10 @@ fn continuous_durations_tiers_conditions_choices_reflexives_and_names() {
         );
         check(&k(&tpl.replace("$W", "$T0").replace("$X", chg)), &env).unwrap();
     }
+    run_table(
+        r#"ua|{"do":{"verb":"continuous","what":$T0,"changes":[{"change":"subtypes","op":"add","family":"creature","subtypes":[]}],"until":"end_of_turn"}}"#,
+        &spell(&ct),
+    );
     let pt = target(TargetDomain::BattlefieldPermanent, false);
     let ab = trig(&pt, None);
     run_table(
@@ -455,7 +496,10 @@ end of combat outside a combat phase|{"do":{"verb":"continuous","what":$T0,"chan
         "act" => CondSite::Activation { source: true },
         "act0" => CondSite::Activation { source: false },
         "trig" => CondSite::Trigger { pattern: &upkeep },
-        "dur" => CondSite::Duration { recipient: None },
+        "dur" => CondSite::Duration {
+            recipient: None,
+            single: false,
+        },
         "stat" => CondSite::Static,
         "ent" => CondSite::Entry,
         "open" => CondSite::Resolution { scope: &open_s },
@@ -528,7 +572,7 @@ err|open|{"cond":"all","conditions":[]}
             && copies(&perm) == BTreeSet::from([Capability::PermanentCopyTokensV1])
     );
     let lw: Node = k(
-        r#"{"seq":[{"do":{"verb":"create_tokens","controller":$YT,"count":{"amount":"fixed","value":"1"},"token":{"token":"creature","spec":{"colors":[],"subtypes":["Germ"],"power":"0","toughness":"0","keywords":[]}}}},{"choose":{"var":0,"chooser":{"by":"decision","player":$YT},"domain":{"domain":"objects","set":{"set":"live_result","step":0,"zone":"battlefield","filter":[]},"minimum":{"amount":"fixed","value":"1"},"maximum":{"amount":"fixed","value":"1"}},"body":{"do":{"verb":"attach","what":{"ref":"source"},"to":{"ref":"bound_var","id":0}}}}}]}"#,
+        r#"{"seq":[{"do":{"verb":"create_tokens","controller":$YT,"count":{"amount":"fixed","value":"1"},"token":{"token":"creature","spec":{"colors":[],"subtypes":["Germ"],"power":"0","toughness":"0","keywords":[]}}}},{"choose":{"var":0,"chooser":{"by":"decision","player":{"player":"controller_of","object":{"ref":"source"}}},"domain":{"domain":"objects","set":{"set":"live_result","step":0,"zone":"battlefield","filter":[]},"minimum":{"amount":"fixed","value":"1"},"maximum":{"amount":"fixed","value":"1"}},"body":{"do":{"verb":"attach","what":{"ref":"source"},"to":{"ref":"bound_var","id":0}}}}}]}"#,
     );
     assert!(
         check(&lw, &env)

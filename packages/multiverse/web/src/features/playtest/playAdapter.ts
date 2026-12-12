@@ -5,7 +5,7 @@ import { damageBadge } from "@multiverse/game-ui/badges";
 import { ROW_LABELS, TABLE_ZONES, faceOf } from "../../domain/table.ts";
 import {
   COUNTER_LABELS, DAMAGE_KEY, SHARED_ZONES, allKept, counterBadge, counterLabel, hasCompanion, isPlaneswalker, openingOf, openingStateOf, opponentsOf,
-  publicNames, seatId, seatName, seatOf,
+  playerState, publicNames, seatId, seatName, seatOf,
   type CounterKind, type PlayerCounterKey,
 } from "./playModel.ts";
 
@@ -432,7 +432,11 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
         return { id: `host-${id}`, label: n > 1 ? `${label} (${n})` : label, detail: single.attached_to === id ? "Attached" : undefined,
           disabled: single.attached_to === id, onSelect: () => act({ type: "attach", id: single.id, host: id }) };
       }) });
-      if (single.attached_to) items.push({ id: "detach", label: "Detach", onSelect: () => act({ type: "attach", id: single.id, host: null }) });
+      items.push({ id: "attach-player", label: "Attach to player", items: players.map(({ seat, name: who }) => ({
+        id: `attach-player-${seat}`, label: who, detail: single.attached_player === seat ? "Attached" : undefined,
+        disabled: single.attached_player === seat, onSelect: () => act({ type: "attach", id: single.id, host: null, player: seat }) })) });
+      if (single.attached_to || single.attached_player !== undefined)
+        items.push({ id: "detach", label: "Detach", onSelect: () => act({ type: "attach", id: single.id, host: null }) });
     }
     if (single?.role === "commander") items.push({ id: "tax", label: "Commander tax", detail: `+${single.cast_count * 2}`, items: [
       { id: "tax-add", label: "Add a cast", keepOpen: true, onSelect: () => taxStep(single.id, 1) },
@@ -539,7 +543,7 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
       const zone = place.zone as Zone;
       return zone === "battlefield" || zone === "hand" || !moving.every((id) => f.zones[zone].includes(id));
     },
-    ...(seats.length ? { seatMenu(handle: string): PlayMenuItem[] {
+    seatMenu(handle: string): PlayMenuItem[] {
       const seat = seatOf(handle);
       if (seat === null || !inGame(seat)) return [];
       const items: PlayMenuItem[] = [];
@@ -552,7 +556,12 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
         }
         const on = f.zones.battlefield.filter((id) => f.objects[id].attacking === seat);
         if (on.length) items.push({ id: "attack-clear", label: "Remove its attackers from combat", onSelect: () => attack(on, null) });
-        if (host.addEffect) items.push({ id: "effect", label: "Add effect…", onSelect: () => host.addEffect!([], [seat]) });
+        if (seats.length && host.addEffect) items.push({ id: "effect", label: "Add effect…", onSelect: () => host.addEffect!([], [seat]) });
+        const held = playerState(view, seat).keywords;
+        for (const name of ["hexproof", "shroud"] as const) {
+          items.push({ id: name, label: `${held.includes(name) ? "Remove" : "Give"} ${name}`, keepOpen: true,
+            separated: name === "hexproof" && items.length > 0, onSelect: () => act({ type: "toggle-keyword", seat, name }) });
+        }
       }
       // Any opponent may play one of the player's decks, or go back to a board.
       const deck = seat ? opponentsOf(view)[seat - 1]?.deck ?? null : null;
@@ -562,7 +571,7 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
       // The table enforces no losses: the player marks a seat out.
       if (seat && playing) items.push({ id: "out", label: "Mark out of the game", separated: true, onSelect: () => act({ type: "out", seat }) });
       return items;
-    } } : {}),
+    },
     ...(playing && seats.length && host.openToken ? {
       addingTo: host.tokenFor == null ? null : seatId(host.tokenFor),
       addToSeat(handle: string) {

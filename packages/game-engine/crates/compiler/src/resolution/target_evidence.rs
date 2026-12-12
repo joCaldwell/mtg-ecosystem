@@ -2,7 +2,7 @@
 //! including targets scoped to a modal choice or the reflexive ability.
 use super::vocabulary::{ResolvedRefStepResult, StepResultRole};
 use super::*;
-use crate::rules::card_result::{movement_mention, recorded_mention};
+use crate::rules::card_result::{land_mention, movement_mention, recorded_mention};
 
 /// CR 700.2: the mode a path lies in, and the path within it.
 pub(crate) fn mode_split(path: &str) -> (&str, &str) {
@@ -131,7 +131,7 @@ impl<'a> Paths<'a> {
     }
 
     /// CR 614.1a: the consequence reads the affected object of this
-    /// checked move, using the same announced reference as its event.
+    /// checked move, either an announced target or the matched permanent.
     pub(crate) fn installed_move_subject(&self, path: &str) -> Option<String> {
         let step = path.strip_suffix("/replacement/replace/effects/0/steps/0/what")?;
         let ast::Effect::CreateReplacement(replacement) = self.effect(step)? else {
@@ -139,7 +139,9 @@ impl<'a> Paths<'a> {
         };
         matches!(
             crate::rules::move_exile(replacement),
-            Ok(crate::rules::MoveExile::BattlefieldTarget(_))
+            Ok(crate::rules::MoveExile::BattlefieldTarget(_)
+                | crate::rules::MoveExile::Matching(_)
+                | crate::rules::MoveExile::DealtThisWay(_))
         )
         .then(|| format!("{step}/replacement/event/what"))
     }
@@ -396,6 +398,14 @@ impl<'a> Paths<'a> {
                 (self.effect(consumer), field),
                 (Some(ast::Effect::MoveZone(_)), "what")
                     | (Some(ast::Effect::PutCounters(_)), "on")
+                    | (
+                        Some(
+                            ast::Effect::GainAbilities(_)
+                                | ast::Effect::Variant105(_)
+                                | ast::Effect::ModifyCharacteristics(_)
+                        ),
+                        "what"
+                    )
                     | (Some(ast::Effect::GrantPlayPermission(_)), "permission")
                     | (Some(ast::Effect::PlayCard(_)), "instruction")
             )
@@ -407,7 +417,10 @@ impl<'a> Paths<'a> {
                 |object| movement_mention(object, kir::ResultZone::Exile)
             }
             Some(ast::Effect::MoveZone(producer)) if producer.to.zone == ast::Zone::Battlefield => {
-                |object| movement_mention(object, kir::ResultZone::Battlefield)
+                |object| {
+                    movement_mention(object, kir::ResultZone::Battlefield)
+                        .or_else(|| land_mention(object))
+                }
             }
             Some(ast::Effect::CreateToken(_)) => recorded_mention,
             _ => return false,

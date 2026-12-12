@@ -143,13 +143,14 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   // The element the host's hotkey target came from, so a target that leaves
   // the table (or a grouped slot that changes handle) stops being one.
   const target = useRef<{ id: string; element: HTMLElement } | null>(null);
-  // The seat a pointed-at or focused attacker attacks lights at once.
+  // The seat a pointed-at or focused attacker attacks, or that a card is
+  // attached to, lights at once.
   const [lit, setLit] = useState<string | null>(null);
   const textCards = useRef(settings.textCards);
   textCards.current = settings.textCards;
   const hover = useCallback((card: PlayCard | null, element: HTMLElement | null, reference?: boolean) => {
     if (timer.current) clearTimeout(timer.current);
-    setLit(card?.attack?.seat ?? null);
+    setLit(card?.attack?.seat ?? card?.enchanting?.seat ?? null);
     target.current = card && element ? { id: card.id, element } : null;
     hoverChange.current?.(card?.id ?? null);
     if (!card || !element) {
@@ -349,6 +350,8 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     }
     return seats;
   }, [highlight, model, shownSeat]);
+  // So do the players selected cards are attached to.
+  const selectedSeats = useMemo(() => new Set([...selected].flatMap((id) => cards.get(id)?.enchanting?.seat ?? [])), [selected, cards]);
   const rollBoard = shownSeat?.seat.id ?? model.player.id ?? 'player';
   const sourceCard = rollNotice?.outcome.source?.card;
   const sourceBoard = useMemo(() => sourceCard ? boardSeats(model).get(sourceCard) : undefined, [model, sourceCard]);
@@ -509,7 +512,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
           style={{ '--game-seat': `var(--game-seat-${matTone.current})` } as CSSProperties} />
         {seats.length > 0 && <div className={styles.seats} role="group" aria-label="Players" data-play-seats="" data-scroll={fit?.seatScroll || undefined}>
           {seats.map(({ seat, shown, readOnly, self, player, handle }, i) => <PlaySeatView key={seat.id} seat={seat}
-            width={fit?.seatWidths[i]} lit={lit === seat.id || Boolean(litSeats?.has(seat.id)) || (!rollAnchor && rollSeat === seat.id)} self={self} shown={shown} readOnly={readOnly} handle={handle}
+            width={fit?.seatWidths[i]} lit={lit === seat.id || selectedSeats.has(seat.id) || Boolean(litSeats?.has(seat.id)) || (!rollAnchor && rollSeat === seat.id)} self={self} shown={shown} readOnly={readOnly} handle={handle}
             // The viewer's chip returns to their own board; another shown board's chip unshows it.
             onShow={shown && (self || player) ? undefined : self || shown ? () => setFocus(null) : seat.battlefield && !seat.out ? () => setFocus(seat.id) : undefined} />)}
         </div>}

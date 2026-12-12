@@ -25,6 +25,36 @@ mod exec;
 pub use control::Task;
 pub(super) use exec::library::{EntryAnswer, EntryQuestion, EntryReveals};
 
+/// CR 400.7, 702.62a: exile counters belong to the proposed move. A
+/// replacement that changes its destination leaves no counters behind.
+fn commit_exile_moves(
+    txn: &mut RulesTxn,
+    cause: BatchCause,
+    group: EventGroup,
+    objects: &[ObjectId],
+    counters: &[mtg_contracts::kir::EntryCounter],
+) -> Result<CommittedBatch, String> {
+    if counters.is_empty() {
+        return txn.commit_batch(cause, group);
+    }
+    let counters = counters
+        .iter()
+        .map(|entry| {
+            let count = entry
+                .amount
+                .as_fixed()
+                .ok_or("unmeasured exile counter amount")?;
+            Ok((entry.counter.clone(), count.clone()))
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    let entry = events::EntryOverride {
+        counters: &counters,
+        ..Default::default()
+    };
+    let entries = objects.iter().map(|id| (*id, entry)).collect::<Vec<_>>();
+    txn.commit_entry_batch(cause, group, &entries)
+}
+
 /// CR 608.2h: an upper bound on a resolution count recorded when its step
 /// was performed. Later instructions of the same program may change the
 /// number, so a saved value is bounded, never re-derived. A count is bounded
@@ -183,7 +213,16 @@ fn execute_kernel(
     {
         return txn.move_resolving_spell(frame, source_block, to);
     }
-    if node.verb().is_some_and(Verb::is_evaluated) {
+    if matches!(
+        node,
+        Node::Do(
+            Verb::Attach { .. }
+                | Verb::RemoveCounters { .. }
+                | Verb::TransferCounters { .. }
+                | Verb::DesignateObjects { .. }
+        )
+    ) || node.verb().is_some_and(Verb::is_evaluated)
+    {
         return txn.begin_kernel_control(frame);
     }
     if !matches!(node, Node::Do(_)) {
@@ -237,16 +276,7 @@ fn execute_kernel(
             counter,
             amount,
         } => txn.give_counters(frame, &player, counter, &amount, source_block),
-        Verb::RemoveCounters {
-            from,
-            counter,
-            amount,
-        } => txn.remove_counters(frame, &from, &counter, &amount, source_block),
         Verb::Fight { first, second } => txn.execute_fight(frame, &first, &second, source_block),
-        Verb::Attach {
-            what: Ref::Source,
-            to: Ref::Target { slot: 0 },
-        } => txn.kernel_equip(frame, source_block),
         Verb::AddMana {
             production,
             spend_restriction,
@@ -311,7 +341,7 @@ fn kernel_set(
     filter: &Pred,
 ) -> Result<(Vec<ObjectId>, bool), String> {
     let graveyards = match zone {
-        ZoneExpr::Battlefield => false,
+        ZoneExpr::Battlefield | ZoneExpr::Exile => false,
         ZoneExpr::Graveyards => true,
         _ => return Err("kernel set zone has no audited evaluation".into()),
     };
@@ -376,7 +406,9 @@ fn kernel_set(
     };
     let mut objects = Vec::new();
     for object in txn.state.rules.objects.values() {
+        // CR 406.3: a public choice never inspects a face-down exiled card.
         if excluded.contains(&object.id)
+            || object.exiled_face_down.is_some()
             || !crate::query::matches_zone_pred(&txn.object_facts(object), you, zone, filter)
                 .is_yes()
         {
@@ -479,6 +511,16 @@ fn greatest_stat(
 }
 fn announced_x(txn: &RulesTxn, entry: &StackInstance) -> Result<Option<Quantity>, String> {
     match &entry.kind {
+        // CR 107.3i, 608.2h: the original invocation's X survives the
+        // spell leaving the stack. A granted trigger has its own X (107.3j).
+        StackKind::Triggered {
+            ability: EffectiveTriggerAbility::Intrinsic { .. },
+            event: TriggerOccurrenceId::Cast(id),
+            witness: TriggerEventWitness::SpellCast { cast },
+            ..
+        } if entry.source == Some(cast.spell.object) && id.cast == cast.stack_id => {
+            Ok(cast.x.clone())
+        }
         StackKind::Triggered {
             witness: TriggerEventWitness::ZoneChange { member, change, .. },
             ..
@@ -536,6 +578,20 @@ fn kernel_amount(txn: &RulesTxn, frame: &Resolving, amount: &Amount) -> Result<Q
         } => txn
             .announced_x(txn.entry(frame.stack_id)?)?
             .ok_or("missing announced X".into()),
+        // CR 404.2, 608.2h: all graveyard cards, through the same layers
+        // as a characteristic-defining count, before applying this pump.
+        Amount::Distinct {
+            set: SetExpr::Matching { zone, filter },
+            characteristic,
+        } if amount.counts_graveyard_types() => {
+            let cards = txn
+                .kernel_set(frame, zone, filter)?
+                .0
+                .into_iter()
+                .map(|id| txn.color_layer(id))
+                .collect::<Result<Vec<_>, _>>()?;
+            effects::distinct_values(*characteristic, cards.iter().map(|c| c.as_ref()))
+        }
         // CR 608.2h: the number of matching battlefield objects now.
         Amount::Count {
             set: SetExpr::Matching { zone, filter },

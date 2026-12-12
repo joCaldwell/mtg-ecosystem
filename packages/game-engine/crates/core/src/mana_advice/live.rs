@@ -163,6 +163,7 @@ fn advice(catalog: &Catalog, observation: &Observation, limit: usize) -> Option<
             .add(&bucket.amount);
     }
     let mut planner = Planner {
+        energy: Quantity::zero(),
         catalog,
         view,
         reserved: &[],
@@ -301,6 +302,7 @@ fn mana_only_cast(
             CostTerm::TapSource
             | CostTerm::Object { .. }
             | CostTerm::PayLife { .. }
+            | CostTerm::RemovePlayerCounters { .. }
             | CostTerm::RemoveSourceCounters { .. }
             | CostTerm::PlaceCounters { .. }
             | CostTerm::Loyalty { .. } => true,
@@ -396,6 +398,7 @@ fn source<'a>(
         return Some(None);
     }
     Some(Some(Source {
+        energy: Quantity::zero(),
         object_index,
         ability,
         handle: &object.handle,
@@ -555,6 +558,7 @@ fn functions_in(functioning: FunctioningZone, zone: &Zone) -> bool {
         FunctioningZone::Graveyard => matches!(zone, Zone::Graveyard { .. }),
         FunctioningZone::Stack => *zone == Zone::Stack,
         FunctioningZone::Hand => matches!(zone, Zone::Hand { .. }),
+        FunctioningZone::Exile => *zone == Zone::Exile,
         FunctioningZone::Any => true,
         // CR 114.4: only an emblem's abilities, never an object's.
         FunctioningZone::Command => false,
@@ -590,6 +594,7 @@ fn static_interference(
                     | Change::Subtypes { .. }
                     | Change::Colors { .. }
                     | Change::AddTypes { .. }
+                    | Change::AddSupertype { .. }
                     | Change::SetCardTypes { .. }
                     | Change::RemoveCardTypes { .. }
                     | Change::AllCreatureTypes
@@ -659,7 +664,8 @@ fn static_interference(
             // CR 605.1a: a change to what mana abilities cost reaches the
             // sources' prices, which this plan reads as printed.
             StaticRule::ActivationCost { abilities, .. } => abilities.covers(true),
-            StaticRule::Combat { .. }
+            StaticRule::CostContribution { .. }
+            | StaticRule::Combat { .. }
             | StaticRule::CantBeCountered { .. }
             | StaticRule::RestrictStackActions
             | StaticRule::Replacement { .. }
@@ -667,6 +673,7 @@ fn static_interference(
             | StaticRule::MaximumHandSize { .. }
             | StaticRule::AdditionalLandPlays { .. }
             | StaticRule::AdditionalTriggers { .. }
+            | StaticRule::LookPermission { .. }
             | StaticRule::PlayPermission { .. }
             | StaticRule::CastAsThoughFlash { .. }
             | StaticRule::Block { .. }
@@ -733,7 +740,7 @@ fn mana_tap(event: &EventPattern, work: &mut Work) -> Option<bool> {
         | EventPattern::CountersPlaced { .. }
         | EventPattern::Enters { .. }
         | EventPattern::Dies { .. }
-        | EventPattern::TurnedFaceUp { .. }
+        | EventPattern::BecomesStatus { .. }
         | EventPattern::Attacks { .. }
         | EventPattern::AttackDeclaration { .. }
         | EventPattern::AttacksAlone { .. }
@@ -749,7 +756,8 @@ fn mana_tap(event: &EventPattern, work: &mut Work) -> Option<bool> {
         | EventPattern::Sacrifices { .. }
         | EventPattern::Discards { .. }
         | EventPattern::Mills { .. }
-        | EventPattern::PlayerKeywordAction { .. }
+        | EventPattern::CoinFlip { .. }
+        | EventPattern::KeywordAction { .. }
         | EventPattern::LandPlayed { .. }
         | EventPattern::Moves { .. }
         | EventPattern::LeavesBattlefield { .. }

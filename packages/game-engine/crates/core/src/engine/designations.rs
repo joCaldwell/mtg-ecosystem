@@ -1,4 +1,4 @@
-//! CR 726: the monarch and its inherent, source-independent triggered abilities.
+//! CR 701.15, 701.37: object designations. CR 726: the monarch and its inherent, source-independent triggered abilities.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use mtg_contracts::kir::{
@@ -273,4 +273,92 @@ fn collect_designation_trigger(
         ),
     )?;
     Ok(())
+}
+
+impl RulesTxn {
+    #[inline]
+    pub(super) fn designation_batch(&self) -> Result<Option<(BatchCause, EventGroup)>, String> {
+        designation_batch(self)
+    }
+
+    #[inline]
+    pub(super) fn object_designations(
+        &self,
+        object: &Object,
+    ) -> Result<mtg_view::ObjectDesignations, String> {
+        object_designations(self, object)
+    }
+}
+
+/// CR 701.15b–d: read continuous goads from current sources, never
+/// storing them on the recipient or counting the same goader twice.
+fn object_designations(
+    txn: &RulesTxn,
+    object: &Object,
+) -> Result<mtg_view::ObjectDesignations, String> {
+    use mtg_contracts::kir::{CombatRequirement, ObjectDesignation, StaticRule};
+    let mut result = object.designations.clone();
+    result.ring_bearer = object.ring_bearer();
+    if object.present_on_battlefield() {
+        for (source, rule) in txn.static_declaration_rules(|rule| {
+            matches!(
+                rule,
+                StaticRule::Combat {
+                    requirement: CombatRequirement::Designated(ObjectDesignation::Goaded),
+                    ..
+                }
+            )
+        })? {
+            if let StaticRule::Combat { affects, .. } = rule
+                && txn.declaration_scope(affects, source, object.id)?
+                && let Err(i) = result.goaders.binary_search(&source.controller)
+            {
+                result.goaders.insert(i, source.controller);
+            }
+        }
+    }
+    Ok(result)
+}
+
+/// CR 701.15c–d, 701.37: bind the actual transitions against a shared prior.
+/// A static goad by this player also prevents adding a timed one.
+fn designation_batch(txn: &RulesTxn) -> Result<Option<(BatchCause, EventGroup)>, String> {
+    use mtg_contracts::kir::ObjectDesignation;
+    let Frame::Kernel { task } = &txn.state.rules.frame else {
+        return Err("designation outside kernel".into());
+    };
+    let (frame, Node::Do(Verb::DesignateObjects { on, designation }), block) =
+        txn.active_kernel_node()?
+    else {
+        return Err("missing designation instruction".into());
+    };
+    let controller = txn.entry(frame.stack_id)?.controller;
+    let mut occurrences = vec![];
+    for object in txn.control_objects(task, on)? {
+        let Ok(o) = txn.current(object) else { continue };
+        if !o.present_on_battlefield() {
+            continue;
+        }
+        let prior = txn.object_designations(o)?;
+        let already = match designation {
+            ObjectDesignation::RingBearer => prior.ring_bearer,
+            ObjectDesignation::Monstrous => prior.monstrous,
+            ObjectDesignation::Goaded => prior.goaders.contains(&controller),
+        };
+        if !already {
+            occurrences.push(ProposedEvent::DesignateObject {
+                object,
+                designation: *designation,
+                controller,
+            });
+        }
+    }
+    let group = match occurrences.len() {
+        0 => return Ok(None),
+        1 => EventGroup::Occurrence {
+            proposed: occurrences.remove(0),
+        },
+        _ => EventGroup::Simultaneous { occurrences },
+    };
+    Ok(Some((txn.instruction_cause(frame, block)?, group)))
 }

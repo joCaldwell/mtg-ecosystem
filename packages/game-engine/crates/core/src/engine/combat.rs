@@ -205,17 +205,6 @@ impl RulesTxn {
         validate_attacks(self, player, attacks)
     }
 
-    /// CR 508.1d: the complete declaration obeys the most requirements it
-    /// could. The cost quote reads a partial declaration, so it skips this.
-    #[inline]
-    pub(super) fn validate_attack_requirements(
-        &self,
-        player: PlayerId,
-        attacks: &[(ObjectId, PlayerId, Option<ObjectId>)],
-    ) -> Result<(), String> {
-        validate_attack_requirements(self, player, attacks)
-    }
-
     #[inline]
     pub(super) fn validate_blocks(
         &self,
@@ -502,21 +491,22 @@ fn block_rules_permit(
     blocker: ObjectId,
     attacker: ObjectId,
 ) -> Result<bool, String> {
-    for (source, rule) in txn.static_declaration_rules(|r| matches!(r, StaticRule::Block { .. }))? {
+    for (holder, rule) in txn.block_rules()? {
+        // CR 509.1b: `Recipient` is the creature the rule affects.
         let permitted = match rule {
             StaticRule::Block {
                 affects,
                 restriction: BlockRestriction::Blockers { only, filter },
             } => {
-                !txn.declaration_scope(affects, source, attacker)?
-                    || txn.declaration_matches(filter, source, blocker)? == *only
+                !txn.holder_scope(affects, holder, attacker)?
+                    || txn.holder_matches(filter, holder.affecting(attacker), blocker)? == *only
             }
             StaticRule::Block {
                 affects,
                 restriction: BlockRestriction::Attackers { only, filter },
             } => {
-                !txn.declaration_scope(affects, source, blocker)?
-                    || txn.declaration_matches(filter, source, attacker)? == *only
+                !txn.holder_scope(affects, holder, blocker)?
+                    || txn.holder_matches(filter, holder.affecting(blocker), attacker)? == *only
             }
             _ => true,
         };
@@ -533,12 +523,12 @@ fn blocker_count_bounds(txn: &RulesTxn, attacker: ObjectId) -> Result<(u32, Opti
         1
     };
     let mut most: Option<u32> = None;
-    for (source, rule) in txn.static_declaration_rules(|r| matches!(r, StaticRule::Block { .. }))? {
+    for (holder, rule) in txn.block_rules()? {
         if let StaticRule::Block {
             affects,
             restriction,
         } = rule
-            && txn.declaration_scope(affects, source, attacker)?
+            && txn.holder_scope(affects, holder, attacker)?
         {
             match restriction {
                 BlockRestriction::AtLeast { count } => least = least.max(*count),
@@ -619,11 +609,6 @@ impl DeclarationLimits {
     fn admits_total(&self, count: usize) -> bool {
         self.total.is_none_or(|max| count <= max as usize)
     }
-    fn cap(&self, defender: PlayerId) -> usize {
-        self.attacking
-            .get(&defender)
-            .map_or(usize::MAX, |max| *max as usize)
-    }
 }
 fn declaration_limits(
     txn: &RulesTxn,
@@ -663,121 +648,79 @@ fn declaration_limits(
     }
     Ok(limits)
 }
-/// The defenders a required creature may take when `k` is read.
-#[derive(Clone, Copy)]
-enum RequirementEdges<'a> {
-    /// Defenders it may attack free (CR 508.1d: a cost is never required).
-    Free,
-    /// Every permitted defender, paid or not.
-    Permitted,
-    /// Free defenders, plus the one this declaration pays for.
-    Declared(&'a [(ObjectId, PlayerId, Option<ObjectId>)]),
-}
-/// A defender node: a player (capped by a limit), or that player's
-/// planeswalkers together (no limit counts them, CR 802.3a).
-type DefenderNode = (PlayerId, bool);
-/// CR 508.1d: the most requirements that can be obeyed without disobeying a
-/// restriction or limit. Each required creature, weighted by its
-/// requirements, takes one defender from its `edges`; each player node
-/// holds at most its cap and all of them at most the total. The sets of
-/// creatures that fit form a gammoid, a matroid, so adding creatures by
-/// weight while an augmenting path places them is exact. Restrictions are
-/// per creature and defender (`attack_defender_permitted`); no admitted
-/// restriction couples creatures and no requirement names a defender.
-fn requirement_maximum(
+/// CR 508.1d, 701.15b–d. Each distinct goader imposes an attack
+/// requirement and a separate requirement to attack a different player.
+/// A planeswalker satisfies only the former.
+fn attack_edges(
     txn: &RulesTxn,
-    player: PlayerId,
-    limits: &DeclarationLimits,
-    edges: RequirementEdges,
-) -> Result<u32, String> {
-    let mut required = vec![];
-    for object in txn.creatures(player, true)? {
-        let weight = attack_requirements(txn, object)?;
-        if weight == 0 {
-            continue;
-        }
-        let mut nodes = BTreeSet::new();
-        for defender in txn.live_players() {
-            if defender == player {
-                continue;
-            }
-            let walkers = txn.state.rules.objects.values().any(|target| {
-                target.controller == defender && txn.is_battlefield_planeswalker(target.id)
-            });
-            for planeswalker in [false, true] {
-                if (planeswalker && !walkers)
-                    || !txn.attack_defender_permitted(object, defender, planeswalker)?
-                {
-                    continue;
-                }
-                let offered = match edges {
-                    RequirementEdges::Permitted => true,
-                    RequirementEdges::Free => false,
-                    RequirementEdges::Declared(attacks) => attacks
-                        .iter()
-                        .any(|a| a.0 == object && a.1 == defender && a.2.is_some() == planeswalker),
-                };
-                if offered || txn.attack_is_free(object, defender, planeswalker)? {
-                    nodes.insert((defender, planeswalker));
-                }
-            }
-        }
-        if !nodes.is_empty() {
-            required.push((weight, nodes.into_iter().collect::<Vec<DefenderNode>>()));
-        }
-    }
-    // Heaviest first; the sort is stable over the creatures' order.
-    required.sort_by_key(|(weight, _)| std::cmp::Reverse(*weight));
-    let cap = |(defender, planeswalker): DefenderNode| {
-        if planeswalker {
-            usize::MAX
-        } else {
-            limits.cap(defender)
-        }
-    };
-    let nodes: Vec<&[DefenderNode]> = required.iter().map(|(_, n)| n.as_slice()).collect();
-    let mut holders = BTreeMap::<DefenderNode, Vec<usize>>::new();
-    let mut placed = 0;
-    let mut obeyed = 0;
-    for (creature, (weight, _)) in required.iter().enumerate() {
-        if !limits.admits_total(placed + 1) {
-            break;
-        }
-        if augment(creature, &nodes, &cap, &mut holders, &mut BTreeSet::new()) {
-            placed += 1;
-            obeyed += weight;
-        }
-    }
-    Ok(obeyed)
+    object: ObjectId,
+    slot: u32,
+    allowed: &[u32],
+    candidates: &[Candidate<Rules>],
+) -> Result<Vec<WeightedPick>, String> {
+    let ordinary = attack_requirements(txn, object)?;
+    let goaders = txn.object_designations(txn.current(object)?)?.goaders;
+    let base = ordinary + goaders.len() as u32;
+    allowed
+        .iter()
+        .map(|&candidate| {
+            let (defender, walker) = match candidates[candidate as usize] {
+                Candidate::Player { player } => (player, false),
+                Candidate::Object { object: target } => (txn.current(target)?.controller, true),
+                _ => return Err("invalid attack candidate".into()),
+            };
+            let bonus = if walker {
+                0
+            } else {
+                goaders.iter().filter(|p| **p != defender).count() as u32
+            };
+            Ok(WeightedPick {
+                slot,
+                candidate,
+                weight: base + bonus,
+                free: txn.attack_is_free(object, defender, walker)?,
+            })
+        })
+        .collect()
 }
-/// Places `creature` on one of its nodes, moving placed creatures along an
-/// augmenting path when its nodes are full. Changes nothing on failure.
-fn augment(
-    creature: usize,
-    nodes: &[&[DefenderNode]],
-    cap: &impl Fn(DefenderNode) -> usize,
-    holders: &mut BTreeMap<DefenderNode, Vec<usize>>,
-    seen: &mut BTreeSet<DefenderNode>,
-) -> bool {
-    for &node in nodes[creature] {
-        if !seen.insert(node) {
-            continue;
+
+/// Keep a simple count when every defender has the same weight for
+/// each creature and voluntary payments cannot raise the optimum.
+fn require_best_attacks(slots: &mut [Slot], rules: &mut Vec<JointRule>, edges: Vec<WeightedPick>) {
+    if edges.iter().all(|e| e.weight == 0) {
+        return;
+    }
+    let empty = vec![vec![]; slots.len()];
+    let uniform = edges
+        .windows(2)
+        .all(|pair| pair[0].slot != pair[1].slot || pair[0].weight == pair[1].weight);
+    let least = mtg_view::maximum_weight(edges.iter().filter(|e| e.free), rules, &empty);
+    if !uniform
+        || edges.iter().any(|e| !e.free)
+            && mtg_view::maximum_weight(edges.iter(), rules, &empty) > least
+    {
+        rules.push(JointRule::Maximize { edges });
+    } else if least > 0 {
+        let mut weights = vec![0; slots.len()];
+        for e in edges {
+            weights[e.slot as usize] = e.weight;
         }
-        let held = holders.get(&node).cloned().unwrap_or_default();
-        if held.len() < cap(node) {
-            holders.entry(node).or_default().push(creature);
-            return true;
-        }
-        for occupant in held {
-            if augment(occupant, nodes, cap, holders, seen) {
-                let list = holders.entry(node).or_default();
-                list.retain(|c| *c != occupant);
-                list.push(creature);
-                return true;
+        if weights.iter().copied().map(i64::from).sum::<i64>() == least {
+            for (slot, weight) in slots.iter_mut().zip(weights) {
+                slot.min = u32::from(weight > 0);
             }
+        } else {
+            rules.push(JointRule::Filled {
+                slots: weights
+                    .into_iter()
+                    .enumerate()
+                    .flat_map(|(i, w)| std::iter::repeat_n(i as u32, w as usize))
+                    .collect(),
+                min: least as u32,
+                max: u32::MAX,
+            });
         }
     }
-    false
 }
 fn hand(txn: &RulesTxn, player: PlayerId) -> Vec<ObjectId> {
     txn.state
@@ -950,21 +893,17 @@ fn combat_request(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
                 Declaration::Block
             };
             let limits = declaration_limits(txn, player, declaration)?;
-            // Required slots under a limit, with their requirement counts.
-            let mut required = vec![];
+            let mut edges = vec![];
             for subject in subjects {
                 let subject_index =
                     candidate_index(&mut candidates, Candidate::Object { object: subject });
                 let mut allowed = Vec::new();
-                // CR 508.1d: a requirement obliges only an attack that
-                // costs nothing.
-                let mut free = false;
+                let mut min = 0;
                 if attacking {
                     for defender in txn.live_players() {
                         if defender != player
                             && txn.attack_defender_permitted(subject, defender, false)?
                         {
-                            free = free || txn.attack_is_free(subject, defender, false)?;
                             allowed.push(candidate_index(
                                 &mut candidates,
                                 Candidate::Player { player: defender },
@@ -975,7 +914,6 @@ fn combat_request(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
                         if txn.is_live(defender)
                             && txn.attack_defender_permitted(subject, defender, true)?
                         {
-                            free = free || txn.attack_is_free(subject, defender, true)?;
                             allowed.push(candidate_index(
                                 &mut candidates,
                                 Candidate::Object { object },
@@ -994,13 +932,27 @@ fn combat_request(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
                         }
                     }
                 }
-                let weight = if attacking {
-                    attack_requirements(txn, subject)?
-                } else {
-                    0
-                };
-                if limits.apply() && weight > 0 {
-                    required.push((slots.len() as u32, weight));
+                if attacking {
+                    let row =
+                        attack_edges(txn, subject, slots.len() as u32, &allowed, &candidates)?;
+                    if limits.apply() {
+                        edges.extend(row);
+                    } else {
+                        // CR 508.1d: a paid option competes with the best
+                        // free attack only if this creature actually elects it.
+                        let best = row
+                            .iter()
+                            .filter(|e| e.free)
+                            .map(|e| e.weight)
+                            .max()
+                            .unwrap_or(0);
+                        min = u32::from(best > 0);
+                        allowed = row
+                            .into_iter()
+                            .filter(|e| e.weight >= best)
+                            .map(|e| e.candidate)
+                            .collect();
+                    }
                 }
                 slots.push(Slot {
                     role: if attacking {
@@ -1009,10 +961,7 @@ fn combat_request(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
                         SlotRole::BlockWith
                     },
                     subject: Some(subject_index),
-                    // CR 508.1d: with no limit, the most requirements are
-                    // obeyed exactly when each required creature with a
-                    // free defender attacks.
-                    min: u32::from(!limits.apply() && free && weight > 0),
+                    min,
                     max: if attacking {
                         1
                     } else {
@@ -1040,31 +989,7 @@ fn combat_request(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
                         });
                     }
                 }
-                // CR 508.1d: k is read with the declaration's paid attacks
-                // counted as free. It is one number for every declaration
-                // only when no paid attack can raise it.
-                let least = requirement_maximum(txn, player, &limits, RequirementEdges::Free)?;
-                if requirement_maximum(txn, player, &limits, RequirementEdges::Permitted)? > least {
-                    return Err(
-                        "declaration limit with a requirement a paid attack could raise (CR 508.1d)"
-                            .into(),
-                    );
-                }
-                let weight: u32 = required.iter().map(|(_, w)| w).sum();
-                if least == weight {
-                    for (slot, _) in &required {
-                        slots[*slot as usize].min = 1;
-                    }
-                } else if least > 0 {
-                    rules.push(JointRule::Filled {
-                        slots: required
-                            .iter()
-                            .flat_map(|&(slot, weight)| std::iter::repeat_n(slot, weight as usize))
-                            .collect(),
-                        min: least,
-                        max: u32::MAX,
-                    });
-                }
+                require_best_attacks(&mut slots, &mut rules, edges);
             }
             // CR 509.1b, 802.4b: a block limit counts this player's blockers.
             if let (false, Some(max)) = (attacking, limits.total) {
@@ -1234,24 +1159,6 @@ fn validate_attacks(
         })
     {
         return Err("attack declaration exceeds a declaration limit".into());
-    }
-    Ok(())
-}
-/// CR 508.1d: illegal when fewer requirements are obeyed than could be
-/// within every restriction, counting the declaration's paid attacks as
-/// free (a cost is not a restriction, CR 508.1c).
-fn validate_attack_requirements(
-    txn: &RulesTxn,
-    player: PlayerId,
-    attacks: &[(ObjectId, PlayerId, Option<ObjectId>)],
-) -> Result<(), String> {
-    let limits = declaration_limits(txn, player, Declaration::Attack)?;
-    let mut obeyed = 0;
-    for &(object, ..) in attacks {
-        obeyed += attack_requirements(txn, object)?;
-    }
-    if obeyed < requirement_maximum(txn, player, &limits, RequirementEdges::Declared(attacks))? {
-        return Err("attack declaration omits a creature that must attack".into());
     }
     Ok(())
 }

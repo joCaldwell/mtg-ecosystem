@@ -376,6 +376,7 @@ fn new_zone_object(
         loyalty_counters: Quantity::zero(),
         loyalty_used_turn: None,
         counters: vec![],
+        designations: Default::default(),
         transforms: 0,
         exile_permission: None,
         marked_damage: Quantity::zero(),
@@ -611,13 +612,28 @@ fn apply_entry_replacements(
         token,
         &mut counters,
     )?;
+    if !counters.is_empty() {
+        let timestamp = entrant.keyword_timestamp.ok_or("missing entry timestamp")?;
+        applied.extend(place_entry_counters(
+            txn, previous, entrant, token, counters, timestamp,
+        )?);
+    }
+    Ok(applied)
+}
+
+/// CR 122.1, 400.7: a move gives its successor one placement per kind.
+pub(super) fn place_entry_counters(
+    txn: &RulesTxn,
+    previous: ObjectId,
+    entrant: &mut Object,
+    token: Option<&tokens::TokenIdentity>,
+    counters: BTreeMap<mtg_contracts::kir::CounterKind, Quantity>,
+    timestamp: u64,
+) -> Result<Vec<replacement::QuantityApplication>, RuleError> {
+    let mut applied = Vec::with_capacity(counters.len());
     for (kind, count) in counters {
         let placed = txn.entry_counters(previous, entrant, token, &kind, &count)?;
-        entrant.add_counters(
-            &kind,
-            &placed.amount,
-            entrant.keyword_timestamp.ok_or("missing entry timestamp")?,
-        );
+        entrant.add_counters(&kind, &placed.amount, timestamp);
         applied.push(placed);
     }
     Ok(applied)
@@ -686,7 +702,35 @@ fn own_entry_statics(
     // one contained placement per kind.
     for ability in &definition.static_abilities {
         let (kind, count) = match &ability.effect {
-            StaticEffect::EntersWithCounters { kind, count, per } => {
+            StaticEffect::EntersWithCounters {
+                kind,
+                count,
+                per,
+                condition,
+            } => {
+                if let Some(condition) = condition {
+                    // CR 400.7d, 614.12: only this entrant's spell can
+                    // supply a cast. A copy that was never cast has no row.
+                    let (query, positive) = condition
+                        .entry_cast_test()
+                        .ok_or("invalid entry counter condition")?;
+                    let cast = modifiers
+                        .resolving_spell
+                        .map(|id| txn.entry(id))
+                        .transpose()?
+                        .filter(|spell| spell.source == Some(previous) && spell.kind.is_spell())
+                        .map(|spell| spell.id);
+                    let observed = txn.read_history(
+                        query,
+                        history_query::HistoryContext {
+                            cast,
+                            ..history_query::HistoryContext::for_controller(entrant.controller)
+                        },
+                    )?;
+                    if (observed > Quantity::zero()) != positive {
+                        continue;
+                    }
+                }
                 let mut count = count.clone();
                 if let Some(set) = per {
                     // CR 614.12: use the common prior occupancy, relative
@@ -756,7 +800,8 @@ fn entry_counters(
     amount: &Quantity,
 ) -> Result<replacement::QuantityApplication, RuleError> {
     // `creature` answers the printed recipient noun (replacement::applies).
-    let creature = txn.has_quantity_rules()?
+    let creature = entrant.zone == Zone::Battlefield
+        && txn.has_quantity_rules()?
         && txn
             .prospective_entry(entrant, token)?
             .characteristics
@@ -769,7 +814,7 @@ fn entry_counters(
     txn.replace_quantity(
         replacement::QuantityMember::Counters {
             holder: entrant.id,
-            controller: entrant.controller,
+            controller: (entrant.zone == Zone::Battlefield).then_some(entrant.controller),
             creature,
             counter,
             shown: shown.map(|o| o.id),

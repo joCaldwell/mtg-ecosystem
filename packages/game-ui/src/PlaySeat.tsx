@@ -55,13 +55,15 @@ export function PlaySeatView({ seat, width, lit = false, self = false, shown: sh
   const [menu, setMenu] = useState<{ x: number; y: number; element: HTMLElement } | null>(null);
   const opened = useRef<HTMLButtonElement>(null);
   const tone = { '--game-seat': `var(--game-seat-${self ? seat.tone ?? 0 : seat.tone ?? 1})`, ...(width ? { inlineSize: `${width}px`, flex: 'none' } : {}) } as CSSProperties;
+  const keywords = seat.keywords ?? [];
+  const keywordList = keywords.map((badge) => badge.label).join(', ');
   if (seat.out) return <section className={styles.seat} style={tone} aria-label={seat.out.label} data-play-seat={seat.id} data-out="" data-lit={lit || undefined}>
     <button ref={opened} type="button" className={styles.final} title={seat.out.label} aria-label={`${seat.out.label}: final totals`}
       aria-haspopup="dialog" aria-expanded={panel !== null} onClick={(e) => setPanel(panel ? null : e.currentTarget)}>
       <LifeRing life={seat.life} out><span className={styles.lifeValue}>{seat.life}</span></LifeRing>
       <span className={styles.name}>{seat.out.short}</span>
     </button>
-    {panel && <PlayCounterPanel title={seat.out.label} anchor={panel} readOnly
+    {panel && <PlayCounterPanel title={seat.out.label} keywords={keywordList} anchor={panel} readOnly
       rows={[{ key: 'life', label: 'Life', short: 'Life', value: seat.life }, ...seat.counters, ...seat.damage]}
       onClose={() => setPanel(null)} />}
   </section>;
@@ -75,9 +77,11 @@ export function PlaySeatView({ seat, width, lit = false, self = false, shown: sh
   const candidate = host.candidate?.(seat.id) ?? null;
   // Candidates on a board the field does not show: the chip shows it.
   const choices = onShow && !showing ? candidateCount(seat.cards, host) : 0;
-  // A narrow seat holding a choice gives its life steps' room to the name,
-  // the choice and its count; the total still edits on click.
-  const tight = width !== undefined && width < FIT.seatSteps && (candidate !== null || choices > 0);
+  // A narrow seat gives its life steps' room to choices and keywords.
+  // The total still edits on click.
+  const keywordRoom = keywords.length > 1 ? FIT.seatTwoKeywords : FIT.seatOneKeyword;
+  const tight = width !== undefined && ((width < FIT.seatSteps && (candidate !== null || choices > 0))
+    || (keywords.length > 0 && width < keywordRoom));
   const add = adapter.addToSeat && (() => adapter.addToSeat!(seat.id));
   // The seat menu (such as attacking this player) is the host's, read-only or not.
   const seatItems = host.seatMenu?.(seat.id) ?? [];
@@ -129,7 +133,7 @@ export function PlaySeatView({ seat, width, lit = false, self = false, shown: sh
         onTip={(group, element) => tip(group ? { seat: seat.id, group } : null, element)} /></span>}
     </LifeRing>
     {step(1)}
-    <div className={styles.id}>
+    <div className={styles.id} data-keywords={keywords.length ? '' : undefined}>
       <div className={styles.top}>
         {onShow ? <button type="button" className={styles.name} aria-pressed={showing}
           aria-label={self ? `Show your board` : `Show ${seat.name}'s board`}
@@ -146,6 +150,9 @@ export function PlaySeatView({ seat, width, lit = false, self = false, shown: sh
         {add && <button type="button" className={styles.add} aria-label={`Create a token for ${seat.name}`}
           title="Create a token" aria-haspopup="dialog" aria-expanded={adapter.addingTo === seat.id} data-play-add="" onClick={add}><PlayIcon name="token" /></button>}
       </div>
+      {keywords.length > 0 && <div className={styles.keywords} role="group" aria-label={`${seat.name}: keywords`}>
+        {keywords.map((badge) => <PlayBadgeView key={badge.key} badge={badge} className={styles.counter} />)}
+      </div>}
       {marks && <div className={styles.chips} role="group" aria-label={`${seat.name}: counters`}>
         {/* What combat damage would do: the damage, the life it leaves and
             the commander damage it adds; or why it would be refused. */}
@@ -177,7 +184,7 @@ export function PlaySeatView({ seat, width, lit = false, self = false, shown: sh
     </button>
     {menu && <PlayMenu key={`${menu.x}:${menu.y}`} label={seat.name} items={menuItems} x={menu.x} y={menu.y} returnFocus={menu.element}
       onClose={() => setMenu(null)} />}
-    {panel && <PlayCounterPanel title={`${seat.name}: counters`} anchor={panel} rows={[...seat.counters, ...seat.damage]}
+    {panel && <PlayCounterPanel title={`${seat.name}: counters`} keywords={keywordList} anchor={panel} rows={[...seat.counters, ...seat.damage]}
       onStep={adapter.adjustPlayer && ((key, delta) => adapter.adjustPlayer!(key, delta, handle))}
       toggles={seat.designations.map((d) => ({ key: d.key, label: d.short, icon: d.icon, active: d.active }))}
       onToggle={adapter.toggleDesignation && ((key) => adapter.toggleDesignation!(key, handle))}

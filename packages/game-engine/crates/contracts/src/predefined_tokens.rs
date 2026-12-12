@@ -162,6 +162,7 @@ impl CreatureToken {
             self.characteristics(),
         );
         definition.keywords = self.keywords.clone();
+        definition.static_abilities = self.static_abilities.clone();
         definition
     }
 }

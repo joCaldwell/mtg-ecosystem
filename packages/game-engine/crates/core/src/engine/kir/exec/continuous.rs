@@ -175,6 +175,7 @@ fn fixed_resolved_change(
         Change::RemoveKeywords { .. }
         | Change::ForbidKeywords { .. }
         | Change::GrantAbility { .. }
+        | Change::AddSupertype { .. }
         | Change::SetCardTypes { .. }
         | Change::RemoveCardTypes { .. } => {
             return Err("resolving continuous change has no audited executor".into());
@@ -333,8 +334,15 @@ fn continuous_kind(
                     }
                     txn.continuous_amount(frame, delta).map(Some)
                 };
+                let same_count = power == toughness
+                    && !power.is_recipient_signed_stat(Stat::Power)
+                    && !toughness.is_recipient_signed_stat(Stat::Toughness);
                 let power = shared(power, Stat::Power)?;
-                let toughness = shared(toughness, Stat::Toughness)?;
+                let toughness = if same_count {
+                    power.clone()
+                } else {
+                    shared(toughness, Stat::Toughness)?
+                };
                 let deltas = targets
                     .iter()
                     .map(|&member| {

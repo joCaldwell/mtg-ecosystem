@@ -68,7 +68,8 @@ fn ledger_facts(delta: &LedgerDelta, p: PlayerId) -> Vec<&HistoryFact> {
         .collect()
 }
 
-fn created(j: &ActualJournal) -> Vec<&Actual> {
+/// Token creations in committed event order.
+pub(super) fn created(j: &ActualJournal) -> Vec<&Actual> {
     j.actuals
         .iter()
         .filter(|a| a.facet(FacetKind::Created).is_some())
@@ -384,7 +385,7 @@ fn counters_from_proliferate_share_membership_pause_resume_and_hide_draw() {
         let (loy, lc) = changes[0];
         assert!(
             lc.holder
-                == CounterHolder::Permanent {
+                == CounterHolder::Object {
                     object: jace,
                     controller: PlayerId(1)
                 }
@@ -404,7 +405,7 @@ fn counters_from_proliferate_share_membership_pause_resume_and_hide_draw() {
             let (lore, sc) = changes[1];
             assert!(
                 sc.holder
-                    == CounterHolder::Permanent {
+                    == CounterHolder::Object {
                         object: saga,
                         controller: PlayerId(0)
                     }

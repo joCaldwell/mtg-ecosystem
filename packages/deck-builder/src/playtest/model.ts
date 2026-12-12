@@ -59,6 +59,10 @@ export interface TableObject {
   power: string | null;
   toughness: string | null;
   attached_to: string | null;
+  /** The player it is attached to, as an Aura enchants a player (CR 303.4):
+   * a seat, on the battlefield only. Absent is none; never with
+   * `attached_to`. */
+  attached_player?: number;
   cast_count: number;
   /** The player this creature attacks, 0 for you, or null (CR 508.1b). */
   attacking: number | null;
@@ -104,23 +108,15 @@ export interface Opening {
  * a full player the one person at the table also plays: it owns that deck's
  * cards, which share the table's zone lists and are told apart by owner. Its
  * seat is its index + 1; seat 0 is you. */
-export interface Opponent {
+export interface Opponent extends PlayerState {
   name: string;
   life: number;
-  counters: Partial<Record<PlayerCounter, number>>;
-  /** Absent is an empty pool. */
-  mana?: Partial<Record<ManaColor, number>>;
-  monarch: boolean;
-  initiative: boolean;
-  /** Combat damage taken from each commander, by object id (CR 903.10a). */
-  commander_damage: Record<string, number>;
   /** The turn this player was marked out of the game, or null while playing. */
   defeated_turn: number | null;
   /** The deck this seat plays, or null for a board-only seat. */
   deck: { id: number; name: string } | null;
   /** Null for a board-only seat. */
   opening: Opening | null;
-  top_revealed: boolean;
 }
 /** A deck dealt to a seat: its cards with roles and quantities. */
 export interface SeatDeck {
@@ -147,7 +143,10 @@ export type PlayerCounter = (typeof PLAYER_COUNTERS)[number];
  * colourless (CR 106.1b, 106.4). The table never empties it. */
 export const MANA_COLORS = ["W", "U", "B", "R", "G", "C"] as const;
 export type ManaColor = (typeof MANA_COLORS)[number];
+const playerKeyword = z.enum(["hexproof", "shroud"]);
 export interface PlayerState {
+  /** Manually granted abilities. Absent when none are marked. */
+  keywords?: z.infer<typeof playerKeyword>[];
   counters: Partial<Record<PlayerCounter, number>>;
   /** Absent is an empty pool. */
   mana?: Partial<Record<ManaColor, number>>;
@@ -155,8 +154,7 @@ export interface PlayerState {
   initiative: boolean;
   /** Playing with the top card of the library revealed. */
   top_revealed: boolean;
-  /** Combat damage you took from each commander, such as your own under a
-   * dummy's control, by object id (CR 903.10a). */
+  /** Combat damage taken from each commander, by object id (CR 903.10a). */
   commander_damage: Record<string, number>;
 }
 /** The game's day/night designation (CR 732.1). */
@@ -451,6 +449,8 @@ const attachAction = z.object({
   type: z.literal("attach"),
   id: z.string(),
   host: z.string().nullable(),
+  /** A player to attach to instead of a host. */
+  player: z.number().int().min(0).max(MAX_OPPONENTS).optional(),
 });
 const tokenAction = z
   .object({
@@ -542,6 +542,7 @@ export const actionSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("player-counter"), name: z.enum(PLAYER_COUNTERS), delta: integer, seat: seat.optional() }),
   // Steps a seat's floating mana per colour, never below zero.
   z.object({ type: z.literal("mana"), delta: z.partialRecord(z.enum(MANA_COLORS), integer), seat: seat.optional() }),
+  z.object({ type: z.literal("toggle-keyword"), name: playerKeyword, seat }),
   z.object({ type: z.literal("designation"), name: z.enum(["monarch", "initiative"]), value: z.boolean(), seat: seat.optional() }),
   z.object({ type: z.literal("life"), value: integer, seat: seat.optional() }),
   z.object({ type: z.literal("opponents"), count: z.number().int().min(0).max(MAX_OPPONENTS) }),
@@ -806,6 +807,7 @@ function move(
       obj.face_down = false;
       delete obj.phased_out;
       obj.attached_to = null;
+      delete obj.attached_player;
       // A new object in its owner's zone (CR 400.3, 400.7); its attack mark
       // clears.
       obj.controller = obj.owner;
@@ -890,6 +892,7 @@ function leave(frame: Frame, seat: number) {
       obj.attacking = null;
     }
     if (obj.attacking === seat) obj.attacking = null;
+    if (obj.attached_player === seat) delete obj.attached_player;
   }
 }
 /** Block marks and marked damage live on the battlefield: a permanent that
@@ -1407,6 +1410,14 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       else delete holder.mana;
       break;
     }
+    case "toggle-keyword": {
+      const holder = livePlayer(f, action.seat);
+      const keywords = new Set(holder.keywords);
+      if (!keywords.delete(action.name)) keywords.add(action.name);
+      if (keywords.size) holder.keywords = [...keywords];
+      else delete holder.keywords;
+      break;
+    }
     case "designation": {
       const seat = action.seat ?? 0, holder = livePlayer(f, seat);
       if (holder[action.name] !== action.value)
@@ -1594,6 +1605,13 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       const obj = object(f, action.id);
       if (zoneOf(f, action.id) !== "battlefield")
         throw new ServiceError("Move an attachment onto the battlefield first");
+      if (action.player !== undefined) {
+        if (action.host) throw new ServiceError("Attach to a permanent or a player, not both");
+        livePlayer(f, action.player);
+        obj.attached_to = null;
+        obj.attached_player = action.player;
+        break;
+      }
       if (action.host) {
         object(f, action.host);
         if (zoneOf(f, action.host) !== "battlefield")
@@ -1608,6 +1626,7 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
         }
       }
       obj.attached_to = action.host;
+      delete obj.attached_player;
       break;
     }
     case "token": {
@@ -1633,6 +1652,7 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
           control: [],
         };
         delete obj.phased_out;
+        delete obj.attached_player;
         // A copy of a face-down permanent copies its face-down values: a
         // face-up nameless 2/2 that cannot be turned face up (CR 707.2, 708.2a).
         if (original.face_down) {
@@ -1831,6 +1851,7 @@ const objectSchema = z.object({
   power: z.string().nullable(),
   toughness: z.string().nullable(),
   attached_to: z.string().nullable(),
+  attached_player: z.number().int().min(0).max(MAX_OPPONENTS).optional(),
   cast_count: z.number().int().min(0),
   attacking: z.number().int().min(0).max(MAX_OPPONENTS).nullable(),
   attacking_permanent: z.object({ id: z.string().optional(), oracle_id: z.string() }).optional(),
@@ -1841,6 +1862,7 @@ const openingObject = z.object({
   mulligans: z.number().int().min(0),
   bottom: z.array(z.string()).max(7),
 });
+const keywords = z.array(playerKeyword).max(2).refine((a) => new Set(a).size === a.length).optional();
 export const frameSchema = z.object({
   step: z.number().int().min(0),
   objects: z.record(z.string(), objectSchema),
@@ -1859,6 +1881,7 @@ export const frameSchema = z.object({
     .object({
       counters: z.partialRecord(z.enum(PLAYER_COUNTERS), integer),
       mana: z.partialRecord(z.enum(MANA_COLORS), integer).optional(),
+      keywords,
       monarch: z.boolean(),
       initiative: z.boolean(),
       top_revealed: z.boolean(),
@@ -1869,6 +1892,7 @@ export const frameSchema = z.object({
     life: integer,
     counters: z.partialRecord(z.enum(PLAYER_COUNTERS), integer),
     mana: z.partialRecord(z.enum(MANA_COLORS), integer).optional(),
+    keywords,
     monarch: z.boolean(),
     initiative: z.boolean(),
     commander_damage: z.record(z.string(), z.number().int().min(0).max(COUNTER_LIMIT)),

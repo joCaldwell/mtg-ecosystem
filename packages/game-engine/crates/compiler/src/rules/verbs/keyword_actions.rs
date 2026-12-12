@@ -2,17 +2,46 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
+/// CR 701.41a: support defines its targets at announcement.
+pub(super) fn support(cx: &mut StepCx<'_>, amount: &ast::Amount) -> Result<Instruction, Failure> {
+    let count = crate::operands::fixed_count(amount).ok_or_else(|| step("support", "amount"))?;
+    let mut filter = mtg_contracts::PermanentFilter::any().with_types([CardKind::Creature]);
+    if cx.context != Context::Spell && !cx.spell_source {
+        filter.predicate = Some(Pred(vec![Atom::IsNot {
+            object: Ref::Source,
+        }]));
+    }
+    crate::operands::optional_targets(
+        cx.program,
+        cx.slots,
+        "support",
+        count,
+        TargetDomain::BattlefieldPermanent,
+        filter,
+    )?;
+    let on = if count == 1 {
+        SetExpr::target(0)
+    } else {
+        SetExpr::Targets {
+            slots: (0..count).collect(),
+        }
+    };
+    Ok(cx.act(Verb::put_counters(
+        on,
+        kir::CounterKind::PlusOnePlusOne,
+        Amount::fixed(1),
+    )))
+}
+
 pub(super) fn lower(
     cx: &mut StepCx<'_>,
-    action: ast::EffectVariant52Action,
+    action: &str,
     who: &ast::PlayerRef,
     times: Option<&ast::Amount>,
+    once: impl Fn(&mut StepCx<'_>) -> kir::Node,
 ) -> Result<Instruction, Failure> {
     if !matches!(who, ast::PlayerRef::You(_)) {
-        return Err(step(
-            "keyword-action",
-            &format!("{}:actor", action.as_str()),
-        ));
+        return Err(step("keyword-action", &format!("{action}:actor")));
     }
     // CR 608.2c: a printed fixed count ("investigate twice", "proliferate
     // twice") performs the action that many times in the printed order, each
@@ -25,21 +54,15 @@ pub(super) fn lower(
     let count = match times {
         None => 1,
         Some(ast::Amount::Fixed(n)) if n.value >= 2 => usize::try_from(n.value)
-            .map_err(|_| step("keyword-action", &format!("{}:count", action.as_str())))?,
+            .map_err(|_| step("keyword-action", &format!("{action}:count")))?,
         Some(ast::Amount::Fixed(_)) => {
-            return Err(step(
-                "keyword-action",
-                &format!("{}:count", action.as_str()),
-            ));
+            return Err(step("keyword-action", &format!("{action}:count")));
         }
         Some(_) => {
-            return Err(step(
-                "keyword-action",
-                &format!("{}:count_not_fixed", action.as_str()),
-            ));
+            return Err(step("keyword-action", &format!("{action}:count_not_fixed")));
         }
     };
-    let mut nodes: Vec<kir::Node> = (0..count).map(|_| once(cx, action)).collect();
+    let mut nodes: Vec<kir::Node> = (0..count).map(|_| once(cx)).collect();
     let node = if count == 1 {
         nodes.pop().expect("one lowering")
     } else {
@@ -51,8 +74,77 @@ pub(super) fn lower(
     })
 }
 
+/// CR 701.56a: choose the objects together, then decide separately
+/// whether to put or remove a time counter on each chosen incarnation.
+pub(super) fn time_travel(cx: &mut StepCx<'_>) -> kir::Node {
+    use kir::{ChoiceBy, ChoiceDomain, CounterKind, Domain, Node, ZoneExpr};
+    let player = PlayerExpr::you(cx.context);
+    let objects = cx.vars.bind();
+    let member = cx.vars.bind();
+    let object = Ref::BoundVar { id: member.id() };
+    let mut suspended = Pred::suspended();
+    suspended.0.push(Atom::OwnedBy {
+        player: player.clone(),
+    });
+    let eligible = SetExpr::Union {
+        parts: vec![
+            SetExpr::battlefield(Pred(vec![
+                Atom::ControlledBy {
+                    player: player.clone(),
+                },
+                Atom::Counters {
+                    counter: Some(CounterKind::Time),
+                    cmp: Cmp::AtLeast,
+                    value: 1.into(),
+                },
+            ])),
+            SetExpr::Matching {
+                zone: ZoneExpr::Exile,
+                filter: suspended,
+            },
+        ],
+    };
+    let chooser = ChoiceBy::decision(player);
+    Node::Choose {
+        var: objects.id(),
+        chooser: chooser.clone(),
+        domain: ChoiceDomain::Objects {
+            set: eligible.clone(),
+            minimum: Amount::fixed(0),
+            maximum: Amount::Count { set: eligible },
+        },
+        body: Box::new(Node::ForEach {
+            var: member.id(),
+            over: Domain::Objects {
+                set: SetExpr::Pool {
+                    pool: Ref::BoundVar { id: objects.id() },
+                },
+            },
+            body: Box::new(Node::Choose {
+                var: cx.vars.bind().id(),
+                chooser,
+                domain: ChoiceDomain::Instructions {
+                    options: vec![
+                        Node::Do(Verb::put_counters(
+                            SetExpr::One { object },
+                            CounterKind::Time,
+                            Amount::fixed(1),
+                        )),
+                        Node::Do(Verb::RemoveCounters {
+                            from: object,
+                            counter: CounterKind::Time,
+                            amount: 1.into(),
+                        }),
+                    ],
+                },
+                body: Box::new(Node::Seq(vec![])),
+            }),
+        }),
+    }
+}
+
 /// One performance of a keyword action by its controller.
-fn once(cx: &mut StepCx<'_>, action: ast::EffectVariant52Action) -> kir::Node {
+pub(super) fn once(cx: &mut StepCx<'_>, action: ast::EffectVariant52Action) -> kir::Node {
     use ast::EffectVariant52Action as Action;
     let player = PlayerExpr::you(cx.context);
     match action {
@@ -213,4 +305,177 @@ fn fighter(cx: &mut StepCx<'_>, object: &ast::ObjectRef) -> Result<kir::Ref, Fai
         }
         _ => Err(step("fight", "participant")),
     }
+}
+
+/// CR 701.44a–c: reveal in place. With no land (even an empty library)
+/// the permanent gets its counter before the optional graveyard move.
+pub(super) fn explore(
+    cx: &mut StepCx<'_>,
+    what: &ast::ObjectRef,
+    times: Option<&ast::Amount>,
+) -> Result<Instruction, Failure> {
+    use kir::{Cond, Destination, InspectSource, InspectVisibility, Node};
+    let object = pilot_object(cx, what)?;
+    let acting = cx.vars.bind();
+    let actor = acting.id();
+    let viewer = PlayerExpr::Is {
+        who: Ref::BoundVar { id: actor },
+    };
+    let var = cx.vars.bind().id();
+    let shown = |filter| SetExpr::Revealed {
+        var,
+        filter,
+        except: None,
+    };
+    let land = shown(Pred(vec![Atom::Type {
+        kind: CardKind::Land,
+    }]));
+    let other = shown(Pred::default());
+    let body = Node::Inspect {
+        var,
+        viewer: viewer.clone(),
+        visibility: InspectVisibility::Public,
+        source: InspectSource::LibraryTop {
+            player: viewer.clone(),
+            count: 1,
+            until: None,
+        },
+        body: Box::new(Node::If {
+            condition: Cond::Exists { set: land.clone() },
+            then: Box::new(Node::Do(Verb::Move {
+                what: land,
+                to: Destination::OwnerHand,
+            })),
+            otherwise: Some(Box::new(Node::Seq(vec![
+                Node::Do(Verb::put_counters(
+                    SetExpr::One { object },
+                    kir::CounterKind::PlusOnePlusOne,
+                    Amount::fixed(1),
+                )),
+                Node::Optional {
+                    chooser: viewer,
+                    node: Box::new(Node::Do(Verb::Move {
+                        what: other,
+                        to: Destination::OwnerGraveyard,
+                    })),
+                },
+            ]))),
+        }),
+    };
+    let once = Node::Perform {
+        actor,
+        participant: object,
+        action: kir::KeywordAction::Explore,
+        body: Box::new(body),
+    };
+    let node = match times {
+        None => once,
+        Some(n) => {
+            let n = crate::operands::fixed_count(n)
+                .filter(|n| *n > 0)
+                .ok_or_else(|| step("explore", "times"))?;
+            Node::Seq(vec![once; n as usize])
+        }
+    };
+    Ok(Instruction::Kernel {
+        source_block: cx.source_block,
+        node,
+    })
+}
+
+/// CR 701.50: count the nonlands actually discarded by this action.
+pub(super) fn connive(
+    cx: &mut StepCx<'_>,
+    what: &ast::ObjectRef,
+    count: Option<&ast::Amount>,
+) -> Result<Instruction, Failure> {
+    use kir::Node;
+    let object = pilot_object(cx, what)?;
+    let acting = cx.vars.bind();
+    let actor = acting.id();
+    let player = PlayerExpr::Is {
+        who: Ref::BoundVar { id: actor },
+    };
+    let amount = match count {
+        None => Amount::fixed(1),
+        Some(n) => Amount::fixed(
+            crate::operands::fixed_count(n).ok_or_else(|| step("connive", "amount"))? as i64,
+        ),
+    };
+    let body = Node::Seq(vec![
+        Node::Do(Verb::Draw {
+            player: player.clone(),
+            amount: amount.clone(),
+        }),
+        Node::Do(Verb::Discard {
+            player,
+            amount: Some(amount.clone()),
+            random: false,
+            what: None,
+        }),
+        Node::Do(Verb::put_counters(
+            SetExpr::One { object },
+            kir::CounterKind::PlusOnePlusOne,
+            Amount::Count {
+                set: SetExpr::Result {
+                    step: 1,
+                    filter: Pred(vec![Atom::NotType {
+                        kind: CardKind::Land,
+                    }]),
+                    destination: None,
+                },
+            },
+        )),
+    ]);
+    let node = if amount == Amount::fixed(0) {
+        Node::Seq(vec![])
+    } else {
+        Node::Perform {
+            actor,
+            participant: object,
+            action: kir::KeywordAction::Connive,
+            body: Box::new(body),
+        }
+    };
+    Ok(Instruction::Kernel {
+        source_block: cx.source_block,
+        node,
+    })
+}
+
+/// CR 701.37a-b: the condition is read at resolution. Placement and
+/// designation are separate steps, even when no counter can be placed.
+pub(super) fn monstrosity(
+    cx: &mut StepCx<'_>,
+    amount: &ast::Amount,
+) -> Result<Instruction, Failure> {
+    use kir::{Cond, Node, ObjectDesignation};
+    let on = SetExpr::One {
+        object: Ref::Source,
+    };
+    let designation = ObjectDesignation::Monstrous;
+    let amount = Amount::Fixed {
+        value: fixed_positive_amount(amount)?,
+    };
+    let already = Cond::Satisfies {
+        object: Ref::Source,
+        filter: Pred(vec![Atom::Designated { designation }]),
+    };
+    Ok(Instruction::Kernel {
+        source_block: cx.source_block,
+        node: Node::If {
+            condition: Cond::Not {
+                condition: Box::new(already),
+            },
+            then: Box::new(Node::Seq(vec![
+                Node::Do(Verb::put_counters(
+                    on.clone(),
+                    kir::CounterKind::PlusOnePlusOne,
+                    amount,
+                )),
+                Node::Do(Verb::DesignateObjects { on, designation }),
+            ])),
+            otherwise: None,
+        },
+    })
 }

@@ -41,7 +41,43 @@ pub(super) fn lower(
         return Err(step("for_each", "domain"));
     };
     if !member_free(body) {
-        return Err(step("for_each", "member_reference"));
+        let path =
+            crate::references::path(object).ok_or_else(|| step("for_each", "member_reference"))?;
+        // CR 608.2e-f, 608.2h: group by last controller. Each player
+        // creates one lot per matching permanent, all in one token event.
+        return member_loop(cx, &path, PlayerExpr::EachPlayer, |cx, var| {
+            let mut instruction = lower_step(cx, body)?;
+            let Instruction::Kernel {
+                node:
+                    kir::Node::Do(Verb::CreateTokens {
+                        controller, count, ..
+                    }),
+                ..
+            } = &mut instruction
+            else {
+                return Err(step("for_each", "member_reference"));
+            };
+            if !matches!(controller, PlayerExpr::ControllerOf {object: Ref::BoundVar {id}} if *id == var)
+            {
+                return Err(step("for_each", "member_controller"));
+            }
+            let factor = count
+                .as_fixed()
+                .ok_or_else(|| step("for_each", "member_quantity"))?
+                .clone();
+            *controller = PlayerExpr::Is {
+                who: Ref::BoundVar { id: var },
+            };
+            *count = Amount::Times {
+                factor,
+                of: Box::new(card_result::destroyed_by_controller(
+                    cx,
+                    &each.filter,
+                    controller.clone(),
+                )?),
+            };
+            Ok(instruction)
+        });
     }
     let filter = Some(each.filter.clone());
     let counted = match body {

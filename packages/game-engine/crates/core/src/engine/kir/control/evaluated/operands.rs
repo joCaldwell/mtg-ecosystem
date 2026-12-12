@@ -2,7 +2,10 @@ use super::*;
 
 impl RulesTxn {
     #[inline]
-    pub(super) fn step_instance(&self, task: &Task) -> Result<StepInstance, String> {
+    pub(in crate::engine::kir::control) fn step_instance(
+        &self,
+        task: &Task,
+    ) -> Result<StepInstance, String> {
         step_instance(self, task)
     }
 
@@ -69,12 +72,22 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(super) fn read_step_result(
+    pub(in crate::engine::kir::control) fn read_step_result(
         &self,
         task: &Task,
         step: u32,
     ) -> Result<Option<&StepResult>, String> {
         read_step_result(self, task, step)
+    }
+
+    /// CR 120.8: the distinct permanent incarnations actually dealt damage.
+    #[inline]
+    pub(in crate::engine) fn damaged_objects(
+        &self,
+        task: &Task,
+        step: u32,
+    ) -> Result<Vec<ObjectId>, String> {
+        damaged_objects(self, task, step)
     }
 
     /// A result set's recorded result with the verb that produced it, which
@@ -216,10 +229,11 @@ impl RulesTxn {
     pub(in crate::engine) fn nested_attach(
         &mut self,
         task: Task,
-        target: &Ref,
+        what: Ref,
+        to: Ref,
         block: u32,
     ) -> Result<(), String> {
-        nested_attach(self, task, target, block)
+        nested_attach(self, task, what, to, block)
     }
 
     #[inline]
@@ -363,15 +377,9 @@ fn collect_reflexive_step(txn: &mut RulesTxn, task: &Task, step: u32) -> Result<
         .ok_or("missing reflexive trigger producer")
         .and_then(|node| kir::performed_producer(node).map_err(|rejection| rejection.detail()))?;
     let to = match verb {
-        Verb::Move {
-            to: kir::Destination::Exile,
-            ..
-        } => Some(Zone::Exile),
-        Verb::Move {
-            to: kir::Destination::Battlefield { .. },
-            ..
-        } => Some(Zone::Battlefield),
-        Verb::Move { .. } => return Err("reflexive movement without a result zone".into()),
+        Verb::Move { to, .. } => Some(RulesTxn::result_zone(
+            kir::move_result_zone(to).ok_or("reflexive movement without a result zone")?,
+        )),
         _ => None,
     };
     let Some(result) = txn.read_step_result(task, step)? else {
@@ -417,6 +425,7 @@ fn result_zone(zone: ResultZone) -> Zone {
     match zone {
         ResultZone::Battlefield => Zone::Battlefield,
         ResultZone::Exile => Zone::Exile,
+        ResultZone::Stack => Zone::Stack,
     }
 }
 
@@ -472,6 +481,7 @@ fn enclosing_seq(txn: &RulesTxn, task: &Task) -> Option<(Task, u32)> {
         let current = parent.path.pop()?;
         match txn.node_at(&parent).ok()?.0 {
             Node::Seq(_) => return Some((parent, current)),
+            node if node.attachment_operands().is_some() => {}
             Node::If { .. }
             | Node::Optional { .. }
             | Node::IfPays { .. }
@@ -505,21 +515,21 @@ fn result_seq(txn: &RulesTxn, task: &Task) -> Option<(Task, u32)> {
     }
 }
 
+fn damaged_objects(txn: &RulesTxn, task: &Task, step: u32) -> Result<Vec<ObjectId>, String> {
+    Ok(txn
+        .read_step_result(task, step)?
+        .into_iter()
+        .flat_map(|r| &r.objects)
+        .map(|hit| hit.prior)
+        .collect())
+}
+
 fn read_step_result<'txn>(
     txn: &'txn RulesTxn,
     task: &Task,
     step: u32,
 ) -> Result<Option<&'txn StepResult>, String> {
-    Ok(read_step_result_by(txn, task, step)?.0)
-}
-
-fn read_step_result_by<'txn>(
-    txn: &'txn RulesTxn,
-    task: &Task,
-    step: u32,
-) -> Result<(Option<&'txn StepResult>, EvaluatedVerb), String> {
-    let found = txn.enclosing_seq(task);
-    read_in_seq(txn, found, step)
+    Ok(read_in_seq(txn, txn.enclosing_seq(task), step)?.0)
 }
 
 fn read_result_set_by<'txn>(
@@ -527,14 +537,15 @@ fn read_result_set_by<'txn>(
     task: &Task,
     step: u32,
 ) -> Result<(Option<&'txn StepResult>, EvaluatedVerb), String> {
-    read_in_seq(txn, result_seq(txn, task), step)
+    let (result, verb) = read_in_seq(txn, result_seq(txn, task), step)?;
+    Ok((result, verb.ok_or("numeric step has no result set")?))
 }
 
 fn read_in_seq(
     txn: &RulesTxn,
     found: Option<(Task, u32)>,
     step: u32,
-) -> Result<(Option<&StepResult>, EvaluatedVerb), String> {
+) -> Result<(Option<&StepResult>, Option<EvaluatedVerb>), String> {
     let (mut parent, current) = found.ok_or("step result outside sequence")?;
     let (Node::Seq(nodes), _) = txn.node_at(&parent)? else {
         return Err("step result outside sequence".into());
@@ -543,7 +554,12 @@ fn read_in_seq(
         return Err("step result does not dominate its reader".into());
     }
     let node = nodes.get(step as usize).ok_or("missing step producer")?;
-    let (signature, child) = kir::step_producer(node).ok_or("missing step producer")?;
+    let (verb, child) = if node.projects_number() {
+        (None, None)
+    } else {
+        let (signature, child) = kir::step_producer(node).ok_or("missing step producer")?;
+        (Some(signature.verb), child)
+    };
     parent.path.push(step);
     parent.path.extend(child);
     let result = txn
@@ -554,7 +570,7 @@ fn read_in_seq(
     if result.is_none() && node.verb().and_then(kir::group_movement_player).is_some() {
         return Err("missing settled group movement result".into());
     }
-    Ok((result, signature.verb))
+    Ok((result, verb))
 }
 
 fn present_operand<T>(slot: &OperandSlot, value: Resolved<T>) -> Result<Option<T>, String> {
@@ -1064,15 +1080,18 @@ fn nested_continuous_kind(
             Resolved::Absent(_) => return Ok(None),
         },
     };
-    // CR 400.7, 611.2c, 702.26e: only battlefield incarnations, or the
-    // spell a checked target names, present as the effect begins are
-    // captured. The set is fixed whatever the members are now: a
-    // creature-type addition applies to a member only while it is a
-    // creature (CR 205.3d, `layers/types.rs`).
+    // CR 400.7, 611.2c, 702.26e: capture the current incarnation in
+    // the result zone, otherwise a present permanent or targeted spell.
     targets.retain(|target| {
-        txn.current(*target)
-            .is_ok_and(|o| o.present_on_battlefield())
-            || spell.is_some_and(|spell| spell.source == Some(*target))
+        txn.current(*target).is_ok_and(|o| match what {
+            SetExpr::LiveResult { zone, .. } => {
+                o.zone == RulesTxn::result_zone(*zone) && o.exiled_face_down.is_none()
+            }
+            _ => {
+                o.present_on_battlefield()
+                    || spell.is_some_and(|spell| spell.source == Some(*target))
+            }
+        })
     });
     // CR 701.47a: "If it isn't a [subtype], it becomes a [subtype]". The
     // checker admits creature-type additions alone only from amass's bound
@@ -1220,7 +1239,7 @@ fn nested_effect(txn: &mut RulesTxn, task: Task, verb: &Verb, block: u32) -> Res
             until,
         ),
         Verb::InstallReplacement { rule, until } => (
-            Vec::from_iter(txn.instruction_replacement(&frame, rule)?),
+            Vec::from_iter(txn.instruction_replacement(&frame, Some(&task), rule)?),
             until,
         ),
         Verb::InstallRule { rule, until } => (
@@ -1268,20 +1287,15 @@ fn nested_create_emblems(
     txn.complete_evaluated(&task, None, [InstructionOutcome::Effect { actual: None }])
 }
 
-/// CR 701.3a-b: attach the source to the object an enclosing choice
-/// named. A source or host that is gone or can no longer legally be
-/// attached stays where it is (`resolution_attachment_legal`).
-fn nested_attach(txn: &mut RulesTxn, task: Task, target: &Ref, block: u32) -> Result<(), String> {
-    let target = match txn.evaluated_object(&task, target)? {
-        Resolved::Present(target) => Some(target),
-        Resolved::Absent(_) => None,
-    };
-    let frame = txn.kernel_root()?.clone();
-    let source = txn.entry(frame.stack_id)?.source_id()?;
-    let actual = match target {
-        Some(target) => txn.attach_during_resolution(&frame, source, target, block)?,
-        None => None,
-    };
+/// CR 701.3a-b: resolve both operands in the same continuation.
+fn nested_attach(
+    txn: &mut RulesTxn,
+    task: Task,
+    what: Ref,
+    to: Ref,
+    block: u32,
+) -> Result<(), String> {
+    let actual = super::super::attach::attach_during_resolution(txn, &task, &what, &to, block)?;
     txn.complete_evaluated(&task, None, [InstructionOutcome::Effect { actual }])
 }
 
@@ -1318,6 +1332,8 @@ fn live_result(
                         && match zone {
                             ResultZone::Battlefield => object.present_on_battlefield(),
                             ResultZone::Exile => !txn.state.rules.tokens.contains_key(&id.card),
+                            // CR 400.7h: the spell the cast card became.
+                            ResultZone::Stack => true,
                         }
                         && (filter.is_empty()
                             || crate::query::matches_pred(&txn.object_facts(object), you, &filter)
@@ -1780,6 +1796,15 @@ fn evaluated_performable(txn: &RulesTxn, task: &Task, verb: &Verb) -> Result<boo
     if let Evaluated::Counters { parts } = operands {
         let mut positive = vec![];
         for part in parts {
+            if part.amount.reads_recipient_balance(&part.counter) {
+                for id in txn.counter_recipients(task, &part.on)? {
+                    if txn.current(id)?.counter_count(&part.counter) > Quantity::zero() {
+                        positive.push(part);
+                        break;
+                    }
+                }
+                continue;
+            }
             let Resolved::Present(n) = txn.evaluated_amount(task, &part.amount)? else {
                 return Ok(false);
             };

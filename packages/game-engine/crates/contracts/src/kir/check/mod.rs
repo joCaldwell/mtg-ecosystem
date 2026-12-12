@@ -20,6 +20,7 @@ mod play;
 mod player;
 mod tap;
 mod tokens;
+pub(crate) use counters::counter_capabilities;
 pub(crate) use mana::{
     check_printed_mana, immediate_mana_program, immediate_trigger_mana_output,
     mana_production_supported,
@@ -74,6 +75,7 @@ pub enum RefKind {
     Number,
     /// CR 608.2d: a value (not an object) a resolution choice named.
     ChosenValue,
+    CounterKind,
     /// CR 105.4, 608.2d: the colors a resolution choice named, read only
     /// through [`ColorsValue::Chosen`].
     ChosenColors,
@@ -314,7 +316,7 @@ fn battlefield_target_atom(
         | Atom::NotNamed { .. }
         | Atom::Color { .. }
         | Atom::NotColor { .. }
-        | Atom::Tapped
+        | Atom::Designated {..} | Atom::Tapped
         | Atom::Untapped
         | Atom::Attacking
         | Atom::Blocking
@@ -639,6 +641,10 @@ struct Walk<'a, 'e> {
     /// Variables bound by enclosing `ForEach`/`Choose` nodes, with their kind.
     bound: Vec<(u32, RefKind)>,
     bound_reads: BTreeSet<u32>,
+    action: Option<(u32, Ref)>,
+    /// CR 701.54c: the node is one half of an adjacent named command-zone
+    /// grant and the tempting action that follows it ([`Walk::sequence`]).
+    tempting: bool,
     /// When scanning, every reference read ([`member_amount`]).
     reads: BTreeSet<Ref>,
     /// When scanning a part amount, the reads that can be absent
@@ -653,9 +659,8 @@ struct Walk<'a, 'e> {
     /// CR 608.2d: object choices taken from the controller's graveyard,
     /// whose cards may be put onto the battlefield.
     graveyard_pools: Vec<u32>,
-    /// Variables of enclosing object `Choose` nodes with fixed bounds of
-    /// one: each names at most one object (CR 608.2d).
-    single_choices: Vec<u32>,
+    /// Singleton choices binding one side of this attachment (CR 608.2d).
+    attachment_choices: Vec<u32>,
     /// Inspected variables whose cards are the controller's own library
     /// cards: an inspection of their library's top, or a choice among one.
     /// The controller is then the owner who orders them (CR 401.4).
@@ -696,7 +701,9 @@ struct Walk<'a, 'e> {
 }
 
 struct StepProducer {
-    signature: &'static VerbSignature,
+    battlefield_producer: bool,
+    /// Numeric control results have no verb or object projection.
+    signature: Option<&'static VerbSignature>,
     result_zone: Option<ResultZone>,
     singleton_move: bool,
     /// The step takes at most one permanent off the battlefield, one
@@ -712,7 +719,18 @@ struct StepProducer {
 }
 
 impl StepProducer {
-    fn of(node: &Node) -> Option<Self> {
+    fn of(node: &Node, earlier: &[Node]) -> Option<Self> {
+        if node.projects_number() {
+            return Some(Self {
+                battlefield_producer: false,
+                signature: None,
+                result_zone: None,
+                singleton_move: false,
+                single_departure: false,
+                settled_group_movement: false,
+                performed: Err(signatures::PerformedRejection::Producer),
+            });
+        }
         let (verb, _) = signatures::step_producer_verb(node)?;
         let signature = signatures::producer_signature(verb)?;
         let StepFacts {
@@ -721,7 +739,8 @@ impl StepProducer {
             single_departure,
         } = verb_desc(verb).step(verb);
         Some(Self {
-            signature,
+            battlefield_producer: battlefield_producer(verb, earlier),
+            signature: Some(signature),
             result_zone,
             singleton_move,
             single_departure,
@@ -815,8 +834,9 @@ fn nested_default(verb: &Verb) -> Result<(), KirError> {
 fn public_event_object(role: EventObjectRole) -> bool {
     use EventObjectRole::*;
     match role {
-        Entered | Died | DealtDamage | Damaged | CastSpell | ManaProducer | Attacked
-        | CombatCounterpart | Sacrificed | LeftBattlefield | ZoneChangeSuccessor => true,
+        Entered | Died | DealtDamage | Damaged | CastSpell | ManaProducer | AbilitySource
+        | Attacked | CombatCounterpart | Chosen | Sacrificed | LeftBattlefield
+        | ZoneChangeSuccessor => true,
     }
 }
 
@@ -888,12 +908,14 @@ impl<'a, 'e> Walk<'a, 'e> {
             event_reads: None,
             bound: vec![],
             bound_reads: BTreeSet::new(),
+            action: None,
+            tempting: false,
             reads: BTreeSet::new(),
             absent_reads: None,
             player_group: None,
             permanent_choices: vec![],
             graveyard_pools: vec![],
-            single_choices: vec![],
+            attachment_choices: vec![],
             own_library: vec![],
             player_filter: false,
             filter_members: Vec::new(),
@@ -919,12 +941,14 @@ impl<'a, 'e> Walk<'a, 'e> {
             event_reads: None,
             bound: vec![],
             bound_reads: BTreeSet::new(),
+            action: None,
+            tempting: false,
             reads: BTreeSet::new(),
             absent_reads: None,
             player_group: None,
             permanent_choices: vec![],
             graveyard_pools: vec![],
-            single_choices: vec![],
+            attachment_choices: vec![],
             own_library: vec![],
             player_filter: false,
             filter_members: Vec::new(),
@@ -983,6 +1007,60 @@ impl<'a, 'e> Walk<'a, 'e> {
                 .is_some_and(PermanentFilter::is_unqualified_creature))
     }
 
+    fn step_projection(&self, step: u32, role: StepRole) -> Result<&StepProducer, KirError> {
+        let Some(Some(producer)) = self.steps.get(step as usize) else {
+            return scope(format!("step {step} has no dominating projection"));
+        };
+        if self.member_steps {
+            return scope("a player member reads an earlier step only as its result set");
+        }
+        if !self.direct_sequence_member
+            || !producer
+                .signature
+                .map_or(role == StepRole::Amount, |s| s.projections.contains(&role))
+        {
+            return scope(format!("step {step} does not supply {role:?} here"));
+        }
+        if self.player_group.is_some()
+            && !(role == StepRole::Amount
+                && producer
+                    .signature
+                    .is_some_and(|s| s.verb == EvaluatedVerb::Discard))
+        {
+            return scope("a player member reads only its own settled discard amount");
+        }
+        Ok(producer)
+    }
+
+    /// CR 400.7j, 608.2c: only this direct operand may read a search
+    /// successor. Recursion into other sets and amounts uses the ordinary
+    /// reference walk. Creation grants must capture the whole fresh batch.
+    fn battlefield_recipient(&mut self, what: &SetExpr) -> Result<(), KirError> {
+        let SetExpr::LiveResult {
+            step,
+            zone: ResultZone::Battlefield,
+            filter,
+        } = what
+        else {
+            return self.set(what);
+        };
+        if self.scan {
+            return self.set(what);
+        }
+        let producer = self.step_projection(*step, StepRole::Objects)?;
+        if !filter.0.is_empty()
+            || producer.result_zone != Some(ResultZone::Battlefield)
+            || !producer.battlefield_producer
+            || (producer
+                .signature
+                .is_some_and(|s| s.verb == EvaluatedVerb::CreateTokens)
+                && *step as usize + 1 != self.steps.len())
+        {
+            return unaudited("live battlefield recipient");
+        }
+        Ok(())
+    }
+
     fn reference(&mut self, reference: &Ref) -> Result<RefKind, KirError> {
         if self.scan {
             self.reads.insert(*reference);
@@ -1038,8 +1116,8 @@ impl<'a, 'e> Walk<'a, 'e> {
             Ref::Source => RefKind::Object,
             Ref::Grantor if self.env.granted => RefKind::Object,
             Ref::Grantor => return scope("grantor outside a granted ability"),
-            // Read only through `Amount::is_recipient_signed_stat`.
-            Ref::Recipient => return scope("recipient outside a P/T change's own delta"),
+            // Read only by its enclosing per-recipient change.
+            Ref::Recipient => return scope("recipient outside a per-recipient amount"),
             // Read only through a per-player slot's filter (`audit_target_predicate`).
             Ref::PickPlayer => return scope("pick player outside a per-player target filter"),
             Ref::ActivePlayer => RefKind::Player,
@@ -1142,20 +1220,14 @@ impl<'a, 'e> Walk<'a, 'e> {
                 }
             }
             Ref::StepResult { step, role } => {
-                let Some(Some(producer)) = self.steps.get(*step as usize) else {
-                    return scope(format!("step {step} has no dominating projection"));
-                };
-                if self.member_steps {
-                    return scope("a player member reads an earlier step only as its result set");
-                }
-                if !self.direct_sequence_member || !producer.signature.projections.contains(role) {
-                    return scope(format!("step {step} does not supply {role:?} here"));
-                }
-                if self.player_group.is_some()
-                    && !(*role == StepRole::Amount
-                        && producer.signature.verb == EvaluatedVerb::Discard)
+                let producer = self.step_projection(*step, *role)?;
+                // CR 401.2: a generic pool reads the prior objects, never
+                // the public successors a library search supplies.
+                if producer
+                    .signature
+                    .is_some_and(|s| s.verb == EvaluatedVerb::Search)
                 {
-                    return scope("a player member reads only its own settled discard amount");
+                    return unaudited("search result outside a live battlefield recipient");
                 }
                 match role {
                     StepRole::Objects => RefKind::Pool,
@@ -1299,6 +1371,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 | Atom::NotNamed { .. }
                 | Atom::Color { .. }
                 | Atom::NotColor { .. }
+                | Atom::Designated { .. }
                 | Atom::Tapped
                 | Atom::Untapped
                 | Atom::Attacking
@@ -1506,6 +1579,12 @@ impl<'a, 'e> Walk<'a, 'e> {
                 destination,
             } => {
                 let member = std::mem::take(&mut self.member_steps);
+                // A direct sequence member reads the shared result.
+                // A sequence inside a player group has per-player steps.
+                let group = self.player_group;
+                if member {
+                    self.player_group = None;
+                }
                 let read = self.expect(
                     &Ref::StepResult {
                         step: *step,
@@ -1515,6 +1594,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                     "result",
                 );
                 self.member_steps = member;
+                self.player_group = group;
                 read?;
                 if !self.scan
                     && !self
@@ -1522,8 +1602,9 @@ impl<'a, 'e> Walk<'a, 'e> {
                         .get(*step as usize)
                         .and_then(Option::as_ref)
                         .is_some_and(|producer| {
-                            producer.signature.object_result_read
-                                == ObjectUse::ReadCurrentOrLastKnown
+                            producer.signature.is_some_and(|s| {
+                                s.object_result_read == ObjectUse::ReadCurrentOrLastKnown
+                            })
                         })
                 {
                     return unaudited("result without public card characteristics");
@@ -1536,6 +1617,14 @@ impl<'a, 'e> Walk<'a, 'e> {
                             return unaudited("result destination owner");
                         }
                     }
+                    Some(ZoneExpr::Graveyards)
+                        if self.scan
+                            || self
+                                .steps
+                                .get(*step as usize)
+                                .and_then(Option::as_ref)
+                                .and_then(|p| p.signature)
+                                .is_some_and(|s| s.verb == EvaluatedVerb::Destroy) => {}
                     // CR 608.2h: the members a face-up exile put into exile,
                     // only after a step whose result zone is exile (the
                     // test `LiveResult` uses). A member a replacement put
@@ -1564,12 +1653,14 @@ impl<'a, 'e> Walk<'a, 'e> {
                         .get(*step as usize)
                         .and_then(Option::as_ref)
                         .is_some_and(|producer| {
-                            matches!(
-                                producer.signature.verb,
-                                EvaluatedVerb::Destroy
-                                    | EvaluatedVerb::Sacrifice
-                                    | EvaluatedVerb::Discard
-                            )
+                            producer.signature.is_some_and(|s| {
+                                matches!(
+                                    s.verb,
+                                    EvaluatedVerb::Destroy
+                                        | EvaluatedVerb::Sacrifice
+                                        | EvaluatedVerb::Discard
+                                )
+                            })
                         });
                 let mut printed = vec![];
                 for atom in &filter.0 {
@@ -1708,9 +1799,8 @@ impl<'a, 'e> Walk<'a, 'e> {
             // CR 105.2, 608.2h: an effect reads the colours of one public
             // event object, or of the permanents a battlefield set matches,
             // as it is applied; every object it reads is public (CR 400.2).
-            // Card and land types, other zones, pools, bound and step
-            // objects have no reader here; a pool or a bound object can hold
-            // a card no other seat sees.
+            // CR 404.2: card types are read only across all graveyards.
+            Amount::Distinct { set, .. } if amount.counts_graveyard_types() => self.set(set),
             Amount::Distinct {
                 set,
                 characteristic,
@@ -1910,6 +2000,21 @@ impl<'a, 'e> Walk<'a, 'e> {
             Amount::Var {
                 of: Ref::AnnouncedX,
             } => Ok(()),
+            // A control step's numeric projection is local to this sequence.
+            Amount::Var {
+                of:
+                    Ref::StepResult {
+                        step,
+                        role: StepRole::Amount,
+                    },
+            } if self
+                .steps
+                .get(*step as usize)
+                .and_then(Option::as_ref)
+                .is_some_and(|producer| producer.signature.is_none()) =>
+            {
+                Ok(())
+            }
             // CR 705.2: the result a resolving coin flip bound (1 won or
             // heads, else 0), settled before its body runs.
             Amount::Var {
@@ -2109,6 +2214,8 @@ impl<'a, 'e> Walk<'a, 'e> {
     }
 
     fn history_query(&self, query: &HistoryQuery, candidate: bool) -> Result<(), KirError> {
+        // CR 608.2h, 903.8: this limits game history to the controller's
+        // retained command-zone cast total, available at resolution.
         query.check()?;
         if self.scan {
             return Ok(());
@@ -2141,9 +2248,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             HistoryWindow::CommittedCast if self.env.context != Context::Spell => {
                 scope("committed cast history requires a spell invocation")
             }
-            HistoryWindow::CastInProgress | HistoryWindow::Game => {
-                scope("history window outside resolution")
-            }
+            HistoryWindow::CastInProgress => scope("history window outside resolution"),
             _ => Ok(()),
         }
     }
@@ -2324,11 +2429,12 @@ impl<'a, 'e> Walk<'a, 'e> {
     /// reads its sequence's earlier steps as the result sets they settled
     /// when each ended, the same for every member; any other read of them is
     /// refused (core `result_seq`).
-    fn player_member_body(&mut self, body: &Node) -> Result<(), KirError> {
+    fn player_member_body(&mut self, body: &Node, distributed: bool) -> Result<(), KirError> {
         let decisions = std::mem::take(&mut self.decisions);
         let member = std::mem::replace(&mut self.member_steps, true);
-        // The engine performs the body once per member (`child.iterations`).
-        let iterated = std::mem::replace(&mut self.iterated, true);
+        // A distributed action performs once, with one durable address.
+        let iterated = self.iterated;
+        self.iterated |= !distributed;
         let result = self.node(body, true);
         self.decisions = decisions;
         self.member_steps = member;
@@ -2417,8 +2523,36 @@ impl<'a, 'e> Walk<'a, 'e> {
                             ..
                         }
                 );
-            self.node(node, !(final_followup || own_effect || reads_own_effect))?;
-            self.steps.push(StepProducer::of(node));
+            // CR 608.2c: a repeat can also be the producer in a top-level sequence.
+            let repeat = !in_control && node.repeated_flipper().is_some();
+            // A single token distribution still performs once and may
+            // read earlier results when it follows a direct action.
+            let tokens = !in_control && node.distributes_tokens();
+            // CR 701.54c-d: the player gets the named emblem just before
+            // the action that tempts them, so a counted completion always
+            // follows its grant and a grant never outlasts an unfinished one.
+            let grant = |node: &Node| {
+                matches!(node, Node::Do(Verb::CreateEmblem { player, printed: Some(_), .. })
+                    if player.is_you())
+            };
+            let tempt = |node: &Node| {
+                matches!(
+                    node,
+                    Node::Perform {
+                        action: KeywordAction::Tempt,
+                        ..
+                    }
+                )
+            };
+            self.tempting = grant(node) && nodes.get(index + 1).is_some_and(tempt)
+                || tempt(node) && index > 0 && grant(&nodes[index - 1]);
+            let checked = self.node(
+                node,
+                !(final_followup || own_effect || reads_own_effect || repeat || tokens),
+            );
+            self.tempting = false;
+            checked?;
+            self.steps.push(StepProducer::of(node, &nodes[..index]));
             self.decisions
                 .push(super::decided_step(node).map(|(_, path)| !path.is_empty()));
             Ok(())
@@ -2515,10 +2649,8 @@ impl<'a, 'e> Walk<'a, 'e> {
                 Ok(())
             }
             Node::Seq(nodes) => self.sequence(nodes, in_control, None),
-            // CR 608.2c: "repeat this process" is a whole instruction, never
-            // inside another iteration, choice or control body, and its
-            // passes create no trigger (CR 603.7, 603.12 read one
-            // performance). Each pass is an iteration of `body`.
+            // CR 608.2c: each pass is an iteration of `body`. A repeat cannot
+            // nest or create delayed or reflexive abilities (CR 603.7, 603.12).
             Node::Repeat { body, again, more } => {
                 if in_control || self.iterated || self.random_value {
                     return unaudited("repeat inside another body");
@@ -2543,7 +2675,10 @@ impl<'a, 'e> Walk<'a, 'e> {
                             return unaudited("repeat count is not a fixed count of at least one");
                         }
                     }
-                    None if !self.scan => Self::repeat_terminates(nodes, again)?,
+                    // CR 705.2: an independent called flip has a reachable loss on every pass.
+                    None if !self.scan && node.repeated_flipper().is_none() => {
+                        Self::repeat_terminates(nodes, again)?
+                    }
                     None => {}
                 }
                 let iterated = std::mem::replace(&mut self.iterated, true);
@@ -2619,7 +2754,11 @@ impl<'a, 'e> Walk<'a, 'e> {
                             return unaudited("a player sequence needs a stable domain");
                         }
                         let previous = self.player_group.replace(*var);
-                        let result = self.nested(body, false);
+                        let result = if self.direct_sequence_member && node.distributes_tokens() {
+                            self.player_member_body(body, true)
+                        } else {
+                            self.nested(body, false)
+                        };
                         self.player_group = previous;
                         result
                     }
@@ -2630,7 +2769,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                         if self.direct_sequence_member
                             && signatures::distributes_player_actions(*var, body) =>
                     {
-                        self.player_member_body(body)
+                        self.player_member_body(body, false)
                     }
                     (Domain::Players { .. }, _) => {
                         distributable = false;
@@ -2659,6 +2798,91 @@ impl<'a, 'e> Walk<'a, 'e> {
                 }
                 Ok(())
             }
+            Node::Perform {
+                actor,
+                participant: object,
+                action: KeywordAction::Tempt,
+                body,
+            } => {
+                if self.action.is_some() || !matches!(object, Ref::Controller { .. }) {
+                    return unaudited("player action participant");
+                }
+                if !std::mem::take(&mut self.tempting) && !self.scan {
+                    return kind("tempting action without its command-zone grant");
+                }
+                // CR 701.54a: one mandatory selection, exactly the controlled
+                // creatures. Only the selected incarnation can be designated.
+                let Node::Choose {
+                    var,
+                    chooser: ChoiceBy::Decision { player },
+                    domain:
+                        ChoiceDomain::Objects {
+                            set,
+                            minimum,
+                            maximum,
+                        },
+                    body: assign,
+                } = &**body
+                else {
+                    return kind("mandatory creature choice");
+                };
+                let eligible = |filter: &Pred| {
+                    let creature = Atom::Type {
+                        kind: CardKind::Creature,
+                    };
+                    let controlled = Atom::ControlledBy {
+                        player: player.clone(),
+                    };
+                    filter.0.len() == 2
+                        && filter.0.contains(&creature)
+                        && filter.0.contains(&controlled)
+                };
+                if !player.is_you()
+                    || !matches!(set, SetExpr::Matching { zone: ZoneExpr::Battlefield, filter } if eligible(filter))
+                    || *minimum != Amount::fixed(1)
+                    || *maximum != Amount::fixed(1)
+                    || !matches!(&**assign, Node::Do(Verb::DesignateObjects {
+                        on:SetExpr::Pool {pool:Ref::BoundVar {id}}, designation:ObjectDesignation::RingBearer
+                    }) if id == var)
+                {
+                    return kind("invalid designation choice");
+                }
+                self.expect(object, &[RefKind::Player], "keyword action player")?;
+                self.bind(*actor, RefKind::Player)?;
+                self.action = Some((*actor, *object));
+                let result = self.nested(body, false);
+                self.action = None;
+                self.bound.pop();
+                result
+            }
+            Node::Perform {
+                actor,
+                participant: object,
+                action,
+                body,
+            } => {
+                if *action == KeywordAction::Surveil
+                    || !matches!(
+                        object,
+                        Ref::Source
+                            | Ref::EventObject {
+                                role: EventObjectRole::Entered
+                            }
+                    )
+                {
+                    return unaudited("keyword action participant");
+                }
+                self.expect(object, &[RefKind::Object], "keyword action object")?;
+                if self.action.is_some() {
+                    return unaudited("nested keyword action");
+                }
+                self.bind(*actor, RefKind::Player)?;
+                self.action = Some((*actor, *object));
+                let result = self.nested(body, false);
+                self.action = None;
+                self.bound.pop();
+                result
+            }
             Node::Inspect {
                 var,
                 viewer,
@@ -2674,8 +2898,10 @@ impl<'a, 'e> Walk<'a, 'e> {
                 }
                 // The inspected player is the controller or an announced
                 // target, or the owner of one (CR 115.1, 608.2c).
+                let actor = self.action.as_ref().map(|(id, _)| *id);
                 let inspected = |player: &PlayerExpr| {
                     player.is_you()
+                        || matches!(player, PlayerExpr::Is { who: Ref::BoundVar { id } } if Some(*id) == actor)
                         || player.target_slot().is_some()
                         || matches!(
                             player,
@@ -2892,7 +3118,13 @@ impl<'a, 'e> Walk<'a, 'e> {
                 {
                     return kind("color choice needs one to five colors");
                 }
+                if matches!(value, ValueDomain::CounterKind)
+                    && !matches!(body.as_ref(),Node::Do(Verb::TransferCounters {counter:CounterSelection::Chosen{var:read},..}) if read==var)
+                {
+                    return unaudited("counter kind needs one transfer");
+                }
                 let bound = match value {
+                    ValueDomain::CounterKind => RefKind::CounterKind,
                     ValueDomain::Colors { .. } => RefKind::ChosenColors,
                     _ => RefKind::ChosenValue,
                 };
@@ -2935,7 +3167,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 // chosen, so each option is a verb whose possibility the
                 // resolving evaluator reads (`optional_feasible`).
                 if !options.iter().all(|option| {
-                    matches!(option, Node::Do(verb) if verb.is_evaluated())
+                    matches!(option, Node::Do(verb) if verb.is_evaluated() || matches!(verb, Verb::RemoveCounters { .. }))
                         && super::optional_feasible(option)
                 }) {
                     return unaudited("instruction choice option without evaluated feasibility");
@@ -2953,7 +3185,12 @@ impl<'a, 'e> Walk<'a, 'e> {
                     },
                 body,
             } => {
-                self.control_player(chooser, true)?;
+                let attachment = node.attachment_operands();
+                if let Some((what, to)) = attachment {
+                    self.attachment_choice(*var, chooser, from, what, to)?;
+                } else {
+                    self.control_player(chooser, true)?;
+                }
                 // CR 608.2c: an earlier step's live result is read as the
                 // choice is offered (core `live_result`); a spell's own
                 // steps have no source permanent to act for.
@@ -2964,11 +3201,36 @@ impl<'a, 'e> Walk<'a, 'e> {
                     {
                         return unaudited("live result choice");
                     }
+                } else if let SetExpr::Union { parts } = from {
+                    // CR 701.56a, 406.3: one selection across different
+                    // public zones. Only its own size supplies the bound.
+                    self.set(from)?;
+                    if !self.scan {
+                        for part in parts {
+                            match part {
+                                SetExpr::Matching {
+                                    zone: ZoneExpr::Battlefield,
+                                    ..
+                                } => self.audit_control_set(part)?,
+                                SetExpr::Matching {
+                                    zone: zone @ ZoneExpr::Exile,
+                                    filter,
+                                } => Self::audited_filter(zone, filter)?,
+                                _ => return unaudited("choice union needs public object sets"),
+                            }
+                        }
+                    }
                 } else {
                     self.control_set(from)?;
                 }
                 self.nonnegative_control_amount(minimum)?;
-                self.nonnegative_control_amount(maximum)?;
+                if matches!(from, SetExpr::Union { .. })
+                    && matches!(maximum, Amount::Count { set } if set == from)
+                {
+                    self.amount(maximum)?;
+                } else {
+                    self.nonnegative_control_amount(maximum)?;
+                }
                 let revealed = matches!(from, SetExpr::Revealed { .. });
                 if !self.scan {
                     if revealed && !chooser.is_you() {
@@ -2999,21 +3261,27 @@ impl<'a, 'e> Walk<'a, 'e> {
                 if permanents {
                     self.permanent_choices.push((*var, from.clone()));
                 }
-                let single = minimum == maximum && minimum.as_fixed() == Some(&Quantity::from(1));
-                if single {
-                    self.single_choices.push(*var);
+                let binding_attachment = attachment.is_some();
+                if binding_attachment {
+                    self.attachment_choices.push(*var);
                 }
                 let own = matches!(from, SetExpr::Revealed { var: pool, .. }
                     if self.own_library.contains(pool));
                 if own {
                     self.own_library.push(*var);
                 }
-                let result = self.nested(body, true);
+                // A single attachment choice only binds an operand of
+                // this action. Its host can read the enclosing token step.
+                let result = if binding_attachment {
+                    self.control_body(body, true)
+                } else {
+                    self.nested(body, true)
+                };
                 if own {
                     self.own_library.pop();
                 }
-                if single {
-                    self.single_choices.pop();
+                if binding_attachment {
+                    self.attachment_choices.pop();
                 }
                 if permanents {
                     self.permanent_choices.pop();
@@ -3165,6 +3433,20 @@ impl<'a, 'e> Walk<'a, 'e> {
                     return unaudited("unsupported required resolution payment");
                 }
                 match payment {
+                    ResolutionCost::RemovePlayerCounters {
+                        counter: crate::kir::PlayerCounterKind::Energy,
+                        amount,
+                    } if *amount > Quantity::zero()
+                        && payer.is_you()
+                        && reflexive.is_none()
+                        && matches!(
+                            node,
+                            Node::IfPays {
+                                required: false,
+                                x: None,
+                                ..
+                            }
+                        ) => {}
                     ResolutionCost::PayLife { amount } => {
                         self.nonnegative_control_amount(amount)?
                     }
@@ -3300,7 +3582,9 @@ impl<'a, 'e> Walk<'a, 'e> {
                         && !supplies(true)
                         && supplies(false);
                     if self.env.context != Context::Triggered
-                        || self.env.granted
+                        || (self.env.granted
+                            && !(self.env.source_zone == FunctioningZone::Command
+                                && *role == EventObjectRole::CombatCounterpart))
                         || !(supplies(true) || public_successor)
                     {
                         return unaudited(
@@ -3314,6 +3598,12 @@ impl<'a, 'e> Walk<'a, 'e> {
                             to: Destination::OwnerHand,
                         }) => public_successor,
                         _ if public_successor => false,
+                        Node::Do(Verb::Sacrifice {
+                            player: PlayerExpr::EachPlayer,
+                            count: None,
+                            what: SetExpr::Captured {},
+                            greatest_power: false,
+                        }) => true,
                         Node::Do(Verb::Destroy {
                             what: SetExpr::Captured {},
                             ..
@@ -3568,7 +3858,10 @@ impl<'a, 'e> Walk<'a, 'e> {
         {
             return Ok(());
         }
-        if !matches!(from, SetExpr::Matching { .. } | SetExpr::LiveResult { .. }) {
+        if !matches!(
+            from,
+            SetExpr::Matching { .. } | SetExpr::LiveResult { .. } | SetExpr::Union { .. }
+        ) {
             return unaudited("choice needs a current public object set");
         }
         // CR 608.2d: choose one member, or as many as remain if none do.
@@ -3586,15 +3879,13 @@ impl<'a, 'e> Walk<'a, 'e> {
         {
             return Ok(());
         }
-        // CR 608.2d, 800.4a: "any number" of the public battlefield set
-        // stays satisfiable as members leave; the kernel no longer offers a
-        // member that has left.
+        // CR 608.2d, 701.56a, 800.4a: "any number" stays satisfiable as members leave.
         if matches!(
             from,
             SetExpr::Matching {
                 zone: ZoneExpr::Battlefield,
                 ..
-            }
+            } | SetExpr::Union { .. }
         ) && minimum.as_fixed() == Some(&Quantity::zero())
             && matches!(maximum, Amount::Count { set } if set == from)
         {
@@ -3868,7 +4159,8 @@ impl<'a, 'e> Walk<'a, 'e> {
             match atom {
                 // CR 110.5d, 506.3–4, 109.4: graveyard cards have no
                 // permanent status, combat participation, or controller.
-                Atom::Tapped | Atom::Untapped | Atom::Attacking | Atom::Blocking | Atom::Counters { .. }
+                Atom::Counters { .. } if *zone == ZoneExpr::Exile => battlefield_target_atom(atom, true, None)?,
+                Atom::Designated {..} | Atom::Tapped | Atom::Untapped | Atom::Attacking | Atom::Blocking | Atom::Counters { .. }
                 | Atom::Modified | Atom::ControlledBy { .. } if *zone != ZoneExpr::Battlefield => {
                     return unaudited("battlefield predicate outside the battlefield");
                 }
@@ -3889,7 +4181,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 // CR 205.2a, 205.3: the chosen type is a characteristic,
                 // read in any zone; `pred` proves its choice encloses it.
                 | Atom::ChosenValue { .. }
-                | Atom::Tapped
+                | Atom::Designated {..} | Atom::Tapped
                 | Atom::Untapped
                 | Atom::Attacking
                 // CR 111.6: tokenhood is identity. Graveyard card sets
@@ -4074,6 +4366,26 @@ impl ResolutionScope for Walk<'_, '_> {
     /// reader reads exactly this (`engine::condition`).
     fn object(&self, object: &Ref, filter: &Pred) -> Result<(), KirError> {
         match object {
+            // CR 108.4, 701.54e: the core reads the source permanent's
+            // current facts, exact only for atoms that hold solely while it
+            // remains on the battlefield (a designation, your control), in
+            // any order. Anything else needs last-known facts (CR 608.2h).
+            Ref::Source
+                if self.env.source_zone == FunctioningZone::Battlefield
+                    && !filter.0.is_empty()
+                    && filter.0.iter().all(|atom| match atom {
+                        Atom::Designated { .. } => true,
+                        Atom::ControlledBy { player } => player.is_you(),
+                        _ => false,
+                    }) =>
+            {
+                Ok(())
+            }
+            // CR 603.12, 608.2h: condition_operands has proved the event
+            // binds the sacrificed permanent. Its last facts are public.
+            Ref::EventObject {
+                role: EventObjectRole::Sacrificed,
+            } if super::condition::object_facts_pred(filter) => Ok(()),
             Ref::Target { slot }
                 if matches!(
                     self.domain(*slot)?,
@@ -4193,6 +4505,7 @@ fn visit_verbs_in<'a>(node: &'a Node, enter_triggers: bool, visit: &mut impl FnM
         }
         Node::ForEach { body, .. }
         | Node::Choose { body, .. }
+        | Node::Perform { body, .. }
         | Node::Inspect { body, .. }
         | Node::Repeat { body, .. } => visit_verbs_in(body, enter_triggers, visit),
         Node::Delayed { program, .. } | Node::Reflexive { program, .. } if enter_triggers => {
@@ -4233,7 +4546,7 @@ fn locks_its_reads(verb: &Verb) -> bool {
         | Change::RemoveKeywords { .. }
         | Change::ForbidKeywords { .. }
         | Change::RemoveAllAbilities { .. }
-        | Change::AddTypes { .. }
+        | Change::AddSupertype { .. } | Change::AddTypes { .. }
         | Change::Subtypes { .. }
         | Change::SetCardTypes { .. }
         | Change::RemoveCardTypes { .. }

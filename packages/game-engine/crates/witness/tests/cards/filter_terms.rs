@@ -174,12 +174,32 @@ fn entered_this_turn_and_modified() {
 /// discarded this turn and one already in the graveyard stay.
 #[test]
 fn put_there_from_the_battlefield_this_turn() {
-    mtg_witness::run(
+    use mtg_core::testkit::*;
+    let mut live = mtg_witness::run(
         &[FAITHS_REWARD, SMALLPOX],
         "0H Faith's Reward; 0H Smallpox; 0H Grizzly Bears; 0G Grizzly Bears; 0B Grizzly Bears; \
-         0B Swamp*2; 0B Plains*4; libs Forest*8",
-        "cast 1; pay 5,6; to_choice; pickc 2; to_choice; pickc 4; to_choice; pickc 5; settle; \
-         chk zone 4=G0; chk zone 5=G0; cast 0; pay 7..=10; settle",
-        "zone 4=B; zone 5=B; zone 2=G0; zone 3=G0",
+         0B Swamp*2; 0B Plains*4; libs Forest*92",
+        "cast 1; pay 5,6; to_choice; pickc 2; to_choice; pickc 4; to_choice; pickc 5; settle",
+        "zone 4=G0; zone 5=G0",
     );
+    let (mut sample, root_map) = super::search_projection::sampled_root(&live);
+    let seat = PlayerId(0);
+    let cards = [0, 2, 3, 4, 5, 7, 8, 9, 10];
+    let mapped = cards.map(|card| {
+        let handle = live.handle_for(seat, live.obj(card)).unwrap();
+        let local = root_map.object(&handle).unwrap();
+        sample.resolve_handle(seat, &local).unwrap().card.0
+    });
+    for (game, [spell, discard, buried, creature, land, mana @ ..]) in
+        [(&mut live, cards), (&mut sample, mapped)]
+    {
+        Driver::cast(game, CardId(spell));
+        Driver::pay(game, &mana);
+        game.resolve_with(|_, d| panic!("unexpected decision {d:?}"));
+        mtg_witness::check(
+            game,
+            &format!("zone {creature}=B; zone {land}=B; zone {discard}=G0; zone {buried}=G0"),
+        );
+    }
+    live.checked_recoverable();
 }

@@ -40,8 +40,8 @@ pub(crate) enum CopiableView<'a> {
 /// 603.2-3, 601.3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct ValuesKey {
-    card: CardId,
+pub struct ValuesKey<C = CardId> {
+    card: C,
     #[serde(default, skip_serializing_if = "CardFace::is_front")]
     face: CardFace,
 }
@@ -53,11 +53,11 @@ pub struct ValuesKey {
 /// changed (CR 707.9b).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub enum CopiedValues {
+pub enum CopiedValues<C = CardId> {
     Card {
-        key: ValuesKey,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        gained: Vec<AbilityKey>,
+        key: ValuesKey<C>,
+        #[serde(default = "Vec::new", skip_serializing_if = "Vec::is_empty")]
+        gained: Vec<AbilityKey<C>>,
         /// CR 707.9b: the characteristics its exceptions changed, in order.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         changes: Vec<CopyException>,
@@ -83,9 +83,47 @@ pub struct CopyEnd {
 /// and put on the stack as that printed ability (CR 113.7a).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct AbilityKey {
-    pub(crate) key: ValuesKey,
+pub struct AbilityKey<C = CardId> {
+    pub(crate) key: ValuesKey<C>,
     pub(crate) index: u32,
+}
+
+impl<C> CopiedValues<C> {
+    /// CR 707.2, 707.9: change only the identity namespace of the frozen
+    /// values, including each ability's own printed origin.
+    pub(super) fn try_map_cards<T, E>(
+        &self,
+        card: impl Fn(&C) -> Result<T, E>,
+    ) -> Result<CopiedValues<T>, E> {
+        let remap = |key: &ValuesKey<C>| -> Result<_, E> {
+            Ok(ValuesKey {
+                card: card(&key.card)?,
+                face: key.face,
+            })
+        };
+        Ok(match self {
+            Self::Card {
+                key,
+                gained,
+                changes,
+            } => CopiedValues::Card {
+                key: remap(key)?,
+                gained: gained
+                    .iter()
+                    .map(|ability| {
+                        Ok(AbilityKey {
+                            key: remap(&ability.key)?,
+                            index: ability.index,
+                        })
+                    })
+                    .collect::<Result<_, E>>()?,
+                changes: changes.clone(),
+            },
+            Self::FaceDown { changes } => CopiedValues::FaceDown {
+                changes: changes.clone(),
+            },
+        })
+    }
 }
 
 impl CopiedValues {
@@ -278,10 +316,12 @@ impl ValuesKey {
     /// CR 601.2a: a spell's own card and the face it was cast as; a spell
     /// is no copy of a permanent.
     pub(crate) fn of_spell(spell: ObjectId) -> Self {
-        Self {
-            card: spell.card,
-            face: spell.face,
-        }
+        Self::printed(spell.card, spell.face)
+    }
+
+    /// A definition key independent of any live incarnation (CR 114.3).
+    pub(in crate::engine) fn printed(card: CardId, face: CardFace) -> Self {
+        Self { card, face }
     }
 }
 

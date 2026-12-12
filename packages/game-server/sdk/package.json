@@ -30,6 +30,10 @@
       "types": "./dist/browser.d.ts",
       "import": "./dist/browser.js"
     },
+    "./assignment": {
+      "types": "./dist/types/src/assignment.d.ts",
+      "import": "./dist/assignment.js"
+    },
     "./policies": "./src/policies.ts",
     "./presentation-producer": {
       "node": {

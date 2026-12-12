@@ -432,3 +432,72 @@ fn combat_rule_reads_and_declaration_limits() {
         checked(&g);
     }
 }
+
+#[test]
+fn goad_weighs_defenders_and_only_elected_attack_costs() {
+    let records = &[
+        record!("9b084cd4-cc21-4f3a-9ac5-1e1160a31aa6"),
+        record!("dbb8a3d9-6b1b-4ad1-b8b9-f92ead03d1d9"),
+        record!("ea9709b6-4c37-4d5a-b04d-cd4c42e4f9dd"),
+        SILENT_ARBITER,
+        CRAWLSPACE,
+        super::planeswalker::JACE,
+    ];
+    // Seat 0 goads all three. Seat 1's Aura adds a second goad to
+    // creature 9. Only seat 3 satisfies both player requirements.
+    for (limit, legal, illegal) in [
+        (
+            "3B Jace Beleren",
+            vec![(9, 3), (10, 1), (11, 1)],
+            vec![(9, 1), (10, 1), (11, 1)],
+        ),
+        (
+            "3B Propaganda",
+            vec![(9, 1), (10, 1), (11, 1)],
+            vec![(9, 1), (10, 0), (11, 1)],
+        ),
+        ("3B Silent Arbiter", vec![(9, 3)], vec![(10, 3)]),
+        (
+            "3B Silent Arbiter; 3B Propaganda",
+            vec![(9, 1)],
+            vec![(10, 1)],
+        ),
+        (
+            "3B Crawlspace",
+            vec![(9, 3), (10, 1), (11, 3)],
+            vec![(9, 1), (10, 3), (11, 3)],
+        ),
+    ] {
+        let mut g = setup(
+            records,
+            &format!(
+                "any; 0H Disrupt Decorum; 0B Mountain*4; 1H Coercive Impetus; 1B Swamp*3; 2B Grizzly Bears*3; {limit}; libs Forest*8"
+            ),
+        );
+        exec(
+            &mut g,
+            "play 0 pay=1..=4; to_main 1; play 5 t=9 pay=6..=8; to_main 2; to Attackers; recover",
+        );
+        let d = g.req();
+        let answer = |pairs: Vec<(u32, u8)>| {
+            d.attack(
+                pairs
+                    .into_iter()
+                    .map(|(object, seat)| (g.obj(object), PlayerId(seat)))
+                    .collect(),
+            )
+        };
+        assert!(d.shape.check(&answer(illegal)).is_err(), "{limit}");
+        let good = answer(legal);
+        if limit == "3B Jace Beleren" {
+            let mut walker = good.clone();
+            let Answer::Pick { picks } = &mut walker else {
+                unreachable!()
+            };
+            picks[d.subjects().iter().position(|id| *id == g.obj(9)).unwrap()] =
+                vec![d.index(&Candidate::Object { object: g.obj(12) }).unwrap()];
+            assert!(d.shape.check(&walker).is_err());
+        }
+        g.reply(&d, good);
+    }
+}

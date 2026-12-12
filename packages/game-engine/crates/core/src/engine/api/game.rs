@@ -104,13 +104,8 @@ impl RulesTxn {
             })
             .collect();
         let mut timestamps = TimestampAllocator::default();
-        // CR 613.7m: setup permanents share one time, ordered from seat zero.
-        let setup_time = prepared
-            .config
-            .cards
-            .iter()
-            .any(|c| c.zone == Zone::Battlefield)
-            .then(|| timestamps.allocate().expect("initial timestamp"));
+        // CR 613.7m: setup timestamps are simultaneous, ordered from seat zero.
+        let mut setup_time = None;
         let objects = prepared
             .config
             .cards
@@ -130,8 +125,21 @@ impl RulesTxn {
                         // CR 702.30a: setup permanents came under control
                         // before any upkeep.
                         control_upkeeps: (c.zone == Zone::Battlefield).then_some(0),
-                        keyword_timestamp: setup_time.filter(|_| c.zone == Zone::Battlefield),
-                        keyword_rank: c.controller.0,
+                        keyword_timestamp: (c.zone == Zone::Battlefield
+                            || matches!(c.zone, Zone::Graveyard { .. })
+                                && prepared
+                                    .catalog
+                                    .definition_by_oracle_id(&c.oracle_id)
+                                    .is_some_and(ability_layers::graveyard_grantor))
+                        .then(|| {
+                            *setup_time.get_or_insert_with(|| {
+                                timestamps.allocate().expect("initial timestamp")
+                            })
+                        }),
+                        keyword_rank: match c.zone {
+                            Zone::Graveyard { owner } => owner.0,
+                            _ => c.controller.0,
+                        },
                         plus_one_counters: Quantity::zero(),
                         loyalty_counters: if c.zone == Zone::Battlefield {
                             prepared
@@ -144,6 +152,7 @@ impl RulesTxn {
                         },
                         loyalty_used_turn: None,
                         counters: vec![],
+                        designations: Default::default(),
                         transforms: 0,
                         exile_permission: None,
                         face_down: false,
@@ -228,6 +237,7 @@ impl RulesTxn {
                 rule_steps: 0,
                 players: (0..4)
                     .map(|p| Player {
+                        temptations: Quantity::zero(),
                         poison_counters: Quantity::zero(),
                         energy_counters: Quantity::zero(),
                         upkeeps: 0,

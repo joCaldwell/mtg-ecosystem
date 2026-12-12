@@ -2,6 +2,16 @@ use super::*;
 
 impl RulesTxn {
     #[inline]
+    pub(in crate::engine) fn collect_flip_triggers(
+        &mut self,
+        outcome: u64,
+        player: PlayerId,
+        won: bool,
+    ) -> Result<(), String> {
+        collect_flip_triggers(self, outcome, player, won)
+    }
+
+    #[inline]
     pub(crate) fn stack_limit(&self) -> usize {
         stack_limit(self)
     }
@@ -20,14 +30,15 @@ impl RulesTxn {
         tap_witness(self, object, untapped)
     }
 
-    // CR 702.37e, 708.8: observe the source after it is turned face up,
+    // CR 701.37, 702.37e, 708.8: observe the source after its change,
     // with the abilities it now has. Entry abilities do not trigger.
     #[inline]
-    pub(super) fn source_face_up_witness(
+    pub(super) fn source_status_witness(
         &self,
+        status: mtg_contracts::kir::ObjectStatus,
         object: ObjectId,
     ) -> Result<Option<TriggerEventWitness>, String> {
-        source_face_up_witness(self, object)
+        source_status_witness(self, status, object)
     }
 
     /// The witness a creation, entry or movement member offers matching:
@@ -129,6 +140,7 @@ fn tap_witness(
         return Ok(None);
     }
     Ok(Some(TriggerEventWitness::Tapped {
+        payment: None,
         object: Box::new(txn.object_before(object)?),
         untapped,
     }))
@@ -158,13 +170,14 @@ fn tap_observed(txn: &RulesTxn) -> Result<bool, String> {
     Ok(false)
 }
 
-fn source_face_up_witness(
+fn source_status_witness(
     txn: &RulesTxn,
+    status: mtg_contracts::kir::ObjectStatus,
     object: ObjectId,
 ) -> Result<Option<TriggerEventWitness>, String> {
     let current = txn.current(object)?;
     Ok((current.present_on_battlefield()
-        && !current.face_down
+        && (status!=mtg_contracts::kir::ObjectStatus::FaceUp || !current.face_down)
         && txn
             .object_triggered_abilities(object)?
             .into_iter()
@@ -173,9 +186,9 @@ fn source_face_up_witness(
                     .condition
                     .pattern()
                     .alternatives()
-                    .any(|pattern| matches!(pattern, EventPattern::TurnedFaceUp { .. }))
+                    .any(|pattern| matches!(pattern, EventPattern::BecomesStatus {status:expected,..} if *expected==status))
             }))
-    .then_some(TriggerEventWitness::TurnedFaceUp {
+    .then_some(TriggerEventWitness::BecameStatus {status,
         object,
         controller: current.controller,
     }))
@@ -229,6 +242,85 @@ fn order_wave_members<T>(rows: Vec<T>, rank: impl Fn(&T) -> Option<usize>) -> Ve
         .collect()
 }
 
+/// CR 509.3a-d,f, 509.4: becoming a blocker, forming a pair and becoming
+/// blocked are independent transitions, each counted once in a settlement.
+#[derive(Default)]
+struct BlockingChanges {
+    blockers: BTreeSet<ObjectId>,
+    pairs: BTreeSet<(ObjectId, ObjectId)>,
+    attackers: BTreeSet<ObjectId>,
+}
+
+impl BlockingChanges {
+    fn collect(
+        &mut self,
+        after: &RulesTxn,
+        before: &RulesTxn,
+        occurrence: &OccurrenceResult,
+        witnesses: &mut Vec<TriggerEventWitness>,
+    ) -> Result<(), String> {
+        for &(blocker, attacker) in &occurrence.actual.blocks {
+            let was = before
+                .state
+                .rules
+                .combat
+                .iter()
+                .find(|a| a.attacker == attacker);
+            let Some(now) = after
+                .state
+                .rules
+                .combat
+                .iter()
+                .find(|a| a.attacker == attacker && a.blocked && a.blockers.contains(&blocker))
+            else {
+                return Err("unestablished blocking pair".into());
+            };
+            if was.is_some_and(|a| a.blockers.contains(&blocker))
+                || !self.pairs.insert((blocker, attacker))
+            {
+                continue;
+            }
+            // A new incarnation entering blocking never "blocks". An effect
+            // assigning an existing creature uses its pre-event status.
+            let entering = occurrence
+                .actual
+                .moves()
+                .any(|m| m.successor == blocker && m.destination == Zone::Battlefield);
+            let b = Box::new(if entering { after } else { before }.object_before(blocker)?);
+            let a = Box::new(before.object_before(attacker)?);
+            if !entering {
+                witnesses.push(TriggerEventWitness::BlockedCreature {
+                    controller_at_match: b.controller,
+                    blocker: b.clone(),
+                    attacker: a.clone(),
+                });
+            }
+            witnesses.push(TriggerEventWitness::BlockedByCreature {
+                controller_at_match: a.controller,
+                attacker: a.clone(),
+                blocker: b.clone(),
+            });
+            if !entering
+                && !before.state.rules.blocking_creatures.contains(&blocker)
+                && self.blockers.insert(blocker)
+            {
+                witnesses.push(TriggerEventWitness::Blocked {
+                    controller_at_match: b.controller,
+                    blocker: b,
+                });
+            }
+            if was.is_some_and(|old| !old.blocked) && self.attackers.insert(attacker) {
+                witnesses.push(TriggerEventWitness::BecameBlocked {
+                    controller_at_match: a.controller,
+                    attacker: a,
+                    defender: now.defender,
+                });
+            }
+        }
+        Ok(())
+    }
+}
+
 fn collect_triggers(
     txn: &mut RulesTxn,
     before: &RulesTxn,
@@ -249,12 +341,15 @@ fn collect_triggers(
                 .min()
         })
     });
+    let mut blocking = BlockingChanges::default();
     for i in (0..occurrences.len()).map(|i| wave.as_ref().map_or(i, |wave| wave[i])) {
         let (occurrence, members) = (&occurrences[i], &actuals[i]);
         let mut taps = members
             .iter()
             .filter_map(|member| match member.facet(FacetKind::TapStatus) {
-                Some(Facet::TapStatus { object, tapped, .. }) => Some((*object, !*tapped)),
+                Some(Facet::TapStatus { object, tapped, .. }) => {
+                    Some((*object, !*tapped, &member.id))
+                }
                 _ => None,
             })
             .peekable();
@@ -318,7 +413,9 @@ fn collect_triggers(
                 for row in &declared {
                     let attacker = row.attacker.object;
                     // Consume only the declaration's CR 508.1f taps.
-                    if taps.next_if_eq(&(attacker, false)).is_some()
+                    if taps
+                        .next_if(|&(object, untapped, _)| object == attacker && !untapped)
+                        .is_some()
                         && tap_observed
                         && let Some(tap) = txn.tap_witness(attacker, false)?
                     {
@@ -372,7 +469,21 @@ fn collect_triggers(
             ProposedEvent::ChangeFace {
                 object,
                 change: mtg_contracts::kir::FaceChange::RevealFront,
-            } => txn.source_face_up_witness(*object)?.into_iter().collect(),
+            } => txn
+                .source_status_witness(mtg_contracts::kir::ObjectStatus::FaceUp, *object)?
+                .into_iter()
+                .collect(),
+            ProposedEvent::DesignateObject {
+                object,
+                designation,
+                ..
+            } => txn
+                .source_status_witness(
+                    mtg_contracts::kir::ObjectStatus::Designated(*designation),
+                    *object,
+                )?
+                .into_iter()
+                .collect(),
             // CR 603.2b/503.1a/504.1/117.5: collect at the actual
             // boundary; EnterStep still owns the normal draw/replacement.
             // Stabilization/APNAP placement follows those entry actions.
@@ -420,12 +531,32 @@ fn collect_triggers(
                     member: member.id.clone(),
                 });
             }
-            if let Some(Facet::KeywordAction { player, action }) =
-                member.facet(FacetKind::KeywordAction)
+            if let Some(Facet::KeywordAction {
+                player,
+                action,
+                completion,
+            }) = member.facet(FacetKind::KeywordAction)
             {
                 witnesses.push(TriggerEventWitness::KeywordAction {
                     player: *player,
                     action: *action,
+                    // CR 603.10, 608.2h. Test the completed action against the
+                    // current incarnation or its last battlefield appearance.
+                    chosen: completion.as_deref().and_then(CompletedAction::chosen),
+                    participant: completion
+                        .as_deref()
+                        .and_then(CompletedAction::object)
+                        .map(|start| {
+                            if txn
+                                .current(start.object)
+                                .is_ok_and(|o| o.present_on_battlefield())
+                            {
+                                txn.object_before(start.object).map(Box::new)
+                            } else {
+                                Ok(Box::new(start.clone()))
+                            }
+                        })
+                        .transpose()?,
                     controller_at_match: *player,
                     member: member.id.clone(),
                 });
@@ -434,8 +565,16 @@ fn collect_triggers(
         // Creation, entry and movement match their facets, never the
         // outcome or batch cause.
         witnesses.extend(members.iter().filter_map(RulesTxn::actual_witness));
-        for (object, untapped) in taps.filter(|_| tap_observed) {
-            witnesses.extend(txn.tap_witness(object, untapped)?);
+        for (object, untapped, member) in taps.filter(|_| tap_observed) {
+            let Some(mut tap) = txn.tap_witness(object, untapped)? else {
+                continue;
+            };
+            if let Some(proof) = &occurrence.actual.contribution
+                && let TriggerEventWitness::Tapped { payment, .. } = &mut tap
+            {
+                *payment = Some(Box::new(proof.witness(txn, member)?));
+            }
+            witnesses.push(tap);
         }
         // CR 119.9, 120.3f: each source's positive life gain is its own
         // life-gain event; lifelink gains arrive grouped by source.
@@ -452,50 +591,7 @@ fn collect_triggers(
                 });
             }
         }
-        // CR 509.3a, 509.3c: each declared blocker once, and each attacker
-        // that was unblocked until this declaration, as they were before.
-        if !occurrence.actual.blocks.is_empty() {
-            let (mut blockers, mut attackers) = (BTreeSet::new(), BTreeSet::new());
-            for (blocker, attacker) in &occurrence.actual.blocks {
-                // CR 509.3b, 509.3d: every pair, from each side.
-                let (b, a) = (
-                    Box::new(before.object_before(*blocker)?),
-                    Box::new(before.object_before(*attacker)?),
-                );
-                witnesses.push(TriggerEventWitness::BlockedCreature {
-                    controller_at_match: b.controller,
-                    blocker: b.clone(),
-                    attacker: a.clone(),
-                });
-                witnesses.push(TriggerEventWitness::BlockedByCreature {
-                    controller_at_match: a.controller,
-                    attacker: a,
-                    blocker: b,
-                });
-                if blockers.insert(*blocker) {
-                    let facts = before.object_before(*blocker)?;
-                    witnesses.push(TriggerEventWitness::Blocked {
-                        controller_at_match: facts.controller,
-                        blocker: Box::new(facts),
-                    });
-                }
-                if attackers.insert(*attacker)
-                    && let Some(attack) = before
-                        .state
-                        .rules
-                        .combat
-                        .iter()
-                        .find(|a| a.attacker == *attacker && !a.blocked)
-                {
-                    let facts = before.object_before(*attacker)?;
-                    witnesses.push(TriggerEventWitness::BecameBlocked {
-                        controller_at_match: facts.controller,
-                        attacker: Box::new(facts),
-                        defender: attack.defender,
-                    });
-                }
-            }
-        }
+        blocking.collect(txn, before, occurrence, &mut witnesses)?;
         // CR 120.3, 603.2c: each permanent dealt positive damage by this
         // simultaneous event, once however many sources dealt it.
         let damaged = members.iter().filter_map(|member| {
@@ -606,11 +702,9 @@ fn collect_triggers(
                 });
             }
             if let Some(change) = member.counters()
-                && let CounterHolder::Permanent { object, .. } = change.holder
+                && let CounterHolder::Object { object, .. } = change.holder
                 && change.current != change.previous
-                && txn
-                    .current(object)
-                    .is_ok_and(Object::present_on_battlefield)
+                && txn.current(object).is_ok_and(Object::holds_counters)
             {
                 witnesses.push(TriggerEventWitness::CounterChanged {
                     member: member.id.clone(),
@@ -643,7 +737,7 @@ fn collect_triggers(
                         | TriggerEventWitness::DamageDealt { .. }
                         | TriggerEventWitness::Tapped { .. }
                         | TriggerEventWitness::ManaProduced { .. }
-                        | TriggerEventWitness::TurnedFaceUp { .. }
+                        | TriggerEventWitness::BecameStatus { .. }
                         | TriggerEventWitness::LifeGained { .. }
                         | TriggerEventWitness::Discarded { .. }
                         | TriggerEventWitness::Milled { .. }
@@ -853,4 +947,87 @@ fn set_creature_types(
         types.add(&characteristics);
     }
     Ok(types)
+}
+
+/// CR 705.2: a called flip has one result regardless of how many abilities observe it.
+fn collect_flip_triggers(
+    txn: &mut RulesTxn,
+    outcome: u64,
+    player: PlayerId,
+    won: bool,
+) -> Result<(), String> {
+    txn.collect_trigger_witness(
+        None,
+        TriggerOccurrenceId::Random(RandomOccurrenceId { outcome }),
+        TriggerEventWitness::CoinFlip {
+            player,
+            won,
+            controller_at_match: player,
+        },
+    )
+}
+
+/// Synthetic settlement evidence only. No card currently writes effect
+/// reassignment or entry blocking. Neither supplies a declaration (CR 509.4).
+#[cfg(all(test, feature = "testkit"))]
+#[test]
+fn synthetic_blocking_transitions() {
+    use crate::testkit::Board;
+    use TriggerEventWitness::*;
+    let mut before = Game::new(
+        Board::witness("synthetic-blocking")
+            .step(TurnStep::DeclareBlockers)
+            .battlefield_n(0, "Grizzly Bears", 2)
+            .battlefield(1, "Grizzly Bears")
+            .hand(1, "Grizzly Bears")
+            .empty_libraries()
+            .prepare(),
+    );
+    let (first, second, wall, card) = (before.obj(0), before.obj(1), before.obj(2), before.obj(3));
+    let attack = |attacker, blockers| Attacker {
+        attacker,
+        defender: PlayerId(1),
+        planeswalker: None,
+        defender_removed: false,
+        blocked: true,
+        blockers,
+    };
+    before.rules_mut().combat = vec![attack(first, vec![wall]), attack(second, vec![])];
+    before.rules_mut().blocking_creatures.insert(wall);
+    let mut after = before.fork();
+    let mut batch = after
+        .commit_batch(
+            BatchCause::Fixture,
+            EventGroup::Simultaneous {
+                occurrences: vec![
+                    ProposedEvent::Tap { object: wall },
+                    ProposedEvent::Move {
+                        object: card,
+                        destination: Zone::Battlefield,
+                    },
+                ],
+            },
+        )
+        .unwrap();
+    let entrant = after.obj(3);
+    after.rules_mut().combat = vec![attack(first, vec![entrant]), attack(second, vec![wall])];
+    after.rules_mut().blocking_creatures.insert(entrant);
+    batch.occurrences[0].actual.blocks = vec![(wall, second), (wall, second)];
+    batch.occurrences[1].actual.blocks = vec![(entrant, first)];
+    let mut seen = BlockingChanges::default();
+    let mut events = Vec::new();
+    for occurrence in &batch.occurrences {
+        seen.collect(&after, &before, occurrence, &mut events)
+            .unwrap();
+    }
+    assert!(
+        matches!(events.as_slice(),[BlockedCreature {..},BlockedByCreature {blocker:b,..},BlockedByCreature {blocker:e,..}]
+        if b.object==wall && e.object==entrant && entrant!=card)
+    );
+    let mut settled = after;
+    settled.rules_mut().history = before.state.rules.history.clone();
+    settled
+        .publish_actuals(&before, &batch.cause, None, &batch.occurrences, false)
+        .unwrap();
+    assert!(settled.state.rules.history.combat.is_none());
 }

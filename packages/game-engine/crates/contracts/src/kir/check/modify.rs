@@ -16,17 +16,28 @@ impl VerbDesc for Modify {
             Verb::InstallReplacement {
                 rule: rule @ ReplacementRule::Move { .. },
                 until,
-            } => {
-                let slot = walk.audit_resolved_move(rule, until)?;
-                walk.expect(
-                    &Ref::Target { slot },
-                    &[RefKind::Object],
-                    "move replacement target",
-                )
-                .map(drop)
-            }
+            } => match walk.audit_resolved_move(rule, until)? {
+                MoveSubject::Target { target: slot } => walk
+                    .expect(
+                        &Ref::Target { slot },
+                        &[RefKind::Object],
+                        "move replacement target",
+                    )
+                    .map(drop),
+                MoveSubject::Captured { objects: step, .. } => walk
+                    .expect(
+                        &Ref::StepResult {
+                            step,
+                            role: StepRole::Objects,
+                        },
+                        &[RefKind::Pool],
+                        "move replacement damage result",
+                    )
+                    .map(drop),
+                MoveSubject::Matching { .. } => Ok(()),
+            },
             Verb::Attach { what, to } => {
-                walk.expect(what, &[RefKind::Object], "attachment")?;
+                walk.expect(what, &[RefKind::Object, RefKind::Pool], "attachment")?;
                 walk.expect(to, &[RefKind::Object, RefKind::Pool], "attachment host")
                     .map(drop)
             }
@@ -92,6 +103,8 @@ impl VerbDesc for Modify {
                         ],
                         "object",
                     )?;
+                } else if matches!(Shape::of(changes), Shape::Setter | Shape::Grant(_)) {
+                    walk.battlefield_recipient(what)?;
                 } else {
                     walk.set(what)?;
                 }
@@ -107,7 +120,7 @@ impl VerbDesc for Modify {
                     walk.expect(object, &[RefKind::Object], "copy recipient")?;
                 }
                 for change in changes {
-                    walk.resolving_change(change)?;
+                    walk.resolving_change(what, change)?;
                 }
                 Ok(())
             }
@@ -145,23 +158,24 @@ impl VerbDesc for Modify {
                 }
                 ReplacementRule::Move { .. } => walk.audit_resolved_move(rule, until).map(drop),
             },
-            Verb::Attach {
-                what: Ref::Source,
-                to: Ref::Target { slot: 0 },
-            } if walk.env.context == Context::Activated
-                && walk.domain(0)? == &TargetDomain::ControlledBattlefieldPermanent
-                && walk.creature_target(0)? =>
-            {
+            Verb::Attach { what, to } => {
+                // CR 400.7, 608.2b, 701.3: each operand independently
+                // denotes one permanent, possibly absent at resolution.
+                for reference in [what, to] {
+                    match reference {
+                        Ref::Source
+                            if walk.env.context != Context::Spell
+                                && walk.env.source_zone == FunctioningZone::Battlefield => {}
+                        Ref::Target { slot } if walk.permanent_target(*slot)? => {}
+                        Ref::EventObject {
+                            role: EventObjectRole::Entered,
+                        } => {}
+                        Ref::BoundVar { id } if walk.attachment_choices.contains(id) => {}
+                        _ => return unaudited("attachment needs a single battlefield object"),
+                    }
+                }
                 Ok(())
             }
-            // CR 701.3a-b: the source attaches to the one object an
-            // enclosing choice named, if it still legally can (core
-            // `resolution_attachment_legal`); a spell is not attached.
-            Verb::Attach {
-                what: Ref::Source,
-                to: Ref::BoundVar { id },
-            } if walk.env.context != Context::Spell && walk.single_choices.contains(id) => Ok(()),
-            Verb::Attach { .. } => unaudited("verb"),
             _ => foreign(verb),
         }?;
         Ok(Tiers::EXECUTES)
@@ -177,10 +191,7 @@ impl VerbDesc for Modify {
                 ..
             } => Ok(()),
             // CR 701.3a: an attachment completes as it is performed.
-            Verb::Attach {
-                what: Ref::Source,
-                to: Ref::BoundVar { .. },
-            } => Ok(()),
+            Verb::Attach { .. } => Ok(()),
             Verb::Continuous { .. }
             | Verb::RestrictCombat { .. }
             | Verb::InstallReplacement { .. }
@@ -262,8 +273,47 @@ impl VerbDesc for Modify {
 }
 
 impl Walk<'_, '_> {
+    /// CR 301.5c, 608.2d: the printed decision selects an Equipment.
+    /// Only that Equipment's controller chooses among multiplied hosts.
+    pub(super) fn attachment_choice(
+        &mut self,
+        var: u32,
+        chooser: &PlayerExpr,
+        from: &SetExpr,
+        what: Ref,
+        to: Ref,
+    ) -> Result<(), KirError> {
+        if to == (Ref::BoundVar { id: var }) {
+            self.expect(&what, &[RefKind::Object, RefKind::Pool], "attachment")?;
+            if !self.scan
+                && (!matches!(
+                    from,
+                    SetExpr::LiveResult {
+                        zone: ResultZone::Battlefield,
+                        ..
+                    }
+                ) || *chooser != (PlayerExpr::ControllerOf { object: what })
+                    || !(what == Ref::Source
+                        || matches!(what, Ref::BoundVar { id } if self.attachment_choices.contains(&id))))
+            {
+                return unaudited("live host choice requires its Equipment controller");
+            }
+        } else {
+            self.control_player(chooser, true)?;
+            if !self.scan
+                && (!chooser.is_you()
+                    || !matches!(from,
+                SetExpr::Matching { zone: ZoneExpr::Battlefield, filter }
+                    if filter.0.iter().any(|atom| matches!(atom, Atom::Subtype { subtype } if subtype == "Equipment"))))
+            {
+                return unaudited("attachment choice requires battlefield Equipment");
+            }
+        }
+        Ok(())
+    }
+
     /// The operands of one change of a resolving continuous effect.
-    fn resolving_change(&mut self, change: &Change) -> Result<(), KirError> {
+    fn resolving_change(&mut self, what: &SetExpr, change: &Change) -> Result<(), KirError> {
         match change {
             Change::PowerToughness { power, toughness } => {
                 for (delta, axis) in [(power, Stat::Power), (toughness, Stat::Toughness)] {
@@ -362,7 +412,8 @@ impl Walk<'_, '_> {
             }
             Change::RemoveAllAbilities { .. } => Ok(()),
             // CR 205.1a, 305.7: resolving type replacement is not admitted.
-            Change::SetCardTypes { .. }
+            Change::AddSupertype { .. }
+            | Change::SetCardTypes { .. }
             | Change::RemoveCardTypes { .. }
             | Change::Subtypes {
                 family: SubtypeFamily::Land,
@@ -374,6 +425,27 @@ impl Walk<'_, '_> {
             // recipients the quoted ability, checked as a static's grant is
             // (`kir::statics`). Its recipients are fixed, so no filter
             // re-reads them; it has no saved mana row.
+            Change::GrantAbility { ability }
+                if matches!(
+                    what,
+                    SetExpr::LiveResult {
+                        zone: ResultZone::Exile,
+                        ..
+                    }
+                ) =>
+            {
+                match ability {
+                    GrantedAbility::Triggered(a)
+                        if super::super::statics::held_trigger_supported(
+                            a,
+                            FunctioningZone::Exile,
+                        ) =>
+                    {
+                        Ok(())
+                    }
+                    _ => kind("exiled card ability grant"),
+                }
+            }
             Change::GrantAbility {
                 ability: GrantedAbility::Activated(a),
             } if super::super::statics::granted_activated_supported(&Scope::Source, a) => Ok(()),
@@ -384,12 +456,34 @@ impl Walk<'_, '_> {
         }
     }
 
-    fn audit_resolved_move(&self, rule: &ReplacementRule, until: &Until) -> Result<u32, KirError> {
+    fn audit_resolved_move(
+        &self,
+        rule: &ReplacementRule,
+        until: &Until,
+    ) -> Result<MoveSubject<u32, u32>, KirError> {
         if self.env.context != Context::Spell || *until != Until::EndOfTurn {
             return unaudited("resolving move replacement context or duration");
         }
-        let Some(slot) = rule.battlefield_exile_target() else {
+        let Some(subject) = rule.battlefield_exile_subject() else {
             return unaudited("resolving move replacement scope or destination");
+        };
+        if let MoveSubject::Captured { objects: step, .. } = &subject
+            && !matches!(self.steps.get(*step as usize), Some(Some(producer))
+                if producer.signature.is_some_and(|s| s.verb == EvaluatedVerb::Damage))
+        {
+            return unaudited("move replacement requires a damage result");
+        }
+        let slot = match subject {
+            MoveSubject::Target { target } => target,
+            MoveSubject::Matching { ref filter } | MoveSubject::Captured { ref filter, .. } => {
+                return if super::super::statics::declaration_pred_valid(filter)
+                    && !names_object(filter)
+                {
+                    Ok(subject)
+                } else {
+                    unaudited("move replacement filter")
+                };
+            }
         };
         let [target] = self.env.targets else {
             return unaudited("resolving move replacement needs one permanent target");
@@ -403,7 +497,7 @@ impl Walk<'_, '_> {
         {
             return unaudited("resolving move replacement needs one required permanent target");
         }
-        Ok(slot)
+        Ok(subject)
     }
 }
 
@@ -433,6 +527,7 @@ impl Walk<'_, '_> {
                 EventObjectRole::Entered
                     | EventObjectRole::Attacked
                     | EventObjectRole::CombatCounterpart
+                    | EventObjectRole::AbilitySource
                     | EventObjectRole::Damaged
             )
         {
@@ -511,18 +606,28 @@ impl Walk<'_, '_> {
             } => Some(*slot),
             _ => None,
         };
-        check_cond(CondSite::Duration { recipient }, cond)
+        check_cond(
+            CondSite::Duration {
+                recipient,
+                single: single_recipient(objects),
+            },
+            cond,
+        )
     }
 
-    /// CR 611.2b: a keyword grant's bound reads only the source or the
-    /// effect's controller. A bound that reads its recipient is refused by
-    /// name until a grant with one is proven to survive its source leaving.
+    /// CR 611.2b: a keyword grant's bound reads the source, the effect's
+    /// controller or its one captured recipient ([`single_recipient`]). A
+    /// bound reading any other recipient set is refused by name.
     fn audit_grant_bound(&self, cond: &Cond, what: &SetExpr) -> Result<(), KirError> {
         const WHAT: &str = "keyword grant duration";
         if self.env.context == Context::Spell {
             return unaudited(WHAT);
         }
-        match check_cond(CondSite::Duration { recipient: None }, cond) {
+        let site = CondSite::Duration {
+            recipient: None,
+            single: single_recipient(what),
+        };
+        match check_cond(site, cond) {
             Ok(()) => Ok(()),
             Err(err) => match self.audit_as_long_as(cond, what, WHAT) {
                 Ok(()) => unaudited("keyword grant bound reads its recipient"),
@@ -540,7 +645,11 @@ impl Walk<'_, '_> {
         if self.env.context == Context::Spell {
             return unaudited(WHAT);
         }
-        check_cond(CondSite::Duration { recipient: None }, cond).or_else(|_| unaudited(WHAT))
+        let site = CondSite::Duration {
+            recipient: None,
+            single: false,
+        };
+        check_cond(site, cond).or_else(|_| unaudited(WHAT))
     }
 
     fn audit_gain_control(
@@ -619,6 +728,7 @@ impl Walk<'_, '_> {
                 } => {
                     subtypes = Some(*op);
                     creature_subtypes(listed)
+                        || (listed.is_empty() && *op == ChangeOp::Set && *until == Until::EndOfTurn)
                 }
                 Change::AllCreatureTypes => true,
                 // CR 105.4: distinct colors, never colorless; a chosen set
@@ -702,8 +812,16 @@ impl Walk<'_, '_> {
             }
             return Ok(());
         }
-        self.audit_continuous_objects(what)?;
-        Ok(())
+        if matches!(
+            what,
+            SetExpr::LiveResult {
+                zone: ResultZone::Battlefield,
+                ..
+            }
+        ) {
+            return Ok(());
+        }
+        self.audit_continuous_objects(what)
     }
 
     /// An announced spell, or a spell or permanent (CR 109.2-b).
@@ -735,6 +853,20 @@ impl Walk<'_, '_> {
         what: &SetExpr,
         keywords: &[KeywordAbility],
     ) -> Result<Tiers, KirError> {
+        // CR 113.6, 611.2c, 702.62a: only abilities functioning in
+        // exile and markers read there can affect a live exiled result.
+        if matches!(
+            what,
+            SetExpr::LiveResult {
+                zone: ResultZone::Exile,
+                ..
+            }
+        ) {
+            return match keywords {
+                [] | [KeywordAbility::Suspend] => Ok(Tiers::EXECUTES),
+                _ => unaudited("exiled card keywords"),
+            };
+        }
         // An empty list is a grant of quoted abilities alone.
         if !keywords.is_empty() && !crate::supported_temporary_keywords(keywords) {
             return unaudited("keyword grant targets");
@@ -752,9 +884,13 @@ impl Walk<'_, '_> {
             {
                 Ok(Tiers::EXECUTES)
             }
-            // CR 301.5f, 303.4m: the source's host.
+            // CR 301.5f, 303.4m, 702.122b: the host or the paid ability's permanent.
             SetExpr::One {
-                object: Ref::AttachedTo,
+                object:
+                    Ref::AttachedTo
+                    | Ref::EventObject {
+                        role: EventObjectRole::AbilitySource,
+                    },
             } => Ok(Tiers::EXECUTES),
             // CR 608.2b: each announced permanent still legal as the effect
             // begins ("each gain double strike").
@@ -784,10 +920,22 @@ impl Walk<'_, '_> {
                 .steps
                 .get(*step as usize)
                 .and_then(Option::as_ref)
-                .is_some_and(|p| p.signature.verb == EvaluatedVerb::Continuous) =>
+                .and_then(|p| p.signature)
+                .is_some_and(|s| s.verb == EvaluatedVerb::Continuous) =>
             {
                 Ok(Tiers::EXECUTES)
             }
+            SetExpr::LiveResult {
+                zone: ResultZone::Battlefield,
+                ..
+            } => Ok(Tiers::EXECUTES),
+            // CR 400.7h, 400.7a: the spells an earlier resolution cast of
+            // this sequence put onto the stack, and the permanents each
+            // becomes.
+            SetExpr::LiveResult {
+                zone: ResultZone::Stack,
+                ..
+            } => Ok(Tiers::EXECUTES),
             _ => unaudited("keyword grant targets"),
         }
     }
@@ -1180,6 +1328,7 @@ impl Walk<'_, '_> {
                 object: Ref::Target { slot },
                 ..
             } if self.target_has_facts(*slot) => {}
+            Amount::Distinct { .. } if x.counts_graveyard_types() => {}
             _ => self.audit_verb_amount(x)?,
         }
         self.counted_pump_recipient(what)
@@ -1248,6 +1397,9 @@ impl<'a> Shape<'a> {
 }
 
 fn same_change_kind(a: &Change, b: &Change) -> bool {
+    if let (Change::GrantAbility { .. }, Change::GrantAbility { .. }) = (a, b) {
+        return a == b;
+    }
     std::mem::discriminant(a) == std::mem::discriminant(b)
 }
 
@@ -1326,7 +1478,10 @@ pub(super) fn grant_capabilities(keywords: &[KeywordAbility], out: &mut BTreeSet
     for keyword in keywords {
         if matches!(
             keyword,
-            KeywordAbility::Shroud | KeywordAbility::Fear | KeywordAbility::Intimidate
+            KeywordAbility::Shroud
+                | KeywordAbility::Fear
+                | KeywordAbility::Intimidate
+                | KeywordAbility::Suspend
         ) {
             out.extend(crate::intrinsic_keyword_capability(*keyword));
         }
@@ -1339,4 +1494,19 @@ fn prevention_capabilities(prevention: &ResolvedPrevention, out: &mut BTreeSet<C
         PreventionShield::All => Capability::DamagePreventionV1,
         PreventionShield::Next { .. } => Capability::DamageBudgetPreventionV1,
     });
+}
+
+/// CR 611.2c, 400.7a: an effect that captures at most one recipient: one
+/// announced target, or the one spell a single resolution cast put onto the
+/// stack (and the permanent it becomes).
+fn single_recipient(what: &SetExpr) -> bool {
+    matches!(
+        what,
+        SetExpr::One {
+            object: Ref::Target { .. }
+        } | SetExpr::LiveResult {
+            zone: ResultZone::Stack,
+            ..
+        }
+    )
 }

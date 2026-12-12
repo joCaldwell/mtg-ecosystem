@@ -16,18 +16,8 @@ fn zenith_game(watcher: &str, card: &str) -> Game {
             "0H Black Sun's Zenith; 0B Swamp*3; 0B {card}; 0B Doubling Season; 0B Colossal Dreadmaw; 1B Colossal Dreadmaw; 0H Unsummon; 0B Island; libs Island*2"
         ),
     );
-    exec(&mut g, "cast 0; x 1; pay 1..=3");
-    for _ in 0..128 {
-        if !g.state.rules.pending_triggers.is_empty() {
-            return g;
-        }
-        match g.advance(Budget::new(1)) {
-            Advance::Suspended { .. } => {}
-            Advance::AwaitingDecision(d) if d.reason == Reason::Priority => exec(&mut g, "pass"),
-            o => panic!("unexpected {o:?}"),
-        }
-    }
-    panic!("missing pending triggers");
+    exec(&mut g, "cast 0; x 1; pay 1..=3; to_pending");
+    g
 }
 
 fn token_counts(g: &Game) -> Vec<u32> {
@@ -49,7 +39,7 @@ fn nest_of_scarabs_and_hapatra_counter_placement_bindings() {
     for (holder, amt) in [(6, 2), (7, 1)] {
         assert!(g.state.rules.pending_triggers.iter().enumerate().any(|(i, row)| {
             matches!(&row.witness, TriggerEventWitness::CounterChanged { change, .. }
-                if matches!(change.holder, CounterHolder::Permanent { object, .. } if object == g.obj(holder)) && change.placed_by == [PlayerId(0)])
+                if matches!(change.holder, CounterHolder::Object { object, .. } if object == g.obj(holder)) && change.placed_by == [PlayerId(0)])
             && json["state"]["pending_triggers"][i]["binding"]["amounts"]["occurrence"] == serde_json::to_value(Quantity::from(amt)).unwrap()
         }));
     }
@@ -112,7 +102,7 @@ fn saga_main_phase_lore_uses_active_player_and_keeps_chapter_crossings() {
     let mut trig = mtg_witness::lower(NEST).triggered.remove(0);
     trig.condition = TriggerCondition::on(EventPattern::CountersPlaced {
         object: Pred::default(),
-        counter: CounterKind::Lore,
+        counter: Some(CounterKind::Lore),
         placer: Some(PlayerExpr::you(Context::Triggered)),
         per_counter: false,
     });
@@ -134,7 +124,7 @@ fn saga_main_phase_lore_uses_active_player_and_keeps_chapter_crossings() {
     let saw_lore = |g: &Game, obj: ObjectId, p: u8| {
         assert!(g.state.rules.history.records.iter().any(|r| matches!(&r.fact, HistoryFact::CountersPlaced { change, route, .. }
         if change.counter == CounterKind::Lore && change.placed_by == [PlayerId(p)] && serde_json::to_value(route).unwrap() == "main_phase_lore"
-        && matches!(change.holder, CounterHolder::Permanent { object, .. } if object == obj))))
+        && matches!(change.holder, CounterHolder::Object { object, .. } if object == obj))))
     };
     let mut opp = false;
     for _ in 0..160 {

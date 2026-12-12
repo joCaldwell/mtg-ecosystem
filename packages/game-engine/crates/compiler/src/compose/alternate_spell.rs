@@ -78,7 +78,7 @@ pub(super) fn replace_target_with_each(definition: &Definition) -> Result<SpellP
         },
         Verb::Move {
             what,
-            to: to @ (Destination::OwnerHand | Destination::Exile),
+            to: to @ (Destination::OwnerHand | Destination::Exile { .. }),
         } if *what == selected => Verb::Move {
             what: each,
             to: to.clone(),

@@ -102,7 +102,12 @@ pub enum CondSite<'a> {
     /// event batch with the effect's source and controller. `recipient` is
     /// the target slot whose announced object is the effect's one captured
     /// recipient (CR 611.2c), the only host an attachment atom names there.
-    Duration { recipient: Option<u32> },
+    /// `single` says the effect captures at most one recipient, which the
+    /// bound may then read as [`Ref::Recipient`].
+    Duration {
+        recipient: Option<u32>,
+        single: bool,
+    },
 }
 
 /// Whether the site reads `cond`; see the module table.
@@ -198,6 +203,12 @@ impl Checker<'_> {
             // CR 301.5a, 303.4b, 604.1: "as long as this is equipped": an
             // attachment to the source, read only by a static's own
             // battlefield Exists. The rest of the set is the static set.
+            // CR 400.7, 603.4: the same source object still exists.
+            Cond::Exists {
+                set: SetExpr::One {
+                    object: Ref::Source,
+                },
+            } if matches!(self.site, CondSite::Trigger { .. }) => Ok(()),
             Cond::Exists { set } => match (self.site, attached_to_source(set)) {
                 (CondSite::Static | CondSite::Rule { source: true }, Some(rest)) => self.set(&rest),
                 _ => self.set(set),
@@ -561,7 +572,7 @@ impl Checker<'_> {
             }
         }
         let subject = match self.site {
-            CondSite::Duration { recipient } => Subject::DurationBoard { recipient },
+            CondSite::Duration { recipient, .. } => Subject::DurationBoard { recipient },
             _ => Subject::Board,
         };
         attachment_hosts(filter, subject)?;
@@ -572,10 +583,37 @@ impl Checker<'_> {
     fn satisfies(&self, object: &Ref, filter: &Pred) -> Result<bool, KirError> {
         require(!filter.0.is_empty(), "satisfies")?;
         match (self.site, object) {
+            // CR 701.37b: a persistent marker independent of continuous layers.
+            (CondSite::Static, Ref::Source)
+                if matches!(
+                    filter.0.as_slice(),
+                    [Atom::Designated {
+                        designation: ObjectDesignation::Monstrous
+                    }]
+                ) =>
+            {
+                Ok(false)
+            }
             // CR 506.4, 110.5, 208.1: the source's own facts. At a trigger's
             // match the source may have left the battlefield.
+            // CR 702.62b: and its own counters of one kind, read live in
+            // the zone it functions in ("if this card is suspended").
             (CondSite::Trigger { .. }, Ref::Source) => {
-                require(facts_pred(filter, 0, Subject::Source), "source_filter")?;
+                let rest = Pred(
+                    filter
+                        .0
+                        .iter()
+                        .filter(|atom| {
+                            !matches!(atom, Atom::Counters { counter: Some(_), value, .. }
+                                if !value.is_negative())
+                        })
+                        .cloned()
+                        .collect(),
+                );
+                require(
+                    rest.0.is_empty() || facts_pred(&rest, 0, Subject::Source),
+                    "source_filter",
+                )?;
                 Ok(true)
             }
             // CR 603.10a, 400.7: every branch must bind the same public
@@ -593,6 +631,12 @@ impl Checker<'_> {
             // once it is gone.
             (CondSite::Duration { .. }, Ref::Source) => {
                 require(facts_pred(filter, 0, Subject::Source), "source_filter")?;
+                Ok(true)
+            }
+            // CR 611.2b, 400.7a: "until you lose control of it": the one
+            // captured recipient, the spell and then the permanent it became.
+            (CondSite::Duration { single: true, .. }, Ref::Recipient) => {
+                require(facts_pred(filter, 0, Subject::Source), "recipient_filter")?;
                 Ok(true)
             }
             (
@@ -646,6 +690,14 @@ impl Checker<'_> {
             && !matches!(self.site, CondSite::Resolution { .. })
         {
             return Err(unread("history:bound_player"));
+        }
+        if *query == HistoryQuery::temptations()
+            && matches!(
+                self.site,
+                CondSite::Trigger { .. } | CondSite::Resolution { .. } | CondSite::Rule { .. }
+            )
+        {
+            return Ok(());
         }
         match self.site {
             // CR 611.3a: the controller's own history, read continuously.
@@ -735,6 +787,23 @@ impl Checker<'_> {
     }
 }
 
+impl Cond {
+    /// CR 400.7d, 614.12: only a fixed entry placement reads this cast
+    /// test. The ordinary entry site has no completing spell binding.
+    pub fn entry_cast_test(&self) -> Option<(&HistoryQuery, bool)> {
+        let (test, positive) = match self {
+            Cond::Not { condition } => (condition.as_ref(), false),
+            _ => (self, true),
+        };
+        let Cond::Compare { left, cmp, right } = test else {
+            return None;
+        };
+        let (query, value) = committed_cast(left, *cmp, right)?;
+        (*query == HistoryQuery::own_cast_from(HistoryZone::OwnHand) && *value == Quantity::from(1))
+            .then_some((query, positive))
+    }
+}
+
 /// A committed-cast comparison, the only form a committed-cast query has.
 fn committed_cast<'a>(
     left: &'a Amount,
@@ -759,10 +828,11 @@ fn committed_cast<'a>(
 
 fn departure_role(pattern: &EventPattern, role: super::EventObjectRole) -> Result<(), KirError> {
     require(
-        matches!(
+        (matches!(
             role,
             super::EventObjectRole::Died | super::EventObjectRole::LeftBattlefield
-        ) && pattern.supplies_object(role),
+        ) && pattern.supplies_object(role))
+            || pattern.may_supply_object(role),
         "departure_role",
     )
 }
@@ -866,9 +936,15 @@ fn facts_pred(filter: &Pred, depth: usize, subject: Subject) -> bool {
                         .iter()
                         .all(|p| !p.0.is_empty() && facts_pred(p, depth + 1, subject))
             }
+            // CR 109.5, 400.7: "other than this": identity against the
+            // trigger's source incarnation.
+            Atom::IsNot {
+                object: Ref::Source,
+            } if subject == Subject::Departure => true,
             // The frozen departure domain is limited to characteristics.
             _ if subject == Subject::Departure => false,
-            Atom::Tapped
+            Atom::Designated { .. }
+            | Atom::Tapped
             | Atom::Untapped
             | Atom::Attacking
             | Atom::Blocking
@@ -962,6 +1038,7 @@ fn permanent_atom(atom: &Atom) -> bool {
         | Atom::NotColor { .. }
         | Atom::Token
         | Atom::NotToken
+        | Atom::Designated { .. }
         | Atom::Tapped
         | Atom::Untapped
         | Atom::Keyword {

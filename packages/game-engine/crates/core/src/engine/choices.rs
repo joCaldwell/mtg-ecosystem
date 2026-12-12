@@ -265,6 +265,12 @@ fn trigger_ctx<'a>(
     instance: &TriggerInstance<'a>,
     stage: TriggerStage,
 ) -> Result<CondCtx<'a>, String> {
+    if matches!(instance.ability, EffectiveTriggerAbility::Emblem { .. }) {
+        return Ok(CondCtx::Rule {
+            controller: instance.controller,
+            source: None,
+        });
+    }
     Ok(CondCtx::Trigger(TriggerRead {
         controller: instance.controller,
         source: instance.source.ok_or("missing trigger source")?,

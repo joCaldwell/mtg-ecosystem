@@ -1,5 +1,5 @@
 import type { Observation, SeatResume } from '@multiverse/game-server-sdk';
-import { blockingBadge, commanderDamageBadge, commanderTaxMark, counterBadge, damageBadge, EXILED_FACE_DOWN, facePair, foretoldMark, handBadge } from '@multiverse/game-ui/badges';
+import { blockingBadge, commanderDamageBadge, commanderTaxMark, counterBadge, damageBadge, EXILED_FACE_DOWN, facePair, foretoldMark, handBadge, playerKeywordBadge, withPlayerAttachments } from '@multiverse/game-ui/badges';
 import type { PlayBadge, PlayCard, PlayEffect, PlayFace, PlayLane, PlayPile, PlaySeat, PlayTableModel, PlayZone } from '@multiverse/game-ui';
 import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
 import { liveEffects, type EffectNames } from './live-effects.ts';
@@ -173,7 +173,11 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     const foretold = object.exile_permission?.designation === 'foretold' ? object.exile_permission.after_turn ?? null : null;
     const exiler = object.exiled_by ? byHandle.get(object.exiled_by) : undefined;
     const linked = exiles.get(object.handle);
+    const goaders = object.designations?.goaders.map(name) ?? [];
     const facts = [
+      object.designations?.monstrous ? 'Monstrous' : null,
+      object.designations?.ring_bearer ? 'Ring-bearer' : null,
+      goaders.length ? `Goaded by ${goaders.join(', ')}` : null,
       isCommander ? 'Commander' : null,
       faces?.active_face === 'back' ? `Active face: Back, ${faces.back_name}` : null,
       object.exile_permission?.designation === 'adventure' ? 'On an adventure' : null,
@@ -186,7 +190,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
         return source ? `Gained an activated ability from ${source.name}` : 'Gained an activated ability';
       }),
       c && (object.zone.zone === 'battlefield' || object.zone.zone === 'stack')
-        ? `Now: ${[c.kind, ...(c.additional_types ?? [])].join(' ')}${c.subtypes.length ? ` — ${c.subtypes.join(' ')}` : ''}` : null,
+        ? `Now: ${cardTypes(c).join(' ')}${c.subtypes.length ? ` — ${c.subtypes.join(' ')}` : ''}` : null,
       c?.all_creature_types ? 'All creature types' : null,
       object.attached_to ? `Attached to ${faceOf(byHandle.get(object.attached_to), printed, images).name}` : null,
       object.attached_player != null ? `Attached to ${name(object.attached_player)}` : null,
@@ -203,7 +207,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     // own. A ready copy the engine offers (attack, {T} ability) still parts
     // through game-ui candidateSplit.
     const { handle: _, tapped: _t, mana_ability_used: _m, entered_this_turn: _e, attack_ready: _a, zone: _z, ...rest } = object;
-    const stackKey = object.zone.zone === 'battlefield' && !object.attached_to && !attached.length && !object.face_down
+    const stackKey = object.zone.zone === 'battlefield' && !object.attached_to && object.attached_player == null && !attached.length && !object.face_down
       ? JSON.stringify([rest, attack ? attackLabel(attack) : null, blocking.get(object.handle) ?? null, facts.filter((fact) => fact !== ENTERED)]) : null;
     return {
       id: object.handle,
@@ -215,6 +219,9 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
       ...(object.phased_out ? { phasedOut: true } : {}),
       counters: counters(object),
       marks: [
+        ...(object.designations?.monstrous ? [{ key: 'monstrous', short: 'Monstrous', label: 'Monstrous' }] : []),
+        ...(object.designations?.ring_bearer ? [{ key: 'ring-bearer', short: 'Ring', label: 'Ring-bearer' }] : []),
+        ...(goaders.length ? [{ key: 'goaded', short: 'Goaded', label: `Goaded by ${goaders.join(', ')}` }] : []),
         ...(tax ? [tax] : []),
         ...(foretold !== null ? [foretoldMark(foretold, view.turn.number > foretold)] : []),
         ...(object.marked_damage !== '0' ? [damageBadge(object.marked_damage)] : []),
@@ -226,6 +233,9 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
       ...(attached.length ? { attachments: attached.map(card) } : {}),
       ...(attack ? { attack: { seat: seatHandle(attack.defender), short: attack.defender_removed ? '→ none' : attack.defender === view.viewer ? '→ You' : `→ ${attack.defender + 1}`,
         label: attackLabel(attack), tone } } : {}),
+      ...(object.attached_player != null ? { enchanting: { seat: seatHandle(object.attached_player),
+        short: object.attached_player === view.viewer ? 'You' : String(object.attached_player + 1),
+        label: `Attached to ${name(object.attached_player)}`, tone: tones.get(object.attached_player) ?? 0 } } : {}),
     };
   };
   const field = view.objects.filter((object) => object.zone.zone === 'battlefield' && !object.attached_to);
@@ -243,7 +253,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
   const zone = (id: string, label: string, objects: readonly VisibleObject[]): PlayZone => ({ id, label, cards: objects.map(card) });
   const command = (id: string, owner: number): PlayZone => {
     const emblems = (view.emblems ?? []).filter((e) => e.owner === owner).map((e, index) => ({
-      id: `emblem:${owner}:${index}`, name: printed.get(e.creator)?.faces[0]?.name ?? 'Unknown creator', text: e.abilities.join('\n'),
+      id: `emblem:${owner}:${index}`, name: e.name ?? printed.get(e.creator)?.faces[0]?.name ?? 'Unknown creator', text: e.abilities.join('\n'),
     }));
     return { ...zone(id, 'Command', inZone('command', owner)), ...(emblems.length ? { emblems } : {}) };
   };
@@ -251,6 +261,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
   const badges = (player: View['players'][number]): PlayBadge[] => [
     ...(player.poison_counters && player.poison_counters !== '0' ? [{ key: 'poison', short: 'Poison', label: 'Poison counters', value: player.poison_counters, icon: 'poison' as const, tone: 'bad' as const }] : []),
     ...(player.energy_counters && player.energy_counters !== '0' ? [{ key: 'energy', short: 'Energy', label: 'Energy counters', value: player.energy_counters, icon: 'energy' as const }] : []),
+    ...(player.temptations && player.temptations !== '0' ? [{ key: 'temptations', short: 'Ring', label: 'Times tempted by the Ring', value: player.temptations }] : []),
     handBadge(player.hand_count),
   ];
   const designations = (player: View['players'][number]) => player.monarch ? [{ key: 'monarch', short: 'Monarch', label: 'The monarch', icon: 'monarch' as const, active: true }] : [];
@@ -258,6 +269,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     const rows = lanes(player.player);
     return {
       id: seatHandle(player.player), name: name(player.player), ...commander(player.player), life: player.life, counters: badges(player), damage: damage(player.player),
+      keywords: player.keywords?.map(playerKeywordBadge) ?? [],
       designations: designations(player), cards: rows.flat().flatMap((lane) => lane.cards), battlefield: rows,
       // A command zone is public (CR 408.2): shown in the rail with this seat's board.
       zones: [{ ...command(`command:${seatHandle(player.player)}`, player.player), seat: seatHandle(player.player) }],
@@ -332,9 +344,10 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
       source: { name: face.name, image: face.image ?? null, id: aliases.get(object.handle) ?? object.handle } };
   }));
   const effects = [...liveEffects(view.effects ?? [], names), ...statics];
-  return {
+  return withPlayerAttachments({
     player: {
       id: seatHandle(view.viewer), name: name(view.viewer), ...commander(view.viewer), life: viewer?.life ?? '0', counters: viewer ? badges(viewer) : [],
+      keywords: viewer?.keywords?.map(playerKeywordBadge) ?? [],
       designations: viewer ? designations(viewer) : [], zones: [command('command', view.viewer)], damage: damage(view.viewer),
       attackers: view.combat.filter((attack) => attack.defender === view.viewer).length, active: view.active === view.viewer, hint: '0',
       ...(viewer ? { pool: livePool(viewer, names) } : {}),
@@ -353,14 +366,16 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     // seat never shows the table between two opening choices.
     ...(view.setup ? { handReveal: 'full' as const } : {}),
     ...(effects.length ? { effects } : {}),
-  };
+  });
 }
 
 const words = (value: string) => value[0]!.toUpperCase() + value.slice(1).replaceAll('_', ' ');
 /** Keyword abilities as rules text: "Flying, first strike". */
 const keywordText = (keywords: readonly string[]) => keywords.length ? words(keywords.map((k) => k.replaceAll('_', ' ')).join(', ')) : null;
 /** Card types in the order type lines print them: "Artifact Creature". */
-const TYPE_ORDER = ['enchantment', 'artifact', 'land', 'creature', 'planeswalker', 'instant', 'sorcery'];
+const TYPE_ORDER = ['kindred', 'enchantment', 'artifact', 'land', 'creature', 'planeswalker', 'instant', 'sorcery'];
+const cardTypes = (c: NonNullable<VisibleObject['characteristics']>) =>
+  [c.kind, ...(c.additional_types ?? [])].sort((a, b) => TYPE_ORDER.indexOf(a) - TYPE_ORDER.indexOf(b));
 const COLOR_WORDS: Record<string, string> = { W: 'White', U: 'Blue', B: 'Black', R: 'Red', G: 'Green', C: 'Colorless' };
 const RESTRICTION_WORDS: Record<string, string> = {
   cant_attack: "Can't attack", cant_block: "Can't block", cant_be_blocked: "Can't be blocked", cant_attack_or_block: "Can't attack or block",
@@ -434,7 +449,7 @@ export function facesOf(object: VisibleObject | undefined, printed: ReadonlyMap<
   const c = object.characteristics;
   // Only what core states: no characteristics leaves the face blank.
   const typeLine = c ? `${[c.legendary ? 'Legendary' : null, c.basic ? 'Basic' : null, c.snow ? 'Snow' : null,
-    ...[c.kind, ...(c.additional_types ?? [])].sort((a, b) => TYPE_ORDER.indexOf(a) - TYPE_ORDER.indexOf(b)).map(words)].filter(Boolean).join(' ')}${
+    ...cardTypes(c).map(words)].filter(Boolean).join(' ')}${
     c.subtypes?.length ? ` — ${c.subtypes.join(' ')}` : ''}` : null;
   const stats = c && c.power !== null && c.toughness !== null ? `${c.power}/${c.toughness}` : c?.loyalty ?? null;
   if (object.face_down) {
@@ -490,7 +505,7 @@ function exceptedTypeLine(line: string, exceptions: CopyExceptions): string {
     const removed = new Set((e.remove_supertypes ?? []).map(spelled));
     words = words.filter((w) => !removed.has(w));
     const added = (e.add ?? []).map(spelled).filter((w) => !words.includes(w));
-    const at = words.findIndex((w) => !SUPERTYPES.has(w));
+    const at = words.findIndex((w) => !SUPERTYPES.has(w) && w !== 'Kindred');
     words.splice(at < 0 ? words.length : at, 0, ...added);
   }
   return [words.join(' '), ...subtypes].join(' — ');

@@ -131,7 +131,9 @@ pub enum MoveKind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "holder", rename_all = "snake_case", deny_unknown_fields)]
 pub enum CounterHolder {
-    Permanent {
+    /// CR 108.4a: an exiled card answers with its owner. The placer
+    /// is established separately by the counter operation.
+    Object {
         object: ObjectId,
         controller: PlayerId,
     },
@@ -282,6 +284,7 @@ pub enum Facet {
     KeywordAction {
         player: PlayerId,
         action: mtg_contracts::kir::KeywordAction,
+        completion: Option<Box<CompletedAction>>,
     },
     DrawInstruction {
         player: PlayerId,
@@ -747,6 +750,9 @@ fn committed_counter_changes(
         .transpose()?
         .unwrap_or_default();
     let putter = match cause {
+        BatchCause::Instruction { .. } if let Some(binding) = &outcome.placement_action => {
+            Some(binding.participant.controller)
+        }
         BatchCause::Instruction { player, .. }
         | BatchCause::AbilityActivation { player, .. }
         | BatchCause::Payment { player, .. }
@@ -755,14 +761,14 @@ fn committed_counter_changes(
         _ => None,
     };
     let mut changes = vec![];
-    let mut permanent = |object, with_entry: Option<EventId>| -> Result<(), String> {
+    let mut on_object = |object, with_entry: Option<EventId>| -> Result<(), String> {
         let next = txn.current(object)?;
         let previous = if with_entry.is_some() {
             None
         } else {
             Some(prior.current(object)?)
         };
-        let holder = CounterHolder::Permanent {
+        let holder = CounterHolder::Object {
             object,
             controller: previous.unwrap_or(next).controller,
         };
@@ -805,7 +811,7 @@ fn committed_counter_changes(
                     .map(|stack| stack.timestamp);
                 let placed_by = if current <= before {
                     vec![]
-                } else if with_entry.is_some() {
+                } else if with_entry.is_some() && next.zone == Zone::Battlefield {
                     // CR 122.6a: intrinsic entry counters are put on by
                     // the entering permanent's controller.
                     vec![next.controller]
@@ -841,7 +847,7 @@ fn committed_counter_changes(
             object,
             change: mtg_contracts::kir::FaceChange::RevealFront,
         }
-        | ProposedEvent::Untap { object } => permanent(*object, None)?,
+        | ProposedEvent::Untap { object } => on_object(*object, None)?,
         _ => {}
     }
     if let EventFacts {
@@ -857,12 +863,12 @@ fn committed_counter_changes(
             })
             .collect();
         for object in recipients {
-            permanent(object, None)?;
+            on_object(object, None)?;
         }
     }
 
     let entry = &mut |member: usize, object| {
-        permanent(
+        on_object(
             object,
             Some(EventId {
                 occurrence: id.clone(),
@@ -876,14 +882,18 @@ fn committed_counter_changes(
         }
     } else {
         for (member, movement) in outcome.moves().enumerate() {
-            if movement.from != Zone::Battlefield && movement.destination == Zone::Battlefield {
+            if (movement.from != Zone::Battlefield && movement.destination == Zone::Battlefield)
+                || movement.destination == Zone::Exile
+            {
                 entry(member, movement.successor)?;
             }
         }
     }
 
     let mut counter_players = BTreeSet::new();
-    if let ProposedEvent::GivePlayerCounters { player, .. } = proposed {
+    if let ProposedEvent::GivePlayerCounters { player, .. }
+    | ProposedEvent::RemovePlayerCounters { player, .. } = proposed
+    {
         counter_players.insert(*player);
     }
     if let Some(damage) = &outcome.damage {
@@ -938,7 +948,7 @@ fn committed_counter_changes(
             .zip(row.counter.as_ref())
             .is_some_and(|(holder, kind)| {
                 row.amount > Quantity::zero() && !changes.iter().any(|change| {
-                matches!(change.holder, CounterHolder::Permanent { object, .. } if object == holder)
+                matches!(change.holder, CounterHolder::Object { object, .. } if object == holder)
                     && change.counter == *kind && change.current > change.previous
             })
             })
@@ -949,7 +959,7 @@ fn committed_counter_changes(
         let counter = recipient.damage_counter();
         let change = changes.iter().find(|change| {
             let holder = match change.holder {
-                CounterHolder::Permanent { object, .. } => DamageRecipient::Permanent { object },
+                CounterHolder::Object { object, .. } => DamageRecipient::Permanent { object },
                 CounterHolder::Player { player } => DamageRecipient::Player { player },
             };
             recipient == holder && change.counter == counter
@@ -1230,6 +1240,7 @@ fn occurrence_actuals(
         members.push(vec![Facet::KeywordAction {
             player: *player,
             action: *action,
+            completion: occurrence.actual.completion.clone(),
         }]);
     }
     if let ProposedEvent::DrawInstruction { player, amount } = &occurrence.proposed {
@@ -1331,10 +1342,20 @@ fn counter_placement_route(
     use mtg_contracts::kir::{CounterKind, FaceChange};
 
     if let Some(entry) = &change.with_entry
-        && let CounterHolder::Permanent { object, controller } = change.holder
+        && let CounterHolder::Object { object, controller } = change.holder
         && entry.occurrence == occurrence.id
-        && change.placed_by == [controller]
     {
+        // CR 702.62a, 108.4a: the action or instruction puts the
+        // counters on the new exiled object, which has no controller.
+        if let Some(movement) = occurrence.actual.moves().nth(entry.member as usize)
+            && movement.destination == Zone::Exile
+            && movement.successor == object
+            && let BatchCause::Instruction { player, .. } | BatchCause::SpecialAction { player, .. } =
+                cause
+            && change.placed_by == [*player]
+        {
+            return Ok(Route::Entry);
+        }
         // CR 122.6a, 306.5b, 715.3a: the admitted entry effects
         // have no printed placer. The entering controller puts them on.
         let member = entry.member as usize;
@@ -1348,7 +1369,7 @@ fn counter_placement_route(
                 .filter(|m| m.from != Zone::Battlefield && m.destination == Zone::Battlefield)
                 .map(|m| m.successor)
         };
-        if entrant == Some(object) {
+        if entrant == Some(object) && change.placed_by == [controller] {
             return Ok(Route::Entry);
         }
     }
@@ -1364,9 +1385,16 @@ fn counter_placement_route(
         (
             BatchCause::Instruction { player, .. },
             ProposedEvent::PutCounters { object, counters },
-            CounterHolder::Permanent { object: holder, .. },
+            CounterHolder::Object { object: holder, .. },
         ) if *object == holder && counters.iter().any(|row| row.counter == change.counter) => {
-            (Route::Instruction, *player)
+            if let Some(binding) = &occurrence.actual.placement_action {
+                if binding.participant.object != holder {
+                    return Err("keyword action placed on another object".into());
+                }
+                (Route::Instruction, binding.participant.controller)
+            } else {
+                (Route::Instruction, *player)
+            }
         }
         (
             BatchCause::Instruction { player, .. },
@@ -1386,7 +1414,7 @@ fn counter_placement_route(
         (
             BatchCause::PrecombatMainLore,
             ProposedEvent::PutCounters { object, .. },
-            CounterHolder::Permanent {
+            CounterHolder::Object {
                 object: holder,
                 controller,
             },
@@ -1403,7 +1431,7 @@ fn counter_placement_route(
                 object: subject,
                 change: FaceChange::RevealFront,
             },
-            CounterHolder::Permanent { object: holder, .. },
+            CounterHolder::Object { object: holder, .. },
         ) if object == subject
             && *subject == holder
             && change.counter == CounterKind::PlusOnePlusOne =>
@@ -1417,7 +1445,7 @@ fn counter_placement_route(
                 object,
                 cost: CounterCost::Loyalty { change: cost },
             },
-            CounterHolder::Permanent { object: holder, .. },
+            CounterHolder::Object { object: holder, .. },
         ) if source == object
             && *object == holder
             && *cost > Quantity::zero()
@@ -1432,7 +1460,7 @@ fn counter_placement_route(
                 object,
                 cost: CounterCost::Place { counters },
             },
-            CounterHolder::Permanent { object: holder, .. },
+            CounterHolder::Object { object: holder, .. },
         ) if *object == holder && counters.counter == change.counter => (Route::Cost, *player),
         _ => return Err("unclassified committed counter addition".into()),
     };
@@ -1508,7 +1536,7 @@ fn member_lineage(
         // A damage balance can join multiple replacement paths. Those
         // paths are kept on the occurrence alongside the placement groups.
         Facet::Counters(change) if occurrence.actual.damage.is_none() => {
-            let CounterHolder::Permanent { object, .. } = change.holder else {
+            let CounterHolder::Object { object, .. } = change.holder else {
                 return None;
             };
             let found = occurrence.quantities.iter().find(|q| {
@@ -1641,10 +1669,19 @@ fn reduce_history<'a>(
         {
             push(*player, HistoryFact::Drew {});
         }
-        if let Some(Facet::KeywordAction { player, action }) =
-            actual.facet(FacetKind::KeywordAction)
+        if let Some(Facet::KeywordAction {
+            player,
+            action,
+            completion,
+        }) = actual.facet(FacetKind::KeywordAction)
         {
-            push(*player, HistoryFact::KeywordAction { action: *action });
+            push(
+                *player,
+                HistoryFact::KeywordAction {
+                    action: *action,
+                    completion: completion.clone(),
+                },
+            );
         }
         if let Some(Facet::Damage {
             kind,
@@ -1918,7 +1955,7 @@ fn publish_actuals(
             change.current.step == TurnStep::BeginningCombat
                 && change.previous.step != TurnStep::BeginningCombat
         }) || (txn.state.rules.history.combat.is_none()
-            && (!occurrence.actual.attacks.is_empty() || !occurrence.actual.blocks.is_empty()))
+            && (!occurrence.actual.attacks.is_empty() || !occurrence.declared_blocks().is_empty()))
         {
             txn.rules_mut().history.combat = Some(occurrence.id.batch);
         }
@@ -1952,14 +1989,14 @@ fn publish_actuals(
             )?;
         }
         let mut attackers_by_blocker = BTreeMap::<_, BTreeSet<_>>::new();
-        for (blocker, attacker) in &occurrence.actual.blocks {
+        for (blocker, attacker) in occurrence.declared_blocks() {
             attackers_by_blocker
                 .entry(*blocker)
                 .or_default()
                 .insert(*attacker);
         }
         // Keep the existing first-seen row order and declaration IDs.
-        for (blocker, _) in &occurrence.actual.blocks {
+        for (blocker, _) in occurrence.declared_blocks() {
             if let Some(attackers) = attackers_by_blocker.remove(blocker) {
                 let counterparts = attackers
                     .into_iter()
@@ -2013,9 +2050,7 @@ fn publish_actuals(
         if let Some(route) = actual.placement_route {
             let change = actual.counters().ok_or("placement has no counter change")?;
             let holder = match change.holder {
-                CounterHolder::Permanent { object, .. } => {
-                    Some(Box::new(txn.object_before(object)?))
-                }
+                CounterHolder::Object { object, .. } => Some(Box::new(txn.object_before(object)?)),
                 CounterHolder::Player { .. } => None,
             };
             for placer in &change.placed_by {
@@ -2025,6 +2060,10 @@ fn publish_actuals(
                     HistoryFact::CountersPlaced {
                         change: Box::new(change.clone()),
                         holder: holder.clone(),
+                        action: match &before.state.rules.frame {
+                            Frame::CounterPlacement { transaction } => transaction.action.clone(),
+                            _ => None,
+                        },
                         route,
                     },
                 );
@@ -2057,7 +2096,7 @@ fn publish_actuals(
     if matches!(&txn.state.rules.frame, Frame::CounterPlacement { transaction }
             if &transaction.cause == cause)
     {
-        txn.finish_counter_batch(actuals.iter().flatten())?;
+        txn.finish_counter_batch(occurrences, actuals.iter().flatten())?;
     }
     Ok(())
 }

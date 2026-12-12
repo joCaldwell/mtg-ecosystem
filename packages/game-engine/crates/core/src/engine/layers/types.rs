@@ -52,6 +52,7 @@ pub(in crate::engine) fn set_card_types(
     // CR 205.1a: subtypes stay only with a correlated remaining card type.
     let keeps = |facts: &Characteristics, s: &str| match mtg_contracts::kir::subtype_card_type(s) {
         None => true,
+        Some(CardKind::Creature) => facts.can_have_creature_types(),
         Some(CardKind::Instant | CardKind::Sorcery) => {
             facts.has_type(CardKind::Instant) || facts.has_type(CardKind::Sorcery)
         }
@@ -67,7 +68,9 @@ pub(in crate::engine) fn set_card_types(
             facts.toughness = Some(printed.toughness.clone().unwrap_or_default());
         }
     } else {
-        facts.all_creature_types = false;
+        if !facts.can_have_creature_types() {
+            facts.all_creature_types = false;
+        }
         facts.power = None;
         facts.toughness = None;
     }
@@ -119,6 +122,9 @@ pub(in crate::engine) fn apply_type_change(
     rules_text_removed: &mut bool,
 ) {
     match change {
+        Change::AddSupertype {
+            supertype: mtg_contracts::kir::Supertype::Legendary,
+        } => facts.legendary = true,
         Change::AddTypes { kinds } => {
             for kind in kinds {
                 if !facts.has_type(*kind) {
@@ -127,12 +133,12 @@ pub(in crate::engine) fn apply_type_change(
                 }
             }
         }
-        // CR 205.3d: only a creature can gain a creature type.
+        // CR 205.3d: creatures and kindreds can gain creature types.
         Change::Subtypes {
             op: ChangeOp::Add,
             family: SubtypeFamily::Creature,
             subtypes,
-        } if facts.has_type(CardKind::Creature) => {
+        } if facts.can_have_creature_types() => {
             for subtype in subtypes {
                 if !facts.subtypes.contains(subtype) {
                     facts.subtypes.push(subtype.clone());
@@ -152,8 +158,7 @@ pub(in crate::engine) fn apply_type_change(
                 }
             }
         }
-        // CR 205.3d: a noncreature recipient keeps no creature types.
-        Change::AllCreatureTypes if facts.has_type(CardKind::Creature) => {
+        Change::AllCreatureTypes if facts.can_have_creature_types() => {
             facts.all_creature_types = true
         }
         Change::SetCardTypes { kinds } => set_card_types(facts, kinds, printed),
@@ -166,12 +171,12 @@ pub(in crate::engine) fn apply_type_change(
                 set_card_types(facts, &remaining, printed);
             }
         }
-        // CR 205.1a, 205.3d: only a creature can have a creature type.
+        // CR 205.1a, 205.3d: replace the shared creature subtype family.
         Change::Subtypes {
             op: ChangeOp::Set,
             family: SubtypeFamily::Creature,
             subtypes,
-        } if facts.has_type(CardKind::Creature) => {
+        } if facts.can_have_creature_types() => {
             facts
                 .subtypes
                 .retain(|s| !mtg_contracts::kir::is_creature_subtype(s));
@@ -209,7 +214,7 @@ pub(in crate::engine) fn change_takes_effect(change: &Change, facts: &Characteri
             family: SubtypeFamily::Creature,
             ..
         }
-        | Change::AllCreatureTypes => facts.has_type(CardKind::Creature),
+        | Change::AllCreatureTypes => facts.can_have_creature_types(),
         Change::Subtypes {
             family: SubtypeFamily::Land,
             ..
@@ -232,6 +237,12 @@ pub(in crate::engine) enum EffKind<'a> {
     Resolved {
         targets: Vec<ObjectId>,
         changes: Vec<Change>,
+    },
+    Emblem {
+        owner: PlayerId,
+        key: StaticKey,
+        affects: &'a Scope,
+        changes: &'a [Change],
     },
     Static {
         key: StaticKey,
@@ -439,6 +450,25 @@ fn compute_global_types(txn: &RulesTxn) -> Result<GlobalTypes, String> {
             effects.push(Eff {
                 order: (effect.timestamp, 1, 0, effects.len()),
                 kind: EffKind::Resolved { targets, changes },
+            });
+        }
+    }
+    // CR 114.4, 613.7a: independent command-zone effects participate in
+    // the same timestamp and dependency order as other type changes.
+    for (emblem, key, effect) in txn.emblem_statics()? {
+        if let mtg_contracts::kir::StaticEffect::Continuous {
+            affects, changes, ..
+        } = effect
+            && first_layer(changes) == Some(Layer::Type)
+        {
+            effects.push(Eff {
+                order: (emblem.timestamp, 0, 0, effects.len()),
+                kind: EffKind::Emblem {
+                    owner: emblem.owner,
+                    key,
+                    affects,
+                    changes,
+                },
             });
         }
     }
@@ -655,6 +685,32 @@ fn layer4_application(
 ) -> Result<Application, String> {
     let facts = |target: ObjectId| txn.layer4_facts(state, target);
     let (source, affects, changes, condition) = match &effect.kind {
+        // CR 114.4, 613.8: the checked scope is re-read with the other
+        // layer-4 effects, with the emblem's owner as "you" (CR 109.5).
+        EffKind::Emblem {
+            owner,
+            affects: Scope::Matching { filter, zone, .. },
+            ..
+        } => {
+            let candidates: Box<dyn Iterator<Item = &Object>> = match &state.off {
+                Some(off) => Box::new(std::iter::once(off)),
+                None => Box::new(txn.state.rules.objects.values()),
+            };
+            let mut out = vec![];
+            for target in candidates.filter(|o| zone_reaches(zone, o)) {
+                if txn.static_predicate(
+                    filter,
+                    effects::Holder::resolved(*owner),
+                    target,
+                    &*facts(target.id)?,
+                    target.controller,
+                )? {
+                    out.push((target.id, vec![]));
+                }
+            }
+            return Ok(out);
+        }
+        EffKind::Emblem { .. } => return Err("emblem static outside its admitted form".into()),
         EffKind::Resolved { targets, .. } => {
             return Ok(targets.iter().map(|t| (*t, vec![])).collect());
         }
@@ -767,7 +823,7 @@ fn apply_layer4_effect(
                     );
                 }
             }
-            EffKind::Static { key, changes, .. } => {
+            EffKind::Emblem { key, changes, .. } | EffKind::Static { key, changes, .. } => {
                 for change in changes.iter().filter(|c| c.layer() == Layer::Type) {
                     apply_type_change(&mut entry.facts, change, printed, &mut entry.removed);
                 }

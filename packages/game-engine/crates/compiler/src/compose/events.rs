@@ -51,7 +51,7 @@ use super::*;
 /// | Trigger | Fields read |
 /// | --- | --- |
 /// | `deals-damage` | `what`, `combat`, `to` (required), `grouping` |
-/// | `attacks` | `what`, `whom` |
+/// | `attacks` | `what`, either `whom` or `alone` |
 /// | `attacks-and-isnt-blocked` | `what` |
 /// | `player-attacks` | `who`, `per`, `with`, `count`, `whom`, `whomPermanents`, `whomGrouping` |
 /// | `you-attack` | (none) |
@@ -88,7 +88,11 @@ pub(super) fn typed_fields(trigger: &ast::Trigger) -> Result<(), Failure> {
         T::Attacks(attack) => {
             // CR 508.3a/e: "one or more creatures attack a player"
             // needs a group of attackers for one defending seat.
-            reads(&["what", "whom"])?;
+            if attack.alone == Some(true) {
+                reads(&["what", "alone"])?;
+            } else {
+                reads(&["what", "whom"])?;
+            }
             shaped(&attack.what, Shape::Attacker)?;
         }
         T::AttacksAndIsntBlocked(attack) => {
@@ -137,6 +141,14 @@ pub(super) fn typed_fields(trigger: &ast::Trigger) -> Result<(), Failure> {
         T::Dies(dies) => {
             reads(&["what"])?;
             object(&dies.what)?;
+        }
+        T::BecomesStatus(change) => {
+            reads(&["what", "status"])?;
+            object(&change.what)?;
+        }
+        T::Variant34(action) => {
+            reads(&["what"])?;
+            object(&action.what)?;
         }
         T::Variant25(tapped) => {
             reads(&["what"])?;
@@ -413,6 +425,29 @@ pub(super) fn pattern(
             return Ok((event, None));
         }
     }
+    // CR 702.122b. The recipient is the source of the paid ability.
+    if let T::Recipient(t) = trigger
+        && t.trigger == ast::TriggerRecipientTrigger::Crews
+    {
+        if let Some(field) = trigger.first_unread_field(&["what", "recipient"]) {
+            return Err(trigger_field("crews", field));
+        }
+        let source = lower_event_filter(
+            one(&t.recipient).ok_or_else(|| trigger_field("crews", "recipient"))?,
+        )?;
+        return Ok((
+            EventPattern::BecomesTapped {
+                object: subject(card, &t.what)?,
+                activator: None,
+                untapped: false,
+                payment: Some(mtg_contracts::kir::TapPayment {
+                    keyword: mtg_contracts::ActivationKeyword::Crew,
+                    source,
+                }),
+            },
+            None,
+        ));
+    }
     if let T::TapsForMana(tapped) = trigger {
         let fail = |field| trigger_field("taps-for-mana", field);
         if let Some(field) = trigger.first_unread_field(&["what", "who"]) {
@@ -431,9 +466,32 @@ pub(super) fn pattern(
             EventPattern::BecomesTapped {
                 object,
                 activator: Some(activator),
+                payment: None,
                 untapped: false,
             },
             None,
+        ));
+    }
+    // CR 701.54a: "you choose a creature as your Ring-bearer" is the Ring
+    // tempting you, when that action actually chose a creature.
+    if let T::Variant51(t) = trigger
+        && t.trigger == ast::TriggerVariant51Trigger::ChoosesRingBearer
+        && trigger.first_unread_field(&["who"]).is_none()
+        && matches!(t.who.as_ref(), ast::PlayerRef::You(_))
+    {
+        return Ok((
+            EventPattern::KeywordAction {
+                subject: kir::ActionSubject::Player(PlayerExpr::you(Context::Triggered)),
+                action: kir::KeywordAction::Tempt,
+            },
+            Some(kir::Cond::Satisfies {
+                object: kir::Ref::EventObject {
+                    role: kir::EventObjectRole::Chosen,
+                },
+                filter: Pred(vec![kir::Atom::Type {
+                    kind: CardKind::Creature,
+                }]),
+            }),
         ));
     }
     let name = trigger.tag();
@@ -552,16 +610,19 @@ pub(super) fn pattern(
             let CounterChangeSingleRecipient::Object(object) = &**recipient else {
                 return Err(trigger_field(name, "on"));
             };
-            let PrintedCounter::CounterSpec(counter) = &*change.counter else {
-                return Err(trigger_field(name, "counter"));
+            let counter = match &*change.counter {
+                PrintedCounter::CounterSpec(counter) => Some(
+                    crate::operands::object_counter_kind(&counter.r#type)
+                        .map_err(|_| trigger_field(name, "counter"))?,
+                ),
+                PrintedCounter::Any if placement && !per_counter => None,
+                _ => return Err(trigger_field(name, "counter")),
             };
-            let counter = crate::operands::object_counter_kind(&counter.r#type)
-                .map_err(|_| trigger_field(name, "counter"))?;
             let object = subject(card, &object.what)?;
             if let Some((threshold, increasing)) = crossing {
                 return Ok(Some(EventPattern::CounterThreshold {
                     object,
-                    counter,
+                    counter: counter.ok_or_else(|| trigger_field(name, "counter"))?,
                     threshold,
                     increasing,
                 }));
@@ -673,6 +734,17 @@ pub(super) fn pattern(
                     permanent_recipient: None,
                 }))
             })
+        }
+        // CR 506.5, 508.3a: only one attacker in the whole declaration.
+        // A qualified attack must never fall back to an ordinary attack.
+        T::Attacks(attack) if attack.alone.is_some() => {
+            typed_fields(trigger)?;
+            let what = shaped(&attack.what, Shape::Attacker)?;
+            let attacker = lower_attack_subject(card, &what)?;
+            if !matches!(attacker.0.as_slice(), [Atom::Type { kind: CardKind::Creature }, Atom::ControlledBy { player }] if player.is_you()) {
+                return Err(trigger_field(name, "what"));
+            }
+            Ok(EventPattern::AttacksAlone { attacker })
         }
         T::Attacks(attack) => {
             let what = shaped(&attack.what, Shape::Attacker);
@@ -870,6 +942,7 @@ pub(super) fn pattern(
                 Some(Subject::Source) => Some(EventPattern::BecomesTapped {
                     object: Pred::source(),
                     activator: None,
+                    payment: None,
                     untapped,
                 }),
                 _ => None,
@@ -881,13 +954,30 @@ pub(super) fn pattern(
                 Ok(Some(EventPattern::BecomesTapped {
                     object: subject(card, &change.what)?,
                     activator: None,
+                    payment: None,
                     untapped,
+                }))
+            })
+        }
+        T::BecomesStatus(change) if change.status == ast::TriggerBecomesStatusStatus::Monstrous => {
+            tiers(None, Err(unbound()), &|| {
+                if !only(trigger, &["what", "status"])
+                    || !matches!(object(&change.what), Some(Subject::Source))
+                {
+                    return Ok(None);
+                }
+                Ok(Some(EventPattern::BecomesStatus {
+                    object: Pred::source(),
+                    status: kir::ObjectStatus::Designated(kir::ObjectDesignation::Monstrous),
                 }))
             })
         }
         T::Variant33(face_up) => {
             let attached = match object(&face_up.what) {
-                Some(Subject::Source) => Some(EventPattern::self_turned_face_up()),
+                Some(Subject::Source) => Some(EventPattern::BecomesStatus {
+                    object: Pred::source(),
+                    status: kir::ObjectStatus::FaceUp,
+                }),
                 _ => None,
             };
             tiers(attached, Err(unbound()), &none)
@@ -1085,6 +1175,24 @@ pub(super) fn pattern(
                 trigger.first_unread_field(&["who", "what"]),
             )
         }),
+        // CR 705.2: the player who called the flip is its sole winner or loser.
+        T::Variant59(t) if t.trigger == ast::TriggerVariant59Trigger::RingTempts
+            && only(trigger,&["who"]) && matches!(t.who.as_ref(),ast::PlayerRef::You(_)) =>
+            Ok(EventPattern::KeywordAction { subject: kir::ActionSubject::Player(you()), action:kir::KeywordAction::Tempt }),
+        T::CoinFlip(flip) => tiers(None, Err(unbound()), &|| {
+            if let Some(field) = trigger.first_unread_field(&["who", "result"]) {
+                return Err(trigger_field(name, field));
+            }
+            let won = flip.result == ast::TriggerCoinFlipResult::Win;
+            Ok(Some(match flip.who.as_ref() {
+                ast::PlayerRef::You(_) => EventPattern::CoinFlip { player: you(), won },
+                ast::PlayerRef::APlayer(_) => EventPattern::CoinFlip {
+                    player: PlayerExpr::EachPlayer,
+                    won,
+                },
+                _ => return Err(trigger_field(name, "who")),
+            }))
+        }),
         // CR 701.17a, 603.2c: "[player] mills one or more [cards]".
         T::Mills(mill) => tiers(None, Err(unbound()), &|| {
             let reject = |detail: &str| {
@@ -1110,7 +1218,21 @@ pub(super) fn pattern(
                 card: lower_event_filter(&filter)?,
             }))
         }),
-        // CR 701.25c-d: "[player] surveils". Scry is CAP-102.
+        T::Variant34(done) => tiers(None, Err(unbound()), &|| {
+            if !only(trigger, &["what"]) {
+                return Ok(None);
+            }
+            let action = match done.trigger {
+                ast::TriggerVariant34Trigger::Explores => kir::KeywordAction::Explore,
+                ast::TriggerVariant34Trigger::Connives => kir::KeywordAction::Connive,
+                _ => return Ok(None),
+            };
+            Ok(Some(EventPattern::KeywordAction {
+                subject: kir::ActionSubject::Object(subject(card, &done.what)?),
+                action,
+            }))
+        }),
+        // CR 701.25c-d: "[player] surveils".
         T::Variant50(surveil) if surveil.trigger == ast::TriggerVariant50Trigger::Surveils => {
             tiers(None, Err(unbound()), &|| {
                 if let Some(field) = trigger.first_unread_field(&["who"]) {
@@ -1118,8 +1240,8 @@ pub(super) fn pattern(
                 }
                 let player =
                     player_match(&surveil.who).ok_or_else(|| trigger_field(name, "who"))?;
-                Ok(Some(EventPattern::PlayerKeywordAction {
-                    player,
+                Ok(Some(EventPattern::KeywordAction {
+                    subject: kir::ActionSubject::Player(player),
                     action: kir::KeywordAction::Surveil,
                 }))
             })

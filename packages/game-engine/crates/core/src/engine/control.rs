@@ -146,6 +146,8 @@ fn reconcile_control_wave(txn: &mut RulesTxn) -> Result<bool, String> {
     for (object, _, controller) in &changed {
         let upkeeps = txn.state.rules.players[controller.0 as usize].upkeeps;
         let cached = txn.rules_mut().objects.get_mut(&object.card).unwrap();
+        // CR 701.54a: regaining control never restores the old selection.
+        cached.designations.ring_bearer = false;
         cached.controller = *controller;
         cached.attack_ready = false;
         cached.control_upkeeps = Some(upkeeps);

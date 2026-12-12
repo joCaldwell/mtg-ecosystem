@@ -97,13 +97,14 @@ pub enum PlayAction {
     Cast,
 }
 
-/// CR 400.7, 611.2: zone from which a resolved play permission applies.
+/// CR 400.7, 611.2: zone from which a play permission applies.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum PlayZone {
     #[default]
     Exile,
     OwnGraveyard,
+    OwnLibraryTop,
 }
 
 /// CR 601.2i: an allowance is used when the authorized action completes.
@@ -130,8 +131,12 @@ pub enum LibraryPartitionDestination {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "to", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Destination {
-    #[serde(deserialize_with = "no_operands")]
-    Exile,
+    Exile {
+        /// CR 122.6, 702.62a: counters the card is exiled with ("exile it
+        /// with three time counters on it").
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        counters: Vec<EntryCounter>,
+    },
     /// CR 610.3, 400.7: exile a battlefield object until the invocation's
     /// source incarnation leaves. Then return the exiled incarnation.
     #[serde(deserialize_with = "no_operands")]
@@ -174,6 +179,16 @@ pub enum Destination {
     },
 }
 
+impl Destination {
+    /// Counters the moved object enters its new zone with (CR 122.6).
+    pub fn entry_counters(&self) -> &[EntryCounter] {
+        match self {
+            Self::Battlefield { counters, .. } | Self::Exile { counters } => counters,
+            _ => &[],
+        }
+    }
+}
+
 #[derive(
     Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
 )]
@@ -197,6 +212,9 @@ pub enum CounterKind {
     /// CR 715.2b and 715.4.
     #[serde(deserialize_with = "no_operands")]
     Lore,
+    /// CR 702.62a, 701.56a: suspend and time travel read and change them.
+    #[serde(deserialize_with = "no_operands")]
+    Time,
     Named {
         name: String,
     },
@@ -254,12 +272,36 @@ pub fn plain_counter_name(name: &str) -> bool {
         && !RULES_COUNTER_NAMES.contains(&name)
 }
 
+/// CR 122.5: the kind printed on a transfer or chosen at resolution.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum CounterSelection {
+    Named(CounterKind),
+    Chosen { var: u32 },
+}
+
+/// CR 701.15b, 701.37b: public facts of one incarnation, never abilities.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum ObjectDesignation {
+    Monstrous,
+    Goaded,
+    /// CR 701.54a: held only while control lasts.
+    RingBearer,
+}
+
 impl CounterKind {
     /// CR 122.1: a kind whose complete rules the engine executes. The
     /// kernel check and every validated state admit exactly these.
     pub fn admitted(&self) -> bool {
         match self {
-            Self::PlusOnePlusOne | Self::MinusOneMinusOne | Self::Stun | Self::Lore => true,
+            Self::PlusOnePlusOne
+            | Self::MinusOneMinusOne
+            | Self::Stun
+            | Self::Lore
+            | Self::Time => true,
             Self::Keyword { keyword } => crate::supported_keyword_counter(*keyword),
             // Loyalty placement is derived by the rules. Printed counter
             // instructions still require their own reviewed lowering.
@@ -331,8 +373,8 @@ pub enum GrantedAbility {
     Mana(crate::ManaAbility),
     /// CR 113.10a, 602.1: an activated ability that uses the stack.
     Activated(crate::ActivatedAbility),
-    /// CR 113.10a, 603.1: a triggered ability; it functions on the
-    /// battlefield, and its source is the object that has it.
+    /// CR 113.10a, 603.1: a triggered ability whose source is the
+    /// object that has it, in the ability's functioning zone.
     Triggered(crate::TriggeredAbility),
 }
 
@@ -372,6 +414,8 @@ pub enum Change {
     Colors { op: ChangeOp, colors: ColorsValue },
     /// Layer 4.
     AddTypes { kinds: Vec<CardKind> },
+    /// CR 205.4b, 613.1d: independent of card types and subtypes.
+    AddSupertype { supertype: Supertype },
     /// Layer 4 (CR 205.1a-b, 205.3d): add subtypes of one family, keeping
     /// the existing ones, or replace every subtype of that family. Only a
     /// recipient of the family's card type has subtypes of it. Replacing
@@ -403,6 +447,15 @@ pub enum Change {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         exceptions: Vec<CopyException>,
     },
+}
+
+/// CR 114.2: stable text for a named emblem, in checked ability order.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct EmblemText {
+    pub name: String,
+    pub continuous: String,
+    pub triggered: Vec<String>,
 }
 
 /// CR 707.9: what a copy effect changes in the values it copies; the
@@ -511,7 +564,8 @@ impl Change {
             | Self::ForbidKeywords { .. }
             | Self::GrantAbility { .. } => Layer::Ability,
             Self::Colors { .. } => Layer::Color,
-            Self::AddTypes { .. }
+            Self::AddSupertype { .. }
+            | Self::AddTypes { .. }
             | Self::Subtypes { .. }
             | Self::AllCreatureTypes
             | Self::SetCardTypes { .. }
@@ -611,7 +665,7 @@ impl Verb {
             | Self::Move {
                 what,
                 to:
-                    Destination::Exile
+                    Destination::Exile { .. }
                     | Destination::ExileLinkedToSource
                     | Destination::ExileUntilSourceLeaves
                     | Destination::OwnerHand
@@ -796,6 +850,19 @@ impl ContinuousKind {
         until: &Until,
     ) -> Option<&'static str> {
         let kind = Self::of(what, changes);
+        // CR 611.2a, 400.7: a grant with no stated duration stays
+        // with the captured card until it leaves exile.
+        if kind == Self::Grant
+            && matches!(
+                what,
+                SetExpr::LiveResult {
+                    zone: super::ResultZone::Exile,
+                    ..
+                }
+            )
+        {
+            return (*until != Until::Indefinite).then_some("exile grant duration");
+        }
         if !kind.admits_until(until) {
             return Some(match kind {
                 Self::Control => "gain control duration",
@@ -973,10 +1040,20 @@ pub enum ReplacementRule {
     },
 }
 
+/// CR 611.2c, 400.7: the class is read at each move. A damage result
+/// limits membership to the incarnations hit by the indicated step.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "scope", rename_all = "snake_case", deny_unknown_fields)]
+pub enum MoveSubject<T, C = Vec<T>> {
+    Target { target: T },
+    Matching { filter: Pred },
+    Captured { objects: C, filter: Pred },
+}
+
 impl ReplacementRule {
-    /// The resolving spell's one announced permanent, marked for exile this turn.
-    /// CR 614.1a and 700.4: this replaces the move, including a death.
-    pub fn battlefield_exile_target(&self) -> Option<u32> {
+    /// CR 614.1a, 700.4: an initial identity operand names a single
+    /// announced permanent or membership in an earlier step's object set.
+    pub fn battlefield_exile_subject(&self) -> Option<MoveSubject<u32, u32>> {
         let Self::Move {
             affects:
                 Scope::Matching {
@@ -986,17 +1063,42 @@ impl ReplacementRule {
                 },
             from: Some(ZoneExpr::Battlefield),
             to: ZoneExpr::Graveyards,
-            instead: Destination::Exile,
+            instead: Destination::Exile { counters },
         } = self
         else {
             return None;
         };
+        if !counters.is_empty() {
+            return None;
+        }
         match filter.0.as_slice() {
             [
                 Atom::Is {
                     object: Ref::Target { slot },
                 },
-            ] => Some(*slot),
+            ] => Some(MoveSubject::Target { target: *slot }),
+            [
+                Atom::Is {
+                    object:
+                        Ref::StepResult {
+                            step,
+                            role: StepRole::Objects,
+                        },
+                },
+                rest @ ..,
+            ] => Some(MoveSubject::Captured {
+                objects: *step,
+                filter: Pred(rest.to_vec()),
+            }),
+            _ => Some(MoveSubject::Matching {
+                filter: filter.clone(),
+            }),
+        }
+    }
+
+    pub fn battlefield_exile_target(&self) -> Option<u32> {
+        match self.battlefield_exile_subject()? {
+            MoveSubject::Target { target } => Some(target),
             _ => None,
         }
     }
@@ -1103,6 +1205,9 @@ pub enum Verb {
     /// match it (CR 114.5).
     CreateEmblem {
         player: PlayerExpr,
+        /// CR 114.2, 701.54c: a uniquely named grant and its public lines.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        printed: Option<Box<EmblemText>>,
         triggered: Vec<crate::TriggeredAbility>,
         statics: Vec<crate::StaticAbility>,
     },
@@ -1168,6 +1273,18 @@ pub enum Verb {
         on: SetExpr,
         players: PlayerExpr,
         amount: Amount,
+    },
+    /// CR 701.15, 701.37: set an object designation.
+    DesignateObjects {
+        on: SetExpr,
+        designation: ObjectDesignation,
+    },
+    /// CR 122.5: remove and place in one action.
+    TransferCounters {
+        from: Ref,
+        to: Ref,
+        counter: CounterSelection,
+        amount: Quantity,
     },
     /// CR 122.1, 609.3: remove up to the specified count from a legal target.
     RemoveCounters {
@@ -1378,6 +1495,8 @@ impl Verb {
             Self::GiveCounters { .. }
             | Self::PutCounters { .. }
             | Self::AddExistingCounters { .. }
+            | Self::DesignateObjects { .. }
+            | Self::TransferCounters { .. }
             | Self::RemoveCounters { .. } => F::Counters,
             Self::CreateTokens { .. } | Self::CopyCard { .. } => F::Tokens,
             Self::Mill { .. }

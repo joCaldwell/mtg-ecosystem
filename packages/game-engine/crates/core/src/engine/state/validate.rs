@@ -124,6 +124,13 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
     if unowned {
         return Err("snapshot frame names an invocation without an owner".into());
     }
+    if s.rules
+        .objects
+        .values()
+        .any(|o| !o.designations.valid(o.zone, s.rules.players.len()))
+    {
+        return Err("invalid object designations".into());
+    }
     if s.rules.objects.values().any(|object| {
         // Turn 0 is before the first turn: a permanent begun on the
         // battlefield (CR 103.6a, 103.8).
@@ -278,7 +285,9 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
                                 .physical_definition(object.id.card)?
                                 .hand_exile
                                 .as_ref()
-                                .is_some_and(|action| action.designation == grant.designation)
+                                .is_some_and(|action| {
+                                    action.designation() == Some(grant.designation)
+                                })
                     }
                 })
         {
@@ -296,14 +305,10 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
     // CR 113.7a, 701.27g: an ability's face and transform baseline name
     // a face its source card has; a spell has neither.
     for entry in s.rules.stack.iter().chain(s.rules.detached.values()) {
-        if matches!(
-            entry.kind,
-            StackKind::Triggered {
-                ability: EffectiveTriggerAbility::Rule { .. }
-                    | EffectiveTriggerAbility::Emblem { .. },
-                ..
-            }
-        ) {
+        if let StackKind::Triggered { ability, .. } = entry.kind
+            && (matches!(ability, EffectiveTriggerAbility::Rule { .. })
+                || ability.emblem_origin(txn).is_some())
+        {
             continue; // validate_trigger_state checks entries with no card source.
         }
         let definition = txn.physical_definition(entry.source_id()?.card)?;
@@ -666,6 +671,12 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
         | Frame::ChosenObjectCost { cast, .. }
         | Frame::Payment { cast, .. } => {
             let top = txn.top()?;
+            let prior_top = match top.cast_from {
+                Zone::Library { owner } if cast.origin.is_spell() && cast.resume.is_none() => {
+                    Some((owner, cast.original_object))
+                }
+                _ => None,
+            };
             let valid_graveyard_slot = match (top.cast_from, cast.origin.is_spell()) {
                 (Zone::Graveyard { owner }, true) => {
                     s.rules
@@ -685,6 +696,7 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
                 ))
                 || cast.origin.is_spell() != top.kind.is_spell()
                 || !valid_graveyard_slot
+                || !txn.valid_look_tops(&cast.look_tops, prior_top, &cast.mana_activations)?
                 || cast.stack_id != top.id
                 || cast.original_object.card != top.source_id()?.card
                 || if cast.origin.is_spell() {

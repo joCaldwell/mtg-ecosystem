@@ -106,10 +106,9 @@ fn trigger_order_source_label(
     let source = trigger_candidate_source(txn, viewer, trigger);
     let fallback = match trigger.ability {
         EffectiveTriggerAbility::Rule { ability } => ability.label(),
-        EffectiveTriggerAbility::Emblem { emblem, .. } => txn
-            .emblem(emblem)
-            .and_then(|row| txn.emblem_line(row))
-            .unwrap_or("Emblem"),
+        EffectiveTriggerAbility::Emblem { emblem, index } => {
+            txn.emblem_line(&emblem, index).unwrap_or("Emblem")
+        }
         _ => "Triggered ability",
     };
     CandidateLabel {
@@ -125,14 +124,12 @@ fn trigger_source_label(
     ability: EffectiveTriggerAbility,
 ) -> Option<std::borrow::Cow<'_, str>> {
     use std::borrow::Cow;
+    if let Some((grant, index)) = ability.emblem_origin(txn) {
+        return txn.emblem_line(&grant, index).ok().map(Cow::Borrowed);
+    }
     let (key, index, is_static) = match ability {
         EffectiveTriggerAbility::Rule { ability } => return Some(Cow::Borrowed(ability.label())),
-        EffectiveTriggerAbility::Emblem { emblem, .. } => {
-            return txn
-                .emblem_line(txn.emblem(emblem).ok()?)
-                .ok()
-                .map(Cow::Borrowed);
-        }
+        EffectiveTriggerAbility::Emblem { .. } => return None,
         EffectiveTriggerAbility::Intrinsic { index } => (key?, index, false),
         // CR 113.7a: a granted trigger is labelled by its granting line,
         // read from the grantor values its identity names.
@@ -345,11 +342,30 @@ fn stack_ability_line<'txn>(
         }
     }
 }
+fn emblem_description(
+    txn: &RulesTxn,
+    grant: emblems::Emblem,
+    index: u32,
+) -> Option<DecisionSource> {
+    Some(DecisionSource {
+        kind: DecisionSourceKind::Triggered,
+        oracle_id: txn.face_definition(grant.face).ok()?.oracle_id.clone(),
+        object: None,
+        ability: Some(index),
+        text: txn.emblem_line(&grant, index).ok()?.into(),
+    })
+}
+
 fn stack_description(
     txn: &RulesTxn,
     viewer: PlayerId,
     entry: &StackInstance,
 ) -> Option<DecisionSource> {
+    if let StackKind::Triggered { ability, .. } = entry.kind
+        && let Some((grant, index)) = ability.emblem_origin(txn)
+    {
+        return emblem_description(txn, grant, index);
+    }
     let (kind, ability) = match entry.kind {
         StackKind::Spell => (DecisionSourceKind::Spell, None),
         // CR 113.7a: a granted ability is described by its granting line.
@@ -556,6 +572,9 @@ fn trigger_candidate_source(
     let public_permanent = |facts: &ObjectBefore| {
         facts.zone == Zone::Battlefield && !facts.face_down && facts.exiled_face_down.is_none()
     };
+    if let Some((grant, index)) = trigger.ability.emblem_origin(txn) {
+        return emblem_description(txn, grant, index);
+    }
     let source = trigger.source?;
     let (oracle_id, object, ability) = match trigger.ability {
         EffectiveTriggerAbility::Rule { .. } => return None,
@@ -807,10 +826,21 @@ fn candidate_label(
                 source = describe(object, DecisionSourceKind::Spell, None);
                 "Turn face up".into()
             }
-            // CR 702.143a: the only exile-from-hand action is foretell.
+            // CR 702.62a, 702.143a: only the acting seat sees the hand action.
             Action::ExileFromHand { card } => {
                 source = describe(card, DecisionSourceKind::Spell, None);
-                "Foretell".into()
+                match txn
+                    .resolve_handle(viewer, card)
+                    .ok()
+                    .and_then(|id| txn.physical_definition(id.card).ok())
+                    .and_then(|definition| definition.hand_exile.as_ref())
+                    .map(|action| &action.exiled)
+                {
+                    Some(HandExiled::Foretold { .. }) => "Foretell",
+                    Some(HandExiled::WithCounters { .. }) => "Suspend",
+                    None => "Exile from hand",
+                }
+                .into()
             }
             Action::ActivateMana { object } => {
                 // A source with granted abilities is described whole.
@@ -905,6 +935,16 @@ fn candidate_label(
             (Zone::Stack, _) => "Put on the stack".into(),
         },
         Candidate::CreatureType { kind } => kind.name().into(),
+        Candidate::CounterKind { counter } => {
+            use mtg_contracts::kir::CounterKind;
+            match counter {
+                CounterKind::PlusOnePlusOne => "+1/+1".into(),
+                CounterKind::MinusOneMinusOne => "-1/-1".into(),
+                CounterKind::Named { name } => name.clone(),
+                CounterKind::Keyword { keyword } => format!("{keyword:?}"),
+                _ => format!("{counter:?}"),
+            }
+        }
         Candidate::CardType { kind } => kind.name().into(),
         Candidate::Instruction { index } => txn
             .instruction_option_label(*index)
@@ -1010,7 +1050,13 @@ fn frame_context(
         if task.has_library_choice() && labels.is_none() {
             return None;
         }
-        let instruction = if let Some(object) = candidate {
+        let instruction = if let (Reason::ChooseValue { .. }, Some(object)) = (reason, candidate) {
+            let handle = txn.handle_for(viewer, object).ok()?;
+            Some(DecisionInstruction {
+                source_block,
+                text: format!("Choose an option for {}.", handle.0),
+            })
+        } else if let Some(object) = candidate {
             let name = if task.publicly_reveals(object) {
                 txn.card_definition(object.card).ok()?.name.clone()
             } else {
