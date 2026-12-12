@@ -397,20 +397,7 @@ pub(crate) fn lower_static(
     use ast::StaticEffect as S;
     let one = match effect {
         S::EntersTapped(x) => {
-            let affects = if crate::references::names_source(&x.what) {
-                Scope::Source
-            } else if matches!(&*x.what, ast::ObjectRef::Each(_) | ast::ObjectRef::All(_)) {
-                match scope(&x.what, false) {
-                    Ok(Scope::Matching {
-                        filter,
-                        member: None,
-                        zone: kir::ZoneExpr::Battlefield,
-                    }) if kir::entry_tap_filter(&filter) => Scope::matching(filter),
-                    _ => return Err(gap("enters-tapped:source")),
-                }
-            } else {
-                return Err(gap("enters-tapped:source"));
-            };
+            let affects = entry_scope(&x.what, "enters-tapped:source")?;
             let condition = match (x.condition.as_deref(), x.condition_kind) {
                 (None, None) => None,
                 (Some(condition), Some(ast::SentenceConditionKind::Unless))
@@ -732,11 +719,19 @@ pub(crate) fn lower_static(
         S::EntersWithAbilities(_) => return Err(gap("enters-with-abilities")),
         S::UntapStepSuppression(x) => untap_step_skip(x)?,
         S::EntersWithCounters(x) => {
-            if !crate::references::names_source(&x.what)
-                || x.additional.is_some()
-                || x.bindings.is_some()
+            let affects = entry_scope(&x.what, "enters-with-counters:scope")?;
+            let own = affects == Scope::Source;
+            if own == x.additional.is_some() {
+                return Err(gap("enters-with-counters:additional"));
+            }
+            if !own
+                && (x.bindings.is_some()
+                    || x.multiplier.is_some()
+                    || x.condition.is_some()
+                    || x.condition_kind.is_some()
+                    || !matches!(*x.count, ast::Amount::Fixed(_)))
             {
-                return Err(gap("enters-with-counters"));
+                return Err(gap("enters-with-counters:additional-modifier"));
             }
             let condition = match (x.condition.as_deref(), x.condition_kind) {
                 (None, None) => None,
@@ -763,69 +758,76 @@ pub(crate) fn lower_static(
                 }
                 _ => return Err(gap("enters-with-counters:condition")),
             };
-            let kind = object_counter_kind(&x.counter.r#type)
-                .map_err(|_| gap("enters-with-counters:kind"))?;
-            if matches!(&*x.count, ast::Amount::X(_)) && x.multiplier.is_none() {
+            let kind = match x.counter.r#type.as_str() {
+                "loyalty" => kir::CounterKind::Loyalty,
+                name => object_counter_kind(name).map_err(|_| gap("enters-with-counters:kind"))?,
+            };
+            if !kir::entry_counter_kind(&kind, &affects) {
+                return Err(gap("enters-with-counters:kind"));
+            }
+            // CR 107.3: local definitions take precedence over an announced X.
+            let amount = if let Some(bindings) = &x.bindings {
+                let [binding] = bindings.as_slice() else {
+                    return Err(gap("enters-with-counters:bindings"));
+                };
+                if !matches!(*x.count, ast::Amount::X(_))
+                    || condition.is_some()
+                    || x.multiplier.is_some()
+                {
+                    return Err(gap("enters-with-counters:bindings"));
+                }
+                match binding.value.as_ref() {
+                    ast::Amount::Count(count) => entry_count(&count.of)?,
+                    stat @ (ast::Amount::AttributeExtremum(_) | ast::Amount::AttributeSum(_)) => {
+                        cost_amount(stat).map_err(|_| gap("enters-with-counters:stat"))?
+                    }
+                    _ => return Err(gap("enters-with-counters:bound-amount")),
+                }
+            } else if matches!(*x.count, ast::Amount::X(_)) && x.multiplier.is_none() {
                 return Ok(vec![ability(
                     Battlefield,
                     StaticEffect::EntersWithAnnouncedXCounters { kind },
                 )]);
-            }
-            let count = fixed_nonnegative(&x.count)?;
-            if count == Quantity::zero() {
-                return Err(gap("enters-with-counters:zero"));
-            }
-            let per = match x.multiplier.as_deref() {
-                None => None,
-                Some(ast::Amount::Count(amount)) => {
-                    // The account answers for the printed node, not a copy.
-                    if let Some(exclusion) = amount.of.other_than.as_deref()
-                        && !matches!(exclusion, ast::ObjectFilterOtherThan::ObjectRef(source)
-                            if crate::references::names_source(source))
-                    {
-                        return Err(gap("enters-with-counters:count-exclusion"));
-                    }
-                    let mut terms = (*amount.of).clone();
-                    if terms.other_than.take().is_some() {
-                        terms.other = Some(true);
-                    }
-                    let set = counted_set(&terms, None)?;
-                    // CR 400.7: a card entering from the counted graveyard is
-                    // not the entrant, so "other" there cannot exclude it.
-                    if terms.other == Some(true)
-                        && matches!(
-                            set,
-                            kir::SetExpr::Matching {
-                                zone: kir::ZoneExpr::Graveyards | kir::ZoneExpr::Graveyard { .. },
-                                ..
+            } else {
+                let count = fixed_nonnegative(&x.count)?;
+                if count == Quantity::zero() {
+                    return Err(gap("enters-with-counters:zero"));
+                }
+                match x.multiplier.as_deref() {
+                    None => Amount::Fixed { value: count },
+                    Some(ast::Amount::Count(amount)) => {
+                        let counted = entry_count(&amount.of)?;
+                        if count == Quantity::from(1) {
+                            counted
+                        } else {
+                            Amount::Times {
+                                factor: count,
+                                of: Box::new(counted),
                             }
-                        )
-                    {
-                        return Err(gap("enters-with-counters:graveyard-other"));
+                        }
                     }
-                    Some(set)
+                    Some(ast::Amount::KickerCount(amount))
+                        if crate::references::names_source(&amount.of) =>
+                    {
+                        return Ok(vec![ability(
+                            Battlefield,
+                            StaticEffect::EntersWithCostCounters {
+                                kind,
+                                count,
+                                identity: mtg_contracts::KICKER_COST.into(),
+                                per_payment: true,
+                            },
+                        )]);
+                    }
+                    Some(_) => return Err(gap("enters-with-counters:multiplier")),
                 }
-                Some(ast::Amount::KickerCount(amount))
-                    if crate::references::names_source(&amount.of) =>
-                {
-                    return Ok(vec![ability(
-                        Battlefield,
-                        StaticEffect::EntersWithCostCounters {
-                            kind,
-                            count,
-                            identity: mtg_contracts::KICKER_COST.into(),
-                            per_payment: true,
-                        },
-                    )]);
-                }
-                Some(_) => return Err(gap("enters-with-counters:multiplier")),
             };
             ability(
                 Battlefield,
                 StaticEffect::EntersWithCounters {
+                    affects,
                     kind,
-                    count,
-                    per,
+                    amount,
                     condition,
                 },
             )
@@ -1131,6 +1133,55 @@ fn additional_triggers(
         },
         None,
     ))
+}
+
+/// CR 614.12: the entrant's own rule or an existing permanent's filter.
+fn entry_scope(what: &ast::ObjectRef, reason: &str) -> Result<Scope, Failure> {
+    if crate::references::names_source(what) {
+        return Ok(Scope::Source);
+    }
+    if matches!(what, ast::ObjectRef::Each(_) | ast::ObjectRef::All(_))
+        && let Ok(Scope::Matching {
+            filter,
+            member: None,
+            zone: ZoneExpr::Battlefield,
+        }) = scope(what, false)
+        && kir::entry_tap_filter(&filter)
+    {
+        return Ok(Scope::matching(filter));
+    }
+    Err(gap(reason))
+}
+
+/// CR 400.7, 614.12: both a per-object multiplier and a defined X
+/// count the same objects as the permanent enters.
+fn entry_count(filter: &ast::ObjectFilter) -> Result<Amount, Failure> {
+    // The account answers for the printed node, not a copy.
+    if let Some(exclusion) = filter.other_than.as_deref()
+        && !matches!(exclusion, ast::ObjectFilterOtherThan::ObjectRef(source)
+            if crate::references::names_source(source))
+    {
+        return Err(gap("enters-with-counters:count-exclusion"));
+    }
+    let mut terms = filter.clone();
+    if terms.other_than.take().is_some() {
+        terms.other = Some(true);
+    }
+    let set = counted_set(&terms, None)?;
+    // CR 400.7: a card entering from the counted graveyard is
+    // not the entrant, so "other" there cannot exclude it.
+    if terms.other == Some(true)
+        && matches!(
+            set,
+            kir::SetExpr::Matching {
+                zone: kir::ZoneExpr::Graveyards | kir::ZoneExpr::Graveyard { .. },
+                ..
+            }
+        )
+    {
+        return Err(gap("enters-with-counters:graveyard-other"));
+    }
+    Ok(Amount::Count { set })
 }
 
 fn scope(what: &ast::ObjectRef, spell: bool) -> Result<Scope, Failure> {

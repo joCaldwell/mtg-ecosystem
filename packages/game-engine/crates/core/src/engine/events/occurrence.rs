@@ -99,11 +99,11 @@ fn apply_move(
         .owner;
     let prior = movement.prior.unwrap_or(txn);
     let intended_exile = destination == Zone::Exile;
-    let mut draft = (destination == Zone::Battlefield)
+    let draft = (destination == Zone::Battlefield)
         .then(|| move_draft(prior, &o, owner, destination, intent, &modifiers))
         .transpose()?;
     let settlement =
-        super::replacement::settle_move(prior, *object, destination, movement, draft.as_mut());
+        super::replacement::settle_move(prior, *object, destination, movement, draft.as_ref());
     let mut redirect = txn.defer_replacement(settlement)?;
     let mut destination = redirect
         .as_ref()
@@ -286,6 +286,7 @@ fn apply_move(
             &mut entering,
             None,
             exile_counters,
+            &BTreeMap::new(),
             timestamp,
         );
         for placed in txn.defer_replacement(placements)? {
