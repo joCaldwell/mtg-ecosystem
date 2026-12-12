@@ -266,14 +266,33 @@ impl<'d> CopiableValues<'d, '_> {
     /// keeps, its exceptions applied.
     pub(crate) fn changed_definition(&self) -> Definition {
         let mut definition = self.definition.clone();
-        change_characteristics(&mut definition.characteristics, self.changes);
-        change_keywords(&mut definition.keywords, self.changes);
+        change_definition(&mut definition, self.changes);
         definition
     }
 }
 
+/// CR 707.9a, 707.9b, 707.9d: `definition` with copy exceptions applied:
+/// its characteristics and keywords changed, and a characteristic-defining
+/// ability that defines the power and toughness an exception sets is not
+/// copied.
+pub(crate) fn change_definition(definition: &mut Definition, changes: &[CopyException]) {
+    change_characteristics(&mut definition.characteristics, changes);
+    change_keywords(&mut definition.keywords, changes);
+    if changes.iter().any(CopyException::sets_power_toughness) {
+        definition.static_abilities.retain(|ability| {
+            !matches!(
+                ability.effect,
+                mtg_contracts::kir::StaticEffect::DefinePowerToughness { .. }
+            )
+        });
+    }
+}
+
 /// CR 707.9b, 707.9d: added card types join the others in canonical order
-/// (as layer 4 adds them); removed supertypes are gone.
+/// (as layer 4 adds them); removed supertypes are gone; an added subtype
+/// joins only an object of its correlated card type (CR 205.3d), so it is
+/// read after the types; a set base power and toughness replace the
+/// copied ones.
 fn change_characteristics(characteristics: &mut Characteristics, changes: &[CopyException]) {
     for change in changes {
         if let CopyException::Types {
@@ -295,6 +314,25 @@ fn change_characteristics(characteristics: &mut Characteristics, changes: &[Copy
                     Supertype::Snow => characteristics.snow = false,
                 }
             }
+        }
+    }
+    for change in changes {
+        match change {
+            CopyException::Subtypes { add } => {
+                for subtype in add {
+                    if mtg_contracts::kir::subtype_card_type(subtype)
+                        .is_some_and(|kind| characteristics.has_type(kind))
+                        && !characteristics.subtypes.contains(subtype)
+                    {
+                        characteristics.subtypes.push(subtype.clone());
+                    }
+                }
+            }
+            CopyException::BasePowerToughness { power, toughness } => {
+                characteristics.power = Some(power.clone());
+                characteristics.toughness = Some(toughness.clone());
+            }
+            _ => {}
         }
     }
 }

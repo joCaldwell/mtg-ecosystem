@@ -403,7 +403,10 @@ impl Walk<'_, '_> {
                         }
                         // CR 707.9b: no resolving copy lowers a changed
                         // characteristic yet.
-                        CopyException::Types { .. } | CopyException::Keywords { .. } => {
+                        CopyException::Types { .. }
+                        | CopyException::Keywords { .. }
+                        | CopyException::Subtypes { .. }
+                        | CopyException::BasePowerToughness { .. } => {
                             return unaudited("copy exception: characteristics of a resolved copy");
                         }
                     }

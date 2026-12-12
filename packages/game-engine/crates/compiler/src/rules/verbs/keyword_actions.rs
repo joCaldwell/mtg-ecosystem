@@ -179,6 +179,7 @@ pub(super) fn once(cx: &mut StepCx<'_>, action: ast::EffectVariant52Action) -> k
                     count: Amount::fixed(1),
                     token: kir::TokenSpec::Copy {
                         original: kir::Ref::BoundVar { id: chosen.id() },
+                        exceptions: vec![],
                     },
                     tapped: false,
                 })),

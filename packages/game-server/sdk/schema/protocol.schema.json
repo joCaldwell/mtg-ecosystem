@@ -7689,6 +7689,49 @@
               "keywords"
             ],
             "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 707.9b, 205.3d: the copy also has these subtypes \"in addition\nto its other types\"; each joins only an object of its correlated\ncard type, so a type-defining ability is still copied (CR 707.9d).",
+            "properties": {
+              "add": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "exception": {
+                "const": "subtypes",
+                "type": "string"
+              }
+            },
+            "required": [
+              "exception",
+              "add"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 707.9b, 707.9d: the copy's base power and toughness are these\nconstants, and a characteristic-defining ability of the original\nthat defines them is not copied.",
+            "properties": {
+              "exception": {
+                "const": "base_power_toughness",
+                "type": "string"
+              },
+              "power": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "toughness": {
+                "$ref": "#/definitions/ExactQuantity"
+              }
+            },
+            "required": [
+              "exception",
+              "power",
+              "toughness"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -16184,8 +16227,14 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 111.1, 707.2: a token that's a copy of one token on the\nbattlefield, read as the step is performed. Its copiable values\nare the original's definition; counters, status and other\neffects are not copied. An original that has left is not copied\n(CR 608.2b).",
+            "description": "CR 111.1, 707.2: a token that's a copy of the object `original`\nnames on the battlefield, read once as the step is performed, or\nas it last existed once it has left (CR 400.7, 608.2h). Its\ncopiable values are the original's, with `exceptions` (CR 707.9);\ncounters, status and other effects are not copied.",
             "properties": {
+              "exceptions": {
+                "items": {
+                  "$ref": "#/definitions/CopyException"
+                },
+                "type": "array"
+              },
               "original": {
                 "$ref": "#/definitions/Ref"
               },
@@ -25835,6 +25884,49 @@
             "required": [
               "exception",
               "keywords"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 707.9b, 205.3d: the copy also has these subtypes \"in addition\nto its other types\"; each joins only an object of its correlated\ncard type, so a type-defining ability is still copied (CR 707.9d).",
+            "properties": {
+              "add": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "exception": {
+                "const": "subtypes",
+                "type": "string"
+              }
+            },
+            "required": [
+              "exception",
+              "add"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 707.9b, 707.9d: the copy's base power and toughness are these\nconstants, and a characteristic-defining ability of the original\nthat defines them is not copied.",
+            "properties": {
+              "exception": {
+                "const": "base_power_toughness",
+                "type": "string"
+              },
+              "power": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "toughness": {
+                "$ref": "#/definitions/ExactQuantity"
+              }
+            },
+            "required": [
+              "exception",
+              "power",
+              "toughness"
             ],
             "type": "object"
           }
@@ -36556,8 +36648,14 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 111.1, 707.2: a token that's a copy of one token on the\nbattlefield, read as the step is performed. Its copiable values\nare the original's definition; counters, status and other\neffects are not copied. An original that has left is not copied\n(CR 608.2b).",
+            "description": "CR 111.1, 707.2: a token that's a copy of the object `original`\nnames on the battlefield, read once as the step is performed, or\nas it last existed once it has left (CR 400.7, 608.2h). Its\ncopiable values are the original's, with `exceptions` (CR 707.9);\ncounters, status and other effects are not copied.",
             "properties": {
+              "exceptions": {
+                "items": {
+                  "$ref": "#/definitions/CopyException"
+                },
+                "type": "array"
+              },
               "original": {
                 "$ref": "#/definitions/Ref"
               },
@@ -44664,6 +44762,49 @@
             "required": [
               "exception",
               "keywords"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 707.9b, 205.3d: the copy also has these subtypes \"in addition\nto its other types\"; each joins only an object of its correlated\ncard type, so a type-defining ability is still copied (CR 707.9d).",
+            "properties": {
+              "add": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "exception": {
+                "const": "subtypes",
+                "type": "string"
+              }
+            },
+            "required": [
+              "exception",
+              "add"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 707.9b, 707.9d: the copy's base power and toughness are these\nconstants, and a characteristic-defining ability of the original\nthat defines them is not copied.",
+            "properties": {
+              "exception": {
+                "const": "base_power_toughness",
+                "type": "string"
+              },
+              "power": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "toughness": {
+                "$ref": "#/definitions/ExactQuantity"
+              }
+            },
+            "required": [
+              "exception",
+              "power",
+              "toughness"
             ],
             "type": "object"
           }
@@ -55448,8 +55589,14 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 111.1, 707.2: a token that's a copy of one token on the\nbattlefield, read as the step is performed. Its copiable values\nare the original's definition; counters, status and other\neffects are not copied. An original that has left is not copied\n(CR 608.2b).",
+            "description": "CR 111.1, 707.2: a token that's a copy of the object `original`\nnames on the battlefield, read once as the step is performed, or\nas it last existed once it has left (CR 400.7, 608.2h). Its\ncopiable values are the original's, with `exceptions` (CR 707.9);\ncounters, status and other effects are not copied.",
             "properties": {
+              "exceptions": {
+                "items": {
+                  "$ref": "#/definitions/CopyException"
+                },
+                "type": "array"
+              },
               "original": {
                 "$ref": "#/definitions/Ref"
               },

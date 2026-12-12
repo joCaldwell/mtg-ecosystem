@@ -327,12 +327,16 @@ pub enum TokenSpec {
     /// CR 111.3-111.4, 111.10: a token with exactly this recipe's
     /// characteristics; a predefined token's row, as its effect modified it.
     Recipe(TokenRecipe),
-    /// CR 111.1, 707.2: a token that's a copy of one token on the
-    /// battlefield, read as the step is performed. Its copiable values
-    /// are the original's definition; counters, status and other
-    /// effects are not copied. An original that has left is not copied
-    /// (CR 608.2b).
-    Copy { original: Ref },
+    /// CR 111.1, 707.2: a token that's a copy of the object `original`
+    /// names on the battlefield, read once as the step is performed, or
+    /// as it last existed once it has left (CR 400.7, 608.2h). Its
+    /// copiable values are the original's, with `exceptions` (CR 707.9);
+    /// counters, status and other effects are not copied.
+    Copy {
+        original: Ref,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        exceptions: Vec<CopyException>,
+    },
 }
 
 impl TokenSpec {
@@ -487,6 +491,17 @@ pub enum CopyException {
     },
     /// CR 707.9a: the copy also has these keyword abilities.
     Keywords { keywords: Vec<KeywordAbility> },
+    /// CR 707.9b, 205.3d: the copy also has these subtypes "in addition
+    /// to its other types"; each joins only an object of its correlated
+    /// card type, so a type-defining ability is still copied (CR 707.9d).
+    Subtypes { add: Vec<String> },
+    /// CR 707.9b, 707.9d: the copy's base power and toughness are these
+    /// constants, and a characteristic-defining ability of the original
+    /// that defines them is not copied.
+    BasePowerToughness {
+        power: Quantity,
+        toughness: Quantity,
+    },
 }
 
 impl CopyException {
@@ -507,7 +522,23 @@ impl CopyException {
                         .all(|kind| !matches!(kind, CardKind::Instant | CardKind::Sorcery))
             }
             Self::Keywords { keywords } => crate::supported_temporary_keywords(keywords),
+            Self::Subtypes { add } => {
+                !add.is_empty()
+                    && add.iter().enumerate().all(|(i, subtype)| {
+                        super::subtype_card_type(subtype).is_some() && !add[..i].contains(subtype)
+                    })
+            }
+            Self::BasePowerToughness { power, toughness } => {
+                !power.is_negative() && !toughness.is_negative()
+            }
         }
+    }
+
+    /// CR 707.9d: whether this exception sets the copy's power and
+    /// toughness, so the original's defining ability for them is not
+    /// copied.
+    pub fn sets_power_toughness(&self) -> bool {
+        matches!(self, Self::BasePowerToughness { .. })
     }
 }
 

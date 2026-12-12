@@ -4,6 +4,7 @@ use mtg_contracts::kir::{Amount, Verb};
 use mtg_core::testkit::*;
 use mtg_witness::{check, exec, record, run, setup};
 
+mod copies;
 mod predefined;
 
 const RAPACIOUS_DRAGON: &str = record!("0944ec2e-1dd9-459f-8f1d-667242cf52fe");

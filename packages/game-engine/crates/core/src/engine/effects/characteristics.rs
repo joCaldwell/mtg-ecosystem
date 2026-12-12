@@ -407,7 +407,22 @@ fn characteristic_power_toughness(
     let Ok(source) = txn.current(object) else {
         return Ok(());
     };
-    txn.defined_power_toughness(source, txn.copiable_definition(object)?, c)
+    let definition = txn.copiable_definition(object)?;
+    // CR 707.9d: a copy exception that sets the base power and toughness
+    // leaves the original's defining ability uncopied.
+    if definition
+        .static_abilities
+        .iter()
+        .any(|ability| matches!(ability.effect, StaticEffect::DefinePowerToughness { .. }))
+        && txn
+            .copiable_values(CopiableView::Live(object))?
+            .changes
+            .iter()
+            .any(mtg_contracts::kir::CopyException::sets_power_toughness)
+    {
+        return Ok(());
+    }
+    txn.defined_power_toughness(source, definition, c)
 }
 
 fn defined_power_toughness(

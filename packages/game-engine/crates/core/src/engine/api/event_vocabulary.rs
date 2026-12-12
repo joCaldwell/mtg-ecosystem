@@ -9,8 +9,14 @@ pub enum TokenCreationSpec {
     Recipe {
         token: Box<mtg_contracts::TokenRecipe>,
     },
-    /// CR 707.2: read the chosen token's copiable values.
-    Copy { original: ObjectId },
+    /// CR 707.2, 707.9: read the original's copiable values, with the
+    /// recipe's exceptions (the resolving node's `Copy` recipe, checked by
+    /// the batch).
+    Copy {
+        original: ObjectId,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        exceptions: Vec<mtg_contracts::kir::CopyException>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -778,7 +778,7 @@ fn access(
             let mut reads = BTreeSet::from([FactKey::TokenAllocation]);
             // CR 707.2, 608.2h: a present original's row; a departed source
             // is read from its stack entry's kept facts, not a card row.
-            if let TokenCreationSpec::Copy { original } = spec
+            if let TokenCreationSpec::Copy { original, .. } = spec
                 && game.is_battlefield_object(*original)
             {
                 reads.insert(FactKey::Object(original.card));

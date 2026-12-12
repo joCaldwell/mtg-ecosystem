@@ -39,8 +39,17 @@ impl VerbDesc for Tokens {
                             walk.amount(stat)?;
                         }
                     }
-                    TokenSpec::Copy { original } => {
+                    TokenSpec::Copy {
+                        original,
+                        exceptions,
+                    } => {
                         walk.expect(original, &[RefKind::Object, RefKind::Pool], "copy original")?;
+                        // CR 707.9b: each exception changes a characteristic
+                        // the token keeps; "this ability" (CR 707.9a) is a
+                        // resolving copy's alone.
+                        if !exceptions.iter().all(CopyException::valid_change) {
+                            return Err(KirError::Type("token copy exception".into()));
+                        }
                     }
                 }
                 walk.player(controller)?;
@@ -153,7 +162,7 @@ impl Walk<'_, '_> {
             player if player.is_group() => self.audit_evaluated_player(player)?,
             _ => return unaudited("token controller"),
         }
-        if let TokenSpec::Copy { original } = token {
+        if let TokenSpec::Copy { original, .. } = token {
             self.copied_original(original)?;
             if !you {
                 return unaudited("token copy controller");
@@ -201,12 +210,14 @@ impl Walk<'_, '_> {
 
     /// CR 111.1, 707.2, 608.2b: the original is a battlefield permanent the
     /// step reads as it is performed: an announced battlefield-permanent
-    /// target, the object an enclosing battlefield choice named, or the
-    /// source of an activated or triggered ability that functions on the
-    /// battlefield (CR 113.6), read as it last existed once it has left (CR
-    /// 608.2h), including a source that left as its leaves-the-battlefield
-    /// trigger looked back (CR 603.10a). Which capability it needs is
-    /// [`copy_original`]'s answer.
+    /// target, the object an enclosing battlefield choice named, or an
+    /// object a reference of an activated or triggered ability that
+    /// functions on the battlefield (CR 113.6) names there: its source, the
+    /// permanent it is attached to (CR 301.5, 303.4), or its event's
+    /// battlefield object (CR 603.2). A referenced original is read as it
+    /// last existed once it has left (CR 400.7, 608.2h), including a source
+    /// that left as its leaves-the-battlefield trigger looked back (CR
+    /// 603.10a). Which capability it needs is [`copy_original`]'s answer.
     fn copied_original(&self, original: &Ref) -> Result<CopyOriginal, KirError> {
         let proof = match original {
             Ref::BoundVar { id } => self
@@ -222,11 +233,20 @@ impl Walk<'_, '_> {
                     .get(*slot as usize)
                     .and_then(|target| copy_original(OriginalDomain::Target(target)))
             }
-            Ref::Source
+            Ref::Source | Ref::AttachedTo
                 if matches!(self.env.context, Context::Activated | Context::Triggered)
                     && self.env.source_zone == FunctioningZone::Battlefield =>
             {
-                copy_original(OriginalDomain::Source)
+                copy_original(OriginalDomain::Reference)
+            }
+            Ref::EventObject { role }
+                if self.env.context == Context::Triggered
+                    && self.env.source_zone == FunctioningZone::Battlefield
+                    && self.env.event.is_some_and(|event| {
+                        event.pattern().supplies_battlefield_object(*role)
+                    }) =>
+            {
+                copy_original(OriginalDomain::Reference)
             }
             _ => None,
         };
@@ -244,8 +264,9 @@ pub(crate) enum OriginalDomain<'a> {
     Target(&'a TargetSpec),
     /// The set an enclosing object choice binds from.
     Chosen(&'a SetExpr),
-    /// The ability's own battlefield source (CR 113.7a, 608.2h).
-    Source,
+    /// An object a reference of a battlefield ability names there: its
+    /// source, host or event object (CR 113.7a, 608.2h).
+    Reference,
 }
 
 /// What a token copy's original is proved to be (CR 707.2).
@@ -255,7 +276,7 @@ pub(crate) enum CopyOriginal {
     /// whose definition is its whole set of copiable values.
     Token,
     /// Any battlefield permanent: double-faced, face down or a nontoken
-    /// (CR 707.8a, 708.2), or an ability's source as it last existed.
+    /// (CR 707.8a, 708.2), or a referenced object as it last existed.
     Permanent,
 }
 
@@ -289,7 +310,7 @@ pub(crate) fn copy_original(domain: OriginalDomain<'_>) -> Option<CopyOriginal> 
         } else {
             CopyOriginal::Permanent
         }),
-        OriginalDomain::Source => Some(CopyOriginal::Permanent),
+        OriginalDomain::Reference => Some(CopyOriginal::Permanent),
         _ => None,
     }
 }
@@ -303,7 +324,7 @@ pub(crate) fn copy_capabilities(
 ) {
     visit_verbs(node, &mut |verb| {
         let Verb::CreateTokens {
-            token: TokenSpec::Copy { original },
+            token: TokenSpec::Copy { original, .. },
             ..
         } = verb
         else {
@@ -333,7 +354,9 @@ pub(crate) fn copy_capabilities(
                 }
                 return;
             }
-            Ref::Source => Some(OriginalDomain::Source),
+            Ref::Source | Ref::AttachedTo | Ref::EventObject { .. } => {
+                Some(OriginalDomain::Reference)
+            }
             _ => None,
         };
         insert(domain, out);

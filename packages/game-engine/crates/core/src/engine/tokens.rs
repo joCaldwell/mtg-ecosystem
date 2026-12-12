@@ -244,6 +244,82 @@ pub(super) fn matches_origin_recipe(
     origin_recipe(program, origin).is_some_and(|recipe| recipe.made(created))
 }
 
+/// CR 707.9, 111.1: the exceptions a token copy's own recipe made it with,
+/// re-derived from the `Copy` recipe at its origin (none is saved): the
+/// one that turns `base`, the copied values, into the token's definition,
+/// else the first, which restore then refuses as a different definition.
+/// A token with no origin recipe has none.
+pub(super) fn own_copy_exceptions(
+    txn: &RulesTxn,
+    id: CardId,
+    token: &TokenIdentity,
+    base: &Definition,
+) -> Result<Vec<mtg_contracts::kir::CopyException>, String> {
+    let mut candidates = origin_copy_exceptions(txn, token)?;
+    let at = candidates
+        .iter()
+        .position(|exceptions| {
+            let mut definition = base.clone();
+            copiable_identity::change_definition(&mut definition, exceptions);
+            token_copy_definition(&definition, id) == token.definition
+        })
+        .unwrap_or(0);
+    Ok(if candidates.is_empty() {
+        vec![]
+    } else {
+        candidates.swap_remove(at)
+    })
+}
+
+/// The distinct exception lists of the `Copy` recipes a token's origin
+/// addresses in its creator's programs.
+fn origin_copy_exceptions(
+    txn: &RulesTxn,
+    token: &TokenIdentity,
+) -> Result<Vec<Vec<mtg_contracts::kir::CopyException>>, String> {
+    let mut candidates = Vec::new();
+    if let Some(origin) = token.origin.as_ref() {
+        creator_program_holds(txn, Some(origin), &mut |program| {
+            if let Some(TokenSpec::Copy { exceptions, .. }) = origin_recipe(program, origin)
+                && !candidates.contains(exceptions)
+            {
+                candidates.push(exceptions.clone());
+            }
+            false
+        })?;
+    }
+    Ok(candidates)
+}
+
+/// CR 707.9: every exception a token copy's values carry, for display: the
+/// copy effect its original had (CR 707.9b, 707.3) and its own recipe's.
+pub(super) fn token_copy_exceptions(
+    txn: &RulesTxn,
+    id: CardId,
+    token: &TokenIdentity,
+) -> Result<Vec<mtg_contracts::kir::CopyException>, String> {
+    let TokenTemplate::TokenCopy {
+        original,
+        original_face_down,
+        original_copy,
+        ..
+    } = &token.spec
+    else {
+        return Ok(vec![]);
+    };
+    let mut exceptions = token.spec.copy_exceptions().to_vec();
+    if origin_copy_exceptions(txn, token)?
+        .iter()
+        .any(|candidate| !candidate.is_empty())
+    {
+        let base = txn
+            .copied_definition(*original, *original_face_down, original_copy.as_ref())?
+            .changed_definition();
+        exceptions.extend(own_copy_exceptions(txn, id, token, &base)?);
+    }
+    Ok(exceptions)
+}
+
 // CR 707.2: the immutable definition excludes counters, marked damage,
 // temporary characteristics, controller and status.
 pub(super) fn token_copy_definition(original: &Definition, id: CardId) -> Definition {
@@ -271,23 +347,34 @@ fn token_copy_view(txn: &RulesTxn, original: ObjectId) -> Result<TokenCopyView, 
             txn.effective_copy(live).cloned(),
         );
     }
+    // CR 608.2h, 603.10a: the resolving source's kept facts, or any other
+    // original's last appearance on the battlefield, never the object it
+    // became (CR 400.7).
     let entry = txn.entry(txn.kernel_root()?.stack_id)?;
-    if entry.source_id()? != original {
-        return Err("token copy original is neither present nor the resolving source".into());
-    }
-    let facts = txn.source_facts(entry)?;
-    if facts.object != original {
-        return Err("token copy source facts name another object".into());
-    }
+    let (transforms, face_down, copy) = if entry.source_id()? == original {
+        let facts = txn.source_facts(entry)?;
+        if facts.object != original {
+            return Err("token copy source facts name another object".into());
+        }
+        (facts.transforms, facts.face_down, facts.copy)
+    } else {
+        let last = txn
+            .state
+            .rules
+            .history
+            .departed_object(original)
+            .ok_or("token copy original has no last known battlefield facts")?;
+        (last.transforms, last.face_down, last.copy.clone())
+    };
     view(
         txn.copiable_values(CopiableView::Fact {
             source: original,
-            transforms: facts.transforms,
-            face_down: facts.face_down,
-            copy: facts.copy.as_ref(),
+            transforms,
+            face_down,
+            copy: copy.as_ref(),
         })?,
-        facts.face_down,
-        facts.copy.clone(),
+        face_down,
+        copy.clone(),
     )
 }
 
@@ -325,11 +412,10 @@ pub(super) fn creator_program_holds(
 impl RulesTxn {
     /// CR 707.2, 608.2b, 608.2h, 400.7: what a token copy's original is
     /// read as, and whether it was face down. A present battlefield
-    /// permanent is read as it is now. The only other original a copy is
-    /// authorized for is the resolving ability's own source
-    /// (`commit_batch_inner`), read from the facts its stack entry keeps:
-    /// the source's departure, phasing out or a new incarnation leaves
-    /// those facts, never a later object.
+    /// permanent is read as it is now. A departed resolving source is read
+    /// from the facts its stack entry keeps, and any other departed original
+    /// as it last existed on the battlefield: a departure, phasing out or a
+    /// new incarnation leaves those facts, never a later object.
     #[inline]
     pub(super) fn token_copy_view(&self, original: ObjectId) -> Result<TokenCopyView, String> {
         token_copy_view(self, original)
@@ -795,7 +881,7 @@ fn create_evaluated_tokens(
     // created, in the same batch, as for a moved card. A trial creation asks
     // the questions; the batch applies exactly those answers.
     let trial = match &spec {
-        TokenCreationSpec::Copy { original }
+        TokenCreationSpec::Copy { original, .. }
             if txn.token_copy_view(*original).and_then(|view| {
                 Ok(RulesTxn::printed_entry_choice(
                     view.definition
@@ -938,10 +1024,10 @@ fn apply_token_creation(
         return Err("invalid token creator or count".into());
     }
     let (original, token) = match spec {
-        // CR 707.2: any present battlefield permanent, or the resolving
-        // ability's departed source (`token_copy_view`); which face is up,
-        // or whether it is face down, is `copiable_values`' question.
-        TokenCreationSpec::Copy { original } => (Some(*original), None),
+        // CR 707.2: any present battlefield permanent, or a departed one's
+        // last known facts (`token_copy_view`); which face is up, or
+        // whether it is face down, is `copiable_values`' question.
+        TokenCreationSpec::Copy { original, .. } => (Some(*original), None),
         TokenCreationSpec::Recipe { token } => {
             token.validate()?;
             if !token.evaluated() {
@@ -975,11 +1061,15 @@ fn apply_token_creation(
 
     // CR 707.2, 707.8a, 708.2: a copy takes its original's copiable values
     // and enters with the same face up, or face up with the face-down values
-    // of a face-down original. Any other token is face up on its front and
-    // has only its recipe's values (CR 111.3-4), so its creator is not read.
+    // of a face-down original; CR 707.9: its recipe's exceptions change
+    // them. Any other token is face up on its front and has only its
+    // recipe's values (CR 111.3-4), so its creator is not read.
     let (base, face, original_face_down, original_copy, copied_oracle_id) = match original {
         Some(original) => {
-            let view = txn.token_copy_view(original)?;
+            let mut view = txn.token_copy_view(original)?;
+            if let TokenCreationSpec::Copy { exceptions, .. } = spec {
+                copiable_identity::change_definition(&mut view.definition, exceptions);
+            }
             (
                 Some(view.definition),
                 view.face,
@@ -995,7 +1085,7 @@ fn apply_token_creation(
     for _ in 0..total {
         let card = txn.next_token_card()?;
         let (spec, definition) = match spec {
-            TokenCreationSpec::Copy { original } => (
+            TokenCreationSpec::Copy { original, .. } => (
                 TokenTemplate::TokenCopy {
                     original: *original,
                     original_face_down,
@@ -1226,7 +1316,12 @@ fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
                     if *copied_oracle_id != txn.copied_oracle_id(&copied)? {
                         return Err("snapshot token copy provenance invariant".into());
                     }
-                    token_copy_definition(&copied.changed_definition(), *id)
+                    // CR 707.9: and changed by the exceptions of the recipe
+                    // at its origin, which no snapshot field restates.
+                    let mut base = copied.changed_definition();
+                    let exceptions = own_copy_exceptions(txn, *id, t, &base)?;
+                    copiable_identity::change_definition(&mut base, &exceptions);
+                    token_copy_definition(&base, *id)
                 }
                 TokenTemplate::SpellCopy {
                     original,

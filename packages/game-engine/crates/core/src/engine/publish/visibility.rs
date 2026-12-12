@@ -1856,15 +1856,14 @@ fn object_core(
             .get(&object.id.card)
             .and_then(|copy| copy.spec.copied_oracle_id().map(str::to_owned))
     };
+    // CR 707.9: a copy effect's exceptions, or a token copy's inherited
+    // and own ones.
     let copy_exceptions = match txn.effective_copy(object) {
         Some(copy) => copy.changes().to_vec(),
-        None => txn
-            .state
-            .rules
-            .tokens
-            .get(&object.id.card)
-            .map(|token| token.spec.copy_exceptions().to_vec())
-            .unwrap_or_default(),
+        None => match txn.state.rules.tokens.get(&object.id.card) {
+            Some(token) => tokens::token_copy_exceptions(txn, object.id.card, token)?,
+            None => vec![],
+        },
     };
     Ok(ObjectCore {
         copy_exceptions,

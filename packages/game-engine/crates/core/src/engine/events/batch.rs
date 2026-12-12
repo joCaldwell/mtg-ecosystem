@@ -345,7 +345,7 @@ fn facts(
                 // incarnation. A departed source is read from its kept facts
                 // (CR 608.2h) and is no longer an object this event affects.
                 // A recipe belongs to the invocation even after its source leaves.
-                if let TokenCreationSpec::Copy { original } = spec
+                if let TokenCreationSpec::Copy { original, .. } = spec
                     && txn.is_battlefield_object(*original)
                 {
                     objects.insert(*original);
@@ -912,16 +912,17 @@ fn commit_batch_inner(
             }
         )
     }) {
-        // CR 111.1, 707.2: a copy is created only by a resolving
+        // CR 111.1, 707.2, 707.9: a copy is created only by a resolving
         // instruction whose node holds a `Copy` recipe with this event's
-        // count and entry, for its controller. CR 119.4, 614.12a: only the
-        // life its controller pays as it enters precedes it.
+        // count, entry and exceptions, for its controller. CR 119.4,
+        // 614.12a: only the life its controller pays as it enters precedes
+        // it.
         let Some((
             ProposedEvent::CreateTokens {
                 controller,
                 source,
                 count,
-                spec: TokenCreationSpec::Copy { .. },
+                spec: TokenCreationSpec::Copy { exceptions, .. },
                 tapped,
             },
             payments,
@@ -945,8 +946,13 @@ fn commit_batch_inner(
                     mtg_contracts::kir::Verb::CreateTokens {
                         count: mtg_contracts::kir::Amount::Fixed { value },
                         tapped: recipe_tapped,
+                        token: mtg_contracts::kir::TokenSpec::Copy {
+                            exceptions: recipe_exceptions,
+                            ..
+                        },
                         ..
                     } if *value == proposed && recipe_tapped == tapped
+                        && recipe_exceptions == exceptions
                 )
         }) {
             return Err("copy creation requires a token copy recipe".into());
