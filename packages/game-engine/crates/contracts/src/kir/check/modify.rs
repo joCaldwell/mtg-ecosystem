@@ -112,7 +112,7 @@ impl VerbDesc for Modify {
                         ],
                         "object",
                     )?;
-                } else if matches!(Shape::of(changes), Shape::Setter | Shape::Grant(_)) {
+                } else if matches!(Shape::of(changes), Shape::Setter | Shape::Grant) {
                     walk.battlefield_recipient(what)?;
                 } else {
                     walk.set(what)?;
@@ -522,6 +522,27 @@ impl Walk<'_, '_> {
 }
 
 impl Walk<'_, '_> {
+    /// CR 400.7, 611.2c: capture the incarnation named by the trigger.
+    /// Every alternative must supply a battlefield object in that role.
+    fn audit_continuous_event_object(&self, role: EventObjectRole) -> Result<Tiers, KirError> {
+        if matches!(
+            role,
+            EventObjectRole::Entered
+                | EventObjectRole::Attacked
+                | EventObjectRole::CombatCounterpart
+                | EventObjectRole::AbilitySource
+                | EventObjectRole::Damaged
+        ) && self
+            .env
+            .event
+            .is_some_and(|event| event.pattern().supplies_battlefield_object(role))
+        {
+            Ok(Tiers::EXECUTES)
+        } else {
+            unaudited("continuous event object zone")
+        }
+    }
+
     /// CR 611.2a-c, 613: one resolving continuous effect. Each
     /// [`ContinuousKind`] keeps its own recipient rule and lasts as
     /// [`ContinuousKind::admits_until`] says:
@@ -536,23 +557,6 @@ impl Walk<'_, '_> {
         until: &Until,
     ) -> Result<Tiers, KirError> {
         self.audit_continuous_source(what)?;
-        // CR 400.7, 611.2c: an event object is captured as the battlefield
-        // incarnation its event names. An object that died, was cast or
-        // left, or a damage source that may be a spell, is not one.
-        if let SetExpr::One {
-            object: Ref::EventObject { role },
-        } = what
-            && !matches!(
-                role,
-                EventObjectRole::Entered
-                    | EventObjectRole::Attacked
-                    | EventObjectRole::CombatCounterpart
-                    | EventObjectRole::AbilitySource
-                    | EventObjectRole::Damaged
-            )
-        {
-            return unaudited("continuous event object zone");
-        }
         if changes
             .iter()
             .enumerate()
@@ -606,11 +610,11 @@ impl Walk<'_, '_> {
                     _ => tiers.meet(Tiers::EXECUTES),
                 })
             }
-            Shape::Grant(keywords) => {
+            Shape::Grant => {
                 if let Until::AsLongAs { cond } = until {
                     self.audit_grant_bound(cond, what)?;
                 }
-                self.audit_temporary_grant(what, keywords)
+                self.audit_temporary_grant(what, changes)
             }
             Shape::Setter => self
                 .audit_characteristic_set(what, changes, until)
@@ -873,13 +877,13 @@ impl Walk<'_, '_> {
     /// [`ContinuousKind::admits_until`] says, on the
     /// source of an ability that functions on the battlefield (the
     /// incarnation it names, CR 400.7), one announced permanent, the
-    /// source's host or a checked board set. The keyword's own rules govern
-    /// its operation (CR 702).
-    fn audit_temporary_grant(
-        &self,
-        what: &SetExpr,
-        keywords: &[KeywordAbility],
-    ) -> Result<Tiers, KirError> {
+    /// source's host, a trigger's permanent or a checked board set.
+    /// The keyword's own rules govern its operation (CR 702).
+    fn audit_temporary_grant(&self, what: &SetExpr, changes: &[Change]) -> Result<Tiers, KirError> {
+        let (keywords, quotes): (&[KeywordAbility], _) = match changes {
+            [Change::AddKeywords { keywords }, rest @ ..] => (keywords, rest),
+            _ => (&[], changes),
+        };
         // CR 113.6, 611.2c, 702.62a: only abilities functioning in
         // exile and markers read there can affect a live exiled result.
         if matches!(
@@ -911,14 +915,17 @@ impl Walk<'_, '_> {
             {
                 Ok(Tiers::EXECUTES)
             }
-            // CR 301.5f, 303.4m, 702.122b: the host or the paid ability's permanent.
+            // CR 301.5f, 303.4m: the source's host.
             SetExpr::One {
-                object:
-                    Ref::AttachedTo
-                    | Ref::EventObject {
-                        role: EventObjectRole::AbilitySource,
-                    },
+                object: Ref::AttachedTo,
             } => Ok(Tiers::EXECUTES),
+            // CR 702.122b: quoted abilities remain restricted to the
+            // permanent whose ability was paid for.
+            SetExpr::One {
+                object: Ref::EventObject { role },
+            } if quotes.is_empty() || *role == EventObjectRole::AbilitySource => {
+                self.audit_continuous_event_object(*role)
+            }
             // CR 608.2b: each announced permanent still legal as the effect
             // begins ("each gain double strike").
             SetExpr::Targets { slots } => {
@@ -1293,11 +1300,9 @@ impl Walk<'_, '_> {
                 SetExpr::One {
                     object: Ref::AttachedTo,
                 } => Ok(Tiers::EXECUTES),
-                // CR 702.83a, 603.10: the creature an attack event names
-                // ("that creature"), bound to the exact declared incarnation.
                 SetExpr::One {
-                    object: Ref::EventObject { .. },
-                } => Ok(Tiers::EXECUTES),
+                    object: Ref::EventObject { role },
+                } => self.audit_continuous_event_object(*role),
                 SetExpr::One {
                     object: Ref::Target { slot },
                 } => match permanent_target(*slot)? {
@@ -1411,11 +1416,9 @@ impl Walk<'_, '_> {
             SetExpr::One {
                 object: Ref::AttachedTo,
             } => Ok(Tiers::EXECUTES),
-            // CR 603.2, 608.2c, 608.2h: the creature an attack event names,
-            // bound to the exact declared incarnation.
             SetExpr::One {
-                object: Ref::EventObject { .. },
-            } => Ok(Tiers::EXECUTES),
+                object: Ref::EventObject { role },
+            } => self.audit_continuous_event_object(*role),
             SetExpr::One {
                 object: Ref::Target { slot },
             } if matches!(
@@ -1442,7 +1445,7 @@ impl Walk<'_, '_> {
 enum Shape<'a> {
     Control(&'a PlayerExpr),
     Pump(&'a Amount, &'a Amount),
-    Grant(&'a [KeywordAbility]),
+    Grant,
     Setter,
 }
 
@@ -1453,10 +1456,7 @@ impl<'a> Shape<'a> {
         match changes {
             [Change::Controller { player }] => Self::Control(player),
             [Change::PowerToughness { power, toughness }] => Self::Pump(power, toughness),
-            [Change::AddKeywords { keywords }, ..] if ContinuousKind::grants(changes) => {
-                Self::Grant(keywords)
-            }
-            _ if ContinuousKind::grants(changes) => Self::Grant(&[]),
+            _ if ContinuousKind::grants(changes) => Self::Grant,
             _ => Self::Setter,
         }
     }
@@ -1503,7 +1503,7 @@ fn capabilities(what: &SetExpr, changes: &[Change], until: &Until, out: &mut BTr
         }
         // CR 611.2a-b: a pump or grant that outlives its turn names the
         // lasting resolved-characteristics surface.
-        (Shape::Pump(..) | Shape::Grant(_), _) if *until != Until::EndOfTurn => {
+        (Shape::Pump(..) | Shape::Grant, _) if *until != Until::EndOfTurn => {
             out.insert(Capability::ResolvedCharacteristicsV1);
         }
         (Shape::Pump(power, toughness), _)
@@ -1524,7 +1524,7 @@ fn capabilities(what: &SetExpr, changes: &[Change], until: &Until, out: &mut BTr
             out.insert(Capability::BoardWipesV1);
         }
         (
-            Shape::Grant(_),
+            Shape::Grant,
             SetExpr::One {
                 object: Ref::Source,
             },

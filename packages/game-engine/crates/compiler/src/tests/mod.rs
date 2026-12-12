@@ -32,13 +32,13 @@ fn single_record_cut_integrity_and_cast_filter_audit() {
             CompileResult::Lowered { .. }
         ));
     }
-    // KIR the checker refuses (a granted trigger's keyword grant on an
-    // unaudited object) never lowers.
-    let fist =
-        include_str!("../../../../tests/fixtures/cards/cdaefc96-4560-43bb-9514-bf87657bd481.json");
-    assert!(!matches!(
-        compile(CURRENT, fist),
-        CompileResult::Lowered { .. }
+    // Admission must check the mana ability's computed amount even when
+    // the definition's shape is valid.
+    let nardole =
+        include_str!("../../../../tests/fixtures/cards/81c515b7-9174-4b34-ad07-4144e3dbaaac.json");
+    assert!(matches!(
+        compile(CURRENT, nardole),
+        CompileResult::Unsupported { .. }
     ));
     let bad_hdr = CURRENT.replace("\"schemaVersion\":5", "\"schemaVersion\":3");
     assert!(matches!(
