@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page, type TestInfo } from '@playwright/test';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { PRESENTATION_PRODUCER_SHA256, PRESENTATION_SCHEMA_SHA256 } from '../../node_modules/@multiverse/game-server-sdk/generated/presentation-identity.ts';
@@ -17,8 +17,10 @@ const presentation = readFileSync(new URL('../../fixtures/foundations-opening/pr
 const presentationSha = createHash('sha256').update(presentation).digest('hex');
 // EFFECTS_SHOTS=<dir> saves review screenshots (and lets card art load).
 const shots = process.env.EFFECTS_SHOTS;
+// Settles transitions and art before each review shot.
+const shoot = async (page: Page, info: TestInfo, name: string) => { if (shots && info.project.name === 'chromium') { await page.waitForTimeout(400); await page.screenshot({ path: `${shots}/${name}.png` }); } };
 
-async function host(page: Page, effects = true) {
+async function host(page: Page, effects = true, edit?: (view: Extract<SeatResume['state'], { status: 'available' }>['observation']['view']) => void) {
   const read = structuredClone(opening.resume) as SeatResume;
   if (read.state.status !== 'available') throw Error('fixture');
   const view = read.state.observation.view;
@@ -50,6 +52,7 @@ async function host(page: Page, effects = true) {
     { effect: 'player_restriction', handle: 'fx-life', origin: by(mine), players: [1, 2, 3], action: 'gain_life', duration: { duration: 'indefinite' } },
   ];
   if (!effects) view.effects = [];
+  edit?.(view);
   await page.route('**/client-config.json', route => route.fulfill({ json: { client_config_version: 1, server_origin: 'http://127.0.0.1:18741' } }));
   await page.route(`**/presentation/${presentationSha}.json`, route => route.fulfill({ body: presentation, contentType: 'application/json' }));
   if (!shots) await page.route('https://cards.scryfall.io/**', route => route.fulfill({ status: 503 }));
@@ -96,9 +99,7 @@ test('the Effects tab groups ongoing effects, lights what each touches and shows
   await expect(page.locator(`[id="${await combat.getAttribute('aria-controls')}"]`)).toBeHidden();
   await combat.click();
   await expect(combat).toHaveAttribute('aria-expanded', 'true');
-  // Settle transitions and art before each review shot.
-  const shoot = async (name: string) => { if (shots && info.project.name === 'chromium') { await page.waitForTimeout(400); await page.screenshot({ path: `${shots}/${name}.png` }); } };
-  await shoot('effects-tab');
+  await shoot(page, info, 'effects-tab');
 
   // Hover lights the target on this board and the source's seat chip; the rest dims.
   await pump.hover();
@@ -106,7 +107,7 @@ test('the Effects tab groups ongoing effects, lights what each touches and shows
   await expect(isamaru).toHaveCount(1);
   await expect(page.locator('[data-play-seat="seat:1"][data-lit]')).toHaveCount(1);
   await expect(page.locator('[data-play-card]:not([data-lit])').first()).toHaveCSS('opacity', '0.28');
-  await shoot('effects-tab-hovered');
+  await shoot(page, info, 'effects-tab-hovered');
 
   // Clicking an effect whose card is on another board shows that board.
   await page.locator('[data-effect-id="fx-pacify"]').click();
@@ -119,12 +120,26 @@ test('the Effects tab groups ongoing effects, lights what each touches and shows
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
   await expect(panel).toHaveCount(0);
 });
+test('a card attached to a player marks and lights that player, from the card and from its Effects line', async ({ page }, info) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await host(page, false, (view) => { view.objects.find((o) => o.handle === 'v0-o1')!.attached_player = 2; });
+  const plains = page.locator('[data-play-card][data-play-id="v0-o1"]'), lit = page.locator('[data-play-seat][data-lit]');
+  await expect(page.locator('[data-play-slot]', { has: plains }).locator('[data-attached]')).toHaveText('3');
+  await plains.hover();
+  await expect(lit).toHaveAttribute('data-play-seat', 'seat:2');
+  await shoot(page, info, 'attached-card-hovered');
+  const line = page.locator('[data-effect-id="attached:v0-o1"]');
+  await expect(line).toContainText('Attached Plains → Seat 3');
+  await line.hover();
+  await expect(plains).toHaveAttribute('data-lit', 'source');
+  await expect(lit).toHaveAttribute('data-play-seat', 'seat:2');
+  await shoot(page, info, 'attached-effect-hovered');
+});
 test('effect marks are off until turned on, then mark cards and players with a tip', async ({ page }, info) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await host(page);
-  const shoot = async (name: string) => { if (shots && info.project.name === 'chromium') { await page.waitForTimeout(400); await page.screenshot({ path: `${shots}/${name}.png` }); } };
   await expect(page.locator('[data-effect-mark]')).toHaveCount(0);
-  await shoot('marks-off');
+  await shoot(page, info, 'marks-off');
 
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   const toggle = page.getByRole('menuitemcheckbox', { name: 'Effect marks on cards and life', exact: true });
@@ -140,7 +155,7 @@ test('effect marks are off until turned on, then mark cards and players with a t
   // Table-wide effects have no mark: the Effects panel lists them.
   await expect(page.locator('[data-effect-mark="fx-unpreventable"], [data-effect-mark="fx-fog"]')).toHaveCount(0);
   await expect(page.locator('[data-effect-id="fx-unpreventable"]')).toBeVisible();
-  await shoot('marks-on');
+  await shoot(page, info, 'marks-on');
   // The prompt has a row of its own: it covers no card, on the board or in the hand.
   await expect.poll(() => page.evaluate(() => {
     const prompt = document.querySelector('[data-play-prompt] section')!.getBoundingClientRect();
