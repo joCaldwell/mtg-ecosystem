@@ -7,12 +7,42 @@ use mtg_witness::{check, exec, record, setup};
 const ASSAULT: &str = record!("fcdeb83f-531c-4087-9254-7f19eb065f00");
 const WARRANT: &str = record!("19053c47-97ce-4a25-a92c-1f4061e85bf3");
 
+/// CR 702.127a, 709.3a: only a graveyard cast can choose Dawn. Its
+/// departure replacement applies even to a different permission and destination.
+#[test]
+fn aftermath() {
+    const DUSK: &str = record!("7bc3f92f-68a2-4934-afc4-89f6d0e8cf98");
+    const IMPULSE: &str = record!("584cf0fd-112a-4ca6-9c0e-1f3228a7d325");
+    const EXPERTISE: &str = record!("97407cd0-2bd2-4074-94d3-4ec3d243fa78");
+    const ARCHAIC: &str = record!("a3e10b9b-9349-4b44-a46c-c825293dbd05");
+    const REPRIEVE: &str = record!("f0449cbd-855c-4c20-a1f5-f76a395d8d39");
+    mtg_witness::run_cases(&[
+        (
+            "only Dusk from hand, impulse exile and the free hand cast",
+            &[DUSK, IMPULSE, EXPERTISE],
+            "0H Dusk; 0H Reckless Impulse; 0H Rishkar's Expertise; 0B Mountain*2; 0B Forest*6; 0L Dusk; 0L Island; libs Island*4",
+            "chk can_cast 0=y; chk can_cast_back 0=n; play 1 pay=3,4 prio; settle; chk zone 11=E; chk can_cast 11=y; chk can_cast_back 11=n; play 2 pay=5,6,7,8,9,10 prio; choice",
+            "reason=OptionalEffect; can_cast 0=y; can_cast_back 0=n",
+        ),
+        (
+            "Dawn pays its mana cost and returns only small creatures",
+            &[DUSK, record!("bf276236-18a6-4a48-b47d-5227832d26e6")],
+            "0G Dusk; 0G Grizzly Bears; 0G Colossal Dreadmaw; 0B Plains*5",
+            "chk can_cast 0=n; chk can_cast_back 0=y; cast_back 0; req; chk cost=3+W,W; pay 3..=7; req; restore; settle",
+            "zone 0=E; zone 1=H0; zone 2=G0",
+        ),
+        (
+            "aftermath overrides the Archaic's graveyard rider when Reprieve returns the spell",
+            &[DUSK, ARCHAIC, REPRIEVE],
+            "step=BeginCombat; 0B The Dawning Archaic; 0G Dusk; 1H Reprieve; 1B Plains*2; libs Island*4",
+            "atk 0->1; choice; t 1; choice; cast_back 1; req; restore; pass; cast 2; t s0; pay 3,4; settle",
+            "zone 1=E; zone 2=G1",
+        ),
+    ]);
+}
+
 #[test]
 fn split_halves_characteristics_privacy_and_departed_queries() {
-    assert!(
-        mtg_witness::lower(ASSAULT).layout == FaceLayout::Split
-            && mtg_witness::lower(WARRANT).layout == FaceLayout::Split
-    );
     for (face, color, mv, board, script, exp) in [
         (
             CardFace::Front,

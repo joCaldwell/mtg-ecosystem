@@ -424,6 +424,9 @@ fn construct_spell_cost(
 ) -> Result<ManaCost, String> {
     // CR 601.2f, 708.4: the spell as proposed, face down when cast so.
     let definition = txn.proposal_definition(source, txn.is_face_down(source))?;
+    if !casting::allows_cast_origin(definition, from) {
+        return Err("spell cannot be cast from that zone".into());
+    }
     let program = definition
         .spell
         .as_ref()
@@ -541,10 +544,12 @@ fn construct_spell_cost(
                 Zone::Graveyard { .. } if ordinary_graveyard => {
                     alternative.unwrap_or_else(|| definition.characteristics.mana_cost.clone())
                 }
-                // CR 702.81a, 702.133a: retrace and jump-start use the
-                // mana cost; their discard is a chosen-object cost.
+                // CR 702.81a, 702.127a, 702.133a: use this face's mana
+                // cost. Retrace and jump-start handle discards separately.
                 Zone::Graveyard { .. }
-                    if definition.retrace || definition.has_graveyard_discard() =>
+                    if definition.aftermath
+                        || definition.retrace
+                        || definition.has_graveyard_discard() =>
                 {
                     definition.characteristics.mana_cost.clone()
                 }

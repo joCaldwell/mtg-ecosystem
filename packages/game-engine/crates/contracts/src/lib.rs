@@ -2523,6 +2523,10 @@ pub struct Definition {
     /// graveyard by discarding a land card as an additional cost.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub retrace: bool,
+    /// CR 702.127a: this split half may be cast from its owner's graveyard
+    /// and only from a graveyard. A graveyard cast is exiled on stack departure.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub aftermath: bool,
     /// CR 702.138a: the escape cost of a cast from its owner's graveyard.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub escape: Option<EscapeCost>,
@@ -2618,6 +2622,7 @@ impl Definition {
     pub fn can_cast_from_graveyard(&self) -> bool {
         self.flashback.is_some()
             || self.retrace
+            || self.aftermath
             || self.escape.is_some()
             || self.has_graveyard_discard()
     }
