@@ -36,12 +36,16 @@ fn picks_payments_and_viewer_schema_enforce_constraints() {
             unrestricted: [(Color::G, 2.into()), (Color::R, 3.into())].into(),
             restricted: vec![],
         },
-        step: PayStep::Produce { sources: vec![3] },
+        step: PayStep::Produce {
+            sources: vec![ManaSource {
+                candidate: 3,
+                options: vec![],
+            }],
+            equivalent: false,
+        },
     };
     let ok = |s: &Shape, p| s.check(&Answer::Pay { pay: p }).is_ok();
-    assert!(
-        ok(&pay, PayAnswer::Activate { source: 3 }) && !ok(&pay, PayAnswer::Activate { source: 0 })
-    );
+    assert!(ok(&pay, PayAnswer::activate(3)) && !ok(&pay, PayAnswer::activate(0)));
     assert!(ok(
         &pay,
         PayAnswer::Finish {
@@ -52,7 +56,7 @@ fn picks_payments_and_viewer_schema_enforce_constraints() {
         unreachable!()
     };
     *step = PayStep::Spend;
-    assert!(!ok(&pay, PayAnswer::Activate { source: 3 }));
+    assert!(!ok(&pay, PayAnswer::activate(3)));
     for (g, r, want) in [
         (1, 1, true),
         (2, 0, true),

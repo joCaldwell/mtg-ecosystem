@@ -114,7 +114,6 @@ fn commander_and_printed_alternative_costs_with_conditions_and_taxes() {
             "concede" => {
                 exec(&mut g, "concede 2; req; restore");
                 assert!(g.current(isamaru).is_err());
-                exec(&mut g, "finish_undo");
             }
             "bounce" => exec(&mut g, "pay 4..=6"),
             "sacrifice" => {
@@ -127,7 +126,9 @@ fn commander_and_printed_alternative_costs_with_conditions_and_taxes() {
                 }
                 exec(&mut g, "restore; pay 4");
             }
-            _ => exec(&mut g, if tax { "pay 4" } else { "finish_undo" }),
+            // A free alternative cost asks no mana window.
+            _ if tax => exec(&mut g, "pay 4"),
+            _ => {}
         }
         if matches!(g.req().reason, Reason::CommanderReturn { .. }) {
             exec(&mut g, "flag cmd");
@@ -150,7 +151,7 @@ fn commander_and_printed_alternative_costs_with_conditions_and_taxes() {
             "",
             "t 1",
             Some(0),
-            "finish_undo; settle",
+            "settle",
             "zone 1=G1",
         ),
         (
@@ -177,7 +178,7 @@ fn commander_and_printed_alternative_costs_with_conditions_and_taxes() {
             "",
             "t 1",
             Some(0),
-            "finish_undo; settle",
+            "settle",
             "zone 1=G1; life 0=36",
         ),
         (
@@ -213,7 +214,7 @@ fn commander_and_printed_alternative_costs_with_conditions_and_taxes() {
             "",
             "",
             Some(0),
-            "finish_undo; pickc 1; req; choice; pick -; settle",
+            "pickc 1; req; choice; pick -; settle",
             "zone 1=G0",
         ),
         (
@@ -231,7 +232,7 @@ fn commander_and_printed_alternative_costs_with_conditions_and_taxes() {
             "",
             "t 1",
             Some(0),
-            "finish_undo; pickc 2; settle",
+            "pickc 2; settle",
             "zone 1=G1; zone 2=G0",
         ),
         (
@@ -249,7 +250,7 @@ fn commander_and_printed_alternative_costs_with_conditions_and_taxes() {
             "play 1 t=p1 pay=2 prio",
             "t s0",
             Some(0),
-            "finish_undo; pickc 3; settle",
+            "pickc 3; settle",
             "life 0=39; life 1=40; zone 3=E",
         ),
         (
@@ -268,7 +269,7 @@ fn commander_and_printed_alternative_costs_with_conditions_and_taxes() {
             "",
             "",
             Some(0),
-            "finish_undo; pickc 1; pickc 2; settle",
+            "pickc 1; pickc 2; settle",
             "zone 1=H0; zone 2=H0",
         ),
         (
@@ -277,7 +278,7 @@ fn commander_and_printed_alternative_costs_with_conditions_and_taxes() {
             "play 1 t=p1 pay=2 prio",
             "t s0",
             Some(0),
-            "finish_undo; pickc 3; req",
+            "pickc 3; req",
             "zone 3=H1",
         ),
     ] {

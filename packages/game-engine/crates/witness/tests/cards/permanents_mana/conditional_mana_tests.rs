@@ -79,14 +79,18 @@ fn conditional_mana_power_land_play_and_tron() {
             exec(&mut g, "land 1");
         }
         exec(&mut g, "mana 2");
-        assert_eq!(
-            g.req().candidates,
-            offered
-                .iter()
-                .map(|&color| Candidate::Color { color })
-                .collect::<Vec<_>>()
-        );
-        exec(&mut g, &format!("col {chosen}; req; recover"));
+        // A single legal colour is produced without a prompt.
+        if offered.len() > 1 {
+            assert_eq!(
+                g.req().candidates,
+                offered
+                    .iter()
+                    .map(|&color| Candidate::Color { color })
+                    .collect::<Vec<_>>()
+            );
+            exec(&mut g, &format!("col {chosen}"));
+        }
+        exec(&mut g, "req; recover");
         check(&g, &format!("mana 0={chosen}:1"));
     }
 }

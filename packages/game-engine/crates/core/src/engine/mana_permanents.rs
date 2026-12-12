@@ -3,8 +3,10 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 mod activate;
+mod cancel;
 mod children;
 mod chosen_sacrifice;
+mod options;
 pub(super) use children::ManaChildren;
 use chosen_sacrifice::ChosenSacrifice;
 mod query;
@@ -87,6 +89,10 @@ pub struct ManaActivation {
     paid: Option<Box<ManaActivationReceipt>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     order: Option<ManaOrder>,
+    /// CR 605.3b: the production named with the activation, used at the
+    /// Color stage while it is still offered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    preset: Option<Vec<Color>>,
 }
 impl ManaActivation {
     /// CR 601.2f, 602.2b: the fixed mana cost plus each announced hybrid
@@ -419,13 +425,6 @@ impl ManaActivationReceipt {
 pub struct ManaConditionEvidence {
     pub index: u32,
     pub check: ConditionEvidence,
-}
-
-/// CR 734.1: whether every receipt can be reversed. A set with a kept
-/// activation is kept whole, which the bounded keep-all/undo-all choice
-/// allows: no reversed ability's mana was spent on a kept one.
-pub(super) fn reversible_receipts(receipts: &[ManaActivationReceipt]) -> bool {
-    receipts.iter().all(|r| !r.kept)
 }
 
 impl RulesTxn {

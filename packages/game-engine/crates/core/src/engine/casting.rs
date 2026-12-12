@@ -2161,27 +2161,13 @@ fn reverse_cast(
     if stack.id != cast.stack_id || !txn.is_live(stack.controller) {
         return Err("casting reversal source/player invariant".into());
     }
-    // CR 734.1: a kept activation (life paid, riders) keeps the whole set.
-    let undo_mana = undo_mana && mana_permanents::reversible_receipts(&cast.mana_activations);
-    if undo_mana && !cast.mana_activations.is_empty() {
-        let children = cast
-            .mana_activations
-            .iter()
-            .rev()
-            .map(|receipt| EventGroup::Occurrence {
-                proposed: ProposedEvent::ReverseManaActivation {
-                    receipt: Box::new(receipt.clone()),
-                },
-            })
-            .collect();
-        txn.commit_batch(
-            BatchCause::CastReversal {
-                stack_id: cast.stack_id,
-                player: stack.controller,
-            },
-            EventGroup::Ordered { children },
-        )?;
-    }
+    // CR 734.1: each reversible activation is undone; a kept one (life
+    // paid, riders, or mana it consumed) stays.
+    let kept = if undo_mana {
+        txn.undo_cast_mana(stack.controller, cast.stack_id, &cast.mana_activations)?
+    } else {
+        cast.mana_activations.clone()
+    };
     txn.rules_mut().stack.pop();
     // CR 734.1: the reversed spell spent no rule.
     let spent: Vec<EffectId> = txn
@@ -2254,7 +2240,7 @@ fn reverse_cast(
     // CR 117.4: keeping a legal mana activation interrupts the old pass
     // round. Undoing all activations restores the pre-attempt live passes.
     let live = txn.live_players();
-    txn.rules_mut().passes = if undo_mana || cast.mana_activations.is_empty() {
+    txn.rules_mut().passes = if kept.is_empty() {
         cast.prior_passes
             .into_iter()
             .filter(|p| live.contains(p))

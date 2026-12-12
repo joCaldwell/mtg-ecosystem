@@ -161,12 +161,13 @@ fn vocabulary_pin_rollout_determinism_and_mask_contracts() {
                 Distribute { amounts } => num(&amounts[m.slot]) as usize,
                 Number { value } => num(value) as usize,
                 Pay { pay } => match pay {
-                    PayAnswer::Activate { source } => *source as usize,
+                    PayAnswer::Activate { source, .. } => *source as usize,
                     PayAnswer::Finish { undo_on_failure: u } => {
                         [FINISH_KEEP, FINISH_UNDO][usize::from(*u)]
                     }
                     _ => panic!("spend"),
                 },
+                Cancel => panic!("cancel"),
             };
             let row = encode(&s.observer, &o, pfx.len(), &m, true).unwrap();
             assert_eq!(

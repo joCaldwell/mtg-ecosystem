@@ -481,7 +481,7 @@ fn attack_payment_step(txn: &mut RulesTxn, mut payment: AttackPayment) -> Result
     match (&input.answer, payment.stage) {
         (
             Answer::Pay {
-                pay: PayAnswer::Activate { source },
+                pay: PayAnswer::Activate { source, .. },
             },
             AttackPaymentStage::Mana,
         ) => {
