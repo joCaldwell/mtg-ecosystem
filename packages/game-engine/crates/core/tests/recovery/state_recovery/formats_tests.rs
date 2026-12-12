@@ -234,9 +234,14 @@ fn capture_shape_fingerprint_is_pinned_to_capture_version() {
     let block = sh::format_block_history_capture();
     let mut sample: Value = j(&block);
     let projection = &mut sample["projection"];
-    let participant = projection["history"]
-        .as_array_mut()
-        .unwrap()
+    let history = projection["history"].as_array_mut().unwrap();
+    // Keep a detached departure alongside the public successors in the real block sample.
+    for row in &mut *history {
+        if let Some(appearance) = row.pointer_mut("/fact/appearance") {
+            appearance.as_object_mut().unwrap().remove("predecessor_of");
+        }
+    }
+    let participant = history
         .iter_mut()
         .filter_map(|row| row["fact"].get_mut("participant"))
         .find(|p| p.get("object").is_some())
