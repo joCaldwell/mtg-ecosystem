@@ -282,7 +282,7 @@ test("the log names lands played and spells cast, turn by turn, and undo keeps i
   ]);
   assert.deepEqual(log().find((e) => e.kind === "life"), { ...log().at(-1), value: 37, delta: -3 });
   assert.equal(log().find((e) => e.kind === "mulligan")!.value, 1);
-  assert.equal(log().find((e) => e.kind === "keep")!.value, 7, "the first multiplayer mulligan is free");
+  assert.equal(log().find((e) => e.kind === "keep")!.value, 7);
   // Undo two steps, act, and the undone entries are gone for good.
   act({ type: "undo" });
   act({ type: "undo" });
@@ -409,74 +409,26 @@ const field = (t: ReturnType<typeof table>, ...cards: string[]) => cards.map((ca
   t.act({ type: "move", ids: [id], zone: "battlefield" });
   return id;
 });
-const commander = (t: ReturnType<typeof table>) => {
-  const id = ids(t).command[0];
-  t.act({ type: "move", ids: [id], zone: "battlefield" });
-  return id;
-};
 const seat = (t: ReturnType<typeof table>, n: number) => t.view.session.frame.opponents[n - 1];
-test("combat damage subtracts each marked attacker's current power and counts commander damage, and nothing else", () => {
-  const t = table(["id-ball", "id-squadron-hawk", "id-goyf"], 3);
-  const atraxa = commander(t);
-  const [ball, hawk] = field(t, "id-ball", "id-squadron-hawk");
-  assert.throws(() => t.act({ type: "combat-damage" }), /No creature is attacking/);
-  t.act({ type: "counter", id: atraxa, name: "+1/+1", delta: 1 });
-  t.act({ type: "counter", id: hawk, name: "-1/-1", delta: 3 });
-  t.act({ type: "designation", name: "monarch", value: true, seat: 2 });
-  t.act({ type: "attack", ids: [atraxa, ball], defender: 2 });
-  t.act({ type: "attack", ids: [hawk], defender: 1 });
-  t.act({ type: "combat-damage" });
-  const f = t.view.session.frame;
-  assert.deepEqual([seat(t, 2).life, seat(t, 2).commander_damage, seat(t, 1).life], [29, { [atraxa]: 5 }, 40]);
-  assert.deepEqual([f.player.monarch, seat(t, 2).monarch], [false, true], "designations move only by hand");
-  assert.ok([atraxa, ball, hawk].every((id) => f.objects[id].attacking === null));
-  const [one, two] = shown(t).slice(-2);
-  assert.deepEqual([one.target, one.value, one.cards], [1, 0, undefined], "power below 1 deals none (CR 510.1a)");
-  assert.deepEqual([two.target, two.value, two.cards, two.amounts], [2, 11, ["id-atraxa"], [5]]);
-  // A set power replaces the printed one; a non-number has to be set first.
-  t.act({ type: "next-turn" });
-  const goyf = field(t, "id-goyf")[0];
-  t.act({ type: "attack", ids: [goyf], defender: 3 });
-  assert.throws(() => t.act({ type: "combat-damage" }), /Tarmogoyf's power/);
-  t.act({ type: "edit", id: goyf, power: "3", toughness: "4" });
-  t.act({ type: "combat-damage" });
-  assert.equal(seat(t, 3).life, 37);
-  // Commander damage can also be corrected by hand, never below zero.
-  t.act({ type: "commander-damage", seat: 2, id: atraxa, delta: -10 });
-  assert.deepEqual(seat(t, 2).commander_damage, {});
-  assert.throws(() => t.act({ type: "commander-damage", seat: 2, id: ball, delta: 1 }), /from a commander/);
-});
-
-test("a dummy's creatures attack you or another dummy; combat damage resolves every attacker at once (CR 510.2)", () => {
+test("each seat marks attackers and can request a tap in the same step", () => {
   const t = table(["id-ball", "id-squadron-hawk"], 3);
   const [ball, hawk] = field(t, "id-ball", "id-squadron-hawk");
   t.act({ type: "token", oracle_id: "id-llanowar", for: 2 });
   const elf = ids(t).battlefield.at(-1)!;
   t.act({ type: "control", ids: [hawk], seat: 1 });
-  t.act({ type: "designation", name: "monarch", value: true });
-  t.act({ type: "designation", name: "initiative", value: true, seat: 3 });
   t.act({ type: "attack", ids: [hawk], defender: 0 });
-  t.act({ type: "attack", ids: [elf], defender: 0 });
+  t.act({ type: "attack", ids: [elf], defender: 0, tap: true });
   t.act({ type: "attack", ids: [ball], defender: 3 });
   assert.deepEqual(shown(t).slice(-3).map((e) => [e.kind, e.seat, e.target]),
     [["attack", 1, undefined], ["attack", 2, undefined], ["attack", 0, 3]], "logged by the attacking seat");
-  const preview = t.view.computed.combat;
-  assert.ok(preview && "life" in preview);
-  t.act({ type: "combat-damage" });
-  const f = t.view.session.frame;
-  assert.equal(f.life, preview.life);
-  assert.deepEqual([f.life, seat(t, 3).life], [40 - 1 - 1, 40 - 6]);
-  assert.deepEqual([f.player.monarch, seat(t, 3).initiative], [true, true], "designations move only by hand");
-  assert.deepEqual(shown(t).filter((e) => e.kind === "combat-damage").map((e) => [e.seat, e.target, e.value]),
-    [[0, 3, 6], [1, undefined, 1], [2, undefined, 1]]);
-  assert.ok([ball, hawk, elf].every((id) => f.objects[id].attacking === null));
+  const f = reload(t).frame;
+  assert.deepEqual([f.objects[hawk].tapped, f.objects[elf].tapped, f.life], [false, true, 40]);
   // Giving an attacker to the player it attacks clears its mark.
   t.act({ type: "next-turn" });
   t.act({ type: "attack", ids: [hawk], defender: 2 });
   t.act({ type: "control", ids: [hawk], seat: 2 });
   assert.equal(t.view.session.frame.objects[hawk].attacking, null);
   // A dummy's attack on you survives a save and read back.
-  t.act({ type: "tap", ids: [hawk], tapped: false });
   t.act({ type: "attack", ids: [hawk], defender: 0 });
   assert.equal(reload(t).frame.objects[hawk].attacking, 0);
   // A card put onto a dummy's board is a move, then control, as one step.
@@ -576,8 +528,7 @@ test("control and tokens for opponents: owners never change, and tokens leaving 
 
 test("moving a seat's Ring-bearer is undoable and independent of temptations", () => {
   const t = table([], 1);
-  t.act({ type: "token", oracle_id: "id-llanowar", for: 1 });
-  const first = ids(t).battlefield[0];
+  const [first] = field(t, "id-solring");
   t.act({ type: "ring-bearer", seat: 1, id: first });
   t.act({ type: "temptations", seat: 1, delta: 2 });
   t.act({ type: "token", copy_id: first, for: 1 });
@@ -588,7 +539,7 @@ test("moving a seat's Ring-bearer is undoable and independent of temptations", (
   t.act({ type: "redo" });
   const saved = getPlaytest(t.db, OWNER, t.deck)!.session.frame.opponents[0];
   assert.deepEqual([saved.ring_bearer, saved.temptations], [second, 2]);
-  t.act({ type: "control", seat: 0, ids: [second] });
+  t.act({ type: "move", zone: "graveyard", ids: [second] });
   assert.equal(seat(t, 1).ring_bearer, undefined);
 });
 
@@ -623,67 +574,19 @@ test("monarch and initiative move by hand between any players, one holder each (
   assert.equal(seat(t, 3).monarch, true);
   assert.ok(t.view.session.frame.objects[soldier]);
 });
-test("an action that would cross a stored bound is refused whole; the session still reads and undoes", () => {
-  const t = table(["id-ball"], 3);
-  const atraxa = commander(t);
-  const [ball] = field(t, "id-ball");
-  t.act({ type: "edit", id: atraxa, power: "1000001", toughness: "1" });
-  t.act({ type: "attack", ids: [atraxa, ball], defender: 1 });
-  const before = structuredClone(t.view.session);
-  assert.throws(() => t.act({ type: "combat-damage" }), /past what the table can track/);
-  // Nothing moved: the opponent, the tally, the attackers, the log and the history.
-  const read = reload(t);
-  assert.deepEqual([read.frame, read.past.length, read.log], [before.frame, before.past.length, before.log]);
-  // Life bounds hold too, across several attackers at once.
-  t.act({ type: "edit", id: atraxa, power: "600000", toughness: "1" });
-  t.act({ type: "edit", id: ball, power: "600000", toughness: "1" });
-  assert.throws(() => t.act({ type: "combat-damage" }), /past what the table can track/);
-  assert.equal(seat(t, 1).life, 40);
-  t.act({ type: "undo" });
-  assert.equal(reload(t).frame.objects[ball].power, null);
-  t.act({ type: "edit", id: atraxa, power: "5", toughness: "5" });
-  t.act({ type: "combat-damage" });
-  assert.equal(reload(t).frame.opponents[0].life, 29);
-});
-test("a face-down commander's designation, attack and combat damage log no hidden card", () => {
+test("a face-down commander's designation, attack and manual tally log no hidden card", () => {
   const t = table([], 2);
   const atraxa = ids(t).command[0];
   t.act({ type: "move", ids: [atraxa], zone: "battlefield", face_down: true });
   t.act({ type: "ring-bearer", seat: 0, id: atraxa });
   t.act({ type: "attack", ids: [atraxa], defender: 1 });
-  t.act({ type: "combat-damage" });
   t.act({ type: "commander-damage", seat: 1, id: atraxa, delta: 1 });
   const name = t.view.session.cards["id-atraxa"]!.name;
   // Leaving the command zone was public; what it does face down is not.
-  const since = t.view.session.log.slice(-4);
-  assert.deepEqual(since.map((e) => e.kind), ["ring-bearer", "attack", "combat-damage", "commander-damage"]);
+  const since = t.view.session.log.slice(-3);
+  assert.deepEqual(since.map((e) => e.kind), ["ring-bearer", "attack", "commander-damage"]);
   for (const entry of since) assert.ok(!JSON.stringify(entry).includes("id-atraxa") && !JSON.stringify(entry).includes(name), JSON.stringify(entry));
-  const damage = since.find((e) => e.kind === "combat-damage")!;
-  assert.deepEqual([damage.private, damage.value, damage.amounts], [true, 2, [2]]);
-  // The tally still counts it: it is still that commander.
-  assert.equal(t.view.session.frame.opponents[0].commander_damage[atraxa], 3);
-});
-test("the combat preview is combat damage dealt to a copy: the same totals, or the same refusal", () => {
-  const t = table(["id-ball"], 2);
-  const atraxa = commander(t);
-  const [ball] = field(t, "id-ball");
-  // Read afresh after each action: the view is replaced.
-  const combat = () => t.view.computed.combat;
-  assert.equal(combat(), null);
-  t.act({ type: "attack", ids: [atraxa], defender: 1 });
-  t.act({ type: "attack", ids: [ball], defender: 2 });
-  t.act({ type: "edit", id: ball, power: "1000001", toughness: "1" });
-  const refused = combat();
-  assert.ok(refused && "refused" in refused);
-  assert.throws(() => t.act({ type: "combat-damage" }), (e: Error) => e.message === refused.refused);
-  t.act({ type: "edit", id: ball, power: "-3", toughness: "1" });
-  const preview = combat();
-  assert.ok(preview && "opponents" in preview);
-  t.act({ type: "combat-damage" });
-  const after = t.view.session.frame.opponents;
-  assert.deepEqual(preview.opponents, after.map((o) => ({ life: o.life, commander_damage: o.commander_damage })));
-  assert.deepEqual([after[0].life, after[1].life], [36, 40]);
-  assert.equal(combat(), null);
+  assert.equal(t.view.session.frame.opponents[0].commander_damage[atraxa], 1);
 });
 
 /** The ids a seat owns in one zone, in zone order. */
@@ -713,16 +616,15 @@ test("an opponent plays one of your decks: its own library, hand, command zone a
   assert.deepEqual(seatZone(t.view, "command", 1).map((id) => f.objects[id].oracle_id), ["id-kenrith"]);
   for (const id of [...seatZone(t.view, "hand", 1), ...seatZone(t.view, "library", 1)])
     assert.deepEqual([f.objects[id].owner, f.objects[id].controller], [1, 1]);
-  // Your own zones are untouched; the seat's opening comes before play.
+  // Your own zones are untouched and play continues while the other seat chooses.
   assert.deepEqual([seatZone(t.view, "hand", 0), seatZone(t.view, "library", 0)], [yourHand, yourLibrary]);
-  assert.deepEqual(t.view.computed.seats, [{ bottom_required: 0, can_keep: true, can_mulligan: true }, null]);
-  assert.throws(() => t.act({ type: "draw", count: 1 }), /Keep Opponent 1's opening hand/);
+  t.act({ type: "life", value: 37 });
   assert.throws(() => t.act({ type: "keep", seat: 2 }), /Opponent 2 plays no deck/);
-  t.act({ type: "mulligan", seat: 1 });
-  assert.equal(t.view.session.frame.opponents[0]!.opening!.mulligans, 1);
-  assert.equal(seatZone(t.view, "hand", 1).length, 7);
+  for (let i = 0; i < 9; i++) t.act({ type: "mulligan", seat: 1 });
+  const bottom = seatZone(t.view, "hand", 1).slice(0, 2);
+  t.act({ type: "bottom", seat: 1, ids: bottom });
   t.act({ type: "keep", seat: 1 });
-  assert.throws(() => t.act({ type: "mulligan", seat: 1 }), /Opponent 1 has kept an opening hand/);
+  assert.deepEqual([t.view.session.frame.life, seatZone(t.view, "library", 1).slice(-2)], [37, bottom]);
   // A draw is the seat's, private to it.
   const top = seatZone(t.view, "library", 1)[0]!;
   t.act({ type: "draw", count: 1, seat: 1 });
@@ -783,8 +685,7 @@ test("a seat's deck is one of yours: clearing it takes its cards and keeps its t
   t.act({ type: "token", oracle_id: "id-llanowar", for: 1 });
   const commander = seatZone(t.view, "command", 1)[0]!;
   t.act({ type: "move", ids: [commander], zone: "battlefield" });
-  t.act({ type: "attack", ids: [commander], defender: 0 });
-  t.act({ type: "combat-damage" });
+  t.act({ type: "commander-damage", seat: 0, id: commander, delta: 2 });
   assert.ok(t.view.session.frame.player.commander_damage[commander]);
   t.act({ type: "seat-deck", seat: 1, deck_id: null });
   const f = t.view.session.frame;
@@ -901,30 +802,26 @@ test("entering the battlefield stamps the turn and leaving drops it; a roll is l
   t.act({ type: "roll", roll: { kind: "dice", dice: [{ sides: 6, value: 4 }] } });
   assert.deepEqual(shown(t).at(-1)!.roll, { kind: "dice", dice: [{ sides: 6, value: 4 }] });
 });
-test("blocks clear with combat damage, which still hits; marked damage stays until cleared or its permanent leaves", () => {
+test("blocks clear when an attacker leaves and marked damage stays until cleared or its permanent leaves", () => {
   const t = table(["id-ball", "id-squadron-hawk"], 1);
   const [ball, hawk] = field(t, "id-ball", "id-squadron-hawk"), objects = () => t.view.session.frame.objects;
   t.act({ type: "attack", ids: [hawk], defender: 1 });
   t.act({ type: "block", ids: [ball], attackers: [hawk] });
   t.act({ type: "damage", ids: [ball, hawk], delta: 2 });
   assert.deepEqual(reload(t).frame.objects[ball]!.blocking, [hawk]);
-  t.act({ type: "combat-damage" });
   t.act({ type: "move", ids: [hawk], zone: "graveyard" });
-  assert.deepEqual([seat(t, 1).life, objects()[ball]!.blocking, objects()[ball]!.damage, objects()[hawk]!.damage], [39, undefined, 2, undefined]);
+  assert.deepEqual([seat(t, 1).life, objects()[ball]!.blocking, objects()[ball]!.damage, objects()[hawk]!.damage], [40, undefined, 2, undefined]);
   t.act({ type: "clear-damage" });
   assert.equal(objects()[ball]!.damage, undefined);
 });
-test("an attack on a planeswalker deals no combat damage and keeps only its card once it leaves; a history that cannot restore is dropped", () => {
-  const t = table(["id-teferi", "id-squadron-hawk"], 1);
-  const [teferi, hawk] = field(t, "id-teferi", "id-squadron-hawk"), objects = () => t.view.session.frame.objects;
-  t.act({ type: "control", ids: [teferi], seat: 1 });
-  t.act({ type: "attack", ids: [hawk], defender: 1, permanent: teferi });
-  t.act({ type: "combat-damage" });
-  assert.deepEqual([seat(t, 1).life, objects()[hawk]!.attacking, objects()[hawk]!.attacking_permanent], [40, null, undefined]);
-  t.act({ type: "attack", ids: [hawk], defender: 1, permanent: teferi });
-  t.act({ type: "move", ids: [teferi], zone: "graveyard" });
-  t.act({ type: "move", ids: [teferi], zone: "battlefield" });
-  assert.deepEqual(reload(t).frame.objects[hawk]!.attacking_permanent, { oracle_id: "id-teferi" });
+test("an attack on a face-down permanent keeps only its public name when it leaves", () => {
+  const t = table([], 1);
+  const [ring, land] = field(t, "id-solring", "id-forest");
+  t.act({ type: "face-down", ids: [ring], face_down: true });
+  t.act({ type: "attack", ids: [land], defender: 0, permanent: ring });
+  assert.equal(shown(t).at(-1)!.name, "Face-down 1");
+  t.act({ type: "move", ids: [ring], zone: "graveyard" });
+  assert.deepEqual(reload(t).frame.objects[land]!.attacking_permanent, { name: "Face-down 1" });
   store(t, (stored) => stored.past.push({ o: [], k: ["summoning_sick"] }));
   assert.equal(getPlaytest(t.db, OWNER, t.deck)!.computed.can_undo, false);
   t.act({ type: "new-game" });

@@ -17,17 +17,19 @@ export const STEPS: readonly { id: Phase; label: string; key?: string }[] = [
 export interface TrackToggles {
   /** Next turn, and moving to Untap, untap the active seat's permanents. */
   untap: boolean;
+  /** Tap permanents when marking an attack. */
+  tapAttackers: boolean;
   /** Stepping forward into Draw draws a card. */
   draw: boolean;
   /** Stepping passes over Upkeep and End. */
   skip: boolean;
 }
-export const DEFAULT_TOGGLES: TrackToggles = { untap: true, draw: true, skip: false };
+export const DEFAULT_TOGGLES: TrackToggles = { untap: true, tapAttackers: true, draw: true, skip: false };
 
 export function decodeToggles(raw: string | null): TrackToggles {
   try {
     const v = raw ? JSON.parse(raw) as Partial<TrackToggles> : {};
-    return { untap: v.untap !== false, draw: v.draw !== false, skip: v.skip === true };
+    return { untap: v.untap !== false, tapAttackers: v.tapAttackers !== false, draw: v.draw !== false, skip: v.skip === true };
   } catch {
     return DEFAULT_TOGGLES;
   }
