@@ -9,7 +9,9 @@ import styles from './StackBeats.module.css';
 /** What the stack section shows while beats play: a stack and dots behind
  * the latest view, which everything else on the table already shows. */
 interface Shown { readonly stack: readonly PlayCard[]; readonly passed: readonly number[]; readonly holder: number | null; readonly landed?: true }
-interface State { readonly seen: string | null; readonly queue: readonly StackBeat[]; readonly shown: Shown | null }
+/** `fresh`: the beats the last new view added, whose objects wait hidden;
+ * `dropped`: that view cut the queue short (a gap, a resume or Instant). */
+interface State { readonly seen: string | null; readonly queue: readonly StackBeat[]; readonly shown: Shown | null; readonly fresh: readonly StackBeat[]; readonly dropped?: true }
 
 const untagged = (stack: readonly PlayCard[]): readonly PlayCard[] => stack.map((card) => {
   if (!card.onStack?.outcome) return card;
@@ -45,31 +47,41 @@ export function useStackBeats({ scope, trail, stackAt, view, tones, speed, yours
   readonly owed: ReadonlyMap<string, number>;
 } {
   const last = trail.at(-1)?.cursor ?? null;
-  const [state, setState] = useState<State>({ seen: last, queue: [], shown: null });
+  const [state, setState] = useState<State>({ seen: last, queue: [], shown: null, fresh: [] });
   const fx = useRef<Effects | null>(null);
   fx.current ??= new Effects();
   let now = state;
   if (last !== state.seen) {
     const from = trail.findIndex((step) => step.cursor === state.seen);
-    // A gap or a full view has no events: the table snaps to it.
-    const beats = from < 0 || speed === 'instant' ? [] : trail.slice(from + 1).flatMap((step, i) => {
+    // A gap or a full view has no events: the table snaps to it, and so
+    // does Instant.
+    const snap = from < 0 || speed === 'instant';
+    const beats = snap ? [] : trail.slice(from + 1).flatMap((step, i) => {
       const prev = trail[from + i]!, before = stackAt(prev), after = stackAt(step);
       return before && after && step.events.length + (step.observation.view.passed?.length ?? 0) > 0
         ? stepBeats(step.cursor, { view: prev.observation.view, stack: before }, { view: step.observation.view, stack: after }, step.events) : [];
     });
     // What leaves the board is gone once this view commits: keep a copy now.
     if (beats.length && scope.current) fx.current.capture(scope.current, beats);
-    now = { seen: last, queue: [...state.queue, ...beats], shown: state.shown ?? (beats[0] ? opening(beats[0]) : null) };
+    now = snap ? { seen: last, queue: [], shown: null, fresh: [], ...(state.queue.length ? { dropped: true as const } : {}) }
+      : { seen: last, queue: [...state.queue, ...beats], shown: state.shown ?? (beats[0] ? opening(beats[0]) : null), fresh: beats };
     setState(now);
   }
   // New objects wait hidden for their landing, from the first paint.
   const pending = now.queue.length;
-  useLayoutEffect(() => { if (scope.current && pending) fx.current!.hide(scope.current, now.queue, view.viewer); }, [now.seen]);
+  useLayoutEffect(() => {
+    if (now.dropped) fx.current!.skip();
+    else if (scope.current && now.fresh.length) fx.current!.hide(scope.current, now.fresh, view.viewer);
+  }, [now.seen]);
+  // Instant chosen mid-queue: to now.
+  useEffect(() => { if (speed === 'instant' && state.queue.length) { fx.current!.skip(); setState((s) => ({ ...s, queue: [], shown: null })); } }, [speed]);
   // A decision of the viewer's: what is left plays within 250ms.
   const deadline = useRef<number | null>(null);
   const asked = useRef(yours);
   if (yours !== asked.current) { asked.current = yours; deadline.current = yours && pending ? performance.now() + DECISION_MS : null; }
   if (!pending) deadline.current = null;
+  // The phase already waiting ends now; the rest is paced to the deadline.
+  useEffect(() => { if (deadline.current !== null) fx.current!.hurry(); }, [yours]);
   const playing = now.queue[0]?.key;
   const latest = useRef({ view, speed, objects, queue: now.queue });
   latest.current = { view, speed, objects, queue: now.queue };
@@ -112,17 +124,19 @@ export function useStackBeats({ scope, trail, stackAt, view, tones, speed, yours
     })();
     return () => run.stop();
   }, [playing]);
-  // Esc skips to now; inside a dialog, menu or field it keeps its meaning.
+  // Esc skips to now, unless something else took it first (an overlay
+  // closing). It never takes Esc from what follows: a cast or payment
+  // still backs out on the same press.
   useEffect(() => {
     if (!playing) return;
     const key = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.defaultPrevented || (e.target as Element)?.closest?.('input, textarea, [contenteditable], dialog, [role="menu"]')) return;
-      e.preventDefault();
+      if (e.key !== 'Escape' || e.defaultPrevented
+        || (e.target as Element)?.closest?.('input, textarea, [contenteditable], dialog, [role="menu"], [popover], [data-play-overlay]')) return;
       fx.current!.skip();
       setState((s) => ({ ...s, queue: [], shown: null }));
     };
-    window.addEventListener('keydown', key, true);
-    return () => window.removeEventListener('keydown', key, true);
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
   }, [playing]);
   useEffect(() => () => fx.current?.skip(), []);
   const shown = now.shown;
@@ -194,7 +208,8 @@ class Effects {
     if (!root) return;
     const hold = (key: string, element: HTMLElement | null) => {
       if (!element || this.hidden.has(key)) return;
-      this.hidden.set(key, element.animate([{ opacity: 0 }, { opacity: 0 }], { duration: 60_000, fill: 'forwards' }));
+      // Bounded: whatever happens, it shows again within a minute.
+      this.hidden.set(key, element.animate([{ opacity: 0 }, { opacity: 0 }], { duration: 60_000 }));
     };
     for (const beat of queue) for (const landing of beat.lands) {
       if (landing.kind === 'appear') hold(landing.id, boardElement(root, landing.id));
@@ -269,6 +284,8 @@ class Effects {
     return run;
   }
   finish(run: Run) { this.runs.delete(run); }
+  /** Every phase waiting ends now. */
+  hurry() { for (const run of this.runs) run.hurry(); }
 
   /** The departing object lifts off the stack and flies to where it went. */
   depart(root: HTMLElement, beat: StackBeat, viewer: number, ms: number) {
@@ -354,20 +371,24 @@ class Effects {
 
 /** One beat's timers, stopped together. */
 class Run {
-  private timers = new Set<ReturnType<typeof setTimeout>>();
+  private timers = new Map<ReturnType<typeof setTimeout>, () => void>();
   private stopped = false;
   constructor(private readonly fx: Effects) {}
   wait(ms: number): Promise<void> {
     if (this.stopped) return new Promise(() => {});
     if (ms < 1) return Promise.resolve();
-    return new Promise((resolve) => { const t = setTimeout(() => { this.timers.delete(t); resolve(); }, ms); this.timers.add(t); });
+    return new Promise((resolve) => { const t = setTimeout(() => { this.timers.delete(t); resolve(); }, ms); this.timers.set(t, resolve); });
   }
   depart(...args: Parameters<Effects['depart']>) { if (!this.stopped) this.fx.depart(...args); }
   land(...args: Parameters<Effects['land']>) { if (!this.stopped) this.fx.land(...args); }
   done() { this.fx.finish(this); }
+  hurry() {
+    for (const [t, resolve] of this.timers) { clearTimeout(t); resolve(); }
+    this.timers.clear();
+  }
   stop() {
     this.stopped = true;
-    for (const t of this.timers) clearTimeout(t);
+    for (const t of this.timers.keys()) clearTimeout(t);
     this.timers.clear();
     this.fx.finish(this);
   }

@@ -112,7 +112,7 @@ export function stepBeats(key: string, before: { readonly view: View; readonly s
   close();
   // A step that only passes: its new dots fill one by one.
   const now = after.view.passed ?? [];
-  if (!events.length && now.length > passed.length && before.view.stack.length === after.view.stack.length) {
+  if (!events.length && now.length > passed.length && before.stack.map((c) => c.id).join() === after.stack.map((c) => c.id).join()) {
     const was = before.view.passed ?? [];
     beats.push({ key: `${key}:passes`, stack: before.stack, after: after.stack, settled: after.stack, passed: was, fills: now.filter((p) => !was.includes(p)),
       holder: before.view.priority, departing: null, lands: [], own: false, passes: true });
