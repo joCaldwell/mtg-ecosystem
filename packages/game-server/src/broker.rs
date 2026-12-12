@@ -689,7 +689,14 @@ mod tests {
             serde_json::from_str(&response).unwrap(),
             PaymentAdviceResponse::None { .. }
         ));
+        let check = "/v1/matches/a1/draft-check";
+        let draft = serde_json::json!({
+            "protocol_version": opening.protocol_version, "expected_revision": opening.expected_revision,
+            "token": opening.token, "draft": {"answer": "pick", "picks": [[0]]}
+        }).to_string();
+        assert_eq!(ask(Some(1), check, draft.clone()).await.0, 409);
         fixture.begin_first_cast();
+        assert_eq!(ask(Some(0), check, draft).await.0, 409);
         let request = request_at(fixture.worker.resume(0).unwrap());
         let body = serde_json::to_string(&request).unwrap();
         assert_eq!(ask(None, path, body.clone()).await.0, 401);
