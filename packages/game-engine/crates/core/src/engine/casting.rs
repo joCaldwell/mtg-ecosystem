@@ -512,9 +512,8 @@ impl RulesTxn {
         cast_as_adventure(self, entry)
     }
 
-    /// CR 702.34a, 702.133a: a card cast from its owner's graveyard through
-    /// flashback or jump-start is exiled when it would leave the stack.
-    /// Retrace has no departure replacement.
+    /// CR 702.34a, 702.133a, 702.127a: flashback and jump-start require
+    /// their own route. Aftermath applies to every graveyard cast.
     #[inline]
     pub(super) fn printed_departure(&self, entry: &StackInstance) -> StackDeparture {
         printed_departure(self, entry)
@@ -620,6 +619,12 @@ pub(super) fn begin_cast_values<'a>(
     Ok(values)
 }
 
+/// CR 702.127a, 709.3a: the chosen half's prohibition applies under
+/// every permission, including a cast during resolution (CR 608.2g).
+pub(super) fn allows_cast_origin(face: &Definition, from: Zone) -> bool {
+    !face.aftermath || matches!(from, Zone::Graveyard { .. })
+}
+
 fn priority_spell_with_grant(
     txn: &RulesTxn,
     player: PlayerId,
@@ -675,7 +680,8 @@ fn priority_spell_with_grant(
     // Adventure's (not as an Adventure) or a resolved effect's permission.
     let printed_graveyard_route =
         object.zone == (Zone::Graveyard { owner: player }) && !ordinary_graveyard;
-    if (transformed_cast && !printed_graveyard_route)
+    if !allows_cast_origin(definition, object.zone)
+        || (transformed_cast && !printed_graveyard_route)
         || !(object.zone == (Zone::Hand { owner: player })
             || (object.zone == (Zone::Command { owner: player })
                 && txn.state.rules.commanders.history(card).is_some())
@@ -1182,6 +1188,9 @@ fn resolution_spell_announcement(
         return Ok(None);
     }
     let definition = root.face(face).ok_or("missing cast face")?;
+    if !allows_cast_origin(definition, current.zone) {
+        return Ok(None);
+    }
     let Some(program) = definition.spell.as_ref() else {
         return Ok(None);
     };
@@ -1354,11 +1363,12 @@ fn begin_spell_announcement(
         cast_from,
         play_permission,
     };
-    entry.departure = if resolution.as_ref().is_some_and(|r| r.graveyard_exile) {
-        StackDeparture::ExileInsteadOfGraveyard
-    } else {
-        txn.printed_departure(&entry)
-    };
+    entry.departure = txn.printed_departure(&entry);
+    if entry.departure == StackDeparture::Unchanged
+        && resolution.as_ref().is_some_and(|r| r.graveyard_exile)
+    {
+        entry.departure = StackDeparture::ExileInsteadOfGraveyard;
+    }
     txn.rules_mut().stack.push(entry);
     if let Some(events) = &mut txn.table_events {
         events.pending.push(publish::table_events::Beat::Push(id));
@@ -1998,10 +2008,12 @@ fn cast_as_adventure(txn: &RulesTxn, entry: &StackInstance) -> Result<bool, Stri
 fn printed_departure(txn: &RulesTxn, entry: &StackInstance) -> StackDeparture {
     if entry.kind.is_spell()
         && !txn.is_spell_copy(entry)
-        && entry.uses_printed_graveyard_route()
-        && txn
-            .stack_definition(entry)
-            .is_ok_and(|d| d.flashback.is_some() || d.has_graveyard_discard())
+        && matches!(entry.cast_from, Zone::Graveyard { .. })
+        && txn.stack_definition(entry).is_ok_and(|d| {
+            d.aftermath
+                || (entry.uses_printed_graveyard_route()
+                    && (d.flashback.is_some() || d.has_graveyard_discard()))
+        })
     {
         StackDeparture::ExileOnLeaveStack
     } else {

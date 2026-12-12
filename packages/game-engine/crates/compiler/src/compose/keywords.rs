@@ -366,6 +366,7 @@ const NAMED: &[&str] = &[
     "unearth",
     "encore",
     "retrace",
+    "aftermath",
     "rebound",
     "madness",
     "miracle",
