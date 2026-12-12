@@ -1,32 +1,34 @@
 import { PlayManaChips, PlayCostPip, TableAction, TableActions, type PlayManaPool } from '@multiverse/game-ui';
-import { costText, type PayShape, type preview, type Production } from '../../decisions/payment.ts';
+import { costText, type PayShape, type PaymentProgress, type Production } from '../../decisions/payment.ts';
 import type { View } from '../../presentation/live-play.ts';
 import styles from './PaymentStrip.module.css';
 
-type Preview = ReturnType<typeof preview>;
+/** Core's progress on the staged plan; null until its first answer. */
+type Preview = PaymentProgress | null;
 interface CostProps {
   shape: PayShape;
   paid: Preview;
   committed: Preview;
-  projected: Preview | null;
+  projected: Preview;
   spell: View['stack'][number] | null;
   base: View['objects'][number]['characteristics'] | undefined;
   printed: string | null | undefined;
   tax: bigint;
 }
 
+const due = (p: PaymentProgress) => BigInt(p.remaining.generic);
 /** A numeric pip can be partly paid, or paid by several colours. */
-function genericPip(amount: bigint, offset: bigint, committed: Preview, projected: Preview | null) {
+function genericPip(amount: bigint, offset: bigint, committed: Preview, projected: Preview) {
   if (!amount) return null;
   let start = -offset;
   const fill = [];
-  for (const [color, n] of committed.generic) {
-    const end = start + n;
+  for (const { color, amount: paid } of committed?.generic ?? []) {
+    const end = start + BigInt(paid);
     const covered = (end < amount ? end : amount) - (start > 0n ? start : 0n);
     if (covered > 0n) fill.push({ color, percent: Number(covered * 10000n / amount) / 100 });
     start = end;
   }
-  const advised = projected && committed.due > projected.due && start < amount && start + committed.due - projected.due > 0n;
+  const advised = committed && projected && due(committed) > due(projected) && start < amount && start + due(committed) - due(projected) > 0n;
   return <PlayCostPip symbol={String(amount)} fill={fill} dotted={!!advised} />;
 }
 
@@ -41,7 +43,7 @@ function Cost({ shape, paid, committed, projected, spell, base, printed, tax }: 
   const hybrid = choices.reduce((sum, c) => sum + (c === 'pay_two_life' ? 0n : c === 'pay_two_generic' ? 2n : 1n), 0n);
   const before = base && !spell?.selected_additional_costs?.length && !spell?.flashback
     ? BigInt(base.mana_cost.generic) + BigInt(base.mana_cost.colored.length) + hybrid + BigInt(base.mana_cost_x ?? 0) * BigInt(spell?.x ?? 0) : null;
-  const reduction = before === null ? 0n : before + tax - total - BigInt(paid.colored.length);
+  const reduction = before === null ? 0n : before + tax - total - BigInt(shape.cost.colored.length);
   const symbols = printed?.match(/[^{}]+(?=})/g) ?? (base ? [
     ...Array.from({ length: base.mana_cost_x ?? 0 }, () => 'X'),
     ...(base.mana_cost.generic === '0' ? [] : [base.mana_cost.generic]),
@@ -49,25 +51,27 @@ function Cost({ shape, paid, committed, projected, spell, base, printed, tax }: 
       c === 'pay_two_life' ? 'P' : c === 'pay_two_generic' ? '2' : c).join('/')),
   ] : []);
   const showPrinted = symbols.length > 0 && (choices.length > 0 || !!base?.mana_cost_x || reduction > 0n || !!spell?.flashback || !!spell?.selected_additional_costs?.length);
-  const remaining = [paid.due > 0n && `${paid.due} generic`, ...paid.missing, paid.funding && costText(paid.funding)].filter(Boolean).join(', ');
+  const remaining = paid && [due(paid) > 0n && `${due(paid)} generic`, ...paid.remaining.colored, paid.funding && costText(paid.funding)].filter(Boolean).join(', ');
   const description = [showPrinted && symbols.map(s => `{${s}}`).join(''), costText(shape.cost), tax > 0n && `includes ${tax} tax`,
-    life && `${life} life`, paid.covered ? !committed.covered ? 'covered by advice' : 'covered' : `${remaining} remaining`].filter(Boolean).join(', ');
+    life && `${life} life`, !paid ? 'checking' : paid.covered ? !committed?.covered ? 'covered by advice' : 'covered' : `${remaining} remaining`].filter(Boolean).join(', ');
   return <span className={styles.cost} role="img" aria-label={description}>
     {showPrinted && <>{symbols.map((symbol, i) => <PlayCostPip key={i} symbol={symbol} />)}
       {reduction > 0n && <span>−{String(reduction)} reduction</span>} →</>}
     {genericPip(generic, 0n, committed, projected)}
-    {committed.colored.map(({ color, open }, i) => <PlayCostPip key={i} symbol={color}
-      fill={open ? [] : [{ color, percent: 100 }]}
-      dotted={open && projected?.colored[i]?.open === false} />)}
+    {shape.cost.colored.map((color, i) => <PlayCostPip key={i} symbol={color}
+      fill={committed?.colored[i] ? [{ color, percent: 100 }] : []}
+      dotted={!committed?.colored[i] && !!projected?.colored[i]} />)}
     {life > 0 && <span>+{life} life</span>}
     {tax > 0n && <><span className={styles.tax}>+{String(tax)} tax</span>{genericPip(taxDue, generic, committed, projected)}</>}
   </span>;
 }
 
-export function PaymentStrip({ name, plan, pool, pay, auto, undo, cancel, busy, alert, proceed, ...cost }: CostProps & {
+export function PaymentStrip({ name, plan, pool, pay, auto, undo, cancel, busy, alert, proceed, retry, ...cost }: CostProps & {
   name: string; plan: readonly Production[]; pool: PlayManaPool | undefined;
   pay: (() => void) | null; auto: (() => void) | null; undo: (() => void) | null;
   cancel: () => void; busy: boolean; alert: string | null; proceed: (() => void) | null;
+  /** Reads core's judgement again after a failed read. */
+  retry: (() => void) | null;
 }) {
   const effects = plan.map(p => p.effect).filter(Boolean).join(', ');
   const label = effects ? `Pay · ${effects}` : 'Pay';
@@ -75,11 +79,12 @@ export function PaymentStrip({ name, plan, pool, pay, auto, undo, cancel, busy, 
     <div className={styles.info}>
       <b title={name}>{name}</b>
       <Cost {...cost} />
-      {cost.paid.funding && <span>Needs {costText(cost.paid.funding)}</span>}
+      {cost.paid?.funding && <span>Needs {costText(cost.paid.funding)}</span>}
       <PlayManaChips pool={pool} owner="You" />
     </div>
     {proceed && <TableAction disabled={busy} onClick={proceed}>{plan.length ? 'Continue' : 'Finish'}</TableAction>}
     {alert && <span role="alert">{alert}</span>}
+    {retry && <TableAction tone="quiet" disabled={busy} onClick={retry} title="Payment check failed">Retry</TableAction>}
     <TableAction tone="go" disabled={busy || !pay} onClick={pay ?? undefined} aria-label={label} title={label}
       keys={pay ? ['Space'] : undefined}><span>{label}</span></TableAction>
     <TableAction disabled={busy || !auto} onClick={auto ?? undefined}>Auto</TableAction>

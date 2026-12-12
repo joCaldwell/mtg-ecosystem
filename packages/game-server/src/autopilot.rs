@@ -149,7 +149,7 @@ fn pay(
             PayStep::Produce { .. } => PayAnswer::Finish {
                 undo_on_failure: true,
             },
-            PayStep::Spend => {
+            PayStep::Spend { .. } => {
                 paying.spent = source.is_none();
                 spend
             }

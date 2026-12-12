@@ -127,7 +127,7 @@ fn sample(shape: &Shape, seed: &mut u64) -> Answer {
                         },
                     }
                 }
-                PayStep::Spend => {
+                PayStep::Spend { .. } => {
                     let (mut sp, mut avail) = (
                         BTreeMap::<Color, Quantity>::new(),
                         pool.unrestricted.clone(),

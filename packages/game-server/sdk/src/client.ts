@@ -160,9 +160,10 @@ export class GameClient {
   checkDraft(request: DraftCheckRequest, options: { signal?: AbortSignal } = {}): Promise<DraftCheckResponse> {
     return this.#decisionRead('check_draft', request, 65_536, draftCheckRequest, draftCheckResponse, options.signal);
   }
-  /** Read a preview or exact next answer for the authenticated committed decision. */
+  /** Read a preview or exact next answer for the authenticated committed
+   * decision, and core's judgement of the `staged` plan. */
   paymentAdvice(request: PaymentAdviceRequest, options: { signal?: AbortSignal } = {}): Promise<PaymentAdviceResponse> {
-    return this.#decisionRead('get_payment_advice', request, 4096, paymentAdviceRequest, paymentAdviceResponse, options.signal);
+    return this.#decisionRead('get_payment_advice', request, 8192, paymentAdviceRequest, paymentAdviceResponse, options.signal);
   }
   /** Replace the seat's priority stops the host passes with, and start
    * auto-pay of the named payment decision (game-server/src/autopilot.rs). */

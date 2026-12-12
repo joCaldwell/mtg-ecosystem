@@ -419,7 +419,7 @@ impl Game {
                 Shape::Pay {
                     cost,
                     pool,
-                    step: PayStep::Spend,
+                    step: PayStep::Spend { .. },
                 },
             ..
         }) = self.advance(Budget::unlimited())

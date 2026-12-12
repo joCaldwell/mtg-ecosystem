@@ -10,7 +10,10 @@ pub const MAX_COMMAND_BYTES: usize = 65_536;
 /// A resume carries one full view (`store::MAX_VIEW_BYTES`) plus metadata.
 pub const MAX_RESUME_BYTES: usize = 2 * 1024 * 1024;
 pub const MAX_BOOTSTRAP_BYTES: usize = 4096;
-pub const MAX_PAYMENT_ADVICE_REQUEST_BYTES: usize = 4096;
+/// 32 staged activations of about 120 bytes each, plus the envelope.
+pub const MAX_PAYMENT_ADVICE_REQUEST_BYTES: usize = 8192;
+/// Most staged activations one advice read judges.
+const MAX_STAGED: usize = 32;
 pub const JS_MAX_SAFE_INTEGER: u64 = (1_u64 << 53) - 1;
 
 /// Shared endpoint authority for the Rust router and generated client adapter.
@@ -245,6 +248,10 @@ pub struct PaymentAdviceRequest {
     pub protocol_version: u32,
     pub expected_revision: Counter,
     pub token: DecisionToken,
+    /// The seat's staged activations, in order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(length(max = 32))] // MAX_STAGED
+    pub staged: Vec<PlannedMana>,
 }
 
 /// Bind a read to the acting seat's committed public decision, without stepping it.
@@ -331,32 +338,34 @@ pub struct PaymentActivation {
     pub pool_after: mtg_core::ManaPool,
 }
 
+/// Core's whole-payment advice for the entry on the stack.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub enum PaymentAdviceResponse {
-    None {
-        #[schemars(range(min = 2, max = 2))]
-        protocol_version: u32,
-        revision: Counter,
-        token: DecisionToken,
-    },
+pub enum PaymentAdvice {
+    None,
     Plan {
-        #[schemars(range(min = 2, max = 2))]
-        protocol_version: u32,
-        revision: Counter,
-        token: DecisionToken,
         stack: mtg_core::StackHandle,
         #[schemars(length(min = 1, max = 32))]
         activations: Vec<PaymentActivation>,
     },
     Answer {
-        #[schemars(range(min = 2, max = 2))]
-        protocol_version: u32,
-        revision: Counter,
-        token: DecisionToken,
         stack: mtg_core::StackHandle,
         answer: Answer,
     },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PaymentAdviceResponse {
+    #[schemars(range(min = 2, max = 2))]
+    pub protocol_version: u32,
+    pub revision: Counter,
+    pub token: DecisionToken,
+    pub advice: PaymentAdvice,
+    /// The request's staged activations judged, for the viewer's own
+    /// producing step whatever `advice` is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub staged: Option<mtg_core::StagedPayment>,
 }
 impl PaymentAdviceResponse {
     pub(crate) fn for_publication(
@@ -364,28 +373,17 @@ impl PaymentAdviceResponse {
         request: PaymentAdviceRequest,
         resume: SeatResume,
     ) -> Option<Self> {
-        use mtg_core::mana_advice::{PaymentAdvice, payment_advice};
+        use mtg_core::mana_advice::{PaymentAdvice as Core, payment_advice};
         let revision = request.expected_revision;
-        let token = request.token;
-        let observation = current_observation(resume, &revision, &token)?;
-        let protocol_version = PROTOCOL_VERSION;
-        Some(match payment_advice(catalog, &observation) {
-            None => Self::None {
-                protocol_version,
-                revision,
-                token,
-            },
-            Some(PaymentAdvice::Answer { stack, answer }) => Self::Answer {
-                protocol_version,
-                revision,
-                token,
-                stack,
-                answer,
-            },
-            Some(PaymentAdvice::Plan { stack, activations }) => Self::Plan {
-                protocol_version,
-                revision,
-                token,
+        let observation = current_observation(resume, &revision, &request.token)?;
+        let decision = observation.decision.as_ref()?;
+        if request.staged.len() > MAX_STAGED {
+            return None;
+        }
+        let advice = match payment_advice(catalog, &observation) {
+            None => PaymentAdvice::None,
+            Some(Core::Answer { stack, answer }) => PaymentAdvice::Answer { stack, answer },
+            Some(Core::Plan { stack, activations }) => PaymentAdvice::Plan {
                 stack,
                 activations: activations
                     .into_iter()
@@ -398,6 +396,28 @@ impl PaymentAdviceResponse {
                     })
                     .collect(),
             },
+        };
+        let suggested = match &advice {
+            PaymentAdvice::Plan { activations, .. } => activations
+                .iter()
+                .map(|row| PlannedMana {
+                    source: row.source.clone(),
+                    option: row.option,
+                    output: row.output,
+                })
+                .collect(),
+            _ => vec![],
+        };
+        let own = decision.player == observation.view.viewer;
+        let staged = own
+            .then(|| mtg_core::staged_payment(decision, &request.staged, &suggested))
+            .flatten();
+        Some(Self {
+            protocol_version: PROTOCOL_VERSION,
+            revision,
+            token: request.token,
+            advice,
+            staged,
         })
     }
 }
@@ -432,16 +452,7 @@ pub struct AutoPay {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan: Option<Vec<PlannedMana>>,
 }
-/// One planned activation: `option` and `output` index the source's
-/// `ManaSource.options` and that option's `outputs` as last offered.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct PlannedMana {
-    pub source: mtg_core::ObjectHandle,
-    pub option: u32,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub output: Option<u32>,
-}
+pub use mtg_core::PlannedMana;
 /// priority-stops.ts `PriorityStops`, with the seat's yields and Always
 /// pass rules (names left out).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
