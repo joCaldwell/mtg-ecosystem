@@ -9,7 +9,7 @@ test.use({ trace: 'off', screenshot: 'off', video: 'off' });
 const catalog = JSON.parse(readFileSync(new URL('../../../game-engine/tests/fixtures/expected-match-ir.json', import.meta.url), 'utf8'));
 const deck = { commanders: [catalog.definitions[0].oracle_id], cards: [{ oracle_id: catalog.definitions[0].oracle_id, count: 99 }] };
 const identity = { protocol_version: 2, match_id: opening.resume.match_id, engine_build_id: opening.resume.engine_build_id, server_build_id: opening.resume.server_build_id, catalog_sha256: opening.resume.catalog_sha256 };
-async function host(page: Page, mode: 'discard' | 'payment' | 'produce' | 'land' | 'number' | 'priority' | 'trigger' | 'glow' | 'attack' | 'block' | 'search' | 'type', options: { step?: string; aimed?: boolean; late?: boolean } = {}) {
+async function host(page: Page, mode: 'discard' | 'payment' | 'produce' | 'board' | 'land' | 'number' | 'priority' | 'trigger' | 'glow' | 'attack' | 'block' | 'search' | 'type', options: { step?: string; aimed?: boolean; late?: boolean } = {}) {
   let read = structuredClone(opening.resume) as SeatResume;
   if (read.state.status !== 'available') throw Error('fixture');
   const hand = read.state.observation.view.objects.filter(object => object.zone.zone === 'hand' && object.owner === 0);
@@ -21,6 +21,9 @@ async function host(page: Page, mode: 'discard' | 'payment' | 'produce' | 'land'
     // A spell's mana payment on its produce step: two offered sources on hand objects.
     : mode === 'produce' ? {...base,reason:{reason:'mana',source:null},candidates:hand.slice(0,2).map(object=>({candidate:'action' as const,action:{action:'activate_mana' as const,object:object.handle}})),
       shape:{shape:'pay',cost:{generic:'1',colored:['G']},pool:{unrestricted:{}},step:{step:'produce',sources:[0,1]}}}
+    // Paying from a board: Plains ×5 (one tapped before), a dual and a Talisman stand-in.
+    : mode === 'board' ? {...base,reason:{reason:'mana',source:null},candidates:hand.slice(1).map(object=>({candidate:'action' as const,action:{action:'activate_mana' as const,object:object.handle}})),
+      shape:{shape:'pay',cost:{generic:'2',colored:['W']},pool:{unrestricted:{}},step:{step:'produce',sources:[0,1,2,3,4,5]}}}
     : mode === 'land' ? {...base,reason:{reason:'priority'},shape:pick,candidates:[{candidate:'action',action:{action:'play_land',object:hand[0]!.handle}}]}
     : mode === 'priority' || mode === 'trigger' ? {...base,reason:{reason:'priority'},shape:{...pick,slots:[{...pick.slots[0]!,allowed:[0,1]}]},candidates:[{candidate:'action',action:{action:'pass'}},{candidate:'action',action:{action:'play_land',object:hand[0]!.handle}}]}
     // Priority over three hand objects: one only taps for mana, one has a mana
@@ -41,7 +44,7 @@ async function host(page: Page, mode: 'discard' | 'payment' | 'produce' | 'land'
   if (mode === 'search') for (const object of hand.slice(1)) object.zone = { zone: 'library', owner: 0 } as never;
   // Past the opening, so stops and yields read a turn step.
   // Priority waits in Main 1, a Standard stop on the viewer's own turn.
-  if (mode === 'priority' || mode === 'land' || mode === 'trigger' || mode === 'glow' || mode === 'attack' || mode === 'block') {
+  if (mode === 'priority' || mode === 'land' || mode === 'trigger' || mode === 'glow' || mode === 'attack' || mode === 'block' || mode === 'board') {
     read.state.observation.view.setup = null;
     read.state.observation.view.turn.step = (options.step ?? (mode === 'attack' ? 'declare_attackers' : mode === 'block' ? 'declare_blockers' : 'precombat_main')) as never;
   }
@@ -51,7 +54,26 @@ async function host(page: Page, mode: 'discard' | 'payment' | 'produce' | 'land'
     triggered: { handle: 'synthetic-trigger-t', oracle_id: hand[0]!.oracle_id, source: { announced: hand[0]!.handle, current: hand[0]!.handle }, ability: { origin: 'intrinsic', index: 0 } } }] as never;
   read.state.observation.decision_context = null;
   read.state.observation.decision = request;
-  if (mode === 'produce') read.state.observation.view.stack = [{handle:'synthetic-stack',spell:catalog.definitions[0].oracle_id,controller:0,cast_complete:false,targets:[]}];
+  // The board's later steps: each command's reply publishes the next decision.
+  const script: ((o: Extract<SeatResume['state'], { status: 'available' }>['observation']) => void)[] = [];
+  if (mode === 'board') {
+    const [dual, talisman] = [hand[5]!, hand[6]!];
+    for (const object of hand) object.zone = { zone: 'battlefield' } as never;
+    hand[0]!.tapped = true;
+    dual.characteristics!.subtypes = ['Plains', 'Swamp'];
+    talisman.characteristics = { ...talisman.characteristics!, kind: 'artifact', basic: false, subtypes: [] };
+    read.state.observation.view.players[0]!.hand_count = 0;
+    const tap = (o: Parameters<typeof script[number]>[0], handle: string, decision: Decision, labels?: string[]) => {
+      o.view.objects.find(object => object.handle === handle)!.tapped = true;
+      o.decision = { ...decision, token: `${token}-${script.length}` };
+      o.decision_context = labels ? { candidates: labels.map(text => ({ text, source: { kind: 'mana_ability', object: talisman.handle, oracle_id: talisman.oracle_id, text } })) } : null;
+    };
+    const two = {...pick,slots:[{...pick.slots[0]!,allowed:[0,1]}]};
+    script.push(o => (o.view.players[0]!.mana = { W: '1' }) && tap(o, hand[4]!.handle, {...request,candidates:request.candidates.filter((_, i) => i !== 3),shape:{...request.shape,pool:{unrestricted:{W:'1'}},step:{step:'produce',sources:[0,1,2,3,4]}}} as Decision),
+      o => tap(o, talisman.handle, {...base,reason:{reason:'mana_ability',source:talisman.handle},candidates:[0,1].map(index=>({candidate:'mana_ability' as const,ability:{ability:'printed' as const,index}})),shape:two}, ['{T}: Add {C}.', '{T}: Add {W} or {B}.']),
+      o => tap(o, talisman.handle, {...base,reason:{reason:'mana_color',source:talisman.handle},candidates:(['W','B'] as const).map(color=>({candidate:'color' as const,color})),shape:two}));
+  }
+  if (mode === 'produce' || mode === 'board') read.state.observation.view.stack = [{handle:'synthetic-stack',spell:catalog.definitions[0].oracle_id,controller:0,cast_complete:false,targets:[]}];
   const plan = { kind: 'plan', stack: 'synthetic-stack', activations: [
     { source: hand[1]!.handle, ability: { ability: 'printed', index: 0 }, pool_after: { unrestricted: { G: '1' }, restricted: [] } },
     { source: hand[0]!.handle, ability: { ability: 'intrinsic', color: 'C' }, pool_after: { unrestricted: { G: '1', C: '1' }, restricted: [] } }] };
@@ -84,6 +106,8 @@ async function host(page: Page, mode: 'discard' | 'payment' | 'produce' | 'land'
       if (read.state.status !== 'available') throw Error('fixture');
       await expect.poll(saved).toContain(body); expect(command.expected_revision).toBe(read.next); expect(command.command.token).toBe(read.state.observation.decision?.token);
       commands.push(command.command.answer);
+      const after = script[commands.length - 1];
+      if (after && read.state.status === 'available') { consumed.add(command.command_id); read = structuredClone(read); read.next = String(BigInt(read.next) + BigInt(1)); if (read.state.status === 'available') after(read.state.observation); }
       if (options.late && commands.length === 1 && read.state.status === 'available') {
         consumed.add(command.command_id); read = structuredClone(read); read.next = String(BigInt(read.next) + BigInt(1));
         if (read.state.status === 'available') Object.assign(read.state.observation, { decision: { ...request, token: 'synthetic-next' } }).view.turn.step = 'postcombat_main' as never;
@@ -125,13 +149,37 @@ test('mana payment lights its offered sources, and auto-pay previews and starts 
   await expect.poll(() => proof.advised.length).toBe(1);
   expect(proof.advised[0]).toMatchObject({ protocol_version: 2, token: 'synthetic-current-decision' });
   await expect(page.getByRole('button', { name: 'Auto-pay', exact: true })).toHaveAttribute('title', /^Auto-pay: .+ pool before spending 1 G, 1 C$/);
-  // Planned sources light in plan order.
-  const lit = page.getByRole('button', { name: /^\w+: Auto-pay \d/ });
+  // Planned sources are suggested, not chosen.
+  const lit = page.getByRole('button', { name: /^Choosable: .*auto-pay would use it for/ });
   await expect(lit).toHaveCount(2);
   // Clicking a source activates exactly that offered candidate.
-  await page.getByRole('button', { name: /^\w+: Auto-pay 2\b/ }).click();
+  await page.getByRole('button', { name: /^Choosable: .*auto-pay would use it for C$/ }).click();
   await expect.poll(() => proof.commands.length).toBe(1);
   expect(proof.commands[0]).toEqual({answer:'pay',pay:{step:'activate',source:0}});
+});
+test('paying from stacked lands, a dual and a Talisman holds every land in place', async ({ page }) => {
+  const proof = await host(page, 'board');
+  const lands = page.getByRole('group', { name: 'Lands', exact: true }).first().getByRole('button');
+  const boxes = () => lands.evaluateAll(cards => cards.map(card => { const { x, y, width, height } = card.getBoundingClientRect(); return [x, y, width, height]; }));
+  const plains = page.getByRole('button', { name: /^Choosable: Activate mana ability, 4 × .*Plains$/ });
+  // The table's entrance has finished; from here nothing may move, mid-animation included.
+  await expect(plains).toBeVisible();
+  await page.evaluate(() => Promise.all(document.getAnimations().map(animation => animation.finished)));
+  const before = await boxes();
+  await plains.click({ position: { x: 10, y: 20 } });
+  // The tapped Plains stays in its stack, counted off.
+  await expect(page.getByRole('button', { name: /4 × .*, 3 of 4 untapped/ })).toBeVisible();
+  expect(await boxes()).toEqual(before);
+  // The Talisman's abilities follow its click at once, the cost still in sight.
+  await page.getByRole('button', { name: /^Choosable: .*artifact$/ }).click();
+  const ability = page.getByRole('button', { name: /Add \{W\} or \{B\}/ });
+  await expect(ability).toBeVisible();
+  await expect(page.getByText('{2}{W}; pool 1 W', { exact: true })).toBeVisible();
+  expect(await boxes()).toEqual(before);
+  await ability.click();
+  await expect.poll(() => proof.commands.length).toBe(3);
+  await expect(page.getByText('{2}{W}; pool 1 W', { exact: true })).toBeVisible();
+  expect(await boxes()).toEqual(before);
 });
 // A table menu's item: a menuitem, or a plain button where the browser has native focusgroup.
 const menuItem = (page: Page, name: string | RegExp) => page.getByRole('menuitem', { name, exact: true }).or(page.getByRole('button', { name, exact: true }));

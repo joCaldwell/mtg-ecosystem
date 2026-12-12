@@ -75,6 +75,14 @@
 /* A chosen candidate reads at thumbnail size too: the whole face tints. */
 .card[data-candidate='picked']::after { content: ''; position: absolute; inset: 0; border-radius: inherit; background: color-mix(in srgb, var(--game-good) 28%, transparent); pointer-events: none; }
 .card[data-current]:not([data-candidate]) { outline-color: var(--game-accent); box-shadow: 0 0 0 4px rgb(242 239 230 / .35), 0 .5rem 1.25rem rgb(0 0 0 / .55); }
+/* The host's suggestion (PlayCandidate.suggest) is not a pick: a dotted
+   outline, and the mana it would make as pips on the top edge. */
+.card[data-suggested] { outline: 2px dotted var(--game-accent); outline-offset: 3px; }
+.plan { position: absolute; inset-block-start: -.5rem; inset-inline: 0; z-index: 5; display: flex; justify-content: center; gap: .125rem; pointer-events: none; }
+.plan > * { border-radius: 50%; box-shadow: 0 0 0 2px rgb(10 10 10 / .92); }
+.slot[data-tapped] > .plan { inset-block-start: calc((var(--game-h) - var(--game-w)) / 2 - .5rem); }
+/* Tapped for a cost still being paid (PlayCard.committed): in place, dimmed. */
+.slot[data-committed] > .card { filter: brightness(.5) saturate(.6); }
 /* A card that takes the dragged cards (PlayAdapter.cardDrops): outlined,
    filled while the pointer is over it. */
 .card[data-eligible] { outline: 2px dashed rgb(255 255 255 / .55); }

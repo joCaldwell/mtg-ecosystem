@@ -54,7 +54,9 @@ format-1 sessions migrate or restart explicitly, never misread).
    candidates light up (mana-only sources don't), hover lists actions, click casts
    or targets, action row above hand holds the rest with contextual Space,
    attackers/blockers pair by clicking, and mana pays via source clicks or confirmed
-   auto-pay of core advice. Top bar: Back; steps (clickable stop dots, Combat ▾);
+   auto-pay of core advice. Paying holds the board still: offered sources never
+   split a stack, a source tapped for the cost keeps its place dimmed (count "2/4")
+   until the spell is cast, and advice is a dotted outline with mana pips. Top bar: Back; steps (clickable stop dots, Combat ▾);
    primary button (Resolve/Pass, ▾ yields/Always pass/Full control, held yield with
    Cancel, or acting seat); auto-pass `↷` chip; Log, Effects, Settings, `⋯`. The
    steps hold the bar's midline and never move: the turn grows leftward, the
