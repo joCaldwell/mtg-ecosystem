@@ -30,6 +30,9 @@ pub struct Autopilot {
     /// The decision the seat asked the host to answer now.
     pub asked: Option<DecisionToken>,
     pub pay: Option<Paying>,
+    /// The decision at which the safety valve ended a yield or overrode a
+    /// rule: later reads of it still say so.
+    pub broke: Option<DecisionToken>,
     /// This turn's answers, oldest first.
     pub passed: Vec<PilotPass>,
 }
@@ -106,12 +109,11 @@ impl Autopilot {
                 None => self.pay = None,
             }
         }
-        let stops = self.stops.as_mut()?;
-        let why = match verdict(stops, observation, decision)? {
+        let why = match self.judge(observation, decision)? {
             Verdict::Pass { why, floating } if asked || !floating => why,
             // A yield taken at a forced stop passes that decision.
             Verdict::Stop { .. } if asked => {
-                let taken = stops
+                let taken = (self.stops.as_ref()?)
                     .yields
                     .iter()
                     .find(|y| y.at.as_ref() == Some(&decision.id))?;
@@ -128,6 +130,20 @@ impl Autopilot {
             _ => offered_pass(decision)?,
         };
         Some((answer, Some(logged(observation, why))))
+    }
+    /// The verdict on the seat's decision, keeping a broken valve's word.
+    fn judge(&mut self, observation: &Observation, decision: &Decision<Viewer>) -> Option<Verdict> {
+        let mut verdict = verdict(self.stops.as_mut()?, observation, decision)?;
+        if let Verdict::Stop {
+            why: StopWhy::Valve { broke, .. },
+        } = &mut verdict
+        {
+            if *broke {
+                self.broke = Some(decision.id.clone());
+            }
+            *broke |= self.broke.as_ref() == Some(&decision.id);
+        }
+        Some(verdict)
     }
     /// Drops the yields whose condition ended in this view, so none
     /// revives at a later decision.
@@ -162,6 +178,14 @@ impl Autopilot {
     /// What the seat's autopilot holds and decides at this observation;
     /// None while it holds no stops.
     pub fn status(&mut self, observation: Option<&Observation>) -> Option<PilotStatus> {
+        let open = observation.and_then(|observation| {
+            let decision =
+                (observation.decision.as_ref()).filter(|d| d.player == observation.view.viewer)?;
+            Some(PilotVerdict {
+                token: decision.id.clone(),
+                verdict: self.judge(observation, decision)?,
+            })
+        });
         let stops = self.stops.as_mut()?;
         let Some(observation) = observation else {
             return Some(PilotStatus {
@@ -174,15 +198,6 @@ impl Autopilot {
         };
         let view = &observation.view;
         let items = stack_items(view);
-        let open = (observation.decision.as_ref())
-            .filter(|d| d.player == view.viewer)
-            .and_then(|d| {
-                let verdict = verdict(stops, observation, d)?;
-                Some(PilotVerdict {
-                    token: d.id.clone(),
-                    verdict,
-                })
-            });
         expire(stops, view, &items);
         let run = items.last().and_then(|top| {
             let key = top.key.as_ref()?;
