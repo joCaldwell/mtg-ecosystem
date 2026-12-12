@@ -1483,6 +1483,13 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
         out.push(jstr(&moves));
     }
 
+    // CR 508.1d: a resolved attack requirement retains its named seat.
+    moves["state"]["effects"][0]["kind"] = json!({
+        "effect":"combat_prohibition", "affects":{"scope":"target","target":obj},
+        "restriction":{"attack_player":{"player":2}}
+    });
+    out.push(jstr(&moves));
+
     let mut special = base.clone();
     special["state"]["frame"] = json!({"stage":"special_action","payment":{
         "kind":{"turn_face_up":{"route":"morph"}},"player":0,"object":obj,"stage":"mana",

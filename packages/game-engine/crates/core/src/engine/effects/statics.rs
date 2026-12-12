@@ -425,7 +425,7 @@ impl RulesTxn {
         &self,
         target: ObjectId,
         sources: Option<&[CardId]>,
-    ) -> Result<Vec<CombatRequirement>, String> {
+    ) -> Result<Vec<CombatRequirement<PlayerId>>, String> {
         combat_statics(self, target, sources)
     }
 
@@ -1727,7 +1727,7 @@ fn combat_statics(
     txn: &RulesTxn,
     target: ObjectId,
     sources: Option<&[CardId]>,
-) -> Result<Vec<CombatRequirement>, String> {
+) -> Result<Vec<CombatRequirement<PlayerId>>, String> {
     let Ok(target) = txn.current(target) else {
         return Ok(vec![]);
     };
@@ -1758,7 +1758,11 @@ fn combat_statics(
     let mut requirements = vec![];
     for (source, affects, requirement) in rules {
         if txn.action_scope_matches(affects, source, target, &facts, &keywords, None)? {
-            requirements.push(requirement);
+            requirements.push(
+                requirement
+                    .resolve(None)
+                    .ok_or("unbound static combat requirement")?,
+            );
         }
     }
     Ok(requirements)

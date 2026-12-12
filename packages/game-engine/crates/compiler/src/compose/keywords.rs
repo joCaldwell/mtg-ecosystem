@@ -2058,6 +2058,7 @@ const TRIGGERED: &[(&str, bool)] = &[
     ("afflict", true),
     ("rampage", true),
     ("melee", false),
+    ("myriad", false),
     ("battle cry", false),
     ("flanking", false),
     ("annihilator", true),
@@ -2733,6 +2734,107 @@ fn trigger_on(pattern: EventPattern, program: SpellProgram) -> TriggeredAbility 
     }
 }
 
+/// CR 707.2: one copy of the source per member of the enclosing player action.
+fn source_copy(context: Context, tapped: bool, attacking: Option<kir::AttackEntry>) -> kir::Node {
+    kir::Node::Do(Verb::CreateTokens {
+        controller: PlayerExpr::you(context),
+        count: Amount::fixed(1),
+        token: kir::TokenSpec::Copy {
+            original: Ref::Source,
+            exceptions: vec![],
+        },
+        tapped,
+        attacking,
+    })
+}
+
+/// CR 603.7c: capture all the tokens actually made by the first instruction.
+fn delayed_created(block: u32, step: BeginningStep, verb: Verb) -> Instruction {
+    kernel(
+        kir::Node::Delayed {
+            event: kir::DelayedEvent::step(step, PlayerExpr::EachPlayer, false),
+            capture_from: Some(0),
+            capture_event_object: None,
+            program: Box::new(
+                SpellProgram::instructions(SpellTiming::Instant)
+                    .with_instructions([Instruction::act(verb, block)]),
+            ),
+        },
+        block,
+    )
+}
+
+/// CR 702.141a, 611.2a: the attack obligation expires at cleanup. Haste has no duration.
+pub(super) fn encore(
+    keyword: &ast::KeywordInstance,
+    block: u32,
+    text: &str,
+) -> Result<ActivatedAbility, Failure> {
+    use kir::{Change, CombatProhibitionScope, CombatRequirement, Domain, Node, StepRole, Until};
+    let tokens = SetExpr::Pool {
+        pool: Ref::StepResult {
+            step: 0,
+            role: StepRole::Objects,
+        },
+    };
+    let copies = Node::ForEach {
+        var: 0,
+        over: Domain::Players {
+            players: PlayerExpr::opponents(Context::Activated),
+        },
+        body: Box::new(Node::Seq(vec![
+            source_copy(Context::Activated, false, None),
+            Node::Do(Verb::RestrictCombat {
+                affects: CombatProhibitionScope::Target {
+                    target: tokens.clone(),
+                },
+                restriction: CombatRequirement::AttackPlayer {
+                    player: Ref::BoundVar { id: 0 },
+                },
+                until: Until::EndOfTurn,
+            }),
+            Node::Do(Verb::Continuous {
+                what: tokens,
+                changes: vec![Change::AddKeywords {
+                    keywords: vec![KeywordAbility::Haste],
+                }],
+                until: Until::Indefinite,
+            }),
+        ])),
+    };
+    let delayed = delayed_created(
+        block,
+        BeginningStep::End,
+        Verb::Sacrifice {
+            player: PlayerExpr::you(Context::Triggered),
+            what: SetExpr::Captured {},
+            count: None,
+            greatest_power: false,
+        },
+    );
+    Ok(ActivatedAbility {
+        functioning_zone: FunctioningZone::Graveyard,
+        cost: ActivationCost(vec![
+            CostTerm::Mana {
+                cost: keyword_mana(keyword, "Encore", text)?,
+            },
+            CostTerm::Object {
+                cost: ObjectCost::Source {
+                    action: ChosenCostAction::EXILE_FROM_GRAVEYARD,
+                },
+            },
+        ]),
+        program: SpellProgram::instructions(SpellTiming::MainPhase)
+            .with_instructions([kernel(copies, block), delayed]),
+        x_mana: 0,
+        hybrid_mana: vec![],
+        restriction: None,
+        modal: None,
+        cost_changes: vec![],
+        keyword: None,
+    })
+}
+
 /// One kernel step of a triggered program, labelled with its printed block.
 fn kernel(node: kir::Node, block: u32) -> Instruction {
     Instruction::Kernel {
@@ -3154,6 +3256,62 @@ pub(super) fn triggered(
                 }),
                 block,
             ));
+            EventPattern::Attacks {
+                attacker: Pred::source(),
+                defender: None,
+            }
+        }
+        // CR 702.116a-b, 802.2a: one independent choice of opponents per trigger.
+        "myriad" if creature => {
+            let players = PlayerExpr::Where {
+                players: Box::new(PlayerExpr::opponents(Context::Triggered)),
+                var: 0,
+                condition: Box::new(kir::Cond::Not {
+                    condition: Box::new(kir::Cond::Among {
+                        player: PlayerExpr::Is {
+                            who: Ref::BoundVar { id: 0 },
+                        },
+                        players: PlayerExpr::event(kir::EventPlayerRole::DefendingPlayer),
+                    }),
+                }),
+            };
+            let choose = Node::Choose {
+                var: 1,
+                chooser: kir::ChoiceBy::decision(PlayerExpr::you(Context::Triggered)),
+                domain: kir::ChoiceDomain::Players {
+                    minimum: Amount::fixed(0),
+                    maximum: Amount::CountPlayers {
+                        players: players.clone(),
+                    },
+                    players,
+                },
+                body: Box::new(Node::ForEach {
+                    var: 2,
+                    over: kir::Domain::Players {
+                        players: PlayerExpr::Is {
+                            who: Ref::BoundVar { id: 1 },
+                        },
+                    },
+                    body: Box::new(source_copy(
+                        Context::Triggered,
+                        true,
+                        Some(kir::AttackEntry::Chosen {
+                            player: Some(Ref::BoundVar { id: 2 }),
+                        }),
+                    )),
+                }),
+            };
+            program.instructions = vec![
+                kernel(choose, block),
+                delayed_created(
+                    block,
+                    BeginningStep::EndOfCombat,
+                    Verb::Move {
+                        what: SetExpr::Captured {},
+                        to: Destination::Exile { counters: vec![] },
+                    },
+                ),
+            ];
             EventPattern::Attacks {
                 attacker: Pred::source(),
                 defender: None,
