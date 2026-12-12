@@ -1268,6 +1268,7 @@ $.state.frame.order.request.shown.incarnation: number
 $.state.frame.order.resume: number
 $.state.frame.order.selected: []
 $.state.frame.payment {attacks,cost,declaration_taps,player,stage}
+$.state.frame.payment {cost,hybrid,kind,look_tops,object,player,stage}
 $.state.frame.payment {cost,kind,look_tops,object,player,stage}
 $.state.frame.payment {cost,payer,receipts,resume,stage}
 $.state.frame.payment.attacks[][] {card,incarnation}
@@ -1281,6 +1282,7 @@ $.state.frame.payment.cost.generic: string
 $.state.frame.payment.declaration_taps[] {card,incarnation}
 $.state.frame.payment.declaration_taps[].card: number
 $.state.frame.payment.declaration_taps[].incarnation: number
+$.state.frame.payment.hybrid[]: string
 $.state.frame.payment.kind {turn_face_up}
 $.state.frame.payment.kind.turn_face_up {route}
 $.state.frame.payment.kind.turn_face_up.route: string

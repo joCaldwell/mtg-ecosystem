@@ -1130,6 +1130,9 @@ fn frame_context(
         (Frame::ResolutionPayment { frame, .. } | Frame::ResolutionChoice { frame, .. }, _) => {
             txn.entry(frame.stack_id).ok()?
         }
+        // CR 116.2b: a special action uses no stack, so no spell on it is
+        // its source.
+        (Frame::SpecialAction { .. }, _) => return None,
         (
             _,
             Reason::ManaCostChoices

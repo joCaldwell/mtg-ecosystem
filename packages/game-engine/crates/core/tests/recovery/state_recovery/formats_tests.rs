@@ -1448,6 +1448,11 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
     }});
     chk_fr(&special["state"]["frame"]);
     out.push(jstr(&special));
+    // CR 107.4f, 701.40b: an announced Phyrexian symbol on the creature route.
+    special["state"]["frame"]["payment"]["kind"] = json!({"turn_face_up":{"route":"mana_cost"}});
+    special["state"]["frame"]["payment"]["hybrid"] = json!(["pay_two_life"]);
+    chk_fr(&special["state"]["frame"]);
+    out.push(jstr(&special));
 
     // Sacrificed mana receipt
     fn visit_ce(v: &mut Value, f: &mut impl FnMut(&mut serde_json::Map<String, Value>)) -> bool {

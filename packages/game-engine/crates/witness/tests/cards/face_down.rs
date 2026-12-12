@@ -1,7 +1,7 @@
 //! CR 116.2b, 201.2, 406.3, 601.2f, 702.37, 702.143, 708, 734.1, 903.10a: morph, megamorph, foretell,
 //! face-down privacy & quotes.
 use mtg_core::testkit::*;
-use mtg_witness::{check, exec, record, setup};
+use mtg_witness::{check, exec, record, reject_forged, setup};
 
 const HERMIT: &str = record!("69d2e5f3-2f4d-4a36-bcd5-181164ecd894");
 const AINOK: &str = record!("7a5dae5f-29ab-4996-b236-c754de8769bc");
@@ -372,6 +372,7 @@ const REALITY_SHIFT: &str = record!("70dc830e-d05b-4fc7-88dd-879e140b3fbf");
 const ETHEREAL_AMBUSH: &str = record!("c0604afb-eae2-41c8-b390-dbc0f7e025ed");
 const HUMILITY: &str = record!("ed7bdb3e-5c51-4547-9266-76a791e0b2b0");
 const RELMS_SKETCHING: &str = record!("dd6601c6-810d-4883-89d2-5d31419fb1cc");
+const VAULT_SKIRGE: &str = record!("64cf5d59-7bcd-4b0b-a160-c8468d4c0f60");
 
 #[test]
 fn manifest_puts_library_cards_onto_the_battlefield_face_down() {
@@ -437,6 +438,33 @@ fn manifest_puts_library_cards_onto_the_battlefield_face_down() {
         &mut g,
         "play 0 pay=1..=5 prio; settle; req; chk can_face_up 6=n; chk can_face_up_cost 6=y",
     );
+    // CR 107.4f, 119.4, 701.40b: a manifested Phyrexian creature card turns
+    // up after announcing how its symbol is paid, here with 2 life.
+    let mut g = setup(
+        &[ETHEREAL_AMBUSH, VAULT_SKIRGE],
+        "any; profile=face-down; unstarted; empty; life 0=20; 0H Ethereal Ambush; 0B Forest*3; 0B Island*2; 0L Vault Skirge; 0L Forest; 0B Swamp",
+    );
+    exec(
+        &mut g,
+        "play 0 pay=1..=5 prio; settle; settle_stack; req; face_up_cost 6; req; recover",
+    );
+    reject_forged(
+        &g,
+        |s| s["frame"]["payment"]["hybrid"] = serde_json::json!(["pay_two_life"]),
+        "special action payment invariant",
+    );
+    exec(&mut g, "hyb life; req; recover");
+    reject_forged(
+        &g,
+        |s| {
+            s["frame"]["payment"]
+                .as_object_mut()
+                .unwrap()
+                .remove("hybrid");
+        },
+        "special action payment invariant",
+    );
+    exec(&mut g, "pay 8; chk face_down 6=n; chk life 0=18; recover");
     // CR 701.40a: the controller of the exiled creature manifests from their own library.
     let mut g = setup(
         &[REALITY_SHIFT],

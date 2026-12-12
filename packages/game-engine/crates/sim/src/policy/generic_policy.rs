@@ -1986,19 +1986,38 @@ impl Strategy<'_> {
             {
                 continue;
             }
-            let Some(cost) = definition(self.catalog, o.values_oracle_id())
-                .ok()
-                .and_then(|d| match route {
-                    FaceUpRoute::Morph => d.face_down.as_ref().map(|f| f.cost.clone()),
-                    FaceUpRoute::ManaCost => Some(d.characteristics.mana_cost.clone()),
-                })
-            else {
+            let Ok(d) = definition(self.catalog, o.values_oracle_id()) else {
                 continue;
             };
-            let Some(plan) = mana_policy::plan_for(self.catalog, v, &cost, None) else {
-                continue;
+            let (cost, symbols) = match (route, d.face_down.as_ref()) {
+                (FaceUpRoute::Morph, Some(f)) => (f.cost.clone(), &[][..]),
+                (FaceUpRoute::Morph, None) => continue,
+                (FaceUpRoute::ManaCost, _) => (
+                    d.characteristics.mana_cost.clone(),
+                    &d.characteristics.hybrid_mana[..],
+                ),
             };
-            self.memory.payment.announced_cost = Some(cost);
+            // CR 107.4e–f, 119.4: a hybrid or Phyrexian cost is planned with
+            // its announcement, which the hybrid question then answers.
+            let (choices, plan) = if symbols.is_empty() {
+                let Some(plan) = mana_policy::plan_for(self.catalog, v, &cost, None) else {
+                    continue;
+                };
+                (vec![], plan)
+            } else {
+                let Some(planned) =
+                    mana_policy::hybrid_plan(self.catalog, v, cost.clone(), symbols)
+                else {
+                    continue;
+                };
+                planned
+            };
+            let mut due = cost;
+            for choice in &choices {
+                choice.add_to(&mut due);
+            }
+            self.memory.hybrid_choices = choices;
+            self.memory.payment.announced_cost = Some(due);
             self.memory.mana_plan = plan;
             self.memory.payment.action = Some(failed);
             return Some(action);
