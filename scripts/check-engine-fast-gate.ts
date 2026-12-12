@@ -13,7 +13,7 @@
 // Stage 0 (after cache-preflight under the held lock fd 3), in parallel:
 //   - `cargo test --tests --no-run --message-format=json-render-diagnostics`
 //     builds every test binary and releases Cargo's build-dir lock on exit.
-//   - The selected non-Cargo phases, in a 6-way pool.
+//   - The selected non-Cargo phases, in a 6-way pool, then `client-typecheck`.
 //
 // Stage 1 (after Stage 0 passes), in parallel:
 //   - Every built test binary runs directly, without Cargo or its lock: `cards`
@@ -36,6 +36,7 @@ import { createInterface } from "node:readline";
 import { stripVTControlCharacters } from "node:util";
 import {
   cachePreflight,
+  clientTypecheck,
   engineCheckPlans,
   expectedTestTargets,
   measuredCommand,
@@ -59,6 +60,8 @@ const RUST_PHASES = new Set(["workspace-tests", "clippy", "doc-tests", "review-d
 const scriptsOnly = ["scripts"];
 export const PHASE_AREAS: Readonly<Record<string, readonly string[]>> = {
   "parser-typecheck": ["tsconfig.base.json", "packages/oracle-parser", "scripts", "package.json", "package-lock.json"],
+  // A wire change can break the client's tsc (packages/game).
+  "client-typecheck": ["packages/game-server/sdk/schema", "packages/game-server/sdk/scripts", "packages/game-server/sdk/src"],
   "archive-parser": ["packages/oracle-parser", "packages/game-engine/tests/fixtures", "package.json", "package-lock.json"],
   "gate-typecheck": ["scripts", "tsconfig.base.json", "package.json", "package-lock.json"],
   "tooling-tests": ["scripts", "package.json", "package-lock.json", "rust-toolchain.toml", ".node-version", "packages/oracle-parser/package.json"],
@@ -509,7 +512,10 @@ export async function runFastGate(
     const phase = (label: string) => gatePhases.find(p => p.label === label)!;
     const rustLane = ["clippy", "doc-tests"].map(phase);
     const reviewDiff = phase("review-diff");
-    const nonCargoPhases = gatePhases.filter(p => p.label !== cachePreflight.label && !RUST_PHASES.has(p.label) && selection.run.has(p.label));
+    // client-typecheck rebuilds the SDK, which sdk-qualification-guard may be
+    // rebuilding in the pool, so it runs after the pool.
+    const later = [clientTypecheck].filter(p => selection.run.has(p.label));
+    const nonCargoPhases = gatePhases.filter(p => p.label !== cachePreflight.label && !RUST_PHASES.has(p.label) && selection.run.has(p.label) && !later.includes(p));
     const phaseEnv = (p: CheckPhase) => (p.env ? { ...env, ...p.env } : env);
     const stage0 = { ...options, env, lockFd: undefined, concurrency: "overlapped:stage0" };
     const stage1 = { ...options, env, lockFd: undefined, concurrency: "overlapped:stage1" };
@@ -525,7 +531,14 @@ export async function runFastGate(
         return { label: p.label, code };
       }, () => anyFailed || isCancelled());
       const failed = results.find(r => r.code !== 0);
-      return { code: failed?.code ?? 0, failed: failed?.label ?? null };
+      if (failed) return { code: failed.code, failed: failed.label };
+      for (const p of later) {
+        if (isCancelled()) return { code: cancelledCode(), failed: "cancelled" };
+        const res = await measuredCommand(p.label, p.command, [...p.args], { ...stage0, env: phaseEnv(p) });
+        if (res.code !== 0) return { code: res.code ?? 1, failed: p.label };
+        completed.push(p.label);
+      }
+      return { code: 0, failed: null };
     };
 
     if (!selection.rust) {
