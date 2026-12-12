@@ -1173,7 +1173,8 @@ pub(super) fn validate_payment_receipt(
             if !seen.insert(row.object) || row.handles.iter().any(Option::is_none) {
                 return Err("invalid paid permanent".into());
             }
-            txn.check_issued_object_handles(row.object, &row.handles)?;
+            txn.check_issued_object_handles(row.object, &row.handles)
+                .map_err(|_| "invalid paid permanent handle")?;
         }
     }
     Ok(())

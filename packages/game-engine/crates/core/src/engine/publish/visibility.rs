@@ -728,7 +728,7 @@ fn check_issued_object_handles(
                 .handle_for(object)
                 .is_some_and(|current| current != handle)
         {
-            return Err("invalid retained object handle".into());
+            return Err("invalid retired mana sacrifice alias".into());
         }
     }
     Ok(())
