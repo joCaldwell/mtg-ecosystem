@@ -360,16 +360,36 @@ fn production(mana: &ast::ManaProduction) -> Result<ManaProduction, Failure> {
         M::Combination(combination) if matches!(*combination.amount, ast::Amount::X(_)) => {
             return Err(unsupported("effects.steps", "mana:x_amount"));
         }
-        M::Combination(combination)
-            if *combination.options == ast::ManaProductionCombinationOptions::Colors =>
-        {
+        // CR 106.1a, 605.3b: the split among the colors is chosen as the
+        // ability resolves; each multiset of that size is one bundle.
+        M::Combination(combination) => {
+            let mut colors = match &*combination.options {
+                ast::ManaProductionCombinationOptions::Colors => ALL_COLORS.to_vec(),
+                ast::ManaProductionCombinationOptions::Array(listed) => {
+                    let colors = mana_symbols(listed)?;
+                    if colors.len() < 2
+                        || colors.contains(&Color::C)
+                        || (1..colors.len()).any(|i| colors[..i].contains(&colors[i]))
+                    {
+                        return Err(unsupported_production());
+                    }
+                    colors
+                }
+                ast::ManaProductionCombinationOptions::Types => {
+                    return Err(unsupported_production());
+                }
+            };
+            colors.sort();
             let amount = fixed_positive_amount(&combination.amount)?;
             match amount.to_u32() {
-                Some(1) => ManaProduction::AnyColor,
+                Some(1) if colors.len() == ALL_COLORS.len() => ManaProduction::AnyColor,
+                Some(1) => ManaProduction::Choose {
+                    colors,
+                    amount,
+                    source_chosen: false,
+                },
                 Some(n @ 2..=5) => {
                     let mut options = vec![];
-                    let mut colors = ALL_COLORS;
-                    colors.sort();
                     collect_bundles(&colors, n, &mut Vec::new(), &mut options);
                     ManaProduction::Bundles { options }
                 }
