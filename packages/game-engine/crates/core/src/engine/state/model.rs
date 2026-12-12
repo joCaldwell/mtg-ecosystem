@@ -49,12 +49,61 @@ pub struct Player {
     pub failed_draw: bool,
     pub life: Quantity,
     pub mana: BTreeMap<Color, Quantity>,
+    /// CR 106.4, 500.5: how many of each colour's units in `mana` are kept
+    /// until end of turn. A mark over that pool, never a second pool: each
+    /// entry is positive and at most `mana`'s.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub kept_mana: BTreeMap<Color, Quantity>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub restricted_mana: Vec<RestrictedMana>,
     pub status: PlayerStatus,
     pub last_known: Option<PlayerLastKnown>,
 }
 impl Player {
+    /// CR 106.4, 500.5, 514.2: the unrestricted mana the next `ClearMana`
+    /// empties as `ending` ends: every unit as a cleanup step ends, otherwise
+    /// the units beyond the kept mark. Restricted mana always empties.
+    pub(in crate::engine) fn emptying_mana(&self, ending: TurnStep) -> BTreeMap<Color, Quantity> {
+        let mut emptying = self.mana.clone();
+        if ending != TurnStep::Cleanup {
+            for (color, kept) in &self.kept_mana {
+                if let Some(amount) = emptying.get_mut(color) {
+                    let retained = kept.min(&*amount).clone();
+                    amount.subtract(&retained);
+                }
+            }
+            emptying.retain(|color, amount| {
+                *amount > Quantity::zero() || !self.kept_mana.contains_key(color)
+            });
+        }
+        emptying
+    }
+
+    /// The whole pool, restricted units included and zero colors left out,
+    /// that the next `ClearMana` empties as `ending` ends: what passing
+    /// priority now would lose. The player view states it so no client
+    /// recomputes the kept mark.
+    pub(in crate::engine) fn emptying_pool(&self, ending: TurnStep) -> BTreeMap<Color, Quantity> {
+        let mut pool = self.emptying_mana(ending);
+        for unit in &self.restricted_mana {
+            pool.entry(unit.color).or_default().add(&unit.amount);
+        }
+        pool.retain(|_, amount| *amount > Quantity::zero());
+        pool
+    }
+
+    /// CR 106.4: spending takes unmarked units first, so the mark drops
+    /// only below what remains.
+    pub(in crate::engine) fn clamp_kept_mana(&mut self) {
+        for (color, kept) in &mut self.kept_mana {
+            let remaining = self.mana.get(color).cloned().unwrap_or_default();
+            if *kept > remaining {
+                *kept = remaining;
+            }
+        }
+        self.kept_mana.retain(|_, kept| *kept > Quantity::zero());
+    }
+
     pub(in crate::engine) fn lose_life(&mut self, amount: &Quantity) -> (Quantity, Quantity) {
         let previous = self.life.clone();
         self.life.subtract(amount);

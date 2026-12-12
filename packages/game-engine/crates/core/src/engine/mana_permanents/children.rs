@@ -205,7 +205,7 @@ fn continue_mana_children(
                 recipient,
             };
             let settled = txn
-                .credit_mana_production(recipient, source, None, cause, units, None)?
+                .credit_mana_production(recipient, source, None, false, cause, units, None)?
                 .ok_or("immediate mana production was empty")?;
             mana.receipt.retain_production(&settled, Some(trigger.id))?;
         }

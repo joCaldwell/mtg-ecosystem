@@ -16829,6 +16829,10 @@
               "event": {
                 "additionalProperties": false,
                 "properties": {
+                  "action_once_each_turn": {
+                    "description": "CR 603.2h: \"[Instruction]. Do this only once each turn.\" The\nability triggers only if its source's controller has not yet\ntaken the indicated action, the program's one optional action,\nthis turn; taking it spends the allowance.",
+                    "type": "boolean"
+                  },
                   "intervening_if": {
                     "anyOf": [
                       {
@@ -18052,6 +18056,10 @@
             "additionalProperties": false,
             "description": "CR 106.4.",
             "properties": {
+              "kept_until_end_of_turn": {
+                "description": "CR 106.4, 500.5, 514.2: \"Until end of turn, you don't lose this\nmana as steps and phases end.\" The mana empties only as a\ncleanup step ends.",
+                "type": "boolean"
+              },
               "player": {
                 "$ref": "#/definitions/PlayerExpr"
               },
@@ -38112,6 +38120,10 @@
               "event": {
                 "additionalProperties": false,
                 "properties": {
+                  "action_once_each_turn": {
+                    "description": "CR 603.2h: \"[Instruction]. Do this only once each turn.\" The\nability triggers only if its source's controller has not yet\ntaken the indicated action, the program's one optional action,\nthis turn; taking it spends the allowance.",
+                    "type": "boolean"
+                  },
                   "intervening_if": {
                     "anyOf": [
                       {
@@ -39543,6 +39555,10 @@
             "additionalProperties": false,
             "description": "CR 106.4.",
             "properties": {
+              "kept_until_end_of_turn": {
+                "description": "CR 106.4, 500.5, 514.2: \"Until end of turn, you don't lose this\nmana as steps and phases end.\" The mana empties only as a\ncleanup step ends.",
+                "type": "boolean"
+              },
               "player": {
                 "$ref": "#/definitions/PlayerExpr"
               },
@@ -41341,6 +41357,31 @@
       "VisiblePlayer": {
         "additionalProperties": false,
         "properties": {
+          "emptying_mana": {
+            "additionalProperties": false,
+            "description": "CR 106.4, 500.5, 514.2: the mana by color, restricted units included,\nthe engine empties from this pool as the current step ends; mana kept\nuntil end of turn stays out of it until a cleanup step ends. Absent\nwhen nothing would empty.",
+            "properties": {
+              "B": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "C": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "G": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "R": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "U": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "W": {
+                "$ref": "#/definitions/ExactQuantity"
+              }
+            },
+            "type": "object"
+          },
           "energy_counters": {
             "$ref": "#/definitions/ExactQuantity"
           },
@@ -57773,6 +57814,10 @@
               "event": {
                 "additionalProperties": false,
                 "properties": {
+                  "action_once_each_turn": {
+                    "description": "CR 603.2h: \"[Instruction]. Do this only once each turn.\" The\nability triggers only if its source's controller has not yet\ntaken the indicated action, the program's one optional action,\nthis turn; taking it spends the allowance.",
+                    "type": "boolean"
+                  },
                   "intervening_if": {
                     "anyOf": [
                       {
@@ -59204,6 +59249,10 @@
             "additionalProperties": false,
             "description": "CR 106.4.",
             "properties": {
+              "kept_until_end_of_turn": {
+                "description": "CR 106.4, 500.5, 514.2: \"Until end of turn, you don't lose this\nmana as steps and phases end.\" The mana empties only as a\ncleanup step ends.",
+                "type": "boolean"
+              },
               "player": {
                 "$ref": "#/definitions/PlayerExpr"
               },
@@ -61263,6 +61312,31 @@
       "VisiblePlayer": {
         "additionalProperties": false,
         "properties": {
+          "emptying_mana": {
+            "additionalProperties": false,
+            "description": "CR 106.4, 500.5, 514.2: the mana by color, restricted units included,\nthe engine empties from this pool as the current step ends; mana kept\nuntil end of turn stays out of it until a cleanup step ends. Absent\nwhen nothing would empty.",
+            "properties": {
+              "B": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "C": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "G": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "R": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "U": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "W": {
+                "$ref": "#/definitions/ExactQuantity"
+              }
+            },
+            "type": "object"
+          },
           "energy_counters": {
             "$ref": "#/definitions/ExactQuantity"
           },
