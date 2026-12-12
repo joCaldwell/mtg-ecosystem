@@ -274,7 +274,8 @@ fn nest_of_scarabs_per_controller_share_and_apnap_replacement_ordering() {
             )
         );
         assert_eq!(
-            serde_json::to_value(&g.state.rules.frame).unwrap()["order"]["request"]["choice"]["damage_source"],
+            serde_json::to_value(&g.state.rules.frame).unwrap()["order"]["request"]["choice"]["detail"]
+                ["damage_source"],
             json!(src)
         );
         assert_eq!(
@@ -300,14 +301,14 @@ fn nest_of_scarabs_per_controller_share_and_apnap_replacement_ordering() {
     for (patch, msg) in [
         (
             Box::new(move |s: &mut Value| {
-                *s.pointer_mut("/frame/order/request/choice/damage_source")
+                *s.pointer_mut("/frame/order/request/choice/detail/damage_source")
                     .unwrap() = json!(a);
             }) as Box<dyn FnOnce(&mut Value)>,
             "snapshot is not reachable",
         ),
         (
             Box::new(move |s: &mut Value| {
-                s["frame"]["order"]["request"]["choice"]["damage_source"] = json!(b_src);
+                s["frame"]["order"]["request"]["choice"]["detail"]["damage_source"] = json!(b_src);
             }),
             "duplicate replacement request",
         ),
