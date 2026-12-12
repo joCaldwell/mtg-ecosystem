@@ -1,6 +1,6 @@
 // A stored solo table: reading and checking the saved row.
 import { framesOf } from "./history.ts";
-import { frameSchema, sessionSchema, uiSchema, ZONES } from "./model.ts";
+import { controlsPermanent, frameSchema, sessionSchema, uiSchema, ZONES } from "./model.ts";
 import type { Frame, PlaytestSession } from "./model.ts";
 
 /** Throws when a frame does not hold together: every object in exactly one
@@ -59,9 +59,11 @@ export function checkFrame(s: Pick<PlaytestSession, "cards">, f: Frame): void {
     )
       throw Error();
   }
-  for (const o of [f.player, ...f.opponents])
+  for (const [seat, o] of [f.player, ...f.opponents].entries()) {
+    if (o.ring_bearer && !controlsPermanent(f, seat, o.ring_bearer)) throw Error();
     for (const id of Object.keys(o.commander_damage))
       if (f.objects[id]?.role !== "commander") throw Error();
+  }
   // An effect names seats and objects that exist; its source keeps a known card.
   for (const e of f.effects ?? [])
     if (e.controller > seats || e.seats.some((seat) => seat > seats) || e.cards.some((id) => !f.objects[id]) ||

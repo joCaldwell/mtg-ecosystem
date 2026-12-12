@@ -40,6 +40,14 @@ export function blockingBadge(names: readonly string[]): PlayBadge {
   return { key: 'blocking', short: 'Blk', label: `Blocking ${names.join(', ')}`, tone: 'accent' };
 }
 
+/** The permanent's designation, also named in its preview facts. */
+export const RING_BEARER: PlayBadge = { key: 'ring-bearer', short: 'Ring', label: 'Ring-bearer' };
+
+/** Times the Ring has tempted a player, even when they have no bearer. */
+export function temptationsBadge(value: PlayAmount, adjustable = false): PlayBadge {
+  return { key: 'temptations', short: 'Ring', label: 'Times tempted by the Ring', value, adjustable };
+}
+
 /** Current abilities on a player, with no counter total or stepper. */
 export function playerKeywordBadge(key: string): PlayBadge {
   const label = key.charAt(0).toUpperCase() + key.slice(1).replaceAll('_', ' ');

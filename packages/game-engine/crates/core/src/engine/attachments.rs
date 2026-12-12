@@ -6,6 +6,12 @@ use super::*;
 // each enter the graveyard once per episode; recasting requires an empty stack.
 
 impl RulesTxn {
+    /// CR 301.5a/d: Equipment alone qualifies, regardless of controller.
+    #[inline]
+    pub(super) fn is_equipped(&self, object: &Object) -> Result<bool, String> {
+        qualifying_attachment(self, object, None)
+    }
+
     /// CR 700.9: the one "modified" reader, shared by the query, static and
     /// resolution readers. `controller` is the permanent's controller as
     /// the caller reads it.
@@ -662,11 +668,20 @@ fn attachment_sbas(txn: &RulesTxn, occurrences: &mut Vec<ProposedEvent>) -> Resu
 /// `kir::statics`), so reading layers 1-4 here never re-enters a pass
 /// that asks it.
 fn is_modified(txn: &RulesTxn, object: &Object, controller: PlayerId) -> Result<bool, String> {
-    if object.zone != Zone::Battlefield {
+    Ok(object.present_on_battlefield()
+        && (object.counters_of(None) > Quantity::zero()
+            || qualifying_attachment(txn, object, Some(controller))?))
+}
+
+/// CR 301.5a/d, 700.9: Equipment always qualifies. Only modified
+/// also asks for Auras controlled by the specified player.
+fn qualifying_attachment(
+    txn: &RulesTxn,
+    object: &Object,
+    aura_controller: Option<PlayerId>,
+) -> Result<bool, String> {
+    if !object.present_on_battlefield() {
         return Ok(false);
-    }
-    if object.counters_of(None) > Quantity::zero() {
-        return Ok(true);
     }
     for attachment in txn.state.rules.objects.values() {
         if !attachment.present_on_battlefield() || !attachment.is_attached_to(object.id) {
@@ -674,7 +689,7 @@ fn is_modified(txn: &RulesTxn, object: &Object, controller: PlayerId) -> Result<
         }
         let current = txn.structural_characteristics(attachment.id)?;
         let has = |name: &str| current.subtypes.iter().any(|s| s == name);
-        if has("Equipment") || has("Aura") && attachment.controller == controller {
+        if has("Equipment") || has("Aura") && Some(attachment.controller) == aura_controller {
             return Ok(true);
         }
     }

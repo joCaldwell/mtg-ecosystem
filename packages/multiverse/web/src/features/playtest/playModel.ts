@@ -1,4 +1,4 @@
-import { blockingBadge, commanderDamageBadge, commanderTaxMark, damageBadge, handBadge, playerKeywordBadge, counterBadge as sharedCounterBadge, exiledFaceDown, facePair, foretoldMark, printedStats, withPlayerAttachments } from "@multiverse/game-ui/badges";
+import { blockingBadge, commanderDamageBadge, commanderTaxMark, damageBadge, handBadge, playerKeywordBadge, counterBadge as sharedCounterBadge, exiledFaceDown, facePair, foretoldMark, printedStats, RING_BEARER, temptationsBadge, withPlayerAttachments } from "@multiverse/game-ui/badges";
 import type { PlayBadge, PlayCard, PlayEffect, PlayEffectMark, PlayFace, PlayIconName, PlayLane, PlayPile, PlaySeat, PlayTableModel, PlayZone } from "@multiverse/game-ui";
 import type { PlaytestView, TableCard, TableObject, TableRow, Zone } from "../../api/client.ts";
 import { ROW_LABELS, ZONE_LABELS, faceOf } from "../../domain/table.ts";
@@ -158,10 +158,12 @@ export function playerState(view: PlaytestView, seat: number) {
   if (seat === 0) {
     const p = f.player ?? { counters: {}, monarch: false, initiative: false, top_revealed: false, commander_damage: {} };
     return { name: "You", life: f.life, counters: p.counters, keywords: p.keywords ?? [], mana: p.mana ?? {}, monarch: p.monarch, initiative: p.initiative,
+      ring_bearer: p.ring_bearer, temptations: p.temptations ?? 0,
       top_revealed: p.top_revealed, commander_damage: p.commander_damage ?? {}, defeated_turn: null as number | null };
   }
   const o = opponentsOf(view)[seat - 1]!;
   return { name: o.name, life: o.life, counters: o.counters, keywords: o.keywords ?? [], mana: o.mana ?? {}, monarch: o.monarch, initiative: o.initiative,
+    ring_bearer: o.ring_bearer, temptations: o.temptations ?? 0,
     top_revealed: o.top_revealed, commander_damage: o.commander_damage, defeated_turn: o.defeated_turn };
 }
 
@@ -210,6 +212,8 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
     if (obj.foretold) marks.push(foretoldMark(obj.foretold.turn, f.turn !== obj.foretold.turn || f.active !== obj.foretold.seat));
     if (onField && obj.damage) marks.push(damageBadge(obj.damage));
     if (onField && obj.blocking) marks.push(blockingBadge(obj.blocking.map(nameOf)));
+    const bearer = onField && playerState(view, obj.controller).ring_bearer === id;
+    if (bearer) marks.push(RING_BEARER);
     const down = onField && obj.face_down;
     const faces = down ? null : facePair(playFaces(tc), obj.face);
     const host = obj.attached_to && zoneOf.get(obj.attached_to) === "battlefield" ? obj.attached_to : null;
@@ -219,6 +223,7 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
     const facts = [
       // Shown, never enforced (CR 302.6).
       entered ? "Entered this turn" : null,
+      bearer ? RING_BEARER.label : null,
       host ? `Attached to ${nameOf(host)}` : null,
       enchants !== undefined ? `Attached to ${seatName(view, enchants)}` : null,
       tucked.length ? `Equipped or enchanted by ${tucked.map(nameOf).join(", ")}` : null,
@@ -259,7 +264,7 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
       // with set power/toughness or a face-down card (a group would tell the
       // cards are the same) stays on its own. The key is a structured tuple,
       // so no free-text name can collide with another field.
-      stackKey: onField && !host && enchants === undefined && !tucked.length && obj.role === "card" && !manual && !down
+      stackKey: onField && !bearer && !host && enchants === undefined && !tucked.length && obj.role === "card" && !manual && !down
         ?JSON.stringify([obj.oracle_id, obj.token, obj.face, obj.face_down, !!obj.phased_out, obj.controller, obj.owner, entered, obj.attacking !== null,
           obj.attacking_permanent?.id ?? !!obj.attacking_permanent, obj.damage ?? 0, obj.blocking ?? null, Object.entries(obj.counters).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))])
         : null,
@@ -386,11 +391,12 @@ export function buildModel(view: PlaytestView, options: ModelOptions): PlayTable
     }).map((id) => commanderDamageBadge(`${DAMAGE_KEY}${id}`, commanderName(id), taken[id] ?? 0, live));
   };
   const counters = (seat: number, live: boolean): PlayBadge[] => {
-    const held = playerState(view, seat).counters as Partial<Record<string, number>>;
+    const { counters: held, temptations } = playerState(view, seat);
     return [...PLAYER_COUNTERS.map(({ key, label, icon }) => ({
       key, label: `${label} counters`, short: label, icon: icon as PlayIconName, value: held[key] ?? 0, adjustable: live,
       tone: key === "poison" && (held[key] ?? 0) > 0 ? "bad" as const : "neutral" as const,
     })),
+    temptationsBadge(temptations, live),
     // A seat playing a deck holds a hand; a board-only seat has none.
     ...(playsDeck(view, seat) ? [handBadge(ownedIds(view, "hand", seat).length)] : [])];
   };
