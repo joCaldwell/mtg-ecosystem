@@ -382,6 +382,23 @@ fn validate_step_address(txn: &RulesTxn, task: &Task) -> Result<(), String> {
     prefix.path.clear();
     for &index in &task.path {
         match txn.node_at(&prefix)?.0 {
+            Node::BindObjects { var, .. } => {
+                let zone = txn
+                    .counted_zone(task, *var)?
+                    .ok_or("missing counted zone")?;
+                let Some(Binding::Objects(objects)) = task.bindings.get(var) else {
+                    return Err("missing counted binding".into());
+                };
+                if scope.insert(*var, kir::RefKind::Pool).is_some()
+                    || !objects.windows(2).all(|w| w[0].card < w[1].card)
+                    || objects.iter().any(|id| {
+                        !crate::engine::resolution_triggers::valid_capture_incarnation(txn, *id)
+                            || txn.current(*id).is_ok_and(|o| o.zone != zone)
+                    })
+                {
+                    return Err("invalid counted binding".into());
+                }
+            }
             Node::ForEach { var, over, .. } => {
                 if matches!(
                     over,
@@ -425,12 +442,12 @@ fn validate_step_address(txn: &RulesTxn, task: &Task) -> Result<(), String> {
                 var,
                 domain:
                     ChoiceDomain::Value {
-                        kind: kir::ValueDomain::Die { sides },
+                        kind: kir::ValueDomain::Die { sides, modifier },
                     },
                 ..
             } => {
-                if !matches!(task.bindings.get(var), Some(Binding::Die { sides: held, value })
-                    if held == sides && (1..=*sides).contains(value))
+                if !matches!(task.bindings.get(var), Some(Binding::Die { natural, value })
+                    if (1..=*sides).contains(natural) && *value == super::random_choice::die_result(task, *natural, modifier.as_ref())?)
                 {
                     return Err("invalid die roll binding".into());
                 }

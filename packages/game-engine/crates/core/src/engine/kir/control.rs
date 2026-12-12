@@ -41,11 +41,9 @@ enum Binding {
     Value(ChosenValue),
     /// CR 705.1-705.2: a coin flip's result, read as a number.
     Coin(CoinFlip),
-    /// CR 706.1a-706.2: one rolled die. `value` is the result the rules
-    /// read (CR 706.2), equal to the natural result while no modifier is
-    /// admitted; always `1..=sides`.
+    /// CR 706.2: the sampled face and the result after modifiers.
     Die {
-        sides: u32,
+        natural: u32,
         value: u32,
     },
     /// CR 701.38a: a finished vote's ballots, in voting order; `choice`

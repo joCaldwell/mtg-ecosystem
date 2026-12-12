@@ -740,8 +740,15 @@ impl Verb {
                     | Destination::OwnerHand
                     | Destination::Battlefield { .. },
             } => whole(what),
-            // CR 611.2c: one restriction per legal member.
-            Self::RestrictCombat {
+            // CR 502.3, 608.2b, 611.2c: one rule per legal member.
+            Self::InstallRule {
+                rule:
+                    InstallableRule::UntapSkip {
+                        affects: target, ..
+                    },
+                ..
+            }
+            | Self::RestrictCombat {
                 affects: CombatProhibitionScope::Target { target },
                 ..
             } => whole(target),
@@ -854,7 +861,12 @@ pub enum ContinuousKind {
 }
 
 impl ContinuousKind {
+    /// A grant to a counted pool follows the grant's duration. Only a
+    /// subtype change uses the bound pool's indefinite duration.
     pub fn of(what: &SetExpr, changes: &[Change]) -> Self {
+        if Self::grants(changes) {
+            return Self::Grant;
+        }
         if let SetExpr::Pool {
             pool: Ref::BoundVar { .. },
         } = what
@@ -864,7 +876,6 @@ impl ContinuousKind {
         match changes {
             [Change::Controller { .. }] => Self::Control,
             [Change::PowerToughness { .. }] => Self::Pump,
-            _ if Self::grants(changes) => Self::Grant,
             _ => Self::Setter,
         }
     }
@@ -1234,11 +1245,11 @@ pub enum InstallableRule {
     /// they gain cascade"; "the next noncreature spell you cast this turn
     /// has cascade").
     SpellRule(SpellRule),
-    /// CR 502.3, 400.7: the permanent `affects` names as the rule is
+    /// CR 502.3, 400.7: each permanent `affects` names as the rule is
     /// installed doesn't untap during its controller's untap step. A `next`
     /// rule is spent by the first such step to begin (Vorinclex, Voice of
     /// Hunger); otherwise it lasts its "as long as" bound (Tidebinder Mage).
-    UntapSkip { affects: Ref, next: bool },
+    UntapSkip { affects: SetExpr, next: bool },
 }
 
 impl InstallableRule {

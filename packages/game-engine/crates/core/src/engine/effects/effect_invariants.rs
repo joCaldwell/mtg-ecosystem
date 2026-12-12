@@ -1134,6 +1134,13 @@ fn valid_continuous_capture(
             // CR 115.3, 608.2b: distinct members of the announced group, at
             // most one per slot, or any number from a variable occurrence's
             // sole slot (CR 601.2c).
+            SetExpr::EventMembers { .. } => {
+                targets.len() <= txn.event_group_limit()
+                    && targets
+                        .iter()
+                        .enumerate()
+                        .all(|(i, t)| !targets[..i].contains(t))
+            }
             SetExpr::Targets { slots } => {
                 (targets.len() <= slots.len() || variable_occurrence(txn, effect, slots))
                     && targets
