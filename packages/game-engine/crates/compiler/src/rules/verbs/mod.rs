@@ -1,5 +1,5 @@
 //! Resolving effect steps (CR 608.2): sentences of spell and ability
-//! programs. One module per verb lowers its AST step; [`lower_step`] is the
+//! programs. One module per verb lowers its AST step; [`lower_action`] is the
 //! dispatch table keyed by the step's AST `effect` tag. A step whose verb has
 //! no module, or whose operands a module does not represent, is rejected
 //! under its own code (`verb:<effect>:<detail>` or `operand:<kind>:<shape>`).
@@ -93,6 +93,8 @@ pub(crate) struct StepCx<'a> {
     /// CR 601.2c: the member variable a per-player target's "that player"
     /// names; such a filter reads [`Ref::PickPlayer`] instead.
     pub pick_player: Option<u32>,
+    /// Lexical binding for a permanent operand chosen during this step.
+    choice: Option<(u32, kir::ChoiceDomain)>,
 }
 
 impl StepCx<'_> {
@@ -149,6 +151,54 @@ pub(crate) fn each_other_player(player: &ast::PlayerRef) -> bool {
     filtered.random.is_none()
         && matches!(*filtered.base, ast::PlayerRef::EachPlayer(_))
         && crate::operands::player_filter_fields(&filtered.filter) == ["other"]
+}
+
+/// CR 115.10a, 608.2d: only printed targets announce slots. A set
+/// selected during resolution acts as a single operand of the verb.
+fn printed_set(
+    cx: &mut StepCx<'_>,
+    what: &ast::ObjectRef,
+    requirement: TargetRequirement,
+) -> Result<SetExpr, Failure> {
+    match what {
+        ast::ObjectRef::Filter(selection) => Ok(SetExpr::Pool {
+            pool: choose_permanents(cx, selection)?,
+        }),
+        _ => printed_target(cx, what, requirement).map(SetExpr::target),
+    }
+}
+
+/// CR 608.2c-d, 609.3: keep the binding in scope through this step.
+/// Only "up to" changes the minimum. The control peel owns "you may".
+fn choose_permanents(
+    cx: &mut StepCx<'_>,
+    selection: &ast::ObjectRefFilter,
+) -> Result<Ref, Failure> {
+    let ast::ObjectRefFilter {
+        filter,
+        count,
+        up_to,
+        group_constraints: None,
+        random: None,
+    } = selection
+    else {
+        return Err(operand("permanent_choice", "qualified"));
+    };
+    if cx.choice.is_some() {
+        return Err(operand("permanent_choice", "multiple"));
+    }
+    let n = crate::operands::fixed_count(count)
+        .filter(|n| *n > 0)
+        .map(i64::from)
+        .ok_or_else(|| operand("permanent_choice", "count"))?;
+    let domain = kir::ChoiceDomain::Objects {
+        set: SetExpr::battlefield(board_filter(filter, cx.context, false)?),
+        minimum: Amount::fixed(if *up_to == Some(true) { 0 } else { n }),
+        maximum: Amount::fixed(n),
+    };
+    let id = cx.vars.bind().hold();
+    cx.choice = Some((id, domain));
+    Ok(Ref::BoundVar { id })
 }
 
 /// CR 601.2c, 608.2b: a printed target, with the player its filter's
@@ -1030,6 +1080,7 @@ pub(crate) fn append_spell_effects(
                 graveyard_source: scope.graveyard_source,
                 vars,
                 pick_player: None,
+                choice: None,
             },
             sentence,
         )?;
@@ -1091,6 +1142,7 @@ pub(crate) fn append_spell_effects(
                 graveyard_source: scope.graveyard_source,
                 vars,
                 pick_player: None,
+                choice: None,
             };
             if let Some((range, subjects)) = &member_sequence
                 && at == *range.start()
@@ -1541,10 +1593,38 @@ fn set_aside_original(cx: &mut StepCx<'_>, step: &ast::Effect) -> Option<Instruc
     cx.program.instructions.pop()
 }
 
+/// CR 608.2c-d: scope each resolution choice to its own action. If
+/// the action lowered its own "may", choose only after accepting it.
+fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failure> {
+    let scope = cx.vars.scope();
+    let outer = cx.choice.take();
+    let instruction = lower_action(cx, s);
+    let Some((var, domain)) = std::mem::replace(&mut cx.choice, outer) else {
+        // Inspections intentionally hold their bindings for later steps.
+        scope.hold();
+        return instruction;
+    };
+    let Instruction::Kernel { node, source_block } = instruction?;
+    let choose = |body| kir::Node::Choose {
+        var,
+        chooser: kir::ChoiceBy::decision(PlayerExpr::you(cx.context)),
+        domain,
+        body,
+    };
+    let node = match node {
+        kir::Node::Optional { chooser, node } => kir::Node::Optional {
+            chooser,
+            node: Box::new(choose(node)),
+        },
+        node => choose(Box::new(node)),
+    };
+    Ok(Instruction::Kernel { source_block, node })
+}
+
 /// The dispatch table: one row per AST effect, with no default row. A row
 /// reads its listed fields and rejects a step printing any other at that
 /// field; an effect without a verb module rejects under its own name.
-fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failure> {
+fn lower_action(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failure> {
     // CR 115.1, 601.2c, 608.2d: a peeled optional's target chooser is
     // announced through the step's own target path before its body reads
     // it; the optional wrap then names that slot as the chooser.
@@ -1727,7 +1807,7 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
             let on = if is_set(&e.what) {
                 pilot_board_set(cx, &e.what, None)?
             } else {
-                SetExpr::target(printed_target(cx, &e.what, TargetRequirement::Permanent)?)
+                printed_set(cx, &e.what, TargetRequirement::Permanent)?
             };
             Ok(cx.act(Verb::DesignateObjects {
                 on,
@@ -2184,6 +2264,7 @@ mod tests {
             graveyard_source: false,
             vars: &crate::compose::vars::VarIds::default(),
             pick_player: None,
+            choice: None,
         };
         let player = PlayerExpr::target(0);
         assert_eq!(

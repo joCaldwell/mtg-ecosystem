@@ -97,7 +97,7 @@ pub(super) fn lower(
         }
     } else {
         // CR 122.1: every kind goes on any permanent the target admits.
-        kir::SetExpr::target(printed_target(cx, on, TargetRequirement::Permanent)?)
+        printed_set(cx, on, TargetRequirement::Permanent)?
     };
     Ok(cx.act(Verb::put_counters(on, counter, amount)))
 }

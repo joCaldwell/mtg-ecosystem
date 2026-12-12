@@ -487,7 +487,17 @@ fn validate_kernel_task(txn: &RulesTxn, task: &Task, depth: usize) -> Result<(),
             {
                 return Err("mandatory choice differs from its current domain".into());
             }
-            if matches!(from, SetExpr::Union { .. }) {
+            if let Some((_, min, max)) = node.fixed_battlefield_choice() {
+                // CR 800.4a: a departed owner's objects can still be in
+                // the saved offer. Its bounds use the original size.
+                if !selected.is_empty()
+                    || *minimum != capped(min, remaining.len())
+                    || *maximum != capped(max, remaining.len())
+                    || permitted.iter().any(|object| !remaining.contains(object))
+                {
+                    return Err("kernel choice differs from its battlefield set".into());
+                }
+            } else if matches!(from, SetExpr::Union { .. }) {
                 if *minimum != 0
                     || *maximum != remaining.len()
                     || !selected.is_empty()
@@ -647,6 +657,11 @@ pub(super) fn current_pick(txn: &RulesTxn, task: &Task, node: &Node) -> Result<b
     Ok(player == chooser && ordered(txn, player, objects)?.iter().rev().eq(remaining))
 }
 
+/// CR 609.3: take as many as possible when fewer objects qualify.
+fn capped(n: &Quantity, available: usize) -> usize {
+    (n.to_u32().unwrap_or(u32::MAX) as usize).min(available)
+}
+
 /// Public object choices use the viewer's handle order.
 fn ordered(
     txn: &RulesTxn,
@@ -705,7 +720,7 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
             return Err("missing choose node".into());
         };
         let permitted = txn.control_objects(&task, from)?;
-        if !(minimum..=maximum).contains(&objects.len())
+        if !(minimum.min(permitted.len())..=maximum).contains(&objects.len())
             || objects.iter().collect::<BTreeSet<_>>().len() != objects.len()
             || objects
                 .iter()
@@ -1377,8 +1392,7 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
             if min.is_negative() || max < min {
                 return Err("invalid kernel choice bounds".into());
             }
-            let bound = |q: Quantity| (q.to_u32().unwrap_or(u32::MAX) as usize).min(objects.len());
-            let (min, max) = (bound(min), bound(max));
+            let (min, max) = (capped(&min, objects.len()), capped(&max, objects.len()));
             // CR 701.20e: a choice among cards only the chooser looked at is
             // one question whenever any were looked at, however many qualify.
             if let SetExpr::Revealed {
@@ -1725,6 +1739,17 @@ fn performable(txn: &RulesTxn, task: &Task, node: &Node) -> Result<bool, String>
             txn.nested_continuous_kind(task, verb)?.is_some()
         }
         node if node.attachment_operands().is_some() => attach::possible(txn, task, node)?,
+        // CR 608.2d: probe the same action with all candidates. No
+        // selection is committed before the optional is accepted.
+        Node::Choose { var, body, .. }
+            if let Some((set, _, _)) = node.fixed_battlefield_choice() =>
+        {
+            let mut child = task.child(0);
+            child
+                .bindings
+                .insert(*var, Binding::Objects(txn.control_objects(task, set)?));
+            txn.performable(&child, body)?
+        }
         Node::Do(verb) if verb.is_evaluated() => txn.evaluated_performable(task, verb)?,
         // CR 701.20a: revealing cards already looked at is possible exactly
         // when what is done with them is; the body reads the looked-at
