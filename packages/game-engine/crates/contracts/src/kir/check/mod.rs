@@ -1572,6 +1572,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 | Atom::Keyword { .. }
                 | Atom::NotKeyword { .. }
                 | Atom::Counters { .. }
+                | Atom::Equipped
                 | Atom::Modified => {}
                 Atom::History { query, .. } => self.history_reads(query),
                 Atom::AnyType { kinds } => {
@@ -4189,6 +4190,16 @@ impl<'a, 'e> Walk<'a, 'e> {
         }
     }
 
+    /// CR 301.5a, 608.2h: only a count of current battlefield members can
+    /// test equipped. Check every other term under its usual reader.
+    fn battlefield_count_terms(filter: &Pred) -> std::borrow::Cow<'_, Pred> {
+        let mut terms = std::borrow::Cow::Borrowed(filter);
+        if filter.0.contains(&Atom::Equipped) {
+            terms.to_mut().0.retain(|atom| *atom != Atom::Equipped);
+        }
+        terms
+    }
+
     fn audit_verb_count(&self, set: &SetExpr) -> Result<(), KirError> {
         match set {
             SetExpr::Matching {
@@ -4196,7 +4207,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 filter,
             } => self.bound_filter(
                 &ZoneExpr::Battlefield,
-                &self.without_source_exclusion(filter)?,
+                &self.without_source_exclusion(&Self::battlefield_count_terms(filter))?,
             ),
             SetExpr::Matching {
                 zone: zone @ ZoneExpr::Graveyards,
@@ -4446,7 +4457,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                         .iter()
                         .try_for_each(|alternative| Self::audit_set_filter(zone, alternative, measured, bound))?;
                 }
-                Atom::Blocking | Atom::CommanderOf { .. } | Atom::SharesCreatureTypeWith { .. } | Atom::OwnedBy { .. } | Atom::IsNot { .. } | Atom::Is { .. }
+                Atom::Equipped | Atom::Blocking | Atom::CommanderOf { .. } | Atom::SharesCreatureTypeWith { .. } | Atom::OwnedBy { .. } | Atom::IsNot { .. } | Atom::Is { .. }
                 | Atom::AttachedTo { .. }
                 | Atom::History { .. }
                 | Atom::SourceChosenColor {} | Atom::SourceChosenCreatureType {} => {

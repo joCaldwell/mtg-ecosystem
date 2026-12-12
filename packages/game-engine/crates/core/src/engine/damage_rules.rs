@@ -384,6 +384,7 @@ fn damage_fact_matches(
         // CR 700.9: the damage-time facts keep no attachments.
         Atom::Is { .. }
         | Atom::AttachedTo { .. }
+        | Atom::Equipped
         | Atom::Modified
         | Atom::SourceChosenColor {}
         | Atom::SourceChosenCreatureType {}
