@@ -245,6 +245,8 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
     play.hover(card, element);
   }
   const attack = card.attack;
+  // The player it is attached to wears the attack's place when it attacks no one.
+  const enchanting = attack ? null : card.enchanting;
   // A hand card carries its badges inside it, so they turn and rise with
   // the card in a fanned hand.
   const overlays = <>
@@ -259,7 +261,10 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
           {a.short.replace(/\s+/g, '')} ×{count}
         </span>)}
       </span>
-      : attack && <span className={styles.attack} title={attack.label}><span aria-hidden="true">{attack.short}</span></span>}
+      : attack ? <span className={styles.attack} title={attack.label}><span aria-hidden="true">{attack.short}</span></span>
+        : enchanting && <span className={styles.attack} data-attached="" title={enchanting.label}>
+          <PlayIcon name="link" /><span aria-hidden="true">{enchanting.short}</span>
+        </span>}
     {card.token && <span className={styles.token} title="Token" aria-hidden="true" />}
     {(ids.length > 1 || marks.length > 0 || effects.length > 0 || counters.length > 0) && <div className={styles.badges} data-above={stats ? '' : undefined}>
       {ids.length > 1 && <span className={styles.mark} data-identity="">
@@ -280,7 +285,7 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
   </>;
   return <div className={styles.slot} data-size={size} data-tapped={card.tapped || undefined} data-stacked={ids.length > 1 || undefined}
     data-face-down={card.faceDown || undefined} data-set-aside={card.setAside || undefined} data-phased-out={card.phasedOut || undefined} data-attacking={attack ? '' : undefined}
-    data-tone={attack?.tone} data-lifted={lifted || undefined}
+    data-tone={(attack ?? enchanting)?.tone} data-lifted={lifted || undefined}
     data-play-slot="" data-play-ids={encodeHandles(ids)} data-play-first={ids[0]}
     style={tucked.length ? { ...style, '--game-tucked': tucked.length } as CSSProperties : style}>
     {tucked.map((attached, index) => <PlayCardView key={attached.id} card={attached} zone={zone} size="tucked"
