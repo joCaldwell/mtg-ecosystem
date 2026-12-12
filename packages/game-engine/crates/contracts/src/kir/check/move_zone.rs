@@ -786,7 +786,9 @@ impl Walk<'_, '_> {
                 TargetDomain::BattlefieldPermanent
                 | TargetDomain::OwnGraveyardCard
                 | TargetDomain::OwnGraveyardCreatureCard,
-            ) if self.env.targets.len() == 1 => Ok(Tiers::EXECUTES),
+            ) if self.env.targets.len() == 1 && !self.env.targets[0].announcement.optional => {
+                Ok(Tiers::EXECUTES)
+            }
             _ => unaudited("move target destination"),
         }
     }

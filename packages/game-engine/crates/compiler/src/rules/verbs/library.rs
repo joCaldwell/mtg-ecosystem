@@ -320,11 +320,18 @@ pub(super) fn shuffle_into(
 ) -> Result<Instruction, Failure> {
     uncounted(cx)?;
     let reject = || step("shuffle-into-library", "object_or_owner");
-    let parts = what
-        .iter()
-        .map(|object| shuffle_part(cx, who, object, library))
-        .collect::<Result<Vec<_>, _>>()?;
-    let what = simultaneous::combine(parts).ok_or_else(reject)?;
+    // CR 701.24d: keep a single optional occurrence as a set. Combining
+    // separate operands canonicalizes a lone slot to an individual target.
+    let what = match what {
+        [one] => shuffle_part(cx, who, one, library)?,
+        _ => {
+            let parts = what
+                .iter()
+                .map(|object| shuffle_part(cx, who, object, library))
+                .collect::<Result<Vec<_>, _>>()?;
+            simultaneous::combine(parts).ok_or_else(reject)?
+        }
+    };
     Ok(cx.act(Verb::Move {
         what,
         to: Destination::OwnerLibraryShuffled,
