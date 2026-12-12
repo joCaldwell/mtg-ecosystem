@@ -1359,19 +1359,23 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
     g.reply(&d, d.targets(vec![g.obj(0), g.obj(1)]));
     Driver::pay(&mut g, &[2]);
     pass_round(&mut g);
-    for _ in 0..2 {
-        req1(&mut g);
-        out.push(g.snapshot().unwrap());
-        pick0(&mut g);
-    }
-    req1(&mut g);
+    pick0(&mut g);
     out.push(g.snapshot().unwrap());
+    pick0(&mut g);
+    // Retain each suspended boundary through completion of the mixed batch.
+    while matches!(g.advance(Budget::new(1)), Advance::Suspended { .. }) {
+        out.push(g.snapshot().unwrap());
+    }
 
     // CR 508.1d: retain the public weights with the attack decision.
     let mut g = Game::new(step_p(
-        W.get().clone(),
+        add_sa(
+            W,
+            "Darksteel Relic",
+            r#"{"functioning_zone":"battlefield","effect":{"rule":{"rule":{"rule":"declaration_limit","declaration":"attack","maximum":1}}}}"#,
+        ),
         TurnStep::BeginningCombat,
-        "0:Grizzly Bears",
+        "0:Grizzly Bears;0:Darksteel Relic",
         None,
     ));
     let marks = &mut g
@@ -1383,7 +1387,8 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
         .designations;
     marks.monstrous = true;
     marks.goaders.push(PlayerId(1));
-    pass_to(&mut g, Reason::Attackers);
+    let d = pass_to(&mut g, Reason::Attackers);
+    g.reply(&d, d.attack(vec![(g.obj(0), PlayerId(2))]));
     out.push(g.snapshot().unwrap());
 
     // Sacrificed mana receipt
