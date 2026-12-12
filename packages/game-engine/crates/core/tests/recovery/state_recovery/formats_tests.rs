@@ -1345,6 +1345,92 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
     let (base, obj) = (snap(mid), mid.obj(0));
     let mut out = vec![];
 
+    // Snapshot a suspended object action, its completion, a paid tap group
+    // and the event role on the resulting trigger (CR 701.50, 702.122).
+    let mut cat = edit_def(W, "Darksteel Relic", |d| {
+        d.characteristics.subtypes = vec!["Vehicle".into()];
+        d.characteristics.power = Some(5.into());
+        d.characteristics.toughness = Some(5.into());
+        d.activated.push(j(r#"{"cost":[{"cost":{"action":"tap","another":true,"count":1,"filter":[{"atom":"type","kind":"creature"}],"minimum_power":3,"subject":"chosen"},"term":"object"}],"functioning_zone":"battlefield","keyword":"crew","program":{"functioning_zone":"stack","instructions":[{"node":{"do":{"changes":[{"change":"add_types","kinds":["artifact","creature"]}],"until":"end_of_turn","verb":"continuous","what":{"object":{"ref":"source"},"set":"one"}}},"op":"kernel","source_block":1}],"resolution":"instructions","targets":[],"timing":"instant"}}"#));
+    });
+    patch_def(&mut cat, "Grizzly Bears", |d| {
+        d.static_abilities.push(j(r#"{"effect":{"rule":{"rule":{"contribution":{"abilities":["crew"],"value":{"amount":"2","value":"power_plus"}},"rule":"cost_contribution"}}},"functioning_zone":"battlefield"}"#));
+        d.triggered.push(j(r#"{"condition":{"event":{"pattern":{"event":"enters","object":[{"atom":"is","object":{"ref":"source"}}]}}},"functioning_zone":"battlefield","program":{"functioning_zone":"stack","instructions":[{"node":{"perform":{"action":"connive","actor":0,"body":{"seq":[{"do":{"amount":{"amount":"fixed","value":"1"},"player":{"player":"is","who":{"id":0,"ref":"bound_var"}},"verb":"draw"}},{"do":{"amount":{"amount":"fixed","value":"1"},"player":{"player":"is","who":{"id":0,"ref":"bound_var"}},"verb":"discard"}},{"do":{"parts":[{"amount":{"amount":"count","set":{"filter":[{"atom":"not_type","kind":"land"}],"set":"result","step":1}},"counter":{"counter":"plus_one_plus_one"},"on":{"object":{"ref":"event_object","role":"entered"},"set":"one"}}],"verb":"put_counters"}}]},"object":{"ref":"event_object","role":"entered"}}},"op":"kernel","source_block":0}],"resolution":"instructions","targets":[],"timing":"instant"}}"#));
+        d.triggered.push(j(r#"{"condition":{"event":{"pattern":{"event":"becomes_tapped","object":[{"atom":"is","object":{"ref":"source"}}],"payment":{"keyword":"crew","source":[{"atom":"type","kind":"artifact"},{"atom":"subtype","subtype":"Vehicle"}]}}}},"functioning_zone":"battlefield","program":{"functioning_zone":"stack","instructions":[{"node":{"do":{"changes":[{"change":"power_toughness","power":{"amount":"fixed","value":"1"},"toughness":{"amount":"fixed","value":"1"}}],"until":"end_of_turn","verb":"continuous","what":{"object":{"ref":"event_object","role":"ability_source"},"set":"one"}}},"op":"kernel","source_block":1}],"resolution":"instructions","targets":[],"timing":"instant"}}"#));
+    });
+    let mut g = g4(
+        cat,
+        "Grizzly Bears",
+        "0:Darksteel Relic;0:Forest;0:Forest",
+        "Grizzly Bears",
+    );
+    cast_res(&mut g, 0, None, &[2, 3]);
+    pass_round(&mut g);
+    req1(&mut g);
+    out.push(g.snapshot().unwrap());
+    pick0(&mut g);
+    req1(&mut g);
+    act_ab(&mut g, 1, 0);
+    pick_obj(&mut g, 0);
+    ans(
+        &mut g,
+        Answer::Pick {
+            picks: vec![vec![]],
+        },
+    );
+    req1(&mut g);
+    out.push(g.snapshot().unwrap());
+
+    // CR 122.5: counter-kind choice, suspended credit and signed result.
+    let mut cat = qty_repl_cat();
+    patch_def(&mut cat, "Darksteel Relic", |d| {
+        d.activated.push(j(r#"{"cost":[{"cost":{"colored":[],"generic":"1"},"term":"mana"},{"term":"tap_source"}],"functioning_zone":"battlefield","program":{"functioning_zone":"stack","instructions":[{"node":{"choose":{"body":{"do":{"amount":"1","counter":{"chosen":{"var":0}},"from":{"ref":"target","slot":0},"to":{"ref":"target","slot":1},"verb":"transfer_counters"}},"chooser":{"by":"decision","player":{"player":"is","who":{"ref":"controller","role":"ability_controller"}}},"domain":{"domain":"value","kind":{"value":"counter_kind"}},"var":0}},"op":"kernel","source_block":1}],"resolution":"instructions","targets":[{"chooser":"controller","domain":"controlled_battlefield_permanent","filter":{"non_colors":[],"non_types":[],"opponent":false,"types":[]},"selection_id":"line:1:8","slot":0,"stage":"announcement"},{"announcement":{"distinct_from":[0]},"chooser":"controller","domain":"battlefield_permanent","filter":{"non_colors":[],"non_types":[],"opponent":false,"types":[]},"selection_id":"line:1:15","slot":1,"stage":"announcement"}],"timing":"main_phase"}}"#))
+    });
+    let mut g = g4(
+        cat,
+        "",
+        "0:Darksteel Relic;0:Grizzly Bears;0:Forest",
+        "Forest",
+    );
+    let source = g.state.rules.objects.get_mut(&CardId(0)).unwrap();
+    source.plus_one_counters = 1.into();
+    act_ab(&mut g, 0, 0);
+    let d = g.req();
+    g.reply(&d, d.targets(vec![g.obj(0), g.obj(1)]));
+    Driver::pay(&mut g, &[2]);
+    pass_round(&mut g);
+    pick0(&mut g);
+    out.push(g.snapshot().unwrap());
+    pick0(&mut g);
+    // Retain each suspended boundary through completion of the mixed batch.
+    while matches!(g.advance(Budget::new(1)), Advance::Suspended { .. }) {
+        out.push(g.snapshot().unwrap());
+    }
+
+    // CR 508.1d: retain the public weights with the attack decision.
+    let mut g = Game::new(step_p(
+        add_sa(
+            W,
+            "Darksteel Relic",
+            r#"{"functioning_zone":"battlefield","effect":{"rule":{"rule":{"rule":"declaration_limit","declaration":"attack","maximum":1}}}}"#,
+        ),
+        TurnStep::BeginningCombat,
+        "0:Grizzly Bears;0:Darksteel Relic",
+        None,
+    ));
+    let marks = &mut g
+        .state
+        .rules
+        .objects
+        .get_mut(&CardId(0))
+        .unwrap()
+        .designations;
+    marks.monstrous = true;
+    marks.goaders.push(PlayerId(1));
+    let d = pass_to(&mut g, Reason::Attackers);
+    g.reply(&d, d.attack(vec![(g.obj(0), PlayerId(2))]));
+    out.push(g.snapshot().unwrap());
+
     // CR 611.2c, 400.7: installed class and damage-set replacements.
     let mut moves = snap(&installed_move_replacement_shape(false));
     for subject in [

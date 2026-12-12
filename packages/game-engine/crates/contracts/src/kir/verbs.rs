@@ -272,6 +272,24 @@ pub fn plain_counter_name(name: &str) -> bool {
         && !RULES_COUNTER_NAMES.contains(&name)
 }
 
+/// CR 122.5: the kind printed on a transfer or chosen at resolution.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum CounterSelection {
+    Named(CounterKind),
+    Chosen { var: u32 },
+}
+
+/// CR 701.15b, 701.37b: public facts of one incarnation, never abilities.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum ObjectDesignation {
+    Monstrous,
+    Goaded,
+}
+
 impl CounterKind {
     /// CR 122.1: a kind whose complete rules the engine executes. The
     /// kernel check and every validated state admit exactly these.
@@ -1239,6 +1257,18 @@ pub enum Verb {
         players: PlayerExpr,
         amount: Amount,
     },
+    /// CR 701.15, 701.37: set an object designation.
+    DesignateObjects {
+        on: SetExpr,
+        designation: ObjectDesignation,
+    },
+    /// CR 122.5: remove and place in one action.
+    TransferCounters {
+        from: Ref,
+        to: Ref,
+        counter: CounterSelection,
+        amount: Quantity,
+    },
     /// CR 122.1, 609.3: remove up to the specified count from a legal target.
     RemoveCounters {
         from: Ref,
@@ -1448,6 +1478,8 @@ impl Verb {
             Self::GiveCounters { .. }
             | Self::PutCounters { .. }
             | Self::AddExistingCounters { .. }
+            | Self::DesignateObjects { .. }
+            | Self::TransferCounters { .. }
             | Self::RemoveCounters { .. } => F::Counters,
             Self::CreateTokens { .. } | Self::CopyCard { .. } => F::Tokens,
             Self::Mill { .. }

@@ -5,6 +5,7 @@ use super::*;
 use ChosenCostAction::{Discard, Exile, ReturnToHand, Reveal, Sacrifice, Tap};
 use mtg_contracts::kir::{Atom, Pred};
 
+pub(super) mod contribution;
 mod mana;
 pub(super) use mana::{ChosenFunding, FundingVerdict};
 
@@ -21,6 +22,8 @@ enum CostOutcome {
     Moved(MoveOutcome),
     Tapped {
         later_untapped: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        contribution: Option<Box<contribution::Contribution>>,
     },
     /// CR 701.20a-b: shown to every player; the card stays in its zone.
     Revealed,
@@ -506,9 +509,7 @@ fn cost_candidate(
         }
 }
 fn crew_power(txn: &RulesTxn, object: ObjectId) -> Result<Quantity, String> {
-    txn.characteristics(object)?
-        .power
-        .ok_or("crew member has no power".into())
+    contribution::power(txn, object)
 }
 fn crew_choices(
     txn: &RulesTxn,
@@ -835,11 +836,13 @@ fn record_chosen_payment(
                 EventFacts {
                     object: Some(object),
                     tapped: Some(true),
+                    contribution,
                     ..
                 } => (
                     object,
                     CostOutcome::Tapped {
                         later_untapped: false,
+                        contribution,
                     },
                 ),
                 _ => return Err("unexpected chosen-object payment outcome"),
@@ -872,8 +875,11 @@ fn cost_revealed(txn: &RulesTxn, object: ObjectId) -> bool {
 fn paid_cost_object<'e>(txn: &RulesTxn, entry: &'e StackInstance) -> Option<&'e ObjectBefore> {
     paid_object(txn, entry).map(|paid| &paid.before)
 }
-/// A copy holds only the original's paid object, never its source tap.
+/// Scalar reads exclude total-power costs, even if one object paid.
 fn paid_object<'e>(txn: &RulesTxn, entry: &'e StackInstance) -> Option<&'e PaidObject> {
+    if !txn.paid_object_cost(entry).ok()??.single_object() {
+        return None;
+    }
     let paid = if entry.copy_of.is_none() && txn.chosen_tap_reservation(entry) {
         entry.chosen_payment.get(1..)?
     } else {
@@ -884,24 +890,25 @@ fn paid_object<'e>(txn: &RulesTxn, entry: &'e StackInstance) -> Option<&'e PaidO
         _ => None,
     }
 }
-/// CR 707.10: what a copy keeps of the original's payment: the one object
-/// paid for a printed single-object spell cost or an activation's cost.
+/// CR 707.10. Copy the entire original total-power cohort, never a source tap.
 fn copied_payment(txn: &RulesTxn, entry: &StackInstance) -> Result<Vec<PaidObject>, String> {
-    let single = match entry.kind {
-        StackKind::Spell => txn
-            .program_for(entry)?
-            .printed_cost_object()
-            .is_some_and(|cost| cost.count == 1),
-        StackKind::Activated { .. } => txn
-            .paid_object_cost(entry)?
-            .is_some_and(|cost| cost.count == 1),
-        _ => false,
+    let cost = match entry.kind {
+        StackKind::Spell => txn.program_for(entry)?.printed_cost_object().cloned(),
+        StackKind::Activated { .. } => txn.paid_object_cost(entry)?,
+        _ => None,
     };
-    Ok(if single {
-        paid_object(txn, entry).cloned().into_iter().collect()
-    } else {
-        vec![]
-    })
+    match cost {
+        Some(c) if c.minimum_power.is_some() && entry.kind.activated().is_some() => {
+            let reserved = entry.copy_of.is_none() && txn.chosen_tap_reservation(entry);
+            Ok(entry
+                .chosen_payment
+                .get(usize::from(reserved)..)
+                .ok_or("missing reserved tap")?
+                .to_vec())
+        }
+        Some(c) if c.single_object() => Ok(paid_object(txn, entry).cloned().into_iter().collect()),
+        _ => Ok(vec![]),
+    }
 }
 fn paid_cost_amount(txn: &RulesTxn, entry: &StackInstance) -> Result<Quantity, String> {
     match (&entry.counter_removal, txn.paid_cost_object(entry)) {
@@ -920,7 +927,7 @@ fn paid_object_cost(
         return Ok(txn
             .program_for(entry)?
             .printed_cost_object()
-            .filter(|cost| cost.count == 1)
+            .filter(|cost| cost.single_object())
             .cloned());
     }
     if let Some(cost) = txn.invocation_chosen_cost(entry)? {
@@ -942,7 +949,8 @@ fn mark_chosen_cost_untapped(txn: &mut RulesTxn, object: ObjectId) {
             && matches!(
                 p.outcome,
                 CostOutcome::Tapped {
-                    later_untapped: false
+                    later_untapped: false,
+                    ..
                 }
             )
     };
@@ -960,10 +968,10 @@ fn mark_chosen_cost_untapped(txn: &mut RulesTxn, object: ObjectId) {
             .chain(rules.detached.values_mut())
             .flat_map(|e| &mut e.chosen_payment)
         {
-            if matches(receipt) {
-                receipt.outcome = CostOutcome::Tapped {
-                    later_untapped: true,
-                };
+            if receipt.before.object == object
+                && let CostOutcome::Tapped { later_untapped, .. } = &mut receipt.outcome
+            {
+                *later_untapped = true;
             }
         }
     }
@@ -1012,12 +1020,16 @@ fn validate_chosen_cost_frame(
 }
 fn validate_paid_chosen_cost(txn: &RulesTxn, entry: &StackInstance) -> Result<(), String> {
     let paid = &entry.chosen_payment;
-    let copy = txn.is_spell_copy(entry);
+    // CR 707.10. Only an ability copy stores its original controller in
+    // copy_of. A spell copy carries the payer in its paid object facts.
+    let spell_copy = txn.is_spell_copy(entry);
+    let copy = spell_copy || entry.copy_of.is_some();
     let Some(cost) = txn
         .paid_object_cost(entry)?
-        // CR 707.10: a copy paid nothing; it keeps one paid object.
+        // CR 707.10: a copy retains a single object or a total-power cohort.
         .filter(|cost| {
-            (entry.paid.is_some() || copy) && (entry.copy_of.is_none() || cost.count == 1)
+            (entry.paid.is_some() || copy)
+                && (!copy || cost.minimum_power.is_some() || cost.single_object())
         })
     else {
         return if paid.is_empty() {
@@ -1026,13 +1038,15 @@ fn validate_paid_chosen_cost(txn: &RulesTxn, entry: &StackInstance) -> Result<()
             Err("snapshot unexpected chosen-object cost payment".into())
         };
     };
-    if let Some(payer) = entry.copy_of {
+    if let Some(payer) = entry.copy_of
+        && cost.single_object()
+    {
         if paid.len() != 1 {
             return Err("snapshot copied chosen-object payment invariant".into());
         }
         return validate_paid_objects(txn, entry.source, &cost, paid, Some(payer), false);
     }
-    let reserve_source_tap = txn.chosen_tap_reservation(entry);
+    let reserve_source_tap = !copy && txn.chosen_tap_reservation(entry);
     let chosen = if reserve_source_tap {
         let Some((source, rest)) = paid.split_first() else {
             return Err("snapshot missing source tap payment".into());
@@ -1051,24 +1065,7 @@ fn validate_paid_chosen_cost(txn: &RulesTxn, entry: &StackInstance) -> Result<()
         paid.as_slice()
     };
     let payable = if let Some(minimum) = cost.minimum_power {
-        let mut total = Quantity::zero();
-        for object in chosen {
-            total.add(
-                object
-                    .before
-                    .characteristics
-                    .power
-                    .as_ref()
-                    .ok_or("snapshot crew member lacks power")?,
-            );
-        }
-        total >= Quantity::from(i64::from(minimum))
-            && chosen
-                .iter()
-                .map(|p| p.before.object.card)
-                .collect::<BTreeSet<_>>()
-                .len()
-                == chosen.len()
+        contribution::validate_receipt(txn, entry, minimum, chosen)?
     } else {
         u32::try_from(chosen.len()) == Ok(cost.count)
             && chosen
@@ -1078,7 +1075,7 @@ fn validate_paid_chosen_cost(txn: &RulesTxn, entry: &StackInstance) -> Result<()
     if !payable {
         return Err("snapshot chosen-object cost count or order invariant".into());
     }
-    let payer = (!copy).then_some(entry.controller);
+    let payer = (!spell_copy).then_some(entry.copy_of.unwrap_or(entry.controller));
     validate_paid_objects(txn, entry.source, &cost, chosen, payer, reserve_source_tap)
 }
 /// CR 707.10: a copy announcement carries the original's one printed paid
@@ -1089,7 +1086,9 @@ fn valid_copied_payment(
     caster: PlayerId,
     paid: &[PaidObject],
 ) -> Result<bool, String> {
-    let cost = program.printed_cost_object().filter(|cost| cost.count == 1);
+    let cost = program
+        .printed_cost_object()
+        .filter(|cost| cost.single_object());
     if paid.len() != usize::from(cost.is_some()) {
         return Ok(false);
     }
@@ -1125,6 +1124,16 @@ fn validate_paid_objects(
             .ok_or("this invocation has no object source")
     };
     for object in chosen {
+        if matches!(
+            object.outcome,
+            CostOutcome::Tapped {
+                contribution: Some(_),
+                ..
+            }
+        ) != cost.minimum_power.is_some()
+        {
+            return Err("unexpected contribution evidence".into());
+        }
         let payer = payer.unwrap_or_else(|| paid_by(cost, object));
         if cost.action == Sacrifice {
             // CR 608.2h: the permanent's characteristics just before payment.
@@ -1177,7 +1186,7 @@ fn validate_paid_object(
     }
     txn.validate_fact_identity(&paid.before)?;
     let valid = match (&paid.outcome, action) {
-        (CostOutcome::Tapped { later_untapped }, Tap) => {
+        (CostOutcome::Tapped { later_untapped, .. }, Tap) => {
             paid.before.zone == Zone::Battlefield
                 && paid.before.controller == player
                 && !paid.before.tapped

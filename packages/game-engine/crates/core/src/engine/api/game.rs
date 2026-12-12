@@ -152,6 +152,7 @@ impl RulesTxn {
                         },
                         loyalty_used_turn: None,
                         counters: vec![],
+                        designations: Default::default(),
                         transforms: 0,
                         exile_permission: None,
                         face_down: false,

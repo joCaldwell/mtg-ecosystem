@@ -318,9 +318,7 @@ impl HistoryQuery {
             {
                 HistoryEvent::Discard { cycled: true }
             }
-            EventPattern::PlayerKeywordAction { action, .. }
-                if player == HistoryPlayer::EventPlayer =>
-            {
+            EventPattern::KeywordAction { action, .. } if player == HistoryPlayer::EventPlayer => {
                 HistoryEvent::KeywordAction { action: *action }
             }
             _ => return None,

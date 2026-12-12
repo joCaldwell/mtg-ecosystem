@@ -75,6 +75,7 @@ pub enum RefKind {
     Number,
     /// CR 608.2d: a value (not an object) a resolution choice named.
     ChosenValue,
+    CounterKind,
     /// CR 105.4, 608.2d: the colors a resolution choice named, read only
     /// through [`ColorsValue::Chosen`].
     ChosenColors,
@@ -315,7 +316,7 @@ fn battlefield_target_atom(
         | Atom::NotNamed { .. }
         | Atom::Color { .. }
         | Atom::NotColor { .. }
-        | Atom::Tapped
+        | Atom::Designated {..} | Atom::Tapped
         | Atom::Untapped
         | Atom::Attacking
         | Atom::Blocking
@@ -640,6 +641,7 @@ struct Walk<'a, 'e> {
     /// Variables bound by enclosing `ForEach`/`Choose` nodes, with their kind.
     bound: Vec<(u32, RefKind)>,
     bound_reads: BTreeSet<u32>,
+    action: Option<(u32, Ref)>,
     /// When scanning, every reference read ([`member_amount`]).
     reads: BTreeSet<Ref>,
     /// When scanning a part amount, the reads that can be absent
@@ -816,8 +818,8 @@ fn nested_default(verb: &Verb) -> Result<(), KirError> {
 fn public_event_object(role: EventObjectRole) -> bool {
     use EventObjectRole::*;
     match role {
-        Entered | Died | DealtDamage | Damaged | CastSpell | ManaProducer | Attacked
-        | CombatCounterpart | Sacrificed | LeftBattlefield | ZoneChangeSuccessor => true,
+        Entered | Died | DealtDamage | Damaged | CastSpell | ManaProducer | AbilitySource
+        | Attacked | CombatCounterpart | Sacrificed | LeftBattlefield | ZoneChangeSuccessor => true,
     }
 }
 
@@ -889,6 +891,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             event_reads: None,
             bound: vec![],
             bound_reads: BTreeSet::new(),
+            action: None,
             reads: BTreeSet::new(),
             absent_reads: None,
             player_group: None,
@@ -920,6 +923,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             event_reads: None,
             bound: vec![],
             bound_reads: BTreeSet::new(),
+            action: None,
             reads: BTreeSet::new(),
             absent_reads: None,
             player_group: None,
@@ -1039,8 +1043,8 @@ impl<'a, 'e> Walk<'a, 'e> {
             Ref::Source => RefKind::Object,
             Ref::Grantor if self.env.granted => RefKind::Object,
             Ref::Grantor => return scope("grantor outside a granted ability"),
-            // Read only through `Amount::is_recipient_signed_stat`.
-            Ref::Recipient => return scope("recipient outside a P/T change's own delta"),
+            // Read only by its enclosing per-recipient change.
+            Ref::Recipient => return scope("recipient outside a per-recipient amount"),
             // Read only through a per-player slot's filter (`audit_target_predicate`).
             Ref::PickPlayer => return scope("pick player outside a per-player target filter"),
             Ref::ActivePlayer => RefKind::Player,
@@ -1300,6 +1304,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 | Atom::NotNamed { .. }
                 | Atom::Color { .. }
                 | Atom::NotColor { .. }
+                | Atom::Designated { .. }
                 | Atom::Tapped
                 | Atom::Untapped
                 | Atom::Attacking
@@ -2684,6 +2689,34 @@ impl<'a, 'e> Walk<'a, 'e> {
                 }
                 Ok(())
             }
+            Node::Perform {
+                actor,
+                object,
+                action,
+                body,
+            } => {
+                if *action == KeywordAction::Surveil
+                    || !matches!(
+                        object,
+                        Ref::Source
+                            | Ref::EventObject {
+                                role: EventObjectRole::Entered
+                            }
+                    )
+                {
+                    return unaudited("keyword action participant");
+                }
+                self.expect(object, &[RefKind::Object], "keyword action object")?;
+                if self.action.is_some() {
+                    return unaudited("nested keyword action");
+                }
+                self.bind(*actor, RefKind::Player)?;
+                self.action = Some((*actor, *object));
+                let result = self.nested(body, false);
+                self.action = None;
+                self.bound.pop();
+                result
+            }
             Node::Inspect {
                 var,
                 viewer,
@@ -2699,8 +2732,10 @@ impl<'a, 'e> Walk<'a, 'e> {
                 }
                 // The inspected player is the controller or an announced
                 // target, or the owner of one (CR 115.1, 608.2c).
+                let actor = self.action.as_ref().map(|(id, _)| *id);
                 let inspected = |player: &PlayerExpr| {
                     player.is_you()
+                        || matches!(player, PlayerExpr::Is { who: Ref::BoundVar { id } } if Some(*id) == actor)
                         || player.target_slot().is_some()
                         || matches!(
                             player,
@@ -2917,7 +2952,13 @@ impl<'a, 'e> Walk<'a, 'e> {
                 {
                     return kind("color choice needs one to five colors");
                 }
+                if matches!(value, ValueDomain::CounterKind)
+                    && !matches!(body.as_ref(),Node::Do(Verb::TransferCounters {counter:CounterSelection::Chosen{var:read},..}) if read==var)
+                {
+                    return unaudited("counter kind needs one transfer");
+                }
                 let bound = match value {
+                    ValueDomain::CounterKind => RefKind::CounterKind,
                     ValueDomain::Colors { .. } => RefKind::ChosenColors,
                     _ => RefKind::ChosenValue,
                 };
@@ -3920,7 +3961,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 // CR 110.5d, 506.3–4, 109.4: graveyard cards have no
                 // permanent status, combat participation, or controller.
                 Atom::Counters { .. } if *zone == ZoneExpr::Exile => battlefield_target_atom(atom, true, None)?,
-                Atom::Tapped | Atom::Untapped | Atom::Attacking | Atom::Blocking | Atom::Counters { .. }
+                Atom::Designated {..} | Atom::Tapped | Atom::Untapped | Atom::Attacking | Atom::Blocking | Atom::Counters { .. }
                 | Atom::Modified | Atom::ControlledBy { .. } if *zone != ZoneExpr::Battlefield => {
                     return unaudited("battlefield predicate outside the battlefield");
                 }
@@ -3941,7 +3982,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 // CR 205.2a, 205.3: the chosen type is a characteristic,
                 // read in any zone; `pred` proves its choice encloses it.
                 | Atom::ChosenValue { .. }
-                | Atom::Tapped
+                | Atom::Designated {..} | Atom::Tapped
                 | Atom::Untapped
                 | Atom::Attacking
                 // CR 111.6: tokenhood is identity. Graveyard card sets
@@ -4126,6 +4167,17 @@ impl ResolutionScope for Walk<'_, '_> {
     /// reader reads exactly this (`engine::condition`).
     fn object(&self, object: &Ref, filter: &Pred) -> Result<(), KirError> {
         match object {
+            Ref::Source
+                if self.env.source_zone == FunctioningZone::Battlefield
+                    && matches!(
+                        filter.0.as_slice(),
+                        [Atom::Designated {
+                            designation: ObjectDesignation::Monstrous
+                        }]
+                    ) =>
+            {
+                Ok(())
+            }
             // CR 603.12, 608.2h: condition_operands has proved the event
             // binds the sacrificed permanent. Its last facts are public.
             Ref::EventObject {
@@ -4250,6 +4302,7 @@ fn visit_verbs_in<'a>(node: &'a Node, enter_triggers: bool, visit: &mut impl FnM
         }
         Node::ForEach { body, .. }
         | Node::Choose { body, .. }
+        | Node::Perform { body, .. }
         | Node::Inspect { body, .. }
         | Node::Repeat { body, .. } => visit_verbs_in(body, enter_triggers, visit),
         Node::Delayed { program, .. } | Node::Reflexive { program, .. } if enter_triggers => {

@@ -583,6 +583,17 @@ impl Checker<'_> {
     fn satisfies(&self, object: &Ref, filter: &Pred) -> Result<bool, KirError> {
         require(!filter.0.is_empty(), "satisfies")?;
         match (self.site, object) {
+            // CR 701.37b: a persistent marker independent of continuous layers.
+            (CondSite::Static, Ref::Source)
+                if matches!(
+                    filter.0.as_slice(),
+                    [Atom::Designated {
+                        designation: ObjectDesignation::Monstrous
+                    }]
+                ) =>
+            {
+                Ok(false)
+            }
             // CR 506.4, 110.5, 208.1: the source's own facts. At a trigger's
             // match the source may have left the battlefield.
             // CR 702.62b: and its own counters of one kind, read live in
@@ -918,7 +929,8 @@ fn facts_pred(filter: &Pred, depth: usize, subject: Subject) -> bool {
             }
             // The frozen departure domain is limited to characteristics.
             _ if subject == Subject::Departure => false,
-            Atom::Tapped
+            Atom::Designated { .. }
+            | Atom::Tapped
             | Atom::Untapped
             | Atom::Attacking
             | Atom::Blocking
@@ -1012,6 +1024,7 @@ fn permanent_atom(atom: &Atom) -> bool {
         | Atom::NotColor { .. }
         | Atom::Token
         | Atom::NotToken
+        | Atom::Designated { .. }
         | Atom::Tapped
         | Atom::Untapped
         | Atom::Keyword {

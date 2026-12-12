@@ -327,6 +327,7 @@ fn damage_fact_matches(
         Atom::OwnedBy { player } => txn.static_player(player, you, fact.owner),
         Atom::Token => txn.state.rules.tokens.contains_key(&fact.object.card),
         Atom::NotToken => !txn.state.rules.tokens.contains_key(&fact.object.card),
+        Atom::Designated { designation } => fact.effective_designations.has(*designation),
         Atom::Tapped => fact.tapped,
         Atom::Untapped => !fact.tapped,
         Atom::Attacking => txn

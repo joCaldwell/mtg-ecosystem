@@ -220,14 +220,18 @@ impl SampledWorldProjection {
                     amount: amount.clone(),
                 },
                 ProjectedHistoryFact::Drew {} => HistoryFact::Drew {},
-                ProjectedHistoryFact::KeywordAction { action } => {
-                    HistoryFact::KeywordAction { action: *action }
-                }
+                ProjectedHistoryFact::KeywordAction { action } => HistoryFact::KeywordAction {
+                    action: *action,
+                    completion: None,
+                },
                 ProjectedHistoryFact::Discarded { cycled } => {
                     HistoryFact::Discarded { cycled: *cycled }
                 }
                 ProjectedHistoryFact::CreatedToken {} => HistoryFact::CreatedToken {},
-                ProjectedHistoryFact::Activated { from } => HistoryFact::Activated { from: *from },
+                ProjectedHistoryFact::Activated { from } => HistoryFact::Activated {
+                    from: *from,
+                    payment: None,
+                },
                 ProjectedHistoryFact::Moved {
                     from,
                     to,
@@ -349,6 +353,11 @@ pub(super) struct BattlefieldHistory {
     pub(super) attached_player: Option<PlayerId>,
     pub(super) attachment_timestamp: Option<u64>,
     pub(super) battlefield_entry_timestamp: Option<u64>,
+    #[serde(
+        default,
+        skip_serializing_if = "mtg_view::ObjectDesignations::is_empty"
+    )]
+    pub(super) designations: mtg_view::ObjectDesignations,
     pub(super) battlefield_entry_turn: Option<u64>,
     pub(super) keyword_timestamp: Option<u64>,
     pub(super) keyword_rank: u8,
@@ -581,6 +590,7 @@ fn project_sampled_world(
                 attached_player: row.attached_player,
                 attachment_timestamp: object.attachment_timestamp,
                 battlefield_entry_timestamp: object.battlefield_entry_timestamp,
+                designations: object.designations.clone(),
                 battlefield_entry_turn: object.battlefield_entry_turn,
                 keyword_timestamp: object.keyword_timestamp,
                 keyword_rank: object.keyword_rank,
@@ -698,7 +708,7 @@ fn project_sampled_world(
                 amount: amount.clone(),
             },
             HistoryFact::Drew {} => ProjectedHistoryFact::Drew {},
-            HistoryFact::KeywordAction { action } => {
+            HistoryFact::KeywordAction { action, .. } => {
                 ProjectedHistoryFact::KeywordAction { action: *action }
             }
             HistoryFact::Discarded { cycled } => {
@@ -711,7 +721,7 @@ fn project_sampled_world(
             HistoryFact::CountersPlaced { .. }
             | HistoryFact::Sacrificed { .. }
             | HistoryFact::TargetUpdate { .. } => continue,
-            HistoryFact::Activated { from } => ProjectedHistoryFact::Activated { from: *from },
+            HistoryFact::Activated { from, .. } => ProjectedHistoryFact::Activated { from: *from },
             HistoryFact::Moved {
                 from,
                 to,

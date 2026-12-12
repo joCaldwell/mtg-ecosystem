@@ -867,7 +867,10 @@ fn trigger(
         EventPattern::Draws { player }
         | EventPattern::GainsLife { player }
         | EventPattern::Discards { player, .. }
-        | EventPattern::PlayerKeywordAction { player, .. } => player,
+        | EventPattern::KeywordAction {
+            subject: mtg_contracts::kir::ActionSubject::Player(player),
+            ..
+        } => player,
         other => return Err(reject(other.reporting_key())),
     };
     // "The Nth spell of a turn" includes every caster. Per-player

@@ -747,6 +747,10 @@ fn static_atom(
             .is_some_and(|history| txn.static_player(player, holder.you, history.owner)),
         Atom::Token => txn.state.rules.tokens.contains_key(&target.id.card),
         Atom::NotToken => !txn.state.rules.tokens.contains_key(&target.id.card),
+        Atom::Designated {designation}=>match designation {
+            mtg_contracts::kir::ObjectDesignation::Monstrous=>target.designations.monstrous,
+            _=>txn.object_designations(target)?.has(*designation),
+        },
         Atom::Tapped => target.tapped,
         Atom::Untapped => !target.tapped,
         Atom::Attacking => txn

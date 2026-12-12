@@ -147,6 +147,11 @@ pub struct Object {
     pub controller: PlayerId,
     pub default_controller: PlayerId,
     pub zone: Zone,
+    #[serde(
+        default,
+        skip_serializing_if = "mtg_view::ObjectDesignations::is_empty"
+    )]
+    pub designations: mtg_view::ObjectDesignations,
     pub tapped: bool,
 }
 impl StackInstance {

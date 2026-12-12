@@ -176,6 +176,23 @@ fn face_down_root_rejects_without_exporting_the_card_identity() {
 
 pub(crate) fn format_projection_capture() -> String {
     let mut g = crate::search_adversarial::root_with_public_lands();
+    let id = g
+        .state
+        .rules
+        .objects
+        .values()
+        .find(|o| o.zone == Zone::Battlefield)
+        .unwrap()
+        .id;
+    let marks = &mut g
+        .state
+        .rules
+        .objects
+        .get_mut(&id.card)
+        .unwrap()
+        .designations;
+    marks.monstrous = true;
+    marks.goaders.push(PlayerId(1));
     let rm = r#"{"restriction":{"permit":[{"purchase":"activation","source":[],"battlefield":false}]},"color":"C","amount":"2"}"#;
     g.state.rules.players[0]
         .restricted_mana
