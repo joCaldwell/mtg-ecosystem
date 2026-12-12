@@ -635,7 +635,10 @@ impl Checker<'_> {
             (CondSite::Trigger { pattern }, Ref::EventObject { role })
                 if pattern.supplies_battlefield_object(*role) =>
             {
-                require(facts_pred(filter, 0, Subject::EventObject), "event_object_filter")?;
+                require(
+                    facts_pred(filter, 0, Subject::EventObject),
+                    "event_object_filter",
+                )?;
                 Ok(true)
             }
             // CR 603.10a, 400.7: every branch must bind the same public
@@ -920,7 +923,9 @@ fn attached_to_source(set: &SetExpr) -> Option<SetExpr> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Subject {
     Board,
-    DurationBoard { recipient: Option<u32> },
+    DurationBoard {
+        recipient: Option<u32>,
+    },
     Source,
     Departure,
     /// A live event object, which may also be bounded by the source's stats.

@@ -665,9 +665,8 @@ impl EventBinding {
     /// CR 701.54a: likewise the permanent an action chose, as chosen.
     pub(super) fn departure_facts(&self, role: EventObjectRole) -> Option<&ObjectBefore> {
         let facts = self.objects.get(&role)?.facts.as_ref();
-        (frozen_role(role) && facts.zone == Zone::Battlefield
-            && facts.phased_out.is_none())
-        .then_some(facts)
+        (frozen_role(role) && facts.zone == Zone::Battlefield && facts.phased_out.is_none())
+            .then_some(facts)
     }
 
     /// CR 608.2h: information refers to the object in its expected zone,
