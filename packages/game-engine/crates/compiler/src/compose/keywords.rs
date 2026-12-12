@@ -12,8 +12,6 @@
 //! Located gaps:
 //! - Bestow (702.103) needs alternative stack characteristics, Aura entry
 //!   and the fallback to the creature when attachment becomes illegal.
-//! - Miracle (702.94) needs a private first-draw reveal and its linked
-//!   triggered cast offer during resolution.
 //! - Storm (702.40) with multiple or other target domains needs more
 //!   retargeting shapes. Alternate and modal forms need frozen selections.
 //! - Squad (702.157) and offspring (702.175) need a paid-cost entry
@@ -37,7 +35,6 @@ use super::*;
 pub(super) fn missing_machinery(name: &str) -> Option<&'static str> {
     match name {
         "bestow" => Some("keyword:bestow:cast-characteristics-and-aura-fallback"),
-        "miracle" => Some("keyword:miracle:first-draw-reveal-and-triggered-cast"),
         "squad" => Some("keyword:squad:entry-payment-count-and-permanent-copies"),
         "offspring" => Some("keyword:offspring:entry-payment-and-copiable-base-stats"),
         "replicate" => Some("keyword:replicate:cast-payment-count-and-retargetable-copies"),
@@ -54,6 +51,7 @@ pub(super) fn unproved_form(keyword: &ast::KeywordInstance) -> Option<String> {
     match keyword.keyword.as_str() {
         "flashback" if nonmana => Some("keyword:flashback:compound-graveyard-cast-payment".into()),
         "madness" if nonmana => Some("keyword:madness:nonmana-cost".into()),
+        "miracle" if nonmana => Some("keyword:miracle:nonmana-cost".into()),
         "enchant" if keyword.enchant_player.is_some() => {
             Some("keyword:enchant-player:attachment-host".into())
         }
@@ -361,6 +359,7 @@ const NAMED: &[&str] = &[
     "retrace",
     "rebound",
     "madness",
+    "miracle",
     "jump-start",
     "undaunted",
     "dash",
@@ -505,23 +504,23 @@ pub(super) fn admit(keyword: &mut ast::KeywordInstance) -> Result<(), Failure> {
     {
         return Err(gap(format!("keyword:{name}")));
     }
-    let allowed: &[&str] =
-        match name {
-            "kicker" | "multikicker" | "buyback" | "evoke" | "echo" | "entwine" | "escalate"
-            | "overload" | "unearth" | "encore" | "dash" | "escape" | "cycling" | "flashback"
-            | "morph" | "megamorph" | "outlast" | "spectacle" | "disturb" | "foretell"
-            | "madness" => &["cost"],
-            "enchant" if keyword.enchant_player.is_some() => &["enchantPlayer"],
-            "enchant" | "affinity" | "landwalk" => &["filter"],
-            "equip" if keyword.filter.is_none() => &["cost"],
-            "equip" | "typecycling" => &["cost", "filter"],
-            "protection" => &["from"],
-            "partner with" => &["pairedWith"],
-            "suspend" => &["amount", "cost"],
-            "crew" | "bushido" | "afterlife" | "soulshift" | "afflict" | "rampage"
-            | "annihilator" => &["amount"],
-            _ => &[],
-        };
+    let allowed: &[&str] = match name {
+        "kicker" | "multikicker" | "buyback" | "evoke" | "echo" | "entwine" | "escalate"
+        | "overload" | "unearth" | "encore" | "dash" | "escape" | "cycling" | "flashback"
+        | "morph" | "megamorph" | "outlast" | "spectacle" | "disturb" | "foretell" | "madness"
+        | "miracle" => &["cost"],
+        "enchant" if keyword.enchant_player.is_some() => &["enchantPlayer"],
+        "enchant" | "affinity" | "landwalk" => &["filter"],
+        "equip" if keyword.filter.is_none() => &["cost"],
+        "equip" | "typecycling" => &["cost", "filter"],
+        "protection" => &["from"],
+        "partner with" => &["pairedWith"],
+        "suspend" => &["amount", "cost"],
+        "crew" | "bushido" | "afterlife" | "soulshift" | "afflict" | "rampage" | "annihilator" => {
+            &["amount"]
+        }
+        _ => &[],
+    };
     let present = parameters(keyword);
     if let Some(field) = present.iter().find(|field| !allowed.contains(field)) {
         return Err(gap(format!("keyword:{name}:field:{field}")));
@@ -1129,6 +1128,11 @@ fn spelled_keyword_mana(
 /// CR 702.35a: "Madness [cost]"'s one fixed mana cost.
 pub(super) fn madness(keyword: &ast::KeywordInstance, text: &str) -> Result<ManaCost, Failure> {
     keyword_mana(keyword, "Madness", text)
+}
+
+/// CR 702.94a: "Miracle [cost]"'s one fixed mana cost.
+pub(super) fn miracle(keyword: &ast::KeywordInstance, text: &str) -> Result<ManaCost, Failure> {
+    keyword_mana(keyword, "Miracle", text)
 }
 
 /// CR 702.143a: "Foretell [cost]" means "During your turn, you may pay {2}

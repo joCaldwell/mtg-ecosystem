@@ -674,6 +674,7 @@ fn static_interference(
             | StaticRule::AdditionalLandPlays { .. }
             | StaticRule::AdditionalTriggers { .. }
             | StaticRule::LookPermission { .. }
+            | StaticRule::RevealAsDrawn
             | StaticRule::PlayPermission { .. }
             | StaticRule::CastAsThoughFlash { .. }
             | StaticRule::Block { .. }

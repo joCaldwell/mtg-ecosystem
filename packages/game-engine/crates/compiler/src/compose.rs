@@ -1740,19 +1740,33 @@ fn compose_face(
                                 .rebound
                                 .get_or_insert_with(|| kir::Node::rebound(label));
                         }
-                        // CR 702.35a: madness is a hand static that exiles
-                        // the discarded card and its linked exile trigger.
-                        [one] if one.keyword == "madness" => {
+                        // CR 702.35a, 702.94a: madness and miracle are a
+                        // hand static and the trigger linked to it.
+                        [one] if matches!(one.keyword.as_str(), "madness" | "miracle") => {
+                            let name = one.keyword.as_str();
                             let ability = u32::try_from(definition.static_abilities.len());
                             let (Some(_), Ok(ability)) = (&definition.spell, ability) else {
-                                return Err(unsupported("keyword", "keyword:madness:source"));
+                                return Err(unsupported(
+                                    "keyword",
+                                    format!("keyword:{name}:source"),
+                                ));
                             };
-                            let mana = keywords::madness(one, text)?;
-                            definition.static_abilities.push(StaticAbility::madness());
+                            let (rule, trigger) = if name == "madness" {
+                                let mana = keywords::madness(one, text)?;
+                                (
+                                    StaticAbility::madness(),
+                                    TriggeredAbility::madness(ability, mana, label),
+                                )
+                            } else {
+                                let mana = keywords::miracle(one, text)?;
+                                (
+                                    StaticAbility::miracle(),
+                                    TriggeredAbility::miracle(ability, mana, label),
+                                )
+                            };
+                            definition.static_abilities.push(rule);
                             labels.statics.push(label);
-                            definition
-                                .triggered
-                                .push(TriggeredAbility::madness(ability, mana, label));
+                            definition.triggered.push(trigger);
                             labels.triggered.push(label);
                         }
                         // CR 702.81a: retrace lets an instant or sorcery be

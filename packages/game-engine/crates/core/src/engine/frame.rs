@@ -67,6 +67,13 @@ macro_rules! frame_walk {
                     groups: _,
                     kept: _,
                 } => {},
+                Frame::RevealAsDrawn {
+                    player: _,
+                    object: _,
+                    batch: _,
+                    ability: _,
+                    resume: _,
+                } => {},
                 Frame::ChooseModes { cast: _ }
                 | Frame::AdditionalCosts { cast: _ }
                 | Frame::AnnounceX { cast: _ } | Frame::AnnounceCounterRemoval { cast: _ }
@@ -162,9 +169,9 @@ macro_rules! frame_parent {
         match self {
             Self::ResolutionPayment {payment, ..} => Some(&$($mutable)? payment.resume),
             Self::Kernel { task } => Some(&$($mutable)? task.resume),
-            Self::Stabilize { resume, .. } | Self::LegendRule { resume, .. } => {
-                Some(resume)
-            }
+            Self::Stabilize { resume, .. }
+            | Self::LegendRule { resume, .. }
+            | Self::RevealAsDrawn { resume, .. } => Some(resume),
             Self::BattlefieldEntry { entry } => Some(&$($mutable)? entry.resume),
             Self::LinkedReturn { group } => Some(&$($mutable)? group.resume),
             Self::ReplacementOrder { order } => Some(&$($mutable)? order.resume),
@@ -297,6 +304,13 @@ impl Frame {
                 resume: _,
                 groups: _,
                 kept: _,
+            }
+            | Frame::RevealAsDrawn {
+                player: _,
+                object: _,
+                batch: _,
+                ability: _,
+                resume: _,
             }
             | Frame::ResolutionPayment {
                 frame: _,

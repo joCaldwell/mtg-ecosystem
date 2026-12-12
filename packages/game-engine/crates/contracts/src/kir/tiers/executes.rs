@@ -1323,10 +1323,14 @@ fn triggered_mana_body(a: &TriggeredAbility) -> Result<(), String> {
 
 /// CR 603.11, 607.2a: where the trigger linked to static `ability` looks
 /// for its event: madness's discard replacement leaves the card in exile
-/// (CR 702.35a).
+/// (CR 702.35a); a miracle card is revealed in hand (CR 702.94a).
 fn linked_static_zone(d: &Definition, ability: u32) -> Option<FunctioningZone> {
     let a = d.static_abilities.get(usize::try_from(ability).ok()?)?;
     match &a.effect {
+        kir::StaticEffect::Rule {
+            rule: kir::StaticRule::RevealAsDrawn,
+            condition: None,
+        } if a.functioning_zone == FunctioningZone::Hand => Some(FunctioningZone::Hand),
         kir::StaticEffect::Rule {
             rule:
                 kir::StaticRule::Replacement {

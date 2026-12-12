@@ -236,6 +236,9 @@ pub enum StaticRule {
     LookPermission {
         player: PlayerExpr,
     },
+    /// CR 702.94a: its owner may reveal this card as they draw it, if it is
+    /// the first card they drew this turn. It functions in hand.
+    RevealAsDrawn,
     /// CR 113.6m, 611.3: permit playing cards in the stated zone.
     PlayPermission {
         zone: PlayZone,
@@ -1132,6 +1135,7 @@ impl StaticRule {
             | Self::CostContribution { .. }
             | Self::MaximumHandSize { .. }
             | Self::LookPermission { .. }
+            | Self::RevealAsDrawn
             | Self::AdditionalLandPlays { .. }
             | Self::ModifyQuantity { .. }
             | Self::PlayerRestriction(_)
@@ -3022,6 +3026,9 @@ impl crate::StaticAbility {
                             && affects.attachment().is_none()
                             && scope_valid(affects, definition, Layer::Ability)
                             && super::events::check_additional_trigger_cause(cause).is_ok()
+                    }
+                    StaticRule::RevealAsDrawn => {
+                        self.functioning_zone == crate::FunctioningZone::Hand && condition.is_none()
                     }
                     StaticRule::LookPermission { player } => {
                         on_battlefield

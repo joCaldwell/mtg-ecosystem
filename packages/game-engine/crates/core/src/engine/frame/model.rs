@@ -96,6 +96,16 @@ pub enum Frame {
         groups: Vec<Vec<ObjectId>>,
         kept: Vec<ObjectId>,
     },
+    /// CR 702.94a: `player` may reveal `object`, drawn in `batch` as the
+    /// first card they drew this turn, under its static `ability`. The
+    /// draw that drew it continues from `resume`.
+    RevealAsDrawn {
+        player: PlayerId,
+        object: ObjectId,
+        batch: u64,
+        ability: u32,
+        resume: FrameLink,
+    },
     AdditionalCosts {
         cast: Casting,
     },

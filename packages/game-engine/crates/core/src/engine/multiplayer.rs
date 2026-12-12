@@ -482,6 +482,7 @@ fn finish_departure(txn: &mut RulesTxn, player: PlayerId) -> Result<(), String> 
         txn.rules_mut().pending = None;
         txn.rules_mut().frame = resume;
     }
+    txn.abandon_reveal_as_drawn(player)?;
     // CR 502.3: a departure can remove a candidate or end a limit's
     // source; the untap step builds its set again. Nothing has untapped.
     if matches!(txn.state.rules.frame, Frame::UntapStep { .. }) {

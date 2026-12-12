@@ -14,5 +14,6 @@
  {"variant": "Atom::SourceChosenCreatureType", "item": "CAP-98"},
  {"variant": "EventPattern::Activates", "item": "CAP-101"},
  {"variant": "EventPattern::Mills", "item": "CAP-101"},
- {"variant": "Atom::Equipped", "item": "CAP-123"}
+ {"variant": "Atom::Equipped", "item": "CAP-123"},
+ {"variant": "StaticRule::RevealAsDrawn", "item": "CAP-131"}
 ]

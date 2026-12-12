@@ -1098,6 +1098,15 @@ fn frame_context(
                     ..Default::default()
                 });
         }
+        // CR 702.94a: only the drawing player sees the card it offers.
+        (Frame::RevealAsDrawn { player, object, .. }, _) if *player == viewer => {
+            return txn
+                .described_source(viewer, *object, DecisionSourceKind::Effect, None)
+                .map(|source| DecisionContext {
+                    source: Some(source),
+                    ..Default::default()
+                });
+        }
         (Frame::ManaSourceChoice { player, source, .. }, _) if *player == viewer => {
             return txn
                 .described_source(viewer, *source, DecisionSourceKind::ManaAbility, None)

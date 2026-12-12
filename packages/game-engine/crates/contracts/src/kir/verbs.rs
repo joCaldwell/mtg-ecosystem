@@ -985,8 +985,8 @@ pub enum PlayCost {
     Printed,
     /// "Without paying its mana cost": X is 0 (CR 107.3b).
     Free,
-    /// "By paying [mana] rather than its mana cost"; an X it prints is
-    /// announced (CR 107.3, 601.2b).
+    /// "By paying [mana] rather than its mana cost"; the alternative
+    /// includes no X, so X is 0 (CR 107.3b).
     Alternative { mana: crate::ManaCost },
 }
 

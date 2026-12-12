@@ -506,9 +506,11 @@ impl Origin {
             C::Casting { stack_id, .. }
             | C::CastReversal { stack_id, .. }
             | C::SpellCompletion { stack_id, .. } => (Root::Rule, Some(*stack_id)),
-            C::Setup | C::Departure { .. } | C::ControlReconciliation | C::Fixture => {
-                (Root::Rule, None)
-            }
+            C::Setup
+            | C::Departure { .. }
+            | C::ControlReconciliation
+            | C::RevealAsDrawn { .. }
+            | C::Fixture => (Root::Rule, None),
             C::LinkedReturn | C::TriggeredMana { .. } => (Root::Effect, None),
         };
         let step = match cause {
@@ -1316,6 +1318,19 @@ fn occurrence_actuals(
             }
             _ => return Err("draw actual settlement mismatch".into()),
         }
+    }
+    // CR 702.94a, 603.11: the reveal the card's own static allowed.
+    if let (
+        BatchCause::RevealAsDrawn {
+            object, ability, ..
+        },
+        ProposedEvent::RevealFound { .. },
+    ) = (cause, &occurrence.proposed)
+    {
+        members.push(vec![Facet::StaticApplied {
+            object: *object,
+            ability: *ability,
+        }]);
     }
     let group = group.cloned().or_else(|| {
         (counter_group || (existing_members != members.len() && members.len() > 1)).then(|| {

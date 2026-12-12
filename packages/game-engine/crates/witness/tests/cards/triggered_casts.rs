@@ -6,6 +6,7 @@ use mtg_witness::{record, run_cases};
 const TERRAMORPH: &str = record!("17a34f8d-a80f-4331-8be5-06cbb9d10d7b");
 const FIERY_TEMPER: &str = record!("f07bd49d-8e71-4d56-be2a-638514011318");
 const NEONATE: &str = record!("a9a1d92d-150b-48e1-b41b-dd746b7c1626");
+const TIDE: &str = record!("4245ee98-2d4c-49d1-8d07-80760cae2bf9");
 
 #[test]
 fn triggered_cast_scenarios() {
@@ -30,6 +31,13 @@ fn triggered_cast_scenarios() {
             "0B Insolent Neonate; 0H Fiery Temper; 0B Mountain; libs Forest*8",
             "act 0; pickc 1; pick 0; pass; to_choice; chk reason=0:OptionalEffect; pick 0; settle",
             "life 1=40; zone 1=G0",
+        ),
+        (
+            "miracle reveals the first draw privately and casts it for its miracle cost",
+            &[TIDE, NEONATE],
+            "step=Upkeep; 0L Devastation Tide; 0B Island*2; 1B Insolent Neonate",
+            "to_choice; chk step=Draw; chk reason=0:OptionalEffect; chk private 0=0; recover; flag accept; to_choice; chk reason=0:OptionalEffect; pick 1; pay 1,2; settle",
+            "zone 3=H1; zone 0=G0",
         ),
     ]);
 }

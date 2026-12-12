@@ -384,7 +384,8 @@ impl TriggeredAbility {
             },
             block,
         ));
-        Self::exiled_trigger(
+        Self::zone_trigger(
+            FunctioningZone::Exile,
             kir::EventPattern::your_upkeep(),
             Some(kir::Cond::Satisfies {
                 object: kir::Ref::Source,
@@ -433,7 +434,8 @@ impl TriggeredAbility {
                 }),
             ]),
         });
-        Self::exiled_trigger(
+        Self::zone_trigger(
+            FunctioningZone::Exile,
             kir::EventPattern::CounterThreshold {
                 object: kir::Pred::source(),
                 counter: kir::CounterKind::Time,
@@ -473,14 +475,40 @@ impl TriggeredAbility {
                 }),
             ]),
         });
-        Self::exiled_trigger(
+        Self::zone_trigger(
+            FunctioningZone::Exile,
             kir::EventPattern::LinkedStaticApplied { ability },
             None,
             program,
         )
     }
 
-    fn exiled_trigger(
+    /// CR 702.94a: "When you reveal this card this way, you may cast it by
+    /// paying [cost] rather than its mana cost." `ability` indexes the
+    /// reveal static ([`StaticAbility::miracle`]); the card is cast only
+    /// while it is still that hand object (CR 400.7).
+    pub fn miracle(ability: u32, mana: ManaCost, block: u32) -> Self {
+        let mut program = SpellProgram::instructions(SpellTiming::Instant);
+        program.instructions.push(Instruction::Kernel {
+            source_block: block,
+            node: kir::Node::Do(kir::Verb::Play {
+                what: kir::SetExpr::source(),
+                action: kir::PlayAction::Cast,
+                cost: kir::PlayCost::Alternative { mana },
+                any_number: false,
+                graveyard_exile: false,
+            }),
+        });
+        Self::zone_trigger(
+            FunctioningZone::Hand,
+            kir::EventPattern::LinkedStaticApplied { ability },
+            None,
+            program,
+        )
+    }
+
+    fn zone_trigger(
+        functioning_zone: FunctioningZone,
         pattern: kir::EventPattern,
         intervening_if: Option<kir::Cond>,
         program: SpellProgram,
@@ -488,7 +516,7 @@ impl TriggeredAbility {
         Self {
             chapter: None,
             modal: None,
-            functioning_zone: FunctioningZone::Exile,
+            functioning_zone,
             condition: TriggerCondition::Event {
                 pattern,
                 intervening_if,
@@ -517,6 +545,18 @@ impl StaticAbility {
                         cause: Some(kir::MoveCause::Discard),
                     },
                 },
+                condition: None,
+            },
+        }
+    }
+
+    /// CR 702.94a: "You may reveal this card the first time you draw it."
+    /// It functions in hand.
+    pub fn miracle() -> Self {
+        Self {
+            functioning_zone: FunctioningZone::Hand,
+            effect: kir::StaticEffect::Rule {
+                rule: kir::StaticRule::RevealAsDrawn,
                 condition: None,
             },
         }

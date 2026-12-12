@@ -192,6 +192,7 @@ pub mod payments;
 pub use commander::CommanderContinuation;
 pub mod combat;
 pub mod legend;
+mod reveal_as_drawn;
 mod untap_step;
 pub use untap_step::{UntapChoice, UntapLimit};
 pub mod scenarios;
