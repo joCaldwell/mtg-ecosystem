@@ -56,7 +56,7 @@ async function host(page: Page, mode: 'discard' | 'payment' | 'produce' | 'board
     triggered: { handle: 'synthetic-trigger-t', oracle_id: hand[0]!.oracle_id, source: { announced: hand[0]!.handle, current: hand[0]!.handle }, ability: { origin: 'intrinsic', index: 0 } } }] as never;
   read.state.observation.decision_context = null;
   read.state.observation.decision = request;
-  if (options.floating) read.state.observation.view.players[0]!.mana = { U: '1' };
+  if (options.floating) Object.assign(read.state.observation.view.players[0]!, { mana: { U: '1' }, emptying_mana: { U: '1' } });
   if (mode === 'board') {
     const [dual, talisman] = [hand[5]!, hand[6]!];
     for (const object of hand) object.zone = { zone: 'battlefield' } as never;
