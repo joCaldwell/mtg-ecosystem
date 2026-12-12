@@ -39,6 +39,17 @@ impl RulesTxn {
         commit_batch(self, cause, group)
     }
 
+    /// A performing step's batch: its checks read the step's bindings.
+    #[inline]
+    pub(in crate::engine) fn commit_step_batch(
+        &mut self,
+        cause: BatchCause,
+        group: EventGroup,
+        task: &kir::Task,
+    ) -> Result<CommittedBatch, String> {
+        commit_step_batch(self, cause, group, task)
+    }
+
     #[inline]
     pub(in crate::engine) fn commit_activated_mana(
         &mut self,
@@ -345,7 +356,7 @@ fn facts(
                 // incarnation. A departed source is read from its kept facts
                 // (CR 608.2h) and is no longer an object this event affects.
                 // A recipe belongs to the invocation even after its source leaves.
-                if let TokenCreationSpec::Copy { original } = spec
+                if let TokenCreationSpec::Copy { original, .. } = spec
                     && txn.is_battlefield_object(*original)
                 {
                     objects.insert(*original);
@@ -806,6 +817,15 @@ fn commit_batch(
     txn.commit_batch_inner(cause, group, &[], None, BoundBatch::None)
 }
 
+fn commit_step_batch(
+    txn: &mut RulesTxn,
+    cause: BatchCause,
+    group: EventGroup,
+    task: &kir::Task,
+) -> Result<CommittedBatch, String> {
+    txn.commit_batch_inner(cause, group, &[], None, BoundBatch::Step(task))
+}
+
 fn commit_settled_batch(
     txn: &mut RulesTxn,
     cause: BatchCause,
@@ -848,6 +868,10 @@ fn commit_batch_inner(
     let payment = match bound {
         BoundBatch::Payment(payment) => payment,
         _ => &[],
+    };
+    let performing = match bound {
+        BoundBatch::Step(task) => Some(task),
+        _ => None,
     };
     let mut events = vec![];
     {
@@ -912,17 +936,19 @@ fn commit_batch_inner(
             }
         )
     }) {
-        // CR 111.1, 707.2: a copy is created only by a resolving
+        // CR 111.1, 707.2, 707.9: a copy is created only by a resolving
         // instruction whose node holds a `Copy` recipe with this event's
-        // count and entry, for its controller. CR 119.4, 614.12a: only the
-        // life its controller pays as it enters precedes it.
+        // count, entry and exceptions, for its controller. CR 119.4,
+        // 614.12a: only the life its controller pays as it enters precedes
+        // it.
         let Some((
             ProposedEvent::CreateTokens {
                 controller,
                 source,
                 count,
-                spec: TokenCreationSpec::Copy { .. },
+                spec: TokenCreationSpec::Copy { exceptions, .. },
                 tapped,
+                attacking,
             },
             payments,
         )) = events.split_last()
@@ -945,8 +971,15 @@ fn commit_batch_inner(
                     mtg_contracts::kir::Verb::CreateTokens {
                         count: mtg_contracts::kir::Amount::Fixed { value },
                         tapped: recipe_tapped,
+                        token: mtg_contracts::kir::TokenSpec::Copy {
+                            exceptions: recipe_exceptions,
+                            ..
+                        },
+                        attacking: recipe_attacking,
                         ..
                     } if *value == proposed && recipe_tapped == tapped
+                        && txn.step_entry_attack(performing, recipe_attacking.as_ref()).is_ok_and(|a| a == *attacking)
+                        && recipe_exceptions == exceptions
                 )
         }) {
             return Err("copy creation requires a token copy recipe".into());
@@ -956,6 +989,66 @@ fn commit_batch_inner(
             || cause != txn.instruction_cause(frame, block)?
         {
             return Err("unbound token copy event".into());
+        }
+    }
+
+    // CR 508.4, 506.3: recipe entrants attack exactly as the step creating
+    // them determines; a player action's members each give their own
+    // creations, compared as an exact multiset (CR 608.2c). A specified
+    // defender that is gone is the entry gate's to refuse, the same on
+    // every path.
+    let entrants: Vec<_> = events
+        .iter()
+        .filter_map(|event| match event {
+            ProposedEvent::CreateTokens {
+                controller,
+                spec: TokenCreationSpec::Recipe { .. },
+                attacking,
+                ..
+            } => Some((*controller, *attacking)),
+            _ => None,
+        })
+        .collect();
+    if !entrants.is_empty() {
+        let matches = match cause {
+            BatchCause::Instruction { .. } => {
+                let (node, _) = txn.resolving_node(txn.kernel_root()?)?;
+                let mut specified = false;
+                node.any_verb(&mut |verb| match verb {
+                    mtg_contracts::kir::Verb::CreateTokens {
+                        controller,
+                        count,
+                        token: mtg_contracts::kir::TokenSpec::Recipe(_),
+                        attacking: step,
+                        ..
+                    } => {
+                        specified |= step.is_some();
+                        match txn
+                            .member_entry_attacks(performing, (controller, count, step.as_ref()))
+                        {
+                            Ok(Some(mut expected)) => {
+                                entrants.len() == expected.len()
+                                    && entrants.iter().all(|entrant| {
+                                        expected
+                                            .iter()
+                                            .position(|made| made == entrant)
+                                            .map(|at| expected.swap_remove(at))
+                                            .is_some()
+                                    })
+                            }
+                            Ok(None) => txn
+                                .step_entry_attack(performing, step.as_ref())
+                                .is_ok_and(|a| entrants.iter().all(|(_, attack)| *attack == a)),
+                            Err(_) => false,
+                        }
+                    }
+                    _ => false,
+                }) || (!specified && entrants.iter().all(|(_, attack)| attack.is_none()))
+            }
+            _ => entrants.iter().all(|(_, attack)| attack.is_none()),
+        };
+        if !matches {
+            return Err("token entry attack differs from its step".into());
         }
     }
 

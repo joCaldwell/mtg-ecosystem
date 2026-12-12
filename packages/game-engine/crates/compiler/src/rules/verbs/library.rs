@@ -517,6 +517,7 @@ fn destination(
             controller: player.clone(),
             tapped,
             counters: vec![],
+            attacking: None,
         });
     }
     if tapped {

@@ -330,7 +330,7 @@ fn battlefield_target_atom(
         | Atom::NotColor { .. }
         | Atom::Designated {..} | Atom::Tapped
         | Atom::Untapped
-        | Atom::Attacking
+        | Atom::Attacking | Atom::Unblocked
         | Atom::Blocking
         | Atom::Token
         | Atom::NotToken
@@ -392,6 +392,9 @@ pub fn cost_characteristic_predicate(filter: &Pred, battlefield: bool) -> bool {
                 })
         }
         Atom::Token | Atom::NotToken => battlefield,
+        // CR 506.4, 509.1h: a permanent's combat status, read live as the
+        // cost is paid (CR 702.49a).
+        Atom::Attacking | Atom::Unblocked => battlefield,
         // No cost reads a name; a chosen-cost reader would need the hidden
         // card's names, so the card audit's admission does not carry over.
         Atom::Named { .. } | Atom::NotNamed { .. } => false,
@@ -1420,6 +1423,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                     tapped: false,
                     counters,
                     face_down: true,
+                    attacking: None,
                 },
         }) = step.as_ref()
         else {
@@ -1521,7 +1525,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                         } if *set == revealed(*chosen)
                             && matches!(step.as_ref(), Node::Do(Verb::Move {
                                 what: SetExpr::One { object: Ref::BoundVar { id } },
-                                to: Destination::Battlefield { controller, tapped: false, counters, face_down: true },
+                                to: Destination::Battlefield { controller, tapped: false, counters, face_down: true, attacking: None },
                             }) if id == member && *controller == player && counters.is_empty()) =>
                         {
                             Some(*member)
@@ -1578,6 +1582,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 | Atom::Tapped
                 | Atom::Untapped
                 | Atom::Attacking
+                | Atom::Unblocked
                 | Atom::Blocking
                 | Atom::Token
                 | Atom::NotToken
@@ -4396,7 +4401,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 // CR 110.5d, 506.3–4, 109.4: graveyard cards have no
                 // permanent status, combat participation, or controller.
                 Atom::Counters { .. } if *zone == ZoneExpr::Exile => battlefield_target_atom(atom, true, None)?,
-                Atom::Designated {..} | Atom::Tapped | Atom::Untapped | Atom::Attacking | Atom::Blocking | Atom::Counters { .. }
+                Atom::Designated {..} | Atom::Tapped | Atom::Untapped | Atom::Attacking | Atom::Unblocked | Atom::Blocking | Atom::Counters { .. }
                 | Atom::Modified | Atom::ControlledBy { .. } if *zone != ZoneExpr::Battlefield => {
                     return unaudited("battlefield predicate outside the battlefield");
                 }
@@ -4419,7 +4424,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 | Atom::ChosenValue { .. }
                 | Atom::Designated {..} | Atom::Tapped
                 | Atom::Untapped
-                | Atom::Attacking
+                | Atom::Attacking | Atom::Unblocked
                 // CR 111.6: tokenhood is identity. Graveyard card sets
                 // already exclude tokens regardless of this predicate.
                 | Atom::Token

@@ -114,6 +114,12 @@ pub enum Atom {
     Attacking,
     #[serde(deserialize_with = "no_operands")]
     Blocking,
+    /// CR 509.1h: an attacking creature with no creatures declared as
+    /// blockers for it, from the declare blockers step until combat ends
+    /// (CR 508.4d, 506.3d: one put onto the battlefield attacking after
+    /// blockers are declared is unblocked too).
+    #[serde(deserialize_with = "no_operands")]
+    Unblocked,
     #[serde(deserialize_with = "no_operands")]
     Token,
     #[serde(deserialize_with = "no_operands")]

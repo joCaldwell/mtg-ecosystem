@@ -7,6 +7,7 @@ import { api, ApiError, errorWords } from "../../api/reader.ts";
 import type { PublicProfile } from "../../api/client.ts";
 import { APP_TITLE, href, navigate, useScrollRestore } from "../../app/routes.ts";
 import { useSession } from "../../app/Session.tsx";
+import { useSignOut } from "../../app/useSignOut.ts";
 import { useIsPhone } from "../../app/breakpoints.ts";
 import { ago } from "../../domain/time.ts";
 import { Avatar, DeckCard, DeckGrid, DeckArt, DeckThumbnail, useDeckView } from "../../mtg/index.ts";
@@ -59,6 +60,7 @@ export function PublicProfilePage({ handle, inApp = false }: { handle: string; i
 
 function Profile({ profile }: { profile: PublicProfile }) {
   const { session } = useSession();
+  const { signOut, signingOut } = useSignOut();
   const { toast } = useToast();
   const phone = useIsPhone(), size = phone ? "touch" : "sm";
   const [tab, setTab] = useState<"decks" | "comments">("decks");
@@ -72,7 +74,10 @@ function Profile({ profile }: { profile: PublicProfile }) {
   }
   const items: MenuItem[] = [
     { id: "copy", label: "Copy profile link", onSelect: () => void copyLink() },
-    ...(self ? [{ id: "edit", label: "Edit profile", onSelect: () => navigate({ page: "settings" }, { hash: "profile" }) }] : []),
+    ...(self ? [
+      { id: "edit", label: "Edit profile", onSelect: () => navigate({ page: "settings" }, { hash: "profile" }) },
+      { id: "sign-out", label: "Sign out", separated: true, disabled: signingOut, onSelect: signOut },
+    ] : []),
   ];
   const identity = (
     <div className={styles.who}>

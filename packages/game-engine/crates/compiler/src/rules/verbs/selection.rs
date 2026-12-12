@@ -276,6 +276,7 @@ fn destination(cx: &StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Destin
             controller: PlayerExpr::you(cx.context),
             tapped: *tapped == Some(true),
             counters: vec![],
+            attacking: None,
         });
     }
     if tapped.is_some() {

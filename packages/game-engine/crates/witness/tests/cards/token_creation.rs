@@ -4,6 +4,7 @@ use mtg_contracts::kir::{Amount, Verb};
 use mtg_core::testkit::*;
 use mtg_witness::{check, exec, record, run, setup};
 
+mod copies;
 mod predefined;
 
 const RAPACIOUS_DRAGON: &str = record!("0944ec2e-1dd9-459f-8f1d-667242cf52fe");
@@ -279,4 +280,53 @@ fn krenko_capacity_truncation_verified_across_replay_live_journal_and_pods() {
             "{o} {w:?}"
         );
     }
+}
+
+const HERO_OF_BLADEHOLD: &str = record!("454a8902-8120-4373-96ee-bbf352b04e8d");
+const BEASTMASTER_ASCENSION: &str = record!("11b5308d-5bc0-4782-875f-a28be36e665d");
+
+/// CR 508.4: Hero's Soldiers enter tapped and attacking the player their
+/// controller picks, but never "attacked": Beastmaster Ascension triggers
+/// for Hero only. Blockers and damage follow, and battle cry, resolving
+/// after them, pumps both Soldiers: 3 + 2 + 2.
+#[test]
+fn tokens_enter_tapped_and_attacking() {
+    run(
+        &[HERO_OF_BLADEHOLD, BEASTMASTER_ASCENSION],
+        "0B Hero of Bladehold; 0B Beastmaster Ascension",
+        "atk 0->1; to_choice; pickp 1; pickp 1; to_choice; opt y; to PostcombatMain",
+        "tok 0:Soldier Token=2; ctr 1:quest=1; life 1=33",
+    );
+}
+
+const BEARS: &str = record!("14c8f55d-d177-4c25-a931-ebeb9e6062a0");
+const NINJA_OF_THE_DEEP_HOURS: &str = record!("1f3c2b00-0000-4ae1-9650-9553accac52e");
+
+/// CR 702.49a, c: after no blocks, ninjutsu returns the unblocked Bears
+/// and puts the revealed Ninja onto the battlefield tapped and attacking
+/// the same player. It deals the only combat damage, and its trigger draws.
+#[test]
+fn ninjutsu_swaps_in_for_an_unblocked_attacker() {
+    run(
+        &[BEARS, NINJA_OF_THE_DEEP_HOURS],
+        "any; 0B Grizzly Bears; 0H Ninja of the Deep Hours; 0B Island*2",
+        "atk 0->1; blk -; act 1; pay 2,3; req; pickc 0; restore; settle; chk tap 1=y; to_choice; opt y; to PostcombatMain",
+        "zone 0=H0; zone 1=B; hand 0=2; life 1=38",
+    );
+}
+
+const STAMPEDE_SURFER: &str = record!("22640b75-8db6-4264-a4aa-9174c159a228");
+
+/// CR 508.4, 608.2c: Stampede Surfer's trigger creates a Boar for each
+/// opponent, tapped and attacking that opponent, with no defender asked.
+/// Each opponent takes its own Boar's 2, and the defending player the
+/// Surfer's 4 too.
+#[test]
+fn one_token_attacking_each_opponent() {
+    run(
+        &[STAMPEDE_SURFER],
+        "0B Stampede Surfer",
+        "atk 0->1; to PostcombatMain",
+        "tok 0:Boar Token=3; life 1=34; life 2=38; life 3=38",
+    );
 }

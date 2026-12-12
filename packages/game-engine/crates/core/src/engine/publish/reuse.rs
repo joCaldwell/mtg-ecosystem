@@ -162,6 +162,7 @@ impl Published {
             graveyards,
             combat,
             combat_declared,
+            combat_entrants,
             combat_defenders,
             damage_choices,
             defender_damage_choices,
@@ -230,6 +231,7 @@ impl Published {
             && *votes == was.votes
             && *combat == was.combat
             && *combat_declared == was.combat_declared
+            && *combat_entrants == was.combat_entrants
             && *combat_defenders == was.combat_defenders
             && *commanders == was.commanders
             && *commander_returns == was.commander_returns

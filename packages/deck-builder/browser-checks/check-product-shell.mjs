@@ -195,6 +195,23 @@ try {
     assert.deepEqual((await (await other.request.get('/api/preferences')).json()).deck_layout.folders, []);
     await other.close();
   });
+  await check('The owner can sign out from their profile and return as a visitor', async () => {
+    const { user } = await (await owner.request.get('/api/session')).json();
+    const profile = `/u/${user.handle}`;
+    await page.goto(profile);
+    await page.getByRole('complementary', { name: 'Sidebar' }).getByRole('button', { name: 'Sign out' }).waitFor();
+    await page.getByRole('button', { name: 'More', exact: true }).click();
+    await page.route('**/api/auth/sign-out', async route => {
+      await owner.clearCookies({ name: 'checks_user' });
+      await route.fulfill({ json: { success: true } });
+    });
+    await page.getByText('Sign out', { exact: true }).click();
+    await page.waitForURL(origin + '/');
+    await page.goto(profile);
+    await page.getByRole('button', { name: 'More', exact: true }).click();
+    await page.getByText('Copy profile link', { exact: true }).waitFor();
+    assert.equal(await page.getByText('Sign out', { exact: true }).count(), 0);
+  });
   assert.deepEqual(errors, []);
   await owner.close();
   if (out) writeFileSync(join(out, 'report.json'), JSON.stringify({ status: 'passed', checks, browser: browser.version(), omissions: ['Real native host', 'Live match creation', 'Full-game play', 'Dense-board usability'] }, null, 2) + '\n');
