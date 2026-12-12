@@ -1,4 +1,5 @@
-import { weightedPicks, type DecisionContext, type Decision, type Answer } from '@multiverse/game-server-sdk';
+import { weightedPicks } from '@multiverse/game-server-sdk/assignment';
+import type { DecisionContext, Decision, Answer } from '@multiverse/game-server-sdk';
 import { lethalError, lethalFirst } from './combat-damage.ts';
 import { parseQuantity } from './quantity.ts';
 import { COLOR_NAMES, counterName, decisionTitle } from './titles.ts';

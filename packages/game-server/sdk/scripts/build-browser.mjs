@@ -29,17 +29,26 @@ try {
     bundle: true, minify: true, platform: 'browser', format: 'esm', target: 'es2023',
     metafile: true, legalComments: 'inline',
   });
-  const allowed = new Set(['src/browser.ts', 'src/client.ts', 'src/assignment.ts', 'src/validation.ts', 'src/strict-json.ts',
+  const allowed = new Set(['src/browser.ts', 'src/client.ts', 'src/validation.ts', 'src/strict-json.ts',
     'src/public.ts', 'src/transport.ts', 'src/views.ts', 'generated/presentation-identity.ts', 'generated/validators.js', 'generated/routes.ts', 'generated/protocol.ts']);
   for (const input of Object.keys(result.metafile.inputs)) {
     if (!allowed.has(input)) throw new Error(`Unexpected browser runtime dependency: ${input}`);
   }
   const outputs = Object.values(result.metafile.outputs);
   if (outputs.some(output => output.imports.length)) throw new Error('Browser bundle has external runtime dependencies');
+  // Pure decision code has its own entry, with no runtime dependencies.
+  const assignment = await build({
+    absWorkingDir: sdk, entryPoints: ['src/assignment.ts'], outfile: path.join(pending, 'assignment.js'),
+    bundle: true, platform: 'browser', format: 'esm', target: 'es2023', metafile: true,
+  });
+  if (Object.keys(assignment.metafile.inputs).join() !== 'src/assignment.ts' ||
+      Object.values(assignment.metafile.outputs).some(output => output.imports.length)) {
+    throw new Error('Assignment solver must be standalone');
+  }
   const config = ts.readConfigFile(path.join(sdk, 'tsconfig.json'), ts.sys.readFile);
   if (config.error) throw new Error(ts.flattenDiagnosticMessageText(config.error.messageText, '\n'));
   const parsed = ts.parseJsonConfigFileContent(config.config, ts.sys, sdk);
-  const program = ts.createProgram([path.join(sdk, 'src/browser.ts')], { ...parsed.options,
+  const program = ts.createProgram([path.join(sdk, 'src/browser.ts'), path.join(sdk, 'src/assignment.ts')], { ...parsed.options,
     noEmit: false, declaration: true, emitDeclarationOnly: true,
     rootDir: sdk, outDir: path.join(pending, 'types'),
   });
@@ -69,7 +78,7 @@ try {
   if (!producerInputs.includes('../tools/client-artifacts.ts')) throw new Error('Original producer missing from Node bundle');
   fs.copyFileSync(path.join(generated, 'presentation.schema.json'), path.join(pending, 'presentation.schema.json'));
   fs.writeFileSync(path.join(pending, 'presentation-producer.d.ts'), fs.readFileSync(path.join(sdk, 'src/presentation-producer.d.ts'), 'utf8').replaceAll("'../generated/", "'./types/generated/"));
-  const sourcePaths = [...new Set([...Object.keys(result.metafile.inputs), ...producerInputs, '../tools/presentation.schema.json', 'src/presentation-producer.d.ts']), 'scripts/build-browser.mjs', 'package.json', 'package-lock.json', 'tsconfig.json'];
+  const sourcePaths = [...new Set([...Object.keys(result.metafile.inputs), 'src/assignment.ts', ...producerInputs, '../tools/presentation.schema.json', 'src/presentation-producer.d.ts']), 'scripts/build-browser.mjs', 'package.json', 'package-lock.json', 'tsconfig.json'];
   const manifest = { format_version: 1, schema_sha256: generation.schema_sha256,
     generation_sha256: sha(fs.readFileSync(path.join(generated, 'generation.json'))),
     // Node's version is not recorded: it does not change these bytes, and the

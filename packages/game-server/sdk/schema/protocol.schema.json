@@ -1413,6 +1413,23 @@
             "additionalProperties": false,
             "properties": {
               "atom": {
+                "const": "designated",
+                "type": "string"
+              },
+              "designation": {
+                "$ref": "#/definitions/ObjectDesignation"
+              }
+            },
+            "required": [
+              "atom",
+              "designation"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "atom": {
                 "const": "tapped",
                 "type": "string"
               }
@@ -2255,6 +2272,11 @@
             "type": "string"
           },
           {
+            "const": "ability_source",
+            "description": "CR 702.122b: the source of the ability this tap paid for.",
+            "type": "string"
+          },
+          {
             "const": "combat_counterpart",
             "description": "CR 509.3b, 509.3d: the other creature of a declared blocking pair.",
             "type": "string"
@@ -2922,8 +2944,15 @@
         "type": "string"
       },
       "KeywordAction": {
-        "description": "A keyword action a player performs (CR 701.1). Scry is CAP-102.",
+        "description": "A completed keyword action (CR 701.1).",
         "oneOf": [
+          {
+            "enum": [
+              "explore",
+              "connive"
+            ],
+            "type": "string"
+          },
           {
             "const": "surveil",
             "description": "CR 701.25a.",
@@ -3139,6 +3168,14 @@
             "type": "object"
           }
         ]
+      },
+      "ObjectDesignation": {
+        "description": "CR 701.15b, 701.37b: public facts of one incarnation, never abilities.",
+        "enum": [
+          "monstrous",
+          "goaded"
+        ],
+        "type": "string"
       },
       "PayAnswer": {
         "oneOf": [
@@ -4292,6 +4329,34 @@
     "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false,
     "definitions": {
+      "ActionSubject": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "player": {
+                "$ref": "#/definitions/PlayerExpr"
+              }
+            },
+            "required": [
+              "player"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "object": {
+                "$ref": "#/definitions/Pred"
+              }
+            },
+            "required": [
+              "object"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "ActivatedAbility": {
         "additionalProperties": false,
         "properties": {
@@ -4418,11 +4483,21 @@
       },
       "ActivationKeyword": {
         "description": "CR 702.6a, 702.29a, 702.29f: a keyword family an effect can name among\nactivated abilities. Typecycling abilities are cycling abilities.",
-        "enum": [
-          "equip",
-          "cycling"
-        ],
-        "type": "string"
+        "oneOf": [
+          {
+            "enum": [
+              "crew",
+              "equip",
+              "cycling"
+            ],
+            "type": "string"
+          },
+          {
+            "const": "saddle",
+            "description": "Named alongside Crew by a contribution, never an admitted activation.",
+            "type": "string"
+          }
+        ]
       },
       "ActivationRestriction": {
         "additionalProperties": false,
@@ -5382,6 +5457,23 @@
             "required": [
               "atom",
               "set"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "atom": {
+                "const": "designated",
+                "type": "string"
+              },
+              "designation": {
+                "$ref": "#/definitions/ObjectDesignation"
+              }
+            },
+            "required": [
+              "atom",
+              "designation"
             ],
             "type": "object"
           },
@@ -7130,6 +7222,19 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 701.15d: a continuous designation supplied by the rule controller.",
+            "properties": {
+              "designated": {
+                "$ref": "#/definitions/ObjectDesignation"
+              }
+            },
+            "required": [
+              "designated"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "properties": {
               "additional_blocks": {
                 "format": "uint32",
@@ -7402,6 +7507,40 @@
         ],
         "type": "object"
       },
+      "ContributionValue": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "amount": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "value": {
+                "const": "power_plus",
+                "type": "string"
+              }
+            },
+            "required": [
+              "value",
+              "amount"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "value": {
+                "const": "toughness",
+                "type": "string"
+              }
+            },
+            "required": [
+              "value"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "ControllerRole": {
         "description": "Whose \"you\" a controller reference means (CR 109.5). The role is fixed by\nwhere the text is printed, so a reference states it instead of leaving the\nreader to infer it from the surrounding ability.",
         "oneOf": [
@@ -7520,6 +7659,26 @@
           "hand"
         ],
         "type": "string"
+      },
+      "CostContribution": {
+        "additionalProperties": false,
+        "description": "CR 609.4a, 702.122a: an alternative reading of this permanent's\npower only for payment of a labelled total-power tap cost.",
+        "properties": {
+          "abilities": {
+            "items": {
+              "$ref": "#/definitions/ActivationKeyword"
+            },
+            "type": "array"
+          },
+          "value": {
+            "$ref": "#/definitions/ContributionValue"
+          }
+        },
+        "required": [
+          "abilities",
+          "value"
+        ],
+        "type": "object"
       },
       "CostQuantity": {
         "description": "CR 107.3a, 601.2f: a spell's required cost amount, printed or the X its\ncaster announced. It locks to a `Quantity` when the total cost locks.",
@@ -8149,6 +8308,46 @@
         ],
         "type": "string"
       },
+      "CounterSelection": {
+        "description": "CR 122.5: the kind printed on a transfer or chosen at resolution.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "named": {
+                "$ref": "#/definitions/CounterKind"
+              }
+            },
+            "required": [
+              "named"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "chosen": {
+                "additionalProperties": false,
+                "properties": {
+                  "var": {
+                    "format": "uint32",
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "var"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "chosen"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "CreaturePowerFilter": {
         "oneOf": [
           {
@@ -8215,6 +8414,13 @@
           },
           "power": {
             "$ref": "#/definitions/ExactQuantity"
+          },
+          "static_abilities": {
+            "description": "CR 111.3, 707.2: the static abilities printed in the recipe.",
+            "items": {
+              "$ref": "#/definitions/StaticAbility"
+            },
+            "type": "array"
           },
           "subtypes": {
             "items": {
@@ -9115,6 +9321,11 @@
             "type": "string"
           },
           {
+            "const": "ability_source",
+            "description": "CR 702.122b: the source of the ability this tap paid for.",
+            "type": "string"
+          },
+          {
             "const": "combat_counterpart",
             "description": "CR 509.3b, 509.3d: the other creature of a declared blocking pair.",
             "type": "string"
@@ -9166,7 +9377,15 @@
             "description": "CR 122.6, 603.2c: placement on a permanent, including on entry.\nA placement supplies one occurrence, or one per counter placed.",
             "properties": {
               "counter": {
-                "$ref": "#/definitions/CounterKind"
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/CounterKind"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "None groups all kinds placed on the same holder in one occurrence."
               },
               "event": {
                 "const": "counters_placed",
@@ -9254,6 +9473,16 @@
               "object": {
                 "$ref": "#/definitions/Pred"
               },
+              "payment": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/TapPayment"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "untapped": {
                 "type": "boolean"
               }
@@ -9269,16 +9498,20 @@
             "description": "CR 702.37e, 708.8: a face-down permanent is turned face up. It is\nmatched on its face-up characteristics.",
             "properties": {
               "event": {
-                "const": "turned_face_up",
+                "const": "becomes_status",
                 "type": "string"
               },
               "object": {
                 "$ref": "#/definitions/Pred"
+              },
+              "status": {
+                "$ref": "#/definitions/ObjectStatus"
               }
             },
             "required": [
               "event",
-              "object"
+              "object",
+              "status"
             ],
             "type": "object"
           },
@@ -9714,16 +9947,16 @@
                 "$ref": "#/definitions/KeywordAction"
               },
               "event": {
-                "const": "player_keyword_action",
+                "const": "keyword_action",
                 "type": "string"
               },
-              "player": {
-                "$ref": "#/definitions/PlayerExpr"
+              "subject": {
+                "$ref": "#/definitions/ActionSubject"
               }
             },
             "required": [
               "event",
-              "player",
+              "subject",
               "action"
             ],
             "type": "object"
@@ -11211,8 +11444,15 @@
         "type": "string"
       },
       "KeywordAction": {
-        "description": "A keyword action a player performs (CR 701.1). Scry is CAP-102.",
+        "description": "A completed keyword action (CR 701.1).",
         "oneOf": [
+          {
+            "enum": [
+              "explore",
+              "connive"
+            ],
+            "type": "string"
+          },
           {
             "const": "surveil",
             "description": "CR 701.25a.",
@@ -11981,6 +12221,42 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 701.44, 701.50: bind the participant's controller while carrying\nout the body, then publish its completion even if no step succeeded.",
+            "properties": {
+              "perform": {
+                "additionalProperties": false,
+                "properties": {
+                  "action": {
+                    "$ref": "#/definitions/KeywordAction"
+                  },
+                  "actor": {
+                    "format": "uint32",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "body": {
+                    "$ref": "#/definitions/Node"
+                  },
+                  "object": {
+                    "$ref": "#/definitions/Ref"
+                  }
+                },
+                "required": [
+                  "actor",
+                  "object",
+                  "action",
+                  "body"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "perform"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "properties": {
               "if": {
                 "additionalProperties": false,
@@ -12389,6 +12665,36 @@
               "filter",
               "count",
               "another"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "ObjectDesignation": {
+        "description": "CR 701.15b, 701.37b: public facts of one incarnation, never abilities.",
+        "enum": [
+          "monstrous",
+          "goaded"
+        ],
+        "type": "string"
+      },
+      "ObjectStatus": {
+        "oneOf": [
+          {
+            "enum": [
+              "face_up"
+            ],
+            "type": "string"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "designated": {
+                "$ref": "#/definitions/ObjectDesignation"
+              }
+            },
+            "required": [
+              "designated"
             ],
             "type": "object"
           }
@@ -14699,6 +15005,23 @@
           {
             "additionalProperties": false,
             "properties": {
+              "contribution": {
+                "$ref": "#/definitions/CostContribution"
+              },
+              "rule": {
+                "const": "cost_contribution",
+                "type": "string"
+              }
+            },
+            "required": [
+              "rule",
+              "contribution"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
               "affects": {
                 "$ref": "#/definitions/Scope"
               },
@@ -15393,6 +15716,23 @@
         ],
         "type": "string"
       },
+      "TapPayment": {
+        "additionalProperties": false,
+        "description": "CR 602.2b, 702.122b: the ability whose cost a tap paid.",
+        "properties": {
+          "keyword": {
+            "$ref": "#/definitions/ActivationKeyword"
+          },
+          "source": {
+            "$ref": "#/definitions/Pred"
+          }
+        },
+        "required": [
+          "keyword",
+          "source"
+        ],
+        "type": "object"
+      },
       "TargetAnnouncement": {
         "additionalProperties": false,
         "description": "Additional constraints on the choice ordered by CR 601.2c (CR 115.3).",
@@ -15913,6 +16253,20 @@
       "ValueDomain": {
         "description": "The kinds of value a resolution choice names.",
         "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "CR 122.5: existing kinds that the enclosed transfer can move.",
+            "properties": {
+              "value": {
+                "const": "counter_kind",
+                "type": "string"
+              }
+            },
+            "required": [
+              "value"
+            ],
+            "type": "object"
+          },
           {
             "additionalProperties": false,
             "description": "CR 205.3m: one creature type.",
@@ -16502,6 +16856,58 @@
               "verb",
               "on",
               "players",
+              "amount"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 701.15, 701.37: set an object designation.",
+            "properties": {
+              "designation": {
+                "$ref": "#/definitions/ObjectDesignation"
+              },
+              "on": {
+                "$ref": "#/definitions/SetExpr"
+              },
+              "verb": {
+                "const": "designate_objects",
+                "type": "string"
+              }
+            },
+            "required": [
+              "verb",
+              "on",
+              "designation"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 122.5: remove and place in one action.",
+            "properties": {
+              "amount": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "counter": {
+                "$ref": "#/definitions/CounterSelection"
+              },
+              "from": {
+                "$ref": "#/definitions/Ref"
+              },
+              "to": {
+                "$ref": "#/definitions/Ref"
+              },
+              "verb": {
+                "const": "transfer_counters",
+                "type": "string"
+              }
+            },
+            "required": [
+              "verb",
+              "from",
+              "to",
+              "counter",
               "amount"
             ],
             "type": "object"
@@ -18218,6 +18624,23 @@
             "additionalProperties": false,
             "properties": {
               "atom": {
+                "const": "designated",
+                "type": "string"
+              },
+              "designation": {
+                "$ref": "#/definitions/ObjectDesignation"
+              }
+            },
+            "required": [
+              "atom",
+              "designation"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "atom": {
                 "const": "tapped",
                 "type": "string"
               }
@@ -19025,6 +19448,11 @@
             "type": "string"
           },
           {
+            "const": "ability_source",
+            "description": "CR 702.122b: the source of the ability this tap paid for.",
+            "type": "string"
+          },
+          {
             "const": "combat_counterpart",
             "description": "CR 509.3b, 509.3d: the other creature of a declared blocking pair.",
             "type": "string"
@@ -19761,8 +20189,15 @@
         "type": "string"
       },
       "KeywordAction": {
-        "description": "A keyword action a player performs (CR 701.1). Scry is CAP-102.",
+        "description": "A completed keyword action (CR 701.1).",
         "oneOf": [
+          {
+            "enum": [
+              "explore",
+              "connive"
+            ],
+            "type": "string"
+          },
           {
             "const": "surveil",
             "description": "CR 701.25a.",
@@ -20080,6 +20515,14 @@
             "type": "object"
           }
         ]
+      },
+      "ObjectDesignation": {
+        "description": "CR 701.15b, 701.37b: public facts of one incarnation, never abilities.",
+        "enum": [
+          "monstrous",
+          "goaded"
+        ],
+        "type": "string"
       },
       "PayAnswer": {
         "oneOf": [
@@ -21538,6 +21981,34 @@
           }
         ]
       },
+      "ActionSubject": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "player": {
+                "$ref": "#/definitions/PlayerExpr"
+              }
+            },
+            "required": [
+              "player"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "object": {
+                "$ref": "#/definitions/Pred"
+              }
+            },
+            "required": [
+              "object"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "ActivatedAbility": {
         "additionalProperties": false,
         "properties": {
@@ -21726,11 +22197,21 @@
       },
       "ActivationKeyword": {
         "description": "CR 702.6a, 702.29a, 702.29f: a keyword family an effect can name among\nactivated abilities. Typecycling abilities are cycling abilities.",
-        "enum": [
-          "equip",
-          "cycling"
-        ],
-        "type": "string"
+        "oneOf": [
+          {
+            "enum": [
+              "crew",
+              "equip",
+              "cycling"
+            ],
+            "type": "string"
+          },
+          {
+            "const": "saddle",
+            "description": "Named alongside Crew by a contribution, never an admitted activation.",
+            "type": "string"
+          }
+        ]
       },
       "ActivationRestriction": {
         "additionalProperties": false,
@@ -22704,6 +23185,23 @@
             "additionalProperties": false,
             "properties": {
               "atom": {
+                "const": "designated",
+                "type": "string"
+              },
+              "designation": {
+                "$ref": "#/definitions/ObjectDesignation"
+              }
+            },
+            "required": [
+              "atom",
+              "designation"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "atom": {
                 "const": "tapped",
                 "type": "string"
               }
@@ -23378,6 +23876,24 @@
             "required": [
               "candidate",
               "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 122.5: a kind present on the permanent supplying a counter.",
+            "properties": {
+              "candidate": {
+                "const": "counter_kind",
+                "type": "string"
+              },
+              "counter": {
+                "$ref": "#/definitions/CounterKind"
+              }
+            },
+            "required": [
+              "candidate",
+              "counter"
             ],
             "type": "object"
           },
@@ -24580,6 +25096,19 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 701.15d: a continuous designation supplied by the rule controller.",
+            "properties": {
+              "designated": {
+                "$ref": "#/definitions/ObjectDesignation"
+              }
+            },
+            "required": [
+              "designated"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "properties": {
               "additional_blocks": {
                 "format": "uint32",
@@ -24899,6 +25428,40 @@
         ],
         "type": "object"
       },
+      "ContributionValue": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "amount": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "value": {
+                "const": "power_plus",
+                "type": "string"
+              }
+            },
+            "required": [
+              "value",
+              "amount"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "value": {
+                "const": "toughness",
+                "type": "string"
+              }
+            },
+            "required": [
+              "value"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "ControllerRole": {
         "description": "Whose \"you\" a controller reference means (CR 109.5). The role is fixed by\nwhere the text is printed, so a reference states it instead of leaving the\nreader to infer it from the surrounding ability.",
         "oneOf": [
@@ -25078,6 +25641,26 @@
             "type": "object"
           }
         ]
+      },
+      "CostContribution": {
+        "additionalProperties": false,
+        "description": "CR 609.4a, 702.122a: an alternative reading of this permanent's\npower only for payment of a labelled total-power tap cost.",
+        "properties": {
+          "abilities": {
+            "items": {
+              "$ref": "#/definitions/ActivationKeyword"
+            },
+            "type": "array"
+          },
+          "value": {
+            "$ref": "#/definitions/ContributionValue"
+          }
+        },
+        "required": [
+          "abilities",
+          "value"
+        ],
+        "type": "object"
       },
       "CostQuantity": {
         "description": "CR 107.3a, 601.2f: a spell's required cost amount, printed or the X its\ncaster announced. It locks to a `Quantity` when the total cost locks.",
@@ -25707,6 +26290,47 @@
         ],
         "type": "string"
       },
+      "CounterSelection": {
+        "description": "CR 122.5: the kind printed on a transfer or chosen at resolution.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "named": {
+                "$ref": "#/definitions/CounterKind"
+              }
+            },
+            "required": [
+              "named"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "chosen": {
+                "additionalProperties": false,
+                "properties": {
+                  "var": {
+                    "format": "uint32",
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "var"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "chosen"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "CreaturePowerFilter": {
         "oneOf": [
           {
@@ -25782,6 +26406,13 @@
           },
           "power": {
             "$ref": "#/definitions/ExactQuantity"
+          },
+          "static_abilities": {
+            "description": "CR 111.3, 707.2: the static abilities printed in the recipe.",
+            "items": {
+              "$ref": "#/definitions/StaticAbility"
+            },
+            "type": "array"
           },
           "subtypes": {
             "items": {
@@ -26599,6 +27230,11 @@
             "type": "string"
           },
           {
+            "const": "ability_source",
+            "description": "CR 702.122b: the source of the ability this tap paid for.",
+            "type": "string"
+          },
+          {
             "const": "combat_counterpart",
             "description": "CR 509.3b, 509.3d: the other creature of a declared blocking pair.",
             "type": "string"
@@ -26651,7 +27287,15 @@
             "description": "CR 122.6, 603.2c: placement on a permanent, including on entry.\nA placement supplies one occurrence, or one per counter placed.",
             "properties": {
               "counter": {
-                "$ref": "#/definitions/CounterKind"
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/CounterKind"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "None groups all kinds placed on the same holder in one occurrence."
               },
               "event": {
                 "const": "counters_placed",
@@ -26739,6 +27383,16 @@
               "object": {
                 "$ref": "#/definitions/Pred"
               },
+              "payment": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/TapPayment"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "untapped": {
                 "type": "boolean"
               }
@@ -26754,16 +27408,20 @@
             "description": "CR 702.37e, 708.8: a face-down permanent is turned face up. It is\nmatched on its face-up characteristics.",
             "properties": {
               "event": {
-                "const": "turned_face_up",
+                "const": "becomes_status",
                 "type": "string"
               },
               "object": {
                 "$ref": "#/definitions/Pred"
+              },
+              "status": {
+                "$ref": "#/definitions/ObjectStatus"
               }
             },
             "required": [
               "event",
-              "object"
+              "object",
+              "status"
             ],
             "type": "object"
           },
@@ -27200,16 +27858,16 @@
                 "$ref": "#/definitions/KeywordAction"
               },
               "event": {
-                "const": "player_keyword_action",
+                "const": "keyword_action",
                 "type": "string"
               },
-              "player": {
-                "$ref": "#/definitions/PlayerExpr"
+              "subject": {
+                "$ref": "#/definitions/ActionSubject"
               }
             },
             "required": [
               "event",
-              "player",
+              "subject",
               "action"
             ],
             "type": "object"
@@ -28829,6 +29487,27 @@
         "oneOf": [
           {
             "additionalProperties": false,
+            "description": "CR 508.1c–d: maximize the sum over a capacity-constrained assignment.\nA paid edge competes only if the submitted answer elected to pay it.",
+            "properties": {
+              "edges": {
+                "items": {
+                  "$ref": "#/definitions/WeightedPick"
+                },
+                "type": "array"
+              },
+              "rule": {
+                "const": "maximize",
+                "type": "string"
+              }
+            },
+            "required": [
+              "rule",
+              "edges"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "properties": {
               "rule": {
                 "const": "distinct",
@@ -29021,8 +29700,15 @@
         "type": "string"
       },
       "KeywordAction": {
-        "description": "A keyword action a player performs (CR 701.1). Scry is CAP-102.",
+        "description": "A completed keyword action (CR 701.1).",
         "oneOf": [
+          {
+            "enum": [
+              "explore",
+              "connive"
+            ],
+            "type": "string"
+          },
           {
             "const": "surveil",
             "description": "CR 701.25a.",
@@ -29924,6 +30610,43 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 701.44, 701.50: bind the participant's controller while carrying\nout the body, then publish its completion even if no step succeeded.",
+            "properties": {
+              "perform": {
+                "additionalProperties": false,
+                "properties": {
+                  "action": {
+                    "$ref": "#/definitions/KeywordAction"
+                  },
+                  "actor": {
+                    "format": "uint32",
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "body": {
+                    "$ref": "#/definitions/Node"
+                  },
+                  "object": {
+                    "$ref": "#/definitions/Ref"
+                  }
+                },
+                "required": [
+                  "actor",
+                  "object",
+                  "action",
+                  "body"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "perform"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "properties": {
               "if": {
                 "additionalProperties": false,
@@ -30339,6 +31062,59 @@
               "filter",
               "count",
               "another"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "ObjectDesignation": {
+        "description": "CR 701.15b, 701.37b: public facts of one incarnation, never abilities.",
+        "enum": [
+          "monstrous",
+          "goaded"
+        ],
+        "type": "string"
+      },
+      "ObjectDesignations": {
+        "additionalProperties": false,
+        "description": "Public, noncopiable facts of a permanent (CR 701.15, 701.37, 707.2).",
+        "properties": {
+          "goaders": {
+            "items": {
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "monstrous": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "monstrous",
+          "goaders"
+        ],
+        "type": "object"
+      },
+      "ObjectStatus": {
+        "oneOf": [
+          {
+            "enum": [
+              "face_up"
+            ],
+            "type": "string"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "designated": {
+                "$ref": "#/definitions/ObjectDesignation"
+              }
+            },
+            "required": [
+              "designated"
             ],
             "type": "object"
           }
@@ -34282,6 +35058,23 @@
           {
             "additionalProperties": false,
             "properties": {
+              "contribution": {
+                "$ref": "#/definitions/CostContribution"
+              },
+              "rule": {
+                "const": "cost_contribution",
+                "type": "string"
+              }
+            },
+            "required": [
+              "rule",
+              "contribution"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
               "affects": {
                 "$ref": "#/definitions/Scope"
               },
@@ -34978,6 +35771,23 @@
           "snow"
         ],
         "type": "string"
+      },
+      "TapPayment": {
+        "additionalProperties": false,
+        "description": "CR 602.2b, 702.122b: the ability whose cost a tap paid.",
+        "properties": {
+          "keyword": {
+            "$ref": "#/definitions/ActivationKeyword"
+          },
+          "source": {
+            "$ref": "#/definitions/Pred"
+          }
+        },
+        "required": [
+          "keyword",
+          "source"
+        ],
+        "type": "object"
       },
       "TargetAnnouncement": {
         "additionalProperties": false,
@@ -35682,6 +36492,20 @@
         "oneOf": [
           {
             "additionalProperties": false,
+            "description": "CR 122.5: existing kinds that the enclosed transfer can move.",
+            "properties": {
+              "value": {
+                "const": "counter_kind",
+                "type": "string"
+              }
+            },
+            "required": [
+              "value"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 205.3m: one creature type.",
             "properties": {
               "value": {
@@ -35789,6 +36613,7 @@
         "oneOf": [
           {
             "enum": [
+              "counter_kind",
               "creature_type",
               "card_type"
             ],
@@ -36299,6 +37124,58 @@
               "verb",
               "on",
               "players",
+              "amount"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 701.15, 701.37: set an object designation.",
+            "properties": {
+              "designation": {
+                "$ref": "#/definitions/ObjectDesignation"
+              },
+              "on": {
+                "$ref": "#/definitions/SetExpr"
+              },
+              "verb": {
+                "const": "designate_objects",
+                "type": "string"
+              }
+            },
+            "required": [
+              "verb",
+              "on",
+              "designation"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 122.5: remove and place in one action.",
+            "properties": {
+              "amount": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "counter": {
+                "$ref": "#/definitions/CounterSelection"
+              },
+              "from": {
+                "$ref": "#/definitions/Ref"
+              },
+              "to": {
+                "$ref": "#/definitions/Ref"
+              },
+              "verb": {
+                "const": "transfer_counters",
+                "type": "string"
+              }
+            },
+            "required": [
+              "verb",
+              "from",
+              "to",
+              "counter",
               "amount"
             ],
             "type": "object"
@@ -38207,6 +39084,9 @@
             },
             "type": "array"
           },
+          "designations": {
+            "$ref": "#/definitions/ObjectDesignations"
+          },
           "entered_this_turn": {
             "type": "boolean"
           },
@@ -38981,6 +39861,40 @@
         ],
         "type": "object"
       },
+      "WeightedPick": {
+        "additionalProperties": false,
+        "description": "One allowed edge in a one-pick-per-slot assignment (CR 508.1d).",
+        "properties": {
+          "candidate": {
+            "format": "uint32",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "free": {
+            "type": "boolean"
+          },
+          "slot": {
+            "format": "uint32",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "weight": {
+            "format": "uint32",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "slot",
+          "candidate",
+          "weight",
+          "free"
+        ],
+        "type": "object"
+      },
       "Zone": {
         "oneOf": [
           {
@@ -39584,6 +40498,34 @@
           }
         ]
       },
+      "ActionSubject": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "player": {
+                "$ref": "#/definitions/PlayerExpr"
+              }
+            },
+            "required": [
+              "player"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "object": {
+                "$ref": "#/definitions/Pred"
+              }
+            },
+            "required": [
+              "object"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "ActivatedAbility": {
         "additionalProperties": false,
         "properties": {
@@ -39772,11 +40714,21 @@
       },
       "ActivationKeyword": {
         "description": "CR 702.6a, 702.29a, 702.29f: a keyword family an effect can name among\nactivated abilities. Typecycling abilities are cycling abilities.",
-        "enum": [
-          "equip",
-          "cycling"
-        ],
-        "type": "string"
+        "oneOf": [
+          {
+            "enum": [
+              "crew",
+              "equip",
+              "cycling"
+            ],
+            "type": "string"
+          },
+          {
+            "const": "saddle",
+            "description": "Named alongside Crew by a contribution, never an admitted activation.",
+            "type": "string"
+          }
+        ]
       },
       "ActivationRestriction": {
         "additionalProperties": false,
@@ -40750,6 +41702,23 @@
             "additionalProperties": false,
             "properties": {
               "atom": {
+                "const": "designated",
+                "type": "string"
+              },
+              "designation": {
+                "$ref": "#/definitions/ObjectDesignation"
+              }
+            },
+            "required": [
+              "atom",
+              "designation"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "atom": {
                 "const": "tapped",
                 "type": "string"
               }
@@ -41424,6 +42393,24 @@
             "required": [
               "candidate",
               "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 122.5: a kind present on the permanent supplying a counter.",
+            "properties": {
+              "candidate": {
+                "const": "counter_kind",
+                "type": "string"
+              },
+              "counter": {
+                "$ref": "#/definitions/CounterKind"
+              }
+            },
+            "required": [
+              "candidate",
+              "counter"
             ],
             "type": "object"
           },
@@ -42626,6 +43613,19 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 701.15d: a continuous designation supplied by the rule controller.",
+            "properties": {
+              "designated": {
+                "$ref": "#/definitions/ObjectDesignation"
+              }
+            },
+            "required": [
+              "designated"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "properties": {
               "additional_blocks": {
                 "format": "uint32",
@@ -42945,6 +43945,40 @@
         ],
         "type": "object"
       },
+      "ContributionValue": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "amount": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "value": {
+                "const": "power_plus",
+                "type": "string"
+              }
+            },
+            "required": [
+              "value",
+              "amount"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "value": {
+                "const": "toughness",
+                "type": "string"
+              }
+            },
+            "required": [
+              "value"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "ControllerRole": {
         "description": "Whose \"you\" a controller reference means (CR 109.5). The role is fixed by\nwhere the text is printed, so a reference states it instead of leaving the\nreader to infer it from the surrounding ability.",
         "oneOf": [
@@ -43124,6 +44158,26 @@
             "type": "object"
           }
         ]
+      },
+      "CostContribution": {
+        "additionalProperties": false,
+        "description": "CR 609.4a, 702.122a: an alternative reading of this permanent's\npower only for payment of a labelled total-power tap cost.",
+        "properties": {
+          "abilities": {
+            "items": {
+              "$ref": "#/definitions/ActivationKeyword"
+            },
+            "type": "array"
+          },
+          "value": {
+            "$ref": "#/definitions/ContributionValue"
+          }
+        },
+        "required": [
+          "abilities",
+          "value"
+        ],
+        "type": "object"
       },
       "CostQuantity": {
         "description": "CR 107.3a, 601.2f: a spell's required cost amount, printed or the X its\ncaster announced. It locks to a `Quantity` when the total cost locks.",
@@ -43753,6 +44807,47 @@
         ],
         "type": "string"
       },
+      "CounterSelection": {
+        "description": "CR 122.5: the kind printed on a transfer or chosen at resolution.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "named": {
+                "$ref": "#/definitions/CounterKind"
+              }
+            },
+            "required": [
+              "named"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "chosen": {
+                "additionalProperties": false,
+                "properties": {
+                  "var": {
+                    "format": "uint32",
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "var"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "chosen"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "CreaturePowerFilter": {
         "oneOf": [
           {
@@ -43828,6 +44923,13 @@
           },
           "power": {
             "$ref": "#/definitions/ExactQuantity"
+          },
+          "static_abilities": {
+            "description": "CR 111.3, 707.2: the static abilities printed in the recipe.",
+            "items": {
+              "$ref": "#/definitions/StaticAbility"
+            },
+            "type": "array"
           },
           "subtypes": {
             "items": {
@@ -44645,6 +45747,11 @@
             "type": "string"
           },
           {
+            "const": "ability_source",
+            "description": "CR 702.122b: the source of the ability this tap paid for.",
+            "type": "string"
+          },
+          {
             "const": "combat_counterpart",
             "description": "CR 509.3b, 509.3d: the other creature of a declared blocking pair.",
             "type": "string"
@@ -44697,7 +45804,15 @@
             "description": "CR 122.6, 603.2c: placement on a permanent, including on entry.\nA placement supplies one occurrence, or one per counter placed.",
             "properties": {
               "counter": {
-                "$ref": "#/definitions/CounterKind"
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/CounterKind"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "None groups all kinds placed on the same holder in one occurrence."
               },
               "event": {
                 "const": "counters_placed",
@@ -44785,6 +45900,16 @@
               "object": {
                 "$ref": "#/definitions/Pred"
               },
+              "payment": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/TapPayment"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "untapped": {
                 "type": "boolean"
               }
@@ -44800,16 +45925,20 @@
             "description": "CR 702.37e, 708.8: a face-down permanent is turned face up. It is\nmatched on its face-up characteristics.",
             "properties": {
               "event": {
-                "const": "turned_face_up",
+                "const": "becomes_status",
                 "type": "string"
               },
               "object": {
                 "$ref": "#/definitions/Pred"
+              },
+              "status": {
+                "$ref": "#/definitions/ObjectStatus"
               }
             },
             "required": [
               "event",
-              "object"
+              "object",
+              "status"
             ],
             "type": "object"
           },
@@ -45246,16 +46375,16 @@
                 "$ref": "#/definitions/KeywordAction"
               },
               "event": {
-                "const": "player_keyword_action",
+                "const": "keyword_action",
                 "type": "string"
               },
-              "player": {
-                "$ref": "#/definitions/PlayerExpr"
+              "subject": {
+                "$ref": "#/definitions/ActionSubject"
               }
             },
             "required": [
               "event",
-              "player",
+              "subject",
               "action"
             ],
             "type": "object"
@@ -46875,6 +48004,27 @@
         "oneOf": [
           {
             "additionalProperties": false,
+            "description": "CR 508.1c–d: maximize the sum over a capacity-constrained assignment.\nA paid edge competes only if the submitted answer elected to pay it.",
+            "properties": {
+              "edges": {
+                "items": {
+                  "$ref": "#/definitions/WeightedPick"
+                },
+                "type": "array"
+              },
+              "rule": {
+                "const": "maximize",
+                "type": "string"
+              }
+            },
+            "required": [
+              "rule",
+              "edges"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "properties": {
               "rule": {
                 "const": "distinct",
@@ -47067,8 +48217,15 @@
         "type": "string"
       },
       "KeywordAction": {
-        "description": "A keyword action a player performs (CR 701.1). Scry is CAP-102.",
+        "description": "A completed keyword action (CR 701.1).",
         "oneOf": [
+          {
+            "enum": [
+              "explore",
+              "connive"
+            ],
+            "type": "string"
+          },
           {
             "const": "surveil",
             "description": "CR 701.25a.",
@@ -47970,6 +49127,43 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 701.44, 701.50: bind the participant's controller while carrying\nout the body, then publish its completion even if no step succeeded.",
+            "properties": {
+              "perform": {
+                "additionalProperties": false,
+                "properties": {
+                  "action": {
+                    "$ref": "#/definitions/KeywordAction"
+                  },
+                  "actor": {
+                    "format": "uint32",
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "body": {
+                    "$ref": "#/definitions/Node"
+                  },
+                  "object": {
+                    "$ref": "#/definitions/Ref"
+                  }
+                },
+                "required": [
+                  "actor",
+                  "object",
+                  "action",
+                  "body"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "perform"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "properties": {
               "if": {
                 "additionalProperties": false,
@@ -48385,6 +49579,59 @@
               "filter",
               "count",
               "another"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "ObjectDesignation": {
+        "description": "CR 701.15b, 701.37b: public facts of one incarnation, never abilities.",
+        "enum": [
+          "monstrous",
+          "goaded"
+        ],
+        "type": "string"
+      },
+      "ObjectDesignations": {
+        "additionalProperties": false,
+        "description": "Public, noncopiable facts of a permanent (CR 701.15, 701.37, 707.2).",
+        "properties": {
+          "goaders": {
+            "items": {
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "monstrous": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "monstrous",
+          "goaders"
+        ],
+        "type": "object"
+      },
+      "ObjectStatus": {
+        "oneOf": [
+          {
+            "enum": [
+              "face_up"
+            ],
+            "type": "string"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "designated": {
+                "$ref": "#/definitions/ObjectDesignation"
+              }
+            },
+            "required": [
+              "designated"
             ],
             "type": "object"
           }
@@ -52375,6 +53622,23 @@
           {
             "additionalProperties": false,
             "properties": {
+              "contribution": {
+                "$ref": "#/definitions/CostContribution"
+              },
+              "rule": {
+                "const": "cost_contribution",
+                "type": "string"
+              }
+            },
+            "required": [
+              "rule",
+              "contribution"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
               "affects": {
                 "$ref": "#/definitions/Scope"
               },
@@ -53088,6 +54352,23 @@
         ],
         "type": "string"
       },
+      "TapPayment": {
+        "additionalProperties": false,
+        "description": "CR 602.2b, 702.122b: the ability whose cost a tap paid.",
+        "properties": {
+          "keyword": {
+            "$ref": "#/definitions/ActivationKeyword"
+          },
+          "source": {
+            "$ref": "#/definitions/Pred"
+          }
+        },
+        "required": [
+          "keyword",
+          "source"
+        ],
+        "type": "object"
+      },
       "TargetAnnouncement": {
         "additionalProperties": false,
         "description": "Additional constraints on the choice ordered by CR 601.2c (CR 115.3).",
@@ -53791,6 +55072,20 @@
         "oneOf": [
           {
             "additionalProperties": false,
+            "description": "CR 122.5: existing kinds that the enclosed transfer can move.",
+            "properties": {
+              "value": {
+                "const": "counter_kind",
+                "type": "string"
+              }
+            },
+            "required": [
+              "value"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 205.3m: one creature type.",
             "properties": {
               "value": {
@@ -53898,6 +55193,7 @@
         "oneOf": [
           {
             "enum": [
+              "counter_kind",
               "creature_type",
               "card_type"
             ],
@@ -54408,6 +55704,58 @@
               "verb",
               "on",
               "players",
+              "amount"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 701.15, 701.37: set an object designation.",
+            "properties": {
+              "designation": {
+                "$ref": "#/definitions/ObjectDesignation"
+              },
+              "on": {
+                "$ref": "#/definitions/SetExpr"
+              },
+              "verb": {
+                "const": "designate_objects",
+                "type": "string"
+              }
+            },
+            "required": [
+              "verb",
+              "on",
+              "designation"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 122.5: remove and place in one action.",
+            "properties": {
+              "amount": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "counter": {
+                "$ref": "#/definitions/CounterSelection"
+              },
+              "from": {
+                "$ref": "#/definitions/Ref"
+              },
+              "to": {
+                "$ref": "#/definitions/Ref"
+              },
+              "verb": {
+                "const": "transfer_counters",
+                "type": "string"
+              }
+            },
+            "required": [
+              "verb",
+              "from",
+              "to",
+              "counter",
               "amount"
             ],
             "type": "object"
@@ -56577,6 +57925,9 @@
             },
             "type": "array"
           },
+          "designations": {
+            "$ref": "#/definitions/ObjectDesignations"
+          },
           "entered_this_turn": {
             "type": "boolean"
           },
@@ -57348,6 +58699,40 @@
           "turn",
           "source",
           "options"
+        ],
+        "type": "object"
+      },
+      "WeightedPick": {
+        "additionalProperties": false,
+        "description": "One allowed edge in a one-pick-per-slot assignment (CR 508.1d).",
+        "properties": {
+          "candidate": {
+            "format": "uint32",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "free": {
+            "type": "boolean"
+          },
+          "slot": {
+            "format": "uint32",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "weight": {
+            "format": "uint32",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "slot",
+          "candidate",
+          "weight",
+          "free"
         ],
         "type": "object"
       },

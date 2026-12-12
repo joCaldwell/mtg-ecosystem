@@ -915,12 +915,15 @@ fn validate_trigger_branch(
             controller_at_match,
             ..
         } => {
+            if let Some(facts) = participant {
+                txn.validate_fact_identity(facts)?;
+            }
             *controller_at_match == controller
                 && txn.state.rules.original_seating.contains(player)
                 && matches!(pattern, EventPattern::KeywordAction { subject, action: printed }
                 if printed == action && match (subject,participant.as_deref()) {
                     (kir::ActionSubject::Player(expected), None)=>player_in(expected,Some(*player),controller),
-                    (kir::ActionSubject::Object(pred), Some(object))=>object.controller==*player
+                    (kir::ActionSubject::Object(pred), Some(object))=>object.zone==Zone::Battlefield
                         && holds(pred,Some(&frozen(object)),controller,object.object,&identity(object.object)),
                     _=>false,
                 })
@@ -1556,7 +1559,7 @@ fn check_trigger_occurrence(
             },
         ) => {
             return checked_history_occurrence(txn, id, member, *player, |fact| {
-                matches!(fact, HistoryFact::KeywordAction { action: recorded,completion } if recorded == action && completion.as_ref().map(|c|&c.binding.participant)==participant.as_deref())
+                matches!(fact, HistoryFact::KeywordAction { action: recorded,completion } if recorded == action && completion.as_ref().map(|c|c.binding.participant.object)==participant.as_ref().map(|p|p.object))
             });
         }
         (

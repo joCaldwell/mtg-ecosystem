@@ -450,9 +450,22 @@ fn collect_triggers(
                 witnesses.push(TriggerEventWitness::KeywordAction {
                     player: *player,
                     action: *action,
+                    // CR 603.10, 608.2h. Test the completed action against the
+                    // current incarnation or its last battlefield appearance.
                     participant: completion
                         .as_ref()
-                        .map(|done| Box::new(done.binding.participant.clone())),
+                        .map(|done| {
+                            let start = &done.binding.participant;
+                            if txn
+                                .current(start.object)
+                                .is_ok_and(|o| o.present_on_battlefield())
+                            {
+                                txn.object_before(start.object).map(Box::new)
+                            } else {
+                                Ok(Box::new(start.clone()))
+                            }
+                        })
+                        .transpose()?,
                     controller_at_match: *player,
                     member: member.id.clone(),
                 });

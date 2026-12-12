@@ -1,4 +1,5 @@
-import { weightedPicks, type Answer, type Decision } from '@multiverse/game-server-sdk';
+import { weightedPicks } from '@multiverse/game-server-sdk/assignment';
+import type { Answer, Decision } from '@multiverse/game-server-sdk';
 import { candidateObject, candidateOption, pickError, seatHandle, type DecisionContext, type Label, type Option } from './controls.ts';
 import { targetSpecName } from './titles.ts';
 

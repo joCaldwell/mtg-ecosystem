@@ -875,12 +875,9 @@ fn cost_revealed(txn: &RulesTxn, object: ObjectId) -> bool {
 fn paid_cost_object<'e>(txn: &RulesTxn, entry: &'e StackInstance) -> Option<&'e ObjectBefore> {
     paid_object(txn, entry).map(|paid| &paid.before)
 }
-fn single(cost: &ChosenObjectCost) -> bool {
-    cost.minimum_power.is_none() && cost.count == 1
-}
 /// Scalar reads exclude total-power costs, even if one object paid.
 fn paid_object<'e>(txn: &RulesTxn, entry: &'e StackInstance) -> Option<&'e PaidObject> {
-    if !single(&txn.paid_object_cost(entry).ok()??) {
+    if !txn.paid_object_cost(entry).ok()??.single_object() {
         return None;
     }
     let paid = if entry.copy_of.is_none() && txn.chosen_tap_reservation(entry) {
@@ -909,7 +906,7 @@ fn copied_payment(txn: &RulesTxn, entry: &StackInstance) -> Result<Vec<PaidObjec
                 .ok_or("missing reserved tap")?
                 .to_vec())
         }
-        Some(c) if single(&c) => Ok(paid_object(txn, entry).cloned().into_iter().collect()),
+        Some(c) if c.single_object() => Ok(paid_object(txn, entry).cloned().into_iter().collect()),
         _ => Ok(vec![]),
     }
 }
@@ -930,7 +927,7 @@ fn paid_object_cost(
         return Ok(txn
             .program_for(entry)?
             .printed_cost_object()
-            .filter(|cost| single(cost))
+            .filter(|cost| cost.single_object())
             .cloned());
     }
     if let Some(cost) = txn.invocation_chosen_cost(entry)? {
@@ -1029,7 +1026,7 @@ fn validate_paid_chosen_cost(txn: &RulesTxn, entry: &StackInstance) -> Result<()
         // CR 707.10: a copy retains a single object or a total-power cohort.
         .filter(|cost| {
             (entry.paid.is_some() || copy)
-                && (!copy || cost.minimum_power.is_some() || single(cost))
+                && (!copy || cost.minimum_power.is_some() || cost.single_object())
         })
     else {
         return if paid.is_empty() {
@@ -1039,7 +1036,7 @@ fn validate_paid_chosen_cost(txn: &RulesTxn, entry: &StackInstance) -> Result<()
         };
     };
     if let Some(payer) = entry.copy_of
-        && single(&cost)
+        && cost.single_object()
     {
         if paid.len() != 1 {
             return Err("snapshot copied chosen-object payment invariant".into());
@@ -1086,7 +1083,9 @@ fn valid_copied_payment(
     caster: PlayerId,
     paid: &[PaidObject],
 ) -> Result<bool, String> {
-    let cost = program.printed_cost_object().filter(|cost| single(cost));
+    let cost = program
+        .printed_cost_object()
+        .filter(|cost| cost.single_object());
     if paid.len() != usize::from(cost.is_some()) {
         return Ok(false);
     }

@@ -369,6 +369,7 @@ function destination(to: Destination, source: string): string | null {
 /** CR 506.4, 508.1, 509.1: a combat rule, for one creature or (plural) a class. */
 export function requirement(rule: Requirement, plural: boolean): string {
   if (typeof rule === 'object') {
+    if ('designated' in rule) return plural ? 'are goaded' : 'is goaded';
     const n = rule.additional_blocks;
     return n === 1 ? 'can block an additional creature each combat' : `can block ${n} additional creatures each combat`;
   }
