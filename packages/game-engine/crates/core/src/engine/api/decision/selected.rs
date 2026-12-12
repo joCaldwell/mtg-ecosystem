@@ -273,16 +273,6 @@ fn validate_pending(txn: &RulesTxn, pending: &PendingInput) -> Result<(), String
     if unchanged {
         return Ok(());
     }
-    // CR 601.2c: candidate indices can change after a departure, but a
-    // saved target pick cannot move between printed occurrences.
-    if matches!(current.reason, Reason::Targets { .. })
-        && txn.program()?.uses_mixed_entity_targets()
-        && let (Shape::Pick { slots: old, .. }, Shape::Pick { slots: new, .. }) =
-            (&original.shape, &current.shape)
-        && !old.iter().map(|s| &s.role).eq(new.iter().map(|s| &s.role))
-    {
-        return Err("target occurrence order changed".into());
-    }
     let index = |i| {
         current
             .index(original.candidate(i)?)
@@ -294,6 +284,16 @@ fn validate_pending(txn: &RulesTxn, pending: &PendingInput) -> Result<(), String
             Shape::Pick { slots: new, .. },
             Answer::Pick { picks },
         ) => {
+            // CR 601.2c: candidate indices can change after a departure,
+            // but printed target occurrences keep their order. Per-player
+            // slots instead follow their surviving subjects below.
+            if new
+                .iter()
+                .any(|s| matches!(s.role, SlotRole::Target { .. }) && s.subject.is_none())
+                && !old.iter().map(|s| &s.role).eq(new.iter().map(|s| &s.role))
+            {
+                return Err("target occurrence order changed".into());
+            }
             let mut remapped = vec![vec![]; new.len()];
             for (slot, pick) in old.iter().zip(picks) {
                 if pick.is_empty() {
