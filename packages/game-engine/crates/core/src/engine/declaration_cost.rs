@@ -500,7 +500,9 @@ fn confirm_attack_declaration(txn: &mut RulesTxn, attacks: &[ChosenAttack]) -> R
         return Err("invalid locked attack declaration".into());
     }
     if payment.cost.is_free() {
-        apply_declaration_taps(txn, &payment.taps().to_vec())?;
+        // Release the frame borrow before applying taps to the same transaction.
+        let taps = payment.taps().to_vec();
+        apply_declaration_taps(txn, &taps)?;
     }
     Ok(())
 }
