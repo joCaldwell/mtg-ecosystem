@@ -107,7 +107,8 @@
 //! a cost through its colon (CR 602.1), a trigger condition through its
 //! first clause comma, past list commas and an intervening "if" (CR 603.1,
 //! 603.4), chapter numerals (CR 715.2b); one sentence per effect, with
-//! "Spend this mana only …", "If that mana is spent …", "It can't be
+//! "Spend this mana only …", "If that mana is spent …", an added mana's
+//! "Until end of turn, you don't lose this mana …", "It can't be
 //! regenerated." and an "… instead" self-replacement completing the
 //! sentence before them and activation or trigger limits belonging to the
 //! block's other fields; and one modal bullet per option (CR 700.2).
@@ -173,6 +174,27 @@ pub(super) fn account(
 
 type FaceAccount = (Vec<resolution::BlockResolution>, Vec<ast::Ability>);
 
+/// CR 106.4, 106.6: mana kept until end of turn is unrestricted; a spend
+/// restriction or rider on it is refused before any sentence or operand
+/// is read.
+fn kept_unit_rule(abilities: &[ast::Ability]) -> Result<(), Failure> {
+    let mut restricted = false;
+    for ability in abilities {
+        ability.visit_steps(|_, step| {
+            restricted |= matches!(step, ast::Effect::AddMana(add)
+                if add.kept_until.is_some()
+                    && (add.restriction.is_some() || add.riders.is_some()));
+        });
+    }
+    if restricted {
+        return Err(unsupported(
+            "compose.block",
+            "mana:kept-until:spend-restriction",
+        ));
+    }
+    Ok(())
+}
+
 fn face_account(source: &SourceFace, face: &ParseResult) -> Result<Proof<FaceAccount>, Failure> {
     if !face.ok || face.lines.iter().any(|line| !line.ok) {
         return Ok(Err(no("face:unparsed")));
@@ -180,6 +202,7 @@ fn face_account(source: &SourceFace, face: &ParseResult) -> Result<Proof<FaceAcc
     let Ok(typed) = decode::<Vec<ast::Ability>>(face.abilities.get(), "abilities") else {
         return Ok(Err(no("face:abilities")));
     };
+    kept_unit_rule(&typed)?;
     if typed.len() != face.lines.len() {
         return Ok(Err(no("face:line-count")));
     }
@@ -4546,6 +4569,18 @@ fn list_tail(after_comma: &str) -> bool {
 
 const ACTION_LIMIT: &str = "Do this only once each turn";
 
+/// The printed sentence of an added mana's retention (CR 106.4, 500.5).
+fn retention_sentence(duration: ast::EffectAddManaKeptUntilDuration) -> &'static str {
+    match duration {
+        ast::EffectAddManaKeptUntilDuration::EndOfTurn => {
+            "Until end of turn, you don't lose this mana as steps and phases end."
+        }
+        ast::EffectAddManaKeptUntilDuration::EndOfCombat => {
+            "Until end of combat, you don't lose this mana as steps end."
+        }
+    }
+}
+
 /// `action` admits CR 603.2h's "Do this only once each turn.", printed
 /// exactly when the triggered ability carries its action limit.
 fn printed_limit(sentence: &str, action: bool) -> bool {
@@ -4664,6 +4699,20 @@ fn spans(
                 let kept_len = kept.len();
                 if !kept.is_empty() && sentence.starts_with("Spend this mana only") {
                     folded.push((a, b, vec![format!("/effects/{}", kept.len() - 1)]));
+                } else if let Some(owner) = kept_len.checked_sub(1).and_then(|i| {
+                    let j = one_step(effects.get(i)?, |step| {
+                        matches!(step, ast::Effect::AddMana(add)
+                        if add.kept_until.as_ref().is_some_and(|kept| {
+                            sentence == retention_sentence(kept.duration)
+                        }))
+                    })?;
+                    let owner = vec![format!("/effects/{i}/steps/{j}/keptUntil")];
+                    (!folded.iter().any(|(_, _, owners)| *owners == owner)).then_some(owner)
+                }) {
+                    // CR 106.4, 500.5: the retention sentence completes the
+                    // mana the sentence before it adds, exactly when that
+                    // step carries its retention field.
+                    folded.push((a, b, owner));
                 } else if let Some(i) = kept.len().checked_sub(1).filter(|&i| {
                     (sentence.starts_with("If that mana is spent")
                         || sentence.starts_with("When that mana is spent")

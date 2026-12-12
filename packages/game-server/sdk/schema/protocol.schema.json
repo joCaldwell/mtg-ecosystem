@@ -17982,6 +17982,10 @@
             "additionalProperties": false,
             "description": "CR 106.4.",
             "properties": {
+              "kept_until_end_of_turn": {
+                "description": "CR 106.4, 500.5, 514.2: \"Until end of turn, you don't lose this\nmana as steps and phases end.\" The mana empties only as a\ncleanup step ends.",
+                "type": "boolean"
+              },
               "player": {
                 "$ref": "#/definitions/PlayerExpr"
               },
@@ -39062,6 +39066,10 @@
             "additionalProperties": false,
             "description": "CR 106.4.",
             "properties": {
+              "kept_until_end_of_turn": {
+                "description": "CR 106.4, 500.5, 514.2: \"Until end of turn, you don't lose this\nmana as steps and phases end.\" The mana empties only as a\ncleanup step ends.",
+                "type": "boolean"
+              },
               "player": {
                 "$ref": "#/definitions/PlayerExpr"
               },
@@ -58494,6 +58502,10 @@
             "additionalProperties": false,
             "description": "CR 106.4.",
             "properties": {
+              "kept_until_end_of_turn": {
+                "description": "CR 106.4, 500.5, 514.2: \"Until end of turn, you don't lose this\nmana as steps and phases end.\" The mana empties only as a\ncleanup step ends.",
+                "type": "boolean"
+              },
               "player": {
                 "$ref": "#/definitions/PlayerExpr"
               },

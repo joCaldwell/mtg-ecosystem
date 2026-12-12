@@ -559,6 +559,12 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
         {
             return Err("snapshot invalid mana pool".into());
         }
+        // CR 106.4: the kept mark covers units already in the pool.
+        if p.kept_mana.iter().any(|(color, kept)| {
+            *kept <= Quantity::zero() || p.mana.get(color).is_none_or(|amount| amount < kept)
+        }) {
+            return Err("snapshot kept mana invariant".into());
+        }
     }
     let ids: BTreeSet<_> = s.rules.stack.iter().map(|entry| entry.id).collect();
     let sources: BTreeSet<_> = s

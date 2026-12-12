@@ -231,6 +231,10 @@ testkit_fields! {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub own_tap_facts: Option<Box<ObjectBefore>>,
         pub spent: BTreeMap<Color, Quantity>,
+        /// CR 106.4, 734.1: the units of `spent` that were kept until end
+        /// of turn, whose mark a reversal restores.
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        pub spent_kept: BTreeMap<Color, Quantity>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         pub spent_restricted: Vec<RestrictedMana>,
         pub sacrificed: bool,

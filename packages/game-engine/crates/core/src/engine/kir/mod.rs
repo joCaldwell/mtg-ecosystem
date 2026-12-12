@@ -280,6 +280,7 @@ fn execute_kernel(
         Verb::AddMana {
             production,
             spend_restriction,
+            kept_until_end_of_turn,
             ..
         } => {
             let entry = txn.entry(frame.stack_id)?;
@@ -290,7 +291,15 @@ fn execute_kernel(
             })?;
             let cause = txn.instruction_cause(&frame, source_block)?;
             let actual = txn
-                .credit_mana_production(player, source, spend_restriction, cause, units, None)?
+                .credit_mana_production(
+                    player,
+                    source,
+                    spend_restriction,
+                    kept_until_end_of_turn,
+                    cause,
+                    units,
+                    None,
+                )?
                 .map(|row| row.actual);
             txn.finish_instruction(frame, InstructionOutcome::Effect { actual })
         }

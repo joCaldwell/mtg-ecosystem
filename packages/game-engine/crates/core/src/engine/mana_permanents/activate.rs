@@ -1058,6 +1058,7 @@ fn settle_mana_ability(
         own_tap: None,
         own_tap_facts: None,
         spent: selection.spending,
+        spent_kept: BTreeMap::new(),
         spent_restricted: selection.restricted,
         sacrificed,
         sacrifice_handles,
@@ -1079,7 +1080,20 @@ fn settle_mana_ability(
         })
         .collect::<Result<Vec<_>, String>>()?;
     let history = rules_txn.state.rules.history.clone();
+    let kept_before = rules_txn.state.rules.players[a.player.0 as usize]
+        .kept_mana
+        .clone();
     let (occurrences, journal) = rules_txn.with_actual_journal(|txn| payment.settle(txn, order))?;
+    // CR 106.4, 734.1: the kept units the payment spent, which only the
+    // spending can lower, for an exact reversal.
+    let kept_after = &rules_txn.state.rules.players[a.player.0 as usize].kept_mana;
+    for (color, before) in kept_before {
+        let mut spent = before;
+        spent.subtract(&kept_after.get(&color).cloned().unwrap_or_default());
+        if spent > Quantity::zero() {
+            receipt.spent_kept.insert(color, spent);
+        }
+    }
     if let Some(amount) = a.ability.costs.energy() {
         // CR 107.14. Retain the exact debit, separate from the source tap.
         let mut debits = journal.actuals.iter().filter_map(|actual| {

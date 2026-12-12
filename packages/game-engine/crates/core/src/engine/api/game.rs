@@ -246,6 +246,7 @@ impl RulesTxn {
                         failed_draw: false,
                         life: prepared.config.initial_life(PlayerId(p)),
                         mana: BTreeMap::new(),
+                        kept_mana: BTreeMap::new(),
                         restricted_mana: vec![],
                         status: PlayerStatus::Live,
                         last_known: None,
