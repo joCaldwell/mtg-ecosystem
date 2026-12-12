@@ -15,7 +15,7 @@ export function useDraftCheck(check: CheckDraft | undefined, binding: DecisionBi
       if (!abort.signal.aborted) setRead({ decision, key, result });
     };
     void check({ expected_revision: binding.revision, token: binding.token, draft }, abort.signal)
-      .then(finish, () => finish(null));
+      .then(result => { if (result) finish(result); }, () => finish(null));
     return () => abort.abort();
   }, [check, key]);
 

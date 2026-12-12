@@ -105,21 +105,6 @@ impl Shape {
     }
 }
 
-/// Shared deterministic fallback for policies. Every joint group has a
-/// blocker as its first recipient, so this assigns no trample damage.
-pub fn combat_allocation_to_blockers(groups: &[CombatDistribution]) -> Answer {
-    let amounts = groups
-        .iter()
-        .flat_map(|group| {
-            std::iter::once(group.total.clone()).chain(std::iter::repeat_n(
-                Quantity::zero(),
-                group.recipients.len().saturating_sub(1),
-            ))
-        })
-        .collect();
-    Answer::Distribute { amounts }
-}
-
 fn check_combat_allocation(
     groups: &[CombatDistribution],
     lethal: &[CombatLethal],

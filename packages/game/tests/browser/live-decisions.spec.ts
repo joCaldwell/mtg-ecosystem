@@ -309,7 +309,8 @@ test('attackers pair by clicking a creature, then the player it attacks', async 
   await page.getByRole('button', { name: /^Attack with .*: Seat 3$/ }).click();
   // A refused draft stays editable. Only confirmation waits for the next verdict.
   await expect(page.getByRole('button', { name: 'Confirm', exact: true })).toBeDisabled();
-  // One choice: the second creature pairs at once.
+  // The second creature pairs at once even if the shared read slots are busy.
+  await page.route('**/draft-check', route => route.fulfill({ status: 429 }), { times: 1 });
   await page.getByRole('button', { name: /^Choosable: Attack\b/ }).first().click();
   await expect(page.getByRole('button', { name: /^Chosen: Attack\b/ })).toHaveCount(2);
   await expect(page.getByText('2 attackers', { exact: true })).toBeVisible();

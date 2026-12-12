@@ -140,8 +140,20 @@ function makeBrowserSession(protocolSchemaHash?: string, endpoint?: string, requ
           const page = await bounded(readSignal, deadline => sdk.poll({ after, limit: 32, waitMs: 20_000, signal: deadline }));
           return resolved(base, page);
         },
-        checkDraft: (request, readSignal) => bounded(readSignal, deadline =>
-          sdk.checkDraft({ ...request, protocol_version: PROTOCOL_VERSION }, { signal: deadline })),
+        async checkDraft(request, readSignal) {
+          for (let attempt = 0; ; attempt++) {
+            try {
+              return await bounded(readSignal, deadline =>
+                sdk.checkDraft({ ...request, protocol_version: PROTOCOL_VERSION }, { signal: deadline }));
+            } catch (error) {
+              // The next observation replaces a stale decision. Superseded reads
+              // can briefly occupy both host slots, so retry a busy read once.
+              if (readSignal.aborted || (error instanceof HttpError && error.status === 409)) return null;
+              if (attempt || !(error instanceof HttpError) || error.status !== 429) throw error;
+              await wait(Math.max(150, retryNotBefore - performance.now()), readSignal);
+            }
+          }
+        },
         paymentAdvice: (revision, token, readSignal) => bounded(readSignal, deadline =>
           sdk.paymentAdvice({ protocol_version: PROTOCOL_VERSION, expected_revision: revision, token }, { signal: deadline })),
         autopilot: ({ stops, pay }, readSignal) => bounded(readSignal, deadline => sdk.autopilot({ protocol_version: PROTOCOL_VERSION,

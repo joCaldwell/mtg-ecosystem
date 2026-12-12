@@ -216,12 +216,12 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   // can attack or block, no combat stop, or a turn-long yield).
   const skip = request && request.player === view.viewer && moment
     ? declareNothing(request, stops, yields.filter((y) => yieldHolds(y, moment, ruleList)), latched.current.has(requestKey)) : null;
-  const weighted = asked?.shape.shape === 'pick' && asked.shape.rules.some(rule => rule.rule === 'maximize');
+  const weighted = request?.shape.shape === 'pick' && request.shape.rules.some(rule => rule.rule === 'maximize');
   const declaration = useDraftCheck(checkDraft, binding,
     current && (pairing?.role === 'attack' || pairing?.role === 'block') && (!skip || weighted)
       ? { answer: 'pick', picks: state.picks.map(row => [...row]) } : null);
   // A turn yield cannot skip a required attack. Only the exact empty draft's verdict can permit it.
-  const declareWhy = weighted && (declaration.blocked || state.picks.some(row => row.length)) ? null : skip;
+  const declareWhy = weighted && (!current || declaration.blocked || state.picks.some(row => row.length)) ? null : skip;
   // What the client answers is judged on the latest decision, so the row
   // never shows it, even before its draft is current or while the answer is
   // in flight; it is sent once per token, once the draft is current.

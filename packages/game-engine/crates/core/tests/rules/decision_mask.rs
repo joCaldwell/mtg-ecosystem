@@ -112,7 +112,11 @@ fn sample(shape: &Shape, seed: &mut u64) -> Answer {
             assert_eq!(rem, Quantity::zero());
             A::Distribute { amounts: amts }
         }
-        S::CombatDistribute { groups, .. } => combat_allocation_to_blockers(groups),
+        S::CombatDistribute {
+            default_amounts, ..
+        } => A::Distribute {
+            amounts: default_amounts.clone(),
+        },
         S::Pay { cost, pool, step } => A::Pay {
             pay: match step {
                 PayStep::Produce { sources, .. } => {
