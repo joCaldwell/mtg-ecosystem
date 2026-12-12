@@ -243,9 +243,15 @@ fn morph_megamorph_land_legend_and_cast_quotes() {
     );
     exec(&mut g, "cast_down 0; pay 2..=4; settle_stack");
     let ainok = g.obj(0);
+    exec(&mut g, "face_up 0; req");
+    assert!(
+        seen(&g.observe_seat(1), Zone::Battlefield)
+            .oracle_id
+            .is_empty()
+    );
     exec(
         &mut g,
-        "face_up 0; pay 5,6; chk face_down 0=n; chk ctr 0:+1=1; chk pt 0=3/2",
+        "pay 5,6; chk face_down 0=n; chk ctr 0:+1=1; chk pt 0=3/2",
     );
     assert!(g.state.rules.history.records.iter().any(|r| matches!(
         &r.fact, mtg_core::HistoryFact::CountersPlaced { change, route, .. }

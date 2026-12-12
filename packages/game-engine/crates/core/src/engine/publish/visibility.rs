@@ -1456,8 +1456,8 @@ fn object_identity_visible(txn: &RulesTxn, viewer: PlayerId, object: &Object) ->
     }
     // CR 708.5, 708.9: only the controller may look at a face-down spell
     // or permanent during the game. All face-down cards are revealed at its end.
-    // CR 701.40b, 702.37e: a permanent being turned face up is shown to
-    // every player as its cost is paid, nested mana abilities included.
+    // CR 701.40b: a manifested permanent turned face up for its mana cost
+    // is shown to every player as it is paid, nested mana abilities included.
     object.face_down.is_none()
         || (viewer == object.controller && txn.is_live(viewer))
         || matches!(txn.state.rules.frame, Frame::Finished { .. })
@@ -2356,8 +2356,8 @@ fn publish_full(
     let rules = &_txn.state.rules;
     let dirty = previous.as_ref().map(|old| {
         let mut dirty = rules.objects.changed_cards(&old.rules.objects);
-        // CR 701.40b, 702.37e: a permanent's identity is shown while it is
-        // being turned face up.
+        // CR 701.40b: a manifested permanent's identity is shown while its
+        // mana cost is paid to turn it face up.
         dirty.extend(
             [rules, &old.rules]
                 .into_iter()

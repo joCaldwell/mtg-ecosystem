@@ -240,15 +240,21 @@ impl RulesTxn {
     }
 }
 
-/// CR 701.40b, 702.37e: the permanent whose turn-face-up cost is being
-/// paid, in the current frame or one a nested mana ability resumes. It is
-/// shown to every player until the action ends.
+/// CR 701.40b: the manifested permanent whose mana cost is being paid to
+/// turn it face up, in the current frame or one a nested mana ability
+/// resumes. It is shown to every player until the action ends; a morph
+/// payment shows only its cost (CR 702.37e).
 pub(crate) fn turning_face_up(rules: &RulesTables) -> Option<ObjectId> {
     std::iter::once(&rules.frame)
         .chain(rules.frames.iter())
         .find_map(|frame| match frame {
             Frame::SpecialAction { payment }
-                if matches!(payment.kind, SpecialActionKind::TurnFaceUp { .. }) =>
+                if matches!(
+                    payment.kind,
+                    SpecialActionKind::TurnFaceUp {
+                        route: FaceUpRoute::ManaCost
+                    }
+                ) =>
             {
                 Some(payment.object)
             }
