@@ -136,6 +136,55 @@ impl Walk<'_, '_> {
         }
     }
 
+    /// CR 608.2b,h: one permanent target for an action, or the bound
+    /// attacker for a count. Only that count can exclude the same occurrence.
+    pub(super) fn comparison_terms<'p>(
+        &self,
+        filter: &'p Pred,
+        count: bool,
+    ) -> Result<std::borrow::Cow<'p, Pred>, KirError> {
+        let mut terms = std::borrow::Cow::Borrowed(filter);
+        let mut relations = filter
+            .0
+            .iter()
+            .filter(|a| matches!(a, Atom::SharesValue { .. }));
+        let Some(relation) = relations.next() else {
+            return Ok(terms);
+        };
+        let Atom::SharesValue {
+            set: SetExpr::One { object },
+            ..
+        } = relation
+        else {
+            return unaudited("shared characteristic operand");
+        };
+        if relations.next().is_some() {
+            return unaudited("multiple shared characteristics");
+        }
+        match object {
+            Ref::Target { slot } if !count && self.permanent_target(*slot)? => {}
+            Ref::EventObject {
+                role: EventObjectRole::Attacked,
+            } if count
+                && self
+                    .env
+                    .event
+                    .is_some_and(|e| matches!(e.pattern(), EventPattern::Attacks { .. })) =>
+            {
+                if let Some(at) = terms
+                    .0
+                    .iter()
+                    .position(|a| matches!(a, Atom::IsNot { object: other } if other == object))
+                {
+                    terms.to_mut().0.remove(at);
+                }
+            }
+            _ => return unaudited("shared characteristic reference"),
+        }
+        terms.to_mut().0.retain(|a| a != relation);
+        Ok(terms)
+    }
+
     /// CR 608.2h, 109.5: a counted battlefield set relative to one denoted
     /// player, the controller's graveyard or hand size, or an audited set.
     fn audit_counted_set(&self, set: &SetExpr) -> Result<(), KirError> {
@@ -143,7 +192,10 @@ impl Walk<'_, '_> {
             SetExpr::Matching {
                 zone: ZoneExpr::Battlefield,
                 filter,
-            } => self.audited_relative_filter(&Self::battlefield_count_terms(filter)),
+            } => self.audited_relative_filter(
+                self.comparison_terms(&Self::battlefield_count_terms(filter), true)?
+                    .as_ref(),
+            ),
             SetExpr::Matching {
                 zone: ZoneExpr::Graveyard { of },
                 filter,

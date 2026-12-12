@@ -47,6 +47,7 @@ pub enum FacetKind {
     DrawInstruction,
     Draw,
     Damage,
+    StaticApplied,
 }
 
 /// One facet of one event; it resolves against the published actuals, with
@@ -306,6 +307,12 @@ pub enum Facet {
         assigned: Quantity,
         replacements: Vec<EffectKey>,
     },
+    /// CR 603.11, 607.2a: `object`'s own static ability `ability` applied
+    /// to it: madness exiled it (CR 702.35a).
+    StaticApplied {
+        object: ObjectId,
+        ability: u32,
+    },
 }
 impl Facet {
     pub fn kind(&self) -> FacetKind {
@@ -323,6 +330,7 @@ impl Facet {
             Self::DrawInstruction { .. } => FacetKind::DrawInstruction,
             Self::Draw { .. } => FacetKind::Draw,
             Self::Damage { .. } => FacetKind::Damage,
+            Self::StaticApplied { .. } => FacetKind::StaticApplied,
         }
     }
 }
@@ -498,9 +506,11 @@ impl Origin {
             C::Casting { stack_id, .. }
             | C::CastReversal { stack_id, .. }
             | C::SpellCompletion { stack_id, .. } => (Root::Rule, Some(*stack_id)),
-            C::Setup | C::Departure { .. } | C::ControlReconciliation | C::Fixture => {
-                (Root::Rule, None)
-            }
+            C::Setup
+            | C::Departure { .. }
+            | C::ControlReconciliation
+            | C::RevealAsDrawn { .. }
+            | C::Fixture => (Root::Rule, None),
             C::LinkedReturn | C::TriggeredMana { .. } => (Root::Effect, None),
         };
         let step = match cause {
@@ -1062,6 +1072,24 @@ fn occurrence_actuals(
             if m.from != Zone::Battlefield && m.destination == Zone::Battlefield {
                 facets.push(txn.entered_facet(m.successor)?);
             }
+            // CR 603.11, 607.2a: the moved object's own static replaced
+            // the move (CR 702.35a); the event names its new object.
+            if let Some(ability) =
+                m.redirect
+                    .iter()
+                    .flat_map(|r| &r.applied)
+                    .find_map(|key| match key {
+                        MoveReplacementKey::Static {
+                            source, ability, ..
+                        } if *source == m.previous => Some(*ability),
+                        _ => None,
+                    })
+            {
+                facets.push(Facet::StaticApplied {
+                    object: m.successor,
+                    ability,
+                });
+            }
             members.push(facets);
         }
     }
@@ -1280,7 +1308,9 @@ fn occurrence_actuals(
                     [application]
                         if application.player == Some(player)
                             && application.original == Quantity::from(1)
-                            && application.amount == Quantity::zero() =>
+                            && application.amount != Quantity::from(1)
+                            && !application.amount.is_negative()
+                            && application.applied.len() == 1 =>
                     {
                         DrawStatus::Replaced
                     }
@@ -1290,6 +1320,19 @@ fn occurrence_actuals(
             }
             _ => return Err("draw actual settlement mismatch".into()),
         }
+    }
+    // CR 702.94a, 603.11: the reveal the card's own static allowed.
+    if let (
+        BatchCause::RevealAsDrawn {
+            object, ability, ..
+        },
+        ProposedEvent::RevealFound { .. },
+    ) = (cause, &occurrence.proposed)
+    {
+        members.push(vec![Facet::StaticApplied {
+            object: *object,
+            ability: *ability,
+        }]);
     }
     let group = group.cloned().or_else(|| {
         (counter_group || (existing_members != members.len() && members.len() > 1)).then(|| {
@@ -1527,7 +1570,7 @@ fn member_lineage(
             .quantities
             .iter()
             .find(|q| q.player == Some(*player)),
-        Facet::Life(change) if change.current > change.previous => occurrence
+        Facet::Life(change) if change.current >= change.previous => occurrence
             .quantities
             .iter()
             .find(|q| q.player == Some(change.player) && q.holder == change.source),
@@ -1958,6 +2001,10 @@ fn publish_actuals(
     // and distinct blocker is one member of its declaration (CR 508–509).
     let mut delta = LedgerDelta::default();
     for (occurrence, members) in occurrences.iter().zip(&actuals) {
+        if let Some(change) = &occurrence.actual.turn {
+            txn.rules_mut().history.draw_step =
+                (change.current.step == TurnStep::Draw).then_some(occurrence.id.batch);
+        }
         if occurrence.actual.turn.as_ref().is_some_and(|change| {
             change.current.step == TurnStep::BeginningCombat
                 && change.previous.step != TurnStep::BeginningCombat

@@ -39,13 +39,13 @@ walk(sdk); sources.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0
 const generationBytes = fs.readFileSync(path.join(output, 'generation.json'));
 const generation = JSON.parse(generationBytes);
 const schemas = JSON.parse(fs.readFileSync(path.join(output, 'protocol.schema.json')));
-const expectedAnswers = ['distribute', 'number', 'order', 'pay', 'pick'];
+const expectedAnswers = ['cancel', 'distribute', 'number', 'order', 'pay', 'pick'];
 const actualAnswers = schemas.command.definitions.Answer.oneOf.map(row => row.properties.answer.const).sort();
 if (JSON.stringify(actualAnswers) !== JSON.stringify(expectedAnswers)) throw new Error('Review exhaustive hosted answer variants');
 const executionVariants = schemas.execution.definitions.CommandExecutionStatus.oneOf.length;
 const logBytes = fs.readFileSync(logPath);
 const tests = Number(/^# tests (\d+)$/m.exec(logBytes.toString('utf8'))?.[1]);
-if (!Number.isInteger(tests) || tests < 1 || executionVariants !== 5 || schemas.routes.length !== 10) throw new Error('Expected test/response contract counters missing');
+if (!Number.isInteger(tests) || tests < 1 || executionVariants !== 5 || schemas.routes.length !== 11) throw new Error('Expected test/response contract counters missing');
 for (const file of generation.files) if (sha(fs.readFileSync(path.join(output, file.path))) !== file.sha256) throw new Error('Generated declaration hash mismatch');
 if (sha(fs.readFileSync(path.join(output, 'protocol.schema.json'))) !== generation.schema_sha256) throw new Error('Rust schema hash mismatch');
 const packages = Object.fromEntries(['ajv', 'json-schema-to-typescript', 'typescript', 'esbuild', 'playwright'].map(name => [name, JSON.parse(fs.readFileSync(path.join(sdk, 'node_modules', name, 'package.json'))).version]));

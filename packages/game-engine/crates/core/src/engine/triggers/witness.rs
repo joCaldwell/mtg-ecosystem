@@ -179,6 +179,14 @@ fn collect_pass(
                             .ok_or("missing exiled card")?
                             .owner
                     }
+                    // CR 603.11, 607.2a: a hand card observes only the
+                    // event naming it, under its owner.
+                    Zone::Hand { owner }
+                        if matches!(&witness, TriggerEventWitness::StaticApplied { object: applied, .. }
+                            if *applied == object.id) =>
+                    {
+                        owner
+                    }
                     _ if object.present_on_battlefield() || Some(object.id) == cast_source => {
                         object.controller
                     }
@@ -269,6 +277,7 @@ fn collect_pass(
                             (FunctioningZone::Battlefield, Zone::Battlefield)
                                 | (FunctioningZone::Stack, Zone::Stack)
                                 | (FunctioningZone::Exile, Zone::Exile)
+                                | (FunctioningZone::Hand, Zone::Hand { .. })
                                 | (FunctioningZone::Graveyard, Zone::Graveyard { .. })
                         ),
                         None => definition.functioning_zone == FunctioningZone::Command,
@@ -303,6 +312,10 @@ fn collect_pass(
                         ..
                     }
                     | TriggerEventWitness::CoinFlip {
+                        controller_at_match,
+                        ..
+                    }
+                    | TriggerEventWitness::StaticApplied {
                         controller_at_match,
                         ..
                     }
@@ -753,11 +766,12 @@ fn pattern_holds(
                     you,
                 )
                 && witness.bound_facts().is_some_and(|producer| {
-                    holds(
+                    mana_producer_holds(
+                        observers,
+                        object.map(|o| o.id),
                         pred,
-                        Some(&observers.frozen_event_fact(producer)),
+                        observers.frozen_event_fact(producer),
                         you,
-                        producer.object,
                         &identity,
                     )
                 })
@@ -862,6 +876,11 @@ fn pattern_holds(
         EventPattern::Draws { player, .. } => {
             matches!(&witness, TriggerEventWitness::CardDrawn { player: drawing, .. }
                 if player_in(player, Some(*drawing), you))
+        }
+        // CR 603.11, 607.2a: only the object the static applied to.
+        EventPattern::LinkedStaticApplied { ability } => {
+            matches!(&witness, TriggerEventWitness::StaticApplied { object: applied, ability: actual, .. }
+                if ability == actual && object.is_some_and(|object| object.id == *applied))
         }
         EventPattern::CoinFlip { player, won } => {
             matches!(&witness, TriggerEventWitness::CoinFlip { player: flipper, won: actual, .. }

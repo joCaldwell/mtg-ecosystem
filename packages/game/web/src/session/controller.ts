@@ -1,12 +1,17 @@
 import type { AutopilotAsk } from '../decisions/payment.ts';
-import type { Observation, PaymentAdviceResponse, PublicManifest, SeatResume, StreamPage } from '@multiverse/game-server-sdk';
+import type { DraftCheckRequest, DraftCheckResponse, Observation, PaymentAdviceResponse, PublicManifest, SeatResume, StreamPage } from '@multiverse/game-server-sdk';
 import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
 import type { ExternalStore } from './contracts.ts';
 import { CommandLifecycle, disabledCommand, journalBinding, type CommandContext, type CommandEffects, type CommandSnapshot, type DecisionIntent } from './command.ts';
 import { checkManifest, extendTrail, immutable, resumeRead, streamRead, SessionFailure, type FailureKind, type ReadBinding, type TrailStep } from './read-state.ts';
 import { MAX_READ_RETRY_MS } from './retry.ts';
 
+export type { DraftCheckResponse };
+export type CombatDraft = DraftCheckRequest['draft'];
+export type CheckDraft = (request: Omit<DraftCheckRequest, 'protocol_version'>, signal: AbortSignal) => Promise<DraftCheckResponse | null>;
+
 export interface ReadTransport {
+  checkDraft?: CheckDraft;
   /** Remaining server-requested read cooldown, confined to this authorization. */
   retryAfter?(): number;
   manifest(signal: AbortSignal): Promise<PublicManifest>;
@@ -89,6 +94,11 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
     const decision = snapshot.read.state.observation.decision;
     if (!decision) return null;
     return immutable({ binding: run.commandsBinding!, incarnation: run.incarnation, revision: snapshot.read.next, token: decision.token });
+  };
+  checkDraft: CheckDraft = async (request, signal) => {
+    const run = this.#run;
+    if (!run || !this.#current(run) || !run.transport?.checkDraft) return null;
+    return run.transport.checkDraft(request, AbortSignal.any([signal, run.cancel.signal]));
   };
   /** Payment advice for a decision of this authorization; null without a
    * current session. The read ends with the session or the caller's signal. */

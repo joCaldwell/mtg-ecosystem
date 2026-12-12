@@ -322,7 +322,7 @@ fn can_pay_mode(txn: &RulesTxn, entry: &StackInstance, mask: u8) -> Result<bool,
         None,
         SpellCostChoices {
             mode_mask: Some(mask),
-            without_mana_cost: entry.without_mana_cost,
+            cost: entry.play_cost.clone(),
             permission: entry.play_permission,
             ..SpellCostChoices::default()
         },

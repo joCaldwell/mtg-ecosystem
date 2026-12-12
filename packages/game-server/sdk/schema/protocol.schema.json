@@ -1444,11 +1444,14 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 205.3d, 205.3m: at least one member shares a creature subtype\nwith the object being tested.",
+            "description": "At least one member has a value in common with the candidate.",
             "properties": {
               "atom": {
-                "const": "shares_creature_type_with",
+                "const": "shares_value",
                 "type": "string"
+              },
+              "characteristic": {
+                "$ref": "#/definitions/SharedCharacteristic"
               },
               "set": {
                 "$ref": "#/definitions/SetExpr"
@@ -1456,6 +1459,7 @@
             },
             "required": [
               "atom",
+              "characteristic",
               "set"
             ],
             "type": "object"
@@ -4114,6 +4118,15 @@
           }
         ]
       },
+      "SharedCharacteristic": {
+        "description": "Overlap of current values (CR 201.2a, 205.3m, 105.2c).",
+        "enum": [
+          "name",
+          "creature_type",
+          "color"
+        ],
+        "type": "string"
+      },
       "Stat": {
         "enum": [
           "power",
@@ -4327,6 +4340,138 @@
       "command"
     ],
     "title": "CommandEnvelope",
+    "type": "object"
+  },
+  "draft_check": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false,
+    "definitions": {
+      "DecimalU64Counter": {
+        "maxLength": 20,
+        "pattern": "^(0|[1-9][0-9]{0,18}|1[0-7][0-9]{18}|18[0-3][0-9]{17}|184[0-3][0-9]{16}|1844[0-5][0-9]{15}|18446[0-6][0-9]{14}|184467[0-3][0-9]{13}|1844674[0-3][0-9]{12}|184467440[0-6][0-9]{10}|1844674407[0-2][0-9]{9}|18446744073[0-6][0-9]{8}|1844674407370[0-8][0-9]{6}|18446744073709[0-4][0-9]{5}|184467440737095[0-4][0-9]{4}|1844674407370955[0-0][0-9]{3}|18446744073709551[0-5][0-9]{2}|184467440737095516[0-0][0-9]{1}|1844674407370955161[0-4][0-9]{0}|18446744073709551615)$",
+        "type": "string"
+      }
+    },
+    "properties": {
+      "admissible": {
+        "type": "boolean"
+      },
+      "gates_met": {
+        "items": {
+          "type": "boolean"
+        },
+        "type": "array"
+      },
+      "protocol_version": {
+        "format": "uint32",
+        "maximum": 2,
+        "minimum": 2,
+        "type": "integer"
+      },
+      "revision": {
+        "$ref": "#/definitions/DecimalU64Counter"
+      },
+      "token": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "protocol_version",
+      "revision",
+      "token",
+      "admissible",
+      "gates_met"
+    ],
+    "title": "DraftCheckResponse",
+    "type": "object"
+  },
+  "draft_check_request": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false,
+    "definitions": {
+      "DecimalU64Counter": {
+        "maxLength": 20,
+        "pattern": "^(0|[1-9][0-9]{0,18}|1[0-7][0-9]{18}|18[0-3][0-9]{17}|184[0-3][0-9]{16}|1844[0-5][0-9]{15}|18446[0-6][0-9]{14}|184467[0-3][0-9]{13}|1844674[0-3][0-9]{12}|184467440[0-6][0-9]{10}|1844674407[0-2][0-9]{9}|18446744073[0-6][0-9]{8}|1844674407370[0-8][0-9]{6}|18446744073709[0-4][0-9]{5}|184467440737095[0-4][0-9]{4}|1844674407370955[0-0][0-9]{3}|18446744073709551[0-5][0-9]{2}|184467440737095516[0-0][0-9]{1}|1844674407370955161[0-4][0-9]{0}|18446744073709551615)$",
+        "type": "string"
+      },
+      "Draft": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "answer": {
+                "const": "pick",
+                "type": "string"
+              },
+              "picks": {
+                "items": {
+                  "items": {
+                    "format": "uint32",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "type": "array"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "answer",
+              "picks"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "amounts": {
+                "items": {
+                  "$ref": "#/definitions/ExactQuantity"
+                },
+                "type": "array"
+              },
+              "answer": {
+                "const": "distribute",
+                "type": "string"
+              }
+            },
+            "required": [
+              "answer",
+              "amounts"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "ExactQuantity": {
+        "pattern": "^(0|[1-9][0-9]*|-[1-9][0-9]*)$",
+        "type": "string"
+      }
+    },
+    "properties": {
+      "draft": {
+        "$ref": "#/definitions/Draft"
+      },
+      "expected_revision": {
+        "$ref": "#/definitions/DecimalU64Counter"
+      },
+      "protocol_version": {
+        "format": "uint32",
+        "maximum": 2,
+        "minimum": 2,
+        "type": "integer"
+      },
+      "token": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "protocol_version",
+      "expected_revision",
+      "token",
+      "draft"
+    ],
+    "title": "DraftCheckRequest",
     "type": "object"
   },
   "execution": {
@@ -5551,11 +5696,14 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 205.3d, 205.3m: at least one member shares a creature subtype\nwith the object being tested.",
+            "description": "At least one member has a value in common with the candidate.",
             "properties": {
               "atom": {
-                "const": "shares_creature_type_with",
+                "const": "shares_value",
                 "type": "string"
+              },
+              "characteristic": {
+                "$ref": "#/definitions/SharedCharacteristic"
               },
               "set": {
                 "$ref": "#/definitions/SetExpr"
@@ -5563,6 +5711,7 @@
             },
             "required": [
               "atom",
+              "characteristic",
               "set"
             ],
             "type": "object"
@@ -9065,6 +9214,17 @@
           "provenance": {
             "$ref": "#/definitions/SourceProvenance"
           },
+          "rebound": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/Node"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "CR 702.88a: rebound's stack-functioning static ability. When this\nspell, cast from its controller's hand, would go to the graveyard as\nit resolves, it is exiled instead and creates this delayed trigger,\nwhich captures the exiled card ([`kir::Node::rebound`])."
+          },
           "retrace": {
             "description": "CR 702.81a: this instant or sorcery may also be cast from its owner's\ngraveyard by discarding a land card as an additional cost.",
             "type": "boolean"
@@ -10199,6 +10359,26 @@
               "event",
               "player",
               "won"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 603.11, 607.2a: this object's own static ability `ability` was\napplied to it, the event its linked triggered ability names:\nmadness's discard replacement exiled it (CR 702.35a) or miracle's\nstatic revealed it as it was drawn (CR 702.94a).",
+            "properties": {
+              "ability": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "event": {
+                "const": "linked_static_applied",
+                "type": "string"
+              }
+            },
+            "required": [
+              "event",
+              "ability"
             ],
             "type": "object"
           },
@@ -12467,6 +12647,16 @@
           }
         ]
       },
+      "MoveCause": {
+        "description": "The event that must cause a replaced move.",
+        "oneOf": [
+          {
+            "const": "discard",
+            "description": "CR 701.9a: the card is discarded.",
+            "type": "string"
+          }
+        ]
+      },
       "Node": {
         "description": "Control over verbs. A node is performed in written order (CR 608.2c).",
         "oneOf": [
@@ -13165,6 +13355,56 @@
           }
         ]
       },
+      "PlayCost": {
+        "description": "CR 118.9, 601.2b, 601.2f: what a resolution cast pays in place of its\nmana cost. Any alternative excludes every other alternative cost\n(CR 118.9a); additional costs and increases still apply (CR 118.9d).",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "cost": {
+                "const": "printed",
+                "type": "string"
+              }
+            },
+            "required": [
+              "cost"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "\"Without paying its mana cost\": X is 0 (CR 107.3b).",
+            "properties": {
+              "cost": {
+                "const": "free",
+                "type": "string"
+              }
+            },
+            "required": [
+              "cost"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "\"By paying [mana] rather than its mana cost\"; the alternative\nincludes no X, so X is 0 (CR 107.3b).",
+            "properties": {
+              "cost": {
+                "const": "alternative",
+                "type": "string"
+              },
+              "mana": {
+                "$ref": "#/definitions/ManaCost"
+              }
+            },
+            "required": [
+              "cost",
+              "mana"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "PlayZone": {
         "description": "CR 400.7, 611.2: zone from which a play permission applies.",
         "enum": [
@@ -13594,6 +13834,24 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 121.6, 614.11: one draw, including a child of a replaced draw.",
+            "properties": {
+              "event": {
+                "const": "draw_card",
+                "type": "string"
+              },
+              "except_first_in_draw_step": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "event",
+              "except_first_in_draw_step"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "One draw the controller would attempt when their library is empty.",
             "properties": {
               "event": {
@@ -13608,15 +13866,19 @@
           },
           {
             "additionalProperties": false,
-            "description": "Positive life a single source would cause the controller to gain.",
+            "description": "CR 119.10: positive life one source would cause the player to gain.",
             "properties": {
               "event": {
                 "const": "gain_life",
                 "type": "string"
+              },
+              "player": {
+                "$ref": "#/definitions/PlayerExpr"
               }
             },
             "required": [
-              "event"
+              "event",
+              "player"
             ],
             "type": "object"
           },
@@ -13745,7 +14007,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "Skip the individual draw that would otherwise be attempted.",
+            "description": "CR 614.1a, 614.10, 119.10: the event is replaced by nothing.",
             "properties": {
               "operation": {
                 "const": "skip",
@@ -14130,6 +14392,17 @@
             "properties": {
               "affects": {
                 "$ref": "#/definitions/Scope"
+              },
+              "cause": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/MoveCause"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "CR 702.35a: the move is replaced only when this event causes it."
               },
               "event": {
                 "const": "move",
@@ -14645,6 +14918,15 @@
             "type": "object"
           }
         ]
+      },
+      "SharedCharacteristic": {
+        "description": "Overlap of current values (CR 201.2a, 205.3m, 105.2c).",
+        "enum": [
+          "name",
+          "creature_type",
+          "color"
+        ],
+        "type": "string"
       },
       "SourceLabels": {
         "additionalProperties": false,
@@ -15506,6 +15788,20 @@
             "required": [
               "rule",
               "player"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 702.94a: its owner may reveal this card as they draw it, if it is\nthe first card they drew this turn. It functions in hand.",
+            "properties": {
+              "rule": {
+                "const": "reveal_as_drawn",
+                "type": "string"
+              }
+            },
+            "required": [
+              "rule"
             ],
             "type": "object"
           },
@@ -17400,13 +17696,16 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 608.2g, 601.2a-i, 305.2a-b: the controller may cast (or play) one\ncard of `what`, or with `any_number` each in turn, while this\ninstruction resolves. A cast spell becomes the topmost object and no\nplayer receives priority; without its mana cost, X is 0 and no other\nalternative cost applies (CR 107.3b, 118.9a).",
+            "description": "CR 608.2g, 601.2a-i, 305.2a-b: the controller may cast (or play) one\ncard of `what`, or with `any_number` each in turn, while this\ninstruction resolves. A cast spell becomes the topmost object and no\nplayer receives priority. `cost` is what it pays in place of its\nmana cost ([`PlayCost`]).",
             "properties": {
               "action": {
                 "$ref": "#/definitions/PlayAction"
               },
               "any_number": {
                 "type": "boolean"
+              },
+              "cost": {
+                "$ref": "#/definitions/PlayCost"
               },
               "graveyard_exile": {
                 "description": "CR 614.1a: \"if that spell would be put into a graveyard, exile it\ninstead\" for each spell cast this way.",
@@ -17418,9 +17717,6 @@
               },
               "what": {
                 "$ref": "#/definitions/SetExpr"
-              },
-              "without_mana_cost": {
-                "type": "boolean"
               }
             },
             "required": [
@@ -18946,11 +19242,14 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 205.3d, 205.3m: at least one member shares a creature subtype\nwith the object being tested.",
+            "description": "At least one member has a value in common with the candidate.",
             "properties": {
               "atom": {
-                "const": "shares_creature_type_with",
+                "const": "shares_value",
                 "type": "string"
+              },
+              "characteristic": {
+                "$ref": "#/definitions/SharedCharacteristic"
               },
               "set": {
                 "$ref": "#/definitions/SetExpr"
@@ -18958,6 +19257,7 @@
             },
             "required": [
               "atom",
+              "characteristic",
               "set"
             ],
             "type": "object"
@@ -21681,6 +21981,15 @@
           }
         ]
       },
+      "SharedCharacteristic": {
+        "description": "Overlap of current values (CR 201.2a, 205.3m, 105.2c).",
+        "enum": [
+          "name",
+          "creature_type",
+          "color"
+        ],
+        "type": "string"
+      },
       "Stat": {
         "enum": [
           "power",
@@ -23456,11 +23765,14 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 205.3d, 205.3m: at least one member shares a creature subtype\nwith the object being tested.",
+            "description": "At least one member has a value in common with the candidate.",
             "properties": {
               "atom": {
-                "const": "shares_creature_type_with",
+                "const": "shares_value",
                 "type": "string"
+              },
+              "characteristic": {
+                "$ref": "#/definitions/SharedCharacteristic"
               },
               "set": {
                 "$ref": "#/definitions/SetExpr"
@@ -23468,6 +23780,7 @@
             },
             "required": [
               "atom",
+              "characteristic",
               "set"
             ],
             "type": "object"
@@ -28302,6 +28615,27 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 603.11, 607.2a: this object's own static ability `ability` was\napplied to it, the event its linked triggered ability names:\nmadness's discard replacement exiled it (CR 702.35a) or miracle's\nstatic revealed it as it was drawn (CR 702.94a).",
+            "properties": {
+              "ability": {
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "event": {
+                "const": "linked_static_applied",
+                "type": "string"
+              }
+            },
+            "required": [
+              "event",
+              "ability"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 701.25c-d: a player completes a keyword action, once the process\ncompletes even if some or all of it was impossible. An instruction\nof 0 is no event.",
             "properties": {
               "action": {
@@ -29959,6 +30293,18 @@
             "additionalProperties": false,
             "description": "CR 508.1c–d: maximize the sum over a capacity-constrained assignment.\nA paid edge competes only if the submitted answer elected to pay it.",
             "properties": {
+              "default_picks": {
+                "items": {
+                  "items": {
+                    "format": "uint32",
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "type": "array"
+                },
+                "type": "array"
+              },
               "edges": {
                 "items": {
                   "$ref": "#/definitions/WeightedPick"
@@ -29972,7 +30318,8 @@
             },
             "required": [
               "rule",
-              "edges"
+              "edges",
+              "default_picks"
             ],
             "type": "object"
           },
@@ -31227,6 +31574,16 @@
           }
         ]
       },
+      "MoveCause": {
+        "description": "The event that must cause a replaced move.",
+        "oneOf": [
+          {
+            "const": "discard",
+            "description": "CR 701.9a: the card is discarded.",
+            "type": "string"
+          }
+        ]
+      },
       "MoveSubject": {
         "description": "CR 611.2c, 400.7: the class is read at each move. A damage result\nlimits membership to the incarnations hit by the indicated step.",
         "oneOf": [
@@ -32301,6 +32658,56 @@
           }
         ]
       },
+      "PlayCost": {
+        "description": "CR 118.9, 601.2b, 601.2f: what a resolution cast pays in place of its\nmana cost. Any alternative excludes every other alternative cost\n(CR 118.9a); additional costs and increases still apply (CR 118.9d).",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "cost": {
+                "const": "printed",
+                "type": "string"
+              }
+            },
+            "required": [
+              "cost"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "\"Without paying its mana cost\": X is 0 (CR 107.3b).",
+            "properties": {
+              "cost": {
+                "const": "free",
+                "type": "string"
+              }
+            },
+            "required": [
+              "cost"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "\"By paying [mana] rather than its mana cost\"; the alternative\nincludes no X, so X is 0 (CR 107.3b).",
+            "properties": {
+              "cost": {
+                "const": "alternative",
+                "type": "string"
+              },
+              "mana": {
+                "$ref": "#/definitions/ManaCost"
+              }
+            },
+            "required": [
+              "cost",
+              "mana"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "PlayZone": {
         "description": "CR 400.7, 611.2: zone from which a play permission applies.",
         "enum": [
@@ -32780,6 +33187,24 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 121.6, 614.11: one draw, including a child of a replaced draw.",
+            "properties": {
+              "event": {
+                "const": "draw_card",
+                "type": "string"
+              },
+              "except_first_in_draw_step": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "event",
+              "except_first_in_draw_step"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "One draw the controller would attempt when their library is empty.",
             "properties": {
               "event": {
@@ -32794,15 +33219,19 @@
           },
           {
             "additionalProperties": false,
-            "description": "Positive life a single source would cause the controller to gain.",
+            "description": "CR 119.10: positive life one source would cause the player to gain.",
             "properties": {
               "event": {
                 "const": "gain_life",
                 "type": "string"
+              },
+              "player": {
+                "$ref": "#/definitions/PlayerExpr"
               }
             },
             "required": [
-              "event"
+              "event",
+              "player"
             ],
             "type": "object"
           },
@@ -32931,7 +33360,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "Skip the individual draw that would otherwise be attempted.",
+            "description": "CR 614.1a, 614.10, 119.10: the event is replaced by nothing.",
             "properties": {
               "operation": {
                 "const": "skip",
@@ -34262,6 +34691,17 @@
               "affects": {
                 "$ref": "#/definitions/Scope"
               },
+              "cause": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/MoveCause"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "CR 702.35a: the move is replaced only when this event causes it."
+              },
               "event": {
                 "const": "move",
                 "type": "string"
@@ -35001,6 +35441,12 @@
                 },
                 "type": "array"
               },
+              "default_amounts": {
+                "items": {
+                  "$ref": "#/definitions/ExactQuantity"
+                },
+                "type": "array"
+              },
               "gates": {
                 "items": {
                   "$ref": "#/definitions/Gate"
@@ -35019,13 +35465,20 @@
               "shape",
               "total",
               "buckets",
-              "gates"
+              "gates",
+              "default_amounts"
             ],
             "type": "object"
           },
           {
             "additionalProperties": false,
             "properties": {
+              "default_amounts": {
+                "items": {
+                  "$ref": "#/definitions/ExactQuantity"
+                },
+                "type": "array"
+              },
               "groups": {
                 "items": {
                   "$ref": "#/definitions/CombatDistribution"
@@ -35046,7 +35499,8 @@
             "required": [
               "shape",
               "groups",
-              "lethal"
+              "lethal",
+              "default_amounts"
             ],
             "type": "object"
           },
@@ -35104,6 +35558,15 @@
             "type": "object"
           }
         ]
+      },
+      "SharedCharacteristic": {
+        "description": "Overlap of current values (CR 201.2a, 205.3m, 105.2c).",
+        "enum": [
+          "name",
+          "creature_type",
+          "color"
+        ],
+        "type": "string"
       },
       "Slot": {
         "additionalProperties": false,
@@ -35999,6 +36462,20 @@
             "required": [
               "rule",
               "player"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 702.94a: its owner may reveal this card as they draw it, if it is\nthe first card they drew this turn. It functions in hand.",
+            "properties": {
+              "rule": {
+                "const": "reveal_as_drawn",
+                "type": "string"
+              }
+            },
+            "required": [
+              "rule"
             ],
             "type": "object"
           },
@@ -38107,13 +38584,16 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 608.2g, 601.2a-i, 305.2a-b: the controller may cast (or play) one\ncard of `what`, or with `any_number` each in turn, while this\ninstruction resolves. A cast spell becomes the topmost object and no\nplayer receives priority; without its mana cost, X is 0 and no other\nalternative cost applies (CR 107.3b, 118.9a).",
+            "description": "CR 608.2g, 601.2a-i, 305.2a-b: the controller may cast (or play) one\ncard of `what`, or with `any_number` each in turn, while this\ninstruction resolves. A cast spell becomes the topmost object and no\nplayer receives priority. `cost` is what it pays in place of its\nmana cost ([`PlayCost`]).",
             "properties": {
               "action": {
                 "$ref": "#/definitions/PlayAction"
               },
               "any_number": {
                 "type": "boolean"
+              },
+              "cost": {
+                "$ref": "#/definitions/PlayCost"
               },
               "graveyard_exile": {
                 "description": "CR 614.1a: \"if that spell would be put into a graveyard, exile it\ninstead\" for each spell cast this way.",
@@ -38125,9 +38605,6 @@
               },
               "what": {
                 "$ref": "#/definitions/SetExpr"
-              },
-              "without_mana_cost": {
-                "type": "boolean"
               }
             },
             "required": [
@@ -41038,6 +41515,12 @@
     },
     {
       "method": "POST",
+      "operation": "check_draft",
+      "path": "/v1/matches/{match_id}/draft-check",
+      "response_schema": "draft_check"
+    },
+    {
+      "method": "POST",
       "operation": "get_payment_advice",
       "path": "/v1/matches/{match_id}/payment-advice",
       "response_schema": "payment_advice"
@@ -42473,11 +42956,14 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 205.3d, 205.3m: at least one member shares a creature subtype\nwith the object being tested.",
+            "description": "At least one member has a value in common with the candidate.",
             "properties": {
               "atom": {
-                "const": "shares_creature_type_with",
+                "const": "shares_value",
                 "type": "string"
+              },
+              "characteristic": {
+                "$ref": "#/definitions/SharedCharacteristic"
               },
               "set": {
                 "$ref": "#/definitions/SetExpr"
@@ -42485,6 +42971,7 @@
             },
             "required": [
               "atom",
+              "characteristic",
               "set"
             ],
             "type": "object"
@@ -47319,6 +47806,27 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 603.11, 607.2a: this object's own static ability `ability` was\napplied to it, the event its linked triggered ability names:\nmadness's discard replacement exiled it (CR 702.35a) or miracle's\nstatic revealed it as it was drawn (CR 702.94a).",
+            "properties": {
+              "ability": {
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "event": {
+                "const": "linked_static_applied",
+                "type": "string"
+              }
+            },
+            "required": [
+              "event",
+              "ability"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 701.25c-d: a player completes a keyword action, once the process\ncompletes even if some or all of it was impossible. An instruction\nof 0 is no event.",
             "properties": {
               "action": {
@@ -48976,6 +49484,18 @@
             "additionalProperties": false,
             "description": "CR 508.1c–d: maximize the sum over a capacity-constrained assignment.\nA paid edge competes only if the submitted answer elected to pay it.",
             "properties": {
+              "default_picks": {
+                "items": {
+                  "items": {
+                    "format": "uint32",
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "type": "array"
+                },
+                "type": "array"
+              },
               "edges": {
                 "items": {
                   "$ref": "#/definitions/WeightedPick"
@@ -48989,7 +49509,8 @@
             },
             "required": [
               "rule",
-              "edges"
+              "edges",
+              "default_picks"
             ],
             "type": "object"
           },
@@ -50244,6 +50765,16 @@
           }
         ]
       },
+      "MoveCause": {
+        "description": "The event that must cause a replaced move.",
+        "oneOf": [
+          {
+            "const": "discard",
+            "description": "CR 701.9a: the card is discarded.",
+            "type": "string"
+          }
+        ]
+      },
       "MoveSubject": {
         "description": "CR 611.2c, 400.7: the class is read at each move. A damage result\nlimits membership to the incarnations hit by the indicated step.",
         "oneOf": [
@@ -51318,6 +51849,56 @@
           }
         ]
       },
+      "PlayCost": {
+        "description": "CR 118.9, 601.2b, 601.2f: what a resolution cast pays in place of its\nmana cost. Any alternative excludes every other alternative cost\n(CR 118.9a); additional costs and increases still apply (CR 118.9d).",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "cost": {
+                "const": "printed",
+                "type": "string"
+              }
+            },
+            "required": [
+              "cost"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "\"Without paying its mana cost\": X is 0 (CR 107.3b).",
+            "properties": {
+              "cost": {
+                "const": "free",
+                "type": "string"
+              }
+            },
+            "required": [
+              "cost"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "\"By paying [mana] rather than its mana cost\"; the alternative\nincludes no X, so X is 0 (CR 107.3b).",
+            "properties": {
+              "cost": {
+                "const": "alternative",
+                "type": "string"
+              },
+              "mana": {
+                "$ref": "#/definitions/ManaCost"
+              }
+            },
+            "required": [
+              "cost",
+              "mana"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "PlayZone": {
         "description": "CR 400.7, 611.2: zone from which a play permission applies.",
         "enum": [
@@ -51878,6 +52459,24 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 121.6, 614.11: one draw, including a child of a replaced draw.",
+            "properties": {
+              "event": {
+                "const": "draw_card",
+                "type": "string"
+              },
+              "except_first_in_draw_step": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "event",
+              "except_first_in_draw_step"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "One draw the controller would attempt when their library is empty.",
             "properties": {
               "event": {
@@ -51892,15 +52491,19 @@
           },
           {
             "additionalProperties": false,
-            "description": "Positive life a single source would cause the controller to gain.",
+            "description": "CR 119.10: positive life one source would cause the player to gain.",
             "properties": {
               "event": {
                 "const": "gain_life",
                 "type": "string"
+              },
+              "player": {
+                "$ref": "#/definitions/PlayerExpr"
               }
             },
             "required": [
-              "event"
+              "event",
+              "player"
             ],
             "type": "object"
           },
@@ -52029,7 +52632,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "Skip the individual draw that would otherwise be attempted.",
+            "description": "CR 614.1a, 614.10, 119.10: the event is replaced by nothing.",
             "properties": {
               "operation": {
                 "const": "skip",
@@ -53360,6 +53963,17 @@
               "affects": {
                 "$ref": "#/definitions/Scope"
               },
+              "cause": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/MoveCause"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "CR 702.35a: the move is replaced only when this event causes it."
+              },
               "event": {
                 "const": "move",
                 "type": "string"
@@ -54065,6 +54679,12 @@
                 },
                 "type": "array"
               },
+              "default_amounts": {
+                "items": {
+                  "$ref": "#/definitions/ExactQuantity"
+                },
+                "type": "array"
+              },
               "gates": {
                 "items": {
                   "$ref": "#/definitions/Gate"
@@ -54083,13 +54703,20 @@
               "shape",
               "total",
               "buckets",
-              "gates"
+              "gates",
+              "default_amounts"
             ],
             "type": "object"
           },
           {
             "additionalProperties": false,
             "properties": {
+              "default_amounts": {
+                "items": {
+                  "$ref": "#/definitions/ExactQuantity"
+                },
+                "type": "array"
+              },
               "groups": {
                 "items": {
                   "$ref": "#/definitions/CombatDistribution"
@@ -54110,7 +54737,8 @@
             "required": [
               "shape",
               "groups",
-              "lethal"
+              "lethal",
+              "default_amounts"
             ],
             "type": "object"
           },
@@ -54168,6 +54796,15 @@
             "type": "object"
           }
         ]
+      },
+      "SharedCharacteristic": {
+        "description": "Overlap of current values (CR 201.2a, 205.3m, 105.2c).",
+        "enum": [
+          "name",
+          "creature_type",
+          "color"
+        ],
+        "type": "string"
       },
       "Slot": {
         "additionalProperties": false,
@@ -55063,6 +55700,20 @@
             "required": [
               "rule",
               "player"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 702.94a: its owner may reveal this card as they draw it, if it is\nthe first card they drew this turn. It functions in hand.",
+            "properties": {
+              "rule": {
+                "const": "reveal_as_drawn",
+                "type": "string"
+              }
+            },
+            "required": [
+              "rule"
             ],
             "type": "object"
           },
@@ -57187,13 +57838,16 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 608.2g, 601.2a-i, 305.2a-b: the controller may cast (or play) one\ncard of `what`, or with `any_number` each in turn, while this\ninstruction resolves. A cast spell becomes the topmost object and no\nplayer receives priority; without its mana cost, X is 0 and no other\nalternative cost applies (CR 107.3b, 118.9a).",
+            "description": "CR 608.2g, 601.2a-i, 305.2a-b: the controller may cast (or play) one\ncard of `what`, or with `any_number` each in turn, while this\ninstruction resolves. A cast spell becomes the topmost object and no\nplayer receives priority. `cost` is what it pays in place of its\nmana cost ([`PlayCost`]).",
             "properties": {
               "action": {
                 "$ref": "#/definitions/PlayAction"
               },
               "any_number": {
                 "type": "boolean"
+              },
+              "cost": {
+                "$ref": "#/definitions/PlayCost"
               },
               "graveyard_exile": {
                 "description": "CR 614.1a: \"if that spell would be put into a graveyard, exile it\ninstead\" for each spell cast this way.",
@@ -57205,9 +57859,6 @@
               },
               "what": {
                 "$ref": "#/definitions/SetExpr"
-              },
-              "without_mana_cost": {
-                "type": "boolean"
               }
             },
             "required": [

@@ -39,6 +39,8 @@ fn schema() -> Result<(), Box<dyn std::error::Error>> {
             "execution":mtg_server::protocol::execution_schema(),
             "manifest":mtg_server::protocol::manifest_schema(),
             "resume":mtg_server::protocol::resume_schema(),
+            "draft_check_request":mtg_server::protocol::draft_check_request_schema(),
+            "draft_check":mtg_server::protocol::draft_check_schema(),
             "payment_advice_request":mtg_server::protocol::payment_advice_request_schema(),
             "payment_advice":mtg_server::protocol::payment_advice_schema(),
             "autopilot_request":mtg_server::protocol::autopilot_request_schema(),

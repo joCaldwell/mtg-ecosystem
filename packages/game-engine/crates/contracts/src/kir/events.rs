@@ -292,6 +292,11 @@ pub enum EventPattern {
     },
     /// CR 705.2: only the flipper wins or loses a called flip.
     CoinFlip { player: PlayerExpr, won: bool },
+    /// CR 603.11, 607.2a: this object's own static ability `ability` was
+    /// applied to it, the event its linked triggered ability names:
+    /// madness's discard replacement exiled it (CR 702.35a) or miracle's
+    /// static revealed it as it was drawn (CR 702.94a).
+    LinkedStaticApplied { ability: u32 },
     /// CR 701.25c-d: a player completes a keyword action, once the process
     /// completes even if some or all of it was impossible. An instruction
     /// of 0 is no event.
@@ -449,6 +454,7 @@ impl EventPattern {
             | Self::Draws { .. }
             | Self::GainsLife { .. }
             | Self::CoinFlip { .. }
+            | Self::LinkedStaticApplied { .. }
             | Self::KeywordAction {
                 subject: ActionSubject::Player(_),
                 ..
@@ -539,6 +545,7 @@ impl EventPattern {
             | Self::Discards { .. }
             | Self::Mills { .. }
             | Self::CoinFlip { .. }
+            | Self::LinkedStaticApplied { .. }
             | Self::KeywordAction { .. }
             | Self::LandPlayed { .. }
             | Self::Moves { .. }
@@ -588,6 +595,7 @@ impl EventPattern {
             Self::Discards { .. } => "discards",
             Self::Mills { .. } => "mills",
             Self::CoinFlip { .. } => "coin_flip",
+            Self::LinkedStaticApplied { .. } => "linked_static_applied",
             Self::KeywordAction { .. } => "keyword_action",
             Self::LandPlayed { .. } => "land_played",
             Self::Moves { .. } => "moves",
@@ -927,6 +935,7 @@ impl EventPattern {
             | Self::Draws { .. }
             | Self::GainsLife { .. }
             | Self::CoinFlip { .. }
+            | Self::LinkedStaticApplied { .. }
             | Self::KeywordAction {
                 subject: ActionSubject::Player(_),
                 ..
@@ -1101,7 +1110,7 @@ fn event_atom(atom: &Atom, depth: usize, reads: ObjectReads) -> Result<(), KirEr
         Atom::Named { .. }
         | Atom::NotNamed { .. }
         | Atom::OwnedBy { .. }
-        | Atom::SharesCreatureTypeWith { .. }
+        | Atom::SharesValue { .. }
         | Atom::Attacking
         | Atom::Blocking
         | Atom::Counters { .. }
@@ -1375,7 +1384,9 @@ fn check_event_branches(
                 "tap for mana requires its own event".into(),
             ));
         }
-        EventPattern::ManaSpent { .. } if depth > 0 => {
+        EventPattern::ManaSpent { .. } | EventPattern::LinkedStaticApplied { .. }
+            if depth > 0 || group.is_some() =>
+        {
             return Err(KirError::Scope(
                 "event requires its own ability slot".into(),
             ));
@@ -1522,11 +1533,32 @@ fn check_event_branches(
                     .0
                     .iter()
                     .filter(|atom| {
-                        !matches!(atom, Atom::SharesCreatureTypeWith { set } if type_comparison_set(set))
+                        !matches!(atom, Atom::SharesValue { characteristic: SharedCharacteristic::CreatureType, set } if type_comparison_set(set))
                     })
                     .cloned()
                     .collect(),
             );
+            Some(&compared)
+        }
+        // CR 106.12a, 607.2a: only the frozen mana producer can compare
+        // names with the cards linked to this observer at match time.
+        EventPattern::BecomesTapped {
+            object,
+            activator: Some(_),
+            payment: None,
+            untapped: false,
+        } => {
+            compared = Pred(
+                object
+                    .0
+                    .iter()
+                    .filter(|atom| !atom.shares_linked_name())
+                    .cloned()
+                    .collect(),
+            );
+            if object.0.len() > compared.0.len() + 1 {
+                return Err(KirError::Unaudited("multiple linked comparisons".into()));
+            }
             Some(&compared)
         }
         _ => pattern.object(),

@@ -141,7 +141,7 @@ pub const TEST_OPT_LEVEL: &str = env!("MTG_CORE_OPT_LEVEL");
 pub const TEST_PROFILE: &str = env!("MTG_CORE_PROFILE");
 pub use effects::*;
 use graveyard_targets::XBound;
-use mtg_contracts::kir::TargetRoute;
+use mtg_contracts::kir::{PlayCost, TargetRoute};
 use mtg_contracts::*;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -192,6 +192,7 @@ pub mod payments;
 pub use commander::CommanderContinuation;
 pub mod combat;
 pub mod legend;
+mod reveal_as_drawn;
 mod untap_step;
 pub use untap_step::{UntapChoice, UntapLimit};
 pub mod scenarios;

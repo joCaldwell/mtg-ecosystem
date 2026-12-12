@@ -55,7 +55,7 @@ export function DecisionGallery({ request, labels, binding, source, cards }: {
       <p className={styles.intro}>Synthetic candidates, quantities and source explanation only. These exercises establish no real-game reachability or legality.</p>
       <div className={styles.labs}>
         <DecisionPanel binding={structuredBinding} labels={labLabels} request={{ ...combat,reason:{reason:'attackers'},shape:{shape:'pick',slots:indices.map(subject=>({role:{role:'attack_with'},min:0,max:1,repeat:false,subject,allowed:[objects.length]})),rules:[]} }} onComplete={complete} />
-        <DecisionPanel binding={structuredBinding} labels={labLabels} request={{ ...combat,reason:{reason:'combat_damage', source:'lab-a',power:'5'},shape:{shape:'distribute',total:'5',buckets:[{candidate:1,min:'0',max:'5'},{candidate:objects.length,min:'0',max:'5'}],gates:[{bucket:1,requires:[[0,'2']]}]} }} onComplete={complete} />
+        <DecisionPanel binding={structuredBinding} labels={labLabels} request={{ ...combat,reason:{reason:'combat_damage', source:'lab-a',power:'5'},shape:{shape:'distribute',total:'5',default_amounts:['2','3'],buckets:[{candidate:1,min:'0',max:'5'},{candidate:objects.length,min:'0',max:'5'}],gates:[{bucket:1,requires:[[0,'2']]}]} }} onComplete={complete} />
         <DecisionPanel binding={structuredBinding} labels={labLabels} context={{ source: { kind: 'spell', oracle_id: 'synthetic-source', text: 'Synthetic complete source block for payment.' } }} request={{ ...combat,reason:{reason:'spend_mana',source:null},shape:{shape:'pay',cost:{generic:'9007199254740993',colored:['U']},pool:{unrestricted:{U:'1',C:'9007199254740993'}},step:{step:'spend'}} }} onComplete={complete} />
       </div>
     </section>

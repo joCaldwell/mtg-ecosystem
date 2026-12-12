@@ -4,7 +4,8 @@ import styles from './decisions.module.css';
 
 /** Controlled presentation only. Native controls supply keyboard conventions;
  * the parent owns local state and completion. No network/storage/SDK runtime. */
-export function LocalControls({ control, draft, onChange, onComplete, confirmLabel = 'Confirm local draft', readyText = 'Draft shape complete. Core validation is still required.', validationKey, sharedHeading = false, quiet = false, showHandles = true, media }: {
+export function LocalControls({ blocked, feedback, control, draft, onChange, onComplete, confirmLabel = 'Confirm local draft', readyText = 'Draft shape complete. Core validation is still required.', validationKey, sharedHeading = false, quiet = false, showHandles = true, media }: {
+  readonly blocked?: boolean; readonly feedback?: ReactNode;
   readonly control: LocalControl; readonly draft: LocalDraft;
   readonly onChange: (draft: LocalDraft) => void; readonly onComplete: () => void;
   readonly confirmLabel?: string;
@@ -60,7 +61,7 @@ export function LocalControls({ control, draft, onChange, onComplete, confirmLab
     if (error) {
       setValidation({ key, attempted: true });
       setInvalidSubmission(value => value + 1);
-    } else onComplete();
+    } else if (!blocked) onComplete();
   }} aria-describedby={`${id}-help`}>
     <fieldset><legend id={`${id}-title`} className={sharedHeading ? styles.srOnly : undefined}>{control.title}</legend><p id={`${id}-help`}>{control.description}</p>
       {control.kind === 'quantity' ? <div className={styles.quantity}>{control.subject && <span className={styles.subject}>{media?.(control.subject)}{control.subject.label}</span>}<label htmlFor={`${id}-quantity`}>Exact quantity</label><input id={`${id}-quantity`} name="quantity" type="text" inputMode="numeric" enterKeyHint="done" autoComplete="off" autoCorrect="off" autoCapitalize="none" spellCheck={false} required pattern="0|[1-9][0-9]*" value={draft.quantity}
@@ -110,7 +111,7 @@ export function LocalControls({ control, draft, onChange, onComplete, confirmLab
             onClick={event => moveItem(selected, label, 1, event.currentTarget)}>Later</button></li>;
       })}</ol><p className={styles.srOnly} role="status">{currentMove && <span key={currentMove.selected}>{currentMove.message}</span>}</p></>}
     </fieldset>
-    <p ref={errorSummary} id={`${id}-error`} tabIndex={-1} className={styles.hint}>{showError ? error : quiet ? null : error ? 'Complete your choice, then confirm to review it.' : readyText}</p>
-    <button className={styles.complete} type="submit">{confirmLabel}</button>
+    <p ref={errorSummary} id={`${id}-error`} tabIndex={-1} className={styles.hint}>{showError ? error : feedback ?? (quiet ? null : error ? 'Complete your choice, then confirm to review it.' : readyText)}</p>
+    <button className={styles.complete} disabled={blocked} type="submit">{confirmLabel}</button>
   </form>;
 }

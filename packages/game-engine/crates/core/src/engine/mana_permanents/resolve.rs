@@ -155,7 +155,7 @@ impl RulesTxn {
         cast: StackId,
         receipts: &[ManaActivationReceipt],
     ) -> Result<Vec<ManaActivationReceipt>, String> {
-        undo_mana_receipts(self, player, Some(cast), receipts)
+        undo_cast_mana(self, player, cast, receipts)
     }
 
     #[inline]
@@ -658,6 +658,16 @@ fn resume_mana(
     txn.revalidate_special_action_departure()?;
     txn.revalidate_attack_payment_departure()?;
     txn.revalidate_resolution_payment_departure()
+}
+
+/// `undo_mana_receipts` for the activations made while casting `cast`.
+fn undo_cast_mana(
+    txn: &mut RulesTxn,
+    player: PlayerId,
+    cast: StackId,
+    receipts: &[ManaActivationReceipt],
+) -> Result<Vec<ManaActivationReceipt>, String> {
+    undo_mana_receipts(txn, player, Some(cast), receipts)
 }
 
 fn undo_mana_receipts(

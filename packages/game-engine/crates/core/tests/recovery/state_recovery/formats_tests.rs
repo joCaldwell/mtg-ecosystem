@@ -1224,15 +1224,21 @@ fn spell_and_combat_games() -> (Vec<Game>, Game) {
 
     // Turn draw + damage step + member damage step + source grouped damage
     let td_sa = r#"{"effect":{"rule":{"rule":{"change":{"amount":"1","operation":"add"},"event":{"event":"draw_cards","max_hand_size":1},"rule":"modify_quantity"}}},"functioning_zone":"battlefield"}"#;
+    let mut draws = add_sa(B, "Grizzly Bears", td_sa);
+    patch_def(&mut draws, "Grizzly Bears", |d| {
+        d.static_abilities.push(j(
+        r#"{"effect":{"rule":{"rule":{"change":{"factor":"2","operation":"multiply"},"event":{"event":"draw_card","except_first_in_draw_step":false},"rule":"modify_quantity"}}},"functioning_zone":"battlefield"}"#,
+    ))
+    });
     let p = step_p(
-        add_sa(B, "Grizzly Bears", td_sa),
+        draws,
         TurnStep::Upkeep,
         "0:Grizzly Bears",
         Some(("Island", 4)),
     );
     let mut g = Game::with_trace(p, TraceMode::Detailed);
     for _ in 0..64 {
-        if matches!(&g.state.rules.frame, Frame::TurnDraw { player: PlayerId(0), remaining } if *remaining == 2.into())
+        if matches!(&g.state.rules.frame, Frame::TurnDraw { player: PlayerId(0), remaining } if remaining.originals == 2.into())
         {
             break;
         }
@@ -1242,7 +1248,9 @@ fn spell_and_combat_games() -> (Vec<Game>, Game) {
             s => panic!("turn draw: {s:?}"),
         }
     }
-    out.push(g);
+    out.push(g.fork());
+    susp1(&mut g);
+    push_r(&mut out, g);
 
     let mut g = mk_new(
         edit_def(W, "Grizzly Bears", |d| {
@@ -1642,14 +1650,26 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
     // Damage counter order
     let mut ds = snap(repl0);
     let ord = &mut ds["state"]["frame"]["order"];
-    ord["request"]["choice"]["counter"] = json!({"counter": "minus_one_minus_one"});
-    ord["request"]["choice"]["damage_source"] = json!(repl0.obj(2));
+    ord["request"]["choice"]["detail"]["counter"] = json!({"counter": "minus_one_minus_one"});
+    ord["request"]["choice"]["detail"]["damage_source"] = json!(repl0.obj(2));
     let mut pnd = ord["request"].clone();
-    pnd["choice"]["damage_source"] = json!(repl0.obj(3));
+    pnd["choice"]["detail"]["damage_source"] = json!(repl0.obj(3));
     let key = pnd["choice"]["offered"][0].clone();
     let mut acc = ds.clone();
     let ans_v = json!([{"request": pnd, "chosen": {"answer": "order", "key": key}}]);
     acc["state"]["frame"]["order"]["answers"] = ans_v;
+    for detail in [
+        json!({"member":"gain_life","amount":"1","source":obj}),
+        json!({"member":"draw"}),
+    ] {
+        let mut player_order = ds.clone();
+        let request = &mut player_order["state"]["frame"]["order"]["request"];
+        request["holder"] = json!({"entity":"player","player":0});
+        request.as_object_mut().unwrap().remove("shown");
+        request["choice"]["detail"] = detail;
+        let _: Snapshot = jval(player_order.clone());
+        out.push(canonical(&player_order).unwrap());
+    }
     for v in [ds, acc] {
         let _: Snapshot = jval(v.clone());
         out.push(canonical(&v).unwrap());
@@ -1668,7 +1688,7 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
         [{"proposal": "discard_card", "object": obj, "player": 0}, disc],
         [{"proposal": "untap", "object": obj}, {"object": obj, "tapped": false}],
         [{"proposal": "destroy_permanent", "object": obj}, {"object": obj, "replacement": 1, "prevented": true}],
-        [{"proposal": "draw_attempt", "player": 0}, {}],
+        [{"proposal": "draw_attempt", "player": 0, "inherited":[key]}, {}],
         [{"proposal": "counter_stack_object", "target": 0, "countering": 1, "domain": {"stack": {"classes": ["spell", "activated_ability"], "predicate": [{"atom": "not_type", "kind": "creature"}]}}}, {}],
         [{"proposal": "destroy_permanent", "object": obj}, {"movement": {"previous": obj, "successor": next, "from": {"zone": "battlefield"}, "destination": {"zone": "exile"}, "redirect": {"proposed_destination": {"zone": "graveyard", "owner": 0}, "destination": {"zone": "exile"}, "applied": [{"kind": "static", "source": obj, "key": {"card": obj.card}, "ability": 0}]}}}]
     ]);

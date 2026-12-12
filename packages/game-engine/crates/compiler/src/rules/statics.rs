@@ -607,9 +607,10 @@ pub(crate) fn lower_static(
         S::LevelBand(_) => return Err(gap("level-band")),
         S::StationBand(_) => return Err(gap("station-band")),
         S::Replacement(x) => match &*x.replacement.event {
-            ast::ReplacementEvent::CreateToken(_) | ast::ReplacementEvent::PutCounters(_) => {
-                quantity_replacement(&x.replacement)?
-            }
+            ast::ReplacementEvent::CreateToken(_)
+            | ast::ReplacementEvent::PutCounters(_)
+            | ast::ReplacementEvent::Draw(_)
+            | ast::ReplacementEvent::Variant4(_) => quantity_replacement(&x.replacement)?,
             ast::ReplacementEvent::TapForMana(event) => mana_replacement(&x.replacement, event)?,
             ast::ReplacementEvent::MoveZone(event) => move_replacement(&x.replacement, event)?,
             _ => damage_replacement(&x.replacement)?,
@@ -4175,6 +4176,7 @@ fn move_replacement(
                 from: origin,
                 to: ZoneExpr::Graveyards,
                 instead: kir::Destination::Exile { counters: vec![] },
+                cause: None,
             },
         },
         None,
@@ -4276,18 +4278,18 @@ fn damage_replacement(r: &ast::ReplacementInstruction) -> Result<StaticAbility, 
     ))
 }
 
-/// CR 614.1a, 614.16: "If [an effect] would create one or more tokens under
-/// your control" or "If [an effect] would put one or more [kind] counters on
-/// a [permanent/creature] you control, [it does] [twice/that many plus N]
-/// instead." Every field of the archived event is accounted for; any other
-/// event shape, recipient, counter kind or change
-/// rejects by name.
+/// CR 119.10, 121.6, 614.1a, 614.16: one source's gain, an individual
+/// draw, or one nonzero group of counters or tokens.
 /// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 fn quantity_replacement(r: &ast::ReplacementInstruction) -> Result<StaticAbility, Failure> {
+    use ast::ReplacementEvent as E;
     use ast::ReplacementEventCreateTokenCause as Cause;
-    let (verb, quantity, cause) = match &*r.event {
-        ast::ReplacementEvent::CreateToken(e) => ("create-token", &e.quantity, e.cause),
-        ast::ReplacementEvent::PutCounters(e) => ("put-counters", &e.quantity, e.cause),
+    use ast::ReplacementInstructionReplaceModifyQuantityChangeAmountOperation as Op;
+    let verb = match &*r.event {
+        E::CreateToken(_) => "create-token",
+        E::PutCounters(_) => "put-counters",
+        E::Variant4(e) if e.event == ast::ReplacementEventVariant4Event::GainLife => "gain-life",
+        E::Draw(_) => "draw",
         _ => return Err(gap("replacement")),
     };
     let reject = |what: &str| gap(&format!("replacement:{verb}:{what}"));
@@ -4297,35 +4299,47 @@ fn quantity_replacement(r: &ast::ReplacementInstruction) -> Result<StaticAbility
     {
         return Err(reject("qualifier"));
     }
-    // "one or more": the replacement watches every nonzero event.
-    if quantity.op != ast::ComparisonOp::Ge || !one(&quantity.value) {
-        return Err(reject("quantity"));
-    }
-    let origin = match cause {
-        Cause::Effect => kir::ReplacementOrigin::Effect,
-        Cause::Any => kir::ReplacementOrigin::Any,
+    let origin = |quantity: &ast::Comparison, cause| {
+        if quantity.op != ast::ComparisonOp::Ge || !one(&quantity.value) {
+            return Err(reject("quantity"));
+        }
+        Ok(match cause {
+            Cause::Effect => kir::ReplacementOrigin::Effect,
+            Cause::Any => kir::ReplacementOrigin::Any,
+        })
     };
     let ast::ReplacementInstructionReplace::ModifyQuantity(modify) = &*r.replace else {
         return Err(reject("replace"));
     };
     use ast::ReplacementInstructionReplaceModifyQuantityChange as M;
-    let change = match &*modify.change {
-        M::Multiply(x) if x.factor >= 2 => mtg_contracts::QuantityModification::Multiply {
-            factor: Quantity::from(x.factor),
-        },
-        M::Amount(x)
-            if x.operation
-                == ast::ReplacementInstructionReplaceModifyQuantityChangeAmountOperation::Add =>
+    let change = match (&*r.event, &*modify.change) {
+        // "Draw two instead" replaces exactly one draw. Multiplication
+        // here applies to that singleton, never the instruction count.
+        (E::Draw(_), M::Amount(x))
+            if x.operation == Op::Set
+                && matches!(&*x.amount, ast::Amount::Fixed(n) if n.value == 2) =>
         {
+            mtg_contracts::QuantityModification::Multiply { factor: 2.into() }
+        }
+        (E::Variant4(_), M::Amount(x))
+            if x.operation == Op::Set
+                && matches!(&*x.amount, ast::Amount::Fixed(n) if n.value == 0) =>
+        {
+            mtg_contracts::QuantityModification::Skip
+        }
+        (E::Variant4(_) | E::CreateToken(_) | E::PutCounters(_), M::Multiply(x))
+            if x.factor >= 2 =>
+        {
+            mtg_contracts::QuantityModification::Multiply {
+                factor: Quantity::from(x.factor),
+            }
+        }
+        (E::Variant4(_) | E::PutCounters(_), M::Amount(x)) if x.operation == Op::Add => {
             mtg_contracts::QuantityModification::Add {
                 amount: fixed_positive_amount(&x.amount)?,
             }
         }
-        M::Amount(x)
-            if verb == "put-counters"
-                && x.operation
-                    == ast::ReplacementInstructionReplaceModifyQuantityChangeAmountOperation::Subtract =>
-        {
+        (E::PutCounters(_), M::Amount(x)) if x.operation == Op::Subtract => {
             mtg_contracts::QuantityModification::Subtract {
                 amount: fixed_positive_amount(&x.amount).map_err(|_| reject("change"))?,
             }
@@ -4333,7 +4347,36 @@ fn quantity_replacement(r: &ast::ReplacementInstruction) -> Result<StaticAbility
         _ => return Err(reject("change")),
     };
     let event = match &*r.event {
-        ast::ReplacementEvent::CreateToken(e) => {
+        E::Variant4(e) => {
+            let player = match (&*e.who, &change) {
+                (ast::PlayerRef::APlayer(_), mtg_contracts::QuantityModification::Skip) => {
+                    PlayerExpr::EachPlayer
+                }
+                (
+                    ast::PlayerRef::You(_),
+                    mtg_contracts::QuantityModification::Add { .. }
+                    | mtg_contracts::QuantityModification::Multiply { .. },
+                ) => PlayerExpr::static_controller(),
+                _ => return Err(reject("who")),
+            };
+            kir::QuantityEvent::GainLife { player }
+        }
+        E::Draw(e) => {
+            if !matches!(&*e.who, ast::PlayerRef::You(_)) {
+                return Err(reject("who"));
+            }
+            if !e
+                .quantity
+                .as_deref()
+                .is_some_and(|q| q.op == ast::ComparisonOp::Eq && one(&q.value))
+            {
+                return Err(reject("quantity"));
+            }
+            kir::QuantityEvent::DrawCard {
+                except_first_in_draw_step: e.except.is_some(),
+            }
+        }
+        E::CreateToken(e) => {
             let tokens_only = e.tokens.as_deref().is_some_and(|f| {
                 present_fields(f) == ["cls"] && f.cls == Some(ast::ObjectFilterCls::Token)
             });
@@ -4343,13 +4386,11 @@ fn quantity_replacement(r: &ast::ReplacementInstruction) -> Result<StaticAbility
             {
                 return Err(reject("event"));
             }
-            // CR 614.1a: "that many plus one" token changes are not admitted.
-            if !matches!(change, mtg_contracts::QuantityModification::Multiply { .. }) {
-                return Err(reject("change"));
+            kir::QuantityEvent::CreateTokens {
+                origin: origin(&e.quantity, e.cause)?,
             }
-            kir::QuantityEvent::CreateTokens { origin }
         }
-        ast::ReplacementEvent::PutCounters(e) => {
+        E::PutCounters(e) => {
             if e.by.is_some() {
                 return Err(reject("by"));
             }
@@ -4388,7 +4429,7 @@ fn quantity_replacement(r: &ast::ReplacementInstruction) -> Result<StaticAbility
             kir::QuantityEvent::PutCounters {
                 counter,
                 recipients,
-                origin,
+                origin: origin(&e.quantity, e.cause)?,
             }
         }
         _ => return Err(gap("replacement")),

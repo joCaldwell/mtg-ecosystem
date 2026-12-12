@@ -1619,7 +1619,14 @@ impl<'a, 'e> Walk<'a, 'e> {
                 Atom::Is { .. } => return unaudited("identity atom outside an event pattern"),
                 // CR 611.2b: a host is read only by an "as long as" bound.
                 Atom::AttachedTo { .. } => return unaudited("attachment host in resolving set"),
-                Atom::CommanderOf { .. } | Atom::SharesCreatureTypeWith { .. } => {
+                Atom::SharesValue {
+                    set: SetExpr::One { object },
+                    ..
+                } => {
+                    self.expect(object, &[RefKind::Object], "shared characteristic")?;
+                }
+                Atom::SharesValue { .. } => return unaudited("characteristic comparison set"),
+                Atom::CommanderOf { .. } => {
                     return unaudited("commander designation outside a trigger predicate");
                 }
                 Atom::SourceChosenColor {} | Atom::SourceChosenCreatureType {} => {
@@ -4219,7 +4226,10 @@ impl<'a, 'e> Walk<'a, 'e> {
                 filter,
             } => self.bound_filter(
                 &ZoneExpr::Battlefield,
-                &self.without_source_exclusion(&Self::battlefield_count_terms(filter))?,
+                &self.without_source_exclusion(
+                    self.comparison_terms(&Self::battlefield_count_terms(filter), true)?
+                        .as_ref(),
+                )?,
             ),
             SetExpr::Matching {
                 zone: zone @ ZoneExpr::Graveyards,
@@ -4469,7 +4479,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                         .iter()
                         .try_for_each(|alternative| Self::audit_set_filter(zone, alternative, measured, bound))?;
                 }
-                Atom::Equipped | Atom::Blocking | Atom::CommanderOf { .. } | Atom::SharesCreatureTypeWith { .. } | Atom::OwnedBy { .. } | Atom::IsNot { .. } | Atom::Is { .. }
+                Atom::Equipped | Atom::Blocking | Atom::CommanderOf { .. } | Atom::SharesValue { .. } | Atom::OwnedBy { .. } | Atom::IsNot { .. } | Atom::Is { .. }
                 | Atom::AttachedTo { .. }
                 | Atom::History { .. }
                 | Atom::SourceChosenColor {} | Atom::SourceChosenCreatureType {} => {

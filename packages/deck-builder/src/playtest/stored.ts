@@ -1,6 +1,6 @@
 // A stored solo table: reading and checking the saved row.
 import { framesOf } from "./history.ts";
-import { controlsPermanent, frameSchema, sessionSchema, uiSchema, ZONES } from "./model.ts";
+import { frameSchema, sessionSchema, uiSchema, ZONES } from "./model.ts";
 import type { Frame, PlaytestSession } from "./model.ts";
 
 /** Throws when a frame does not hold together: every object in exactly one
@@ -29,8 +29,7 @@ export function checkFrame(s: Pick<PlaytestSession, "cards">, f: Frame): void {
       // Seats exist; a board-only seat owns only tokens; the controller is
       // the last seat given control, or else the owner, as off the
       // battlefield; a face-down permanent sits with the creatures (CR
-      // 708.2a); a creature attacks a live player other than its
-      // controller (CR 508.1b).
+      // 708.2a).
       o.owner > seats ||
       o.controller > seats ||
       o.control.some((seat) => seat > seats) ||
@@ -51,16 +50,16 @@ export function checkFrame(s: Pick<PlaytestSession, "cards">, f: Frame): void {
       (o.ability && (!f.zones.stack.includes(id) || o.token || o.controller !== o.owner || o.control.length > 0)) ||
       (o.owner !== 0 && !o.ability && (o.token ? !onField : !f.opponents[o.owner - 1]!.deck)) ||
       (!onField && o.controller !== o.owner) ||
-      (o.attacking_permanent !== undefined && (o.attacking === null || !s.cards[o.attacking_permanent.oracle_id] ||
+      (o.attacking_permanent !== undefined && (o.attacking === null ||
         (o.attacking_permanent.id !== undefined && !f.zones.battlefield.includes(o.attacking_permanent.id)))) ||
       (o.attacking !== null &&
-        (!onField || o.attacking === o.controller || o.attacking > seats ||
+        (!onField || (!o.attacking_permanent && o.attacking === o.controller) || o.attacking > seats ||
           (o.attacking > 0 && f.opponents[o.attacking - 1]!.defeated_turn !== null)))
     )
       throw Error();
   }
-  for (const [seat, o] of [f.player, ...f.opponents].entries()) {
-    if (o.ring_bearer && !controlsPermanent(f, seat, o.ring_bearer)) throw Error();
+  for (const o of [f.player, ...f.opponents]) {
+    if (o.ring_bearer && !f.zones.battlefield.includes(o.ring_bearer)) throw Error();
     for (const id of Object.keys(o.commander_damage))
       if (f.objects[id]?.role !== "commander") throw Error();
   }
