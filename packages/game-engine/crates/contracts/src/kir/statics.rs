@@ -1342,11 +1342,12 @@ fn predicate_in_layer(filter: &Pred, layer: Layer) -> bool {
             player_is_bound(player)
         }
         Atom::ManaValue { value, .. } => value.as_fixed().is_some(),
-        // CR 122.1, 613.1f: a keyword grant can read the count of a
-        // named counter without inspecting the recipient's abilities.
+        // CR 122.1, 613.1f: an ability-layer or later effect can read the
+        // count of a named counter, or of counters of every kind ("with a
+        // counter on it"), without inspecting the recipient's abilities.
         Atom::Counters { counter, value, .. } => {
             layer >= Layer::Ability
-                && counter.as_ref().is_some_and(CounterKind::admitted)
+                && counter.as_ref().is_none_or(CounterKind::admitted)
                 && !value.is_negative()
         }
         // CR 700.9, 613.8: counters, and attachments' subtypes and
@@ -1356,10 +1357,11 @@ fn predicate_in_layer(filter: &Pred, layer: Layer) -> bool {
         Atom::AnyOf { alternatives } => {
             !alternatives.is_empty() && alternatives.iter().all(|p| predicate_in_layer(p, layer))
         }
+        // CR 613.1f-g, 613.4c: a P/T effect reads keywords layer 6 has
+        // settled. A layer-6 read would be a same-layer dependency.
+        Atom::Keyword { .. } | Atom::NotKeyword { .. } => layer > Layer::Ability,
         Atom::Power { .. }
         | Atom::Toughness { .. }
-        | Atom::Keyword { .. }
-        | Atom::NotKeyword { .. }
         | Atom::Is { .. }
         | Atom::SharesCreatureTypeWith { .. }
         | Atom::ChosenValue { .. }

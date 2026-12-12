@@ -641,13 +641,28 @@ impl Walk<'_, '_, '_> {
                 txn.current(read.source)
                     .is_ok_and(|o| o.phased_out.is_none()),
             ),
+            // CR 701.37b, 110.5: the source's monstrous designation and tap
+            // status, the facts the checker admits here.
             (
                 CondCtx::Static { source, .. },
                 Cond::Satisfies {
                     object: Ref::Source,
-                    ..
+                    filter,
                 },
-            ) => Some(source.designations.monstrous),
+            ) => {
+                let mut holds = true;
+                for atom in &filter.0 {
+                    holds &= match atom {
+                        Atom::Designated {
+                            designation: mtg_contracts::kir::ObjectDesignation::Monstrous,
+                        } => source.designations.monstrous,
+                        Atom::Tapped => source.tapped,
+                        Atom::Untapped => !source.tapped,
+                        _ => return Err("unchecked static source condition".into()),
+                    };
+                }
+                Some(holds)
+            }
             (
                 CondCtx::Resolution { .. },
                 Cond::Satisfies {

@@ -9,6 +9,10 @@ const HUMILITY: &str = record!("ed7bdb3e-5c51-4547-9266-76a791e0b2b0");
 const SCALES: &str = record!("a1f3da21-af6d-450e-bf0b-985d158418e6");
 const SPHERE: &str = record!("92f6c063-a740-4c3c-a60a-569fd298854d");
 const SUN_CLASP: &str = record!("cb8f5ee4-285a-4c37-adcb-514b3e4bdad3");
+const RISHKAR: &str = record!("761021ce-4559-464e-aa03-85c2fe78e267");
+const HIVE_TYRANT: &str = record!("6f0d8900-8460-4b31-8b67-eb4e470c3317");
+const GRAVITATIONAL_SHIFT: &str = record!("0411aead-9f77-435d-a343-635f23221cf7");
+const PARADISE_DRUID: &str = record!("e119869d-1f66-402b-8251-d351965cf0d3");
 
 #[test]
 fn opalescence_sizes_each_other_non_aura_and_obeys_timestamps() {
@@ -57,4 +61,35 @@ fn starfield_counts_itself_towards_five_enchantments() {
         "kind 0=Enchantment; has_type 1=Creature; has_type 2=Creature; has_type 3=Creature; \
                has_type 4=Creature; pt 1=3/3; pt 2=5/5; pt 3=1/1; pt 4=1/1",
     );
+}
+
+/// CR 122.1, 302.6, 613.1f-g, 613.4c, 702.10b: "with a counter on it" grants
+/// the {T} mana ability and Tyrant's flying and haste; P/T effects read
+/// flying after layer 6. CR 110.5: Druid's hexproof follows its tap status.
+#[test]
+fn counters_flying_and_untapped_source_gate_continuous_effects() {
+    run_cases(&[
+        (
+            "summoning-sick creature with a counter can't tap for mana",
+            &[RISHKAR],
+            "any; 0H Rishkar, Peema Renegade; 0B Forest*3; 0B Grizzly Bears",
+            "play 0 pay=1..=3 prio; to_choice; t 0,4; settle",
+            "can_mana 0=n; can_mana 4=y; mana_abils 4=G",
+        ),
+        (
+            "granted flying and haste feed P/T and activation",
+            &[RISHKAR, HIVE_TYRANT, GRAVITATIONAL_SHIFT],
+            "any; 0H Rishkar, Peema Renegade; 0B Forest*3; 0B Grizzly Bears; 0B Winged Hive Tyrant; \
+             0B Gravitational Shift; 1B Storm Crow; 1B Grizzly Bears",
+            "chk pt 4=0/2; chk pt 8=0/2; play 0 pay=1..=3 prio; to_choice; t 0,4; settle; recover",
+            "pt 0=5/3; has_kw 0=haste; can_mana 0=y; pt 4=5/3; pt 5=6/4; pt 7=3/2; pt 8=0/2; no_kw 8=flying",
+        ),
+        (
+            "hexproof only while untapped",
+            &[PARADISE_DRUID],
+            "any; 0B Paradise Druid",
+            "chk has_kw 0=hexproof; mana 0; col G",
+            "tap 0=y; no_kw 0=hexproof",
+        ),
+    ]);
 }
