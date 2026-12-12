@@ -269,7 +269,8 @@ impl<'a> Payment<'a> {
     }
 
     /// Still-needed symbols first, then no side effect, then no cost or
-    /// restriction. Restricted mana this purchase can't spend is never needed.
+    /// restriction. Restricted mana this purchase can't spend is never needed,
+    /// and a nested cost is funded only from unrestricted mana.
     fn recommended(&self, staged: &[PlannedMana], paid: &PaymentProgress) -> Vec<PlannedMana> {
         let need = paid
             .funding
@@ -277,9 +278,11 @@ impl<'a> Payment<'a> {
             .unwrap_or(&paid.remaining)
             .colored
             .as_slice();
+        let spendable = |p: &Production<'_>| {
+            !p.option.restricted || (p.option.eligible && paid.funding.is_none())
+        };
         let rank = |p: &Production<'_>| {
-            let useful = (!p.option.restricted || p.option.eligible)
-                && p.mana.iter().any(|color| need.contains(color));
+            let useful = spendable(p) && p.mana.iter().any(|color| need.contains(color));
             (if useful { 0 } else { 4 })
                 + (if p.harmful() { 2 } else { 0 })
                 + (if p.option.cost.is_some() || p.option.restricted {
@@ -322,8 +325,8 @@ impl<'a> Payment<'a> {
                 continue;
             };
             let tie = choices.get(1).is_some_and(|(next, ..)| next <= best);
-            let spendable = !production.option.restricted || production.option.eligible;
-            if spendable && !production.harmful() && !production.mana.is_empty() && !tie {
+            if spendable(production) && !production.harmful() && !production.mana.is_empty() && !tie
+            {
                 picks.push(step.clone());
             }
         }

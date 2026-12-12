@@ -460,7 +460,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const plan = edited?.picks ?? suggested;
   const paid = staging && (edited?.picks ? staging.paid : staging.projected ?? staging.paid);
   const projected = !running && suggested.length ? staging?.projected ?? null : null;
-  const committed = staging?.paid ?? null;
+  // While core's own fill auto-pays, its projection is what's committed.
+  const committed = staging && (running && !manual.length ? staging.projected ?? staging.paid : staging.paid);
   const undo = manual.length ? () => stage(manual.slice(0, -1)) : null;
   const cancel = () => {
     if (asked?.cancel) respond({ answer: 'cancel' });
@@ -957,7 +958,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     spell={spell} base={spell && view.objects.find(o => o.handle === spell.spell)?.characteristics}
     tax={spell ? origin.tax : 0n} printed={spell?.spell ? cardAt(spell.spell)?.face.manaCost : null}
     pay={payable ? pay : null} auto={answered && suggested.length ? () => stage(fill) : null}
-    undo={undo} cancel={cancel} busy={!ready} alert={attention} retry={readNow === 'failed' ? () => setRetries(n => n + 1) : null}
+    undo={undo} cancel={cancel} busy={!ready} alert={attention} retry={readNow === 'failed' ? () => { setAdviceRead(null); setRetries(n => n + 1); } : null}
     proceed={proceed ? plan.length ? pay : () => respond(finishAnswer(true)) : null} /> : row ? <TableActions className={`${styles.row} ${gridOpen ? styles.inGrid : ''}`} label={row.title} busy={row.busy}>
     <TableActionNote className={styles.say} divided={!row.aside && (row.actions.length > 0 || !!row.chips?.length)}>
       <b title={row.about ?? undefined}>{row.title}</b>{row.note && <span className={styles.line} title={row.note} role="status">{row.note}</span>}
