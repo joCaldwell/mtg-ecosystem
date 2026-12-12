@@ -117,6 +117,11 @@ try {
     const empty = await actor(2), other = await empty.newPage();
     await other.goto('/'); await heading(other, 'Start your first deck');
     assert.equal((await other.locator('main').innerText()).includes(deck.name), false);
+    await other.getByRole('link', { name: 'Playgroups', exact: true }).click();
+    await other.getByRole('button', { name: 'New playgroup' }).click();
+    await other.getByRole('dialog').getByRole('textbox').waitFor();
+    await other.keyboard.press('Escape');
+    await other.getByRole('button', { name: 'Join with link' }).waitFor();
     await other.goto(`/play?deck=${deck.id}`); await heading(other, 'New game');
     await other.getByText('Deck unavailable', { exact: true }).waitFor();
     assert.equal((await other.locator('main').innerText()).includes(deck.name), false);

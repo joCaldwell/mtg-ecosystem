@@ -1,20 +1,26 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import { api, errorWords, type PlaygroupInvite } from "../../api/client.ts";
 import { useQuery } from "../../api/useQuery.ts";
 import { useInbox } from "../../app/Inbox.tsx";
 import { useIsPhone } from "../../app/breakpoints.ts";
-import { href, navigate } from "../../app/routes.ts";
+import { href, navigate, parseRoute } from "../../app/routes.ts";
 import { DeckThumbnail } from "../../mtg/index.ts";
-import { Button, EmptyState, ErrorPanel, Icon, Loading, Page, PageHeader, Text, useToast } from "../../ui/index.ts";
+import { Button, Dialog, ErrorLine, Field, TextField, ErrorPanel, Icon, Loading, Page, PageHeader, Text, useToast } from "../../ui/index.ts";
 import { PlaygroupDialog } from "./PlaygroupDialog.tsx";
 import styles from "./Playgroups.module.css";
 
 /** Your playgroups, and invites waiting for an answer. */
 export function PlaygroupsPage() {
   const query = useQuery(() => api.playgroups(), [], { resources: ["playgroups"] });
-  const [creating, setCreating] = useState(false);
+  const [dialog, setDialog] = useState<"new" | "join" | null>(null);
   const data = query.data;
-  return <Page header={<PageHeader hideTitle title="Playgroups" actions={<Button variant="primary" icon={<Icon name="plus" />} onClick={() => setCreating(true)}>New playgroup</Button>} />}>
+  const empty = data && !data.playgroups.length && !data.invites.length;
+  const size = useIsPhone() ? "touch" : "md";
+  const actions = <div className={styles.choices}>
+    <Button size={size} variant="primary" icon={<Icon name="plus" />} onClick={() => setDialog("new")}>New playgroup</Button>
+    <Button size={size} onClick={() => setDialog("join")}>Join with link</Button>
+  </div>;
+  return <Page header={<PageHeader hideTitle title="Playgroups" actions={data && !empty && actions} />}>
     {query.error && !data ? <ErrorPanel title="Couldn't load your playgroups" onRetry={query.reload}>{query.error}</ErrorPanel>
       : !data ? <Loading />
       : <>
@@ -22,9 +28,13 @@ export function PlaygroupsPage() {
           <h2 id="invites">Invites</h2>
           <ul className={styles.invites}>{data.invites.map(i => <InviteRow key={i.id} invite={i} />)}</ul>
         </section>}
-        {data.playgroups.length === 0
-          ? <EmptyState icon="people" title="You're not in a playgroup yet" action={<Button variant="primary" onClick={() => setCreating(true)}>New playgroup</Button>} />
-          : <ul className={styles.list}>{data.playgroups.map(g => <li key={g.id}>
+        {empty && <section className={styles.welcome}>
+          <Icon name="people" size={32} />
+          <h2>Bring your playgroup together</h2>
+          <p>Share decks, suggest changes and keep up with friends in a private group.</p>
+          {actions}
+        </section>}
+        {data.playgroups.length > 0 && <ul className={styles.list}>{data.playgroups.map(g => <li key={g.id}>
             <a className={styles.group} href={href({ page: "playgroup", id: g.id })}>
               <DeckThumbnail cards={g.banner ? [g.banner] : null} className={styles.groupArt} />
               <span className={styles.groupName}>{g.name}</span>
@@ -32,8 +42,35 @@ export function PlaygroupsPage() {
             </a>
           </li>)}</ul>}
       </>}
-    {creating && <PlaygroupDialog onClose={() => setCreating(false)} />}
+    {dialog === "new" && <PlaygroupDialog onClose={() => setDialog(null)} />}
+    {dialog === "join" && <JoinDialog onClose={() => setDialog(null)} />}
   </Page>;
+}
+
+function JoinDialog({ onClose }: { onClose: () => void }) {
+  const form = useId();
+  const [value, setValue] = useState("");
+  const [invalid, setInvalid] = useState(false);
+  const phone = useIsPhone(), size = phone ? "touch" : "md";
+  function preview() {
+    const input = value.trim();
+    const url = URL.parse(input.includes("/") ? input : `/join/${input}`, location.origin);
+    const route = url && url.origin === location.origin && parseRoute(url.pathname);
+    if (!route || route.page !== "join") return setInvalid(true);
+    onClose();
+    navigate(route);
+  }
+  return <Dialog title="Join a playgroup" width="sm" placement={phone ? "sheet" : "center"} onClose={onClose}
+    footer={<><Button size={size} variant="ghost" onClick={onClose}>Cancel</Button>
+      <Button size={size} variant="primary" type="submit" form={form} disabled={!value.trim()}>Preview invite</Button></>}>
+    <form id={form} onSubmit={e => { e.preventDefault(); preview(); }}>
+      <Field label="Invite link or code">
+        <TextField data-autofocus="" autoCapitalize="none" autoComplete="off" spellCheck={false} value={value}
+          aria-invalid={invalid} onChange={e => { setValue(e.target.value); setInvalid(false); }} />
+      </Field>
+      {invalid && <ErrorLine>Enter an invite link from this site or its 12-character code.</ErrorLine>}
+    </form>
+  </Dialog>;
 }
 
 /** An invite by handle: join or decline. Also drawn by the Inbox. */

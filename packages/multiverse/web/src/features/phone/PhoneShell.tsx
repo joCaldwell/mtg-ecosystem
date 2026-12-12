@@ -27,7 +27,7 @@ function section(route: Route): Tab | "inbox" | null {
 }
 
 export function PhoneShell({ route, children }: { route: Route; children: ReactNode }) {
-  const { waiting, inPlaygroups } = useInbox();
+  const { waiting } = useInbox();
   const current = section(route);
   const title = TABS.find(t => t.tab === current)?.label ?? "Multiverse";
   useWindowScroll();
@@ -44,7 +44,7 @@ export function PhoneShell({ route, children }: { route: Route; children: ReactN
       </header>
       <main id="main-content" tabIndex={-1} aria-label="Multiverse" className={styles.main}>{children}</main>
       <nav className={styles.tabs} aria-label="Sections" data-phone-tabs>
-        {TABS.filter(t => t.tab !== "playgroups" || inPlaygroups || current === "playgroups").map(t =>
+        {TABS.map(t =>
           <a key={t.tab} href={href({ page: t.tab })} aria-current={current === t.tab ? "page" : undefined}>{t.label}</a>)}
       </nav>
     </div>
