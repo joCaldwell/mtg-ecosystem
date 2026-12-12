@@ -126,14 +126,15 @@ export function Sidebar({ route, brand = true, collapsed = false, onToggle, togg
           const count = deckWaiting.get(deck.id) ?? 0;
           const pending = count > 0 || deck.pending_items + deck.pending_document_edits > 0;
           const waitingText = count > 0 ? `${count} ${count === 1 ? "change" : "changes"} waiting` : "waiting on you";
+          const label = `${deck.name}, ${DECK_CATEGORY_LABELS[deck.category]}${deck.visibility !== "private" ? `, ${deck.visibility}` : ""}${pending ? `, ${waitingText}` : ""}`;
           return (
             <a
               key={deck.id}
               href={href({ page: "deck", deckId: deck.id })}
               className={[open ? styles.current : "", fork ? styles.fork : "", deck.category === "archived" ? styles.archived : ""].join(" ")}
               aria-current={open ? "page" : undefined}
-              aria-label={collapsed ? `${deck.name}${pending ? `, ${waitingText}` : ""}, ${DECK_CATEGORY_LABELS[deck.category]}${deck.visibility !== "private" ? `, ${deck.visibility}` : ""}` : undefined}
-              title={`${deck.name}, ${DECK_CATEGORY_LABELS[deck.category]}${deck.visibility !== "private" ? `, ${deck.visibility}` : ""}${pending ? `, ${waitingText}` : ""}`}
+              aria-label={label}
+              title={label}
             >
               {/* The thumbnail takes the dot's column. Expanded rows count what waits at
                   their end, as the Inbox does; the rail has no room, so a waiting deck
@@ -144,16 +145,13 @@ export function Sidebar({ route, brand = true, collapsed = false, onToggle, togg
               </span>
               <span className={styles.name}>{deck.name}</span>
               {!collapsed && <span className={styles.status}>
-                {pending && <span className={styles.count}>
-                  {count > 0 && <span aria-hidden="true">{count}</span>}
-                  <span className="visually-hidden">, {waitingText}</span>
-                </span>}
+                {count > 0 && <span className={styles.count} aria-hidden="true">{count}</span>}
                 {deck.visibility !== "private" && <span role="img" title={VISIBILITY_LABEL[deck.visibility]} aria-label={VISIBILITY_LABEL[deck.visibility]}>
                   <Icon name={VISIBILITY_ICON[deck.visibility]} />
                 </span>}
-                <span role="img" title={DECK_CATEGORY_LABELS[deck.category]} aria-label={DECK_CATEGORY_LABELS[deck.category]}>
+                {deck.category !== "paper" && <span role="img" title={DECK_CATEGORY_LABELS[deck.category]} aria-label={DECK_CATEGORY_LABELS[deck.category]}>
                   <Icon name={deck.category} />
-                </span>
+                </span>}
               </span>}
             </a>
           );

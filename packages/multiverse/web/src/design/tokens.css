@@ -23,6 +23,7 @@
      distinct from black pages without taking contrast from the art beside it. */
   --sidebar-bg: var(--bg);
   --sidebar-line: var(--line);
+  --sidebar-status: color-mix(in srgb, var(--muted) 75%, var(--sidebar-bg));
   --surface: #111;
   --raised: #1a1a1a;
   --hover: rgba(255, 255, 255, 0.04);
