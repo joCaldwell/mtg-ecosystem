@@ -574,6 +574,24 @@ test("control and tokens for opponents: owners never change, and tokens leaving 
   assert.equal(reload(t).frame.objects[mine], undefined);
 });
 
+test("moving a seat's Ring-bearer is undoable and independent of temptations", () => {
+  const t = table([], 1);
+  t.act({ type: "token", oracle_id: "id-llanowar", for: 1 });
+  const first = ids(t).battlefield[0];
+  t.act({ type: "ring-bearer", seat: 1, id: first });
+  t.act({ type: "temptations", seat: 1, delta: 2 });
+  t.act({ type: "token", copy_id: first, for: 1 });
+  const second = ids(t).battlefield[1];
+  t.act({ type: "ring-bearer", seat: 1, id: second });
+  t.act({ type: "undo" });
+  assert.equal(seat(t, 1).ring_bearer, first);
+  t.act({ type: "redo" });
+  const saved = getPlaytest(t.db, OWNER, t.deck)!.session.frame.opponents[0];
+  assert.deepEqual([saved.ring_bearer, saved.temptations], [second, 2]);
+  t.act({ type: "control", seat: 0, ids: [second] });
+  assert.equal(seat(t, 1).ring_bearer, undefined);
+});
+
 test("player keywords are independent saved edits for you and a board-only seat", () => {
   const t = table([], 1);
   t.act({ type: "toggle-keyword", name: "hexproof", seat: 0 });
@@ -627,17 +645,18 @@ test("an action that would cross a stored bound is refused whole; the session st
   t.act({ type: "combat-damage" });
   assert.equal(reload(t).frame.opponents[0].life, 29);
 });
-test("a face-down commander's attack and combat damage log no hidden card, only its label and amounts", () => {
+test("a face-down commander's designation, attack and combat damage log no hidden card", () => {
   const t = table([], 2);
   const atraxa = ids(t).command[0];
   t.act({ type: "move", ids: [atraxa], zone: "battlefield", face_down: true });
+  t.act({ type: "ring-bearer", seat: 0, id: atraxa });
   t.act({ type: "attack", ids: [atraxa], defender: 1 });
   t.act({ type: "combat-damage" });
   t.act({ type: "commander-damage", seat: 1, id: atraxa, delta: 1 });
   const name = t.view.session.cards["id-atraxa"]!.name;
   // Leaving the command zone was public; what it does face down is not.
-  const since = t.view.session.log.slice(-3);
-  assert.deepEqual(since.map((e) => e.kind), ["attack", "combat-damage", "commander-damage"]);
+  const since = t.view.session.log.slice(-4);
+  assert.deepEqual(since.map((e) => e.kind), ["ring-bearer", "attack", "combat-damage", "commander-damage"]);
   for (const entry of since) assert.ok(!JSON.stringify(entry).includes("id-atraxa") && !JSON.stringify(entry).includes(name), JSON.stringify(entry));
   const damage = since.find((e) => e.kind === "combat-damage")!;
   assert.deepEqual([damage.private, damage.value, damage.amounts], [true, 2, [2]]);

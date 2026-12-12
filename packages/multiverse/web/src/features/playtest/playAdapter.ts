@@ -126,11 +126,10 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
   const canAttack = (id: string) => !!f.objects[id] && onBattlefield(id);
   /** Whether it may be marked attacking this player: never its own controller. */
   const canAttackSeat = (id: string, seat: number) => inGame(seat) && canAttack(id) && f.objects[id].controller !== seat;
-  /** What "attack with all" picks for the player: untapped permanents that
-   * read as creatures (by face, face down, or in the creatures lane). */
-  const looksReady = (id: string) => {
+  /** The creatures lane also lets the player mark an animated permanent. */
+  const looksCreature = (id: string) => {
     const obj = f.objects[id]!;
-    return !obj.tapped && (obj.face_down || obj.row === "creatures" || /\bCreature\b/.test(faceOf(s.cards[obj.oracle_id], obj.face).type_line ?? ""));
+    return obj.face_down || obj.row === "creatures" || /\bCreature\b/.test(faceOf(s.cards[obj.oracle_id], obj.face).type_line ?? "");
   };
   /** Whether it attacks this seat, or that seat's planeswalker or battle. */
   const attacksAt = (id: string, seat: number, permanent?: string) => {
@@ -376,6 +375,10 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
       if (objs.some((o) => Object.keys(o.counters).length)) items.push({ id: "proliferate", label: "Proliferate",
         onSelect: () => act({ type: "proliferate", ids: ids.filter((id) => Object.keys(f.objects[id].counters).length), player: false }) });
       if (single) {
+        const bearer = playerState(view, shown).ring_bearer === single.id;
+        if (single.controller === shown && (bearer || looksCreature(single.id)))
+          items.push({ id: "ring-bearer", label: bearer ? "Clear Ring-bearer" : "Ring-bearer",
+            onSelect: () => act({ type: "ring-bearer", seat: shown, id: bearer ? null : single.id }) });
         const manual = single.power != null || single.toughness != null;
         items.push({ id: "pt", label: "Set power/toughness", input: {
           placeholder: "Power/toughness, such as 4/5", initial: manual ? `${single.power ?? ""}/${single.toughness ?? ""}` : "", submitLabel: "Set",
@@ -551,7 +554,7 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
         // The creatures of the player whose board is shown attack; never that player.
         if (seat !== shown) {
           const ready = f.zones.battlefield.filter((id) => f.objects[id].controller === shown && canAttackSeat(id, seat)
-            && looksReady(id) && !attacksAt(id, seat));
+            && !f.objects[id].tapped && looksCreature(id) && !attacksAt(id, seat));
           items.push({ id: "attack-all", label: "Attack with all untapped creatures", disabled: !ready.length, onSelect: () => attack(ready, seat) });
         }
         const on = f.zones.battlefield.filter((id) => f.objects[id].attacking === seat);
@@ -666,6 +669,7 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
         if (seat === null) return;
         // Commander damage is a tally of its own, apart from life (CR 903.10a).
         if (key.startsWith(DAMAGE_KEY)) act({ type: "commander-damage", seat, id: key.slice(DAMAGE_KEY.length), delta });
+        else if (key === "temptations") act({ type: "temptations", seat, delta });
         else act({ type: "player-counter", name: key as PlayerCounterKey, delta, ...(seat ? { seat } : {}) });
       },
       adjustMana(delta, handle?: string) {

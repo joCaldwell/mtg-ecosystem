@@ -147,6 +147,10 @@ const playerKeyword = z.enum(["hexproof", "shroud"]);
 export interface PlayerState {
   /** Manually granted abilities. Absent when none are marked. */
   keywords?: z.infer<typeof playerKeyword>[];
+  /** One controlled permanent by object id. The tally is independent of it
+   * and stays outside counters so proliferate leaves it alone. */
+  ring_bearer?: string;
+  temptations?: number;
   counters: Partial<Record<PlayerCounter, number>>;
   /** Absent is an empty pool. */
   mana?: Partial<Record<ManaColor, number>>;
@@ -275,7 +279,7 @@ export const LOG_KINDS = [
   "draw", "mill", "reveal", "look", "land", "cast", "resolve", "move", "token", "shuffle", "face-down", "face-up", "foretell", "phase-out", "phase-in",
   "counter", "proliferate", "player-counter", "life", "designation", "day-night", "top-revealed", "mulligan", "keep",
   "opponents", "attack", "combat-damage", "commander-damage", "control", "defeat", "deck", "effect", "ability", "roll",
-  "block", "damage",
+  "block", "damage", "ring-bearer",
 ] as const;
 export type PlaytestLogKind = (typeof LOG_KINDS)[number];
 /** One thing that happened, as data; the client words it. Cards are oracle
@@ -543,6 +547,8 @@ export const actionSchema = z.discriminatedUnion("type", [
   // Steps a seat's floating mana per colour, never below zero.
   z.object({ type: z.literal("mana"), delta: z.partialRecord(z.enum(MANA_COLORS), integer), seat: seat.optional() }),
   z.object({ type: z.literal("toggle-keyword"), name: playerKeyword, seat }),
+  z.object({ type: z.literal("ring-bearer"), seat, id: z.string().min(1).nullable() }),
+  z.object({ type: z.literal("temptations"), seat, delta: integer }),
   z.object({ type: z.literal("designation"), name: z.enum(["monarch", "initiative"]), value: z.boolean(), seat: seat.optional() }),
   z.object({ type: z.literal("life"), value: integer, seat: seat.optional() }),
   z.object({ type: z.literal("opponents"), count: z.number().int().min(0).max(MAX_OPPONENTS) }),
@@ -879,6 +885,10 @@ function liveOpponent(frame: Frame, seat: number): Opponent {
 /** A player still in the game: you (0) or a live opponent. */
 function livePlayer(frame: Frame, seat: number): PlayerState | Opponent {
   return seat === 0 ? frame.player : liveOpponent(frame, seat);
+}
+/** A seat's designation can name only a permanent it still controls. */
+export function controlsPermanent(f: Frame, seat: number, id: string): boolean {
+  return f.objects[id]?.controller === seat && f.zones.battlefield.includes(id);
 }
 /** A seat marked out of the game: the objects it owns go,
  * control it took ends, so your permanents come back to you, and attack
@@ -1410,6 +1420,30 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       else delete holder.mana;
       break;
     }
+    case "ring-bearer": {
+      const holder = livePlayer(f, action.seat);
+      const previous = holder.ring_bearer ?? null;
+      if (previous === action.id) break;
+      if (action.id === null) delete holder.ring_bearer;
+      else {
+        const obj = object(f, action.id);
+        if (!controlsPermanent(f, action.seat, obj.id) ||
+          !(obj.face_down || obj.row === "creatures" || /\bCreature\b/.test(faceOf(session, obj).type_line ?? "")))
+          throw new ServiceError("Choose a creature you control");
+        holder.ring_bearer = obj.id;
+      }
+      const marked = action.id ?? previous;
+      if (marked) log.push(...byVisibility(f, [marked], unknown, { kind: "ring-bearer", seat: action.seat, on: action.id !== null }));
+      break;
+    }
+    case "temptations": {
+      const holder = livePlayer(f, action.seat), was = holder.temptations ?? 0;
+      const now = Math.max(0, was + action.delta);
+      if (now) holder.temptations = now;
+      else delete holder.temptations;
+      if (now !== was) log.push({ kind: "player-counter", name: "temptations", delta: now - was, ...(action.seat ? { target: action.seat } : {}) });
+      break;
+    }
     case "toggle-keyword": {
       const holder = livePlayer(f, action.seat);
       const keywords = new Set(holder.keywords);
@@ -1803,6 +1837,9 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       break;
     }
   }
+  // Check each move, even when a batch returns the same card to the battlefield.
+  for (const [seat, holder] of [f.player, ...f.opponents].entries())
+    if (holder.ring_bearer && !controlsPermanent(f, seat, holder.ring_bearer)) delete holder.ring_bearer;
 }
 
 const faceSchema = z.object({
@@ -1863,6 +1900,10 @@ const openingObject = z.object({
   bottom: z.array(z.string()).max(7),
 });
 const keywords = z.array(playerKeyword).max(2).refine((a) => new Set(a).size === a.length).optional();
+const ring = {
+  ring_bearer: z.string().min(1).optional(),
+  temptations: z.number().int().min(1).max(COUNTER_LIMIT).optional(),
+};
 export const frameSchema = z.object({
   step: z.number().int().min(0),
   objects: z.record(z.string(), objectSchema),
@@ -1882,6 +1923,7 @@ export const frameSchema = z.object({
       counters: z.partialRecord(z.enum(PLAYER_COUNTERS), integer),
       mana: z.partialRecord(z.enum(MANA_COLORS), integer).optional(),
       keywords,
+      ...ring,
       monarch: z.boolean(),
       initiative: z.boolean(),
       top_revealed: z.boolean(),
@@ -1893,6 +1935,7 @@ export const frameSchema = z.object({
     counters: z.partialRecord(z.enum(PLAYER_COUNTERS), integer),
     mana: z.partialRecord(z.enum(MANA_COLORS), integer).optional(),
     keywords,
+    ...ring,
     monarch: z.boolean(),
     initiative: z.boolean(),
     commander_damage: z.record(z.string(), z.number().int().min(0).max(COUNTER_LIMIT)),

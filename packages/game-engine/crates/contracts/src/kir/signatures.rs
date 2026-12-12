@@ -1467,6 +1467,17 @@ pub fn optional_feasible(node: &Node) -> bool {
             otherwise: None,
             ..
         } => optional_feasible(then),
+        // CR 603.5, 608.2b/d: a temporary grant to one announced
+        // permanent. The normal grant audit checks the target and keywords.
+        Node::Do(Verb::Continuous {
+            what: SetExpr::One {
+                object: Ref::Target { .. },
+            },
+            changes,
+            until: Until::EndOfTurn,
+        }) => {
+            matches!(changes.as_slice(), [Change::AddKeywords { keywords }] if !keywords.is_empty())
+        }
         // CR 608.2d, 701.3: core tests both resolved objects together.
         node if node.attachment_operands().is_some() => true,
         // CR 707.10: the copier is live and the copied object is present.

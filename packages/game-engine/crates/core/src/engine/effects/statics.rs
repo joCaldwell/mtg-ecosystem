@@ -848,6 +848,7 @@ fn static_atom(
         // CR 611.2b: any other host is read only by a duration's set.
         | Atom::AttachedTo { .. }
         | Atom::History { .. }
+        | Atom::Equipped
         | Atom::SharesCreatureTypeWith { .. } => false,
     })
 }
