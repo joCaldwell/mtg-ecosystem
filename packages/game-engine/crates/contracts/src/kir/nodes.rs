@@ -1126,6 +1126,29 @@ impl Node {
         (crate::kir::target_slots(self) == std::collections::BTreeSet::from([slot])).then_some(slot)
     }
 
+    /// CR 608.2d, 609.3: a single public selection of exactly or up to
+    /// a fixed number of battlefield objects, before capping to availability.
+    pub fn fixed_battlefield_choice(&self) -> Option<(&SetExpr, &Quantity, &Quantity)> {
+        let Self::Choose {
+            chooser: ChoiceBy::Decision { .. },
+            domain:
+                ChoiceDomain::Objects {
+                    set:
+                        set @ SetExpr::Matching {
+                            zone: ZoneExpr::Battlefield,
+                            ..
+                        },
+                    minimum,
+                    maximum,
+                },
+            ..
+        } = self
+        else {
+            return None;
+        };
+        Some((set, minimum.as_fixed()?, maximum.as_fixed()?))
+    }
+
     /// CR 608.2d, 701.3: the two objects of an attachment, possibly
     /// under singleton choices binding either side of that very action.
     pub fn attachment_operands(&self) -> Option<(Ref, Ref)> {

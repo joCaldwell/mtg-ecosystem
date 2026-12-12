@@ -4,7 +4,7 @@ import type { Actor } from "../src/actor.ts";
 import { createDeck, requireViewableDeck } from "../src/deck/service.ts";
 import { setVisibility } from "../src/sharing.ts";
 import { blockUser } from "../src/safety.ts";
-import { createLink, createPlaygroup, joinByLink, playgroupPage, previewLink, removeMember } from "../src/playgroups.ts";
+import { createLink, createPlaygroup, createPost, joinByLink, playgroupPage, previewLink, removeMember } from "../src/playgroups.ts";
 import { suggestChanges } from "../src/deck/proposals.ts";
 import { postComment } from "../src/comments.ts";
 import { testDb } from "./helpers.ts";
@@ -57,9 +57,12 @@ test("a Playgroups deck, suggestions and presence reach only fellow members the 
     assert.deepEqual([owner, friend, rival, stranger].map(suggests), [false, true, false, false]);
     // A change already waiting for the owner answers like any send, so pending proposals cannot be probed.
     assert.equal(suggestChanges(db, friend, slug, { changes: [{ add: "id-forest" }] }).id, null);
-    // A member's comment on a group deck is a line in the owner's feed.
+    const message = createPost(db, friend, id, "See you Friday");
+    createPost(db, rival, id, "Blocked");
     postComment(db, friend, slug, "Nice deck");
-    assert.deepEqual(playgroupPage(db, owner, id, () => true).playgroup.feed.filter(f => f.kind === "comment").map(f => f.kind === "comment" && f.excerpt), ["Nice deck"]);
+    const group = playgroupPage(db, owner, id, () => true).playgroup;
+    assert.deepEqual(group.messages.map(m => m.id), [message.id]);
+    assert.deepEqual(group.activity.filter(f => f.kind === "comment").map(f => f.kind === "comment" && f.excerpt), ["Nice deck"]);
     const online = playgroupPage(db, friend, id, () => true).playgroup.members.map(m => [m.handle, m.online]);
     assert.deepEqual(online, [["owner1", true], ["friend", false], ["rival", true]]);
     assert.deepEqual(playgroupPage(db, owner, id, () => true).playgroup.members.find(m => m.handle === "rival")?.online, false);
@@ -67,7 +70,7 @@ test("a Playgroups deck, suggestions and presence reach only fellow members the 
     // A block between commenter and owner takes the comment out of everyone's feed.
     const pal = person(db, "pal");
     joinByLink(db, pal, createLink(db, owner, id, {}).link.code);
-    const palSees = () => playgroupPage(db, pal, id, () => true).playgroup.feed.filter(f => f.kind === "comment").length;
+    const palSees = () => playgroupPage(db, pal, id, () => true).playgroup.activity.filter(f => f.kind === "comment").length;
     assert.equal(palSees(), 1);
     blockUser(db, friend, "owner1");
     assert.equal(palSees(), 0);

@@ -291,8 +291,8 @@ impl Walk<'_, '_> {
                 .permanent_choices
                 .iter()
                 .rev()
-                .find(|(var, _)| var == id)
-                .and_then(|(_, set)| copy_original(OriginalDomain::Chosen(set))),
+                .find(|(var, _, single)| var == id && *single)
+                .and_then(|(_, set, _)| copy_original(OriginalDomain::Chosen(set))),
             Ref::Target { slot } => {
                 self.domain(*slot)?;
                 self.env

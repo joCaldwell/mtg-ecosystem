@@ -129,6 +129,7 @@ impl Walk<'_, '_> {
                 object: Ref::Target { slot },
             } => self.battlefield_target_set(std::slice::from_ref(slot)),
             SetExpr::Targets { slots } => self.battlefield_target_set(slots),
+            _ if self.chosen_permanents(what) => Ok(()),
             // CR 608.2c, 611.2c: "them" is the set the immediately
             // preceding continuous step captured, every member a
             // battlefield incarnation.

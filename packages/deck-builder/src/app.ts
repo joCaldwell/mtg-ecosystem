@@ -284,10 +284,10 @@ export function createApp(db: Database, opts: AppOptions = {}) {
   });
   route("POST", /^\/api\/playgroups\/(\d+)\/posts$/, (actor, [id], body) => {
     const { id: post, members } = createPost(db, actor, num(id), body.body);
-    tell(members.filter(m => m !== actor.user_id));
+    tell(members);
     return { id: post };
   });
-  route("DELETE", /^\/api\/playgroups\/posts\/(\d+)$/, (actor, [id]) => (tell(deletePost(db, actor, num(id)).members.filter(m => m !== actor.user_id)), { ok: true }));
+  route("DELETE", /^\/api\/playgroups\/posts\/(\d+)$/, (actor, [id]) => (tell(deletePost(db, actor, num(id)).members), { ok: true }));
   route("POST", /^\/api\/playgroups\/mentions\/seen$/, (actor, _p, body) => markMentionsSeen(db, actor, body));
   // ---------- deck comments and suggestions (contract §19.1, §19.3); UI only, no MCP tool ----------
   // Told: the deck's owner and people mentioned (their Inbox), and fellow members whose feed shows it.
