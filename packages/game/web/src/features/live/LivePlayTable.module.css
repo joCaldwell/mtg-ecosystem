@@ -22,7 +22,7 @@
   display: flex;
   justify-content: center;
   align-items: center;
-  block-size: 3rem;
+  block-size: 3.5rem;
   max-inline-size: 100%;
   min-inline-size: 0;
 }
@@ -67,3 +67,15 @@
 }
 .form button { white-space: nowrap; }
 .row button > .thumb { inline-size: auto; block-size: 1.75rem; margin: 0 2px 0 -6px; }
+
+.warning {
+  padding: 1.25rem;
+  border: 0;
+  border-radius: 1rem;
+  background: var(--game-dialog);
+  color: var(--game-text);
+  box-shadow: 0 1rem 3rem rgb(0 0 0 / .55);
+  font: 500 .9375rem/1.4 var(--game-sans);
+}
+.warning::backdrop { background: rgb(0 0 0 / .45); }
+.warning p { margin: .5rem 0 1rem; color: var(--game-soft); }
