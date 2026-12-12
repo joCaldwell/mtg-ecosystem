@@ -759,14 +759,14 @@ fn commit_entry_group(
     let mut payments = vec![];
     let mut shown = BTreeMap::<PlayerId, Vec<ObjectId>>::new();
     for (object, host) in entering {
-        // CR 110.2a: a card enters under its owner's control unless the
-        // effect puts it onto the battlefield under another player's.
+        // CR 110.2a: a card enters under the control of the player the
+        // effect has put it onto the battlefield; with none named, its owner.
         let owner = txn.state.rules.cards[&object.card].owner;
         let player = payer.unwrap_or(owner);
         let mut controller = foreign.filter(|p| owner != *p);
         if tapped && host.is_none() && controller.is_none() {
-            // Exile is shared (CR 400.1); a card put from there under its
-            // owner's control enters as its owner's (CR 110.2a).
+            // Exile is shared (CR 400.1), so it is admitted beside the
+            // owner's own zones; the owner controls the entrant here.
             if !matches!(txn.current(*object)?.zone, Zone::Library { owner: p } | Zone::Graveyard { owner: p } | Zone::Hand { owner: p } if p == owner)
                 && txn.current(*object)?.zone != Zone::Exile
             {
