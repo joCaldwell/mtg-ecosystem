@@ -691,6 +691,7 @@ fn announce_ability(
     };
     txn.rules_mut().stack.push(entry);
     let cast = Casting {
+        look_tops: txn.look_tops(None)?,
         sacrifices: vec![],
         origin: AnnouncementOrigin::Activated,
         spending: None,
@@ -1100,8 +1101,8 @@ fn validate_stack_bindings(txn: &RulesTxn, entry: &StackInstance) -> Result<(), 
                             }
                         }
                     }
-                    Zone::Exile => txn.valid_stack_play_permission(entry)?,
-                    Zone::Battlefield | Zone::Library { .. } | Zone::Stack => false,
+                    Zone::Exile | Zone::Library { .. } => txn.valid_stack_play_permission(entry)?,
+                    Zone::Battlefield | Zone::Stack => false,
                 }
         };
         if !consistent {
@@ -1109,12 +1110,15 @@ fn validate_stack_bindings(txn: &RulesTxn, entry: &StackInstance) -> Result<(), 
         }
     }
     // CR 608.2g: only a resolving instruction casts without paying the
-    // mana cost, and only it names cards in a hand or library.
+    // mana cost, and only it names cards in a hand.
     if (entry.play_permission.is_some()
         && !(entry.kind.is_spell()
             && !txn.is_spell_copy(entry)
             && (resolution_cast
-                || matches!(entry.cast_from, Zone::Exile | Zone::Graveyard { .. }))))
+                || matches!(
+                    entry.cast_from,
+                    Zone::Exile | Zone::Graveyard { .. } | Zone::Library { .. }
+                ))))
         || (entry.without_mana_cost && !resolution_cast)
     {
         return Err("unexpected casting permission".into());

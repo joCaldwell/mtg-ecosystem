@@ -77,6 +77,16 @@ impl RulesTxn {
         read_step_result(self, task, step)
     }
 
+    /// CR 120.8: the distinct permanent incarnations actually dealt damage.
+    #[inline]
+    pub(in crate::engine) fn damaged_objects(
+        &self,
+        task: &Task,
+        step: u32,
+    ) -> Result<Vec<ObjectId>, String> {
+        damaged_objects(self, task, step)
+    }
+
     /// A result set's recorded result with the verb that produced it, which
     /// a per-player `ForEach` body member also reads.
     #[inline]
@@ -504,6 +514,15 @@ fn result_seq(txn: &RulesTxn, task: &Task) -> Option<(Task, u32)> {
             _ => return None,
         }
     }
+}
+
+fn damaged_objects(txn: &RulesTxn, task: &Task, step: u32) -> Result<Vec<ObjectId>, String> {
+    Ok(txn
+        .read_step_result(task, step)?
+        .into_iter()
+        .flat_map(|r| &r.objects)
+        .map(|hit| hit.prior)
+        .collect())
 }
 
 fn read_step_result<'txn>(
@@ -1229,7 +1248,7 @@ fn nested_effect(txn: &mut RulesTxn, task: Task, verb: &Verb, block: u32) -> Res
             until,
         ),
         Verb::InstallReplacement { rule, until } => (
-            Vec::from_iter(txn.instruction_replacement(&frame, rule)?),
+            Vec::from_iter(txn.instruction_replacement(&frame, Some(&task), rule)?),
             until,
         ),
         Verb::InstallRule { rule, until } => (

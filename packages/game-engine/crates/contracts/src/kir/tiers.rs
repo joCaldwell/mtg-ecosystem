@@ -283,6 +283,7 @@ pub fn surface_tiers(capability: Capability) -> Tiers {
         | C::ExilePlayPermissionV1
         | C::ResolutionCastV1
         | C::GraveyardPlayPermissionV1
+        | C::LibraryTopPermissionV1
         | C::PlayerAttachmentsV1
         | C::LinkedZoneReturnV1
         | C::PlayerDesignationV1

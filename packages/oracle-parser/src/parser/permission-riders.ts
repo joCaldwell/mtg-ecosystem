@@ -169,14 +169,19 @@ function parseOffTimingRider(c: Cursor): Change | null {
 /** "When you cast an Equipment spell this way, …". The rider must be the
  * rest of the ability: one sentence, so no later instruction is drawn into
  * the triggered ability's effect. */
-function parseUseTrigger(c: Cursor, permissions: CardPlayInstruction[]): CardPlayInstruction[] | null {
+function parseUseTrigger(c: Cursor, permissions: CardPlayInstruction[], choice: boolean): CardPlayInstruction[] | null {
   return c.attempt((c): CardPlayInstruction[] | null => {
-    if (!sentenceParser || c.word("when", "whenever") === null || c.word("you") === null) return null;
-    const event = c.word("cast", "play") as "cast" | "play" | null;
-    if (!event || c.word("a", "an") === null) return null;
+    if (!sentenceParser) return null;
+    const lead = c.word("when", "whenever");
+    if (!lead || c.word("you") === null) return null;
+    // A shared choice authorizes exactly one action. "When you do"
+    // refers to whichever action was taken (CR 603.7a, 603.7g).
+    const usedChoice = choice && lead === "when" && c.word("do") !== null;
+    const event = usedChoice ? null : c.word("cast", "play") as "cast" | "play" | null;
+    if (!usedChoice && (!event || c.word("a", "an") === null)) return null;
     const noun = event === "cast" ? "spell" : "card";
     let appliesTo: ObjectFilter | undefined;
-    if (c.word(noun) === null) {
+    if (!usedChoice && c.word(noun) === null) {
       // A land can't be described as a spell; only cast triggers take a filter.
       if (event !== "cast") return null;
       const head = c.tokens.slice(c.pos, c.pos + 6).findIndex(token => token.kind === "word" && !token.possessive && token.value === noun);
@@ -187,18 +192,21 @@ function parseUseTrigger(c: Cursor, permissions: CardPlayInstruction[]): CardPla
       c.pos += head + 1;
       appliesTo = filter;
     }
-    if (!c.words("this", "way") || !c.punct(",")) return null;
+    if ((!usedChoice && !c.words("this", "way")) || !c.punct(",")) return null;
     const body = new Cursor(c.tokens.slice(c.pos));
     const effects = sentenceParser(body);
     if (!effects || effects.length !== 1 || !body.done()) return c.fail("one complete instruction for a permission-use trigger");
     c.pos = c.tokens.length;
-    const rider: PermissionRider = { rider: "use-trigger", event, ...(appliesTo ? { appliesTo } : {}), effects };
+    if (usedChoice && !permissions.every(p => p.who.player === "you")) return null;
     // A play permission also covers casting; a cast permission plays no land.
     const usable = (permission: CardPlayInstruction): boolean => permission.who.player === "you"
-      && (permission.action === "play" || event === "cast");
+      && (usedChoice || permission.action === "play" || event === "cast");
     if (!permissions.some(usable)) return c.fail("permission the trigger can refer to");
-    return permissions.map(permission => usable(permission)
-      ? { ...permission, riders: [...(permission.riders ?? []), rider] } : permission);
+    return permissions.map(permission => {
+      if (!usable(permission)) return permission;
+      const rider: PermissionRider = { rider: "use-trigger", event: event ?? permission.action, ...(appliesTo ? { appliesTo } : {}), effects };
+      return { ...permission, riders: [...(permission.riders ?? []), rider] };
+    });
   });
 }
 
@@ -274,7 +282,7 @@ export function parsePermissionRider(c: Cursor, permissions: CardPlayInstruction
       return permissions.length ? permissions.map(permission => ({ ...permission, riders: [...(permission.riders ?? []), costChange] }))
         : c.fail("permission for a cost change");
     }
-    const triggered = parseUseTrigger(c, permissions) ?? parseNextSpellRider(c, permissions);
+    const triggered = parseUseTrigger(c, permissions, !!options.choice) ?? parseNextSpellRider(c, permissions);
     if (triggered) return triggered;
     const lead = parseLead(c);
     if (!lead) return null;

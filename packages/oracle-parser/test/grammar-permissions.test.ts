@@ -21,6 +21,18 @@ function runRejects(cases: [text: string, typeLine?: string][]): void {
 
 test("casting permissions, lifetimes, riders, and additional land plays", () => {
   runCases([
+    ["Would You Like A...? — Once each turn, you may play a historic land or cast a historic spell from the top of your library. When you do, create a Food token. (Artifacts, legendaries, and Sagas are historic.)",
+      ([a]) => {
+        assert.ok(a.kind === "static" && a.effect.static === "play-permission-choice");
+        assert.deepEqual(a.effect.useLimit, { maximum: 1, period: "turn", during: "any" });
+        assert.deepEqual(a.effect.permissions.map(p => {
+          const rider = p.riders?.[0];
+          assert.ok(!p.useLimit && rider?.rider === "use-trigger" && rider.event === p.action);
+          const [step] = rider.effects[0].steps;
+          assert.ok(step.effect === "create-token" && "predefined" in step.token);
+          return [p.action, step.token.predefined];
+        }), [["play", "Food"], ["cast", "Food"]]);
+      }],
     ["Until end of turn, you may play that card.", ([a]) => assert.ok(a.kind === "spell" && a.effects[0].steps[0].effect === "grant-play-permission")],
     ["Until end of turn, you may play lands and cast spells from your graveyard.", ([a]) => assert.ok(a.kind === "spell" && a.effects[0].steps[0].effect === "simultaneous")],
     ["Cast this spell only if you've cast another spell this turn.", ([a]) => assert.ok(a.kind === "static")],
@@ -32,6 +44,7 @@ test("casting permissions, lifetimes, riders, and additional land plays", () => 
       ([a]) => assert.ok(a.kind === "static")],
   ]);
   runRejects([
+    ["Once each turn, you may play a historic land or cast a historic spell from the top of your library. When you do, create a Food token. Draw a card."],
     ["Any opponent may cast spells as though they had flash."],
     ["Whenever this creature deals combat damage, you may cast a sorcery spell from your hand with mana value less than or equal to that damage this turn without paying its mana cost."],
     ["You may pay {0} rather than pay the equip cost of the first power-up ability you activate during each of your turns."],

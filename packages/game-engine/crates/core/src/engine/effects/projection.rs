@@ -430,17 +430,28 @@ fn project_effect<
             }
         }
         ResolvedEffectKind::MoveReplacement {
-            target,
+            affects,
             from,
             to,
             instead,
         } => VisibleEffect::MoveReplacement {
             handle,
             origin,
-            target: set_views(std::slice::from_ref(target))?
-                .pop()
-                .ok_or("missing move replacement target")?
-                .1,
+            affects: match affects {
+                MoveSubject::Target { target } => MoveSubject::Target {
+                    target: set_views(std::slice::from_ref(target))?
+                        .pop()
+                        .ok_or("missing move replacement target")?
+                        .1,
+                },
+                MoveSubject::Matching { filter } => MoveSubject::Matching {
+                    filter: filter.clone(),
+                },
+                MoveSubject::Captured { objects, filter } => MoveSubject::Captured {
+                    objects: set_views(objects)?.into_iter().map(|(_, v)| v).collect(),
+                    filter: filter.clone(),
+                },
+            },
             from: from.clone(),
             to: to.clone(),
             instead: instead.clone(),

@@ -1,6 +1,7 @@
 //! CR 400.7, 514.2, 614.4–6, 616.1, 700.4, 903.9a: installed die-exile move replacements, blink, commander, sacrifice.
+use mtg_contracts::kir::MoveSubject;
 use mtg_core::testkit::*;
-use mtg_witness::{check, exec, record, setup};
+use mtg_witness::{check, exec, record, run_cases, setup};
 
 const MAGMA_SPRAY: &str = record!("fe16f1ab-58b4-4452-abe4-cbd9addd348f");
 const DRAGONFIRE: &str = record!("d14f313c-fea6-49c4-8197-5b74ee584a6b");
@@ -54,7 +55,12 @@ fn installed_move_replacements_exile_lethal_commander_sacrifice_and_track_incarn
             .handle;
         exec(&mut g, script);
         check(&g, "zone 1=E");
-        let VisibleEffect::MoveReplacement { target, origin, .. } = replacement(&g) else {
+        let VisibleEffect::MoveReplacement {
+            affects: MoveSubject::Target { target },
+            origin,
+            ..
+        } = replacement(&g)
+        else {
             unreachable!()
         };
         assert!(
@@ -93,13 +99,17 @@ fn installed_move_replacements_exile_lethal_commander_sacrifice_and_track_incarn
     );
     let old = g.obj(2);
     exec(&mut g, "play 0 t=2 pay=4");
-    let VisibleEffect::MoveReplacement { target: live, .. } = replacement(&g) else {
+    let VisibleEffect::MoveReplacement {
+        affects: MoveSubject::Target { target: live },
+        ..
+    } = replacement(&g)
+    else {
         unreachable!()
     };
     exec(&mut g, "cast 1; t 2,3; pay 5..=7; settle; chk zone 2=B");
     assert!(
         g.obj(2) != old
-            && matches!(replacement(&g), VisibleEffect::MoveReplacement { target, .. } if target.announced == live.announced && target.current.is_none())
+            && matches!(replacement(&g), VisibleEffect::MoveReplacement { affects: MoveSubject::Target { target }, .. } if target.announced == live.announced && target.current.is_none())
     );
 
     // Sacrifice cost redirected to exile: Mayhem Devil triggers, Blood Artist does not.
@@ -121,6 +131,64 @@ fn installed_move_replacements_exile_lethal_commander_sacrifice_and_track_incarn
         .collect();
     assert!(
         trigs == [g.obj(3)]
-            && matches!(replacement(&g), VisibleEffect::MoveReplacement { target, .. } if target.current.is_none())
+            && matches!(replacement(&g), VisibleEffect::MoveReplacement { affects: MoveSubject::Target { target }, .. } if target.current.is_none())
     );
+}
+
+#[test]
+fn move_filters_and_private_library_top_permissions() {
+    run_cases(&[
+        (
+            "CR 611.2c: opponent control is read at death, even after a control change",
+            &[
+                record!("5beb8d6e-d3c1-46a5-8516-d6bf66413cff"),
+                record!("9d7624ea-ffff-470b-928b-bbac66ddbd1c"),
+            ],
+            "any; 0H Malicious Eclipse; 0B Grizzly Bears; 1B Grizzly Bears; 0B Colossal Dreadmaw; 0H Murder; 1H Act of Aggression; 0B Swamp*6; 1B Mountain*5",
+            "play 0 pay=6..=8; pass; cast 5; hyb R,R; t 3; pay 12..=16; settle; chk ctrl 3=1; play 4 t=3 pay=9..=11",
+            "zone 1=G0; zone 2=E; zone 3=E",
+        ),
+        (
+            "CR 400.7: only the damaged incarnation dies into exile",
+            &[record!("3a7fe095-8278-4b1d-bec4-19b35bdcdd1b"), FLICKER],
+            "any; 0H Anger of the Gods; 0B Colossal Dreadmaw*2; 0B Sol Ring; 0H Ghostly Flicker; 0H Murder*2; 0B Mountain*3; 0B Island*3; 0B Swamp*6",
+            "play 0 pay=7..=9; cast 4; t 2,3; pay 10..=12; settle; play 5 t=1 pay=13..=15; play 6 t=2 pay=16..=18",
+            "zone 1=E; zone 2=G0",
+        ),
+        (
+            "CR 401.5: look is private, independent of cast eligibility and suspended for a new top",
+            &[record!("994bc16d-fdc6-475c-96df-beeb4d5aa03e")],
+            "any; 0B Mystic Forge; 0L Sol Ring; 0L Grizzly Bears; 0B Forest*2",
+            "chk private 0=1; chk can_cast 1=y; cast 1; req; restore; chk private 0=0; pay 3; settle",
+            "private 0=1; can_cast 2=n; zone 1=B",
+        ),
+        (
+            "CR 601.2e-g: sacrificing the grantor ends look but preserves its chosen type for this cast",
+            &[
+                record!("b81eaa2f-0554-41c6-bdf6-d1cb73b8f56f"),
+                record!("4d18bcba-a346-445e-a182-6cc30b7e066d"),
+            ],
+            "any; 0H Realmwalker; 0L Grizzly Bears; 0L Island; 0B Ashnod's Altar; 0B Forest*4",
+            "play 0 pay=4..=6 prio; choice; ctype Bear; settle; cast 1; mana 3; pickc 0; req; restore; pay 7; restore; settle",
+            "zone 0=G0; zone 1=B; private 0=0",
+        ),
+        (
+            "CR 305.1: the permission applies to the top land only",
+            &[record!("927fb139-0493-48be-8cc4-2c7d854d6a55")],
+            "any; 0B Radha, Heart of Keld; 0L Forest; 0L Island",
+            "chk can_land 1=y; chk can_land 2=n; land 1; req",
+            "zone 1=B; private 0=1; can_land 2=n",
+        ),
+        (
+            "CR 702.37c, 708.4: evaluate the colorless face-down spell for the top-card permission",
+            &[
+                record!("994bc16d-fdc6-475c-96df-beeb4d5aa03e"),
+                record!("69d2e5f3-2f4d-4a36-bcd5-181164ecd894"),
+                record!("95e66851-7aff-4559-91b4-6b8a95c6e1f8"),
+            ],
+            "any; profile=face-down; 0B Mystic Forge; 0L Thelonite Hermit; 0L Island; 0B Forest*3; 0B Vega, the Watcher; 0L Forest",
+            "chk can_cast 1=n; chk can_cast_down 1=y; cast_down 1; req; restore; chk private 0=0; pay 3..=5; restore; settle",
+            "zone 1=B; face_down 1=y; pt 1=2/2; zone 2=H0; private 0=1",
+        ),
+    ]);
 }

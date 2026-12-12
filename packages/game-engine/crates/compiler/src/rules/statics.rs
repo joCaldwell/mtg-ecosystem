@@ -616,7 +616,7 @@ pub(crate) fn lower_static(
         S::RetainDamageDuringCleanup(_) => return Err(gap("retain-damage-during-cleanup")),
         S::PlayPermission(x) => cast_permission(&x.permission)?,
         S::PlayPermissionChoice(_) => return Err(gap("play-permission-choice")),
-        S::LookPermission(_) => return Err(gap("look-permission")),
+        S::LookPermission(x) => look_permission(&x.permission)?,
         S::CastRestriction(_) => return Err(gap("cast-restriction")),
         S::TargetChoiceRequirement(_) => return Err(gap("target-choice-requirement")),
         S::ActivationAsThoughHaste(_) => return Err(gap("activation-as-though-haste")),
@@ -2313,6 +2313,27 @@ fn untap_step_limit(x: &ast::StaticEffectUntapStepLimit) -> Result<StaticAbility
     ))
 }
 
+/// CR 401.5: a continuing private look at exactly the controller's top card.
+fn look_permission(permission: &ast::LookPermission) -> Result<StaticAbility, Failure> {
+    use ast::ObjectFilterZoneChangeHistoryFromZoneRefPosition::Top;
+    if !matches!(&*permission.who, ast::PlayerRef::You(_))
+        || permission.top_library_changes.is_none()
+        || !matches!(permission.what.as_slice(), [ast::ObjectRef::LibraryCards(cards)]
+            if cards.position == Top && one(&cards.count)
+                && cards.of.zone == ast::Zone::Library && cards.of.depth.is_none()
+                && cards.of.owner.as_deref() == Some(&ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::Your) && cards.of.position.is_none())
+    {
+        return Err(gap("look-permission:library-top"));
+    }
+    Ok(rule(
+        FunctioningZone::Battlefield,
+        StaticRule::LookPermission {
+            player: PlayerExpr::static_controller(),
+        },
+        None,
+    ))
+}
+
 fn cast_permission(permission: &ast::CardPlayInstruction) -> Result<StaticAbility, Failure> {
     // "from among cards in graveyards that were put there from libraries
     // this turn": no play-permission rule reads a pool of cards yet.
@@ -2321,7 +2342,7 @@ fn cast_permission(permission: &ast::CardPlayInstruction) -> Result<StaticAbilit
     }
     let ast::CardPlayInstruction {
         who,
-        action: ast::CardPlayInstructionAction::Cast,
+        action,
         what,
         from,
         from_among: None,
@@ -2342,6 +2363,40 @@ fn cast_permission(permission: &ast::CardPlayInstruction) -> Result<StaticAbilit
     else {
         return Err(gap("play-permission:qualifier"));
     };
+    if let Some(ast::CardPlayInstructionFrom::ZoneRef(origin)) = from.as_deref()
+        && origin.zone == ast::Zone::Library
+        && origin.depth.is_none()
+        && origin.owner.as_deref()
+            == Some(&ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::Your)
+        && origin.position == Some(ast::ObjectFilterZoneChangeHistoryFromZoneRefPosition::Top)
+        && matches!(&**who, ast::PlayerRef::You(_))
+        && timing.is_none()
+        && use_limit.is_none()
+        && guard.is_none()
+        && let ast::ObjectRef::Each(each) = &**what
+    {
+        let action = match action {
+            ast::CardPlayInstructionAction::Cast => kir::PlayAction::Cast,
+            ast::CardPlayInstructionAction::Play => kir::PlayAction::Play,
+        };
+        return Ok(rule(
+            FunctioningZone::Battlefield,
+            StaticRule::PlayPermission {
+                zone: kir::PlayZone::OwnLibraryTop,
+                affects: matching(&each.filter, action == kir::PlayAction::Cast)?,
+                action,
+                use_limit: None,
+            },
+            None,
+        ));
+    }
+    if matches!(from.as_deref(), Some(ast::CardPlayInstructionFrom::ZoneRef(zone)) if zone.zone == ast::Zone::Library)
+    {
+        return Err(gap("play-permission:library-scope"));
+    }
+    if *action != ast::CardPlayInstructionAction::Cast {
+        return Err(gap("play-permission:action"));
+    }
     if let Some(from) = from {
         use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
         let ast::CardPlayInstructionFrom::ZoneRef(from) = from.as_ref() else {

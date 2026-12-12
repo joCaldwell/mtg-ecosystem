@@ -47,11 +47,16 @@ test('every effect arm is said from its structure', () => {
   const copy = say(effect('copy', { target: target('a'), copied_oracle_id: 'copied' }));
   assert.deepEqual([copy.text, copy.affects], ['Copy of Copied Card', 'Alpha']);
 
-  const exiled = say(effect('move_replacement', { target: target('a'), from: { zone: 'battlefield' }, to: { zone: 'graveyards' }, instead: { to: 'exile' } }));
+  const exiled = say(effect('move_replacement', { affects: { scope: 'target', target: target('a') }, from: { zone: 'battlefield' }, to: { zone: 'graveyards' }, instead: { to: 'exile' } }));
   assert.equal(exiled.text, 'If it would die, exile it instead');
-  assert.equal(say(effect('move_replacement', { target: target('a'), from: { zone: 'battlefield' }, to: { zone: 'anywhere' }, instead: { to: 'owner_hand' } })).text,
+  const dies = { from: { zone: 'battlefield' }, to: { zone: 'graveyards' }, instead: { to: 'exile' } } as const;
+  const filter = [{ atom: 'type', kind: 'creature' }] as const;
+  assert.equal(say(effect('move_replacement', { ...dies, affects: { scope: 'matching', filter: [...filter] } })).affects, 'creatures');
+  const hit = say(effect('move_replacement', { ...dies, affects: { scope: 'captured', objects: [target(null), target('a')], filter: [...filter] } }));
+  assert.equal(hit.affects, 'creatures dealt damage this way');
+  assert.equal(say(effect('move_replacement', { affects: { scope: 'target', target: target('a') }, from: { zone: 'battlefield' }, to: { zone: 'anywhere' }, instead: { to: 'owner_hand' } })).text,
     'If it would leave the battlefield, return it to its owner’s hand instead');
-  assert.equal(say(effect('move_replacement', { target: target('a'), from: { zone: 'anywhere' }, to: { zone: 'graveyard', of: { player: 'owner_of', object: { ref: 'source' } } }, instead: { to: 'exile_until_source_leaves' } })).text,
+  assert.equal(say(effect('move_replacement', { affects: { scope: 'target', target: target('a') }, from: { zone: 'anywhere' }, to: { zone: 'graveyard', of: { player: 'owner_of', object: { ref: 'source' } } }, instead: { to: 'exile_until_source_leaves' } })).text,
     'If it would be put into a graveyard, exile it until Source Card leaves the battlefield instead');
 
   const one = say(effect('combat_prohibition', { affects: { scope: 'target', target: target('b') }, restriction: 'attack_each_combat' }));
@@ -258,11 +263,11 @@ test('noun phrases cover simple predicates and reject the rest', () => {
 
 test('unrenderable shapes read as a generic phrase naming the source', () => {
   assert.equal(fallback('Effect', 'X'), 'Effect from X');
-  const gone = say(effect('move_replacement', { target: target(null), from: { zone: 'battlefield' }, to: { zone: 'graveyards' }, instead: { to: 'battlefield', controller: { player: 'is', who: { ref: 'source' } } } }));
+  const gone = say(effect('move_replacement', { affects: { scope: 'target', target: target(null) }, from: { zone: 'battlefield' }, to: { zone: 'graveyards' }, instead: { to: 'battlefield', controller: { player: 'is', who: { ref: 'source' } } } }));
   assert.equal(gone.text, 'Replacement from Source Card');
   assert.equal(gone.affects, null);
   assert.deepEqual(gone.cards, []);
-  assert.equal(say(effect('move_replacement', { target: target('a'), from: { zone: 'graveyards' }, to: { zone: 'anywhere' }, instead: { to: 'exile' } })).text,
+  assert.equal(say(effect('move_replacement', { affects: { scope: 'target', target: target('a') }, from: { zone: 'graveyards' }, to: { zone: 'anywhere' }, instead: { to: 'exile' } })).text,
     'Replacement from Source Card');
   assert.equal(say(effect('continuous', { targets: [target('a')], changes: [] })).text, 'Effect from Source Card');
   assert.equal(say(effect('continuous', { targets: [target('a')], changes: [{ change: 'power_toughness', deltas: [{ power: '1', toughness: '1' }] }, { change: 'colors', op: 'set', colors: ['C', 'R'] }] })).text,
@@ -323,7 +328,7 @@ test('review cases: next-turn durations, spent permissions and object-only preve
 
 test('every replacement destination is said exactly or falls back', () => {
   const dies = (instead: Arm<'move_replacement'>['instead']) =>
-    say(effect('move_replacement', { target: target('a'), from: { zone: 'battlefield' }, to: { zone: 'graveyards' }, instead })).text;
+    say(effect('move_replacement', { affects: { scope: 'target', target: target('a') }, from: { zone: 'battlefield' }, to: { zone: 'graveyards' }, instead })).text;
   assert.deepEqual([
     dies({ to: 'exile' }), dies({ to: 'exile_linked_to_source' }), dies({ to: 'exile_until_source_leaves' }), dies({ to: 'owner_hand' }),
     dies({ to: 'owner_library_top' }), dies({ to: 'owner_library_bottom' }), dies({ to: 'owner_library_bottom_random' }),
@@ -402,7 +407,7 @@ test('each arm takes a mark from its shape: raises, lowers, locks, bans, shields
   assert.equal(mark(effect('regeneration_shield', { target: target('a') })), 'shield/accent');
   assert.equal(mark(effect('prevent_damage', { kind: 'combat' })), 'shield/good');
   assert.equal(mark(effect('activation_prohibition', { target: target('a'), abilities: 'all' })), 'lock/bad');
-  assert.equal(mark(effect('move_replacement', { target: target('a'), from: { zone: 'battlefield' }, to: { zone: 'graveyards' }, instead: { to: 'exile' } })), 'shift/accent');
+  assert.equal(mark(effect('move_replacement', { affects: { scope: 'target', target: target('a') }, from: { zone: 'battlefield' }, to: { zone: 'graveyards' }, instead: { to: 'exile' } })), 'shift/accent');
   assert.equal(mark(effect('additional_land_plays', { count: '1' })), 'plus/good');
   assert.equal(mark(effect('damage_cant_be_prevented', { kind: 'all' })), 'bolt/bad');
   assert.equal(mark(effect('play_permission', { targets: [target('c')], action: 'play' })), 'play/accent');
