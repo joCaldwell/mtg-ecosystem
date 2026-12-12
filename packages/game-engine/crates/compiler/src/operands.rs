@@ -1478,10 +1478,7 @@ fn player_measure(
             )
         }
         _ => {
-            return Err(operand(
-                "player",
-                format!("filter:{}", fields.join("+")),
-            ));
+            return Err(operand("player", format!("filter:{}", fields.join("+"))));
         }
     };
     let value = player_test_value(&comparison.value, context)?;
