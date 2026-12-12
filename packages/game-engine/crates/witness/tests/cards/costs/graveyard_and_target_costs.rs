@@ -187,3 +187,83 @@ fn equip_qualifiers_and_undaunted_cost_reduction() {
         }
     }
 }
+
+/// CR 113.7a, 118.11, 602.2, 608.2b, 734.1: exile pays before resolution.
+#[test]
+fn battlefield_source_exile() {
+    use mtg_witness::{board_defs, lower};
+    const EFFIGY: &str = r7!("34909cf0-780d-4bc7-9926-9f7625b8f200");
+    const IRONWORKS: &str = r7!("68e1f7e0-a9b3-437f-8086-0c0cb85f2880");
+    run_cases(&[
+        (
+            "return",
+            &[r7!("6f8bf968-0571-4582-8c04-9791e44d5df0")],
+            "any; 0B Nyx Weaver; 0G Grizzly Bears; 0B Swamp; 0B Forest*2",
+            "act 0; t 1; pay 2..=4; chk zone 0=E; settle",
+            "zone 1=H0",
+        ),
+        (
+            "self target",
+            &[r7!("6ff4ff67-ad08-447f-a112-1a071c1474a4")],
+            "any; 0B Hanged Executioner; 0B Plains*4",
+            "act 0; t 0; pay 1..=4; chk stack=1; restore; settle",
+            "stack=0; zone 0=E; inc 0=1",
+        ),
+        (
+            "nonlands",
+            &[r7!("7acd7ef5-0e26-436d-962a-1a391f81c2e8")],
+            "any; 0B Perilous Vault; 0B Forest*5; 1B Grizzly Bears; 2B Sol Ring",
+            "act 0; pay 1..=5; chk zone 0=E; settle",
+            "zone 1=B; zone 6=E; zone 7=E",
+        ),
+        (
+            "keep mana",
+            &[
+                EFFIGY,
+                IRONWORKS,
+                r7!("087f9ad7-e74f-40e2-8102-1ed2925d0418"),
+            ],
+            "any; 0B Brittle Effigy; 0B Krark-Clan Ironworks; 0B Sol Ring; 1B Rest in Peace; 1B Grizzly Bears",
+            "act 0; t 4; mana 1; req; chk offer_objs=1,2; pickc 2; req; restore; finish; req",
+            "stack=0; zone 0=B; tap 0=n; zone 2=E; mana 0=C:2; zone 4=B",
+        ),
+    ]);
+    // CR 601.2g–h: of two mana slots on the same source, only the one
+    // sacrificing another artifact leaves it available for {T} and exile.
+    let mut source = lower(EFFIGY);
+    source.mana_abilities = lower(IRONWORKS).mana_abilities;
+    source
+        .mana_abilities
+        .extend(lower(r7!("6ad8011d-3471-4369-9d68-b264cc027487")).mana_abilities);
+    source.source_labels = None;
+    source.capabilities = source.requirements();
+    let mut g = board_defs([source])
+        .step(TurnStep::PrecombatMain)
+        .battlefield(0, "Brittle Effigy")
+        .battlefield(1, "Grizzly Bears")
+        .battlefield(0, "Sol Ring")
+        .battlefield_n(0, "Forest", 2)
+        .libraries("Forest", 4)
+        .start();
+    exec(
+        &mut g,
+        "act 0; t 1; mana 0; req; chk offer_count=1; restore; pick 0; req; chk offer_objs=2; pickc 2; pay 3,4; settle",
+    );
+    check(&g, "zone 2=G0; zone 0=E; zone 1=E");
+
+    let g = run(
+        &[EFFIGY],
+        "any; 1B Grizzly Bears; 1>0B Brittle Effigy; 0B Forest*4; 1G Island; 1G Mountain; libs Forest*92",
+        "act 1; t 0; pay 2..=5; chk paid=4; chk zone 1=E; restore; settle; req",
+        "zone 0=E; stack=0",
+    );
+    let (sample, map) = super::super::search_projection::sampled_root(&g);
+    let live = g.observe_seat(0);
+    let local = sample.observe_seat(0);
+    let exile = &live.view.players[1].exile;
+    assert_eq!(
+        map.object(&exile[0]).unwrap(),
+        local.view.players[1].exile[1]
+    );
+    assert_eq!(map.mapped_observation(&local).unwrap(), live);
+}

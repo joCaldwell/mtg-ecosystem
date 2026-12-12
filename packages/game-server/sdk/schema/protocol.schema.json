@@ -7039,7 +7039,7 @@
         "type": "string"
       },
       "ChosenCostAction": {
-        "description": "CR 118.1, 701.9, 701.13, 701.20, 701.21, 701.26. Discard and reveal take\nan owned hand card and exile an owned card from its named zone. Return,\ntap and sacrifice take a controlled battlefield permanent; return puts it\ninto its owner's hand (CR 400.3). Written tap also requires it untapped.\nA revealed card stays in its zone (CR 701.20b) and stays revealed until\nthe spell or ability leaves the stack (CR 701.20a).",
+        "description": "CR 118.1, 701.9, 701.13, 701.20, 701.21, 701.26. Discard and reveal take\nan owned hand card and chosen exile takes an owned hand or graveyard card. Return,\ntap and sacrifice take a controlled battlefield permanent; return puts it\ninto its owner's hand (CR 400.3). Written tap also requires it untapped.\nA revealed card stays in its zone (CR 701.20b) and stays revealed until\nthe spell or ability leaves the stack (CR 701.20a).",
         "oneOf": [
           {
             "enum": [
@@ -7656,8 +7656,9 @@
         ]
       },
       "CostCardZone": {
-        "description": "The owned zone an exile cost takes its card from.",
+        "description": "CR 602.2b, 701.13a: battlefield exile takes the controlled source only.",
         "enum": [
+          "battlefield",
           "graveyard",
           "hand"
         ],
@@ -24827,7 +24828,7 @@
         "type": "string"
       },
       "ChosenCostAction": {
-        "description": "CR 118.1, 701.9, 701.13, 701.20, 701.21, 701.26. Discard and reveal take\nan owned hand card and exile an owned card from its named zone. Return,\ntap and sacrifice take a controlled battlefield permanent; return puts it\ninto its owner's hand (CR 400.3). Written tap also requires it untapped.\nA revealed card stays in its zone (CR 701.20b) and stays revealed until\nthe spell or ability leaves the stack (CR 701.20a).",
+        "description": "CR 118.1, 701.9, 701.13, 701.20, 701.21, 701.26. Discard and reveal take\nan owned hand card and chosen exile takes an owned hand or graveyard card. Return,\ntap and sacrifice take a controlled battlefield permanent; return puts it\ninto its owner's hand (CR 400.3). Written tap also requires it untapped.\nA revealed card stays in its zone (CR 701.20b) and stays revealed until\nthe spell or ability leaves the stack (CR 701.20a).",
         "oneOf": [
           {
             "enum": [
@@ -25609,8 +25610,9 @@
         ]
       },
       "CostCardZone": {
-        "description": "The owned zone an exile cost takes its card from.",
+        "description": "CR 602.2b, 701.13a: battlefield exile takes the controlled source only.",
         "enum": [
+          "battlefield",
           "graveyard",
           "hand"
         ],
@@ -43444,7 +43446,7 @@
         "type": "string"
       },
       "ChosenCostAction": {
-        "description": "CR 118.1, 701.9, 701.13, 701.20, 701.21, 701.26. Discard and reveal take\nan owned hand card and exile an owned card from its named zone. Return,\ntap and sacrifice take a controlled battlefield permanent; return puts it\ninto its owner's hand (CR 400.3). Written tap also requires it untapped.\nA revealed card stays in its zone (CR 701.20b) and stays revealed until\nthe spell or ability leaves the stack (CR 701.20a).",
+        "description": "CR 118.1, 701.9, 701.13, 701.20, 701.21, 701.26. Discard and reveal take\nan owned hand card and chosen exile takes an owned hand or graveyard card. Return,\ntap and sacrifice take a controlled battlefield permanent; return puts it\ninto its owner's hand (CR 400.3). Written tap also requires it untapped.\nA revealed card stays in its zone (CR 701.20b) and stays revealed until\nthe spell or ability leaves the stack (CR 701.20a).",
         "oneOf": [
           {
             "enum": [
@@ -44226,8 +44228,9 @@
         ]
       },
       "CostCardZone": {
-        "description": "The owned zone an exile cost takes its card from.",
+        "description": "CR 602.2b, 701.13a: battlefield exile takes the controlled source only.",
         "enum": [
+          "battlefield",
           "graveyard",
           "hand"
         ],

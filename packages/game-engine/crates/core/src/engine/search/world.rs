@@ -598,14 +598,13 @@ impl RootHandleMap {
             object.granted_abilities = grants.into_iter().map(|(_, offered)| offered).collect();
         }
         for player in &mut renamed.view.players {
-            for handle in &mut player.graveyard {
+            for handle in player.graveyard.iter_mut().chain(&mut player.exile) {
                 *handle = rename(handle)?;
             }
         }
-        renamed
-            .view
-            .objects
-            .sort_by(|a, b| a.handle.0.cmp(&b.handle.0));
+        // CR 404.2, 406.3: exile is ordered for display by the viewer's
+        // handles. The graveyard has its own rules order.
+        RulesTxn::order_view_objects(&mut renamed.view);
         let captured = map
             .captured
             .decision
