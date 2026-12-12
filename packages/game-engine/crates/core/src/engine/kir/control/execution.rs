@@ -197,6 +197,23 @@ fn validate_kernel_task(txn: &RulesTxn, task: &Task, depth: usize) -> Result<(),
         {
             Ok(())
         }
+        (Stage::FinishAction { binding }, Node::Perform { .. }) => {
+            // The action itself may already have changed the participant's
+            // counters and characteristics. Authenticate the original actor
+            // and incarnation independently of those mutable facts.
+            txn.validate_fact_identity(&binding.participant)?;
+            let current = task.participant(txn)?;
+            if binding.origin != current.origin
+                || binding.role != current.role
+                || binding.action != current.action
+                || binding.participant.zone != Zone::Battlefield
+                || binding.participant.object != current.participant.object
+                || binding.participant.controller != current.participant.controller
+            {
+                return Err("invalid suspended action".into());
+            }
+            Ok(())
+        }
         (Stage::Run, _) => Ok(()),
         // CR 608.2c: between passes; a capped repeat keeps its remaining count.
         (Stage::Repeat { iteration, more }, Node::Repeat { more: capped, .. })
@@ -474,6 +491,17 @@ fn validate_kernel_task(txn: &RulesTxn, task: &Task, depth: usize) -> Result<(),
 fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
     let (node, block) = txn.node_at(&task)?;
     let node = node.clone();
+    if task.pending_action().is_some() {
+        let completion = Box::new(task.completion(txn)?);
+        let actual = txn.commit(
+            ProposedEvent::CompleteAction { completion },
+            txn.instruction_cause(txn.kernel_root()?, block)?,
+        )?;
+        txn.kernel_results()?.push(InstructionOutcome::Effect {
+            actual: Some(actual),
+        });
+        return txn.return_kernel(task.resume);
+    }
     if let Some((chooser, remaining)) = task.single_pick() {
         let offered =
             txn.is_live(chooser) && remaining.iter().any(|object| txn.current(*object).is_ok());
@@ -807,6 +835,7 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
                 txn.choose_next(task, var, player, remaining, selected, minimum, maximum)?;
             }
             Stage::Run
+            | Stage::FinishAction { .. }
             | Stage::AwaitProcedure
             | Stage::Step(_)
             | Stage::Repeat { .. }
@@ -822,6 +851,17 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
         return Ok(());
     }
     match &node {
+        Node::Perform { actor, .. } => {
+            let binding = Box::new(task.participant(txn)?);
+            let mut body = task
+                .child(0)
+                .with_player(*actor, binding.participant.controller)?;
+            task.stage = Stage::FinishAction { binding };
+            body.resume = txn.save_frame(Frame::Kernel {
+                task: Box::new(task),
+            });
+            txn.install_kernel(body);
+        }
         Node::Seq(nodes) => {
             txn.schedule(task.resume, (0..nodes.len() as u32).map(|i| task.child(i)))?
         }

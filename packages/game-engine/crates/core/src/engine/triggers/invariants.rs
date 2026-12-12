@@ -911,13 +911,19 @@ fn validate_trigger_branch(
         TriggerEventWitness::KeywordAction {
             player,
             action,
+            participant,
             controller_at_match,
             ..
         } => {
             *controller_at_match == controller
                 && txn.state.rules.original_seating.contains(player)
-                && matches!(pattern, EventPattern::PlayerKeywordAction { player: expected, action: printed }
-                        if printed == action && player_in(expected, Some(*player), controller))
+                && matches!(pattern, EventPattern::KeywordAction { subject, action: printed }
+                if printed == action && match (subject,participant.as_deref()) {
+                    (kir::ActionSubject::Player(expected), None)=>player_in(expected,Some(*player),controller),
+                    (kir::ActionSubject::Object(pred), Some(object))=>object.controller==*player
+                        && holds(pred,Some(&frozen(object)),controller,object.object,&identity(object.object)),
+                    _=>false,
+                })
                 && death_controller.is_none()
         }
         // CR 119.9: replay proves the actual gain and its turn count.
@@ -1539,12 +1545,13 @@ fn check_trigger_occurrence(
             TriggerEventWitness::KeywordAction {
                 player,
                 action,
+                participant,
                 member,
                 ..
             },
         ) => {
             return checked_history_occurrence(txn, id, member, *player, |fact| {
-                matches!(fact, HistoryFact::KeywordAction { action: recorded } if recorded == action)
+                matches!(fact, HistoryFact::KeywordAction { action: recorded,completion } if recorded == action && completion.as_ref().map(|c|&c.binding.participant)==participant.as_deref())
             });
         }
         (

@@ -72,7 +72,7 @@ pub enum AttackPlayerTest {
     MostLife,
 }
 
-/// A keyword action a player performs (CR 701.1). Scry is CAP-102.
+/// A completed keyword action (CR 701.1).
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
 )]
@@ -80,6 +80,15 @@ pub enum AttackPlayerTest {
 pub enum KeywordAction {
     /// CR 701.25a.
     Surveil,
+    Explore,
+    Connive,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ActionSubject {
+    Player(PlayerExpr),
+    Object(Pred),
 }
 
 /// One event an ordinary triggered ability triggers on (CR 603.2).
@@ -256,8 +265,8 @@ pub enum EventPattern {
     /// CR 701.25c-d: a player completes a keyword action, once the process
     /// completes even if some or all of it was impossible. An instruction
     /// of 0 is no event.
-    PlayerKeywordAction {
-        player: PlayerExpr,
+    KeywordAction {
+        subject: ActionSubject,
         action: KeywordAction,
     },
     /// CR 603.6c, 603.2: a card moves between zones other than the
@@ -356,6 +365,10 @@ impl EventPattern {
             | Self::Enters { object }
             | Self::Dies { object }
             | Self::BecomesTapped { object, .. }
+            | Self::KeywordAction {
+                subject: ActionSubject::Object(object),
+                ..
+            }
             | Self::TurnedFaceUp { object }
             | Self::Attacks {
                 attacker: object, ..
@@ -405,7 +418,10 @@ impl EventPattern {
             Self::StepBegins { .. }
             | Self::Draws { .. }
             | Self::GainsLife { .. }
-            | Self::PlayerKeywordAction { .. } => {}
+            | Self::KeywordAction {
+                subject: ActionSubject::Player(_),
+                ..
+            } => {}
         }
     }
 
@@ -491,7 +507,7 @@ impl EventPattern {
             | Self::Sacrifices { .. }
             | Self::Discards { .. }
             | Self::Mills { .. }
-            | Self::PlayerKeywordAction { .. }
+            | Self::KeywordAction { .. }
             | Self::LandPlayed { .. }
             | Self::Moves { .. }
             | Self::LeavesBattlefield { .. } => false,
@@ -539,7 +555,7 @@ impl EventPattern {
             Self::Sacrifices { .. } => "sacrifices",
             Self::Discards { .. } => "discards",
             Self::Mills { .. } => "mills",
-            Self::PlayerKeywordAction { .. } => "player_keyword_action",
+            Self::KeywordAction { .. } => "keyword_action",
             Self::LandPlayed { .. } => "land_played",
             Self::Moves { .. } => "moves",
             Self::LeavesBattlefield { .. } => "leaves_battlefield",
@@ -819,6 +835,10 @@ impl EventPattern {
             | Self::CountersPlaced { object, .. }
             | Self::Dies { object }
             | Self::BecomesTapped { object, .. }
+            | Self::KeywordAction {
+                subject: ActionSubject::Object(object),
+                ..
+            }
             | Self::TurnedFaceUp { object }
             | Self::BecomesTarget { object, .. }
             | Self::Sacrifices { object, .. }
@@ -856,7 +876,10 @@ impl EventPattern {
             Self::StepBegins { .. }
             | Self::Draws { .. }
             | Self::GainsLife { .. }
-            | Self::PlayerKeywordAction { .. }
+            | Self::KeywordAction {
+                subject: ActionSubject::Player(_),
+                ..
+            }
             | Self::Grouped { .. }
             | Self::AnyOf { .. } => None,
         }
@@ -1288,6 +1311,11 @@ fn check_event_branches(
         }
         _ => {}
     }
+    if let EventPattern::KeywordAction { subject, action } = pattern
+        && matches!(subject, ActionSubject::Player(_)) != (*action == KeywordAction::Surveil)
+    {
+        return Err(KirError::Scope("keyword action subject".into()));
+    }
     let players: &[&PlayerExpr] = match pattern {
         EventPattern::Cast { caster, .. } => &[caster],
         EventPattern::Copy { copier, .. } => &[copier],
@@ -1303,7 +1331,10 @@ fn check_event_branches(
         | EventPattern::Sacrifices { player, .. }
         | EventPattern::Discards { player, .. }
         | EventPattern::Mills { player, .. }
-        | EventPattern::PlayerKeywordAction { player, .. }
+        | EventPattern::KeywordAction {
+            subject: ActionSubject::Player(player),
+            ..
+        }
         | EventPattern::LandPlayed { player, .. } => &[player],
         EventPattern::BecomesTarget { by, .. } => &[by],
         EventPattern::CountersPlaced {

@@ -164,9 +164,10 @@ impl SampledWorldProjection {
                     amount: amount.clone(),
                 },
                 ProjectedHistoryFact::Drew {} => HistoryFact::Drew {},
-                ProjectedHistoryFact::KeywordAction { action } => {
-                    HistoryFact::KeywordAction { action: *action }
-                }
+                ProjectedHistoryFact::KeywordAction { action } => HistoryFact::KeywordAction {
+                    action: *action,
+                    completion: None,
+                },
                 ProjectedHistoryFact::Discarded { cycled } => {
                     HistoryFact::Discarded { cycled: *cycled }
                 }
@@ -501,7 +502,7 @@ fn project_sampled_world(
                 amount: amount.clone(),
             },
             HistoryFact::Drew {} => ProjectedHistoryFact::Drew {},
-            HistoryFact::KeywordAction { action } => {
+            HistoryFact::KeywordAction { action, .. } => {
                 ProjectedHistoryFact::KeywordAction { action: *action }
             }
             HistoryFact::Discarded { cycled } => {

@@ -958,6 +958,8 @@ pub enum TriggerEventWitness {
     KeywordAction {
         player: PlayerId,
         action: mtg_contracts::kir::KeywordAction,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        participant: Option<Box<ObjectBefore>>,
         controller_at_match: PlayerId,
         member: EventId,
     },
@@ -1273,10 +1275,10 @@ impl TriggerEventWitness {
             | Self::BlockedByCreature { blocker: o, .. }
             | Self::PermanentDamaged { recipient: o, .. } => Some(o.object),
             Self::Discarded { movement, .. } => Some(movement.previous),
+            Self::KeywordAction { participant, .. } => participant.as_ref().map(|p| p.object),
             Self::LandPlayed { movement, .. } => Some(movement.successor),
             Self::LifeGained { .. }
             | Self::Milled { .. }
-            | Self::KeywordAction { .. }
             | Self::Grouped { .. }
             | Self::AttackDeclared { .. }
             | Self::StepBegan { .. }
@@ -1433,6 +1435,7 @@ impl TriggerEventWitness {
 
     fn bound_facts(&self) -> Option<&ObjectBefore> {
         match self {
+            Self::KeywordAction { participant, .. } => participant.as_deref(),
             Self::CounterChanged { holder, .. } => Some(holder),
             Self::ManaProduced { .. } => self.object_evidence(EventObjectRole::ManaProducer)?.facts,
             Self::Entered { entrant, .. } => Some(entrant),

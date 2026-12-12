@@ -1702,6 +1702,14 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
             reads_only(s, &["each", "effects", "processing"])?;
             for_each::lower(cx, &e.each, &e.effects)
         }
+        E::Explore(e) => {
+            reads_only(s, &["what", "times"])?;
+            keyword_actions::explore(cx, &e.what, e.times.as_deref())
+        }
+        E::Connive(e) => {
+            reads_only(s, &["what", "amount"])?;
+            keyword_actions::connive(cx, &e.what, e.amount.as_deref())
+        }
         E::Variant76(e) if e.effect == ast::EffectVariant76Effect::Support => {
             reads_only(s, &["amount"])?;
             keyword_actions::support(cx, &e.amount)
@@ -1962,8 +1970,6 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         | E::Blight(_)
         | E::Amass(_)
         | E::Variant76(_)
-        | E::Explore(_)
-        | E::Connive(_)
         | E::ShufflePile(_)
         | E::SeparatePiles(_)
         | E::ChoosePile(_)

@@ -325,6 +325,9 @@ fn facts(
             objects.extend(target.and_then(AttachmentHost::object));
         }
         match event {
+            ProposedEvent::CompleteAction { completion } => {
+                players.insert(completion.binding.participant.controller);
+            }
             ProposedEvent::Mill {
                 player,
                 cards: looked,

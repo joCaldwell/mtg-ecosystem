@@ -465,6 +465,20 @@ fn apply_occurrence_leaf(
     }
 
     let actual = match proposed {
+        ProposedEvent::CompleteAction { completion } => {
+            let Frame::Kernel { task } = &_txn.state.rules.frame else {
+                return Err("keyword action outside kernel".into());
+            };
+            if task.completion(_txn)? != **completion {
+                return Err("unbound keyword action completion".into());
+            }
+            EventFacts {
+                player: Some(completion.binding.participant.controller),
+                keyword_action: Some(completion.binding.action),
+                completion: Some(completion.clone()),
+                ..Default::default()
+            }
+        }
         ProposedEvent::Mill {
             player,
             count,
@@ -604,7 +618,14 @@ fn apply_occurrence_leaf(
             }
             let effect = matches!(authority, BatchAuthority::PlaceCounters);
             _txn.place_counters(*object, counters, effect, entry_state)?;
-            EventFacts::default()
+            let placement_action = match &_txn.state.rules.frame {
+                Frame::CounterPlacement { transaction } => transaction.action.clone(),
+                _ => None,
+            };
+            EventFacts {
+                placement_action,
+                ..Default::default()
+            }
         }
         ProposedEvent::PayCounterCost { object, cost } => {
             if !matches!(authority, BatchAuthority::BoundPayment(_)) {

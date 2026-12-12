@@ -504,6 +504,14 @@ pub enum InspectVisibility {
 pub enum Node {
     Do(Verb),
     Seq(Vec<Node>),
+    /// CR 701.44, 701.50: bind the participant's controller while carrying
+    /// out the body, then publish its completion even if no step succeeded.
+    Perform {
+        actor: u32,
+        object: Ref,
+        action: KeywordAction,
+        body: Box<Node>,
+    },
     If {
         condition: Cond,
         then: Box<Node>,
@@ -675,6 +683,7 @@ macro_rules! node_children {
             | Node::UnlessPays { node, .. }
             | Node::IfPays { node, .. }
             | Node::ForEach { body: node, .. }
+            | Node::Perform { body: node, .. }
             | Node::Inspect { body: node, .. }
             | Node::Repeat { body: node, .. } => visit(node)?,
             Node::Delayed { program, .. } | Node::Reflexive { program, .. } => {
@@ -822,6 +831,7 @@ impl Node {
             } if index > 0 => options.get(index as usize - 1),
             Self::ForEach { body, .. }
             | Self::Choose { body, .. }
+            | Self::Perform { body, .. }
             | Self::Inspect { body, .. }
             | Self::Optional { node: body, .. }
             | Self::UnlessPays { node: body, .. }
@@ -1005,6 +1015,7 @@ impl Node {
             | Self::If { .. }
             | Self::ForEach { .. }
             | Self::Choose { .. }
+            | Self::Perform { .. }
             | Self::Inspect { .. }
             | Self::UnlessPays { .. }
             | Self::IfPays { .. }

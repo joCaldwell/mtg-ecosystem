@@ -640,6 +640,7 @@ struct Walk<'a, 'e> {
     /// Variables bound by enclosing `ForEach`/`Choose` nodes, with their kind.
     bound: Vec<(u32, RefKind)>,
     bound_reads: BTreeSet<u32>,
+    action: Option<(u32, Ref)>,
     /// When scanning, every reference read ([`member_amount`]).
     reads: BTreeSet<Ref>,
     /// When scanning a part amount, the reads that can be absent
@@ -889,6 +890,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             event_reads: None,
             bound: vec![],
             bound_reads: BTreeSet::new(),
+            action: None,
             reads: BTreeSet::new(),
             absent_reads: None,
             player_group: None,
@@ -920,6 +922,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             event_reads: None,
             bound: vec![],
             bound_reads: BTreeSet::new(),
+            action: None,
             reads: BTreeSet::new(),
             absent_reads: None,
             player_group: None,
@@ -2685,6 +2688,34 @@ impl<'a, 'e> Walk<'a, 'e> {
                 }
                 Ok(())
             }
+            Node::Perform {
+                actor,
+                object,
+                action,
+                body,
+            } => {
+                if *action == KeywordAction::Surveil
+                    || !matches!(
+                        object,
+                        Ref::Source
+                            | Ref::EventObject {
+                                role: EventObjectRole::Entered
+                            }
+                    )
+                {
+                    return unaudited("keyword action participant");
+                }
+                self.expect(object, &[RefKind::Object], "keyword action object")?;
+                if self.action.is_some() {
+                    return unaudited("nested keyword action");
+                }
+                self.bind(*actor, RefKind::Player)?;
+                self.action = Some((*actor, object.clone()));
+                let result = self.nested(body, false);
+                self.action = None;
+                self.bound.pop();
+                result
+            }
             Node::Inspect {
                 var,
                 viewer,
@@ -2700,8 +2731,10 @@ impl<'a, 'e> Walk<'a, 'e> {
                 }
                 // The inspected player is the controller or an announced
                 // target, or the owner of one (CR 115.1, 608.2c).
+                let actor = self.action.as_ref().map(|(id, _)| *id);
                 let inspected = |player: &PlayerExpr| {
                     player.is_you()
+                        || matches!(player, PlayerExpr::Is { who: Ref::BoundVar { id } } if Some(*id) == actor)
                         || player.target_slot().is_some()
                         || matches!(
                             player,
@@ -4224,6 +4257,7 @@ fn visit_verbs_in<'a>(node: &'a Node, enter_triggers: bool, visit: &mut impl FnM
         }
         Node::ForEach { body, .. }
         | Node::Choose { body, .. }
+        | Node::Perform { body, .. }
         | Node::Inspect { body, .. }
         | Node::Repeat { body, .. } => visit_verbs_in(body, enter_triggers, visit),
         Node::Delayed { program, .. } | Node::Reflexive { program, .. } if enter_triggers => {

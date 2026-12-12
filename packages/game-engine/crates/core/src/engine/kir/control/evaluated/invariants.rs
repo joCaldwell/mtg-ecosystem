@@ -332,6 +332,10 @@ fn step_order(txn: &RulesTxn, task: &Task) -> Result<Vec<(u32, u32)>, String> {
     if let Stage::Repeat { iteration, .. } = task.stage {
         order.extend([(0, iteration), (u32::MAX, 0)]);
     }
+    // A completion follows every descendant of this action.
+    if matches!(task.stage, Stage::FinishAction { .. }) {
+        order.push((u32::MAX, 0));
+    }
     Ok(order)
 }
 
@@ -502,6 +506,10 @@ fn validate_step_address(txn: &RulesTxn, task: &Task) -> Result<(), String> {
                     return Err("invalid payment X binding".into());
                 }
                 scope.insert(*var, kir::RefKind::Number);
+            }
+            Node::Perform { actor, .. } => {
+                task.action_parent(txn)?.ok_or("unbound keyword action")?;
+                scope.insert(*actor, kir::RefKind::Player);
             }
             Node::Inspect { var, source, .. } => {
                 scope.insert(*var, kir::RefKind::Inspected);

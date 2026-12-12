@@ -245,3 +245,143 @@ fn fighter(cx: &mut StepCx<'_>, object: &ast::ObjectRef) -> Result<kir::Ref, Fai
         _ => Err(step("fight", "participant")),
     }
 }
+
+/// CR 701.44a–c: reveal in place. With no land (even an empty library)
+/// the permanent gets its counter before the optional graveyard move.
+pub(super) fn explore(
+    cx: &mut StepCx<'_>,
+    what: &ast::ObjectRef,
+    times: Option<&ast::Amount>,
+) -> Result<Instruction, Failure> {
+    use kir::{Cond, Destination, InspectSource, InspectVisibility, Node};
+    let object = pilot_object(cx, what)?;
+    let acting = cx.vars.bind();
+    let actor = acting.id();
+    let viewer = PlayerExpr::Is {
+        who: Ref::BoundVar { id: actor },
+    };
+    let var = cx.vars.bind().id();
+    let shown = |filter| SetExpr::Revealed {
+        var,
+        filter,
+        except: None,
+    };
+    let land = shown(Pred(vec![Atom::Type {
+        kind: CardKind::Land,
+    }]));
+    let other = shown(Pred::default());
+    let body = Node::Inspect {
+        var,
+        viewer: viewer.clone(),
+        visibility: InspectVisibility::Public,
+        source: InspectSource::LibraryTop {
+            player: viewer.clone(),
+            count: 1,
+            until: None,
+        },
+        body: Box::new(Node::If {
+            condition: Cond::Exists { set: land.clone() },
+            then: Box::new(Node::Do(Verb::Move {
+                what: land,
+                to: Destination::OwnerHand,
+            })),
+            otherwise: Some(Box::new(Node::Seq(vec![
+                Node::Do(Verb::put_counters(
+                    SetExpr::One {
+                        object: object.clone(),
+                    },
+                    kir::CounterKind::PlusOnePlusOne,
+                    Amount::fixed(1),
+                )),
+                Node::Optional {
+                    chooser: viewer,
+                    node: Box::new(Node::Do(Verb::Move {
+                        what: other,
+                        to: Destination::OwnerGraveyard,
+                    })),
+                },
+            ]))),
+        }),
+    };
+    let once = Node::Perform {
+        actor,
+        object,
+        action: kir::KeywordAction::Explore,
+        body: Box::new(body),
+    };
+    let node = match times {
+        None => once,
+        Some(n) => {
+            let n = crate::operands::fixed_count(n)
+                .filter(|n| *n > 0)
+                .ok_or_else(|| step("explore", "times"))?;
+            Node::Seq(vec![once; n as usize])
+        }
+    };
+    Ok(Instruction::Kernel {
+        source_block: cx.source_block,
+        node,
+    })
+}
+
+/// CR 701.50: count the nonlands actually discarded by this action.
+pub(super) fn connive(
+    cx: &mut StepCx<'_>,
+    what: &ast::ObjectRef,
+    count: Option<&ast::Amount>,
+) -> Result<Instruction, Failure> {
+    use kir::Node;
+    let object = pilot_object(cx, what)?;
+    let acting = cx.vars.bind();
+    let actor = acting.id();
+    let player = PlayerExpr::Is {
+        who: Ref::BoundVar { id: actor },
+    };
+    let amount = match count {
+        None => Amount::fixed(1),
+        Some(n) => Amount::fixed(
+            crate::operands::fixed_count(n).ok_or_else(|| step("connive", "amount"))? as i64,
+        ),
+    };
+    let body = Node::Seq(vec![
+        Node::Do(Verb::Draw {
+            player: player.clone(),
+            amount: amount.clone(),
+        }),
+        Node::Do(Verb::Discard {
+            player,
+            amount: Some(amount.clone()),
+            random: false,
+            what: None,
+        }),
+        Node::Do(Verb::put_counters(
+            SetExpr::One {
+                object: object.clone(),
+            },
+            kir::CounterKind::PlusOnePlusOne,
+            Amount::Count {
+                set: SetExpr::Result {
+                    step: 1,
+                    filter: Pred(vec![Atom::NotType {
+                        kind: CardKind::Land,
+                    }]),
+                    destination: None,
+                },
+            },
+        )),
+    ]);
+    let node = if amount == Amount::fixed(0) {
+        Node::Seq(vec![])
+    } else {
+        Node::Perform {
+            actor,
+            object,
+            action: kir::KeywordAction::Connive,
+            body: Box::new(body),
+        }
+    };
+    Ok(Instruction::Kernel {
+        source_block: cx.source_block,
+        node,
+    })
+}

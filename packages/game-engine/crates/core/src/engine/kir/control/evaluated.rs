@@ -21,14 +21,6 @@ mod random_choice;
 mod search;
 pub(super) use search::SearchProgress;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct StepInstance {
-    stack: StackId,
-    instruction: u32,
-    path: Vec<u32>,
-    iterations: Vec<u32>,
-}
-
 type StepKey = (Vec<u32>, Vec<u32>);
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -166,6 +158,8 @@ pub(super) enum StepProgress {
     /// read once at first read. Existing counters (CR 701.34a) are one part
     /// and can also go to players.
     Counters {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        action: Option<Box<ActionBinding>>,
         amounts: Vec<Quantity>,
         recipients: Vec<Vec<ObjectId>>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]

@@ -1321,6 +1321,7 @@ fn begin_kernel_counters(
 ) -> Result<(), String> {
     let cause = txn.instruction_cause(txn.kernel_root()?, block)?;
     task.stage = Stage::Step(StepProgress::Counters {
+        action: task.action_parent(txn)?.cloned().map(Box::new),
         amounts,
         recipients,
         players: vec![],
@@ -1368,6 +1369,7 @@ fn begin_existing_counters(
 ) -> Result<(), String> {
     let cause = txn.instruction_cause(txn.kernel_root()?, block)?;
     task.stage = Stage::Step(StepProgress::Counters {
+        action: None,
         amounts: vec![amount.clone()],
         recipients: vec![objects.clone()],
         players: players.clone(),
@@ -1458,6 +1460,7 @@ fn validate_kernel_counters(
         return Err("missing kernel counter task".into());
     };
     let Stage::Step(StepProgress::Counters {
+        action,
         amounts,
         recipients,
         players,
@@ -1470,6 +1473,16 @@ fn validate_kernel_counters(
         || amounts.iter().any(|amount| *amount < Quantity::zero())
     {
         return Err("kernel counter placement differs from its step".into());
+    }
+    if tx.action != *action
+        || action.as_deref() != task.action_parent(txn)?
+        || action.as_ref().is_some_and(|binding| {
+            tx.members
+                .iter()
+                .any(|m| m.object != binding.participant.object)
+        })
+    {
+        return Err("counter placement participant mismatch".into());
     }
     let parts = match node.verb().and_then(Verb::evaluated) {
         Some((_, Evaluated::Counters { parts }))

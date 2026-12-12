@@ -284,6 +284,7 @@ pub enum Facet {
     KeywordAction {
         player: PlayerId,
         action: mtg_contracts::kir::KeywordAction,
+        completion: Option<Box<CompletedAction>>,
     },
     DrawInstruction {
         player: PlayerId,
@@ -749,6 +750,9 @@ fn committed_counter_changes(
         .transpose()?
         .unwrap_or_default();
     let putter = match cause {
+        BatchCause::Instruction { .. } if let Some(binding) = &outcome.placement_action => {
+            Some(binding.participant.controller)
+        }
         BatchCause::Instruction { player, .. }
         | BatchCause::AbilityActivation { player, .. }
         | BatchCause::Payment { player, .. }
@@ -1234,6 +1238,7 @@ fn occurrence_actuals(
         members.push(vec![Facet::KeywordAction {
             player: *player,
             action: *action,
+            completion: occurrence.actual.completion.clone(),
         }]);
     }
     if let ProposedEvent::DrawInstruction { player, amount } = &occurrence.proposed {
@@ -1380,7 +1385,14 @@ fn counter_placement_route(
             ProposedEvent::PutCounters { object, counters },
             CounterHolder::Object { object: holder, .. },
         ) if *object == holder && counters.iter().any(|row| row.counter == change.counter) => {
-            (Route::Instruction, *player)
+            if let Some(binding) = &occurrence.actual.placement_action {
+                if binding.participant.object != holder {
+                    return Err("keyword action placed on another object".into());
+                }
+                (Route::Instruction, binding.participant.controller)
+            } else {
+                (Route::Instruction, *player)
+            }
         }
         (
             BatchCause::Instruction { player, .. },
@@ -1655,10 +1667,19 @@ fn reduce_history<'a>(
         {
             push(*player, HistoryFact::Drew {});
         }
-        if let Some(Facet::KeywordAction { player, action }) =
-            actual.facet(FacetKind::KeywordAction)
+        if let Some(Facet::KeywordAction {
+            player,
+            action,
+            completion,
+        }) = actual.facet(FacetKind::KeywordAction)
         {
-            push(*player, HistoryFact::KeywordAction { action: *action });
+            push(
+                *player,
+                HistoryFact::KeywordAction {
+                    action: *action,
+                    completion: completion.clone(),
+                },
+            );
         }
         if let Some(Facet::Damage {
             kind,
@@ -2037,6 +2058,10 @@ fn publish_actuals(
                     HistoryFact::CountersPlaced {
                         change: Box::new(change.clone()),
                         holder: holder.clone(),
+                        action: match &before.state.rules.frame {
+                            Frame::CounterPlacement { transaction } => transaction.action.clone(),
+                            _ => None,
+                        },
                         route,
                     },
                 );

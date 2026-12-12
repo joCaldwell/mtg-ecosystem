@@ -26,6 +26,45 @@ fn object_keyword_actions() {
             "pt 4=3/3; pt 5=3/3; hand 0=1",
         ),
         (
+            "explore shows the nonland until the choice and completes once",
+            &[
+                record!("52714c3c-6821-44dd-88ba-813554df9914"),
+                record!("d80562c2-cf90-43a4-9721-28da40fdfeed"),
+            ],
+            "any; 0H Grizzly Bears; 0B Forest*2; 0B Path of Discovery; 0B Wildgrowth Walker; libs Grizzly Bears*8",
+            "cast 0; pay 1,2; choice; chk reason=0:OptionalEffect; chk ctr 0:+1=1; recover; opt y; settle",
+            "gy 0=1; ctr 4:+1=1; life 0=43",
+        ),
+        (
+            "the explorer's new controller reveals and places, not the Path controller",
+            &[
+                record!("52714c3c-6821-44dd-88ba-813554df9914"),
+                record!("634d6357-af76-4e25-8c63-81522bc726f5"),
+                record!("fb084141-cb80-479e-b5d4-114c1f31eb6c"),
+            ],
+            "any; 0H Grizzly Bears; 0B Forest*2; 0B Path of Discovery; 0B Generous Patron; 1H Turn Against; 1B Mountain*5; libs Grizzly Bears*8",
+            "cast 0; pay 1,2; pass 5; cast 5; t 0; pay 6..=10; choice; chk reason=1:OptionalEffect; recover; opt y; settle",
+            "ctrl 0=1; ctr 0:+1=1; gy 1=2; hand 0=0",
+        ),
+        (
+            "an absent explorer completes using its last battlefield appearance",
+            &[
+                record!("52714c3c-6821-44dd-88ba-813554df9914"),
+                record!("d80562c2-cf90-43a4-9721-28da40fdfeed"),
+                record!("837182db-1bf3-4a2c-bd01-1af9d9873561"),
+            ],
+            "any; 0H Grizzly Bears; 0B Forest*2; 0B Path of Discovery; 0B Wildgrowth Walker; 0H Unsummon; 0B Island; libs Forest*8",
+            "cast 0; pay 1,2; pass 4; req; cast 5; t 0; pay 6; settle; recover",
+            "zone 0=H0; hand 0=2; ctr 4:+1=1; life 0=43",
+        ),
+        (
+            "connive counts the committed nonland discard",
+            &[record!("838c4831-7d5c-4025-92b3-46eee59d6b34")],
+            "any; 0H Raffine's Informant; 0H Grizzly Bears; 0B Plains*2; libs Forest*8",
+            "cast 0; pay 2,3; choice; chk reason=0:ResolveDiscard; recover; pickc 1; settle",
+            "ctr 0:+1=1; zone 1=G0; hand 0=1",
+        ),
+        (
             "double reads each prior balance before the batch",
             &[
                 record!("7bd36106-04fe-481f-b16e-e076dcbb183b"),
@@ -247,7 +286,7 @@ fn proliferate_permanent_player_poison_loss_and_contagion_engine_double_pass() {
     for kind in ["poison", "energy"] {
         assert!(g.state.rules.history.records.iter().any(|r| matches!(
             &r.fact,
-            mtg_core::HistoryFact::CountersPlaced { change, route, holder: None }
+            mtg_core::HistoryFact::CountersPlaced { change, route, holder: None, action: None }
             if change.holder == (CounterHolder::Player { player: PlayerId(1) })
                 && change.placed_by == [PlayerId(0)] && change.delta() == 1.into()
                 && matches!(&change.counter, mtg_contracts::kir::CounterKind::Named { name } if name == kind)

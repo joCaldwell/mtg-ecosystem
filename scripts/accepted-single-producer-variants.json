@@ -15,6 +15,5 @@
  {"variant": "Destination::ExileLinkedToSource", "item": "CAP-97"},
  {"variant": "Atom::SourceChosenCreatureType", "item": "CAP-98"},
  {"variant": "EventPattern::Activates", "item": "CAP-101"},
- {"variant": "EventPattern::Mills", "item": "CAP-101"},
- {"variant": "EventPattern::PlayerKeywordAction", "item": "CAP-101"}
+ {"variant": "EventPattern::Mills", "item": "CAP-101"}
 ]

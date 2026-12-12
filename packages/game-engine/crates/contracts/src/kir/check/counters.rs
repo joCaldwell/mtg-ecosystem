@@ -31,6 +31,11 @@ impl VerbDesc for Counters {
             // CR 122.6, 608.2c: each clause is one part; a repeated
             // (recipients, kind) pair is one clause written twice.
             Verb::PutCounters { parts } => {
+                if let Some((_, participant)) = &walk.action
+                    && !matches!(parts.as_slice(), [CounterPart { on:SetExpr::One{object}, counter:CounterKind::PlusOnePlusOne, .. }] if object == participant)
+                {
+                    return unaudited("unrelated keyword action placement");
+                }
                 if parts.is_empty() {
                     return kind("empty counter parts");
                 }

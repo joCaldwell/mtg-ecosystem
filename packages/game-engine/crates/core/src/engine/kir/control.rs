@@ -217,6 +217,9 @@ enum Stage {
     #[default]
     Run,
     AwaitProcedure,
+    FinishAction {
+        binding: Box<ActionBinding>,
+    },
     Complete {
         outcomes: Vec<InstructionOutcome>,
         results: StepResults,
@@ -328,6 +331,102 @@ where
 }
 
 impl Task {
+    fn participant(&self, txn: &RulesTxn) -> Result<ActionBinding, String> {
+        let (Node::Perform { object, action, .. }, _) = txn.node_at(self)? else {
+            return Err("missing keyword action node".into());
+        };
+        let entry = txn.entry(txn.kernel_root()?.stack_id)?;
+        let participant = match object {
+            Ref::Source => txn.source_facts(entry)?,
+            Ref::EventObject { role } => entry
+                .kind
+                .event_binding()?
+                .measured_object(txn, *role)
+                .ok_or("missing action participant")?,
+            _ => return Err("unsupported action participant".into()),
+        };
+        if participant.zone != Zone::Battlefield {
+            return Err("keyword action requires battlefield facts".into());
+        }
+        Ok(ActionBinding {
+            origin: txn.step_instance(self)?,
+            action: *action,
+            role: object.clone(),
+            participant,
+        })
+    }
+
+    pub(in crate::engine) fn pending_action(&self) -> Option<&ActionBinding> {
+        match &self.stage {
+            Stage::FinishAction { binding } => Some(binding),
+            _ => None,
+        }
+    }
+
+    pub(in crate::engine) fn completion(&self, txn: &RulesTxn) -> Result<CompletedAction, String> {
+        let binding = self
+            .pending_action()
+            .ok_or("missing pending keyword action")?;
+        let placements = txn
+            .state
+            .rules
+            .history
+            .records
+            .iter()
+            .filter_map(|record| match (&record.id, &record.fact) {
+                (
+                    history_query::HistoryId::Actual(id),
+                    history_query::HistoryFact::CountersPlaced {
+                        action: Some(parent),
+                        ..
+                    },
+                ) if parent.as_ref() == binding => Some(id.clone()),
+                _ => None,
+            })
+            .collect();
+        Ok(CompletedAction {
+            binding: binding.clone(),
+            placements,
+        })
+    }
+
+    /// The suspended parent proves the exact action and actor of this child.
+    fn action_parent<'a>(&self, txn: &'a RulesTxn) -> Result<Option<&'a ActionBinding>, String> {
+        let mut parent = self.clone();
+        parent.path.clear();
+        for &index in &self.path {
+            if let (Node::Perform { actor, .. }, _) = txn.node_at(&parent)? {
+                let origin = txn.step_instance(&parent)?;
+                let binding = txn
+                    .state
+                    .rules
+                    .frames
+                    .iter()
+                    .find_map(|frame| match frame {
+                        Frame::Kernel { task } => {
+                            task.pending_action().filter(|b| b.origin == origin)
+                        }
+                        _ => None,
+                    })
+                    .ok_or("missing suspended keyword action")?;
+                if bound_player(self, *actor)? != binding.participant.controller {
+                    return Err("keyword action actor mismatch".into());
+                }
+                return Ok(Some(binding));
+            }
+            parent.path.push(index);
+        }
+        Ok(None)
+    }
+
+    pub(in crate::engine) fn placement_action(&self) -> Option<&ActionBinding> {
+        if let Stage::Step(StepProgress::Counters { action, .. }) = &self.stage {
+            action.as_deref()
+        } else {
+            None
+        }
+    }
+
     /// The node address this task performs in its root instruction
     /// (`Node::at`); a durable result records it as its origin.
     pub(in crate::engine) fn path(&self) -> &[u32] {
@@ -471,6 +570,7 @@ impl Task {
             Stage::Step(StepProgress::Plays { ref play }) => Some(play.chooser),
             Stage::Step(StepProgress::Moves { controller, .. }) => controller,
             Stage::Run
+            | Stage::FinishAction { .. }
             | Stage::AwaitProcedure
             | Stage::Complete { .. }
             | Stage::Step(_)

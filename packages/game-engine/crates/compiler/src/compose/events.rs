@@ -138,6 +138,10 @@ pub(super) fn typed_fields(trigger: &ast::Trigger) -> Result<(), Failure> {
             reads(&["what"])?;
             object(&dies.what)?;
         }
+        T::Variant34(action) => {
+            reads(&["what"])?;
+            object(&action.what)?;
+        }
         T::Variant25(tapped) => {
             reads(&["what"])?;
             object(&tapped.what)?;
@@ -1113,7 +1117,21 @@ pub(super) fn pattern(
                 card: lower_event_filter(&filter)?,
             }))
         }),
-        // CR 701.25c-d: "[player] surveils". Scry is CAP-102.
+        T::Variant34(done) => tiers(None, Err(unbound()), &|| {
+            if !only(trigger, &["what"]) {
+                return Ok(None);
+            }
+            let action = match done.trigger {
+                ast::TriggerVariant34Trigger::Explores => kir::KeywordAction::Explore,
+                ast::TriggerVariant34Trigger::Connives => kir::KeywordAction::Connive,
+                _ => return Ok(None),
+            };
+            Ok(Some(EventPattern::KeywordAction {
+                subject: kir::ActionSubject::Object(subject(card, &done.what)?),
+                action,
+            }))
+        }),
+        // CR 701.25c-d: "[player] surveils".
         T::Variant50(surveil) if surveil.trigger == ast::TriggerVariant50Trigger::Surveils => {
             tiers(None, Err(unbound()), &|| {
                 if let Some(field) = trigger.first_unread_field(&["who"]) {
@@ -1121,8 +1139,8 @@ pub(super) fn pattern(
                 }
                 let player =
                     player_match(&surveil.who).ok_or_else(|| trigger_field(name, "who"))?;
-                Ok(Some(EventPattern::PlayerKeywordAction {
-                    player,
+                Ok(Some(EventPattern::KeywordAction {
+                    subject: kir::ActionSubject::Player(player),
                     action: kir::KeywordAction::Surveil,
                 }))
             })

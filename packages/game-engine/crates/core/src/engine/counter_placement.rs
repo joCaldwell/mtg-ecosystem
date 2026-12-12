@@ -24,6 +24,8 @@ struct PlayerCounterPlacement {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CounterPlacementTransaction {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action: Option<Box<ActionBinding>>,
     pub members: Vec<CounterPlacementMember>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     players: Vec<PlayerCounterPlacement>,
@@ -484,7 +486,12 @@ fn begin_counter_transaction(
     cause: BatchCause,
     kernel: Option<FrameLink>,
 ) -> Result<(), String> {
+    let action = match kernel.map(|k| txn.saved_frame(k)).transpose()? {
+        Some(Frame::Kernel { task }) => task.placement_action().cloned().map(Box::new),
+        _ => None,
+    };
     let transaction = CounterPlacementTransaction {
+        action,
         members,
         players,
         cause,
@@ -803,6 +810,9 @@ fn validate_counter_allocations(
             return Err("kernel counter placement outside its invocation".into());
         }
         return txn.validate_kernel_counters(tx, kernel);
+    }
+    if tx.action.is_some() {
+        return Err("action placement outside kernel".into());
     }
     let block = match txn.counter_instruction(frame)? {
         kernel!(GiveCounters { player, counter, amount: fixed!(amount) } @ source_block) => {

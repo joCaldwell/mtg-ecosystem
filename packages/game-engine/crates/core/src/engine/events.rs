@@ -1,5 +1,34 @@
 use super::*;
 mod batch;
+
+/// Address of a single execution, including any surrounding repetition.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, PartialOrd, Ord)]
+#[serde(deny_unknown_fields)]
+pub struct StepInstance {
+    pub stack: StackId,
+    pub instruction: u32,
+    pub path: Vec<u32>,
+    pub iterations: Vec<u32>,
+}
+
+/// CR 608.2h, 701.44c, 701.50b: the actor and participant are fixed
+/// together before the action begins, even if the object has left.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ActionBinding {
+    pub origin: StepInstance,
+    pub action: mtg_contracts::kir::KeywordAction,
+    pub role: mtg_contracts::kir::Ref,
+    pub participant: ObjectBefore,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CompletedAction {
+    pub binding: ActionBinding,
+    pub placements: Vec<EventId>,
+}
+
 mod occurrence;
 
 /// CR 400.6, 616.1: the same member and prior state are used in validation
@@ -697,6 +726,10 @@ fn access(
             let keys = BTreeSet::from([FactKey::PlayerCounters(*player)]);
             (keys.clone(), keys)
         }
+        ProposedEvent::CompleteAction { completion } => (
+            BTreeSet::from([FactKey::Object(completion.binding.participant.object.card)]),
+            BTreeSet::new(),
+        ),
         ProposedEvent::PutCounters { object, .. }
         | ProposedEvent::PayCounterCost { object, .. }
         | ProposedEvent::RemoveCounters { object, .. } => {

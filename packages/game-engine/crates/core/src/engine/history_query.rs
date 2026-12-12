@@ -118,6 +118,8 @@ pub enum HistoryFact {
         change: Box<CounterChange>,
         holder: Option<Box<ObjectBefore>>,
         route: CounterPlacementRoute,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        action: Option<Box<ActionBinding>>,
     },
     /// CR 701.21a: the record's player sacrificed this permanent. It shares
     /// its actual with the departure's `Moved` row and its appearance.
@@ -127,6 +129,8 @@ pub enum HistoryFact {
     /// CR 701.25c-d: the record's player completed this keyword action.
     KeywordAction {
         action: mtg_contracts::kir::KeywordAction,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        completion: Option<Box<CompletedAction>>,
     },
 }
 
@@ -658,6 +662,8 @@ fn validate_history(txn: &RulesTxn) -> Result<(), String> {
     let mut seen = BTreeSet::new();
     let mut casts = BTreeMap::new();
     let mut counter_placements = BTreeMap::new();
+    let mut completed = BTreeSet::new();
+    let mut action_placements = BTreeMap::new();
     let mut carriers = BTreeSet::new();
     let mut departures = BTreeMap::new();
     for record in history.records.iter() {
@@ -839,12 +845,61 @@ fn validate_history(txn: &RulesTxn) -> Result<(), String> {
                     HistoryFact::Drew {} => 3,
                     HistoryFact::Discarded { .. } => 4,
                     HistoryFact::CreatedToken {} => 5,
-                    HistoryFact::KeywordAction { .. } => 7,
+                    HistoryFact::KeywordAction { action, completion } => {
+                        if let Some(done) = completion {
+                            let binding = &done.binding;
+                            let object = &binding.participant;
+                            txn.validate_fact_identity(object)?;
+                            let placed = action_placements.remove(&binding.origin);
+                            if binding.action != *action
+                                || *action == mtg_contracts::kir::KeywordAction::Surveil
+                                || !matches!(
+                                    binding.role,
+                                    Ref::Source
+                                        | Ref::EventObject {
+                                            role: mtg_contracts::kir::EventObjectRole::Entered
+                                        }
+                                )
+                                || object.zone != Zone::Battlefield
+                                || object.controller != record.player
+                                || !completed.insert(&binding.origin)
+                                || match placed {
+                                    None => !done.placements.is_empty(),
+                                    Some((parent, member)) => {
+                                        parent != binding || done.placements != [member]
+                                    }
+                                }
+                            {
+                                return Err(invalid());
+                            }
+                        } else if *action != mtg_contracts::kir::KeywordAction::Surveil
+                            && txn
+                                .sampled_history_origin
+                                .is_none_or(|origin| record.turn > origin)
+                        {
+                            return Err(invalid());
+                        }
+                        7
+                    }
                     HistoryFact::CountersPlaced {
                         change,
                         holder,
                         route,
+                        action,
                     } => {
+                        if let Some(binding) = action.as_deref()
+                            && (*route != CounterPlacementRoute::Instruction
+                                || binding.participant.controller != record.player
+                                || !matches!(change.holder,CounterHolder::Object {object,..} if object==binding.participant.object)
+                                || change.counter
+                                    != mtg_contracts::kir::CounterKind::PlusOnePlusOne
+                                || completed.contains(&binding.origin)
+                                || action_placements
+                                    .insert(&binding.origin, (binding, id.clone()))
+                                    .is_some())
+                        {
+                            return Err(invalid());
+                        }
                         let valid_holder = match (change.holder, holder.as_deref()) {
                             (CounterHolder::Object { object, controller }, Some(facts)) => {
                                 txn.validate_fact_identity(facts)?;
@@ -945,6 +1000,10 @@ fn validate_history(txn: &RulesTxn) -> Result<(), String> {
         if !valid {
             return Err(invalid());
         }
+    }
+    for (binding, _) in action_placements.values() {
+        if !rules.frames.iter().chain(std::iter::once(&rules.frame)).any(|frame|
+           matches!(frame, Frame::Kernel {task} if task.pending_action()==Some(*binding))) {return Err(invalid());}
     }
     if counter_placements.values().any(|((change, ..), players)| {
         !players.iter().copied().eq(change.placed_by.iter().copied())
@@ -1363,9 +1422,10 @@ fn history_matches(
         (HistoryEvent::Discard { cycled }, HistoryFact::Discarded { cycled: actual }) => {
             !cycled || *actual
         }
-        (HistoryEvent::KeywordAction { action }, HistoryFact::KeywordAction { action: actual }) => {
-            action == actual
-        }
+        (
+            HistoryEvent::KeywordAction { action },
+            HistoryFact::KeywordAction { action: actual, .. },
+        ) => action == actual,
         // CR 122.1, 608.2i: the holder as it was just after the placement;
         // a player holding counters is no permanent.
         (

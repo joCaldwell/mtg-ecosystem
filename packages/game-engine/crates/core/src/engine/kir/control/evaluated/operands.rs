@@ -2,7 +2,10 @@ use super::*;
 
 impl RulesTxn {
     #[inline]
-    pub(super) fn step_instance(&self, task: &Task) -> Result<StepInstance, String> {
+    pub(in crate::engine::kir::control) fn step_instance(
+        &self,
+        task: &Task,
+    ) -> Result<StepInstance, String> {
         step_instance(self, task)
     }
 

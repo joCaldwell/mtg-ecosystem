@@ -861,9 +861,14 @@ fn pattern_holds(
             matches!(&witness, TriggerEventWitness::CardDrawn { player: drawing, .. }
                 if player_in(player, Some(*drawing), you))
         }
-        EventPattern::PlayerKeywordAction { player, action } => {
-            matches!(&witness, TriggerEventWitness::KeywordAction { player: actor, action: actual, .. }
-                if action == actual && player_in(player, Some(*actor), you))
+        EventPattern::KeywordAction { subject, action } => {
+            matches!(&witness, TriggerEventWitness::KeywordAction { player: actor, action: actual,participant, .. }
+            if action == actual && match (subject,participant.as_deref()) {
+                (kir::ActionSubject::Player(player),None)=>player_in(player,Some(*actor),you),
+                (kir::ActionSubject::Object(pred),Some(object)) =>
+                    holds(pred,Some(&observers.frozen_event_fact(object)),you,object.object,&identity),
+                _=>false,
+            })
         }
         EventPattern::StepBegins { .. } => step_pattern_holds(pattern, witness, you),
         EventPattern::DealsDamage {

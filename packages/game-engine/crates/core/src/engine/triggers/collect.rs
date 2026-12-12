@@ -420,12 +420,18 @@ fn collect_triggers(
                     member: member.id.clone(),
                 });
             }
-            if let Some(Facet::KeywordAction { player, action }) =
-                member.facet(FacetKind::KeywordAction)
+            if let Some(Facet::KeywordAction {
+                player,
+                action,
+                completion,
+            }) = member.facet(FacetKind::KeywordAction)
             {
                 witnesses.push(TriggerEventWitness::KeywordAction {
                     player: *player,
                     action: *action,
+                    participant: completion
+                        .as_ref()
+                        .map(|done| Box::new(done.binding.participant.clone())),
                     controller_at_match: *player,
                     member: member.id.clone(),
                 });
