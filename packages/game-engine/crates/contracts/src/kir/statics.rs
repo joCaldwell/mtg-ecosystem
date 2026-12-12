@@ -2052,9 +2052,7 @@ pub fn granted_activated_supported(affects: &Scope, a: &crate::ActivatedAbility)
             .chosen()
             .is_none_or(|c| c.action == crate::ChosenCostAction::Tap)
         && a.cost.removed_counters().is_none()
-        && !a
-            .cost
-            .has_source_object_cost(crate::ChosenCostAction::EXILE_FROM_GRAVEYARD)
+        && !a.cost.exiles_source()
 }
 
 /// CR 113.10a, 603.1-603.4: a granted trigger functions on the battlefield

@@ -960,6 +960,12 @@ fn validate_activated_entry(
     {
         return Err("snapshot activated invocation invariant".into());
     }
+    if activated
+        .cost
+        .has_source_object_cost(ChosenCostAction::EXILE_FROM_BATTLEFIELD)
+    {
+        validate_source_exile(txn, entry, activator, &activated.cost)?;
+    }
     if matches!(
         activated.functioning_zone,
         FunctioningZone::Hand | FunctioningZone::Graveyard
@@ -1004,6 +1010,88 @@ fn validate_activated_entry(
     }
     Ok(())
 }
+
+/// CR 602.2b, 601.2h–i, 707.10: a copy keeps the source and original
+/// payer. Of these terms only the departure writes history, immediately
+/// before the completed activation. Its successor may since have moved.
+fn validate_source_exile(
+    txn: &RulesTxn,
+    entry: &StackInstance,
+    activator: PlayerId,
+    terms: &ActivationCost,
+) -> Result<(), String> {
+    let source = entry.source_id()?;
+    let fact = entry
+        .source_facts
+        .as_ref()
+        .ok_or("missing permanent activation source facts")?;
+    let rules = &txn.state.rules;
+    txn.validate_fact_identity(fact)?;
+    if fact.object != source
+        || fact.zone != Zone::Battlefield
+        || fact.controller != activator
+        || fact.phased_out.is_some()
+        || txn.fact_key(fact)? != entry.source_key
+        || rules
+            .cards
+            .get(&source.card)
+            .is_none_or(|card| card.owner != fact.owner)
+    {
+        return Err("snapshot battlefield exile source invariant".into());
+    }
+    if entry.paid.is_none() {
+        return txn.check_activation_source_terms(activator, source, terms);
+    }
+
+    let before = history_query::HistoryAppearance::from(fact);
+    let paid = rules.history.records.windows(2).rev().any(|rows| {
+        let (movement, activation) = (&rows[0], &rows[1]);
+        let HistoryId::Activation(id) = activation.id else {
+            return false;
+        };
+        let original = if entry.copy_of.is_some() {
+            id < entry.id
+        } else {
+            id == entry.id
+        };
+        let HistoryFact::Moved {
+            from: Some(Zone::Battlefield),
+            to: Some(Zone::Exile),
+            appearance,
+            exiling_instruction: None,
+            ..
+        } = &movement.fact
+        else {
+            return false;
+        };
+        original
+            && activation.player == activator
+            && activation.turn == rules.turn.number
+            && matches!(
+                activation.fact,
+                HistoryFact::Activated {
+                    from: Zone::Battlefield,
+                    ..
+                }
+            )
+            && movement.turn == activation.turn
+            && movement.player == activator
+            && **appearance == before
+    });
+    let departed = match rules.objects.get(&source.card) {
+        Some(live) => {
+            live.id.incarnation > source.incarnation
+                && (source.incarnation.checked_add(1) != Some(live.id.incarnation)
+                    || live.zone == Zone::Exile)
+        }
+        None => !txn.is_live(fact.owner) || rules.tokens.contains_key(&source.card),
+    };
+    if !paid || !departed || (terms.taps_source() && !fact.tapped) {
+        return Err("snapshot battlefield exile payment invariant".into());
+    }
+    Ok(())
+}
+
 fn validate_counter_removal_binding(
     txn: &RulesTxn,
     entry: &StackInstance,

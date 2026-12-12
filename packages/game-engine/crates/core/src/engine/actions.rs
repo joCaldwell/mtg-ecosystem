@@ -927,7 +927,15 @@ fn revalidate_actions_departure(txn: &mut RulesTxn) -> Result<(), String> {
     txn.revalidate_search_departure()
 }
 fn validate_actions_state(txn: &RulesTxn) -> Result<(), String> {
-    for entry in &txn.state.rules.stack {
+    let rules = &txn.state.rules;
+    // CR 608.2m: a resolving invocation held by its frame keeps its
+    // source-exile payment evidence after leaving the stack.
+    let detached = rules.detached.values().filter(|entry| {
+        txn.stack_cost_terms(entry).is_some_and(|terms| {
+            terms.has_source_object_cost(ChosenCostAction::EXILE_FROM_BATTLEFIELD)
+        })
+    });
+    for entry in rules.stack.iter().chain(detached) {
         let StackKind::Activated {
             ability,
             source_handles,

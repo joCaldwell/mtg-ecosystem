@@ -7,7 +7,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// CR 118.1, 701.9, 701.13, 701.20, 701.21, 701.26. Discard and reveal take
-/// an owned hand card and exile an owned card from its named zone. Return,
+/// an owned hand card and chosen exile takes an owned hand or graveyard card. Return,
 /// tap and sacrifice take a controlled battlefield permanent; return puts it
 /// into its owner's hand (CR 400.3). Written tap also requires it untapped.
 /// A revealed card stays in its zone (CR 701.20b) and stays revealed until
@@ -23,15 +23,20 @@ pub enum ChosenCostAction {
     Tap,
 }
 
-/// The owned zone an exile cost takes its card from.
+/// CR 602.2b, 701.13a: battlefield exile takes the controlled source only.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum CostCardZone {
+    Battlefield,
     Graveyard,
     Hand,
 }
 
 impl ChosenCostAction {
+    pub const EXILE_FROM_BATTLEFIELD: Self = Self::Exile {
+        from: CostCardZone::Battlefield,
+    };
+
     pub const EXILE_FROM_GRAVEYARD: Self = Self::Exile {
         from: CostCardZone::Graveyard,
     };
@@ -235,11 +240,25 @@ impl ActivationCost {
                     cost: ObjectCost::Source { action },
                 } => (
                     2,
-                    match action {
+                    match *action {
                         ChosenCostAction::Discard => zone == FunctioningZone::Hand,
                         ChosenCostAction::Exile {
                             from: CostCardZone::Graveyard,
                         } => zone == FunctioningZone::Graveyard,
+                        ChosenCostAction::EXILE_FROM_BATTLEFIELD => {
+                            let [prefix @ .., last] = self.0.as_slice() else {
+                                return false;
+                            };
+                            battlefield
+                                && !immediate
+                                && last == term
+                                && matches!(
+                                    prefix,
+                                    [] | [CostTerm::Mana { .. }]
+                                        | [CostTerm::TapSource]
+                                        | [CostTerm::Mana { .. }, CostTerm::TapSource]
+                                )
+                        }
                         ChosenCostAction::Sacrifice => battlefield,
                         ChosenCostAction::Exile {
                             from: CostCardZone::Hand,
@@ -319,6 +338,19 @@ impl ActivationCost {
         })
     }
 
+    pub fn exiles_source(&self) -> bool {
+        self.0.iter().any(|term| {
+            matches!(
+                term,
+                CostTerm::Object {
+                    cost: ObjectCost::Source {
+                        action: ChosenCostAction::Exile { .. }
+                    }
+                }
+            )
+        })
+    }
+
     /// The battlefield payment required by the ordinary immediate mana path.
     /// CR 605.1a, 701.21a: the ability can pay with its source or with the
     /// permitted permanent named by a chosen cost.
@@ -373,7 +405,10 @@ impl ActivationCost {
 impl ChosenObjectCost {
     pub(crate) fn valid(&self) -> bool {
         use ChosenCostAction::Tap;
-        if self.count == 0 || self.another && self.action.takes_hand_cards() {
+        if self.action == ChosenCostAction::EXILE_FROM_BATTLEFIELD
+            || self.count == 0
+            || self.another && self.action.takes_hand_cards()
+        {
             return false;
         }
         if let Some(power) = self.minimum_power {
