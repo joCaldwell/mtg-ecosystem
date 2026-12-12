@@ -14,6 +14,17 @@ pub struct Attacker {
     pub blocked: bool,
     pub blockers: Vec<ObjectId>,
 }
+impl Attacker {
+    /// CR 506.2, 506.4c, 508.4: whom this row attacks, declared or entered.
+    pub(crate) fn attacked(&self) -> crate::query::Attacked {
+        use crate::query::Attacked;
+        match self.planeswalker {
+            _ if self.defender_removed => Attacked::Nothing,
+            Some(_) => Attacked::Planeswalker,
+            None => Attacked::Player(self.defender),
+        }
+    }
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(tag = "recipient", rename_all = "snake_case", deny_unknown_fields)]
 pub enum DamageRecipient {

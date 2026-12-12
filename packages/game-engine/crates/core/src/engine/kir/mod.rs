@@ -412,12 +412,18 @@ fn kernel_set(
                         excluded.extend(txn.bound_object_target(entry, *slot as usize).copied());
                     }
                 }
-                Ref::EventObject { role } => {
-                    let (_, id) = event
-                        .filter(|(r, _)| r == role)
-                        .ok_or("unbound comparison exclusion")?;
-                    excluded.push(id);
-                }
+                // CR 603.2: the trigger event's object, as the event named it.
+                Ref::EventObject { role } => excluded.push(match event {
+                    Some((measured, id)) if measured == *role => id,
+                    _ => {
+                        entry
+                            .kind
+                            .event_binding()?
+                            .measured_object(txn, *role)
+                            .ok_or("unbound event exclusion")?
+                            .object
+                    }
+                }),
                 _ => return Err("kernel set exclusion has no audited evaluation".into()),
             }
         }
