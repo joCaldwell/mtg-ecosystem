@@ -665,10 +665,7 @@ impl EventBinding {
     /// CR 701.54a: likewise the permanent an action chose, as chosen.
     pub(super) fn departure_facts(&self, role: EventObjectRole) -> Option<&ObjectBefore> {
         let facts = self.objects.get(&role)?.facts.as_ref();
-        (matches!(
-            role,
-            EventObjectRole::Died | EventObjectRole::LeftBattlefield | EventObjectRole::Chosen
-        ) && facts.zone == Zone::Battlefield
+        (frozen_role(role) && facts.zone == Zone::Battlefield
             && facts.phased_out.is_none())
         .then_some(facts)
     }
@@ -1808,6 +1805,15 @@ impl ObjectFacts for Frozen<'_> {
 /// predicate for an ability controlled by `you`. `identity` resolves the
 /// source and its host; `facts` are the object's facts at the event, absent
 /// when only identity is compared.
+/// CR 603.10a, 701.54a: the roles a condition reads as the appearance the
+/// event froze; other event objects are measured at each check.
+pub(super) fn frozen_role(role: EventObjectRole) -> bool {
+    matches!(
+        role,
+        EventObjectRole::Died | EventObjectRole::LeftBattlefield | EventObjectRole::Chosen
+    )
+}
+
 pub(super) fn holds<F: ObjectFacts>(
     pred: &Pred,
     facts: Option<&F>,

@@ -389,6 +389,7 @@ const NAMED: &[&str] = &[
     "myriad",
     "dethrone",
     "training",
+    "evolve",
     "afflict",
     "rampage",
     "melee",
@@ -2076,6 +2077,7 @@ const TRIGGERED: &[(&str, bool)] = &[
     ("exalted", false),
     ("dethrone", false),
     ("training", false),
+    ("evolve", false),
     ("afflict", true),
     ("rampage", true),
     ("melee", false),
@@ -2924,6 +2926,20 @@ fn storm_copies() -> kir::Node {
     })
 }
 
+/// CR 107.1b: one more than the source's signed power or toughness, the
+/// bound of a strict "greater than this creature's" comparison.
+fn source_stat_plus_one(stat: kir::Stat) -> kir::Amount {
+    kir::Amount::Sum {
+        terms: vec![
+            kir::Amount::SignedStatOf {
+                object: kir::Ref::Source,
+                stat,
+            },
+            kir::Amount::fixed(1),
+        ],
+    }
+}
+
 /// CR 601.2i, 702.40a, 702.85a: the spell's own cast trigger of a cast
 /// keyword, printed or granted (CR 113.10), which functions on the stack.
 /// Storm is defined for instant and sorcery spells only; `None` for any
@@ -3242,6 +3258,64 @@ pub(super) fn triggered(
                 }
             } else {
                 EventPattern::AttacksWithGreaterPower { attacker }
+            }
+        }
+        // CR 702.100a, 603.4: "Whenever a creature you control enters, if
+        // that creature's power is greater than this creature's power and/or
+        // that creature's toughness is greater than this creature's
+        // toughness, put a +1/+1 counter on this creature." CR 702.100c: a
+        // noncreature permanent is never exceeded, so the source must be a
+        // creature at both checks.
+        "evolve" if permanent => {
+            let creature = || Atom::Type {
+                kind: CardKind::Creature,
+            };
+            let greater = |stat| {
+                Pred(vec![match stat {
+                    kir::Stat::Power => Atom::Power {
+                        cmp: kir::Cmp::AtLeast,
+                        value: source_stat_plus_one(stat),
+                    },
+                    _ => Atom::Toughness {
+                        cmp: kir::Cmp::AtLeast,
+                        value: source_stat_plus_one(stat),
+                    },
+                }])
+            };
+            intervening = Some(kir::Cond::All {
+                conditions: vec![
+                    kir::Cond::Satisfies {
+                        object: Ref::Source,
+                        filter: Pred(vec![creature()]),
+                    },
+                    kir::Cond::Satisfies {
+                        object: Ref::EventObject {
+                            role: kir::EventObjectRole::Entered,
+                        },
+                        filter: Pred(vec![Atom::AnyOf {
+                            alternatives: vec![
+                                greater(kir::Stat::Power),
+                                greater(kir::Stat::Toughness),
+                            ],
+                        }]),
+                    },
+                ],
+            });
+            program.instructions.push(kernel(
+                Node::Do(Verb::put_counters(
+                    this,
+                    kir::CounterKind::PlusOnePlusOne,
+                    kir::Amount::fixed(1),
+                )),
+                block,
+            ));
+            EventPattern::Enters {
+                object: Pred(vec![
+                    creature(),
+                    Atom::ControlledBy {
+                        player: PlayerExpr::you(Context::Triggered),
+                    },
+                ]),
             }
         }
         // CR 702.23a-b: "Whenever this creature becomes blocked, it gets

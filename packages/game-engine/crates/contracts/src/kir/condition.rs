@@ -620,6 +620,15 @@ impl Checker<'_> {
                 )?;
                 Ok(true)
             }
+            // CR 603.4, 608.2h: an event object every branch binds on the
+            // battlefield, measured as it is now or as it last existed at
+            // both checks, against fixed or source-stat bounds.
+            (CondSite::Trigger { pattern }, Ref::EventObject { role })
+                if pattern.supplies_battlefield_object(*role) =>
+            {
+                require(facts_pred(filter, 0, Subject::EventObject), "event_object_filter")?;
+                Ok(true)
+            }
             // CR 603.10a, 400.7: every branch must bind the same public
             // departure role. Only characteristics kept for that appearance
             // are readable, at collection and again at resolution (CR 603.4).
@@ -846,6 +855,26 @@ fn departure_role(pattern: &EventPattern, role: super::EventObjectRole) -> Resul
     )
 }
 
+/// CR 107.1b, 208.3: a fixed value, or the source's power or toughness
+/// (signed or not), or a sum of those.
+fn source_bound(value: &Amount, depth: usize) -> bool {
+    match value {
+        Amount::Fixed { .. } => true,
+        Amount::StatOf {
+            object: Ref::Source,
+            stat,
+        }
+        | Amount::SignedStatOf {
+            object: Ref::Source,
+            stat,
+        } => matches!(stat, super::Stat::Power | super::Stat::Toughness),
+        Amount::Sum { terms } => {
+            depth == 0 && (2..=4).contains(&terms.len()) && terms.iter().all(|t| source_bound(t, 1))
+        }
+        _ => false,
+    }
+}
+
 fn collect_controllers<'p>(filter: &'p Pred, out: &mut Vec<&'p PlayerExpr>) {
     for atom in &filter.0 {
         if let Atom::ControlledBy { player } = atom {
@@ -885,6 +914,8 @@ enum Subject {
     DurationBoard { recipient: Option<u32> },
     Source,
     Departure,
+    /// A live event object, which may also be bounded by the source's stats.
+    EventObject,
 }
 
 /// CR 301.5, 303.4b, 611.2c: an attachment atom names a host only at the
@@ -936,6 +967,11 @@ fn facts_pred(filter: &Pred, depth: usize, subject: Subject) -> bool {
             Atom::Subtype { subtype } | Atom::NotSubtype { subtype } => {
                 crate::cast_subtype::subtype_spelling(subtype)
             }
+            Atom::Power { value, .. } | Atom::Toughness { value, .. }
+                if subject == Subject::EventObject =>
+            {
+                source_bound(value, 0)
+            }
             Atom::Power { value, .. }
             | Atom::Toughness { value, .. }
             | Atom::ManaValue { value, .. } => value.as_fixed().is_some(),
@@ -950,9 +986,9 @@ fn facts_pred(filter: &Pred, depth: usize, subject: Subject) -> bool {
             // trigger's source incarnation.
             Atom::IsNot {
                 object: Ref::Source,
-            } if subject == Subject::Departure => true,
-            // The frozen departure domain is limited to characteristics.
-            _ if subject == Subject::Departure => false,
+            } if matches!(subject, Subject::Departure | Subject::EventObject) => true,
+            // The event-object domain is limited to characteristics.
+            _ if matches!(subject, Subject::Departure | Subject::EventObject) => false,
             atom if atom.unreadable_attack() => false,
             Atom::Designated { .. }
             | Atom::Tapped
