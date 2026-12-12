@@ -4,6 +4,7 @@ use mtg_core::testkit::*;
 use mtg_witness::{check, exec, record, setup};
 
 pub(super) const JACE: &str = record!("cc2b6e58-2d6f-495e-95f3-9496105c4cba");
+const FREYALISE: &str = record!("659dfdbf-5e9d-4828-a967-348cb3bcf05a");
 const CONTENTIOUS_PLAN: &str = record!("2fc6de19-9d04-422b-90bc-eee2f9f8c84c");
 
 fn jace_loyalty(g: &Game, seat: u8) -> Quantity {
@@ -216,5 +217,13 @@ fn command_zone_emblems() {
         "0B Elspeth, Sun's Champion; 0B Grizzly Bears",
         "use 0.0; to_main 0; use 0.0; to_main 0; use 0.0; to_main 0; use 0.2",
         "zone 0=G0; pt 1=4/4; has_kw 1=Flying",
+    );
+    // CR 903.3a, 113.6n: "can be your commander" works only in deck
+    // construction, so the rest of Freyalise plays as printed.
+    mtg_witness::run(
+        &[FREYALISE],
+        "0B Freyalise, Llanowar's Fury",
+        "use 0.0; settle",
+        "tok 0:Elf Druid Token=1; ctr 0:loyalty=5",
     );
 }
