@@ -208,7 +208,7 @@ try {
       await page.locator("main").getByRole("button", { name: "Import deck", exact: true }).click();
       const dialog = page.getByRole("dialog", { name: "Import deck", exact: true });
       await dialog.waitFor();
-      const combo = dialog.getByRole("combobox");
+      const combo = dialog.getByRole("combobox", { name: "Lifecycle", exact: true });
       await combo.click();
       const list = dialog.getByRole("listbox");
       await list.waitFor();

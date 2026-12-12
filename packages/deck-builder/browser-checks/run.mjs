@@ -28,7 +28,7 @@ const SUITE = [
   { file: "check-selects.mjs", seed: "default", mode: "isolated" },
   { file: "check-copies.mjs", seed: "default", mode: "isolated" },
   { file: "check-panel-inspection.mjs", seed: "default", mode: "shared" },
-  { file: "check-product-shell.mjs", seed: "default", mode: "shared" },
+  { file: "check-product-shell.mjs", seed: "default", mode: "isolated" },
   { file: "check-modern-navigation.mjs", seed: "default", mode: "shared" },
   { file: "check-long-maybe.mjs", seed: "longNotes", mode: "shared" },
   { file: "check-playtest-table.mjs", seed: "default", mode: "isolated" },
