@@ -146,7 +146,7 @@ pub(super) enum StepProgress {
         players: Vec<PlayerDrawAttempts>,
         at: usize,
         total: Quantity,
-        settled_counts: Vec<Option<Quantity>>,
+        settled_counts: Vec<Option<DrawProgress>>,
         result: StepResult,
         last: Option<InstructionOutcome>,
     },
