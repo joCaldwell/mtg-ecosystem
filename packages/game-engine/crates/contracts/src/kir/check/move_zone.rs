@@ -286,6 +286,18 @@ impl Walk<'_, '_> {
             {
                 Ok(Tiers::EXECUTES)
             }
+            // CR 400.7, 702.35a: an ability functioning in exile puts its
+            // card, the same object, into its owner's graveyard.
+            (
+                SetExpr::One {
+                    object: Ref::Source,
+                },
+                Destination::OwnerGraveyard,
+            ) if self.env.source_zone == FunctioningZone::Exile
+                && self.env.context == Context::Triggered =>
+            {
+                Ok(Tiers::EXECUTES)
+            }
             // CR 400.7, 608.2h: the source's current battlefield incarnation
             // to its owner's hand or library top; a new object is unaffected.
             (

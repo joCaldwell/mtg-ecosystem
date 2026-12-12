@@ -55,6 +55,22 @@ impl RulesTxn {
     ) -> Result<(), String> {
         draw_result(self, task, actual, controller_before)
     }
+
+    /// CR 121.2: the sequence after its latest recorded attempt.
+    #[inline]
+    pub(in crate::engine) fn advance_draws(&mut self, task: Task) -> Result<(), String> {
+        advance_draws(self, task)
+    }
+}
+
+fn draw_result(
+    txn: &mut RulesTxn,
+    mut task: Task,
+    actual: Option<&Actual>,
+    controller_before: Option<PlayerId>,
+) -> Result<(), String> {
+    record_draw(&mut task, actual, controller_before)?;
+    advance_draws(txn, task)
 }
 
 fn begin_draw_sequence(
@@ -184,21 +200,33 @@ fn commit_draw(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
         .ok_or("missing settled draw count")?;
     let original = progress.children.is_empty();
     let actual = progress.attempt(txn, player, cause)?;
-    // CR 121.6c: the replaced draw names no card. Its children publish
-    // their own movements, triggers and history, outside this projection.
-    txn.draw_result(task, original.then_some(&actual), controller_before)
+    // CR 121.6c: only the original contributes to the instruction's
+    // result. A child can still be the first card drawn this turn.
+    if original {
+        record_draw(&mut task, Some(&actual), controller_before)?;
+    }
+    // CR 702.94a: a card revealed as it is drawn is offered before the
+    // next attempt.
+    match txn.offer_reveal_as_drawn(
+        &actual,
+        Frame::Kernel {
+            task: Box::new(task),
+        },
+    )? {
+        Some(Frame::Kernel { task }) => advance_draws(txn, *task),
+        Some(_) => Err("draw resume changed".into()),
+        None => Ok(()),
+    }
 }
 
-fn draw_result(
-    txn: &mut RulesTxn,
-    mut task: Task,
+fn record_draw(
+    task: &mut Task,
     actual: Option<&Actual>,
     controller_before: Option<PlayerId>,
 ) -> Result<(), String> {
     let Stage::Step(StepProgress::Sequence {
         players,
         at,
-        settled_counts,
         result,
         last,
         ..
@@ -245,10 +273,26 @@ fn draw_result(
             movement,
             failed: *status == DrawStatus::Failed,
         });
-    } else if !txn.is_live(player) {
+    } else {
         *last = Some(InstructionOutcome::PlayerActionSkipped { player });
     }
-    if !txn.is_live(player)
+    Ok(())
+}
+
+fn advance_draws(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
+    let Stage::Step(StepProgress::Sequence {
+        players,
+        at,
+        settled_counts,
+        last,
+        ..
+    }) = &mut task.stage
+    else {
+        return Err("missing draw progress".into());
+    };
+    let one = Quantity::from(1);
+    let skipped = matches!(last, Some(InstructionOutcome::PlayerActionSkipped { .. }));
+    if skipped
         || settled_counts[*at].as_ref().is_some_and(|progress| {
             progress.children.is_empty() && progress.originals == players[*at].attempted
         })

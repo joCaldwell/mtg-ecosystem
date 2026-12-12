@@ -2504,6 +2504,12 @@ pub struct Definition {
     /// CR 702.138a: the escape cost of a cast from its owner's graveyard.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub escape: Option<EscapeCost>,
+    /// CR 702.88a: rebound's stack-functioning static ability. When this
+    /// spell, cast from its controller's hand, would go to the graveyard as
+    /// it resolves, it is exiled instead and creates this delayed trigger,
+    /// which captures the exiled card ([`kir::Node::rebound`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rebound: Option<kir::Node>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub delve: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -2900,6 +2906,10 @@ impl Definition {
             set.extend(kir::node_capabilities(&completion.delayed));
             // The delayed node announces no targets of its own.
             kir::copy_capabilities(&[], &completion.delayed, &mut set);
+        }
+        if let Some(node) = &self.rebound {
+            set.extend(kir::node_capabilities(node));
+            kir::copy_capabilities(&[], node, &mut set);
         }
         for program in self.spell_programs() {
             add_program_requirements(&mut set, program);

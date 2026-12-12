@@ -325,18 +325,26 @@ fn turn_draw_step(
     player: PlayerId,
     mut remaining: DrawProgress,
 ) -> Result<(), String> {
-    if !txn.is_live(player) {
+    // CR 504.1: the draw ends once its count is drawn, including after
+    // a reveal offer (CR 702.94a) suspended its last draw.
+    if !txn.is_live(player) || remaining.originals == Quantity::zero() {
         return txn.grant_turn_priority();
     }
-    remaining.attempt(txn, player, BatchCause::DrawStep { player })?;
+    let actual = remaining.attempt(txn, player, BatchCause::DrawStep { player })?;
     if remaining.children.is_empty() {
         remaining.originals.subtract(&Quantity::from(1));
     }
-    if remaining.originals == Quantity::zero() {
-        return txn.grant_turn_priority();
+    let resume = Frame::TurnDraw { player, remaining };
+    match txn.offer_reveal_as_drawn(&actual, resume)? {
+        Some(Frame::TurnDraw { remaining, .. }) if remaining.originals == Quantity::zero() => {
+            txn.grant_turn_priority()
+        }
+        Some(frame) => {
+            txn.rules_mut().frame = frame;
+            Ok(())
+        }
+        None => Ok(()),
     }
-    txn.rules_mut().frame = Frame::TurnDraw { player, remaining };
-    Ok(())
 }
 fn enter_turn_step(txn: &mut RulesTxn) -> Result<(), String> {
     if !txn.state.rules.stack.is_empty() || txn.state.rules.pending.is_some() {

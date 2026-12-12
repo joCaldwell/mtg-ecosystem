@@ -46,10 +46,10 @@ impl RulesTxn {
         caster: PlayerId,
         from: Zone,
         x: Option<&Quantity>,
-        without_mana_cost: bool,
+        cost: &PlayCost,
         permission: Option<casting::PlayPermissionId>,
     ) -> Result<ManaCost, String> {
-        casting_cost(self, source, caster, from, x, without_mana_cost, permission)
+        casting_cost(self, source, caster, from, x, cost, permission)
     }
 
     // CR 903.9a / 704.3: consume a fresh graveyard/exile incarnation's next
@@ -138,7 +138,7 @@ fn casting_cost(
     caster: PlayerId,
     from: Zone,
     x: Option<&Quantity>,
-    without_mana_cost: bool,
+    cost: &PlayCost,
     permission: Option<casting::PlayPermissionId>,
 ) -> Result<ManaCost, String> {
     let lock = txn.cost_lock_inputs(source, caster, from, 0, x)?;
@@ -147,7 +147,7 @@ fn casting_cost(
         from,
         x,
         costs::SpellCostChoices {
-            without_mana_cost,
+            cost: cost.clone(),
             permission,
             ..Default::default()
         },

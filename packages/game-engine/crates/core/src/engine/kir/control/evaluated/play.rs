@@ -38,7 +38,7 @@ impl RulesTxn {
     }
 
     #[inline]
-    fn play_operands(&self, task: &Task) -> Result<(PlayAction, bool, bool, bool), String> {
+    fn play_operands(&self, task: &Task) -> Result<(PlayAction, PlayCost, bool, bool), String> {
         play_operands(self, task)
     }
 
@@ -154,15 +154,18 @@ fn begin_plays(txn: &mut RulesTxn, mut task: Task, what: &SetExpr) -> Result<(),
     txn.install_kernel(task);
     Ok(())
 }
-fn play_operands(txn: &RulesTxn, task: &Task) -> Result<(PlayAction, bool, bool, bool), String> {
+fn play_operands(
+    txn: &RulesTxn,
+    task: &Task,
+) -> Result<(PlayAction, PlayCost, bool, bool), String> {
     match txn.node_at(task)?.0 {
         Node::Do(Verb::Play {
             action,
-            without_mana_cost,
+            cost,
             any_number,
             graveyard_exile,
             ..
-        }) => Ok((*action, *without_mana_cost, *any_number, *graveyard_exile)),
+        }) => Ok((*action, cost.clone(), *any_number, *graveyard_exile)),
         _ => Err("missing admitted resolution play".into()),
     }
 }
@@ -278,7 +281,7 @@ fn step_plays(txn: &mut RulesTxn, task: Task) -> Result<(), String> {
         Resolved::Present(spell) => (!spell.is_empty()).then_some(spell),
         Resolved::Absent(_) => return Err("ineligible resolution play".into()),
     };
-    let (action, without_mana_cost, _, graveyard_exile) = txn.play_operands(&task)?;
+    let (action, cost, _, graveyard_exile) = txn.play_operands(&task)?;
     if action != PlayAction::Cast && action != PlayAction::Play {
         return Err("unsupported resolution play action".into());
     }
@@ -298,7 +301,7 @@ fn step_plays(txn: &mut RulesTxn, task: Task) -> Result<(), String> {
         ResolutionCast {
             owner,
             resume,
-            without_mana_cost,
+            cost,
             graveyard_exile,
         },
     )

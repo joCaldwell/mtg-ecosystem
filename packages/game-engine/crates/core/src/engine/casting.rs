@@ -105,7 +105,7 @@ impl SpellAnnouncement {
 pub(super) struct ResolutionCast {
     pub owner: StackId,
     pub resume: FrameLink,
-    pub without_mana_cost: bool,
+    pub cost: PlayCost,
     pub graveyard_exile: bool,
 }
 
@@ -939,7 +939,7 @@ fn quote_face_cast_cost(
         viewer,
         proposal.cast_from,
         x,
-        false,
+        &PlayCost::Printed,
         proposal.play_permission,
     )
 }
@@ -1109,7 +1109,7 @@ fn quote_face_down_cast_cost(
         viewer,
         proposal.cast_from,
         None,
-        false,
+        &PlayCost::Printed,
         proposal.play_permission,
     )
 }
@@ -1238,7 +1238,9 @@ fn begin_spell_announcement(
     announcement: SpellAnnouncement,
     resolution: Option<ResolutionCast>,
 ) -> Result<(), String> {
-    let without_mana_cost = resolution.as_ref().is_some_and(|r| r.without_mana_cost);
+    let play_cost = resolution
+        .as_ref()
+        .map_or(PlayCost::Printed, |r| r.cost.clone());
     let SpellAnnouncement {
         player,
         original_object,
@@ -1262,7 +1264,7 @@ fn begin_spell_announcement(
             player,
             cast_from,
             None,
-            without_mana_cost,
+            &play_cost,
             play_permission,
         )?)
     };
@@ -1300,14 +1302,7 @@ fn begin_spell_announcement(
         .successor;
     let total_cost = match printed_cost {
         Some(cost) => cost,
-        None => txn.casting_cost(
-            source,
-            player,
-            cast_from,
-            None,
-            without_mana_cost,
-            play_permission,
-        )?,
+        None => txn.casting_cost(source, player, cast_from, None, &play_cost, play_permission)?,
     };
     // CR 400.2, 708.4: a face-down departure could have been any hand
     // card, so it consumed one copy of every known identity; a reversal
@@ -1349,7 +1344,7 @@ fn begin_spell_announcement(
         announced_targets: vec![vec![]; 4],
         paid: None,
         mana_uncounterable: false,
-        without_mana_cost,
+        play_cost,
         cast_children: vec![],
         departure: StackDeparture::Unchanged,
         total_cost,
@@ -1439,7 +1434,7 @@ fn spell_announcement_frame(txn: &mut RulesTxn, cast: Casting) -> Result<Frame, 
         return Ok(Frame::HybridCost { cast });
     }
     if definition.cost_announces_x() && stack.x.is_none() {
-        if !stack.without_mana_cost || !definition.announces_x() {
+        if stack.play_cost.is_printed() || !definition.announces_x() {
             return Ok(Frame::AnnounceX { cast });
         }
         // CR 107.3b: paying neither the mana cost nor an alternative
@@ -1984,7 +1979,7 @@ fn quote_granted_cast_cost(
         player,
         proposal.cast_from,
         None,
-        false,
+        &PlayCost::Printed,
         proposal.play_permission,
     )
 }

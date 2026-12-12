@@ -266,6 +266,10 @@ pub enum MoveReplacementKey {
     Adventure {
         stack: StackId,
     },
+    /// CR 702.88a: the resolving spell's rebound static.
+    Rebound {
+        stack: StackId,
+    },
     ExileOnLeave,
     Commander,
 }
