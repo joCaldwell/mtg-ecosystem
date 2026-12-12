@@ -23,7 +23,7 @@
   background: var(--glass); backdrop-filter: var(--glass-filter); color: var(--text);
 }
 .actions button:is(:hover, :focus-visible, :active, [aria-expanded="true"]):not(:disabled) { background: var(--glass-hover); color: var(--text); }
-@media (hover: hover) and (pointer: fine) {
+@media (hover: hover) and (pointer: fine) and (min-width: 720px) {
   .actions { opacity: 0; pointer-events: none; }
   .tile:is(:hover, :focus-within) .actions, .actions:has(button[aria-expanded="true"]) { opacity: 1; pointer-events: auto; }
 }

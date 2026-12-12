@@ -146,12 +146,9 @@ mod tests {
     #[test]
     fn random_capabilities_are_seat_match_and_operator_scoped() {
         let (mut hashes, secrets) = CredentialHashes::issue("a123").unwrap();
-        for seat in 0..4 {
-            assert_eq!(
-                hashes.authenticate_seat(&secrets.seats[seat]),
-                Some(seat as u8)
-            );
-            assert!(!hashes.authenticate_operator(&secrets.seats[seat]));
+        for (seat, token) in secrets.seats.iter().enumerate() {
+            assert_eq!(hashes.authenticate_seat(token), Some(seat as u8));
+            assert!(!hashes.authenticate_operator(token));
         }
         assert!(hashes.authenticate_operator(&secrets.operator));
         assert!(hashes.authenticate_seat(&secrets.operator).is_none());

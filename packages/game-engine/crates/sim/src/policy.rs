@@ -377,7 +377,7 @@ pub(crate) fn payment_source(d: &Decision<Viewer>, object: ObjectHandle) -> Resu
         })
         .ok_or("payment source not offered")?;
     Ok(Answer::Pay {
-        pay: PayAnswer::Activate { source },
+        pay: PayAnswer::activate(source),
     })
 }
 pub(crate) fn flag(d: &Decision<Viewer>, flag: Flag) -> Result<Answer, String> {

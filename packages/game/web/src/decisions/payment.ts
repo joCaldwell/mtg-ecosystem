@@ -48,7 +48,7 @@ export interface PaymentSource {
  * always prompt buttons. */
 export function paymentSources(request: Decision, labels: readonly Label[], context: DecisionContext | null | undefined): readonly PaymentSource[] | null {
   if (request.shape.shape !== 'pay' || request.shape.step.step !== 'produce') return null;
-  const sources = request.shape.step.sources.map((index): PaymentSource => {
+  const sources = request.shape.step.sources.map(({ candidate: index }): PaymentSource => {
     const option = candidateOption(request, labels, context, index);
     return { index, label: option.label, handle: manaSource(request.candidates[index]), object: option.object ?? null, oracle: option.oracle ?? null };
   });

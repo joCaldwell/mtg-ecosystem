@@ -39,13 +39,39 @@ impl Shape {
             }
             (
                 Self::Pay {
-                    step: PayStep::Produce { sources },
+                    step: PayStep::Produce { sources, .. },
                     ..
                 },
                 Answer::Pay {
-                    pay: PayAnswer::Activate { source },
+                    pay:
+                        PayAnswer::Activate {
+                            source,
+                            option,
+                            output,
+                        },
                 },
-            ) if sources.contains(source) => Ok(()),
+            ) => {
+                let offered = sources
+                    .iter()
+                    .find(|s| s.candidate == *source)
+                    .ok_or("mana source not offered")?;
+                match (option, output) {
+                    (None, None) => Ok(()),
+                    (Some(option), output) => {
+                        let option = offered
+                            .options
+                            .get(*option as usize)
+                            .ok_or("mana option not offered")?;
+                        match output {
+                            Some(o) if *o as usize >= option.outputs.len() => {
+                                Err("mana output not offered".into())
+                            }
+                            _ => Ok(()),
+                        }
+                    }
+                    (None, Some(_)) => Err("mana output needs an option".into()),
+                }
+            }
             (
                 Self::Pay {
                     step: PayStep::Produce { .. },

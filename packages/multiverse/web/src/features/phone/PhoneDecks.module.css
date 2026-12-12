@@ -1,3 +1,4 @@
 .page { display: grid; gap: var(--s-6); padding: var(--s-5) var(--s-4) var(--s-8); }
 .empty { display: grid; gap: var(--s-2); padding: var(--s-5); }
 .empty h2 { font-size: var(--text-lg); font-weight: 600; }
+.page :is(button, a) { scroll-margin-block: var(--phone-bar-h) var(--phone-tabs-h); }

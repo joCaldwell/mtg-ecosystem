@@ -20,10 +20,10 @@ async function host(page: Page, mode: 'discard' | 'payment' | 'produce' | 'board
     : mode === 'payment' ? {...base,reason:{reason:'spend_mana',source:null},candidates:[],shape:{shape:'pay',cost:{generic:'9007199254740993',colored:['U']},pool:{unrestricted:{U:'1',C:'9007199254740993'}},step:{step:'spend'}}}
     // A spell's mana payment on its produce step: two offered sources on hand objects.
     : mode === 'produce' ? {...base,reason:{reason:'mana',source:null},candidates:hand.slice(0,2).map(object=>({candidate:'action' as const,action:{action:'activate_mana' as const,object:object.handle}})),
-      shape:{shape:'pay',cost:{generic:'1',colored:['G']},pool:{unrestricted:{}},step:{step:'produce',sources:[0,1]}}}
+      shape:{shape:'pay',cost:{generic:'1',colored:['G']},pool:{unrestricted:{}},step:{step:'produce',sources:[0,1].map(candidate=>({candidate,options:[]})),equivalent:false}}}
     // Paying from a board: Plains ×5 (one tapped before), a dual and a Talisman stand-in.
     : mode === 'board' ? {...base,reason:{reason:'mana',source:null},candidates:hand.slice(1).map(object=>({candidate:'action' as const,action:{action:'activate_mana' as const,object:object.handle}})),
-      shape:{shape:'pay',cost:{generic:'2',colored:['W']},pool:{unrestricted:{}},step:{step:'produce',sources:[0,1,2,3,4,5]}}}
+      shape:{shape:'pay',cost:{generic:'2',colored:['W']},pool:{unrestricted:{}},step:{step:'produce',sources:[0,1,2,3,4,5].map(candidate=>({candidate,options:[]})),equivalent:false}}}
     : mode === 'land' ? {...base,reason:{reason:'priority'},shape:pick,candidates:[{candidate:'action',action:{action:'play_land',object:hand[0]!.handle}}]}
     : mode === 'priority' || mode === 'trigger' ? {...base,reason:{reason:'priority'},shape:{...pick,slots:[{...pick.slots[0]!,allowed:[0,1]}]},candidates:[{candidate:'action',action:{action:'pass'}},{candidate:'action',action:{action:'play_land',object:hand[0]!.handle}}]}
     // Priority over three hand objects: one only taps for mana, one has a mana
@@ -69,14 +69,14 @@ async function host(page: Page, mode: 'discard' | 'payment' | 'produce' | 'board
       o.decision_context = labels ? { candidates: labels.map(text => ({ text, source: { kind: 'mana_ability', object: talisman.handle, oracle_id: talisman.oracle_id, text } })) } : null;
     };
     const two = {...pick,slots:[{...pick.slots[0]!,allowed:[0,1]}]};
-    script.push(o => (o.view.players[0]!.mana = { W: '1' }) && tap(o, hand[4]!.handle, {...request,candidates:request.candidates.filter((_, i) => i !== 3),shape:{...request.shape,pool:{unrestricted:{W:'1'}},step:{step:'produce',sources:[0,1,2,3,4]}}} as Decision),
+    script.push(o => (o.view.players[0]!.mana = { W: '1' }) && tap(o, hand[4]!.handle, {...request,candidates:request.candidates.filter((_, i) => i !== 3),shape:{...request.shape,pool:{unrestricted:{W:'1'}},step:{step:'produce',sources:[0,1,2,3,4].map(candidate=>({candidate,options:[]})),equivalent:false}}} as Decision),
       o => tap(o, talisman.handle, {...base,reason:{reason:'mana_ability',source:talisman.handle},candidates:[0,1].map(index=>({candidate:'mana_ability' as const,ability:{ability:'printed' as const,index}})),shape:two}, ['{T}: Add {C}.', '{T}: Add {W} or {B}.']),
       o => tap(o, talisman.handle, {...base,reason:{reason:'mana_color',source:talisman.handle},candidates:(['W','B'] as const).map(color=>({candidate:'color' as const,color})),shape:two}));
   }
   if (mode === 'produce' || mode === 'board') read.state.observation.view.stack = [{handle:'synthetic-stack',spell:catalog.definitions[0].oracle_id,controller:0,cast_complete:false,targets:[]}];
   const plan = { kind: 'plan', stack: 'synthetic-stack', activations: [
     { source: hand[1]!.handle, ability: { ability: 'printed', index: 0 }, pool_after: { unrestricted: { G: '1' }, restricted: [] } },
-    { source: hand[0]!.handle, ability: { ability: 'intrinsic', color: 'C' }, pool_after: { unrestricted: { G: '1', C: '1' }, restricted: [] } }] };
+    { source: hand[0]!.handle, option: 0, color: 'C', pool_after: { unrestricted: { G: '1', C: '1' }, restricted: [] } }] };
   const advice: Record<string, object> = { [token]: plan };
   const advised: unknown[] = [], consumed = new Set<string>();
   if (mode === 'payment') read.state.observation.decision_context = { source: { kind: 'spell', oracle_id: 'synthetic-source', text: '' } };

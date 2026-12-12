@@ -47,7 +47,7 @@ fn answer(g: &mut Game, view: &Observation, ans: Answer) {
 
 fn source_index(d: &Decision<Viewer>, src: &ObjectHandle) -> Option<u32> {
     let Shape::Pay {
-        step: PayStep::Produce { sources },
+        step: PayStep::Produce { sources, .. },
         ..
     } = &d.shape
     else {
@@ -58,7 +58,7 @@ fn source_index(d: &Decision<Viewer>, src: &ObjectHandle) -> Option<u32> {
             object: src.clone(),
         },
     })?;
-    sources.contains(&i).then_some(i)
+    sources.iter().any(|s| s.candidate == i).then_some(i)
 }
 
 fn source_named(view: &Observation, name: &str) -> ObjectHandle {
@@ -97,46 +97,15 @@ fn current_quote<'a>(
     .then_some((cost, pool))
 }
 
-fn activate(g: &mut Game, mut view: Observation, step: &ActivationAdvice) -> Observation {
+fn activate(g: &mut Game, view: Observation, step: &ActivationAdvice) -> Observation {
     let source = source_index(view.decision.as_ref().unwrap(), &step.source).unwrap();
-    answer(
-        g,
-        &view,
-        Answer::Pay {
-            pay: PayAnswer::Activate { source },
-        },
-    );
-    view = read(g, view.view.viewer.0);
-    if let Reason::ManaAbility { source } = &view.decision.as_ref().unwrap().reason {
-        assert_eq!(source, &step.source);
-        let p = view
-            .decision
-            .as_ref()
-            .unwrap()
-            .pick_one(&Candidate::ManaAbility {
-                ability: step.ability.clone(),
-            })
-            .unwrap();
-        answer(g, &view, p);
-        view = read(g, view.view.viewer.0);
-    }
-    if let Some(color) = step.color {
-        assert_eq!(
-            view.decision.as_ref().unwrap().reason,
-            Reason::ManaColor {
-                source: Some(step.source.clone())
-            }
-        );
-        let p = view
-            .decision
-            .as_ref()
-            .unwrap()
-            .pick_one(&Candidate::Color { color })
-            .unwrap();
-        answer(g, &view, p);
-        view = read(g, view.view.viewer.0);
-    }
-    view
+    let pay = PayAnswer::Activate {
+        source,
+        option: Some(step.option),
+        output: step.output,
+    };
+    answer(g, &view, Answer::Pay { pay });
+    read(g, view.view.viewer.0)
 }
 
 /// CR 602.2b, 608.2d: an ability's mana cost and a resolving "unless pays" get advice on their entry.
@@ -186,9 +155,9 @@ fn payment_advice_plans_blood_moon_restricted_and_privacy() {
     let lotus = source_named(&view, "Gilded Lotus");
     assert!(
         activations.len() == 4
-            && activations.iter().any(|s| s.source == lotus
-                && s.color.is_some()
-                && s.ability == ManaAbilityIdentity::Printed { index: 0 })
+            && activations
+                .iter()
+                .any(|s| s.source == lotus && s.color.is_some() && s.option == 0)
     );
     assert_recoverable_pending(&g);
     let undo = Answer::Pay {
@@ -268,7 +237,7 @@ fn payment_advice_plans_blood_moon_restricted_and_privacy() {
             &mut g,
             &view,
             Answer::Pay {
-                pay: PayAnswer::Activate { source },
+                pay: PayAnswer::activate(source),
             },
         );
         view = read(&mut g, 0);
@@ -315,9 +284,59 @@ fn payment_advice_plans_blood_moon_restricted_and_privacy() {
         let view = read(&mut g, 1);
         let before = g.snapshot().unwrap();
         let Some(PaymentAdvice::Plan { stack, activations }) = advice(&g, &view) else { panic!() };
-        let rows: Vec<_> = activations.into_iter().map(|s| (s.source, s.ability, s.color, s.pool_after)).collect();
+        let rows: Vec<_> = activations.into_iter().map(|s| (s.source, s.option, s.output, s.color, s.pool_after)).collect();
         assert!(payment_advice_with_limit(&g.prepared.catalog, &view, 40).is_none() && g.snapshot().unwrap() == before);
         (serde_json::to_vec(&view).unwrap(), serde_json::to_vec(&(stack, rows)).unwrap())
     });
     assert!(obs[1..].iter().all(|o| o == &obs[0]));
+}
+
+/// CR 605.3a: advice pays generic from a Talisman's {C} option rather than
+/// its damaging one, and funds a Signet's own {1} before activating it.
+/// A Produce step is `equivalent` only when every payment is the same.
+#[test]
+fn payment_advice_prefers_harmless_options_and_funds_signets() {
+    let plan = |table: &str, name: &str| {
+        let mut g = setup(&[], &format!("any; empty; {table}"));
+        exec(&mut g, "cast 0");
+        let view = read(&mut g, 0);
+        let Some(PaymentAdvice::Plan { activations, .. }) = advice(&g, &view) else {
+            panic!("expected plan")
+        };
+        let named = source_named(&view, name);
+        let rows: Vec<_> = activations
+            .iter()
+            .map(|s| (s.source == named, s.option))
+            .collect();
+        rows
+    };
+    let talisman = plan(
+        "0H Grizzly Bears; 0B Forest; 0B Talisman of Creativity",
+        "Talisman of Creativity",
+    );
+    assert_eq!(
+        talisman.iter().filter(|r| r.0).collect::<Vec<_>>(),
+        [&(true, 0)]
+    );
+    let signet = plan(
+        "0H Colossal Dreadmaw; 0B Forest*5; 0B Izzet Signet",
+        "Izzet Signet",
+    );
+    assert!(signet.len() == 6 && signet[0] == (false, 0) && signet.contains(&(true, 0)));
+    // `equivalent`: every way to pay is the same, or the choice matters.
+    let equivalent = |table: &str| {
+        let mut g = setup(&[], &format!("any; empty; 0H Grizzly Bears; {table}"));
+        exec(&mut g, "cast 0");
+        let shape = read(&mut g, 0).decision.unwrap().shape;
+        matches!(shape, Shape::Pay { step: PayStep::Produce { equivalent, .. }, .. } if equivalent)
+    };
+    assert_eq!(
+        [
+            "0B Forest*3",
+            "0B Forest; 0B Island; 0B Plains",
+            "0B Forest*2; 0B Llanowar Elves"
+        ]
+        .map(equivalent),
+        [true, false, false]
+    );
 }

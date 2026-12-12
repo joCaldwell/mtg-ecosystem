@@ -109,7 +109,7 @@ fn mana_spent_conditions_scry_triggers_and_stolen_producer() {
             ),
         );
         let path = g.obj(1);
-        exec(&mut g, "mana 1; col G; req; restore");
+        exec(&mut g, "mana 1; req; restore");
         assert_eq!(g.state.rules.players[0].restricted_mana.len(), 1);
         let mut un = BTreeMap::new();
         if forest {
@@ -145,7 +145,7 @@ fn mana_spent_conditions_scry_triggers_and_stolen_producer() {
             ),
         );
         let path = g.obj(1);
-        exec(&mut g, "mana 1; col G; req; restore");
+        exec(&mut g, "mana 1; req; restore");
         assert!(
             g.state.rules.players[0].restricted_mana.len() == 1
                 && g.state.rules.players[0].restricted_mana[0].amount == 2.into()

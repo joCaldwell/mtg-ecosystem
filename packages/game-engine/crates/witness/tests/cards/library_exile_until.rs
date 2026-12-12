@@ -53,16 +53,6 @@ fn offer(g: &mut Game, fronts: &[u32], cast: Option<(u32, bool)>) -> u32 {
     d.index(&cand).unwrap()
 }
 
-fn free(g: &mut Game) {
-    let d = Driver::request(g, 1);
-    assert_eq!(d.reason, Reason::Mana { source: None });
-    let Shape::Pay { cost, .. } = &d.shape else {
-        panic!("{d:?}")
-    };
-    assert!(cost.generic == Quantity::zero() && cost.colored.is_empty());
-    exec(g, "pay -");
-}
-
 #[test]
 fn cascade_hit_miss_adventure_chain_and_discover_hand_bottoming() {
     // Cascade stops at lower-MV nonland (Bears), opens free payment, bottoms exiled cards randomly.
@@ -77,7 +67,6 @@ fn cascade_hit_miss_adventure_chain_and_discover_hand_bottoming() {
     check(&g, "zone 5=E; zone 6=E; zone 7=E; zone 8=E");
     assert_eq!(lib(&g), [9, 10, 11]);
     exec(&mut g, &format!("pick {pick}"));
-    free(&mut g);
     exec(&mut g, "settle; chk zone 0=B; chk zone 8=B");
     let l = lib(&g);
     assert!(
@@ -105,7 +94,6 @@ fn cascade_hit_miss_adventure_chain_and_discover_hand_bottoming() {
     exec(&mut g, "play 0 pay=1..=4 prio");
     let adv = offer(&mut g, &[6], Some((6, true)));
     exec(&mut g, &format!("pick {adv}; t 5"));
-    free(&mut g);
     exec(&mut g, "settle; chk zone 0=B; chk zone 5=H1; chk zone 6=E");
 
     // Chained cascade: Bituminous Blast -> Bloodbraid Elf -> Lightning Bolt.
@@ -116,14 +104,12 @@ fn cascade_hit_miss_adventure_chain_and_discover_hand_bottoming() {
     exec(&mut g, "play 0 t=6 pay=1..=5 prio");
     let elf = offer(&mut g, &[7], Some((7, false)));
     exec(&mut g, &format!("pick {elf}"));
-    free(&mut g);
     assert_eq!(lib(&g), [8, 9, 10, 11]);
     let bolt = offer(&mut g, &[9], Some((9, false)));
     exec(
         &mut g,
         &format!("chk zone 8=E; pick {bolt}; choice; req; chk reason=Targets; t p1"),
     );
-    free(&mut g);
     exec(
         &mut g,
         "settle; chk life 1=37; chk zone 6=G1; chk zone 7=B; chk zone 9=G0",
