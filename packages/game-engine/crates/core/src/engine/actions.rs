@@ -766,6 +766,21 @@ fn finish_ability_with_children(
 ) -> Result<(), String> {
     let triggered = matches!(txn.entry(id)?.kind, StackKind::Triggered { .. });
     if let Some(index) = txn.resolving_entry_index_with_children(id, children)? {
+        if let Some(events) = &mut txn.table_events {
+            use publish::table_events::{Beat, Exit};
+            // CR 608.2a precedes 608.2b. A failed intervening condition is not a fizzle.
+            // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+            let outcome = if resolved {
+                Exit::Resolved
+            } else if matches!(&txn.state.rules.frame, Frame::Resolve { frame }
+                if frame.condition_check.as_ref().is_some_and(|check| !check.passed))
+            {
+                Exit::Removed
+            } else {
+                Exit::Fizzled
+            };
+            events.pending.push(Beat::Depart(id, outcome, None, None));
+        }
         txn.unstack(index)?;
     }
     if triggered {

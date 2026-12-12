@@ -35,22 +35,64 @@ fn check_stack_label(g: &Game, d: &Decision<Rules>, stack: StackId, label: &str)
 }
 
 #[test]
-fn reprieve_and_activated_spell_or_permanent_scenarios() {
+fn stack_publications_follow_the_committed_resolution() {
+    use VisibleStackOutcome::*;
+    use VisibleTableEvent::*;
+    let mut g = setup(
+        &[REPRIEVE, THINK_TWICE, COUNTERSPELL],
+        "any; profile=cross-zone-targets; unstarted; 0H Think Twice; 1H Reprieve; 0H Counterspell; 0B Island*4; 1B Plains*2; libs Forest*6",
+    );
+    exec(&mut g, "cast 0; pay 3,4; pass; req");
+    assert_eq!(g.observe_seat(1).view.passed, [PlayerId(0)]);
+    exec(&mut g, "cast 1");
+    let (_, events) = g.advance_with_table_events(Budget::unlimited());
+    assert!(matches!(events[0].as_slice(), [Pushed { .. }]));
+    assert!(g.observe_seat(1).view.passed.is_empty());
+    exec(&mut g, "t s0; pay 7,8; pass 3; req");
+    let mut counter = g.fork();
+    exec(&mut g, "pass");
+    let (_, events) = g.advance_with_table_events(Budget::unlimited());
+    check(&g, "zone 0=H0; hand 1=1");
+    for (viewer, seat) in events.into_iter().enumerate() {
+        assert!(
+            matches!(seat.as_slice(), [
+            Resolving { .. },
+            Departed { outcome: Removed, destination: Some(Zone::Hand { owner: PlayerId(0) }), successor, .. },
+            Drawn { player: PlayerId(1), count },
+            Departed { outcome: Resolved, destination: Some(Zone::Graveyard { owner: PlayerId(1) }), .. }
+        ] if *count == 1.into() && successor.is_some() == (viewer == 0)),
+            "{seat:?}"
+        );
+    }
+    g.checked_recoverable();
+    exec(&mut counter, "cast 2; t s0; pay 5,6; pass 4");
+    let (_, events) = counter.advance_with_table_events(Budget::unlimited());
+    assert!(
+        matches!(events[0].as_slice(), [
+        Resolving { .. }, Departed { outcome: Countered { by }, destination: Some(Zone::Graveyard { .. }), .. },
+        Departed { handle, outcome: Resolved, .. }
+    ] if by == handle),
+        "{events:?}"
+    );
+    exec(&mut counter, "pass 4");
+    let (_, events) = counter.advance_with_table_events(Budget::unlimited());
+    assert!(matches!(
+        events[0].as_slice(),
+        [
+            Resolving { .. },
+            Departed {
+                outcome: Fizzled,
+                ..
+            }
+        ]
+    ));
+    check(&counter, "zone 0=G0; hand 1=0");
+    counter.checked_recoverable();
+}
+
+#[test]
+fn activated_spell_or_permanent_scenarios() {
     run_cases(&[
-        (
-            "reprieve bounces spell and draws",
-            &[REPRIEVE, THINK_TWICE],
-            "any; profile=cross-zone-targets; unstarted; 0H Think Twice; 1H Reprieve; 0B Island*2; 1B Plains*2; libs Forest*6",
-            "cast 0; pay 2,3; pass; cast 1; t s0; pay 4,5; pass 4; req",
-            "zone 0=H0; hand 1=1",
-        ),
-        (
-            "reprieve fizzles when target countered first and draws nothing",
-            &[REPRIEVE, THINK_TWICE, COUNTERSPELL],
-            "any; profile=cross-zone-targets; unstarted; 0H Think Twice; 1H Reprieve; 0H Counterspell; 0B Island*4; 1B Plains*2; libs Forest*6",
-            "cast 0; pay 3,4; pass; cast 1; t s0; pay 7,8; pass 3; cast 2; t s0; pay 5,6; pass 4; pass 4; req",
-            "zone 0=G0; hand 1=0",
-        ),
         (
             "blind seer colors spell on stack",
             &[BLIND_SEER, CRIMSON_ACOLYTE],

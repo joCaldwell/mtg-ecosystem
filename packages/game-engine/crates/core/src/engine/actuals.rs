@@ -2130,6 +2130,9 @@ fn publish_actuals(
     } else {
         &[]
     };
+    if let Some(events) = &mut txn.table_events {
+        events.settled(before, cause, occurrences, &actuals);
+    }
     txn.collect_triggers(before, occurrences, &actuals, trigger_order)?;
     txn.collect_linked_returns();
     // 5. Bounded procedures and the resolving counter step bind the

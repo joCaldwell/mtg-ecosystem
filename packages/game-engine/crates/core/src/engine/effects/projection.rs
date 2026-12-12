@@ -257,6 +257,7 @@ fn effect_origin_view<O: for<'a> From<&'a publish::StoredObjectHandle>>(
     };
     Ok(VisibleEffectSource {
         source: VisibleTarget {
+            legal: None,
             announced,
             current: txn.object_handle_id(viewer, source).map(O::from).ok(),
         },
@@ -311,6 +312,7 @@ fn project_effect<
     };
     let target_view = |object| -> Result<VisibleTarget<O>, String> {
         Ok(VisibleTarget {
+            legal: None,
             announced: e
                 .target_handles
                 .get(viewer.0 as usize)
@@ -374,6 +376,7 @@ fn project_effect<
                 (
                     i,
                     VisibleTarget {
+                        legal: None,
                         announced: announced.into(),
                         current: txn.object_handle_id(viewer, object).map(O::from).ok(),
                     },
@@ -666,6 +669,7 @@ fn visible_damage_effect_candidate(
         let handle = txn.handle_for(viewer, object)?;
         VisibleEffectSource {
             source: VisibleTarget {
+                legal: None,
                 announced: handle.clone(),
                 current: Some(handle),
             },
@@ -705,6 +709,7 @@ fn visible_damage_effect_candidate(
         effect_oracle_id: origin.oracle_id,
         effect_controller: origin.controller,
         damage_source: VisibleTarget {
+            legal: None,
             announced: d
                 .source_handles
                 .get(viewer.0 as usize)
@@ -726,6 +731,7 @@ fn visible_damage_effect_candidate(
             Some(DamageRecipient::Permanent { object }) => {
                 let handle = txn.handle_for(viewer, object)?;
                 Some(VisibleTarget {
+                    legal: None,
                     announced: handle.clone(),
                     current: Some(handle),
                 })

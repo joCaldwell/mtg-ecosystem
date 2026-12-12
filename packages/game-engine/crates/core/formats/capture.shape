@@ -127,6 +127,7 @@ $.context.observation.view.turn.schedule.to_come: []
 $.context.observation.view.turn.step: string
 $.context.observation.view.turn_owner: number
 $.context.observation.view.viewer: number
+$.context.permitted_history[] {active,combat,commanders,live_turn_order,objects,passed,players,priority,stack,turn,turn_owner,viewer}
 $.context.permitted_history[] {active,combat,commanders,live_turn_order,objects,players,priority,setup,stack,turn,turn_owner,viewer}
 $.context.permitted_history[] {active,combat,commanders,live_turn_order,objects,players,priority,stack,turn,turn_owner,viewer}
 $.context.permitted_history[].active: number
@@ -183,6 +184,7 @@ $.context.permitted_history[].objects[].zone {owner,zone}
 $.context.permitted_history[].objects[].zone {zone}
 $.context.permitted_history[].objects[].zone.owner: number
 $.context.permitted_history[].objects[].zone.zone: string
+$.context.permitted_history[].passed[]: number
 $.context.permitted_history[].players[] {emptying_mana,graveyard,hand_count,library_count,life,mana,player,status}
 $.context.permitted_history[].players[] {graveyard,hand_count,library_count,library_shuffles,life,mana,player,status}
 $.context.permitted_history[].players[] {graveyard,hand_count,library_count,life,mana,player,status}

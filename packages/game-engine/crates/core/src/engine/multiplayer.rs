@@ -228,6 +228,14 @@ fn all_live_passed(txn: &RulesTxn) -> bool {
         .all(|p| txn.state.rules.passes.contains(p))
 }
 fn begin_resolution(txn: &mut RulesTxn) -> Result<(), String> {
+    if let Some(events) = &mut txn.table_events
+        && let Some(top) = txn.state.rules.stack.last()
+    {
+        events.pending.push(publish::table_events::Beat::Resolving(
+            top.id,
+            txn.state.rules.passes.clone(),
+        ));
+    }
     txn.rules_mut().passes.clear();
     if txn.state.rules.stack.is_empty() {
         txn.rules_mut().frame = Frame::Transition;
@@ -541,6 +549,15 @@ fn finish_departure(txn: &mut RulesTxn, player: PlayerId) -> Result<(), String> 
     // until the step commits, and after that only while a frame resumes it.
     for id in &lost_stack {
         if let Some(index) = txn.state.rules.stack.iter().position(|s| s.id == *id) {
+            // Spell departures are recorded by their movement or leave-game facet.
+            if let Some(events) = &mut txn.table_events
+                && !txn.state.rules.stack[index].kind.is_spell()
+            {
+                use publish::table_events::{Beat, Exit};
+                events
+                    .pending
+                    .push(Beat::Depart(*id, Exit::Removed, None, None));
+            }
             txn.unstack(index)?;
         }
     }
