@@ -609,6 +609,7 @@ fn player_action_scope<'txn>(
         {
             child
         }
+        (Node::Choose { body, .. }, [0, 0]) if node.distributes_selection() => body.as_ref(),
         (_, [0, ..]) => node,
         _ => return Ok(None),
     };

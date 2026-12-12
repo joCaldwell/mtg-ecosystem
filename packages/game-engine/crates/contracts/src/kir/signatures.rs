@@ -933,6 +933,29 @@ impl<'a> Evaluated<'a> {
 }
 
 impl Verb {
+    /// CR 611.2c: inside a distributed sequence, an effect on objects
+    /// created for this member reads the producing step at its own ordinal.
+    pub fn member_result_step(&self) -> Option<u32> {
+        match self {
+            Self::Continuous { what, .. }
+            | Self::RestrictCombat {
+                affects: CombatProhibitionScope::Target { target: what },
+                restriction: CombatRequirement::AttackPlayer { .. },
+                ..
+            } => match what {
+                SetExpr::Pool {
+                    pool:
+                        Ref::StepResult {
+                            step,
+                            role: StepRole::Objects,
+                        },
+                } => Some(*step),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
     /// CR 608.2n, 701.24c: in a spell's program, the resolving spell's own
     /// departure from the stack (a shuffle into its owner's library or
     /// "exile [this spell]"). The executes tier and the core kernel route
@@ -1183,6 +1206,14 @@ pub fn distributes_player_actions(var: u32, body: &Node) -> bool {
                     attacking,
                     ..
                 } => member(controller) || controller.is_you() && attacks_member(attacking),
+                Verb::CreateTokens { controller, token: TokenSpec::Copy { original: Ref::Source, .. }, attacking, .. } =>
+                    controller.is_you() && (attacking.is_none() || matches!(attacking,
+                        Some(AttackEntry::Chosen { player: Some(Ref::BoundVar { id }) }) if *id == var)),
+                // Only source copies report separate object sets by member.
+                // The ordinary projection walk also requires dominance.
+                Verb::RestrictCombat { .. } | Verb::Continuous { .. } =>
+                    verb.member_result_step().and_then(|step| steps.get(step as usize)).is_some_and(|step|
+                        matches!(step, Node::Do(Verb::CreateTokens { token: TokenSpec::Copy { .. }, .. }))),
                 // CR 121.2c, 608.2h: each member's count is read before
                 // the first draw; the members then draw in APNAP order.
                 Verb::Draw { player, amount } => {

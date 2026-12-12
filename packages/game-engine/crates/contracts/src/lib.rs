@@ -927,6 +927,30 @@ impl Instruction {
         }
     }
 
+    /// CR 111.1, 603.7c: the unique creation by the controller in this
+    /// action, including a single batch distributed over a player set.
+    pub fn controller_creation(&self) -> Option<(&[u32], &kir::TokenSpec)> {
+        use kir::Node;
+        let Self::Kernel { node, .. } = self;
+        let path: &[u32] = match node {
+            Node::Do(_) => &[],
+            _ if node.distributes_selection() => &[0, 0],
+            Node::ForEach {
+                over: kir::Domain::Players { .. },
+                body,
+                ..
+            } if matches!(**body, Node::Seq(_)) => &[0, 0],
+            _ if node.distributes_tokens() => &[0],
+            _ => return None,
+        };
+        match node.performed_once_at(path)? {
+            Node::Do(kir::Verb::CreateTokens {
+                controller, token, ..
+            }) if controller.is_you() => Some((path, token)),
+            _ => None,
+        }
+    }
+
     /// One kernel verb as an instruction.
     pub fn act(verb: kir::Verb, source_block: u32) -> Self {
         Self::Kernel {

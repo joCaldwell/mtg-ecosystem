@@ -215,6 +215,7 @@ pub(super) fn kir_check(
         event,
         announced_x,
         single_cost_object,
+        exiles_graveyard_source: false,
         chosen_counter_removal,
     };
     mtg_contracts::kir::check(node, &env).map(|d| d.tiers)

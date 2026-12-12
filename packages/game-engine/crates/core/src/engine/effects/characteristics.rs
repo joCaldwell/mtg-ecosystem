@@ -825,8 +825,7 @@ fn instruction_replacement(
                 } => {
                     // CR 120.8, 400.7: actual damage after prevention, never
                     // the intended recipients or their later incarnations.
-                    let objects =
-                        txn.damaged_objects(task.ok_or("missing damage sequence")?, step)?;
+                    let objects = txn.step_objects(task.ok_or("missing damage sequence")?, step)?;
                     if objects.is_empty() {
                         return Ok(None);
                     }

@@ -195,9 +195,12 @@ pub enum Destination {
 #[serde(tag = "attack", rename_all = "snake_case", deny_unknown_fields)]
 pub enum AttackEntry {
     /// Its controller chooses a defending player or a planeswalker one
-    /// controls as it enters.
-    #[serde(deserialize_with = "no_operands")]
-    Chosen,
+    /// controls as it enters. A named player restricts both alternatives
+    /// to that seat (CR 702.116a).
+    Chosen {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        player: Option<Ref>,
+    },
     /// The player `player` names ("attacking that player").
     Player { player: Ref },
     /// The player or planeswalker `object` was attacking when a cost moved
@@ -942,6 +945,22 @@ impl ContinuousKind {
             )
         {
             return (*until != Until::Indefinite).then_some("exile grant duration");
+        }
+        // CR 611.2a: an unbounded keyword grant follows the actual result objects.
+        if kind == Self::Grant
+            && *until == Until::Indefinite
+            && matches!(
+                what,
+                SetExpr::Pool {
+                    pool: Ref::StepResult {
+                        role: StepRole::Objects,
+                        ..
+                    }
+                }
+            )
+            && matches!(changes, [Change::AddKeywords { .. }])
+        {
+            return None;
         }
         if !kind.admits_until(until) {
             return Some(match kind {
