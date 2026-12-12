@@ -76,6 +76,33 @@
         ],
         "type": "object"
       },
+      "PilotStackEntry": {
+        "additionalProperties": false,
+        "description": "A stack entry as the stops see it: the entry's handle, else its\nspell's, so a client keys only the stack it shows; none: not keyable.",
+        "properties": {
+          "id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "key": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/TriggerKey"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "key"
+        ],
+        "type": "object"
+      },
       "PilotStatus": {
         "additionalProperties": false,
         "description": "What the host's autopilot holds and decided for the seat, from the\nseat's own view only.",
@@ -108,16 +135,9 @@
             ]
           },
           "stack": {
-            "description": "Each stack entry's trigger key, bottom first (none: not keyable).",
+            "description": "Each stack entry, bottom first: its id and trigger key.",
             "items": {
-              "anyOf": [
-                {
-                  "$ref": "#/definitions/TriggerKey"
-                },
-                {
-                  "type": "null"
-                }
-              ]
+              "$ref": "#/definitions/PilotStackEntry"
             },
             "type": "array"
           },

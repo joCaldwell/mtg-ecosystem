@@ -9,8 +9,8 @@
 //! the stops again. Every answer goes through the seat's own validated
 //! command path.
 use crate::protocol::{
-    DeclareWhy, PassRule, PassStops, PilotPass, PilotStatus, PilotVerdict, PilotWhy, PlannedMana,
-    RuleWhose, StackRule, StopWhy, TriggerKey, Verdict, YieldUntil,
+    DeclareWhy, PassRule, PassStops, PilotPass, PilotStackEntry, PilotStatus, PilotVerdict,
+    PilotWhy, PlannedMana, RuleWhose, StackRule, StopWhy, TriggerKey, Verdict, YieldUntil,
 };
 use mtg_contracts::{Color, Quantity};
 use mtg_core::mana_advice::{PaymentAdvice, payment_advice};
@@ -208,7 +208,12 @@ impl Autopilot {
         });
         Some(PilotStatus {
             yields: stops.yields.clone(),
-            stack: items.into_iter().map(|i| i.key).collect(),
+            stack: (items.into_iter())
+                .map(|i| PilotStackEntry {
+                    id: i.id,
+                    key: i.key,
+                })
+                .collect(),
             run,
             open,
             passed: (self.passed.iter())

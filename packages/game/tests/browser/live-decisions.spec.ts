@@ -125,7 +125,7 @@ async function host(page: Page, mode: 'discard' | 'payment' | 'produce' | 'board
         answered = true;
         passed.push({ turn: view.turn.number, step: view.turn.step, own: true, object: top?.handle ?? null, oracle: top?.triggered?.oracle_id ?? null, why, times: 1 });
       }
-      await route.fulfill({ json: { protocol_version: 2, paying: !!pay, status: { yields: stops?.yields ?? [], stack: view.stack.map(key), passed,
+      await route.fulfill({ json: { protocol_version: 2, paying: !!pay, status: { yields: stops?.yields ?? [], stack: view.stack.map((e) => ({ id: e.handle ?? e.spell ?? null, key: key(e) })), passed,
         ...(!answered && request.reason.reason === 'priority' && { open: { token, verdict: why ? { verdict: 'pass', why, floating: !!options.floating } : { verdict: 'stop', why: { kind: 'stop' } } } }) } } }); return;
     }
     if (path.endsWith('/draft-check') && incoming.method() === 'POST') {

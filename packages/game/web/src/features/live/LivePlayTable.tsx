@@ -205,6 +205,12 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   // status read still pending, as its own result carries the status too.
   const [pilotNow, setPilotNow] = useState<{ readonly seq: number; readonly status: PilotStatus } | null>(null);
   const [resend, setResend] = useState(0);
+  /** Stops the host never took are sent again shortly. */
+  const stopsFailed = (sent: string) => {
+    if (hostSent.current !== sent) return;
+    hostSent.current = '';
+    window.setTimeout(() => setResend((n) => n + 1), 2000);
+  };
   const exchanges = useRef<{ tail: Promise<unknown>; seq: number; read: AbortController | null; sent: Map<string, number> }>(
     { tail: Promise.resolve(), seq: 0, read: null, sent: new Map() });
   const exchange = (ask: AutopilotAsk): Promise<AutopilotResult | null> => {
@@ -243,7 +249,6 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   // Asked of the host for this decision: sent, or handed back to the player.
   const [asking, setAsking] = useState<{ readonly key: string; readonly to: 'sent' | 'player' } | null>(null);
   const askState = asking?.key === requestKey ? asking.to : null;
-  const touched = useRef('');
   const passIndex = current && asked ? offeredPass(asked) : null;
   const sent = useRef(new Set<string>());
   // A Space pressed while catching up, for that decision's key.
@@ -285,7 +290,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const topOracle = topEntry ? topEntry.triggered?.oracle_id ?? topEntry.ability?.oracle_id
     ?? view.objects.find((o) => o.handle === topEntry.spell)?.oracle_id ?? null : null;
   // The host's trigger key per stack entry, while its stack is this one.
-  const stackKeys = pilotStatus && pilotStatus.stack.length === view.stack.length ? pilotStatus.stack : null;
+  const stackKeys = pilotStatus && pilotStatus.stack.length === stackIds.length
+    && pilotStatus.stack.every((entry, i) => (entry.id ?? null) === stackIds[i]) ? pilotStatus.stack.map((entry) => entry.key ?? null) : null;
   const topKey = stackKeys?.at(-1) ?? null;
   /** A trigger's name for its rule: the rule's label, or its source card. */
   const ruleName = (key: TriggerKey, card: PlayCard | undefined) => key.origin === 'rule' ? key.label
@@ -307,14 +313,17 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     setAsking({ key, to: 'sent' });
     if (stopsNow) hostSent.current = JSON.stringify(stopsNow);
     void exchange({ ...(stopsNow && { stops: stopsNow }), answer: token }).then((result) => {
-      if (!result?.status) setAsking((was) => was?.key === key ? null : was);
-      else if (result.status.open?.token === token) setAsking((was) => was?.key === key ? { key, to: 'player' } : was);
+      if (!result && stopsNow) stopsFailed(JSON.stringify(stopsNow));
+      // Not answered (failed, or the host held it): the decision is the player's.
+      // Without stops (a restarted worker) it asks again once they are resent.
+      if (result && !result.status) setAsking((was) => was?.key === key ? null : was);
+      else if (!result || result.status?.open?.token === token) setAsking((was) => was?.key === key ? { key, to: 'player' } : was);
     });
   };
   // Floating mana: the host passes only when asked, so the warning comes first.
   const floatWarn = () => manaWarning && !view.stack.length;
   useEffect(() => {
-    if (!hostPass || !request || askState || touched.current === requestKey || inFlight || move) return;
+    if (!hostPass || !request || askState || inFlight || move) return;
     const token = request.token, key = requestKey;
     if (hostPass.floating && floatWarn()) { if (current && !warn) setWarning({ key, go: () => answerBy(token, key) }); return; }
     answerBy(token, key);
@@ -428,7 +437,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   useEffect(() => {
     if (!pilot || running || hostSent.current === hostKey) return;
     hostSent.current = hostKey;
-    void exchange({ stops: hostStops });
+    void exchange({ stops: hostStops }).then((result) => { if (!result) stopsFailed(hostKey); });
   }, [hostKey, !!running, resend]);
   const stopRun = (from: AutoPayRun, text: string) => { setRun((now) => now === from ? null : now); setNote({ stack: from.stack, resolving: from.resolving, text }); };
   useEffect(() => {

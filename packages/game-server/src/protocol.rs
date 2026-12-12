@@ -589,8 +589,8 @@ pub struct AutopilotResult {
 pub struct PilotStatus {
     /// The yields still in force.
     pub yields: Vec<PassYield>,
-    /// Each stack entry's trigger key, bottom first (none: not keyable).
-    pub stack: Vec<Option<TriggerKey>>,
+    /// Each stack entry, bottom first: its id and trigger key.
+    pub stack: Vec<PilotStackEntry>,
     /// How many identical triggers (one controller, the top's key) are on
     /// top, when two or more.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -601,6 +601,14 @@ pub struct PilotStatus {
     /// The host's answers for the seat this turn, oldest first, one per
     /// stack object or step.
     pub passed: Vec<PilotPass>,
+}
+/// A stack entry as the stops see it: the entry's handle, else its
+/// spell's, so a client keys only the stack it shows; none: not keyable.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PilotStackEntry {
+    pub id: Option<String>,
+    pub key: Option<TriggerKey>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
