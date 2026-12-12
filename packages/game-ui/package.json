@@ -8,6 +8,7 @@
       "types": "./src/index.ts",
       "default": "./src/index.ts"
     },
+    "./symbols": "./src/symbol-base.ts",
     "./badges": {
       "types": "./src/play-badges.ts",
       "default": "./src/play-badges.ts"

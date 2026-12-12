@@ -2,7 +2,7 @@ import type { Observation, VisibleTableEvent } from '@multiverse/game-server-sdk
 import type { PlayFace, PlayLogCard, PlayLogCounts, PlayLogLine, PlayLogPart, PlayLogRun, PlayLogTurn } from '@multiverse/game-ui';
 import { facePair, rollLine } from '@multiverse/game-ui/badges';
 import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
-import { faceOf, printedCards, publicZoneImages, seatHandle, seatTones, type CardImages, type TokenPrintings, type View } from './live-play.ts';
+import { faceOf, printedCards, textOnlyImages, seatHandle, seatTones, type CardImages, type TokenPrintings, type View } from './live-play.ts';
 
 /* The live table's log, read from the committed views this page saw. The wire
  * carries no event log (PermittedView), so each line is the difference between
@@ -535,7 +535,7 @@ export interface LiveLogPanel {
    * with one player, where a round is a turn. */
   readonly round: number | null;
 }
-export function liveLogPanel(log: LiveLog | null, view: View, metadata: PresentationArtifact | null, images: CardImages = publicZoneImages, tokens?: TokenPrintings): LiveLogPanel {
+export function liveLogPanel(log: LiveLog | null, view: View, metadata: PresentationArtifact | null, images: CardImages = textOnlyImages, tokens?: TokenPrintings): LiveLogPanel {
   const printed = printedCards(metadata, tokens);
   const tones = seatTones(view);
   const seat = (player: number) => (player === view.viewer ? 0 : tones.get(player) ?? 0);
@@ -543,7 +543,7 @@ export function liveLogPanel(log: LiveLog | null, view: View, metadata: Presenta
     const face = faceOf(object, printed, images);
     return {
       key: object.face_down ? `handle:${object.handle}` : object.token ? `token:${face.name}` : object.oracle_id,
-      name: face.name, image: face.image, whole: true, preview: () => ({ id: `log:${object.handle}`, face }),
+      name: face.name, image: face.image, preview: () => ({ id: `log:${object.handle}`, face }),
     };
   };
   // A card named by Oracle identity alone has no object, so its zone is
@@ -557,7 +557,7 @@ export function liveLogPanel(log: LiveLog | null, view: View, metadata: Presenta
     }));
     const pair = faces.length ? facePair(faces, 0) : { face: { name: 'Unidentified card' } };
     const face = faces.length > 1 ? { ...pair.face, name: faces.map((f) => f.name).join(' // ') } : pair.face;
-    return { key: oracle_id, name: face.name, image: face.image ?? null, whole: true, preview: () => ({ id: `log:${oracle_id}`, face, otherFace: pair.otherFace ?? null }) };
+    return { key: oracle_id, name: face.name, image: face.image ?? null, preview: () => ({ id: `log:${oracle_id}`, face, otherFace: pair.otherFace ?? null }) };
   };
   const part = (p: LogPart): PlayLogPart => (typeof p === 'string' ? p : 'object' in p ? card(p.object) : 'word' in p ? { word: p.word, seat: seat(p.player) } : named(p.oracle_id));
   const entries = log?.entries ?? [];

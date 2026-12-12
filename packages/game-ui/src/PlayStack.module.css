@@ -99,7 +99,7 @@
 .row { position: absolute; inset: 0; display: flex; align-items: center; gap: .5rem; padding-inline: .625rem .5rem; border-radius: inherit; text-align: start; }
 .edge { position: absolute; inset-block: .25rem; inset-inline-start: 0; inline-size: 3px; border-radius: 0 2px 2px 0; background: var(--game-seat); }
 .thumb { flex: none; inline-size: 2.5rem; block-size: 1.75rem; aspect-ratio: auto; border-radius: .25rem; }
-.thumb.round { inline-size: 1.75rem; border-radius: 999px; }
+.thumb.round { inline-size: 1.75rem; }
 .rows[data-compact] .thumb { display: none; }
 .rowText { display: grid; min-inline-size: 0; line-height: 1.2; }
 .rowName, .rowSub { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }

@@ -4,9 +4,9 @@ import type { PlaytestView } from "../../api/client.ts";
 import { logRuns, logTurns, openingSummary, type LogPart } from "./playLog.ts";
 import { opponentsOf, printedCard } from "./playModel.ts";
 
-/** A card by its oracle id, with its art crop and the table's preview. */
+/** A card by its oracle id, with its full print and the table's preview. */
 function logCard(view: PlaytestView, oracle: string, name: string): PlayLogCard {
-  return { key: oracle, name, image: view.session.cards[oracle]?.image_art_crop, preview: () => printedCard(view, oracle) };
+  return { key: oracle, name, image: view.session.cards[oracle]?.image_normal, preview: () => printedCard(view, oracle) };
 }
 const part = (view: PlaytestView) => (p: LogPart) => (typeof p === "string" ? p : logCard(view, p.oracle, p.name));
 

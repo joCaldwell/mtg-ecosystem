@@ -4,6 +4,7 @@ export interface CardInfo {
   name: string;
   image_small?: string | null;
   image_normal?: string | null;
+  artist?: string | null;
   image_art_crop?: string | null;
   mana_cost: string | null;
   type_line: string;

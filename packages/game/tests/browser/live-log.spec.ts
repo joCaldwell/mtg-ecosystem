@@ -14,7 +14,7 @@ const catalog = JSON.parse(readFileSync(new URL('../../../game-engine/tests/fixt
 const deck = { commanders: [catalog.definitions[0].oracle_id], cards: [{ oracle_id: catalog.definitions[0].oracle_id, count: 99 }] };
 const presentation = readFileSync(new URL('../../fixtures/foundations-opening/presentation.json', import.meta.url));
 const presentationSha = createHash('sha256').update(presentation).digest('hex');
-// LOG_SHOTS=<dir> saves review screenshots (and lets card art load).
+// LOG_SHOTS=<dir> saves review screenshots.
 const shots = process.env.LOG_SHOTS;
 type View = Observation['view'];
 type VisibleObject = View['objects'][number];
@@ -80,7 +80,6 @@ async function host(page: Page) {
   for (const observation of game(read as SeatResume & { state: { status: 'available' } })) publish(observation);
   await page.route('**/client-config.json', route => route.fulfill({ json: { client_config_version: 1, server_origin: 'http://127.0.0.1:18741' } }));
   await page.route(`**/presentation/${presentationSha}.json`, route => route.fulfill({ body: presentation, contentType: 'application/json' }));
-  if (!shots) await page.route('https://cards.scryfall.io/**', route => route.fulfill({ status: 503 }));
   await page.route('**/v1/**', async route => {
     const url = new URL(route.request().url()), path = url.pathname;
     if (path.endsWith('/manifest')) { await route.fulfill({ json: { ...identity, profile: opening.profile, decks: [deck, deck, deck, deck], starting_player: 0, catalog } }); return; }

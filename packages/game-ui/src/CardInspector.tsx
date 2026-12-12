@@ -2,7 +2,6 @@ import surface from './surface.module.css';
 import { useEffect, useRef } from 'react';
 import type { CardView } from './table-model.ts';
 import { cardName } from './table-model.ts';
-import { CardPrint } from './CardPrint.tsx';
 import { FactList } from './FactList.tsx';
 import styles from './CardInspector.module.css';
 
@@ -28,7 +27,6 @@ export function CardInspector({ card, onClose, diagnostics = false }: { card: Ca
       <h3>Current characteristics</h3>
       {card.currentFacts.length > 0 ? <FactList className={styles.facts} items={card.currentFacts} />
         : <p className={surface.muted}>No current characteristics supplied.</p>}
-      <CardPrint source={card.printImage} className={styles.print} />
       {diagnostics && <details className={styles.source}><summary>Source & identity</summary><p>{card.sourceIdentity}</p><p>Object: {card.inspectionId}</p><p>Printed text is reference material. Current characteristics come from the permitted observation.</p></details>}
     </> : <div className={styles.empty}><h2>No card selected</h2></div>}
   </aside>;

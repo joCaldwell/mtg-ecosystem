@@ -151,7 +151,7 @@
   inset: 0;
   inline-size: 100%;
   block-size: 100%;
-  object-fit: cover;
+  object-fit: contain;
   opacity: 0;
 }
 /* Switch to decoded art immediately. Hidden text stays readable to assistive

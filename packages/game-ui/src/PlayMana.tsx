@@ -1,11 +1,9 @@
+import { SYMBOL_BASE } from './symbol-base.ts';
 import { useState } from 'react';
 import { amountIsZero, PLAY_MANA, type PlayAmount, type PlayManaColor, type PlayManaPool } from './play-model.ts';
 import styles from './PlayMana.module.css';
 
 const NAMES: Record<PlayManaColor, string> = { W: 'White', U: 'Blue', B: 'Black', R: 'Red', G: 'Green', C: 'Colorless' };
-// Scryfall's own symbol drawings, as the deck builder shows them. The
-// coloured disc under each stays when one cannot load.
-const SYMBOLS = 'https://svgs.scryfall.io/card-symbols/';
 
 interface Slot {
   readonly color: PlayManaColor;
@@ -31,10 +29,11 @@ function slotTitle(slot: Slot): string {
   return [`${slot.total} ${NAMES[slot.color]} mana`, ...slot.restricted.map((unit) => `${unit.amount} restricted: ${unit.label}`)].join('\n');
 }
 
+/** The coloured disc stays visible if the symbol cannot load. */
 export function PlayManaSymbol({ color }: { color: PlayManaColor }) {
   const [loaded, setLoaded] = useState(false), [failed, setFailed] = useState(false);
   return <span className={styles.symbol} data-color={color} data-loaded={loaded || undefined} aria-hidden="true">
-    {!failed && <img src={`${SYMBOLS}${color}.svg`} alt="" width={16} height={16} decoding="async" draggable={false}
+    {!failed && <img src={`${SYMBOL_BASE}${color}.svg`} alt="" width={16} height={16} decoding="async" draggable={false}
       onLoad={() => setLoaded(true)} onError={() => setFailed(true)} />}
   </span>;
 }

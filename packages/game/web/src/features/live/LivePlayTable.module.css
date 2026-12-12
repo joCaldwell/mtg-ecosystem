@@ -4,7 +4,7 @@
   aspect-ratio: 488 / 680;
   flex: none;
   border-radius: .1875rem;
-  object-fit: cover;
+  object-fit: contain;
   margin-inline-end: var(--game-space-2);
   vertical-align: middle;
 }

@@ -4,12 +4,13 @@ import { readFileSync, lstatSync, mkdirSync, writeFileSync } from 'node:fs';
 import { resolve, dirname, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { canonical, sha256 } from './client-artifacts.ts';
+const symbols = new Map(Object.entries(JSON.parse(readFileSync(new URL('./pool-symbols.json', import.meta.url), 'utf8'))));
 export function exportClient(dist: string, output: string, files: string[]) {
   dist = resolve(dist); output = resolve(output);
   if (files.length < 1 || files.length > 128 || new Set(files).size !== files.length || !files.includes('index.html')) throw new Error('Invalid public file list');
   let total = 0;
   const copies = files.map(path => {
-    if (path !== 'index.html' && !/^assets\/[A-Za-z0-9_-][A-Za-z0-9_.-]*\.(js|css|woff2|png|webp|jpg|jpeg)$/.test(path)) throw new Error('Unsupported public path');
+    if (!symbols.has(path) && path !== 'index.html' && !/^assets\/[A-Za-z0-9_-][A-Za-z0-9_.-]*\.(js|css|woff2|png|webp|jpg|jpeg)$/.test(path)) throw new Error('Unsupported public path');
     if (path.includes('..') || basename(path).length > 160) throw new Error('Unsupported public path');
     const source = resolve(dist, path);
     for (let part = source;; part = dirname(part)) {
@@ -20,6 +21,7 @@ export function exportClient(dist: string, output: string, files: string[]) {
     if (!stat.isFile() || stat.size > 16 * 1024 * 1024) throw new Error('Public input bound');
     const bytes = readFileSync(source); total += bytes.length;
     if (total > 64 * 1024 * 1024) throw new Error('Public bundle bound');
+    if (symbols.has(path) && sha256(bytes) !== symbols.get(path)) throw new Error('Unexpected symbol bytes');
     return { path, bytes };
   });
   // Fail before creating output for invalid inputs. A partial IO failure is kept

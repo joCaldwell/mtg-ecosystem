@@ -131,7 +131,7 @@ button.row:focus-visible { outline: 2px solid var(--game-accent); outline-offset
   inline-size: 1.5rem;
   block-size: 1rem;
   border-radius: 3px;
-  object-fit: cover;
+  object-fit: contain;
   background: var(--game-raised);
 }
 .chipName { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

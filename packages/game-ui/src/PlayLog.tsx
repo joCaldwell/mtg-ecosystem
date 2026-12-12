@@ -13,8 +13,6 @@ export interface PlayLogCard {
   readonly key: string;
   readonly name: string;
   readonly image?: string | null | undefined;
-  /** `image` is a whole card, shown by its art box; otherwise it is an art crop. */
-  readonly whole?: boolean | undefined;
   /** The card the table's preview shows while it is pointed at. */
   readonly preview?: (() => PlayCard | null | undefined) | undefined;
 }
@@ -76,21 +74,14 @@ function useTablePreview(card: PlayLogCard) {
   };
 }
 
-/** A whole card's art box. */
-function Art({ image }: { image: string }) {
-  return <img className={styles.artImage} src={image} alt="" decoding="async" loading="lazy" />;
-}
-
 function Card({ card, bare }: { card: PlayLogCard; bare: boolean }) {
   const hover = useTablePreview(card);
-  const art = card.whole ? <span className={styles.chipArt}>{card.image && <Art image={card.image} />}</span> : undefined;
-  return <PlayPanelCard name={card.name} image={card.image} art={art} bare={bare} {...hover} />;
+  return <PlayPanelCard name={card.name} image={card.image} bare={bare} {...hover} />;
 }
 
 function Thumb({ card, seat }: { card: PlayLogCard; seat: number }) {
   const hover = useTablePreview(card);
   const props = { 'data-seat': seat ? '' : undefined, style: seat ? seatTone(seat) : undefined, ...hover };
-  if (card.whole) return <span className={`${styles.thumb} ${styles.thumbArt}`} {...props}>{card.image && <Art image={card.image} />}</span>;
   return card.image ? <img src={card.image} alt="" decoding="async" loading="lazy" className={styles.thumb} {...props} /> : <span className={styles.thumb} {...props} />;
 }
 

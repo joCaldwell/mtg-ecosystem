@@ -3,56 +3,52 @@ import { gzipSync, gunzipSync } from "node:zlib";
 import type { Database } from "./sqlite.ts";
 import { logging } from "./logging.ts";
 import type { s3Store } from "./s3-store.ts";
+import { FACE, MANAGED, imageKey, scryfallImage, validWebp } from "./image-source.ts";
 import { tokenStatus } from "./token-catalog.ts";
 
 const KINDS = ["grid", "art"] as const;
 const LOCK = "catalog/sync.lock";
-const PIN = "catalog/game-faces.json.gz";
+export const PIN = "catalog/game-faces.json.gz";
 const HARD_CAP = 15_000_000_000;
 const SEED_CAP = 10_000_000_000;
 const MAX_IMAGE = 2 * 1024 * 1024;
-const UUID = "[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}";
-const NORMAL = new RegExp(`^https://cards\\.scryfall\\.io/normal/(front|back)/([a-f0-9])/([a-f0-9])/(${UUID})\\.jpg\\?(\\d{1,12})$`);
-const FACE = new RegExp(`^(front|back)/(${UUID})@(\\d{1,12})$`);
-const MANAGED = new RegExp(`^(grid|art)/(front|back)/${UUID}@\\d{1,12}$`);
-
-// https://scryfall.com/docs/api/images — the bulk grid and art WebPs share
-// the normal JPEG's printing, face, sharding and timestamp. Never fetch a
-// catalog-supplied origin or follow redirects.
 export function imageFace(normal: string | null | undefined): string | null {
-  const m = normal && NORMAL.exec(normal);
-  if (!m || m[4][0] !== m[2] || m[4][1] !== m[3]) {
-    logging.event("image_source_unavailable", { level: "warn" });
-    return null;
-  }
-  return `${m[1]}/${m[4]}@${m[5]}`;
+  const key = imageKey(normal);
+  return key?.startsWith("grid/") ? key.slice(5) : null;
 }
 
 export function catalogFaces(db: Database) {
   if (!tokenStatus(db).ready) throw new Error("Refresh the token catalog first");
+  return selectedFaces(db, true);
+}
+
+// A local browser can use the Oracle catalog before token refresh finishes.
+export function selectedFaces(db: Database, syncing = false) {
   const faces = new Set<string>();
   const cards = db.prepare("SELECT layout, image_normal FROM cards WHERE retired = 0");
   for (const row of cards.iterate() as Iterable<{ layout: string; image_normal: string | null }>) {
     const face = imageFace(row.image_normal);
-    if (!face) continue;
+    if (!face) {
+      if (syncing) logging.event("image_source_unavailable", { level: "warn" });
+      continue;
+    }
     faces.add(face);
     // Split, adventure and flip cards share a single image. Related tokens
     // use only the selected printing's front, including double-faced tokens.
     if (row.layout === "transform" || row.layout === "modal_dfc") faces.add(face.replace(/^front\//, "back/"));
   }
-  if (!faces.size) throw new Error("Empty card catalog");
+  if (syncing && !faces.size) throw new Error("Empty card catalog");
   const tokens = db.prepare("SELECT json_extract(facts_json,'$.image_normal') image FROM token_catalog");
   for (const row of tokens.iterate() as Iterable<{ image: string | null }>) {
     const face = imageFace(row.image);
     if (face) faces.add(face);
+    else if (syncing) logging.event("image_source_unavailable", { level: "warn" });
   }
   return faces;
 }
 
 async function download(key: string): Promise<Buffer | null> {
-  const [kind, face, printing] = key.split("/");
-  const [id, version] = printing.split("@");
-  const url = `https://cards.scryfall.io/${kind}/${face}/${id[0]}/${id[1]}/${id}.webp?${version}`;
+  const url = scryfallImage(key, true);
   for (let attempt = 0; ; attempt++) {
     try {
       const res = await fetch(url, {
@@ -76,9 +72,7 @@ async function download(key: string): Promise<Buffer | null> {
         chunks.push(chunk);
       }
       const data = Buffer.concat(chunks);
-      // https://developers.google.com/speed/webp/docs/riff_container
-      if (data.toString("ascii", 0, 4) !== "RIFF" || data.toString("ascii", 8, 12) !== "WEBP" ||
-          data.readUInt32LE(4) + 8 !== size) throw new Error("Invalid WebP");
+      if (!validWebp(data)) throw new Error("Invalid WebP");
       return data;
     } catch {
       if (attempt === 3) {

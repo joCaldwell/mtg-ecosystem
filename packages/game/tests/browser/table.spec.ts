@@ -1,12 +1,10 @@
 import { expect, test, type Request } from '@playwright/test';
-import { isFixturePrint } from './fixture-images.ts';
 
 test('read-only production table, decision jump and honest join boundary', async ({ page, browser }, testInfo) => {
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
   page.on('console', message => {
-    const imageFailure = message.text().startsWith('Failed to load resource:') && message.location().url.startsWith('https://cards.scryfall.io/');
-    if (message.type() === 'error' && !imageFailure) errors.push(message.text());
+    if (message.type() === 'error') errors.push(message.text());
   });
   const response = await page.goto('/');
   expect(response?.headers()['content-security-policy']).toContain("connect-src 'self'");
@@ -51,9 +49,7 @@ test('inspection build makes no API requests and persists no session data', asyn
   await page.goto('/');
   await page.getByRole('link', { name: 'About this build' }).click();
   await expect(page.getByRole('heading', { name: 'A table with opening choices' })).toBeVisible();
-  expect(requests.some(isFixturePrint)).toBe(true);
-  expect(requests.every(request => isFixturePrint(request) ||
-    (new URL(request.url()).origin === new URL(page.url()).origin && !/\/(v1|presentation)\/|client-config/.test(request.url())))).toBe(true);
+  expect(requests.every(request => (new URL(request.url()).origin === new URL(page.url()).origin && !/\/(v1|presentation)\/|client-config/.test(request.url())))).toBe(true);
   expect(await page.evaluate(async () => ({ local: localStorage.length, session: sessionStorage.length, databases: (await indexedDB.databases()).length, serviceWorkers: (await navigator.serviceWorker.getRegistrations()).length }))).toEqual({ local: 0, session: 0, databases: 0, serviceWorkers: 0 });
 });
 

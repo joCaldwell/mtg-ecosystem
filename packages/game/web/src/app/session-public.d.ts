@@ -10,7 +10,7 @@ export interface GameSessionProps {
   /** Host transport for the app-selected same-origin game proxy. */
   readonly requestFetch?: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
   /** Same-origin card image route, such as `/api/card-images`; every zone,
-   * private hand included, then shows images. Without it only public zones do. */
+   * private hand included, then shows images. Without it the table uses text faces. */
   readonly cardImages?: string;
   /** Same-origin token printings route (deck-builder `/api/token-printings`);
    * a token then shows its creator's printing. Without it tokens stay bare. */

@@ -1,5 +1,4 @@
 import { expect, test, type Request } from '@playwright/test';
-import { isFixturePrint } from './fixture-images.ts';
 
 test('captured mulligan completes by keyboard with explicit local-only confirmation', async ({ page, browser }, testInfo) => {
   const errors: string[] = [];
@@ -66,8 +65,7 @@ test('fixture route refresh makes no API request and stores no secrets or intent
   await page.getByRole('region', { name: 'Captured foundation choice' }).getByRole('radio', { name: 'Keep hand', exact: true }).check();
   await page.reload();
   await expect(page.getByRole('region', { name: 'Captured foundation choice' }).getByRole('radio', { name: 'Keep hand', exact: true })).not.toBeChecked();
-  expect(requests.every(request => isFixturePrint(request) ||
-    (new URL(request.url()).origin === new URL(page.url()).origin && !/\/(v1|presentation)\/|client-config/.test(request.url())))).toBe(true);
+  expect(requests.every(request => (new URL(request.url()).origin === new URL(page.url()).origin && !/\/(v1|presentation)\/|client-config/.test(request.url())))).toBe(true);
   expect(await page.evaluate(async () => ({ local: localStorage.length, session: sessionStorage.length, databases: (await indexedDB.databases()).length, workers: (await navigator.serviceWorker.getRegistrations()).length, cache: (await caches.keys()).length, cookies: document.cookie }))).toEqual({ local: 0, session: 0, databases: 0, workers: 0, cache: 0, cookies: '' });
 });
 test('payment and combat amounts require explicit exact quantities and supplied allocation totals', async ({ page }) => {

@@ -4,7 +4,7 @@ import { PlayIcon } from './PlayIcon.tsx';
 import { PlayPanel, PlayPanelCard, PlayPanelCount, PlayPanelCounts, PlayPanelFeed, PlayPanelGroup, PlayPanelWords, panelNames } from './PlayPanel.tsx';
 import styles from './PlayEffects.module.css';
 
-/** A source's art, cropped from its card image to the art box. Without an
+/** A source's full print, including its credit. Without an
  * image it is a blank tile, never stand-in art. */
 export function PlayEffectArt({ image, className }: { image?: string | null | undefined; className?: string | undefined }) {
   return <span className={className ? `${styles.art} ${className}` : styles.art} aria-hidden="true">
