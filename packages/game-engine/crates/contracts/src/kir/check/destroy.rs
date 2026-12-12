@@ -141,6 +141,7 @@ impl Walk<'_, '_> {
                 filter,
             } => {
                 let ordinary = self.battlefield_set_history(filter)?;
+                let ordinary = self.comparison_terms(&ordinary, false)?;
                 Self::audit_set_filter(
                     &ZoneExpr::Battlefield,
                     &self.without_source_exclusion(&self.without_attachment_host(&ordinary))?,
