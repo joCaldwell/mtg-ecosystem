@@ -90,11 +90,15 @@ test("card images allow only exact Scryfall paths, isolate cache per account, re
   const full = await serve(3);
   assert.equal(full.status, 503);
   assert.equal(full.headers["Retry-After"], "1");
-  release.forEach(r => r());
-  assert.equal((await f1).status, 200); assert.equal((await f2).status, 200);
-  const afterFree = serve(4);
+  const queued = serve(4), duplicate = serve(4);
+  release[0]!();
+  assert.equal((await f1).status, 200);
+  release[1]!();
   release.at(-1)!();
-  assert.equal((await afterFree).status, 200, "request succeeds once in-flight budget frees");
+  assert.equal((await f2).status, 200);
+  assert.equal((await queued).status, 200, "a short burst waits for a free slot");
+  assert.equal((await duplicate).status, 200);
+  assert.equal(release.length, 3, "one upstream request for the queued image and none for the expired one");
 });
 
 // ---- Unknown client routes ----

@@ -73,7 +73,7 @@ export function DeckList({ view, emptyAction, starter, EditorEffects }: {
         ) : (
           <>
             <div className={styles.frame}>
-              <div ref={cols} className={styles.cols}>
+              <div ref={cols} data-card-list className={styles.cols}>
                 <GroupBlock
                   filter={filter}
                   title="Commander"

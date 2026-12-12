@@ -15,6 +15,7 @@ export function HoverCard({ shown, id, onLeave }: { shown: Shown; id: string; on
   const box = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
   const [image, setImage] = useState<ImageStatus>("loading");
+  const url = cardImageUrl(card);
 
   // Placed after render because the box's size is only known once the text is
   // in, and it grows wider when the picture arrives, so that re-places it.
@@ -38,10 +39,12 @@ export function HoverCard({ shown, id, onLeave }: { shown: Shown; id: string; on
       onMouseLeave={onLeave}
       style={{ left: pos?.left ?? 0, top: pos?.top ?? 0, visibility: pos ? "visible" : "hidden" }}
     >
-      {image !== "failed" && cardImageUrl(card) && (
+      {image !== "failed" && url && (
         <img
           className={image === "loaded" ? styles.image : styles.pending}
-          src={cardImageUrl(card)}
+          ref={img => { if (img?.complete && img.naturalWidth) setImage("loaded"); }}
+          src={url}
+          fetchPriority="high"
           decoding="async"
           alt=""
           onLoad={() => setImage("loaded")}
@@ -70,5 +73,3 @@ export function HoverCard({ shown, id, onLeave }: { shown: Shown; id: string; on
     </div>
   );
 }
-
-/** Renders the app's one floating hover card, and owns the timing for every trigger. */
