@@ -324,6 +324,9 @@ export interface PlayCandidate {
   /** The host's suggestion would use it for this mana: a dotted outline and
    * a pip per mana, counted over its stack. Only a suggestion, not a pick. */
   readonly suggest?: readonly PlayManaColor[];
+  /** Staged output. A click on its pip releases that copy in a group. */
+  readonly output?: readonly PlayManaColor[];
+  readonly locked?: boolean;
 }
 
 /** The host's meaning for each gesture. The table never decides what is allowed. */

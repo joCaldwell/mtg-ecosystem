@@ -383,8 +383,6 @@ export function decisionSurface(
             ...shape.step.sources.map((source) => option(source.candidate)),
             { id: 'finish-undo', label: 'Finish', detail: 'Undo the mana if the payment fails' },
             { id: 'finish', label: 'Finish, keep mana', detail: 'Keep the mana if the payment fails' },
-            // CR 734.1: abandon the spell or ability and reverse its mana.
-            ...(request.cancel ? [{ id: 'cancel', label: 'Cancel', detail: 'Undo the spell or ability and its mana' }] : []),
           ],
         });
       return supported({
@@ -591,7 +589,6 @@ function answerFor(control: LocalControl, draft: LocalDraft): Answer | null {
           pay: restricted.length ? { step: 'spend_restricted', unrestricted, restricted } : { step: 'spend', unrestricted } };
       }
       const id = draft.selected[0]!;
-      if (id === 'cancel') return { answer: 'cancel' };
       return {
         answer: 'pay',
         pay:
