@@ -2214,7 +2214,8 @@ pub fn granted_mana_supported(
 ) -> bool {
     let stable = affects.filter().is_none_or(|filter| !untap_status(&filter));
     stable && condition.is_none() && {
-        a.costs.taps_source()
+        super::immediate_mana_payment_supported(a)
+                && a.costs.taps_source()
                 && a.costs.chosen().is_none()
                 && !a.costs.has_source_object_cost(crate::ChosenCostAction::Sacrifice)
                 && a.costs.mana().is_none()

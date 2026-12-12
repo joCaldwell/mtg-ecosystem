@@ -191,7 +191,9 @@ fn equip_qualifiers_and_undaunted_cost_reduction() {
 /// CR 113.7a, 118.11, 602.2, 608.2b, 734.1: exile pays before resolution.
 #[test]
 fn battlefield_source_exile() {
+    use mtg_witness::{board_defs, lower};
     const EFFIGY: &str = r7!("34909cf0-780d-4bc7-9926-9f7625b8f200");
+    const IRONWORKS: &str = r7!("68e1f7e0-a9b3-437f-8086-0c0cb85f2880");
     run_cases(&[
         (
             "return",
@@ -218,7 +220,7 @@ fn battlefield_source_exile() {
             "keep mana",
             &[
                 EFFIGY,
-                r7!("68e1f7e0-a9b3-437f-8086-0c0cb85f2880"),
+                IRONWORKS,
                 r7!("087f9ad7-e74f-40e2-8102-1ed2925d0418"),
             ],
             "any; 0B Brittle Effigy; 0B Krark-Clan Ironworks; 0B Sol Ring; 1B Rest in Peace; 1B Grizzly Bears",
@@ -226,6 +228,29 @@ fn battlefield_source_exile() {
             "stack=0; zone 0=B; tap 0=n; zone 2=E; mana 0=C:2; zone 4=B",
         ),
     ]);
+    // CR 601.2g–h: of two mana slots on the same source, only the one
+    // sacrificing another artifact leaves it available for {T} and exile.
+    let mut source = lower(EFFIGY);
+    source.mana_abilities = lower(IRONWORKS).mana_abilities;
+    source
+        .mana_abilities
+        .extend(lower(r7!("6ad8011d-3471-4369-9d68-b264cc027487")).mana_abilities);
+    source.source_labels = None;
+    source.capabilities = source.requirements();
+    let mut g = board_defs([source])
+        .step(TurnStep::PrecombatMain)
+        .battlefield(0, "Brittle Effigy")
+        .battlefield(1, "Grizzly Bears")
+        .battlefield(0, "Sol Ring")
+        .battlefield_n(0, "Forest", 2)
+        .libraries("Forest", 4)
+        .start();
+    exec(
+        &mut g,
+        "act 0; t 1; mana 0; req; chk offer_count=1; restore; pick 0; req; chk offer_objs=2; pickc 2; pay 3,4; settle",
+    );
+    check(&g, "zone 2=G0; zone 0=E; zone 1=E");
+
     let g = run(
         &[EFFIGY],
         "any; 1B Grizzly Bears; 1>0B Brittle Effigy; 0B Forest*4; 1G Island; 1G Mountain; libs Forest*92",
