@@ -211,3 +211,46 @@ fn mana_spent_conditions_scry_triggers_and_stolen_producer() {
     exec(&mut g, "settle");
     check(&g, "life 0=42");
 }
+
+const FORUM: &str = record!("ace6403d-9fac-4d0f-a6ea-eb2ff3da259d");
+const OPAL_PALACE: &str = record!("aa6723a2-75da-49f5-a1ba-cbfa82c55301");
+
+/// CR 106.6a, 614.1c: each Guildmages' Forum unit spent on a multicolored creature spell adds
+/// its own counter; Opal Palace counts command casts including this one (CR 614.12, 903.8).
+#[test]
+fn spent_mana_adds_entry_counters() {
+    for (spell, island, want) in [("Trygon Predator", true, 2), ("Grizzly Bears", false, 0)] {
+        let mut g = setup(
+            &[FORUM, super::filter_terms::TRYGON_PREDATOR],
+            &format!(
+                "any; 0B Guildmages' Forum*2; 0B Forest*2; 0B Island; 0H {spell}; libs Forest*4"
+            ),
+        );
+        exec(
+            &mut g,
+            "mana 0; pick 1; pay 2; col G; mana 1; pick 1; pay 3; col G",
+        );
+        let mut un = BTreeMap::new();
+        if island {
+            exec(&mut g, "mana 4; req");
+            un.insert(Color::U, 1.into());
+        }
+        exec(&mut g, "cast 5");
+        spend_restricted(&mut g, un, None);
+        exec(&mut g, "settle");
+        check(&g, &format!("ctr 5:+1={want}"));
+    }
+
+    let mut g = setup(
+        &[OPAL_PALACE, super::planeswalker::FREYALISE],
+        "any; 0C! Freyalise, Llanowar's Fury; 0B Opal Palace; 0B Forest*5; libs Forest*4",
+    );
+    exec(
+        &mut g,
+        "mana 1; pick 1; pay 2; mana 3; mana 4; mana 5; mana 6; cast 0",
+    );
+    spend_restricted(&mut g, BTreeMap::from([(Color::G, 4.into())]), None);
+    g.checked_recoverable();
+    exec(&mut g, "settle");
+    check(&g, "ctr 0:+1=1; ctr 0:loyalty=3");
+}

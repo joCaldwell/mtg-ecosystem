@@ -1,4 +1,4 @@
-import type { Observation } from '@multiverse/game-server-sdk';
+import type { Observation, VisibleTableEvent } from '@multiverse/game-server-sdk';
 import type { PlayFace, PlayLogCard, PlayLogCounts, PlayLogLine, PlayLogPart, PlayLogRun, PlayLogTurn } from '@multiverse/game-ui';
 import { facePair, rollLine } from '@multiverse/game-ui/badges';
 import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
@@ -15,12 +15,13 @@ import { faceOf, printedCards, publicZoneImages, seatHandle, seatTones, type Car
 type VisibleObject = View['objects'][number];
 type ZoneName = VisibleObject['zone']['zone'];
 
-/** A committed view and the stream cursor it was published at. */
-export interface LogStep { readonly cursor: string; readonly observation: Observation }
+/** A committed view, the stream cursor it was published at and the table
+ * events its delta carried (none on a full view). */
+export interface LogStep { readonly cursor: string; readonly observation: Observation; readonly events?: readonly VisibleTableEvent[] }
 
 /** Words, a card as the line's view showed it, or a card the view names by
  * Oracle identity alone (a card revealed from another player's hand). */
-export type LogPart = string | { readonly object: VisibleObject } | { readonly oracle_id: string };
+export type LogPart = string | { readonly object: VisibleObject } | { readonly oracle_id: string } | { readonly word: string; readonly player: number };
 export interface LogEntry {
   /** Unique and stable: the view's cursor and the line's place in it. */
   readonly key: string;
@@ -35,6 +36,8 @@ export interface LogEntry {
   readonly hidden?: number;
   readonly mulligan?: true;
   readonly kept?: number;
+  /** Object handles pointing at the line lights. */
+  readonly lights?: readonly string[];
 }
 export interface LiveLog {
   /** The match and seat the log belongs to. */
@@ -63,9 +66,9 @@ const MAX_NAMES = 5;
  * latest view, so any step can span several moves. */
 export function observeLog(log: LiveLog | null, scope: string, steps: readonly LogStep[]): LiveLog {
   let next: LiveLog = log?.scope === scope ? log : { scope, cursor: null, view: null, since: null, rolled: -1, casting: {}, owners: {}, entries: [] };
-  for (const { cursor, observation } of steps) {
+  for (const { cursor, observation, events } of steps) {
     if (next.cursor !== null && BigInt(cursor) <= BigInt(next.cursor)) continue;
-    next = advance(next, cursor, observation.view);
+    next = advance(next, cursor, observation.view, events ?? []);
   }
   return next;
 }
@@ -132,7 +135,7 @@ const castingIn = (view: View): LiveLog['casting'] =>
   Object.fromEntries(view.stack.flatMap((entry) => entry.spell && !entry.cast_complete ? [[entry.spell, null]] : []));
 const newestRoll = (view: View) => Math.max(-1, ...(view.random_outcomes ?? []).map((outcome) => outcome.id));
 
-function advance(log: LiveLog, cursor: string, view: View): LiveLog {
+function advance(log: LiveLog, cursor: string, view: View, events: readonly VisibleTableEvent[]): LiveLog {
   const before = log.view;
   const lines = new Lines(turnOf(view), before && !before.setup ? before.turn.number : turnOf(view));
   let { since, rolled, casting } = log;
@@ -146,7 +149,7 @@ function advance(log: LiveLog, cursor: string, view: View): LiveLog {
   } else {
     if (before.setup || view.setup) opening(lines, before, view);
     // Hands are reshuffled and redrawn during the opening: only its result counts.
-    if (!before.setup && !view.setup) casting = table(lines, before, view, casting);
+    if (!before.setup && !view.setup) casting = table(lines, before, view, casting, events);
     rolled = rolls(lines, view, rolled);
     // CR 701.38a: a vote grows by one public ballot per voter. A resume
     // can add several ballots, even across votes with the same options.
@@ -249,7 +252,7 @@ const STEPS: readonly View['turn']['step'][] = ['untap', 'upkeep', 'draw', 'prec
 const FROM_LIBRARY = ' into hand from the library';
 
 /** What changed on the table between two views of the game. */
-function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['casting']): LiveLog['casting'] {
+function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['casting'], events: readonly VisibleTableEvent[]): LiveLog['casting'] {
   const casting = { ...wasCasting };
   const viewer = view.viewer;
   // Library objects are known cards in a hidden pile, not moves anyone saw.
@@ -331,11 +334,13 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
     if (put) lines.add(player.player, [`Put ${put === 1 ? 'a card' : `${put} cards`}${FROM_LIBRARY}`], {}, lines.now);
   }
 
+  const departed = departures(lines, before, events, was, now);
   const tokens: VisibleObject[] = [];
   for (const m of moves) {
     const { from, to } = m, source = m.source;
     const words = source && !m.guessed ? ` from ${ZONE_WORDS[source]}` : '';
     if (from && source === 'stack' && from.handle in casting) { delete casting[from.handle]; continue; }
+    if (from && source === 'stack' && departed.has(from.handle)) continue;
     if (!to) {
       const where = destination.get(from!);
       if ((source === 'stack' && copy(from!, before)) || unseen.has(from!)) continue;
@@ -397,6 +402,37 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
   combat(lines, before, view, was, now);
   players(lines, before, view);
   return casting;
+}
+
+type Departed = Extract<VisibleTableEvent, { kind: 'departed' }>;
+const OUTCOME_WORDS: Record<Departed['outcome']['result'], string> = { resolved: 'resolved', countered: 'countered', fizzled: 'fizzled', removed: 'left the stack' };
+/** A line for each object the host says left the stack, its outcome in its
+ * controller's colour (CR 608.2a-b, 701.6a). Returns the spells it named,
+ * whose moves read no second line. */
+function departures(lines: Lines, before: View, events: readonly VisibleTableEvent[], was: ReadonlyMap<string, VisibleObject>, now: ReadonlyMap<string, VisibleObject>): Set<string> {
+  const named = new Set<string>();
+  const name = (stackHandle: string): LogPart => {
+    const entry = before.stack.find((s) => s.handle === stackHandle);
+    const source = entry?.ability?.source ?? entry?.triggered?.source;
+    const handle = entry?.spell ?? source?.current ?? source?.announced;
+    const object = handle ? was.get(handle) ?? now.get(handle) : undefined;
+    const oracle_id = entry?.ability?.oracle_id ?? entry?.triggered?.oracle_id;
+    const origin = entry?.triggered?.ability.origin;
+    return object ? { object } : oracle_id ? { oracle_id } : origin === 'emblem' || origin === 'rule' ? entry!.triggered!.ability.label : 'An ability';
+  };
+  for (const e of events) {
+    if (e.kind !== 'departed') continue;
+    const entry = before.stack.find((s) => s.handle === e.handle);
+    // A cast or activation backed out before it finished was never logged.
+    if (!entry?.cast_complete) continue;
+    if (entry.spell) named.add(entry.spell);
+    const word = { word: OUTCOME_WORDS[e.outcome.result], player: entry.controller };
+    const to = e.outcome.result === 'removed' && e.destination ? [` for ${ZONE_WORDS[e.destination.zone]}`] : [];
+    const by = e.outcome.result === 'countered' ? [' by ', name(e.outcome.by)] : [];
+    const lights = [e.successor, ...entry.targets.map((t) => t.current)].flatMap((h) => (h && now.has(h) ? [h] : []));
+    lines.add(entry.controller, [name(e.handle), ' ', word, ...by, ...to], lights.length ? { lights } : {});
+  }
+  return named;
 }
 
 function cast(lines: Lines, player: number, object: VisibleObject, source: ZoneName | null): void {
@@ -484,7 +520,7 @@ function rolls(lines: Lines, view: View, rolled: number): number {
 const ZERO: PlayLogCounts = { drawn: 0, lands: 0, spells: 0 };
 const addCounts = (a: PlayLogCounts, b: Partial<PlayLogCounts> | undefined): PlayLogCounts => (b ? { drawn: a.drawn + (b.drawn ?? 0), lands: a.lands + (b.lands ?? 0), spells: a.spells + (b.spells ?? 0) } : a);
 const plural = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;
-const lineText = (parts: readonly PlayLogPart[]) => parts.map((part) => (typeof part === 'string' ? part : part.name)).join('');
+const lineText = (parts: readonly PlayLogPart[]): string => parts.map((part) => (typeof part === 'string' ? part : 'word' in part ? part.word : part.name)).join('');
 
 /** The log as the shared panel (PlayLog) shows it: turns, runs by player,
  * your seat unnamed and each other seat on its colour. */
@@ -523,7 +559,7 @@ export function liveLogPanel(log: LiveLog | null, view: View, metadata: Presenta
     const face = faces.length > 1 ? { ...pair.face, name: faces.map((f) => f.name).join(' // ') } : pair.face;
     return { key: oracle_id, name: face.name, image: face.image ?? null, whole: true, preview: () => ({ id: `log:${oracle_id}`, face, otherFace: pair.otherFace ?? null }) };
   };
-  const part = (p: LogPart): PlayLogPart => (typeof p === 'string' ? p : 'object' in p ? card(p.object) : named(p.oracle_id));
+  const part = (p: LogPart): PlayLogPart => (typeof p === 'string' ? p : 'object' in p ? card(p.object) : 'word' in p ? { word: p.word, seat: seat(p.player) } : named(p.oracle_id));
   const entries = log?.entries ?? [];
   const groups: { turn: number; entries: LogEntry[] }[] = [];
   for (const entry of entries) {
@@ -560,7 +596,7 @@ export function liveLogPanel(log: LiveLog | null, view: View, metadata: Presenta
             continue;
           }
           run.hidden = e.hidden ?? 0;
-          run.lines.push({ key: e.key, parts: e.parts.map(part) });
+          run.lines.push({ key: e.key, parts: e.parts.map(part), ...(e.lights ? { lights: { cards: e.lights } } : {}) });
         }
         return runs.map(({ seat: s, name, lines: l }): PlayLogRun => ({ seat: s, name, lines: l }));
       },
