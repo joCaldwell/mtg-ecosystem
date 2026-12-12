@@ -92,6 +92,10 @@ async function host(page: Page, mode: 'discard' | 'payment' | 'produce' | 'board
   const advised: unknown[] = [], consumed = new Set<string>();
   if (mode === 'payment') read.state.observation.decision_context = { source: { kind: 'spell', oracle_id: 'synthetic-source', text: '' } };
   const commands: unknown[] = [], payments: unknown[] = [];
+  // The seat's stops as this host holds them, and its answers for the seat.
+  let stops: { full: boolean; own: string[]; yields?: { until: { kind: string } }[]; rules?: { key: unknown; whose: string }[] } | null = null;
+  let answered = false;
+  const passed: unknown[] = [];
   // `late`: the first command's reply waits for `release`; Main 2's priority is already published.
   let release = () => {}; const released = new Promise<void>(resolve => { release = resolve; });
   await page.route('**/client-config.json', route => route.fulfill({ json: { client_config_version: 1, server_origin: 'http://127.0.0.1:18741' } }));
@@ -104,9 +108,25 @@ async function host(page: Page, mode: 'discard' | 'payment' | 'produce' | 'board
     if (path.endsWith('/events')) { const after = new URL(incoming.url()).searchParams.get('after') ?? read.next, fresh = read.state.status === 'available' && BigInt(after) < BigInt(read.next) ? read.state.observation : null;
       await route.fulfill({ json: { protocol_version: 2, entries: fresh ? [{ cursor: read.next, publication: { kind: 'view_replaced', observation: fresh } }] : [], next: fresh ? read.next : after, has_more: false } }); return; }
     if (path.endsWith('/autopilot')) {
-      const { pay } = incoming.postDataJSON();
+      const { pay, stops: sent, answer } = incoming.postDataJSON();
       if (pay) payments.push(pay);
-      await route.fulfill({ json: { protocol_version: 2, paying: !!pay } }); return;
+      stops = sent ?? stops;
+      if (read.state.status !== 'available') throw Error('fixture');
+      // This host's verdicts: a turn yield, an Always pass rule for the top trigger, or
+      // an empty stack at a step without a stop pass; floating mana passes only when asked.
+      const view = read.state.observation.view, top = view.stack.at(-1);
+      const key = (e: typeof top) => e?.triggered?.oracle_id ? { origin: 'intrinsic', oracle: e.triggered.oracle_id, index: 0 } : null;
+      const rule = stops?.rules?.find(r => JSON.stringify(r.key) === JSON.stringify(key(top)));
+      const why = !stops || stops.full || request.reason.reason !== 'priority' || answered ? null
+        : stops.yields?.some(y => y.until.kind === 'turn') ? { kind: 'yield', until: { kind: 'turn', turn: view.turn.number } }
+        : rule ? { kind: 'rule', key: rule.key, whose: rule.whose }
+        : !top && !stops.own.includes(view.turn.step) ? { kind: 'step' } : null;
+      if (why && answer === token) {
+        answered = true;
+        passed.push({ turn: view.turn.number, step: view.turn.step, own: true, object: top?.handle ?? null, oracle: top?.triggered?.oracle_id ?? null, why, times: 1 });
+      }
+      await route.fulfill({ json: { protocol_version: 2, paying: !!pay, status: { yields: stops?.yields ?? [], stack: view.stack.map(key), passed,
+        ...(!answered && request.reason.reason === 'priority' && { open: { token, verdict: why ? { verdict: 'pass', why, floating: !!options.floating } : { verdict: 'stop', why: { kind: 'stop' } } } }) } } }); return;
     }
     if (path.endsWith('/draft-check') && incoming.method() === 'POST') {
       const { expected_revision: revision, token, draft } = incoming.postDataJSON();
@@ -144,7 +164,7 @@ async function host(page: Page, mode: 'discard' | 'payment' | 'produce' | 'board
   await expect(page.getByRole('heading', { name: 'Connected, Seat 1', exact: true })).toBeVisible();
   await page.getByRole('link', { name: 'Open live table' }).click();
   await expect(page.getByRole('region', { name: 'Live table', exact: true })).toBeVisible();
-  return { commands, payments, advised, release, handle: hand[0]!.handle, names: hand.map(object => object.handle) };
+  return { commands, payments, advised, release, passed, handle: hand[0]!.handle, names: hand.map(object => object.handle) };
 }
 
 test('live supplied discard submits its original context and journals exact bytes before sending', async ({ page }) => {
@@ -239,8 +259,8 @@ test('a yield answers only the offered priority pass, and cancelling it is one c
   await expect(page.getByRole('button', { name: 'Pass', exact: true })).toHaveAttribute('aria-keyshortcuts', 'Space');
   await page.getByRole('button', { name: 'Pass until', exact: true }).click();
   await menuItem(page, 'End of turn').click();
-  await expect.poll(() => proof.commands.length).toBe(1);
-  expect(proof.commands[0]).toEqual({answer:'pick',picks:[[0]]});
+  await expect.poll(() => proof.passed.length).toBe(1);
+  expect(proof.commands).toEqual([]);
   await expect(page.getByText('Passing until end of turn', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Cancel: Passing until end of turn', exact: true }).click();
   await expect(page.getByText('Passing until end of turn', { exact: true })).toHaveCount(0);
@@ -278,12 +298,11 @@ test('turning off the current stop passes once, and without an account nothing i
   const main = ownSteps(page).getByRole('button', { name: 'Main 1', exact: true });
   await main.click();
   await expect(main).toHaveAttribute('aria-pressed', 'false');
-  await expect.poll(() => proof.commands.length).toBe(1);
-  expect(proof.commands[0]).toEqual({answer:'pick',picks:[[0]]});
+  await expect.poll(() => proof.passed.length).toBe(1);
   // The standalone table has no product account: stops are per account, so this page keeps them in memory only.
   expect(await page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith('multiverse.game.')))).toEqual([]);
   await page.waitForTimeout(200);
-  expect(proof.commands.length, 'one pass per decision token').toBe(1);
+  expect(proof.passed.length + proof.commands.length, 'one pass per decision token').toBe(1);
 });
 test('Settings edits every stop in one dialog: presets, cells and stop rules', async ({ page }) => {
   await host(page, 'priority');
@@ -312,8 +331,8 @@ test('another seat\'s trigger stops; Always pass from its menu passes it now and
   await page.locator('[data-play-id="synthetic-trigger"]').click({ button: 'right' });
   await expect(page.getByText('Always pass this trigger', { exact: true })).toBeVisible();
   await menuItem(page, 'Always pass').click();
-  await expect.poll(() => proof.commands.length).toBe(1);
-  expect(proof.commands[0]).toEqual({answer:'pick',picks:[[0]]});
+  await expect.poll(() => proof.passed.length).toBe(1);
+  expect(proof.commands).toEqual([]);
   await page.getByRole('button', { name: /^Passed for you/ }).click();
   await expect(page.getByText(/^Always pass, anyone's$/)).toBeVisible();
 });

@@ -157,9 +157,9 @@ function makeBrowserSession(protocolSchemaHash?: string, endpoint?: string, requ
         paymentAdvice: ({ revision, token, staged }, readSignal) => bounded(readSignal, deadline =>
           sdk.paymentAdvice({ protocol_version: PROTOCOL_VERSION, expected_revision: revision, token,
             ...(staged.length && { staged: [...staged] }) }, { signal: deadline })),
-        autopilot: ({ stops, pay }, readSignal) => bounded(readSignal, deadline => sdk.autopilot({ protocol_version: PROTOCOL_VERSION,
-          ...(stops ? { stops: { ...stops, own: [...stops.own], others: [...stops.others] } } : {}),
-          ...(pay ? { pay: { expected_revision: pay.revision, token: pay.token, ...(pay.plan && { plan: pay.plan }) } } : {}) }, { signal: deadline })).then(result => result.paying),
+        autopilot: ({ stops, pay, answer }, readSignal) => bounded(readSignal, deadline => sdk.autopilot({ protocol_version: PROTOCOL_VERSION,
+          ...(stops && { stops }), ...(answer && { answer }),
+          ...(pay ? { pay: { expected_revision: pay.revision, token: pay.token, ...(pay.plan && { plan: pay.plan }) } } : {}) }, { signal: deadline })),
         async presentation(readSignal) {
           try {
             const { descriptor, artifact } = await fixedRead(fixedKey, 'presentation', () => bounded(readSignal, deadline => sdk.presentation({ signal: deadline })));
