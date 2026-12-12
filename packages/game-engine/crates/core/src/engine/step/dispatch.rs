@@ -28,6 +28,18 @@ fn step(txn: &mut RulesTxn) -> Result<(), RuleError> {
     if let Some(player) = txn.state.rules.pending_concessions.first().copied() {
         txn.rules_mut().pending_concessions.remove(0);
         txn.apply_departure(player)?;
+    } else if txn
+        .state
+        .rules
+        .pending
+        .as_ref()
+        .is_some_and(|input| matches!(input.answer, Answer::Cancel))
+    {
+        txn.cancel_payment()?;
+    } else if let Frame::Mana { cast } = &txn.state.rules.frame
+        && txn.state.rules.pending.is_none()
+    {
+        txn.spend_free_mana(cast.clone())?;
     } else {
         let frame = txn.working_frame();
         txn.step_frame(frame)?;

@@ -254,7 +254,12 @@ impl<'a> ActionDriver<'a> {
             let response = match (&r.reason, &r.shape) {
                 (Reason::Priority, _) => {
                     assert!(self.targets.is_empty() || targeted, "targets not requested");
-                    assert!(self.lands.is_none_or(|l| paid == l.len() + 1), "unpaid");
+                    // A {0} cost has no mana window to finish.
+                    assert!(
+                        self.lands
+                            .is_none_or(|l| paid == l.len() + 1 || paid + l.len() == 0),
+                        "unpaid"
+                    );
                     return;
                 }
                 (Reason::Targets { .. }, _) if stage <= 1 => {

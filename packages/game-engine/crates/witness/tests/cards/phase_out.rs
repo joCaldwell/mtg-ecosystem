@@ -101,7 +101,7 @@ fn indirect_aura_restore_and_departed_thief_face_down_phasing() {
             },
         },
     );
-    exec(&mut g, "pick -");
+    // Convoke asks nothing once the pool pays (CR 702.51a).
     g.complete_test_mana();
     exec(&mut g, "settle");
     assert_eq!(

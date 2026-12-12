@@ -70,7 +70,11 @@ fn pending_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
         let _ = txn.priority_cache.set(decision.clone());
         return Ok(Some(decision));
     }
-    txn.frame_decision()
+    let mut decision = txn.frame_decision()?;
+    if let Some(decision) = &mut decision {
+        decision.cancel = txn.cancellable()?;
+    }
+    Ok(decision)
 }
 fn frame_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
     let decision = match &txn.state.rules.frame {
@@ -207,6 +211,7 @@ fn frame_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
         Frame::SpendMana { cast } if let Some(decision) = txn.tap_payment_decision(cast)? => {
             decision
         }
+        Frame::Mana { cast } if txn.free_mana(cast)? => return Ok(None),
         Frame::Mana { cast } | Frame::SpendMana { cast } => {
             // CR 601.2g–h: the outer quote belongs to the unfinished top
             // entry. Resolution payments have a paid top, attack/face-up

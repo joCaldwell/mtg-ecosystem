@@ -150,7 +150,6 @@ fn cascade_into(g: &mut Game, card: u32) {
     if matches!(g.req().reason, Reason::Targets { .. }) {
         exec(g, "t p1");
     }
-    exec(g, "pay -");
 }
 
 fn waiting_rules(g: &Game, seat: u8) -> usize {

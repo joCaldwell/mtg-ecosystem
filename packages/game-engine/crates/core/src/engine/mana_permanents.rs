@@ -3,6 +3,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 mod activate;
+mod cancel;
 mod children;
 mod chosen_sacrifice;
 mod options;
@@ -424,13 +425,6 @@ impl ManaActivationReceipt {
 pub struct ManaConditionEvidence {
     pub index: u32,
     pub check: ConditionEvidence,
-}
-
-/// CR 734.1: whether every receipt can be reversed. A set with a kept
-/// activation is kept whole, which the bounded keep-all/undo-all choice
-/// allows: no reversed ability's mana was spent on a kept one.
-pub(super) fn reversible_receipts(receipts: &[ManaActivationReceipt]) -> bool {
-    receipts.iter().all(|r| !r.kept)
 }
 
 impl RulesTxn {

@@ -849,8 +849,8 @@ fn permanent_mana_step(txn: &mut RulesTxn, mut a: ManaActivation) -> Result<(), 
                     activation: Box::new(a),
                 };
             } else {
-                if *undo_mana && txn.undo_mana_receipts(a.player, &a.receipts)? {
-                    a.receipts.clear();
+                if *undo_mana {
+                    a.receipts = txn.undo_mana_receipts(a.player, &a.receipts)?;
                 }
                 txn.resume_mana(txn.saved_frame(a.resume)?.clone(), a.receipts)?;
             }
