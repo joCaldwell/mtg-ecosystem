@@ -778,7 +778,7 @@ pub enum Evaluated<'a> {
     Play {
         what: &'a SetExpr,
         action: PlayAction,
-        without_mana_cost: bool,
+        cost: &'a PlayCost,
         any_number: bool,
     },
     CopyCard {
@@ -1012,7 +1012,7 @@ impl Verb {
             Self::Play {
                 what,
                 action,
-                without_mana_cost,
+                cost,
                 any_number,
                 ..
             } => Some((
@@ -1020,7 +1020,7 @@ impl Verb {
                 Evaluated::Play {
                     what,
                     action: *action,
-                    without_mana_cost: *without_mana_cost,
+                    cost,
                     any_number: *any_number,
                 },
             )),

@@ -94,6 +94,7 @@ mod target_operands;
 mod token_controllers;
 mod token_creation;
 mod transform_adventure;
+mod triggered_casts;
 mod triggers;
 mod turn_history;
 mod untap_step;

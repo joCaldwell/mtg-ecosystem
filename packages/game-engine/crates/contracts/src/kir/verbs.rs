@@ -975,6 +975,31 @@ impl SelectionZone {
     }
 }
 
+/// CR 118.9, 601.2b, 601.2f: what a resolution cast pays in place of its
+/// mana cost. Any alternative excludes every other alternative cost
+/// (CR 118.9a); additional costs and increases still apply (CR 118.9d).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "cost", rename_all = "snake_case", deny_unknown_fields)]
+pub enum PlayCost {
+    #[default]
+    Printed,
+    /// "Without paying its mana cost": X is 0 (CR 107.3b).
+    Free,
+    /// "By paying [mana] rather than its mana cost"; an X it prints is
+    /// announced (CR 107.3, 601.2b).
+    Alternative { mana: crate::ManaCost },
+}
+
+impl PlayCost {
+    pub fn is_printed(&self) -> bool {
+        *self == Self::Printed
+    }
+
+    pub fn is_free(&self) -> bool {
+        *self == Self::Free
+    }
+}
+
 /// CR 603.7b, 603.7c: a delayed watch of an ordinary event pattern.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -1341,13 +1366,13 @@ pub enum Verb {
     /// CR 608.2g, 601.2a-i, 305.2a-b: the controller may cast (or play) one
     /// card of `what`, or with `any_number` each in turn, while this
     /// instruction resolves. A cast spell becomes the topmost object and no
-    /// player receives priority; without its mana cost, X is 0 and no other
-    /// alternative cost applies (CR 107.3b, 118.9a).
+    /// player receives priority. `cost` is what it pays in place of its
+    /// mana cost ([`PlayCost`]).
     Play {
         what: SetExpr,
         action: PlayAction,
-        #[serde(default, skip_serializing_if = "is_false")]
-        without_mana_cost: bool,
+        #[serde(default, skip_serializing_if = "PlayCost::is_printed")]
+        cost: PlayCost,
         #[serde(default, skip_serializing_if = "is_false")]
         any_number: bool,
         /// CR 614.1a: "if that spell would be put into a graveyard, exile it

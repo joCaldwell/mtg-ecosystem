@@ -2270,6 +2270,17 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
     {
         return cell("keyword", "retrace");
     }
+    // CR 702.88a: rebound is a one-face instant or sorcery's stack static
+    // whose delayed free cast is the keyword's fixed node.
+    if let Some(node) = &d.rebound
+        && (!matches!(c.kind, CardKind::Instant | CardKind::Sorcery)
+            || d.spell.is_none()
+            || d.back_face.is_some()
+            || !matches!(node, kir::Node::Delayed { program, .. }
+                if program.instructions.first().is_some_and(|i| *node == kir::Node::rebound(i.source_block()))))
+    {
+        return cell("keyword", "rebound");
+    }
     // CR 702.138a: escape is the only graveyard route of a card whose own
     // cost announces no X or hybrid choice; delve would race its exile.
     if let Some(cost) = &d.escape

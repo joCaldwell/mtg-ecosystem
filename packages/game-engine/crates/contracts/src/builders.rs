@@ -265,6 +265,33 @@ impl kir::Node {
             program: Box::new(body),
         }
     }
+
+    /// CR 702.88a: "At the beginning of your next upkeep, you may cast this
+    /// card from exile without paying its mana cost." The keyword line
+    /// `block` prints it; the captured card is the exiled one (CR 400.7).
+    pub fn rebound(block: u32) -> Self {
+        let mut body = SpellProgram::instructions(SpellTiming::Instant);
+        body.instructions.push(Instruction::Kernel {
+            source_block: block,
+            node: kir::Node::Do(kir::Verb::Play {
+                what: kir::SetExpr::Captured {},
+                action: kir::PlayAction::Cast,
+                cost: kir::PlayCost::Free,
+                any_number: false,
+                graveyard_exile: false,
+            }),
+        });
+        kir::Node::Delayed {
+            event: kir::DelayedEvent::step(
+                crate::BeginningStep::Upkeep,
+                kir::PlayerExpr::you(kir::Context::Triggered),
+                false,
+            ),
+            capture_from: None,
+            capture_event_object: None,
+            program: Box::new(body),
+        }
+    }
 }
 
 impl TriggeredAbility {
@@ -382,7 +409,7 @@ impl TriggeredAbility {
                 kir::Node::Do(kir::Verb::Play {
                     what: kir::SetExpr::source(),
                     action: kir::PlayAction::Play,
-                    without_mana_cost: true,
+                    cost: kir::PlayCost::Free,
                     any_number: false,
                     graveyard_exile: false,
                 }),

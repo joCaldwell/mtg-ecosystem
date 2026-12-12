@@ -14,8 +14,6 @@
 //!   that owns the one-use paid exile cast or sends the card to its graveyard.
 //! - Bestow (702.103) needs alternative stack characteristics, Aura entry
 //!   and the fallback to the creature when attachment becomes illegal.
-//! - Rebound (702.88) needs a successful hand-cast departure replacement
-//!   linked to the exact card's one-use next-upkeep free-cast offer.
 //! - Miracle (702.94) needs a private first-draw reveal and its linked
 //!   triggered cast offer during resolution.
 //! - Storm (702.40) with multiple or other target domains needs more
@@ -42,7 +40,6 @@ pub(super) fn missing_machinery(name: &str) -> Option<&'static str> {
     match name {
         "madness" => Some("keyword:madness:discard-replacement-and-exile-cast-trigger"),
         "bestow" => Some("keyword:bestow:cast-characteristics-and-aura-fallback"),
-        "rebound" => Some("keyword:rebound:hand-cast-replacement-and-next-upkeep-cast"),
         "miracle" => Some("keyword:miracle:first-draw-reveal-and-triggered-cast"),
         "squad" => Some("keyword:squad:entry-payment-count-and-permanent-copies"),
         "offspring" => Some("keyword:offspring:entry-payment-and-copiable-base-stats"),
@@ -364,6 +361,7 @@ const NAMED: &[&str] = &[
     "unearth",
     "encore",
     "retrace",
+    "rebound",
     "jump-start",
     "undaunted",
     "dash",

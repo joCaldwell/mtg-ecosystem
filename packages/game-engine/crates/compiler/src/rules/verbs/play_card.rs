@@ -175,7 +175,7 @@ pub(super) fn lower(
     Ok(cx.act(Verb::Play {
         what,
         action,
-        without_mana_cost: true,
+        cost: kir::PlayCost::Free,
         any_number,
         graveyard_exile: false,
     }))
@@ -474,7 +474,7 @@ fn lower_graveyard_exile(cx: &mut StepCx<'_>) -> Result<Instruction, Failure> {
     let kir::Node::Do(Verb::Play {
         what,
         action,
-        without_mana_cost,
+        cost,
         any_number,
         graveyard_exile: false,
     }) = node
@@ -484,7 +484,7 @@ fn lower_graveyard_exile(cx: &mut StepCx<'_>) -> Result<Instruction, Failure> {
     Ok(cx.act(Verb::Play {
         what,
         action,
-        without_mana_cost,
+        cost,
         any_number,
         graveyard_exile: true,
     }))

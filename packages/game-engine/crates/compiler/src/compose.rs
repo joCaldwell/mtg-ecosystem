@@ -1729,6 +1729,17 @@ fn compose_face(
                             }
                             definition.escape = Some(keywords::escape(one, text)?);
                         }
+                        // CR 702.88a, c: rebound exiles an instant or sorcery
+                        // cast from hand as it resolves and casts it free at
+                        // its controller's next upkeep; instances are redundant.
+                        [one] if one.keyword == "rebound" => {
+                            if !spell_kind || text != "Rebound" {
+                                return Err(unsupported("keyword", "keyword:rebound:source"));
+                            }
+                            definition
+                                .rebound
+                                .get_or_insert_with(|| kir::Node::rebound(label));
+                        }
                         // CR 702.81a: retrace lets an instant or sorcery be
                         // cast from its owner's graveyard for a land discard.
                         [one] if one.keyword == "retrace" => {

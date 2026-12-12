@@ -362,6 +362,17 @@ fn move_candidates(
                     Zone::Exile,
                 );
             }
+            // CR 702.88a, 707.10: only a card cast from its controller's hand
+            // rebounds; a copy was never cast.
+            if entry.cast_from
+                == (Zone::Hand {
+                    owner: entry.controller,
+                })
+                && !txn.is_spell_copy(entry)
+                && txn.stack_definition(entry)?.rebound.is_some()
+            {
+                add(MoveReplacementKey::Rebound { stack: entry.id }, Zone::Exile);
+            }
             if entry.paid.is_some()
                 && !txn.is_spell_copy(entry)
                 && entry
