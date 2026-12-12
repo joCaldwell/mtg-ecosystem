@@ -1,6 +1,8 @@
 import { priceSourceLine } from "./mcp/render.ts";
 import { localActor } from "./mode.ts";
 import { backupDatabase, restoreDatabase } from "./backups.ts";
+import { catalogFaces, syncImages } from "./image-sync.ts";
+import { s3Store } from "./s3-store.ts";
 import { runJob } from "./jobs.ts";
 import { openDb, DEFAULT_DB_PATH } from "./db.ts";
 import { formatPrice, priceResolver } from "./prices.ts";
@@ -39,8 +41,16 @@ async function main() {
   switch (cmd) {
     case "refresh": {
       const db = openDb();
-      try { await runJob(db, "refresh", () => refreshCardData(db, { force: rest.includes("--force") })); }
-      finally { db.close(); }
+      try {
+        await runJob(db, "refresh", async () => {
+          await refreshCardData(db, { force: rest.includes("--force") });
+          if (!rest.includes("--catalog-only") && process.env.CARD_IMAGES_S3_BUCKET) {
+            const store = await s3Store("CARD_IMAGES");
+            try { await syncImages(store, catalogFaces(db)); }
+            finally { store.close(); }
+          }
+        });
+      } finally { db.close(); }
       break;
     }
     case "backup": {

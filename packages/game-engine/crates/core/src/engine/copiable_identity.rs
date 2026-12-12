@@ -882,8 +882,8 @@ fn copiable_definition(
 /// - CR 708.2a: a face-down object has no name. CR 406.3a, 702.75a: neither
 ///   has a card exiled face down by hideaway.
 /// - CR 709.3b, 709.4a: a split card has both halves' names except on the
-///   stack, where it has the cast half's. Fuse and Aftermath are rejected
-///   when the card compiles, so no fused spell has both. Rooms (CR 709.5)
+///   stack, where it has the cast half's. A fused spell would have both
+///   names, but the compiler rejects Fuse. Rooms (CR 709.5)
 ///   compile nowhere yet; supporting them must read their lock state here.
 /// - CR 712.6a, 716.4: any other two-part card outside the battlefield and
 ///   stack has only its front face's (or normal) name, including an
