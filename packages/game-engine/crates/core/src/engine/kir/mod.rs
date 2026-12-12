@@ -575,6 +575,20 @@ fn kernel_amount(txn: &RulesTxn, frame: &Resolving, amount: &Amount) -> Result<Q
         } => txn
             .announced_x(txn.entry(frame.stack_id)?)?
             .ok_or("missing announced X".into()),
+        // CR 404.2, 608.2h: all graveyard cards, through the same layers
+        // as a characteristic-defining count, before applying this pump.
+        Amount::Distinct {
+            set: SetExpr::Matching { zone, filter },
+            characteristic,
+        } if amount.counts_graveyard_types() => {
+            let cards = txn
+                .kernel_set(frame, zone, filter)?
+                .0
+                .into_iter()
+                .map(|id| txn.color_layer(id))
+                .collect::<Result<Vec<_>, _>>()?;
+            effects::distinct_values(*characteristic, cards.iter().map(|c| c.as_ref()))
+        }
         // CR 608.2h: the number of matching battlefield objects now.
         Amount::Count {
             set: SetExpr::Matching { zone, filter },

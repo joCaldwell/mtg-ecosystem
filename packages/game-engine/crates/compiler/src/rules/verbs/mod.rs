@@ -860,7 +860,19 @@ fn pilot_x_binding(
         return Ok(Some(value));
     }
     let target_count = cx.program.targets.len();
-    let Ok(amount) = pilot_amount(cx, &binding.value) else {
+    // CR 404.2, 608.2h: a pump can bind X to the CDA's public set,
+    // read once as the effect begins.
+    let amount = if matches!(sentence.steps.as_slice(), [ast::Effect::Pump(_)])
+        && matches!(&*binding.value, ast::Amount::DistinctCount(x)
+            if x.characteristic == ast::AmountDistinctCountCharacteristic::CardType)
+    {
+        super::statics::cda_value(&binding.value)
+            .ok()
+            .filter(Amount::counts_graveyard_types)
+    } else {
+        pilot_amount(cx, &binding.value).ok()
+    };
+    let Some(amount) = amount else {
         return Err(original);
     };
     if cx.result_from.is_some() {

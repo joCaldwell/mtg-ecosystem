@@ -334,6 +334,10 @@ fn continuous_durations_tiers_conditions_choices_reflexives_and_names() {
         );
         check(&k(&tpl.replace("$W", "$T0").replace("$X", chg)), &env).unwrap();
     }
+    run_table(
+        r#"ua|{"do":{"verb":"continuous","what":$T0,"changes":[{"change":"subtypes","op":"add","family":"creature","subtypes":[]}],"until":"end_of_turn"}}"#,
+        &spell(&ct),
+    );
     let pt = target(TargetDomain::BattlefieldPermanent, false);
     let ab = trig(&pt, None);
     run_table(

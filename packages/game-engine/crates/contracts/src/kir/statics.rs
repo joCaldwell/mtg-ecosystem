@@ -1697,7 +1697,13 @@ fn action_scope_valid(scope: &Scope, d: &crate::Definition) -> bool {
 }
 
 fn declaration_scope_valid(scope: &Scope, d: &crate::Definition, kind: CardKind) -> bool {
-    action_scope_valid(scope, d) && creature_scope(scope, kind)
+    action_scope_valid(scope, d)
+        && match scope {
+            Scope::Source => kind == CardKind::Creature,
+            // CR 508.1a, 509.1a: declarations already require a creature.
+            // A restriction can name a bare subtype such as "Survivors".
+            Scope::Matching { .. } => scope.filter().is_some_and(|f| f.creature_filter(true)),
+        }
 }
 
 /// CR 301.5, 303.4: only an Aura or an Equipment is attached to an object,
@@ -2006,10 +2012,12 @@ fn replacement_scope_valid(scope: &Scope, d: &crate::Definition, changes: &[Chan
     }
 }
 
-fn creature_scope(scope: &Scope, kind: CardKind) -> bool {
+/// CR 208.3a, 308.2: a subtype grant or modifier can include kindred
+/// permanents. Power and toughness apply only while they are creatures.
+fn creature_type_scope(scope: &Scope, d: &crate::Definition) -> bool {
     match scope {
-        Scope::Source => kind == CardKind::Creature,
-        Scope::Matching { .. } => scope.filter().is_some_and(|f| f.only_creatures()),
+        Scope::Source => d.characteristics.can_have_creature_types(),
+        Scope::Matching { .. } => scope.filter().is_some_and(|f| f.creature_filter(true)),
     }
 }
 
@@ -2472,7 +2480,7 @@ impl crate::StaticAbility {
                         // layers 1-5, the values a CDA may read (CR 604.3),
                         // so it never depends on a layer-7 result.
                         Change::PowerToughness { power, toughness } => {
-                            creature_scope(affects, kind)
+                            creature_type_scope(affects, definition)
                                 && [power, toughness].into_iter().all(|n| {
                                     n.as_fixed().is_some()
                                         || pt_modifier_amount(n)
@@ -2483,7 +2491,7 @@ impl crate::StaticAbility {
                             power: Some(power),
                             toughness: Some(toughness),
                         } => {
-                            (creature_scope(affects, kind) || animates)
+                            (creature_type_scope(affects, definition) || animates)
                                 && [power, toughness]
                                     .into_iter()
                                     .all(|n| n.as_fixed().is_some() || member_read(n))
@@ -2502,7 +2510,7 @@ impl crate::StaticAbility {
                                         | KeywordAbility::ProtectionFromEverything
                                         | KeywordAbility::ProtectionFromEachColor
                                         | KeywordAbility::Flanking => false,
-                                        _ => creature_scope(affects, kind),
+                                        _ => creature_type_scope(affects, definition),
                                     }
                                 })
                         }
@@ -2518,7 +2526,7 @@ impl crate::StaticAbility {
                         Change::Controller { .. } | Change::Copy { .. } => false,
                         Change::RemoveKeywords { keywords }
                         | Change::ForbidKeywords { keywords } => {
-                            removable_keywords(keywords) && creature_scope(affects, kind)
+                            removable_keywords(keywords) && creature_type_scope(affects, definition)
                         }
                         Change::RemoveAllAbilities { except_own_grants } => {
                             let grants = changes.iter().any(|c| {
@@ -2553,7 +2561,7 @@ impl crate::StaticAbility {
                             distinct(subtypes)
                                 && subtypes.iter().all(|s| is_creature_subtype(s))
                                 && !affects.is_set()
-                                && (creature_scope(affects, kind)
+                                && (creature_type_scope(affects, definition)
                                     || changes.iter().any(|c| {
                                         matches!(c, Change::SetCardTypes { kinds }
                                             if kinds.contains(&CardKind::Creature))
@@ -2587,7 +2595,7 @@ impl crate::StaticAbility {
                             subtypes,
                         } => {
                             !replaces
-                                && creature_scope(affects, kind)
+                                && creature_type_scope(affects, definition)
                                 && affects
                                     .filter()
                                     .is_none_or(|f| only_stable_creature_filter(&f))
