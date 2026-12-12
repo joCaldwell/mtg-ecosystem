@@ -12,6 +12,8 @@ use mtg_contracts::mana_spend::RestrictedMana;
 #[serde(deny_unknown_fields)]
 pub struct SampledWorldProjection {
     pub(super) battlefield: BTreeMap<String, BattlefieldHistory>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) graveyard_grants: BTreeMap<String, GraveyardGrant>,
     pub(super) players: [PlayerHistory; 4],
     pub(super) history: Vec<ProjectedHistoryRow>,
     pub(super) timestamp_count: u64,
@@ -35,10 +37,29 @@ struct ProjectedAppearance {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     object: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    predecessor_of: Option<PublicSuccessor>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     copy: Option<CopiedValues<ObjectHandle>>,
     zone: Zone,
     controller: PlayerId,
     characteristics: Characteristics,
+}
+
+/// CR 400.7: the prior battlefield face and the *new* object's public handle.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PublicSuccessor {
+    handle: ObjectHandle,
+    prior_face: CardFace,
+}
+
+// CR 400.2: the stack is empty at admitted roots. No hidden zone, even
+// the viewer's own hand, can supply a successor.
+pub(super) fn public_destination(zone: Zone) -> bool {
+    matches!(
+        zone,
+        Zone::Graveyard { .. } | Zone::Command { .. } | Zone::Exile
+    )
 }
 
 /// CR 107.3m, 601.2b, 707.10: the public choices of the completing spell.
@@ -70,18 +91,34 @@ impl ProjectedAppearance {
     fn install(
         &self,
         objects: &BTreeMap<String, ObjectId>,
+        departure: Option<(&RulesTxn, Zone)>,
     ) -> Result<Box<HistoryAppearance>, SearchRejection> {
-        Ok(Box::new(HistoryAppearance {
-            object: self
-                .object
-                .as_ref()
-                .map(|handle| {
-                    objects
-                        .get(handle)
-                        .copied()
-                        .ok_or_else(|| invariant("history object missing from map"))
+        let assigned = |handle: &str| {
+            objects
+                .get(handle)
+                .copied()
+                .ok_or_else(|| invariant("history object missing from map"))
+        };
+        let object = match (&self.object, &self.predecessor_of, departure) {
+            (None, None, _) => None,
+            (Some(handle), None, None) => Some(assigned(handle)?),
+            (None, Some(link), Some((game, to)))
+                if self.zone == Zone::Battlefield && public_destination(to) =>
+            {
+                let next = assigned(&link.handle.0)?;
+                if next.incarnation != 1 || game.current(next).map_err(invariant)?.zone != to {
+                    return Err(invariant("invalid sampled departure successor"));
+                }
+                Some(ObjectId {
+                    card: next.card,
+                    incarnation: 0,
+                    face: link.prior_face,
                 })
-                .transpose()?,
+            }
+            _ => return Err(invariant("inconsistent history appearance link")),
+        };
+        Ok(Box::new(HistoryAppearance {
+            object,
             zone: self.zone,
             controller: self.controller,
             transforms: 0,
@@ -166,7 +203,7 @@ impl SampledWorldProjection {
                     paid_costs,
                 } => HistoryFact::Cast {
                     cast: Box::new(HistoryCastFacts {
-                        spell: spell.install(objects)?,
+                        spell: spell.install(objects, None)?,
                         from: *from,
                         step: *step,
                         active: *active,
@@ -183,14 +220,18 @@ impl SampledWorldProjection {
                     amount: amount.clone(),
                 },
                 ProjectedHistoryFact::Drew {} => HistoryFact::Drew {},
-                ProjectedHistoryFact::KeywordAction { action } => {
-                    HistoryFact::KeywordAction { action: *action }
-                }
+                ProjectedHistoryFact::KeywordAction { action } => HistoryFact::KeywordAction {
+                    action: *action,
+                    completion: None,
+                },
                 ProjectedHistoryFact::Discarded { cycled } => {
                     HistoryFact::Discarded { cycled: *cycled }
                 }
                 ProjectedHistoryFact::CreatedToken {} => HistoryFact::CreatedToken {},
-                ProjectedHistoryFact::Activated { from } => HistoryFact::Activated { from: *from },
+                ProjectedHistoryFact::Activated { from } => HistoryFact::Activated {
+                    from: *from,
+                    payment: None,
+                },
                 ProjectedHistoryFact::Moved {
                     from,
                     to,
@@ -199,7 +240,13 @@ impl SampledWorldProjection {
                 } => HistoryFact::Moved {
                     from: *from,
                     to: *to,
-                    appearance: appearance.install(objects)?,
+                    appearance: appearance.install(
+                        objects,
+                        match (from, to) {
+                            (Some(Zone::Battlefield), Some(to)) => Some((game, *to)),
+                            _ => None,
+                        },
+                    )?,
                     // Capture has no pending invocation and the departed
                     // spell incarnation has no sampled live identity.
                     completed_cast: None,
@@ -223,13 +270,13 @@ impl SampledWorldProjection {
                 } => {
                     let mut counterparts = counterparts
                         .iter()
-                        .map(|appearance| appearance.install(objects).map(|facts| *facts))
+                        .map(|appearance| appearance.install(objects, None).map(|facts| *facts))
                         .collect::<Result<Vec<_>, _>>()?;
                     // Sample IDs may have a different order than the live IDs.
                     counterparts.sort_by_key(|appearance| appearance.object);
                     HistoryFact::Declared {
                         role: *role,
-                        participant: participant.install(objects)?,
+                        participant: participant.install(objects, None)?,
                         defender: *defender,
                         counterparts,
                     }
@@ -239,7 +286,7 @@ impl SampledWorldProjection {
                     combat,
                     amount,
                 } => HistoryFact::Damaged {
-                    source: source.install(objects)?,
+                    source: source.install(objects, None)?,
                     combat: *combat,
                     amount: amount.clone(),
                 },
@@ -288,6 +335,14 @@ impl SampledWorldProjection {
     }
 }
 
+/// CR 613.7a,d,m: only public relative time and the owner's rank at arrival.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct GraveyardGrant {
+    pub(super) timestamp: u64,
+    pub(super) rank: u8,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct BattlefieldHistory {
@@ -298,6 +353,11 @@ pub(super) struct BattlefieldHistory {
     pub(super) attached_player: Option<PlayerId>,
     pub(super) attachment_timestamp: Option<u64>,
     pub(super) battlefield_entry_timestamp: Option<u64>,
+    #[serde(
+        default,
+        skip_serializing_if = "mtg_view::ObjectDesignations::is_empty"
+    )]
+    pub(super) designations: mtg_view::ObjectDesignations,
     pub(super) battlefield_entry_turn: Option<u64>,
     pub(super) keyword_timestamp: Option<u64>,
     pub(super) keyword_rank: u8,
@@ -405,6 +465,7 @@ fn project_sampled_world(
     }
 
     let mut battlefield = BTreeMap::new();
+    let mut graveyard_grants = BTreeMap::new();
     let mut times = BTreeSet::new();
     // Use only objects granted by this observation (CR 400.2, 708.5).
     // Face-down and linked hidden objects have no search permission.
@@ -426,7 +487,7 @@ fn project_sampled_world(
             let object = visible
                 .get(&row.handle.0)
                 .ok_or_else(|| invariant("visible root object"))?;
-            Ok((object.id, &row.handle))
+            Ok((object.id, row))
         })
         .collect::<Result<_, SearchRejection>>()?;
     // Oracle identity can rule out ambiguity, never substitute another
@@ -475,6 +536,23 @@ fn project_sampled_world(
                 "observation.view.objects[{i}].state"
             )));
         }
+        if matches!(row.zone, Zone::Graveyard { .. })
+            && ability_layers::graveyard_grantor(
+                txn.physical_definition(object.id.card).map_err(invariant)?,
+            )
+        {
+            let timestamp = object
+                .keyword_timestamp
+                .ok_or_else(|| invariant("missing graveyard grant time"))?;
+            times.insert(timestamp);
+            graveyard_grants.insert(
+                row.handle.0.clone(),
+                GraveyardGrant {
+                    timestamp,
+                    rank: object.keyword_rank,
+                },
+            );
+        }
         if row.zone != Zone::Battlefield {
             continue;
         }
@@ -512,6 +590,7 @@ fn project_sampled_world(
                 attached_player: row.attached_player,
                 attachment_timestamp: object.attachment_timestamp,
                 battlefield_entry_timestamp: object.battlefield_entry_timestamp,
+                designations: object.designations.clone(),
                 battlefield_entry_turn: object.battlefield_entry_turn,
                 keyword_timestamp: object.keyword_timestamp,
                 keyword_rank: object.keyword_rank,
@@ -526,6 +605,9 @@ fn project_sampled_world(
     // CR 613.7a,c,e,m: preserve relative order and the original APNAP
     // rank of simultaneous timestamps. Remove gaps caused by other ops.
     let ranks: BTreeMap<_, _> = times.into_iter().zip(1..).collect();
+    for grant in graveyard_grants.values_mut() {
+        grant.timestamp = ranks[&grant.timestamp];
+    }
     for object in battlefield.values_mut() {
         let rank = |time: u64| ranks[&time];
         object.keyword_timestamp = object.keyword_timestamp.map(rank);
@@ -548,11 +630,32 @@ fn project_sampled_world(
         .collect::<Vec<_>>()
         .try_into()
         .map_err(|_| invariant("projection seat count"))?;
+    // CR 400.2, 400.7: only the immediately following incarnation in
+    // the recorded public destination can still be linked. Query the
+    // admitted, face-up front objects, never a card in a hidden zone.
+    let successor = |prior: ObjectId, to: Zone| {
+        if !public_destination(to) {
+            return None;
+        }
+        let next = ObjectId {
+            card: prior.card,
+            incarnation: prior.incarnation.checked_add(1)?,
+            face: CardFace::Front,
+        };
+        let row = known_objects.get(&next)?;
+        (row.zone == to).then(|| PublicSuccessor {
+            handle: row.handle.clone(),
+            prior_face: prior.face,
+        })
+    };
     let mut combats = BTreeMap::new();
     let mut history = Vec::new();
     for (i, row) in rules.history.records.iter().enumerate() {
         let project = |fact: &HistoryAppearance, kind: &str| {
-            let handle = fact.object.and_then(|id| known_objects.get(&id));
+            let handle = fact
+                .object
+                .and_then(|id| known_objects.get(&id))
+                .map(|row| &row.handle);
             // CR 400.2, 708.5: preserve only facts exposed in the
             // appearance's own zone. A departed incarnation never
             // links a historical public card to a hidden assignment.
@@ -566,14 +669,25 @@ fn project_sampled_world(
                     row.turn
                 )));
             }
+            let predecessor_of = match &row.fact {
+                HistoryFact::Moved {
+                    from: Some(Zone::Battlefield),
+                    to: Some(to),
+                    ..
+                } => fact.object.and_then(|prior| successor(prior, *to)),
+                _ => None,
+            };
+            // CR 608.2h: either link needs its own frozen copy values.
+            // A detached appearance retains only its characteristics.
+            let copy = if handle.is_some() || predecessor_of.is_some() {
+                fact.copy.as_ref().map(project_copy).transpose()?
+            } else {
+                None
+            };
             Ok(Box::new(ProjectedAppearance {
                 object: handle.map(|handle| handle.0.clone()),
-                // CR 608.2h: a linked appearance uses its own captured
-                // values. A detached one retains only its characteristics.
-                copy: handle
-                    .and(fact.copy.as_ref())
-                    .map(project_copy)
-                    .transpose()?,
+                predecessor_of,
+                copy,
                 controller: fact.controller,
                 zone: fact.zone,
                 characteristics: fact.characteristics.clone(),
@@ -594,7 +708,7 @@ fn project_sampled_world(
                 amount: amount.clone(),
             },
             HistoryFact::Drew {} => ProjectedHistoryFact::Drew {},
-            HistoryFact::KeywordAction { action } => {
+            HistoryFact::KeywordAction { action, .. } => {
                 ProjectedHistoryFact::KeywordAction { action: *action }
             }
             HistoryFact::Discarded { cycled } => {
@@ -607,7 +721,7 @@ fn project_sampled_world(
             HistoryFact::CountersPlaced { .. }
             | HistoryFact::Sacrificed { .. }
             | HistoryFact::TargetUpdate { .. } => continue,
-            HistoryFact::Activated { from } => ProjectedHistoryFact::Activated { from: *from },
+            HistoryFact::Activated { from, .. } => ProjectedHistoryFact::Activated { from: *from },
             HistoryFact::Moved {
                 from,
                 to,
@@ -661,6 +775,7 @@ fn project_sampled_world(
     }
     Ok(SampledWorldProjection {
         battlefield,
+        graveyard_grants,
         players,
         history,
         timestamp_count: ranks.len() as u64,

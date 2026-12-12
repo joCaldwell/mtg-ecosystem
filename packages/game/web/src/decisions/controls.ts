@@ -1,7 +1,8 @@
+import { weightedPicks } from '@multiverse/game-server-sdk/assignment';
 import type { DecisionContext, Decision, Answer } from '@multiverse/game-server-sdk';
 import { lethalError, lethalFirst } from './combat-damage.ts';
 import { parseQuantity } from './quantity.ts';
-import { COLOR_NAMES, decisionTitle } from './titles.ts';
+import { COLOR_NAMES, counterName, decisionTitle } from './titles.ts';
 export type { DecisionContext } from '@multiverse/game-server-sdk';
 
 export type DecisionRequest = Decision;
@@ -186,6 +187,7 @@ function candidateFallback(c: Candidate): string {
       return flagLabels[c.flag];
     case 'color':
       return COLOR_NAMES[c.color];
+    case 'counter_kind': return counterName(c.counter);
     case 'creature_type':
     case 'card_type':
       return c.kind;
@@ -632,6 +634,8 @@ export function pickError(shape: Extract<Decision['shape'], { shape: 'pick' }>, 
       const indices = picks.flat();
       if (rule.candidates.some((c) => indices.filter((i) => i === c).length > rule.count))
         return `Choose each marked candidate at most ${rule.count} times.`;
+    } else if (rule.rule === 'maximize') {
+      if (!weightedPicks(shape, picks)) return 'Choose attacks that satisfy the most requirements.';
     } else if (rule.rule === 'filled') {
       // CR 508.1c, 509.1b: a slot listed n times counts n times once it holds a pick.
       const n = rule.slots.filter((i) => (picks[i]?.length ?? 0) > 0).length;

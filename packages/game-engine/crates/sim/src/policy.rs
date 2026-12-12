@@ -327,7 +327,8 @@ pub(crate) fn plan_attacks(
     let required = |n: usize| {
         slots[n].min > 0
             || rules.iter().any(
-                |r| matches!(r, JointRule::Filled { slots, .. } if slots.contains(&(n as u32))),
+                |r| matches!(r, JointRule::Filled { slots, .. } if slots.contains(&(n as u32)))
+                    || matches!(r,JointRule::Maximize{edges} if edges.iter().any(|e| e.slot as usize==n && e.weight>0)),
             )
     };
     let mut picks = vec![vec![]; slots.len()];
@@ -556,7 +557,8 @@ impl Strategy<'_> {
             (
                 Reason::ChooseValue {
                     kind:
-                        mtg_contracts::kir::ValueKind::CardType
+                        mtg_contracts::kir::ValueKind::CounterKind
+                        | mtg_contracts::kir::ValueKind::CardType
                         | mtg_contracts::kir::ValueKind::Instruction
                         | mtg_contracts::kir::ValueKind::Vote,
                 },

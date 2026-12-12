@@ -524,6 +524,7 @@ impl Walk<'_, '_> {
                 EventObjectRole::Entered
                     | EventObjectRole::Attacked
                     | EventObjectRole::CombatCounterpart
+                    | EventObjectRole::AbilitySource
                     | EventObjectRole::Damaged
             )
         {
@@ -872,9 +873,13 @@ impl Walk<'_, '_> {
             {
                 Ok(Tiers::EXECUTES)
             }
-            // CR 301.5f, 303.4m: the source's host.
+            // CR 301.5f, 303.4m, 702.122b: the host or the paid ability's permanent.
             SetExpr::One {
-                object: Ref::AttachedTo,
+                object:
+                    Ref::AttachedTo
+                    | Ref::EventObject {
+                        role: EventObjectRole::AbilitySource,
+                    },
             } => Ok(Tiers::EXECUTES),
             // CR 608.2b: each announced permanent still legal as the effect
             // begins ("each gain double strike").

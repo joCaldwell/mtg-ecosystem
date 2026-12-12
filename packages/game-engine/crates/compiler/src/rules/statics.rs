@@ -355,6 +355,40 @@ pub(crate) fn kicked_entry_counters(
     .then_some(counters)
 }
 
+/// CR 609.4a, 702.122a. The quoted self is the created token (CR 111.3),
+/// while a card's self-reference is supplied by the block account.
+pub(crate) fn cost_contribution(
+    x: &ast::StaticEffectCrewContribution,
+    token: bool,
+) -> Result<kir::CostContribution, Failure> {
+    use ast::{
+        StaticEffectCrewContributionActionsItem as Action,
+        StaticEffectCrewContributionValue as Value,
+    };
+    use mtg_contracts::ActivationKeyword::{Crew, Saddle};
+    let source = if token {
+        matches!(&*x.what,ast::ObjectRef::This(this) if matches!(this.noun.as_str(),"token"|"creature"))
+    } else {
+        crate::references::names_source(&x.what)
+    };
+    if !source {
+        return Err(gap("crew-contribution:source"));
+    }
+    let abilities = match x.actions.as_slice() {
+        [Action::Crew] => vec![Crew],
+        [Action::Crew, Action::Saddle] | [Action::Saddle, Action::Crew] => vec![Crew, Saddle],
+        _ => return Err(gap("crew-contribution:actions")),
+    };
+    let value = match &*x.value {
+        Value::Toughness(_) => kir::ContributionValue::Toughness,
+        Value::PowerPlus(plus) if plus.amount > 0 => kir::ContributionValue::PowerPlus {
+            amount: plus.amount.into(),
+        },
+        _ => return Err(gap("crew-contribution:value")),
+    };
+    Ok(kir::CostContribution { abilities, value })
+}
+
 pub(crate) fn lower_static(
     effect: &ast::StaticEffect,
     site: &StaticSite<'_>,
@@ -428,6 +462,26 @@ pub(crate) fn lower_static(
                 && !names_source_subject(&is.what)
             {
                 return host_filter_fold(is, &x.effect, site);
+            }
+            if let S::Modify(modification) = &*x.effect
+                && !crate::references::in_quoted()
+            {
+                let mut remaining = Vec::new();
+                if take_graveyard_guard(&x.condition, &mut remaining) {
+                    let mut guard = None;
+                    for part in remaining {
+                        guard = and(guard, Some(condition(part)?));
+                    }
+                    let mut abilities = modify(modification, site)?;
+                    for ability in &mut abilities {
+                        let StaticEffect::Continuous { condition, .. } = &mut ability.effect else {
+                            return Err(gap("conditional:graveyard-grant"));
+                        };
+                        ability.functioning_zone = FunctioningZone::Graveyard;
+                        *condition = and(condition.take(), guard.clone());
+                    }
+                    return Ok(abilities);
+                }
             }
             let guard = condition(&x.condition)?;
             let mut abilities = lower_static(&x.effect, site)?;
@@ -778,7 +832,13 @@ pub(crate) fn lower_static(
         S::EntersWithCounterChoice(_) => return Err(gap("enters-with-counter-choice")),
         S::AttachmentLimit(_) => return Err(gap("attachment-limit")),
         S::PlayerCombatRule(x) => rule(FunctioningZone::Battlefield, declaration_limit(x)?, None),
-        S::CrewContribution(_) => return Err(gap("crew-contribution")),
+        S::CrewContribution(x) => rule(
+            Battlefield,
+            StaticRule::CostContribution {
+                contribution: cost_contribution(x, false)?,
+            },
+            None,
+        ),
     };
     Ok(vec![one])
 }
@@ -1695,6 +1755,40 @@ fn names_source_subject(what: &ast::ObjectRef) -> bool {
         what,
         ast::ObjectRef::This(_) | ast::ObjectRef::SelfObject(_)
     ) || crate::references::names_source(what)
+}
+
+/// CR 113.6b, 604.2: only a required conjunct can establish the zone
+/// where this static functions. Keep every other test for normal lowering.
+fn take_graveyard_guard<'a>(
+    clause: &'a ast::Condition,
+    remaining: &mut Vec<&'a ast::Condition>,
+) -> bool {
+    match clause {
+        ast::Condition::Conditions(group)
+            if group.condition == ast::ConditionConditionsCondition::AllOf
+                && !group.conditions.is_empty() =>
+        {
+            let mut found = false;
+            for part in &group.conditions {
+                found |= take_graveyard_guard(part, remaining);
+            }
+            found
+        }
+        ast::Condition::IsFilter(is)
+            if is.time.is_none()
+                && matches!(&*is.what, ast::ObjectRef::This(this) if this.noun == "card")
+                && crate::operands::present_fields(&is.filter) == ["zone"]
+                && is.filter.zone.as_deref().is_some_and(|z| {
+                    matches!(graveyard_zone(z), Ok(ZoneExpr::Graveyard { .. }))
+                }) =>
+        {
+            true
+        }
+        _ => {
+            remaining.push(clause);
+            false
+        }
+    }
 }
 
 fn static_leaf(path: &str, clause: &ast::Condition) -> Result<Option<Cond>, Failure> {
@@ -3557,6 +3651,18 @@ fn modify(
                     StaticRule::Combat {
                         affects: affects.clone(),
                         requirement: prohibition(&m.action)?,
+                    },
+                    condition.clone(),
+                ));
+                continue;
+            }
+            M::Goaded(m) => {
+                plain!(m);
+                rules.push(rule(
+                    FunctioningZone::Battlefield,
+                    StaticRule::Combat {
+                        affects: affects.clone(),
+                        requirement: CombatRequirement::Designated(kir::ObjectDesignation::Goaded),
                     },
                     condition.clone(),
                 ));

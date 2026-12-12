@@ -909,6 +909,9 @@ pub enum CreaturePowerFilter {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CreatureToken {
+    /// CR 111.3, 707.2: the static abilities printed in the recipe.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub static_abilities: Vec<StaticAbility>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub additional_types: Vec<CardKind>,
     pub colors: Vec<Color>,
@@ -949,7 +952,11 @@ impl CreatureToken {
         if !matches!(
             self.additional_types.as_slice(),
             [] | [CardKind::Artifact] | [CardKind::Enchantment]
-        ) || (!self.additional_types.is_empty()
+        ) || self.static_abilities.iter().any(|ability|!matches!(ability,
+            StaticAbility{functioning_zone:FunctioningZone::Battlefield,effect:StaticEffect::Rule{
+                rule:kir::StaticRule::CostContribution{contribution},condition:None,
+            }} if contribution.valid()
+        )) || (!self.additional_types.is_empty()
             && self.subtypes.iter().any(|s| {
                 unsupported_rules_subtype(s) || matches!(s.as_str(), "Aura" | "Equipment")
             }))
@@ -1852,6 +1859,9 @@ pub struct ActivatedAbility {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ActivationKeyword {
+    Crew,
+    /// Named alongside Crew by a contribution, never an admitted activation.
+    Saddle,
     Equip,
     Cycling,
 }
@@ -3244,6 +3254,7 @@ fn trigger_capabilities(ability: &TriggeredAbility) -> Vec<Capability> {
             object,
             activator: None,
             untapped: false,
+            ..
         } if *object == Pred::source() => Capability::SourceTapTriggerV1,
         E::Attacks { .. }
         | E::AttackDeclaration { .. }

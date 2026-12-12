@@ -1115,7 +1115,9 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
             && !changes.iter().any(|c| matches!(c, kir::Change::SetPowerToughness { power: Some(_), .. })))
         })
     });
-    if crew != statless_animation
+    if crew != (a.keyword == Some(crate::ActivationKeyword::Crew))
+        || a.keyword == Some(crate::ActivationKeyword::Saddle)
+        || crew != statless_animation
         || crew
             && (d.characteristics.subtypes != ["Vehicle"]
                 || a.modal.is_some()

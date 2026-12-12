@@ -337,7 +337,11 @@ fn validate_attachment_state(txn: &RulesTxn) -> Result<(), String> {
         if usize::from(o.keyword_rank) >= txn.state.rules.players.len() {
             return Err("snapshot timestamp rank invariant".into());
         }
-        if o.keyword_timestamp.is_some() != (o.zone == Zone::Battlefield)
+        let needs_timestamp = o.zone == Zone::Battlefield
+            || matches!(o.zone, Zone::Graveyard { .. })
+                && ability_layers::graveyard_grantor(txn.physical_definition(o.id.card)?);
+        if o.keyword_timestamp.is_some() != needs_timestamp
+            || (o.zone != Zone::Battlefield && o.battlefield_entry_timestamp.is_some())
             || o.keyword_timestamp.is_some_and(|t| !timestamps.contains(t))
             || o.battlefield_entry_timestamp.is_some() != o.battlefield_entry_turn.is_some()
             || o.battlefield_entry_timestamp
@@ -501,7 +505,8 @@ fn creature_restrictions_with_sources<'a>(
             R::CantBlock => Some(CreatureRestriction::CantBlock),
             R::CantAttackOrBlock => Some(CreatureRestriction::CantAttackOrBlock),
             R::CantBeBlocked => Some(CreatureRestriction::CantBeBlocked),
-            R::AttackEachCombat
+            R::Designated(_)
+            | R::AttackEachCombat
             | R::AttackAsThoughNoDefender
             | R::AssignCombatDamageWithToughness
             | R::AdditionalBlocks(_)

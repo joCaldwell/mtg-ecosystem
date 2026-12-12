@@ -263,6 +263,18 @@ fn apply_move(
             }
         }
     }
+    // CR 400.7, 613.7d/m: only the final destination earns a time.
+    // The new nonbattlefield object already has its owner's APNAP rank.
+    if matches!(destination, Zone::Graveyard { .. })
+        && ability_layers::graveyard_grantor(txn.physical_definition(object.card)?)
+    {
+        let boundary = movement.member_time.or_else(|| {
+            movement
+                .prior
+                .map(|prior| prior.state.rules.timestamps.next())
+        });
+        entering.keyword_timestamp = Some(timestamps::allocate_shared(txn, boundary)?);
+    }
     if *destination == Zone::Exile && !exile_counters.is_empty() {
         let timestamp = txn.allocate_timestamp(movement.prior)?;
         let placements = battlefield_entry::place_entry_counters(
@@ -464,7 +476,64 @@ fn apply_occurrence_leaf(
         return Err("regeneration shield requires authenticated creation".into());
     }
 
+    if matches!(authority, BatchAuthority::TransferCounters) {
+        let Frame::CounterPlacement { transaction } = &_txn.state.rules.frame else {
+            return Err("transfer outside placement".into());
+        };
+        let transfer = transaction.transfer.as_ref().ok_or("missing transfer")?;
+        let Some((_, [index])) = movement.occurrence else {
+            return Err("invalid transfer leaf".into());
+        };
+        if transfer.leaves().get(*index as usize) != Some(proposed) {
+            return Err("unbound transfer leaf".into());
+        }
+    }
     let actual = match proposed {
+        ProposedEvent::DesignateObject {
+            object,
+            designation,
+            controller,
+        } => {
+            use mtg_contracts::kir::ObjectDesignation;
+            if !matches!(authority, BatchAuthority::DesignateObjects)
+                || !_txn.current(*object)?.present_on_battlefield()
+            {
+                return Err("designation without a bound permanent".into());
+            }
+            let marks = &mut _txn
+                .rules_mut()
+                .objects
+                .get_mut(&object.card)
+                .ok_or("missing designation object")?
+                .designations;
+            match designation {
+                ObjectDesignation::Monstrous if !marks.monstrous => marks.monstrous = true,
+                ObjectDesignation::Goaded
+                    if let Err(i) = marks.goaders.binary_search(controller) =>
+                {
+                    marks.goaders.insert(i, *controller)
+                }
+                _ => return Err("repeated designation transition".into()),
+            }
+            EventFacts {
+                object: Some(*object),
+                ..Default::default()
+            }
+        }
+        ProposedEvent::CompleteAction { completion } => {
+            let Frame::Kernel { task } = &_txn.state.rules.frame else {
+                return Err("keyword action outside kernel".into());
+            };
+            if task.completion(_txn)? != **completion {
+                return Err("unbound keyword action completion".into());
+            }
+            EventFacts {
+                player: Some(completion.binding.participant.controller),
+                keyword_action: Some(completion.binding.action),
+                completion: Some(completion.clone()),
+                ..Default::default()
+            }
+        }
         ProposedEvent::Mill {
             player,
             count,
@@ -598,13 +667,25 @@ fn apply_occurrence_leaf(
         ProposedEvent::PutCounters { object, counters } => {
             if !matches!(
                 authority,
-                BatchAuthority::PlaceCounters | BatchAuthority::PlaceMainPhaseLore
+                BatchAuthority::TransferCounters
+                    | BatchAuthority::PlaceCounters
+                    | BatchAuthority::PlaceMainPhaseLore
             ) {
                 return Err("counter placement requires complete batch authority".into());
             }
-            let effect = matches!(authority, BatchAuthority::PlaceCounters);
+            let effect = matches!(
+                authority,
+                BatchAuthority::PlaceCounters | BatchAuthority::TransferCounters
+            );
             _txn.place_counters(*object, counters, effect, entry_state)?;
-            EventFacts::default()
+            let placement_action = match &_txn.state.rules.frame {
+                Frame::CounterPlacement { transaction } => transaction.action.clone(),
+                _ => None,
+            };
+            EventFacts {
+                placement_action,
+                ..Default::default()
+            }
         }
         ProposedEvent::PayCounterCost { object, cost } => {
             if !matches!(authority, BatchAuthority::BoundPayment(_)) {
@@ -637,8 +718,10 @@ fn apply_occurrence_leaf(
         ProposedEvent::RemoveCounters { object, counters } => {
             // CR 122.3, 704.5q: the SBA can remove only the matching
             // positive and negative P/T counters, in one occurrence.
-            if !matches!(authority, BatchAuthority::RemoveCounters)
-                && RulesTxn::annihilation(_txn.current(*object)?).as_ref() != Some(proposed)
+            if !matches!(
+                authority,
+                BatchAuthority::RemoveCounters | BatchAuthority::TransferCounters
+            ) && RulesTxn::annihilation(_txn.current(*object)?).as_ref() != Some(proposed)
             {
                 return Err("invalid counter removal".into());
             }

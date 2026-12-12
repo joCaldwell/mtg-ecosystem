@@ -803,7 +803,7 @@ pub(super) fn crew(
         }),
     });
     Ok(ActivatedAbility {
-        keyword: None,
+        keyword: Some(ActivationKeyword::Crew),
         x_mana: 0,
         hybrid_mana: vec![],
         modal: None,
@@ -942,6 +942,7 @@ pub(super) fn token_equipment(
                 count: kir::Amount::fixed(1),
                 token: kir::TokenSpec::Creature {
                     spec: CreatureToken {
+                        static_abilities: vec![],
                         additional_types: vec![],
                         colors,
                         subtypes: subtypes.into_iter().map(str::to_owned).collect(),
@@ -2890,6 +2891,7 @@ pub(super) fn triggered(
                     count: kir::Amount::fixed(i64::from(n)),
                     token: kir::TokenSpec::Creature {
                         spec: CreatureToken {
+                            static_abilities: vec![],
                             additional_types: vec![],
                             colors: vec![Color::W, Color::B],
                             subtypes: vec!["Spirit".into()],

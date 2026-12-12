@@ -8,9 +8,30 @@ pub(super) struct Counters;
 impl VerbDesc for Counters {
     fn operands(&self, walk: &mut Walk<'_, '_>, verb: &Verb) -> Result<(), KirError> {
         match verb {
+            Verb::DesignateObjects { on, .. } => walk.set(on),
             Verb::GiveCounters { player, amount, .. } => {
                 walk.player(player)?;
                 walk.amount(amount)
+            }
+            Verb::TransferCounters {
+                from,
+                to,
+                counter,
+                amount,
+            } => {
+                if *amount <= Quantity::zero() || from == to {
+                    return kind("invalid counter transfer");
+                }
+                walk.expect(from, &[RefKind::Object], "counter transfer origin")?;
+                walk.expect(to, &[RefKind::Object], "counter transfer recipient")?;
+                if let CounterSelection::Chosen { var } = counter {
+                    walk.expect(
+                        &Ref::BoundVar { id: *var },
+                        &[RefKind::CounterKind],
+                        "counter transfer choice",
+                    )?;
+                }
+                Ok(())
             }
             Verb::RemoveCounters { from, amount, .. } => {
                 if *amount <= Quantity::zero() {
@@ -31,6 +52,11 @@ impl VerbDesc for Counters {
             // CR 122.6, 608.2c: each clause is one part; a repeated
             // (recipients, kind) pair is one clause written twice.
             Verb::PutCounters { parts } => {
+                if let Some((_, participant)) = &walk.action
+                    && !matches!(parts.as_slice(), [CounterPart { on:SetExpr::One{object}, counter:CounterKind::PlusOnePlusOne, .. }] if object == participant)
+                {
+                    return unaudited("unrelated keyword action placement");
+                }
                 if parts.is_empty() {
                     return kind("empty counter parts");
                 }
@@ -53,9 +79,17 @@ impl VerbDesc for Counters {
                         return kind("repeated counter part");
                     }
                     walk.set(on)?;
-                    walk.amount(amount)?;
+                    if !amount.reads_recipient_balance(counter) {
+                        walk.amount(amount)?;
+                    }
                 }
-                walk.part_reads(&parts.iter().map(|part| &part.amount).collect::<Vec<_>>())
+                walk.part_reads(
+                    &parts
+                        .iter()
+                        .filter(|part| !part.amount.reads_recipient_balance(&part.counter))
+                        .map(|part| &part.amount)
+                        .collect::<Vec<_>>(),
+                )
             }
             _ => foreign(verb),
         }
@@ -68,6 +102,31 @@ impl VerbDesc for Counters {
         evaluated: Option<(&'static VerbSignature, Evaluated<'_>)>,
     ) -> Result<Tiers, KirError> {
         match (verb, evaluated) {
+            (Verb::DesignateObjects { on, designation }, None) => {
+                match (designation, on) {
+                    (
+                        ObjectDesignation::Monstrous,
+                        SetExpr::One {
+                            object: Ref::Source,
+                        },
+                    ) if walk.env.source_zone == FunctioningZone::Battlefield => {}
+                    (
+                        ObjectDesignation::Goaded,
+                        SetExpr::One {
+                            object: Ref::Target { slot },
+                        },
+                    ) if walk.creature_target(*slot)? => {}
+                    (
+                        ObjectDesignation::Goaded,
+                        SetExpr::Matching {
+                            zone: ZoneExpr::Battlefield,
+                            filter,
+                        },
+                    ) if filter.only_creatures() => {}
+                    _ => return unaudited("object designation scope"),
+                }
+                Ok(Tiers::EXECUTES)
+            }
             // CR 122.6, 608.2c: the placement is as hosted as its least
             // hosted part.
             (_, Some((_, Evaluated::Counters { parts }))) => {
@@ -78,7 +137,9 @@ impl VerbDesc for Counters {
                     amount,
                 } in parts
                 {
-                    walk.audit_quantity(amount)?;
+                    if !amount.reads_recipient_balance(counter) {
+                        walk.audit_quantity(amount)?;
+                    }
                     tiers = tiers.meet(walk.audit_evaluated_counters(on, counter, amount)?);
                 }
                 Ok(tiers)
@@ -95,6 +156,31 @@ impl VerbDesc for Counters {
                 walk.audit_player_counters(player, amount)?;
                 Ok(Tiers::EXECUTES)
             }
+            (
+                Verb::TransferCounters {
+                    from,
+                    to: Ref::Target { slot },
+                    counter,
+                    ..
+                },
+                None,
+            ) if walk.domain(*slot)?.is_battlefield_permanent()
+                && match from {
+                    Ref::Source => {
+                        walk.env.context != Context::Spell
+                            && walk.env.source_zone == FunctioningZone::Battlefield
+                    }
+                    Ref::Target { slot: other } => walk.domain(*other)?.is_battlefield_permanent(),
+                    _ => false,
+                }
+                && match counter {
+                    CounterSelection::Named(kind) => kind.admitted(),
+                    CounterSelection::Chosen { var } => walk.value_choice == Some(*var),
+                } =>
+            {
+                Ok(Tiers::EXECUTES)
+            }
+            (Verb::TransferCounters { .. }, _) => unaudited("counter transfer operands"),
             (
                 Verb::RemoveCounters {
                     from,
@@ -135,7 +221,12 @@ impl VerbDesc for Counters {
 
     fn nested(&self, _walk: &Walk<'_, '_>, verb: &Verb) -> Result<(), KirError> {
         match verb {
+            Verb::DesignateObjects { .. } => Ok(()),
             Verb::GiveCounters { .. } => unaudited("keyword action needs a top-level instruction"),
+            Verb::TransferCounters {
+                counter: CounterSelection::Chosen { .. },
+                ..
+            } => Ok(()),
             Verb::RemoveCounters { .. } => Ok(()),
             _ => nested_default(verb),
         }
@@ -153,6 +244,12 @@ impl VerbDesc for Counters {
             Verb::PutCounters { parts } => {
                 for part in parts {
                     capabilities(&part.counter, &part.amount, out);
+                }
+            }
+            Verb::DesignateObjects { .. } => {}
+            Verb::TransferCounters { counter, .. } => {
+                if let CounterSelection::Named(kind) = counter {
+                    counter_capabilities(kind, out);
                 }
             }
             Verb::RemoveCounters { counter, .. } => counter_capabilities(counter, out),

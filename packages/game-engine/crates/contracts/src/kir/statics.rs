@@ -166,9 +166,37 @@ pub enum StaticEffect {
     },
 }
 
+/// CR 609.4a, 702.122a: an alternative reading of this permanent's
+/// power only for payment of a labelled total-power tap cost.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CostContribution {
+    pub abilities: Vec<crate::ActivationKeyword>,
+    pub value: ContributionValue,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "value", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ContributionValue {
+    PowerPlus { amount: Quantity },
+    Toughness,
+}
+impl CostContribution {
+    pub fn valid(&self) -> bool {
+        use crate::ActivationKeyword::{Crew, Saddle};
+        matches!(self.abilities.as_slice(), [Crew] | [Crew, Saddle])
+            && match &self.value {
+                ContributionValue::PowerPlus { amount } => *amount > Quantity::zero(),
+                ContributionValue::Toughness => true,
+            }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "rule", rename_all = "snake_case", deny_unknown_fields)]
 pub enum StaticRule {
+    CostContribution {
+        contribution: CostContribution,
+    },
     Combat {
         affects: Scope,
         requirement: CombatRequirement,
@@ -871,6 +899,8 @@ pub enum CombatRequirement {
     CantAttackOrBlock,
     CantBeBlocked,
     AttackEachCombat,
+    /// CR 701.15d: a continuous designation supplied by the rule controller.
+    Designated(ObjectDesignation),
     AssignCombatDamageWithToughness,
     AdditionalBlocks(u32),
     UnlimitedBlocks,
@@ -1099,6 +1129,7 @@ impl StaticRule {
             | Self::ModifyDamage { event, .. }
             | Self::DamageCantBePrevented { event } => event.scopes().collect(),
             Self::RestrictStackActions
+            | Self::CostContribution { .. }
             | Self::MaximumHandSize { .. }
             | Self::LookPermission { .. }
             | Self::AdditionalLandPlays { .. }
@@ -1279,6 +1310,9 @@ pub fn entry_tap_filter(filter: &Pred) -> bool {
 
 fn predicate_in_layer(filter: &Pred, layer: Layer) -> bool {
     filter.0.iter().all(|atom| match atom {
+        Atom::Designated {
+            designation: ObjectDesignation::Goaded,
+        } => false,
         Atom::Type { .. } | Atom::NotType { .. } | Atom::AnyType { .. } => layer > Layer::Type,
         // CR 613.8a-c: resolved animation can change creature subtypes in
         // layer 4. A layer-4 static that reads one needs dependency sorting.
@@ -1289,6 +1323,9 @@ fn predicate_in_layer(filter: &Pred, layer: Layer) -> bool {
         | Atom::NotLegendary
         | Atom::Basic
         | Atom::NotBasic
+        | Atom::Designated {
+            designation: ObjectDesignation::Monstrous,
+        }
         | Atom::Tapped
         | Atom::Untapped
         | Atom::Attacking
@@ -1419,7 +1456,8 @@ fn cda_pred(filter: &Pred, battlefield: bool) -> bool {
         Atom::Subtype { subtype } | Atom::NotSubtype { subtype } => !subtype.is_empty(),
         Atom::ControlledBy { player } => battlefield && player_is_bound(player),
         Atom::OwnedBy { player } => player_is_bound(player),
-        Atom::Tapped | Atom::Untapped | Atom::Token | Atom::NotToken => battlefield,
+        Atom::Designated {designation:ObjectDesignation::Goaded}=>false,
+        Atom::Designated {designation:ObjectDesignation::Monstrous} | Atom::Tapped | Atom::Untapped | Atom::Token | Atom::NotToken => battlefield,
         Atom::ManaValue { value, .. } => value.as_fixed().is_some(),
         Atom::IsNot { object } => *object == Ref::Source,
         Atom::AnyOf { alternatives } => {
@@ -1649,6 +1687,7 @@ pub(crate) fn declaration_pred_valid(filter: &Pred) -> bool {
         | Atom::NotBasic
         | Atom::Color { .. }
         | Atom::NotColor { .. }
+        | Atom::Designated { .. }
         | Atom::Tapped
         | Atom::Untapped
         | Atom::Attacking
@@ -2086,7 +2125,7 @@ pub fn emblem_triggered_supported(a: &crate::TriggeredAbility) -> bool {
                 || event.taps_for_mana()
                 || matches!(
                     event,
-                    EventPattern::BecomesTarget { .. } | EventPattern::TurnedFaceUp { .. }
+                    EventPattern::BecomesTarget { .. } | EventPattern::BecomesStatus { .. }
                 )
         })
 }
@@ -2164,7 +2203,7 @@ pub fn granted_program_creates_trigger(program: &crate::SpellProgram) -> bool {
 /// Whether a recipient filter reads tapped status.
 fn untap_status(filter: &Pred) -> bool {
     filter.0.iter().any(|atom| match atom {
-        Atom::Tapped | Atom::Untapped => true,
+        Atom::Designated { .. } | Atom::Tapped | Atom::Untapped => true,
         Atom::AnyOf { alternatives } => alternatives.iter().any(untap_status),
         _ => false,
     })
@@ -2193,6 +2232,37 @@ pub fn granted_mana_supported(
                 && !a.production.reads_source_chosen()
                 && super::mana_production_supported(&a.production)
     }
+}
+
+/// CR 113.6b, 611.3, 613.1f: the owner binds "you". Only read
+/// battlefield facts settled before the ability layer.
+fn graveyard_grant(affects: &Scope, changes: &[Change], condition: Option<&Cond>) -> bool {
+    fn guard(c: &Cond) -> bool {
+        match c {
+            Cond::All { conditions } => !conditions.is_empty() && conditions.iter().all(guard),
+            Cond::Exists {
+                set:
+                    SetExpr::Matching {
+                        zone: ZoneExpr::Battlefield,
+                        filter,
+                    },
+            } => entry_pred(filter),
+            _ => false,
+        }
+    }
+    matches!(affects, Scope::Matching { zone: ZoneExpr::Battlefield, member: None, filter }
+        if predicate_in_layer(filter, Layer::Ability)
+            && filter.0.contains(&Atom::ControlledBy { player: PlayerExpr::static_controller() }))
+        && condition.is_none_or(guard)
+        && changes.iter().all(|c| {
+            matches!(
+                c,
+                Change::AddKeywords { .. }
+                    | Change::GrantAbility {
+                        ability: GrantedAbility::Mana(_)
+                    }
+            )
+        })
 }
 
 impl crate::StaticAbility {
@@ -2394,7 +2464,9 @@ impl crate::StaticAbility {
                             !removes
                         }
                 };
-                if !on_battlefield
+                let from_graveyard = self.functioning_zone == crate::FunctioningZone::Graveyard
+                    && graveyard_grant(affects, changes, condition.as_ref());
+                if !(on_battlefield || from_graveyard)
                     || !scope_ok
                     || condition.as_ref().is_some_and(|c| !condition_ok(c))
                 {
@@ -2725,6 +2797,23 @@ impl crate::StaticAbility {
                         })
                 };
                 let supported = match rule {
+                    StaticRule::CostContribution { contribution } => {
+                        on_battlefield && condition.is_none() && contribution.valid()
+                    }
+                    StaticRule::Combat {
+                        affects,
+                        requirement: CombatRequirement::Designated(designation),
+                    } => {
+                        *designation == ObjectDesignation::Goaded
+                            && on_battlefield
+                            && condition.is_none()
+                            && declaration_scope_valid(affects, definition, kind)
+                            && affects.filter().is_none_or(|p| {
+                                !super::events::any_atom(&p, &|a| {
+                                    matches!(a, Atom::Designated { .. })
+                                })
+                            })
+                    }
                     StaticRule::Combat { affects, .. } => {
                         on_battlefield && declaration_scope_valid(affects, definition, kind)
                     }

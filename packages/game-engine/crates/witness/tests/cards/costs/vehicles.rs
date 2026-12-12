@@ -113,3 +113,60 @@ fn crew_checks_total_power_uses_stack_and_obeys_summoning_sickness() {
         }
     }
 }
+
+const CARAVAN: &str = record!("c1eb530c-dd36-40ae-8617-6bb6969565e1");
+
+#[test]
+fn crew_contributions_leave_actual_power_unchanged() {
+    mtg_witness::run_cases(&[
+        (
+            "power bonus",
+            &[CARAVAN, record!("8576201b-186d-4e28-97d4-deb344f14436")],
+            "any; 0B Cultivator's Caravan; 0B Hotshot Mechanic; libs Forest*8",
+            "act 0; pickc 1; pick -; req; recover; settle",
+            "tap 1=y; pt 0=5/5; pt 1=2/1",
+        ),
+        (
+            "activation survives a change to its source before departure",
+            &[
+                CARAVAN,
+                record!("8576201b-186d-4e28-97d4-deb344f14436"),
+                record!("a7e97fa9-4b72-4548-b854-5be5f18a6f1a"),
+            ],
+            "any; 0B Cultivator's Caravan; 0B Hotshot Mechanic; 0H Disenchant; 0B Plains; libs Forest*8",
+            "act 0; pickc 1; pick -; req; mana 0; col W; cast 2; t 0; pay 3; pass 4; req; recover; settle",
+            "zone 0=G0; tap 1=y; stack=0",
+        ),
+        (
+            "toughness instead of power",
+            &[CARAVAN, record!("b42bdf54-9055-405c-87e6-0912dbe2bd68")],
+            "any; 0B Cultivator's Caravan; 0B Giant Ox; libs Forest*8",
+            "act 0; pickc 1; pick -; req; recover; settle",
+            "tap 1=y; pt 0=5/5; pt 1=0/6",
+        ),
+    ]);
+}
+
+#[test]
+fn crew_tap_triggers_affect_the_vehicle_before_animation() {
+    mtg_witness::run_cases(&[
+        (
+            "power and toughness",
+            &[CARAVAN, record!("3e6f51ae-7239-4fcc-919f-aa2437e8ef15")],
+            "any; 0B Cultivator's Caravan; 0B Veteran Motorist; libs Forest*8",
+            "act 0; pickc 1; pick -; req; chk stack=2; recover; pass 2; req; chk no_pt 0=y; settle",
+            "tap 1=y; pt 0=6/6",
+        ),
+        (
+            "a crew copy keeps both contributors without another haste trigger",
+            &[
+                CARAVAN,
+                record!("5e7e1b23-ac4b-4f95-9388-feb099d6779f"),
+                record!("10777360-c046-43e3-ab44-9d0b926fbbf8"),
+            ],
+            "any; 0B Cultivator's Caravan; 0B Speedway Fanatic; 0B Grizzly Bears; 0H Peter Parker's Camera; 0B Island*3; libs Forest*8",
+            "play 3 pay=4; act 0; pickc 1; pickc 2; pick -; req; chk stack=2; act 3; t s0; pay 5,6; pass 4; req; chk stack=3; recover; settle_stack",
+            "tap 1=y; tap 2=y; pt 0=5/5; has_kw 0=Haste",
+        ),
+    ]);
+}
