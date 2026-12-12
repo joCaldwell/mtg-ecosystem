@@ -2195,6 +2195,37 @@ pub fn granted_mana_supported(
     }
 }
 
+/// CR 113.6b, 611.3, 613.1f: the owner binds "you". Only read
+/// battlefield facts settled before the ability layer.
+fn graveyard_grant(affects: &Scope, changes: &[Change], condition: Option<&Cond>) -> bool {
+    fn guard(c: &Cond) -> bool {
+        match c {
+            Cond::All { conditions } => !conditions.is_empty() && conditions.iter().all(guard),
+            Cond::Exists {
+                set:
+                    SetExpr::Matching {
+                        zone: ZoneExpr::Battlefield,
+                        filter,
+                    },
+            } => entry_pred(filter),
+            _ => false,
+        }
+    }
+    matches!(affects, Scope::Matching { zone: ZoneExpr::Battlefield, member: None, filter }
+        if predicate_in_layer(filter, Layer::Ability)
+            && filter.0.contains(&Atom::ControlledBy { player: PlayerExpr::static_controller() }))
+        && condition.is_none_or(guard)
+        && changes.iter().all(|c| {
+            matches!(
+                c,
+                Change::AddKeywords { .. }
+                    | Change::GrantAbility {
+                        ability: GrantedAbility::Mana(_)
+                    }
+            )
+        })
+}
+
 impl crate::StaticAbility {
     pub(crate) fn validate_static(&self, definition: &crate::Definition) -> Result<(), String> {
         use crate::FunctioningZone::{Battlefield, Stack};
@@ -2394,7 +2425,9 @@ impl crate::StaticAbility {
                             !removes
                         }
                 };
-                if !on_battlefield
+                let from_graveyard = self.functioning_zone == crate::FunctioningZone::Graveyard
+                    && graveyard_grant(affects, changes, condition.as_ref());
+                if !(on_battlefield || from_graveyard)
                     || !scope_ok
                     || condition.as_ref().is_some_and(|c| !condition_ok(c))
                 {

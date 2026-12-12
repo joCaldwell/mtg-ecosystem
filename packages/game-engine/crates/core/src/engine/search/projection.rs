@@ -12,6 +12,8 @@ use mtg_contracts::mana_spend::RestrictedMana;
 #[serde(deny_unknown_fields)]
 pub struct SampledWorldProjection {
     pub(super) battlefield: BTreeMap<String, BattlefieldHistory>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) graveyard_grants: BTreeMap<String, GraveyardGrant>,
     pub(super) players: [PlayerHistory; 4],
     pub(super) history: Vec<ProjectedHistoryRow>,
     pub(super) timestamp_count: u64,
@@ -329,6 +331,14 @@ impl SampledWorldProjection {
     }
 }
 
+/// CR 613.7a,d,m: only public relative time and the owner's rank at arrival.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct GraveyardGrant {
+    pub(super) timestamp: u64,
+    pub(super) rank: u8,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct BattlefieldHistory {
@@ -446,6 +456,7 @@ fn project_sampled_world(
     }
 
     let mut battlefield = BTreeMap::new();
+    let mut graveyard_grants = BTreeMap::new();
     let mut times = BTreeSet::new();
     // Use only objects granted by this observation (CR 400.2, 708.5).
     // Face-down and linked hidden objects have no search permission.
@@ -516,6 +527,23 @@ fn project_sampled_world(
                 "observation.view.objects[{i}].state"
             )));
         }
+        if matches!(row.zone, Zone::Graveyard { .. })
+            && ability_layers::graveyard_grantor(
+                txn.physical_definition(object.id.card).map_err(invariant)?,
+            )
+        {
+            let timestamp = object
+                .keyword_timestamp
+                .ok_or_else(|| invariant("missing graveyard grant time"))?;
+            times.insert(timestamp);
+            graveyard_grants.insert(
+                row.handle.0.clone(),
+                GraveyardGrant {
+                    timestamp,
+                    rank: object.keyword_rank,
+                },
+            );
+        }
         if row.zone != Zone::Battlefield {
             continue;
         }
@@ -567,6 +595,9 @@ fn project_sampled_world(
     // CR 613.7a,c,e,m: preserve relative order and the original APNAP
     // rank of simultaneous timestamps. Remove gaps caused by other ops.
     let ranks: BTreeMap<_, _> = times.into_iter().zip(1..).collect();
+    for grant in graveyard_grants.values_mut() {
+        grant.timestamp = ranks[&grant.timestamp];
+    }
     for object in battlefield.values_mut() {
         let rank = |time: u64| ranks[&time];
         object.keyword_timestamp = object.keyword_timestamp.map(rank);
@@ -734,6 +765,7 @@ fn project_sampled_world(
     }
     Ok(SampledWorldProjection {
         battlefield,
+        graveyard_grants,
         players,
         history,
         timestamp_count: ranks.len() as u64,

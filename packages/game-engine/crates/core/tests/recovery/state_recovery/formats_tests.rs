@@ -248,6 +248,7 @@ fn capture_shape_fingerprint_is_pinned_to_capture_version() {
         .unwrap();
     let handle = participant["object"].as_str().unwrap().to_owned();
     participant["copy"] = json!({"kind":"face_down"});
+    projection["graveyard_grants"] = json!({"0": {"timestamp": 1, "rank": 2}});
     projection["battlefield"][handle]["copy"] = json!({
         "kind":"card", "key":{"card":"origin","face":"back"},
         "gained":[{"key":{"card":"grantor"},"index":0}],
