@@ -27,13 +27,13 @@ export interface ServerBuildIdentity extends ProductSessionIdentity {
 // `browser-checks/self-hosted-witness.ts --server <unpacked download>`
 // (docs/self-hosted-server.md).
 const approvedServerBuilds: readonly ServerBuildIdentity[] = [
-  // Build 7094cc889729 (release 1797112625), archive sha256 9622f75d011eba3605109f6a4cad54431b01706c433f018de92870c8629e7c06.
+  // Build b5a3bf95d64a (release 1797112995), archive sha256 4a092864e429ae225f978f3611ae1f4f5538de3250a5ccad868813a7cc23cfe0.
   {
     profile: "commander-dynamic",
-    catalog_sha256: "5b427390b2d79088e8e6945e1a4acbd139e23a70b7e90de29cf3a04d4969dffc",
-    engine_build_id: "83a5f6fc42486a8907dbc1fafcd453433895570b80232aef4877ca17d2925b12",
-    server_build_id: "53ac416fc77c226f4a9103a2af0c78488ed9fa868c5bff714360a760cf6bf90b",
-    payload_sha256: "98d7c07b19ea01e0b95936f028bbec0a0ca95930a3a897c020ea2edae635da41",
+    catalog_sha256: "deff4837495a5578dfa9b856020544f2f47095c58791abb261d2ae07f0be401c",
+    engine_build_id: "73afc6f118bece466ff64495eebf7c868a059763243d6d2bd8065d9c8722abc0",
+    server_build_id: "795f8392576640d72422cb69b5fa95db4729caa96c9f191833c2c3c007519f8c",
+    payload_sha256: "540c703dabea66e5cf95176bd2a23b85d33710c3452b7608992080d487951892",
     protocol_schema_sha256: "a76e5fe3bfe6e2d77f93162c2e35bb57152b1e30f8eeabead868adcdba5918f4",
   },
 ];
