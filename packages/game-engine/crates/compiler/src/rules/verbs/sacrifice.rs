@@ -71,7 +71,7 @@ pub(super) fn lower(
     let count = pilot_amount(cx, &selection.count)?;
     let mut source_filter = (*selection.filter).clone();
     let other = source_filter.other.take();
-    let greatest_power = greatest_power_filter(&mut source_filter)?;
+    let greatest_power = greatest_power_filter(&mut source_filter, &selection.filter, who)?;
     let mut filter = lower_sacrifice_filter(&source_filter, cx.context)?;
     match other {
         Some(true) => filter.0.push(Atom::IsNot {
@@ -101,10 +101,10 @@ fn all(
     cx: &mut StepCx<'_>,
     who: &ast::PlayerRef,
     player: PlayerExpr,
-    filter: &ast::ObjectFilter,
+    printed: &ast::ObjectFilter,
     optional: bool,
 ) -> Result<Instruction, Failure> {
-    let mut filter = filter.clone();
+    let mut filter = printed.clone();
     let each = matches!(
         who,
         ast::PlayerRef::EachPlayer(_) | ast::PlayerRef::EachOpponent(_)
@@ -122,7 +122,7 @@ fn all(
     if !own || optional {
         return Err(step("sacrifice", "all_controller"));
     }
-    if greatest_power_filter(&mut filter)? {
+    if greatest_power_filter(&mut filter, printed, who)? {
         return Err(step("sacrifice", "all_greatest_power"));
     }
     let other = filter.other.take();
@@ -190,8 +190,12 @@ fn lower_sacrifice_filter(filter: &ast::ObjectFilter, context: Context) -> Resul
 
 // CR 608.2h: the archive repeats the population in the extremum and in
 // allOf. Both must name the same creatures controlled by the chooser.
-fn greatest_power_filter(filter: &mut ast::ObjectFilter) -> Result<bool, Failure> {
-    let Some([property]) = filter.properties.as_deref() else {
+fn greatest_power_filter(
+    filter: &mut ast::ObjectFilter,
+    printed: &ast::ObjectFilter,
+    who: &ast::PlayerRef,
+) -> Result<bool, Failure> {
+    let Some([property]) = printed.properties.as_deref() else {
         return Ok(false);
     };
     let ast::Amount::AttributeExtremum(extremum) = property.comparison.value.as_ref() else {
@@ -208,9 +212,27 @@ fn greatest_power_filter(filter: &mut ast::ObjectFilter) -> Result<bool, Failure
     let mut population = extremum.among.as_ref().clone();
     filter.all_of = None;
     filter.properties = None;
-    if population.control.take() != Some(ast::ObjectFilterControl::ThatPlayer)
-        || population != *filter
-    {
+    let chooser = match (population.control.take(), population.controlled_by.take()) {
+        (Some(ast::ObjectFilterControl::ThatPlayer), None) => true,
+        (None, Some(_)) => {
+            // References are keyed by the original nodes. Check both
+            // printed mentions before reducing the cloned population.
+            let Some(path) = crate::references::player_path(who) else {
+                return Err(operand("sacrifice_filter", "chooser"));
+            };
+            let names_chooser = |set: &ast::ObjectFilter| {
+                matches!(set.controlled_by.as_deref(), Some(they @ ast::PlayerRef::They(_))
+                    if crate::references::player(they).is_some_and(|r| r.names_member(&path)))
+            };
+            names_chooser(&extremum.among)
+                && printed
+                    .all_of
+                    .as_ref()
+                    .is_some_and(|sets| sets.iter().all(names_chooser))
+        }
+        _ => false,
+    };
+    if !chooser || population != *filter {
         return Err(operand("sacrifice_filter", "greatest_power_population"));
     }
     Ok(true)
