@@ -10,7 +10,7 @@ import { connectionLabel, waitingTitle } from '../session/status.ts';
 import type { LiveDecisionDraft } from '../session/live-decision.ts';
 import { CommandStatus, commandMessage } from '../features/opening/CommandStatus.tsx';
 import { loadRules, loadStops, saveRules, saveStops, type PassRules } from '../session/effects/priority-stops.ts';
-import { loadCardMarks, loadEffectMarks, loadEffectsPanel, loadMoveSound, loadRows, loadTextCards, saveCardMarks, saveEffectMarks, saveEffectsPanel, saveMoveSound, saveRows, saveTextCards } from '../session/effects/table-display.ts';
+import { loadManaWarning, saveManaWarning, loadCardMarks, loadEffectMarks, loadEffectsPanel, loadMoveSound, loadRows, loadTextCards, saveCardMarks, saveEffectMarks, saveEffectsPanel, saveMoveSound, saveRows, saveTextCards } from '../session/effects/table-display.ts';
 import { observeCoins, type CoinFeed } from '../presentation/coin-feed.ts';
 import { liveLogPanel, observeLog, type LiveLog } from '../presentation/live-log.ts';
 
@@ -67,6 +67,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   const [stops, setStops] = useState(() => loadStops(account));
   const [effectsAuto, setEffectsAuto] = useState(() => loadEffectsPanel(account));
   const [effectMarks, setEffectMarks] = useState(() => loadEffectMarks(account));
+  const [manaWarning, setManaWarning] = useState(() => loadManaWarning(account));
   const [moveSound, setMoveSound] = useState(() => loadMoveSound(account));
   const [rows, setRows] = useState(() => loadRows(account));
   const [cardMarks, setCardMarks] = useState(() => loadCardMarks(account));
@@ -119,6 +120,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
         coin={coin} coinSources={coinSources} onCoinDone={dismissCoin} onIntent={intent => { void session.submitIntent(intent); }}
         stops={stops} onStopsChange={(next) => { setStops(next); saveStops(account, next); }}
         rules={rules.rules} onRulesChange={(next) => { setRules({ game, rules: next }); saveRules(account, game, next, ended); }}
+        manaWarning={manaWarning} onManaWarningChange={(on) => { setManaWarning(on); saveManaWarning(account, on); }}
         moveSound={moveSound} onMoveSoundChange={(on) => { setMoveSound(on); saveMoveSound(account, on); }}
         effectsAuto={effectsAuto} onEffectsAutoChange={(on) => { setEffectsAuto(on); saveEffectsPanel(account, on); }}
         effectMarks={effectMarks} onEffectMarksChange={(on) => { setEffectMarks(on); saveEffectMarks(account, on); }} log={logPanel}

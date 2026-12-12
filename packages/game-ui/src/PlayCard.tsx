@@ -167,7 +167,7 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
   // stack that does not split for it offers any copy that has one.
   const offer = (id: string) => play.adapter.candidate?.(id) ?? null;
   const offers = ids.map(offer);
-  const chosen = offer(card.id) ? card.id : ids.findLast((_, i) => offers[i]) ?? card.id;
+  const chosen = offer(card.id) ? card.id : ids[offers.map(Boolean).lastIndexOf(true)] ?? card.id;
   const candidate = offers[ids.indexOf(chosen)] ?? offer(chosen);
   // The host's suggested mana, over the whole stack.
   const staged = offers.flatMap((o, i) => o?.output ? [{ id: ids[i]!, ...o }] : []);
@@ -348,6 +348,7 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
         {locked && <PlayIcon name="lock" />}
         {output!.map((color, i) => <PlayManaSymbol key={i} color={color} />)}
       </button>)}
+      {offers.some(o => o?.locked && o.suggest) && <PlayIcon name="lock" />}
       {suggest.map((color, i) => <PlayManaSymbol key={i} color={color} />)}
     </span>}
     {/* What is attached, counted in the host's top-right corner. */}

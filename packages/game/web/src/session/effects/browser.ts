@@ -144,7 +144,7 @@ function makeBrowserSession(protocolSchemaHash?: string, endpoint?: string, requ
           sdk.paymentAdvice({ protocol_version: PROTOCOL_VERSION, expected_revision: revision, token }, { signal: deadline })),
         autopilot: ({ stops, pay }, readSignal) => bounded(readSignal, deadline => sdk.autopilot({ protocol_version: PROTOCOL_VERSION,
           ...(stops ? { stops: { ...stops, own: [...stops.own], others: [...stops.others] } } : {}),
-          ...(pay ? { pay: { expected_revision: pay.revision, token: pay.token } } : {}) }, { signal: deadline })).then(result => result.paying),
+          ...(pay ? { pay: { expected_revision: pay.revision, token: pay.token, ...(pay.plan && { plan: pay.plan }) } } : {}) }, { signal: deadline })).then(result => result.paying),
         async presentation(readSignal) {
           try {
             const { descriptor, artifact } = await fixedRead(fixedKey, 'presentation', () => bounded(readSignal, deadline => sdk.presentation({ signal: deadline })));

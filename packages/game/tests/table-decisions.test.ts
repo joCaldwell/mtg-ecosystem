@@ -504,8 +504,8 @@ test('auto-pay starts only from advice for the open decision and ends when the h
   assert.deepEqual(results.map((r) => r.advice), ['failed', 'failed', finish('t1')]);
 
   // Click-to-pay sources & formatting
-  const sources = paymentSources(produce('t1', {}, ['land-a', 'lotus', 'lotus']), [{ handle: 'land-a', name: 'Card A' }], null)!;
-  assert.deepEqual(sources.map((s) => [s.index, s.handle]), [[0, 'land-a'], [1, null], [2, null]]);
+  const sources = paymentSources(produce('t1', {}, ['land-a', 'lotus']))!;
+  assert.deepEqual(sources.map((s) => [s.index, s.handle]), [[0, 'land-a'], [1, 'lotus']]);
   assert.equal(paymentStack(first, view()), 'stack-1');
   assert.equal(paymentStack(first, view(true)), 'stack-1');
   assert.equal(costText(cost), '{3}{G}');
