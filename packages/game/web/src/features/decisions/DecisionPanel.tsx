@@ -44,7 +44,7 @@ export function DecisionPanel({ binding, request, labels, context, onComplete, l
     check.result?.admissible === false && 'Assign lethal damage to every blocker before trampling over.',
   ].filter(Boolean).join(' · ');
   const feedback = verdict || check.pending ? <span role="status">
-    {verdict ?? 'Checking damage…'} {check.retry && <button type="button" onClick={check.retry}>Retry check</button>}
+    {verdict || 'Checking damage…'} {check.retry && <button type="button" onClick={check.retry}>Retry check</button>}
   </span> : null;
   return <section className={`${styles.panel} ${live ? styles.livePanel : ''}`} aria-label="Local decision draft">
     <p className={styles.announcement} role="status">{state.announcement}</p>

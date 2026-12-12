@@ -24,7 +24,7 @@ export function useDraftCheck(check: CheckDraft | undefined, binding: DecisionBi
   const failed = exact && !last?.result;
   return {
     blocked: !!key && (!exact || !last?.result?.admissible),
-    result: key ? last?.result : null,
+    result: last?.result,
     pending: !!key && !exact,
     retry: failed ? () => retry(n => n + 1) : null,
   };
