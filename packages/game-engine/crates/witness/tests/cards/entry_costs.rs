@@ -10,6 +10,57 @@ const WOODREADERS: &str = record!("a4555bd2-be42-442a-8ead-3398318e91c5");
 const REANIMATE: &str = record!("a044474a-cd72-4e9d-bd8d-a08f2de9cdc0");
 const MULLDRIFTER: &str = record!("24d0f5e7-0d9e-4b76-900e-a7274e80312d");
 
+const WOLFBRIAR: &str = record!("2f8872fe-84dc-4cda-a253-e7503a5c96a3");
+const GARY: &str = record!("d9af0da0-5e10-40c5-afb2-3f44c016b927");
+
+/// CR 400.7d, 607.2i, 608.2h, 702.33c, 702.157, 707.2.
+#[test]
+fn linked_payments() {
+    for (cards, board, actions, expected) in [
+        (
+            &[WOLFBRIAR][..],
+            "0H Wolfbriar Elemental; 0B Forest*6; libs Forest*20",
+            "cast 0; add_cost kicker,kicker; pay 1..=6; settle_stack; to_main 2; recover",
+            "tok 0:Wolf Token=2",
+        ),
+        (
+            &[GARY],
+            "0H Gary Clone; 0B Plains*2",
+            "cast 0; add_cost -; pay 1,2; pass 4; req",
+            "zone 0=B; stack=0; tok 0=0",
+        ),
+        (
+            &[GARY, record!("b1544f21-7e98-461b-aed5-e748b0168c52")],
+            "any; 0H Gary Clone; 0H Swords to Plowshares; 0B Plains*7",
+            "cast 0; add_cost squad,squad; pay 2..=7; pass 4; req; cast 1; t 0; pay 8; settle_stack",
+            "zone 0=E; tok 0:Gary Clone=2; stack=0",
+        ),
+    ] {
+        let mut g = setup(cards, board);
+        exec(&mut g, actions);
+        check(&g, expected);
+    }
+
+    // Give the kicked source Mirage Mirror's activation. Its pending
+    // count reads the new printed owner, which has no linked payment.
+    let mut source = mtg_witness::lower(WOLFBRIAR);
+    source.activated =
+        mtg_witness::lower(record!("6a84eda1-7e72-4b5a-849f-b6e177565aeb")).activated;
+    source.source_labels = None;
+    source.capabilities = source.requirements();
+    let mut g = mtg_witness::board_defs([source])
+        .hand(0, "Wolfbriar Elemental")
+        .battlefield(0, "Grizzly Bears")
+        .battlefield_n(0, "Forest", 7)
+        .libraries("Forest", 4)
+        .start();
+    exec(
+        &mut g,
+        "cast 0; add_cost kicker; pay 2..=6; pass 4; req; act 0; t 1; pay 7,8; settle_stack",
+    );
+    check(&g, "pt 0=2/2; tok 0=0");
+}
+
 fn pass_until(g: &mut Game, done: impl Fn(&Game) -> bool) {
     for _ in 0..80 {
         let d = Driver::request(g, 1);
@@ -97,7 +148,7 @@ fn jin_copies_skyclave_relic_and_forged_completing_spell_rejected() {
                 (
                     "selected",
                     serde_json::json!([]),
-                    "trigger match condition proof",
+                    "completing spell movement invariant",
                 ),
                 (
                     "oracle_id",

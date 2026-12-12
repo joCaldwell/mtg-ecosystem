@@ -655,6 +655,23 @@ fn pilot_amount_relative(
     match amount {
         ast::Amount::Fixed(number) if number.value >= 0 => Ok(Amount::fixed(number.value)),
         ast::Amount::X(_) => Ok(cx.bound_x().unwrap_or_else(Amount::announced_x)),
+        ast::Amount::KickerCount(count) => {
+            let object = pilot_object(cx, &count.of)?;
+            if object != Ref::Source
+                && !(cx.event_is_source
+                    && matches!(
+                        object,
+                        Ref::EventObject {
+                            role: kir::EventObjectRole::Entered
+                        }
+                    ))
+            {
+                return Err(operand("amount", "unlinked-kicker-count"));
+            }
+            Ok(Amount::CostPayments {
+                identity: mtg_contracts::KICKER_COST.into(),
+            })
+        }
         ast::Amount::DiceResult(result) => crate::operands::read_die_result(result),
         ast::Amount::VoteCount(count) => crate::operands::read_vote_count(&count.choice),
         ast::Amount::Variant(event) if let ast::AmountVariant::CoinFlip(wins) = event.as_ref() => {

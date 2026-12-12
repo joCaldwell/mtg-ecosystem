@@ -260,6 +260,12 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
     // its owner's permission to cast it on a later turn. CR 406.3: only an
     // exiled card is face down in exile.
     for object in s.rules.objects.values() {
+        history_query::validate_receipt(
+            txn,
+            object.id,
+            object.zone,
+            object.completion_costs.as_deref(),
+        )?;
         if object.entry_selection.is_some_and(|selection| {
             object.zone != Zone::Battlefield
                 || match selection {
