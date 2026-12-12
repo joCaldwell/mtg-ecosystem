@@ -11,7 +11,7 @@
 .option {
   position: relative;
   padding: 0 var(--s-5);
-  border-radius: var(--r-md);
+  border-radius: var(--r-inner);
   color: var(--muted);
   font-size: var(--text-sm);
   white-space: nowrap;

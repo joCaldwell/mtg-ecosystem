@@ -3,6 +3,8 @@
 .slot {
   --game-w: var(--game-card-w, 8rem);
   --game-h: calc(var(--game-w) * 1.396);
+  /* The printed card's corner: every ring and edge round from it. */
+  --game-card-radius: calc(var(--game-w) * .048);
   position: relative;
   flex: none;
   inline-size: var(--game-w);
@@ -25,15 +27,11 @@
 }
 .slot[data-tapped] { inline-size: var(--game-h); }
 /* Hand cards sit side by side up to seven, then overlap (PlayTable sets the
-   step). A pointed-at or focused card takes an inset outline (in a fanned
-   hand it also stands and rises: PlayTable.module.css); the preview shows it full size. */
+   step). A pointed-at or focused card takes a white ring (in a fanned hand it
+   also stands and rises: PlayTable.module.css); the preview shows it full size. */
 .slot[data-size='hand'] { --game-w: var(--game-hand-w, var(--game-card-w, 8rem)); margin-inline-end: calc(var(--game-hand-step, calc(var(--game-w) + .375rem)) - var(--game-w)); }
 .slot[data-size='hand']:last-of-type { margin-inline-end: 0; }
 .slot[data-size='hand']:hover, .slot[data-size='hand']:focus-within { z-index: 5; }
-.slot[data-size='hand']:hover > .card, .slot[data-size='hand']:focus-within > .card { outline: 2px solid var(--game-text); outline-offset: -2px; }
-/* A hand card's outline always sits inside it, so letting go of one fades
-   the white ring in place instead of flashing it outside the card. */
-.slot[data-size='hand'] > .card, .slot[data-size='hand'] > .card:focus-visible { outline-offset: -2px; }
 .slot[data-tapped][data-size='tucked'] { inline-size: var(--game-h); }
 
 .card {
@@ -42,7 +40,7 @@
   inset-inline-start: 0;
   inline-size: var(--game-w);
   block-size: var(--game-h);
-  border-radius: calc(var(--game-w) * .048);
+  border-radius: var(--game-card-radius);
   background: var(--game-card);
   box-shadow: 0 1px 0 rgb(255 255 255 / .06) inset, 0 .375rem 1rem rgb(0 0 0 / .45);
   cursor: pointer;
@@ -51,8 +49,12 @@
   touch-action: manipulation;
   transform-origin: center;
   transition: transform 160ms cubic-bezier(.2, .7, .3, 1), translate 160ms cubic-bezier(.2, .7, .3, 1), box-shadow var(--game-fast), outline-color var(--game-fast);
-  outline: 2px solid transparent;
-  outline-offset: 1px;
+  /* One edge per card. A ring (--game-ring, its colour, and --game-ring-w)
+     is the card's outline flush outside it, so it rounds concentrically with
+     the print's corner; while one shows, the face's own stroke is off
+     (--game-face-edge, below). */
+  outline: var(--game-ring-w, 2px) solid var(--game-ring, transparent);
+  outline-offset: 0;
   z-index: 1;
 }
 .slot[data-size='grid'] > .card { block-size: 100%; }
@@ -64,20 +66,20 @@
 .slot[data-set-aside] > .card { translate: 0 1.125rem; }
 .slot[data-set-aside] .face { filter: saturate(.55) brightness(.72); }
 .slot[data-phased-out] > .card { opacity: .38; filter: grayscale(1); }
-.card:hover { box-shadow: 0 0 0 1px rgb(255 255 255 / .35), 0 .5rem 1.25rem rgb(0 0 0 / .55); }
-.card[data-selected] { outline-color: var(--game-accent); box-shadow: 0 0 0 4px rgb(242 239 230 / .28), 0 .5rem 1.25rem rgb(0 0 0 / .55); }
-.card:focus-visible { outline: 2px solid var(--game-text); outline-offset: 2px; }
-.card[data-selected]:focus-visible { outline-color: var(--game-accent); }
+:where(.slot:not([data-size='hand'])) > .card:hover { box-shadow: 0 0 0 1px rgb(255 255 255 / .35), 0 .5rem 1.25rem rgb(0 0 0 / .55); }
+.card[data-selected] { --game-ring: var(--game-accent); box-shadow: 0 .5rem 1.25rem rgb(0 0 0 / .55); }
+.card:focus-visible { --game-ring: var(--game-text); }
+.card[data-selected]:focus-visible { --game-ring: var(--game-accent); }
 /* A choice the rules host offers (a legal target, a castable card) glows;
    one already chosen in the answer being built is filled. */
-.card[data-candidate] { outline-color: var(--game-good); box-shadow: 0 0 0 3px color-mix(in srgb, var(--game-good) 30%, transparent), 0 .5rem 1.25rem rgb(0 0 0 / .55); }
-.card[data-candidate='picked'] { outline: 3px solid var(--game-good); box-shadow: 0 0 0 6px color-mix(in srgb, var(--game-good) 45%, transparent), 0 .5rem 1.25rem rgb(0 0 0 / .55); }
+.card[data-candidate] { --game-ring: var(--game-good); box-shadow: 0 0 0 3px color-mix(in srgb, var(--game-good) 30%, transparent), 0 .5rem 1.25rem rgb(0 0 0 / .55); }
+.card[data-candidate='picked'] { --game-ring: var(--game-good); --game-ring-w: 3px; box-shadow: 0 0 0 6px color-mix(in srgb, var(--game-good) 45%, transparent), 0 .5rem 1.25rem rgb(0 0 0 / .55); }
 /* A chosen candidate reads at thumbnail size too: the whole face tints. */
 .card[data-candidate='picked']::after { content: ''; position: absolute; inset: 0; border-radius: inherit; background: color-mix(in srgb, var(--game-good) 28%, transparent); pointer-events: none; }
-.card[data-current]:not([data-candidate]) { outline-color: var(--game-accent); box-shadow: 0 0 0 4px rgb(242 239 230 / .35), 0 .5rem 1.25rem rgb(0 0 0 / .55); }
+.card[data-current]:not([data-candidate]) { --game-ring: var(--game-accent); box-shadow: 0 .5rem 1.25rem rgb(0 0 0 / .55); }
 /* The host's suggestion (PlayCandidate.suggest) is not a pick: a dotted
    outline, and the mana it would make as pips on the top edge. */
-.card[data-suggested] { outline: 2px dotted var(--game-accent); outline-offset: 3px; }
+.card[data-suggested] { --game-ring: var(--game-accent); outline-style: dotted; }
 .plan { position: absolute; inset-block-start: -.5rem; inset-inline: 0; z-index: 5; display: flex; justify-content: center; gap: .125rem; pointer-events: none; }
 .plan > * { border-radius: 50%; box-shadow: 0 0 0 2px rgb(10 10 10 / .92); }
 .slot[data-tapped] > .plan { inset-block-start: calc((var(--game-h) - var(--game-w)) / 2 - .5rem); }
@@ -85,9 +87,19 @@
 .slot[data-committed] > .card { filter: brightness(.5) saturate(.6); }
 /* A card that takes the dragged cards (PlayAdapter.cardDrops): outlined,
    filled while the pointer is over it. */
-.card[data-eligible] { outline: 2px dashed rgb(255 255 255 / .55); }
-.card[data-target] { outline: 3px solid var(--game-accent); box-shadow: 0 0 0 6px rgb(242 239 230 / .35), 0 .5rem 1.25rem rgb(0 0 0 / .55); }
-.card[data-counting] { outline-color: var(--game-accent); box-shadow: 0 0 0 4px rgb(242 239 230 / .28), 0 .5rem 1.25rem rgb(0 0 0 / .55); }
+.card[data-eligible] { --game-ring: rgb(255 255 255 / .55); outline-style: dashed; }
+.card[data-target] { --game-ring: var(--game-accent); --game-ring-w: 3px; box-shadow: 0 .5rem 1.25rem rgb(0 0 0 / .55); }
+.card[data-counting] { --game-ring: var(--game-accent); box-shadow: 0 .5rem 1.25rem rgb(0 0 0 / .55); }
+/* While any ring shows, it is the card's edge. */
+.card:is(:hover, :focus-visible, [data-selected], [data-current], [data-target], [data-counting], [data-candidate], [data-suggested], [data-eligible], [data-lit]) { --game-face-edge: transparent; }
+/* A hand card's ring sits inside it instead, as the face's stroke, since a
+   scrolled hand clips anything outside; letting go fades it in place. */
+.slot[data-size='hand'] > .card { outline-color: transparent; box-shadow: 0 .375rem 1rem rgb(0 0 0 / .45); }
+.slot[data-size='hand']:is(:hover, :focus-within) > .card { --game-ring: var(--game-text); }
+.slot[data-size='hand']:is(:hover, :focus-within) > .card,
+.slot[data-size='hand'] > .card:is([data-selected], [data-current], [data-target], [data-counting], [data-candidate]) {
+  --game-face-edge: var(--game-ring); --game-face-edge-w: var(--game-ring-w, 2px);
+}
 
 /* Stacked identical permanents show the cards beneath as two offset edges,
    whatever the count (the ×N badge carries it); the slot makes room for the
@@ -100,7 +112,7 @@
   inset-inline-start: 0;
   inline-size: var(--game-w);
   block-size: var(--game-h);
-  border-radius: calc(var(--game-w) * .048);
+  border-radius: var(--game-card-radius);
   background: #1c1c1c;
   border: 1px solid rgb(255 255 255 / .14);
   transform: translate(.375rem, -.375rem);
@@ -119,7 +131,18 @@
   overflow: hidden;
   border-radius: inherit;
   background: var(--game-raised);
-  border: 1px solid var(--game-card-edge);
+}
+/* The face's edge: a stroke over the art at the print's corner, so the art
+   fills the card with no ring inside it. A host's ring around the face hides
+   it with --game-face-edge: transparent. */
+.face::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 var(--game-face-edge-w, 1px) var(--game-face-edge, var(--game-card-edge));
+  pointer-events: none;
+  transition: box-shadow var(--game-fast);
 }
 .image {
   position: absolute;
@@ -343,7 +366,8 @@ button.counters:hover .badge { border-color: rgb(255 255 255 / .6); }
 .slot[data-tone='3'] { --game-seat: var(--game-seat-3); }
 .slot[data-tone='4'] { --game-seat: var(--game-seat-4); }
 .slot[data-tone='5'] { --game-seat: var(--game-seat-5); }
-.slot[data-attacking] > .card { box-shadow: 0 0 0 2px var(--game-seat), 0 .375rem 1rem rgb(0 0 0 / .45); }
+/* Its ring yields to a selection, target or choice ring; the label keeps the seat. */
+:where(.slot[data-attacking]) > .card { --game-ring: var(--game-seat); --game-face-edge: transparent; }
 .attack {
   position: absolute;
   inset-block-start: .25rem;
@@ -377,7 +401,7 @@ button.counters:hover .badge { border-color: rgb(255 255 255 / .6); }
   z-index: 2;
   inline-size: max(.625rem, calc(var(--game-w) * .14));
   aspect-ratio: 1;
-  border-start-end-radius: calc(var(--game-w) * .048);
+  border-start-end-radius: var(--game-card-radius);
   background: linear-gradient(225deg, #e9e4d8 50%, transparent 50%);
   filter: drop-shadow(-1px 1px 1px rgb(0 0 0 / .6));
   pointer-events: none;
@@ -403,13 +427,16 @@ button.counters:hover .badge { border-color: rgb(255 255 255 / .6); }
 .hidden { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 @media (prefers-reduced-motion: reduce) {
-  .card, .slot, .face[data-art] > .image, .face[data-art] > .text { transition: none; }
+  .card, .slot, .face::after, .face[data-art] > .image, .face[data-art] > .text { transition: none; }
 }
 @media (forced-colors: active) {
-  .card[data-selected] { outline-color: Highlight; }
-  .card[data-candidate] { outline-color: LinkText; }
-  .card[data-candidate='picked'] { outline-color: Highlight; }
-  .card[data-current]:not([data-candidate]) { outline-color: Highlight; }
+  .card[data-selected] { --game-ring: Highlight; }
+  .card[data-candidate] { --game-ring: LinkText; }
+  .card[data-candidate='picked'] { --game-ring: Highlight; }
+  .card[data-current]:not([data-candidate]) { --game-ring: Highlight; }
+  /* Shadows are dropped: the edge is a border and a hand card's ring its outline. */
+  .face::after { border: 1px solid CanvasText; }
+  .slot[data-size='hand'] > .card { outline-color: var(--game-ring, transparent); }
 }
 
 .plan { flex-wrap: wrap; --game-mana-size: 1.125rem; }
@@ -430,11 +457,12 @@ button.counters:hover .badge { border-color: rgb(255 255 255 / .6); }
 .plan svg { inline-size: 1.125rem; block-size: 1.125rem; padding: 2px; fill: currentColor; }
 
 /* The stack section (PlayStack). Its top object is a card at 7.5rem, ringed
-   in its controller's colour, with the accent ring outside while the viewer
-   holds priority; still being cast, a dashed ghost. */
+   in its controller's colour, with the accent ring just outside that while
+   the viewer holds priority; still being cast, a dashed ghost. */
 .slot[data-size='stack'] { --game-w: 7.5rem; }
-.slot[data-size='stack'] > .card:not([data-candidate]) { outline: 2px solid var(--game-seat, var(--game-seat-0)); outline-offset: 2px; }
-.slot[data-size='stack'] > .card[data-current]:not([data-candidate]) { box-shadow: 0 0 0 6px var(--game-dialog), 0 0 0 8px rgb(242 239 230 / .55); }
+.slot[data-size='stack'] > .card { --game-face-edge: transparent; }
+.slot[data-size='stack'] > .card:not([data-candidate]) { --game-ring: var(--game-seat, var(--game-seat-0)); }
+.slot[data-size='stack'] > .card[data-current]:not([data-candidate]) { box-shadow: 0 0 0 4px var(--game-accent), 0 .5rem 1.25rem rgb(0 0 0 / .55); }
 .slot[data-casting] > .card { opacity: .72; }
 .slot[data-casting] > .card:not([data-candidate]) { outline-style: dashed; }
 /* A row is the section's width and the rows' height (PlayStack sets it). */
