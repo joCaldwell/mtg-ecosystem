@@ -83,9 +83,12 @@ pub(super) fn event_members(object: &ast::ObjectRef) -> Result<Option<SetExpr>, 
 /// "attached to it" names the permanent the account resolved the pronoun
 /// to, read as the set is. Any other set lowers unchanged.
 pub(super) fn board_set(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<SetExpr, Failure> {
-    if matches!(what, ast::ObjectRef::All(set) if set.filter.characteristic_relations.is_some())
-        || matches!(what, ast::ObjectRef::Each(set) if set.filter.characteristic_relations.is_some())
-    {
+    let filter = match what {
+        ast::ObjectRef::All(set) => Some(&set.filter),
+        ast::ObjectRef::Each(set) => Some(&set.filter),
+        _ => None,
+    };
+    if filter.is_some_and(|f| f.characteristic_relations.is_some() || f.controlled_by.is_some()) {
         return super::pilot_board_set(cx, what, None);
     }
     let mut plain = what.clone();

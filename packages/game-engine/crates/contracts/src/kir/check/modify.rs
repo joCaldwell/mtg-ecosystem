@@ -935,10 +935,7 @@ impl Walk<'_, '_> {
                 zone: ZoneExpr::Battlefield,
                 filter,
             } => {
-                Self::audited_filter(
-                    &ZoneExpr::Battlefield,
-                    &self.without_source_exclusion(filter)?,
-                )?;
+                self.resolving_board_filter(filter, false)?;
                 Ok(Tiers::EXECUTES)
             }
             // CR 611.2c, 608.2c: "they" is the set an earlier continuous
@@ -998,10 +995,7 @@ impl Walk<'_, '_> {
             SetExpr::Matching {
                 zone: ZoneExpr::Battlefield,
                 filter,
-            } => self.bound_filter(
-                &ZoneExpr::Battlefield,
-                &self.without_source_exclusion(filter)?,
-            ),
+            } => self.resolving_board_filter(filter, false),
             _ => unaudited("continuous effect objects"),
         }
     }
@@ -1328,11 +1322,8 @@ impl Walk<'_, '_> {
                 } => {
                     // CR 702.91a, 109.1: "each other": a permanent's own
                     // ability may exclude its exact source from the set.
-                    Self::audited_filter(
-                        &ZoneExpr::Battlefield,
-                        &self.without_source_exclusion(filter)?,
-                    )
-                    .map(|()| Tiers::EXECUTES)
+                    self.resolving_board_filter(filter, false)
+                        .map(|()| Tiers::EXECUTES)
                 }
                 _ => unaudited("pump set"),
             };
@@ -1431,11 +1422,9 @@ impl Walk<'_, '_> {
             SetExpr::Matching {
                 zone: ZoneExpr::Battlefield,
                 filter,
-            } => Self::audited_filter(
-                &ZoneExpr::Battlefield,
-                &self.without_source_exclusion(filter)?,
-            )
-            .map(|()| Tiers::EXECUTES),
+            } => self
+                .resolving_board_filter(filter, false)
+                .map(|()| Tiers::EXECUTES),
             _ => unaudited("counted pump recipient"),
         }
     }

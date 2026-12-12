@@ -247,3 +247,35 @@ fn shared_characteristics() {
         ),
     ]);
 }
+
+/// CR 400.3, 508.5, 608.2h, 611.2c. Read the named player's permanents
+/// at resolution, including when another Dragon supplied the attack.
+#[test]
+fn named_controllers() {
+    run_cases(&[
+        (
+            "borrowed nonland returns to its owner",
+            &[record!("c52cfb41-18f3-4e73-b5e7-d75baf74e578")],
+            "0H River's Rebuke; 0B Island*6; 2>1B Sol Ring; 1B Forest; 2B Grizzly Bears",
+            "play 0 t=p1 pay=1..=6",
+            "zone 7=H2; zone 8=B; zone 9=B",
+        ),
+        (
+            "the attacking Dragon's defender",
+            &[
+                record!("b26c91d9-87de-45f7-a24c-bbe0cef3a35c"),
+                record!("1817acd5-5ed0-47b8-8e56-4715a488867e"),
+            ],
+            "step=BeginCombat; 0B Silumgar, the Drifting Death; 0B Sparktongue Dragon; 1B Grizzly Bears; 2B Grizzly Bears",
+            "atk 1->2; settle",
+            "pt 2=2/2; pt 3=1/1",
+        ),
+        (
+            "only the defender's lands count",
+            &[record!("c7686204-0433-48cf-bbfb-5d32b6a25cc3")],
+            "step=BeginCombat; 0B Terra Ravager; 1B Forest*2; 2B Forest",
+            "atk 0->1; settle",
+            "pt 0=2/4",
+        ),
+    ]);
+}
