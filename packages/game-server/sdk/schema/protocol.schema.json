@@ -1271,6 +1271,20 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 107.3, 202.1: the object's mana cost contains `{X}`, read from\nthe printed cost, whatever X was announced.",
+            "properties": {
+              "atom": {
+                "const": "mana_cost_x",
+                "type": "string"
+              }
+            },
+            "required": [
+              "atom"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 201.2a: one of the object's names is this printed Oracle name. A\nname changes only in layer 1 (CR 613.1a); an object with no name\n(CR 708.2a) is named nothing.",
             "properties": {
               "atom": {
@@ -3181,6 +3195,20 @@
             "properties": {
               "purchase": {
                 "const": "resolution",
+                "type": "string"
+              }
+            },
+            "required": [
+              "purchase"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 106.6, 107.3: any cost whose symbols include {X}, whatever it\npays for.",
+            "properties": {
+              "purchase": {
+                "const": "cost_contains_x",
                 "type": "string"
               }
             },
@@ -5537,6 +5565,20 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 107.3, 202.1: the object's mana cost contains `{X}`, read from\nthe printed cost, whatever X was announced.",
+            "properties": {
+              "atom": {
+                "const": "mana_cost_x",
+                "type": "string"
+              }
+            },
+            "required": [
+              "atom"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 201.2a: one of the object's names is this printed Oracle name. A\nname changes only in layer 1 (CR 613.1a); an object with no name\n(CR 708.2a) is named nothing.",
             "properties": {
               "atom": {
@@ -6107,11 +6149,21 @@
         "oneOf": [
           {
             "additionalProperties": false,
-            "description": "Its controller chooses a defending player or a planeswalker one\ncontrols as it enters.",
+            "description": "Its controller chooses a defending player or a planeswalker one\ncontrols as it enters. A named player restricts both alternatives\nto that seat (CR 702.116a).",
             "properties": {
               "attack": {
                 "const": "chosen",
                 "type": "string"
+              },
+              "player": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/Ref"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             },
             "required": [
@@ -7592,6 +7644,28 @@
               "unlimited_blocks"
             ],
             "type": "string"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 508.1d: only an attack on this player meets the requirement.",
+            "properties": {
+              "attack_player": {
+                "additionalProperties": false,
+                "properties": {
+                  "player": {
+                    "$ref": "#/definitions/Ref"
+                  }
+                },
+                "required": [
+                  "player"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "attack_player"
+            ],
+            "type": "object"
           },
           {
             "additionalProperties": false,
@@ -12242,6 +12316,31 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 106.1a, 605.3b, 608.2h: `count` mana in any combination of\n`colors`, with the count read and the split chosen as the ability\nresolves (\"Add X mana in any combination of {B} and/or {R}\").",
+            "properties": {
+              "colors": {
+                "items": {
+                  "$ref": "#/definitions/Color"
+                },
+                "type": "array"
+              },
+              "count": {
+                "$ref": "#/definitions/Amount"
+              },
+              "mana": {
+                "const": "combination",
+                "type": "string"
+              }
+            },
+            "required": [
+              "mana",
+              "colors",
+              "count"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "properties": {
               "mana": {
                 "const": "any_color",
@@ -12432,6 +12531,10 @@
             },
             "type": "array"
           },
+          "contains_x": {
+            "description": "CR 106.6, 107.3: the printed cost has an {X}, whoever chose it and\nwhatever it is; `generic` holds its amount.",
+            "type": "boolean"
+          },
           "generic": {
             "$ref": "#/definitions/Amount"
           },
@@ -12546,6 +12649,20 @@
             "properties": {
               "purchase": {
                 "const": "resolution",
+                "type": "string"
+              }
+            },
+            "required": [
+              "purchase"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 106.6, 107.3: any cost whose symbols include {X}, whatever it\npays for.",
+            "properties": {
+              "purchase": {
+                "const": "cost_contains_x",
                 "type": "string"
               }
             },
@@ -19320,6 +19437,20 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 107.3, 202.1: the object's mana cost contains `{X}`, read from\nthe printed cost, whatever X was announced.",
+            "properties": {
+              "atom": {
+                "const": "mana_cost_x",
+                "type": "string"
+              }
+            },
+            "required": [
+              "atom"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 201.2a: one of the object's names is this printed Oracle name. A\nname changes only in layer 1 (CR 613.1a); an object with no name\n(CR 708.2a) is named nothing.",
             "properties": {
               "atom": {
@@ -21276,6 +21407,20 @@
             "properties": {
               "purchase": {
                 "const": "resolution",
+                "type": "string"
+              }
+            },
+            "required": [
+              "purchase"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 106.6, 107.3: any cost whose symbols include {X}, whatever it\npays for.",
+            "properties": {
+              "purchase": {
+                "const": "cost_contains_x",
                 "type": "string"
               }
             },
@@ -24038,6 +24183,20 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 107.3, 202.1: the object's mana cost contains `{X}`, read from\nthe printed cost, whatever X was announced.",
+            "properties": {
+              "atom": {
+                "const": "mana_cost_x",
+                "type": "string"
+              }
+            },
+            "required": [
+              "atom"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 201.2a: one of the object's names is this printed Oracle name. A\nname changes only in layer 1 (CR 613.1a); an object with no name\n(CR 708.2a) is named nothing.",
             "properties": {
               "atom": {
@@ -24609,11 +24768,21 @@
         "oneOf": [
           {
             "additionalProperties": false,
-            "description": "Its controller chooses a defending player or a planeswalker one\ncontrols as it enters.",
+            "description": "Its controller chooses a defending player or a planeswalker one\ncontrols as it enters. A named player restricts both alternatives\nto that seat (CR 702.116a).",
             "properties": {
               "attack": {
                 "const": "chosen",
                 "type": "string"
+              },
+              "player": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/Ref"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             },
             "required": [
@@ -26246,6 +26415,102 @@
               "unlimited_blocks"
             ],
             "type": "string"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 508.1d: only an attack on this player meets the requirement.",
+            "properties": {
+              "attack_player": {
+                "additionalProperties": false,
+                "properties": {
+                  "player": {
+                    "format": "uint8",
+                    "maximum": 255,
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "player"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "attack_player"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 701.15d: a continuous designation supplied by the rule controller.",
+            "properties": {
+              "designated": {
+                "$ref": "#/definitions/ObjectDesignation"
+              }
+            },
+            "required": [
+              "designated"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "additional_blocks": {
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "additional_blocks"
+            ],
+            "type": "object"
+          },
+          {
+            "const": "attack_as_though_no_defender",
+            "description": "CR 609.4, 702.3b: the creature can attack as though it didn't have\ndefender; it lifts no other restriction.",
+            "type": "string"
+          }
+        ]
+      },
+      "CombatRequirement2": {
+        "oneOf": [
+          {
+            "enum": [
+              "cant_attack",
+              "cant_block",
+              "cant_attack_or_block",
+              "cant_be_blocked",
+              "attack_each_combat",
+              "assign_combat_damage_with_toughness",
+              "unlimited_blocks"
+            ],
+            "type": "string"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 508.1d: only an attack on this player meets the requirement.",
+            "properties": {
+              "attack_player": {
+                "additionalProperties": false,
+                "properties": {
+                  "player": {
+                    "$ref": "#/definitions/Ref"
+                  }
+                },
+                "required": [
+                  "player"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "attack_player"
+            ],
+            "type": "object"
           },
           {
             "additionalProperties": false,
@@ -31579,6 +31844,31 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 106.1a, 605.3b, 608.2h: `count` mana in any combination of\n`colors`, with the count read and the split chosen as the ability\nresolves (\"Add X mana in any combination of {B} and/or {R}\").",
+            "properties": {
+              "colors": {
+                "items": {
+                  "$ref": "#/definitions/Color"
+                },
+                "type": "array"
+              },
+              "count": {
+                "$ref": "#/definitions/Amount"
+              },
+              "mana": {
+                "const": "combination",
+                "type": "string"
+              }
+            },
+            "required": [
+              "mana",
+              "colors",
+              "count"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "properties": {
               "mana": {
                 "const": "any_color",
@@ -31769,6 +32059,10 @@
             },
             "type": "array"
           },
+          "contains_x": {
+            "description": "CR 106.6, 107.3: the printed cost has an {X}, whoever chose it and\nwhatever it is; `generic` holds its amount.",
+            "type": "boolean"
+          },
           "generic": {
             "$ref": "#/definitions/Amount"
           },
@@ -31907,6 +32201,20 @@
             "properties": {
               "purchase": {
                 "const": "resolution",
+                "type": "string"
+              }
+            },
+            "required": [
+              "purchase"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 106.6, 107.3: any cost whose symbols include {X}, whatever it\npays for.",
+            "properties": {
+              "purchase": {
+                "const": "cost_contains_x",
                 "type": "string"
               }
             },
@@ -37061,7 +37369,7 @@
                 "$ref": "#/definitions/Scope"
               },
               "requirement": {
-                "$ref": "#/definitions/CombatRequirement"
+                "$ref": "#/definitions/CombatRequirement2"
               },
               "rule": {
                 "const": "combat",
@@ -39708,7 +40016,7 @@
                 "$ref": "#/definitions/CombatProhibitionScope2"
               },
               "restriction": {
-                "$ref": "#/definitions/CombatRequirement"
+                "$ref": "#/definitions/CombatRequirement2"
               },
               "until": {
                 "$ref": "#/definitions/Until"
@@ -43669,6 +43977,20 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 107.3, 202.1: the object's mana cost contains `{X}`, read from\nthe printed cost, whatever X was announced.",
+            "properties": {
+              "atom": {
+                "const": "mana_cost_x",
+                "type": "string"
+              }
+            },
+            "required": [
+              "atom"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 201.2a: one of the object's names is this printed Oracle name. A\nname changes only in layer 1 (CR 613.1a); an object with no name\n(CR 708.2a) is named nothing.",
             "properties": {
               "atom": {
@@ -44240,11 +44562,21 @@
         "oneOf": [
           {
             "additionalProperties": false,
-            "description": "Its controller chooses a defending player or a planeswalker one\ncontrols as it enters.",
+            "description": "Its controller chooses a defending player or a planeswalker one\ncontrols as it enters. A named player restricts both alternatives\nto that seat (CR 702.116a).",
             "properties": {
               "attack": {
                 "const": "chosen",
                 "type": "string"
+              },
+              "player": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/Ref"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             },
             "required": [
@@ -45877,6 +46209,102 @@
               "unlimited_blocks"
             ],
             "type": "string"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 508.1d: only an attack on this player meets the requirement.",
+            "properties": {
+              "attack_player": {
+                "additionalProperties": false,
+                "properties": {
+                  "player": {
+                    "format": "uint8",
+                    "maximum": 255,
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "player"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "attack_player"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 701.15d: a continuous designation supplied by the rule controller.",
+            "properties": {
+              "designated": {
+                "$ref": "#/definitions/ObjectDesignation"
+              }
+            },
+            "required": [
+              "designated"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "additional_blocks": {
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "additional_blocks"
+            ],
+            "type": "object"
+          },
+          {
+            "const": "attack_as_though_no_defender",
+            "description": "CR 609.4, 702.3b: the creature can attack as though it didn't have\ndefender; it lifts no other restriction.",
+            "type": "string"
+          }
+        ]
+      },
+      "CombatRequirement2": {
+        "oneOf": [
+          {
+            "enum": [
+              "cant_attack",
+              "cant_block",
+              "cant_attack_or_block",
+              "cant_be_blocked",
+              "attack_each_combat",
+              "assign_combat_damage_with_toughness",
+              "unlimited_blocks"
+            ],
+            "type": "string"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 508.1d: only an attack on this player meets the requirement.",
+            "properties": {
+              "attack_player": {
+                "additionalProperties": false,
+                "properties": {
+                  "player": {
+                    "$ref": "#/definitions/Ref"
+                  }
+                },
+                "required": [
+                  "player"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "attack_player"
+            ],
+            "type": "object"
           },
           {
             "additionalProperties": false,
@@ -51210,6 +51638,31 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 106.1a, 605.3b, 608.2h: `count` mana in any combination of\n`colors`, with the count read and the split chosen as the ability\nresolves (\"Add X mana in any combination of {B} and/or {R}\").",
+            "properties": {
+              "colors": {
+                "items": {
+                  "$ref": "#/definitions/Color"
+                },
+                "type": "array"
+              },
+              "count": {
+                "$ref": "#/definitions/Amount"
+              },
+              "mana": {
+                "const": "combination",
+                "type": "string"
+              }
+            },
+            "required": [
+              "mana",
+              "colors",
+              "count"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "properties": {
               "mana": {
                 "const": "any_color",
@@ -51400,6 +51853,10 @@
             },
             "type": "array"
           },
+          "contains_x": {
+            "description": "CR 106.6, 107.3: the printed cost has an {X}, whoever chose it and\nwhatever it is; `generic` holds its amount.",
+            "type": "boolean"
+          },
           "generic": {
             "$ref": "#/definitions/Amount"
           },
@@ -51538,6 +51995,20 @@
             "properties": {
               "purchase": {
                 "const": "resolution",
+                "type": "string"
+              }
+            },
+            "required": [
+              "purchase"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 106.6, 107.3: any cost whose symbols include {X}, whatever it\npays for.",
+            "properties": {
+              "purchase": {
+                "const": "cost_contains_x",
                 "type": "string"
               }
             },
@@ -56739,7 +57210,7 @@
                 "$ref": "#/definitions/Scope"
               },
               "requirement": {
-                "$ref": "#/definitions/CombatRequirement"
+                "$ref": "#/definitions/CombatRequirement2"
               },
               "rule": {
                 "const": "combat",
@@ -59402,7 +59873,7 @@
                 "$ref": "#/definitions/CombatProhibitionScope2"
               },
               "restriction": {
-                "$ref": "#/definitions/CombatRequirement"
+                "$ref": "#/definitions/CombatRequirement2"
               },
               "until": {
                 "$ref": "#/definitions/Until"

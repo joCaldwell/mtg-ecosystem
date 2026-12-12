@@ -72,6 +72,17 @@ impl VerbDesc for Modify {
                 InstallableRule::UntapSkip { affects, .. } => walk.set(affects),
                 InstallableRule::SpellRule(rule) => walk.player(&rule.caster),
             },
+            Verb::RestrictCombat {
+                affects,
+                restriction: CombatRequirement::AttackPlayer { player },
+                ..
+            } => {
+                walk.expect(player, &[RefKind::Player], "required defender")?;
+                let CombatProhibitionScope::Target { target } = affects else {
+                    return unaudited("required defender needs named attackers");
+                };
+                walk.set(target)
+            }
             Verb::RestrictCombat { affects, .. } => match affects {
                 CombatProhibitionScope::Target {
                     target: SetExpr::One { object },
@@ -937,7 +948,10 @@ impl Walk<'_, '_> {
                 .get(*step as usize)
                 .and_then(Option::as_ref)
                 .and_then(|p| p.signature)
-                .is_some_and(|s| s.verb == EvaluatedVerb::Continuous) =>
+                .is_some_and(|s| {
+                    s.verb == EvaluatedVerb::Continuous
+                        || self.player_group.is_some() && s.verb == EvaluatedVerb::CreateTokens
+                }) =>
             {
                 Ok(Tiers::EXECUTES)
             }
@@ -1078,6 +1092,29 @@ impl Walk<'_, '_> {
             return unaudited("combat prohibition duration");
         }
         match (affects, restriction) {
+            (
+                CombatProhibitionScope::Target {
+                    target:
+                        SetExpr::Pool {
+                            pool:
+                                Ref::StepResult {
+                                    step,
+                                    role: StepRole::Objects,
+                                },
+                        },
+                },
+                R::AttackPlayer {
+                    player: Ref::BoundVar { id },
+                },
+            ) if self.player_group == Some(id)
+                && *until == Until::EndOfTurn
+                && self
+                    .step_projection(*step, StepRole::Objects)?
+                    .signature
+                    .is_some_and(|s| s.verb == EvaluatedVerb::CreateTokens) =>
+            {
+                Ok(())
+            }
             // CR 608.2b, 611.2c: one announced permanent with any printed
             // qualifier; the filter is rechecked as resolution starts, and
             // whether it is a creature is read as it would attack or block

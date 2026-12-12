@@ -130,8 +130,13 @@ impl Walk<'_, '_> {
     /// object whose attack is read.
     pub(super) fn attack_entry(&mut self, attacking: Option<&AttackEntry>) -> Result<(), KirError> {
         match attacking {
-            None | Some(AttackEntry::Chosen) => Ok(()),
-            Some(AttackEntry::Player { player }) => self
+            None | Some(AttackEntry::Chosen { player: None }) => Ok(()),
+            Some(
+                AttackEntry::Chosen {
+                    player: Some(player),
+                }
+                | AttackEntry::Player { player },
+            ) => self
                 .expect(player, &[RefKind::Player], "attack defender")
                 .map(drop),
             Some(AttackEntry::SameAs { object }) => self
@@ -150,7 +155,7 @@ impl Walk<'_, '_> {
     ) -> Result<(), KirError> {
         match attacking {
             None
-            | Some(AttackEntry::Chosen)
+            | Some(AttackEntry::Chosen { player: None })
             | Some(AttackEntry::SameAs {
                 object:
                     Ref::CostResult {
@@ -158,6 +163,10 @@ impl Walk<'_, '_> {
                     },
             }) => Ok(()),
             Some(AttackEntry::SameAs { .. }) => unaudited("attack like"),
+            Some(AttackEntry::Chosen {
+                player: Some(Ref::BoundVar { id }),
+            }) if self.player_group == Some(*id) => Ok(()),
+            Some(AttackEntry::Chosen { .. }) => unaudited("entry defender outside player group"),
             Some(AttackEntry::Player { player }) => {
                 let player = PlayerExpr::Is { who: *player };
                 match player {
@@ -290,6 +299,13 @@ impl Walk<'_, '_> {
                     .targets
                     .get(*slot as usize)
                     .and_then(|target| copy_original(OriginalDomain::Target(target)))
+            }
+            Ref::Source
+                if self.env.context == Context::Activated
+                    && self.env.source_zone == FunctioningZone::Graveyard
+                    && self.env.exiles_graveyard_source =>
+            {
+                copy_original(OriginalDomain::Reference)
             }
             Ref::Source | Ref::AttachedTo
                 if matches!(self.env.context, Context::Activated | Context::Triggered)

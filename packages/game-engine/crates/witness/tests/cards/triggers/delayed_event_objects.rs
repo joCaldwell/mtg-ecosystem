@@ -26,6 +26,7 @@ fn trig_env(a: &mtg_contracts::TriggeredAbility) -> kir::Env<'_> {
         event: Some(&a.condition),
         announced_x: false,
         single_cost_object: false,
+        exiles_graveyard_source: false,
         chosen_counter_removal: false,
     }
 }

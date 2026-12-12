@@ -806,9 +806,14 @@ fn mana_colors(
             ManaProduction::EventProducedType {} => {
                 return Err("unbound event mana production".into());
             }
-            production @ ManaProduction::Repeated { symbols, count } => {
+            production @ (ManaProduction::Repeated { symbols, count }
+            | ManaProduction::Combination {
+                colors: symbols,
+                count,
+            }) => {
                 // CR 106.7: a chosen cost does not limit the hypothetical type.
-                if production.counter_removal_color().is_some()
+                if production.counter_removal_colors().is_some()
+                    || count.as_fixed().is_some()
                     || txn.immediate_mana_count(player, source, count)? > Quantity::zero()
                 {
                     symbols.clone()

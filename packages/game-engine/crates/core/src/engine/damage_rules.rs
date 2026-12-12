@@ -319,6 +319,7 @@ fn damage_fact_matches(
         Atom::NotSubtype { subtype } => !c.has_subtype(subtype),
         Atom::Basic => c.basic,
         Atom::NotBasic => !c.basic,
+        Atom::ManaCostX {} => c.mana_cost_x > 0,
         Atom::Legendary => c.legendary,
         Atom::NotLegendary => !c.legendary,
         Atom::Color { color } => c.colors.contains(color),

@@ -1344,6 +1344,7 @@ impl Site<'_> {
             generic,
             colored: vec![],
             hybrid_mana: vec![],
+            contains_x: false,
         }))
     }
 
@@ -2071,6 +2072,7 @@ fn payment(costs: &[ast::Cost], x: Option<kir::Amount>) -> Result<ResolutionCost
                         },
                         colored: mana.base.colored,
                         hybrid_mana: vec![],
+                        contains_x: true,
                     })
                 }
             })

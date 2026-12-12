@@ -92,6 +92,7 @@ export function effectMark(effect: VisibleEffect): PlayEffectMark {
       return effect.action === 'gain_life' ? mark('nolife', 'bad') : effect.action === 'win_game' ? mark('close', 'bad') : mark('shield', 'good');
     case 'combat_prohibition': {
       const rule = effect.restriction;
+      if (typeof rule === 'object' && 'attack_player' in rule) return mark('attack', 'bad');
       if (typeof rule === 'object' || rule === 'unlimited_blocks' || rule === 'cant_be_blocked' || rule === 'attack_as_though_no_defender') return mark('attack', 'good');
       if (rule === 'attack_each_combat') return mark('attack', 'bad');
       if (rule === 'assign_combat_damage_with_toughness') return mark('shift', 'neutral');
@@ -166,11 +167,11 @@ function effectBody(effect: VisibleEffect, names: EffectNames, source: string): 
     }
     case 'combat_prohibition': {
       const scope = effect.affects;
-      if (scope.scope === 'target') return { text: capital(requirement(effect.restriction, false)), ...one(scope.target) };
+      if (scope.scope === 'target') return { text: capital(requirement(effect.restriction, false, names)), ...one(scope.target) };
       // CR 611.2c: a class is read at each declaration, so it lights no cards.
       const noun = nounPhrase(scope.filter, 'creatures', names, effect.origin.controller);
       if (noun === null) return { text: fallback('Combat restriction', source), affects: null, table: true };
-      return { text: `${capital(noun)} ${requirement(effect.restriction, true)}`, affects: noun, table: true };
+      return { text: `${capital(noun)} ${requirement(effect.restriction, true, names)}`, affects: noun, table: true };
     }
     case 'continuous': {
       const cards = effect.targets.flatMap((target) => target.current ? [target.current] : []);
@@ -373,9 +374,11 @@ function destination(to: Destination, source: string): string | null {
 }
 
 /** CR 506.4, 508.1, 509.1: a combat rule, for one creature or (plural) a class. */
-export function requirement(rule: Requirement, plural: boolean): string {
+export function requirement(rule: Requirement, plural: boolean, names: EffectNames): string {
   if (typeof rule === 'object') {
     if ('designated' in rule) return plural ? 'are goaded' : 'is goaded';
+    if ('attack_player' in rule) return `${plural ? 'attack' : 'attacks'} ${names.player(rule.attack_player.player)} if able`;
+    if (!('additional_blocks' in rule)) return rule satisfies never;
     const n = rule.additional_blocks;
     return n === 1 ? 'can block an additional creature each combat' : `can block ${n} additional creatures each combat`;
   }
@@ -392,6 +395,7 @@ export function requirement(rule: Requirement, plural: boolean): string {
     case 'attack_as_though_no_defender': return plural
       ? 'can attack as though they didn’t have defender' : 'can attack as though it didn’t have defender';
   }
+  return rule satisfies never;
 }
 
 /** CR 613.1: one layer change, or null when it cannot be said exactly. */

@@ -513,8 +513,13 @@ pub struct CounterAmount {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "attack", rename_all = "snake_case", deny_unknown_fields)]
 pub enum EntryAttack {
-    Chosen,
-    Defender { defender: AttackDefender },
+    Chosen {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        player: Option<PlayerId>,
+    },
+    Defender {
+        defender: AttackDefender,
+    },
 }
 
 /// CR 702.116a: an opponent, or a chosen planeswalker they control.

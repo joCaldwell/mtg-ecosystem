@@ -356,6 +356,7 @@ fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
                    event: Option<&TriggerCondition>,
                    announced_x: bool,
                    single_cost_object: bool,
+                   exiles_graveyard_source: bool,
                    chosen_counter_removal: bool,
                    granted: bool,
                    in_combat: bool,
@@ -372,6 +373,7 @@ fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
             // its own X.
             announced_x,
             single_cost_object,
+            exiles_graveyard_source,
             chosen_counter_removal,
             granted,
         };
@@ -392,6 +394,7 @@ fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
             false,
             false,
             false,
+            false,
         )?;
     }
     for a in &d.activated {
@@ -403,6 +406,8 @@ fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
                 None,
                 a.x_mana > 0,
                 activation_cost_object(a),
+                a.cost
+                    .has_source_object_cost(crate::ChosenCostAction::EXILE_FROM_GRAVEYARD),
                 a.cost.chosen_counter_removal().is_some(),
                 false,
                 a.only_in_combat(),
@@ -418,6 +423,7 @@ fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
                 a.functioning_zone,
                 Some(&a.condition),
                 d.trigger_reads_x(a),
+                false,
                 false,
                 false,
                 false,
@@ -438,6 +444,8 @@ fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
                 None,
                 a.x_mana > 0,
                 activation_cost_object(a),
+                a.cost
+                    .has_source_object_cost(crate::ChosenCostAction::EXILE_FROM_GRAVEYARD),
                 false,
                 true,
                 a.only_in_combat(),
@@ -455,6 +463,7 @@ fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
                 Context::Triggered,
                 a.functioning_zone,
                 Some(&a.condition),
+                false,
                 false,
                 false,
                 false,

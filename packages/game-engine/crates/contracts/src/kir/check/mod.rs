@@ -45,6 +45,8 @@ pub struct Env<'a> {
     /// CR 601.2h, 602.2b, 118.8: the invocation's cost records exactly one
     /// object, which `Ref::CostResult` reads.
     pub single_cost_object: bool,
+    /// CR 113.7a, 608.2h: this activation exiles its own graveyard card as a cost.
+    pub exiles_graveyard_source: bool,
     /// CR 601.2b/h, 602.2b: the invocation has one checked chosen
     /// counter removal that records the amount paid.
     pub chosen_counter_removal: bool,
@@ -323,6 +325,7 @@ fn battlefield_target_atom(
         | Atom::NotLegendary
         | Atom::Basic
         | Atom::NotBasic
+        | Atom::ManaCostX {}
         // CR 201.2, 708.2a: names, read on the permanent's copiable values.
         | Atom::Named { .. }
         | Atom::NotNamed { .. }
@@ -622,6 +625,7 @@ fn scan_env() -> Env<'static> {
         event: None,
         announced_x: false,
         single_cost_object: false,
+        exiles_graveyard_source: false,
         chosen_counter_removal: false,
     }
 }
@@ -1086,12 +1090,16 @@ impl<'a, 'e> Walk<'a, 'e> {
             return scope(format!("step {step} does not supply {role:?} here"));
         }
         if self.player_group.is_some()
+            && !(role == StepRole::Objects
+                && producer
+                    .signature
+                    .is_some_and(|s| s.verb == EvaluatedVerb::CreateTokens))
             && !(role == StepRole::Amount
                 && producer
                     .signature
                     .is_some_and(|s| s.verb == EvaluatedVerb::Discard))
         {
-            return scope("a player member reads only its own settled discard amount");
+            return scope("unproved player member result");
         }
         Ok(producer)
     }
@@ -1633,6 +1641,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 | Atom::NotLegendary
                 | Atom::Basic
                 | Atom::NotBasic
+                | Atom::ManaCostX {}
                 | Atom::Named { .. }
                 | Atom::NotNamed { .. }
                 | Atom::Color { .. }
@@ -3133,6 +3142,20 @@ impl<'a, 'e> Walk<'a, 'e> {
                         {
                             return unaudited("a player sequence needs a stable domain");
                         }
+                        // CR 508.1d: a directed attack can name only an opponent.
+                        if !players.is_opponents_of_you()
+                            && body.any_verb(&mut |verb| {
+                                matches!(
+                                    verb,
+                                    Verb::RestrictCombat {
+                                        restriction: CombatRequirement::AttackPlayer { .. },
+                                        ..
+                                    }
+                                )
+                            })
+                        {
+                            return unaudited("required defender needs an opponent domain");
+                        }
                         let previous = self.player_group.replace(*var);
                         let result = if self.direct_sequence_member && node.distributes_tokens() {
                             self.player_member_body(body, true)
@@ -3721,7 +3744,11 @@ impl<'a, 'e> Walk<'a, 'e> {
                     }
                 }
                 self.bind(*var, RefKind::Players)?;
-                let result = self.nested(body, true);
+                let result = if !in_control && node.distributes_selection() {
+                    self.node(body, false)
+                } else {
+                    self.nested(body, true)
+                };
                 self.bound.pop();
                 result
             }
@@ -4226,6 +4253,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             event,
             announced_x: false,
             single_cost_object: false,
+            exiles_graveyard_source: false,
             chosen_counter_removal: false,
         };
         let mut used = BTreeSet::new();
@@ -4588,6 +4616,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 | Atom::NotLegendary
                 | Atom::Basic
                 | Atom::NotBasic
+                | Atom::ManaCostX {}
                 // CR 201.2: names are copiable values, read in any zone.
                 | Atom::Named { .. }
                 | Atom::NotNamed { .. }
@@ -4762,7 +4791,7 @@ impl ResolutionScope for Walk<'_, '_> {
                 PlayerExpr::Is {
                     who:
                         Ref::EventPlayer {
-                            role: EventPlayerRole::DamagedPlayer,
+                            role: EventPlayerRole::DamagedPlayer | EventPlayerRole::DefendingPlayer,
                         },
                 } => self.supplies_event_player(players),
                 _ => false,

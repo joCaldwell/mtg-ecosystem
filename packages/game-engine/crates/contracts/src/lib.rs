@@ -927,6 +927,30 @@ impl Instruction {
         }
     }
 
+    /// CR 111.1, 603.7c: the unique creation by the controller in this
+    /// action, including a single batch distributed over a player set.
+    pub fn controller_creation(&self) -> Option<(&[u32], &kir::TokenSpec)> {
+        use kir::Node;
+        let Self::Kernel { node, .. } = self;
+        let path: &[u32] = match node {
+            Node::Do(_) => &[],
+            _ if node.distributes_selection() => &[0, 0],
+            Node::ForEach {
+                over: kir::Domain::Players { .. },
+                body,
+                ..
+            } if matches!(**body, Node::Seq(_)) => &[0, 0],
+            _ if node.distributes_tokens() => &[0],
+            _ => return None,
+        };
+        match node.performed_once_at(path)? {
+            Node::Do(kir::Verb::CreateTokens {
+                controller, token, ..
+            }) if controller.is_you() => Some((path, token)),
+            _ => None,
+        }
+    }
+
     /// One kernel verb as an instruction.
     pub fn act(verb: kir::Verb, source_block: u32) -> Self {
         Self::Kernel {
@@ -1520,6 +1544,8 @@ impl RemoveCounterCost {
             }
     }
 }
+/// The most fixed bundles a production lists or a fixed combination offers.
+pub const MAX_MANA_BUNDLES: usize = 128;
 /// CR 106.1, 106.4: the mana added by one resolving instruction.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "mana", rename_all = "snake_case", deny_unknown_fields)]
@@ -1535,6 +1561,13 @@ pub enum ManaProduction {
     },
     Bundles {
         options: Vec<Vec<Color>>,
+    },
+    /// CR 106.1a, 605.3b, 608.2h: `count` mana in any combination of
+    /// `colors`, with the count read and the split chosen as the ability
+    /// resolves ("Add X mana in any combination of {B} and/or {R}").
+    Combination {
+        colors: Vec<Color>,
+        count: Box<kir::Amount>,
     },
     AnyColor,
     /// CR 607.2d: the linked public color chosen as the source entered.
@@ -1584,13 +1617,46 @@ pub enum ManaReplacementCondition {
 }
 
 impl ManaProduction {
-    /// The single symbol produced for each counter paid by this activation.
-    pub fn counter_removal_color(&self) -> Option<Color> {
-        let Self::Repeated { symbols, count } = self else {
-            return None;
-        };
-        let [color] = symbols.as_slice() else {
-            return None;
+    /// CR 106.1a: each split of `count` mana among `colors`, as sorted
+    /// multisets in color order; none when there are more than `limit`.
+    pub fn combinations(
+        colors: &[Color],
+        count: &Quantity,
+        limit: usize,
+    ) -> Option<Vec<Vec<Color>>> {
+        fn collect(
+            colors: &[Color],
+            left: usize,
+            split: &mut Vec<Color>,
+            out: &mut Vec<Vec<Color>>,
+            limit: usize,
+        ) -> bool {
+            if left == 0 {
+                out.push(split.clone());
+                return out.len() <= limit;
+            }
+            for (i, &color) in colors.iter().enumerate() {
+                split.push(color);
+                let more = collect(&colors[i..], left - 1, split, out, limit);
+                split.pop();
+                if !more {
+                    return false;
+                }
+            }
+            true
+        }
+        let mut out = vec![];
+        let n = count.to_usize().filter(|n| *n <= limit)?;
+        collect(colors, n, &mut Vec::with_capacity(n), &mut out, limit).then_some(out)
+    }
+
+    /// The symbols one counter paid by this activation may become: the one
+    /// repeated symbol, or the colors of a combination (CR 107.3a, 602.2b).
+    pub fn counter_removal_colors(&self) -> Option<&[Color]> {
+        let (symbols, count) = match self {
+            Self::Repeated { symbols, count } if symbols.len() == 1 => (symbols, count),
+            Self::Combination { colors, count } => (colors, count),
+            _ => return None,
         };
         matches!(
             count.as_ref(),
@@ -1600,7 +1666,7 @@ impl ManaProduction {
                 }
             }
         )
-        .then_some(*color)
+        .then_some(symbols.as_slice())
     }
 
     /// Whether the production reads the source's entry color (CR 607.2d)

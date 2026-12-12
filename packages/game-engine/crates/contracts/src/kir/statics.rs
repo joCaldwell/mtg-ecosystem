@@ -916,13 +916,17 @@ pub enum BlockRestriction {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum CombatRequirement {
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum CombatRequirement<P = Ref> {
     CantAttack,
     CantBlock,
     CantAttackOrBlock,
     CantBeBlocked,
     AttackEachCombat,
+    /// CR 508.1d: only an attack on this player meets the requirement.
+    AttackPlayer {
+        player: P,
+    },
     /// CR 701.15d: a continuous designation supplied by the rule controller.
     Designated(ObjectDesignation),
     AssignCombatDamageWithToughness,
@@ -931,6 +935,26 @@ pub enum CombatRequirement {
     /// CR 609.4, 702.3b: the creature can attack as though it didn't have
     /// defender; it lifts no other restriction.
     AttackAsThoughNoDefender,
+}
+
+impl CombatRequirement {
+    /// Bind a resolving player's operand. Static rules supply no player.
+    pub fn resolve<P>(self, player: Option<P>) -> Option<CombatRequirement<P>> {
+        use CombatRequirement as R;
+        Some(match self {
+            R::AttackPlayer { .. } => R::AttackPlayer { player: player? },
+            R::CantAttack => R::CantAttack,
+            R::CantBlock => R::CantBlock,
+            R::CantAttackOrBlock => R::CantAttackOrBlock,
+            R::CantBeBlocked => R::CantBeBlocked,
+            R::AttackEachCombat => R::AttackEachCombat,
+            R::Designated(d) => R::Designated(d),
+            R::AssignCombatDamageWithToughness => R::AssignCombatDamageWithToughness,
+            R::AdditionalBlocks(n) => R::AdditionalBlocks(n),
+            R::UnlimitedBlocks => R::UnlimitedBlocks,
+            R::AttackAsThoughNoDefender => R::AttackAsThoughNoDefender,
+        })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -1388,6 +1412,7 @@ fn predicate_in_layer(filter: &Pred, layer: Layer) -> bool {
         | Atom::NotLegendary
         | Atom::Basic
         | Atom::NotBasic
+        | Atom::ManaCostX {}
         | Atom::Designated {
             designation: ObjectDesignation::Monstrous | ObjectDesignation::RingBearer,
         }
@@ -1518,6 +1543,7 @@ fn cda_pred(filter: &Pred, battlefield: bool) -> bool {
         | Atom::NotLegendary
         | Atom::Basic
         | Atom::NotBasic
+        | Atom::ManaCostX {}
         // CR 201.2, 613.1a: names are layer-1 values; no CDA changes one.
         | Atom::Named { .. }
         | Atom::NotNamed { .. }
@@ -1757,6 +1783,7 @@ pub(crate) fn declaration_pred_valid(filter: &Pred) -> bool {
         | Atom::NotLegendary
         | Atom::Basic
         | Atom::NotBasic
+        | Atom::ManaCostX {}
         | Atom::Color { .. }
         | Atom::NotColor { .. }
         | Atom::Designated { .. }
@@ -2003,6 +2030,7 @@ fn layer4_gate(condition: &Cond) -> Result<bool, String> {
             | Atom::NotLegendary
             | Atom::Basic
             | Atom::NotBasic
+            | Atom::ManaCostX {}
             // CR 613.1a: a name is settled in layer 1.
             | Atom::Named { .. }
             | Atom::NotNamed { .. }
@@ -2064,6 +2092,7 @@ fn replacement_scope_valid(scope: &Scope, d: &crate::Definition, changes: &[Chan
             | Atom::NotLegendary
             | Atom::Basic
             | Atom::NotBasic
+            | Atom::ManaCostX {}
             // CR 614.12: a name is a copiable value an entering
             // permanent shows, like its card types.
             | Atom::Named { .. }
@@ -2117,6 +2146,7 @@ fn replacement_scope_valid(scope: &Scope, d: &crate::Definition, changes: &[Chan
                                     kind: CardKind::Land
                                 } | Atom::Basic
                                     | Atom::NotBasic
+                                    | Atom::ManaCostX {}
                                     | Atom::ControlledBy { .. }
                             )
                         }))
@@ -2985,8 +3015,13 @@ impl crate::StaticAbility {
                                 })
                             })
                     }
-                    StaticRule::Combat { affects, .. } => {
-                        on_battlefield && declaration_scope_valid(affects, definition, kind)
+                    StaticRule::Combat {
+                        affects,
+                        requirement,
+                    } => {
+                        on_battlefield
+                            && requirement.resolve::<()>(None).is_some()
+                            && declaration_scope_valid(affects, definition, kind)
                     }
                     StaticRule::CantBeCountered { affects } => {
                         spell_scope(affects)
