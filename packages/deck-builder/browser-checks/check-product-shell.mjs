@@ -118,10 +118,15 @@ try {
     await other.goto('/'); await heading(other, 'Start your first deck');
     assert.equal((await other.locator('main').innerText()).includes(deck.name), false);
     await other.getByRole('link', { name: 'Playgroups', exact: true }).click();
-    await other.getByRole('button', { name: 'New playgroup' }).click();
-    await other.getByRole('dialog').getByRole('textbox').waitFor();
-    await other.keyboard.press('Escape');
     await other.getByRole('button', { name: 'Join with link' }).waitFor();
+    await other.getByRole('button', { name: 'New playgroup' }).click();
+    await other.getByRole('dialog').getByRole('textbox').fill('Friday night');
+    await other.getByRole('button', { name: 'Start playgroup' }).click();
+    await other.getByRole('textbox', { name: 'Message playgroup' }).fill('Welcome!');
+    await other.getByRole('button', { name: 'Send', exact: true }).click();
+    await other.getByRole('log').getByText('Welcome!', { exact: true }).waitFor();
+    await other.getByRole('tab', { name: 'Activity' }).click();
+    assert.equal(await other.getByRole('log').count(), 0);
     await other.goto(`/play?deck=${deck.id}`); await heading(other, 'New game');
     await other.getByText('Deck unavailable', { exact: true }).waitFor();
     assert.equal((await other.locator('main').innerText()).includes(deck.name), false);

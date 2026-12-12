@@ -68,6 +68,6 @@ Stored, credited card art only (`cards.scryfall.io/art_crop/` with nonblank arti
 - **Deck editor**: the header keeps the editor's structure (title row, add bar and filters, list, tabbed panel): the serif name, the commander, one facts line (identity, price, power) and unboxed counts of cards and checks on a gold-to-black fade, with the commander's art at native size on the right fading into it; it folds to one sans line as the list scrolls. The phone deck uses a plate head.
 - **Profiles** keep a wide banner undimmed behind a glass name panel. Without a banner the identity stands alone.
 - **Playgroup banners**: borderless credited art, a fade under the name and a glass toolbar with Invite first. Without art the name and actions stand alone. Invite previews show the same banner above the details.
-- **Playgroups**: the list is rows between rules (thumbnail, name, facts). The feed, composer and members sit open between rules; the composer is one growing field with Post beside it.
+- **Playgroups**: the list is rows between rules (thumbnail, name, facts). Chat opens first, with recent messages above a growing composer. Activity and Decks are separate tabs. Members sit alongside.
 - **Settings**: sections between rules under sentence-case heads; Connections always links Memories and Activity under "Agent work", even while the rail hides them.
 - `DeckArt` keeps the bands behind content: editor, feature, backdrop and strip.
