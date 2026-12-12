@@ -389,6 +389,13 @@ test("attackers show their defender, seats count them, and combat damage reads i
   assert.equal(line({ kind: "token", target: 1, cards: ["creature"], count: 1 }), "Created Test Creature for Opponent 1");
   assert.equal(line({ kind: "life", target: 1, value: 37, delta: -3 }), "Opponent 1 lost 3 life (37)");
 });
+test("the bearer stands apart from identical creatures and the seat shows times tempted", () => {
+  const view = table([object("a", "creature"), object("b", "creature")], { battlefield: ["a", "b"] });
+  Object.assign(view.session.frame.player, { ring_bearer: "b", temptations: 3 });
+  const model = buildModel(view, options), [a, b] = model.battlefield[0][0].cards;
+  assert.notEqual(a.stackKey, b.stackKey);
+  assert.deepEqual([b.marks?.[0]?.key, model.player.counters.find((c) => c.key === "temptations")?.value], ["ring-bearer", 3]);
+});
 test("with no opponents the table is the solo table: no seats, attack actions, attack targets or seat colours", () => {
   const view = table([object("bear", "creature")], { battlefield: ["bear"] });
   const model = buildModel(view, options);

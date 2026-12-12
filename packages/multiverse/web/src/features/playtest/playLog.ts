@@ -180,8 +180,9 @@ function sentence(session: Session, raw: LogEntry): LogPart[] {
       if (!entry.cards?.length && !entry.count) return [entry.on ? "Proliferated you" : "Proliferated nothing"];
       return line("Proliferated ", entry.on ? " and you" : "");
     case "player-counter": {
-      const label = (PLAYER_COUNTERS.find((c) => c.key === entry.name)?.label ?? entry.name ?? "").toLowerCase();
       const d = entry.delta ?? 0;
+      const label = entry.name === "temptations" ? (Math.abs(d) === 1 ? "Ring temptation" : "Ring temptations")
+        : (PLAYER_COUNTERS.find((c) => c.key === entry.name)?.label ?? entry.name ?? "").toLowerCase();
       const text = d >= 0 ? `got ${d} ${label}` : `lost ${-d} ${label}`;
       return [who ? `${who} ${text}` : text[0]!.toUpperCase() + text.slice(1)];
     }
