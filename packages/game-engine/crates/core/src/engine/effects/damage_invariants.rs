@@ -352,8 +352,8 @@ fn validate_characteristic_identity(
             return Err("historical type or color outside admitted static changes".into());
         }
     if base.subtypes != c.subtypes {
-        // CR 205.3d: an object has creature types only while it is a creature.
-        if !c.has_type(CardKind::Creature)
+        // CR 205.3d,m: creature types require a creature or kindred.
+        if !c.can_have_creature_types()
                 || c.subtypes.iter().any(|s| {
                     !base.subtypes.contains(s)
                         && !vocabulary().any(|change| {
@@ -373,6 +373,7 @@ fn validate_characteristic_identity(
     // type, and a resolved creature-subtype replacement can remove it.
     if base.all_creature_types != c.all_creature_types {
         let gained = c.all_creature_types
+            && c.can_have_creature_types()
             && vocabulary().any(|change| matches!(change, Change::AllCreatureTypes));
         let lost = !c.all_creature_types && creature_subtypes_set();
         if !gained && !lost {

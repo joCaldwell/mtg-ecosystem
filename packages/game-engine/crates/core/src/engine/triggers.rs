@@ -304,9 +304,7 @@ testkit_fields! {
     }
 }
 
-/// CR 205.3m, 903.3: the creature types a player's commanders have. Only a
-/// creature has creature types (kindred is not an admitted card type); one
-/// that is every creature type has each of them (CR 702.73a).
+/// CR 205.3m, 308.2, 903.3: creature types shared with commanders.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CreatureTypeSet {
@@ -318,7 +316,7 @@ pub struct CreatureTypeSet {
 
 impl CreatureTypeSet {
     pub(crate) fn add(&mut self, c: &Characteristics) {
-        if !c.has_type(CardKind::Creature) {
+        if !c.can_have_creature_types() {
             return;
         }
         self.every |= c.all_creature_types;
