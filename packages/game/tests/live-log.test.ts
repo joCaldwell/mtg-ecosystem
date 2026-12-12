@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { PlayCard, PlayLogPart } from '@multiverse/game-ui';
 import type { PresentationArtifact } from '../generated/presentation.d.ts';
-import { stepBeats } from '../web/src/presentation/live-beats.ts';
+import { decisionBudget, stepBeats, withArrivals } from '../web/src/presentation/live-beats.ts';
 import { liveLogPanel, observeLog, voteProgress, type LiveLog, type LogStep } from '../web/src/presentation/live-log.ts';
 import type { View } from '../web/src/presentation/live-play.ts';
 import opening from './current-opening.ts';
@@ -128,6 +128,17 @@ test('stack beats play events in order: a counter after its counterspell, tagged
     [['k3', 'resolved', ['k2', 'k3'], [0, 1], [{ kind: 'appear', id: 't1', creator: 0 }]], ['k2', 'countered', ['countered'], [], []]]);
   const passes = stepBeats('8', { ...before, view: view({ passed: [0] }) }, { ...before, view: view({ passed: [0, 1] }) }, []);
   assert.deepEqual(passes.map((b) => [b.passes, b.fills]), [[true, [1]]]);
+});
+test('a trigger the host and bots pass in one page arrives and resolves at speed before the viewer\'s next decision', () => {
+  const trigger = { id: 'k9', seat: seatHandle(0), onStack: {} } as unknown as PlayCard;
+  const at = (passed: number[], stack: PlayCard[]) => ({ view: view({ priority: 0, passed }), stack });
+  const chain = [at([], []), at([], [trigger]), at([0], [trigger]), at([0, 1], [trigger]), at([], [])];
+  const beats = withArrivals([], chain.slice(1).flatMap((step, i) => stepBeats(`${i}`, chain[i]!, step,
+    i === 3 ? [{ kind: 'resolving', handle: 'k9', passed: [0, 1] }, { kind: 'token_created', creator: 0, object: 't1' }, { kind: 'departed', handle: 'k9', outcome: { result: 'resolved' }, destination: null }]
+      : i === 0 ? [{ kind: 'pushed', handle: 'k9' }] : [])));
+  assert.deepEqual(beats.map((b) => b.arrives), [true, false, false]);
+  assert.ok(decisionBudget(beats, new Set(), 'normal', false) > 1000);
+  assert.equal(decisionBudget(beats, new Set(['k9']), 'normal', false), 250);
 });
 
 test('deaths, discards, mills and tokens read by where a card came from', () => {

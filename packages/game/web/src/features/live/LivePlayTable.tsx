@@ -997,7 +997,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     : catching ? offeredPass(request) !== null ? { kind: 'pass', id: requestKey, label: passLabel(topCard?.face.name), disabled: false, onPass: hold, offers: [] }
       : { kind: 'status', busy: true, text: decisionTitle(request), move: requestKey }
     : passIndex !== null ? { kind: 'pass', id: requestKey, label: passLabel(topCard?.face.name), disabled: !current,
-      onPass: () => passNow(), offers }
+      // While what led here plays, a click shows it to its end first.
+      onPass: beat.hurried ? beat.skip : () => passNow(), offers }
     : { kind: 'status', busy: !current, text: decisionTitle(asked!), move: requestKey };
   const rowPrimary = row?.primary ? row.actions.find((action) => action.id === row.primary && !action.disabled) : undefined;
   // A card with several choices open in the row leaves Space to pass, as
@@ -1159,13 +1160,26 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   // Why the host stopped here, in the slot beside the primary: the safety
   // valve (something targets the viewer or theirs) or the viewer's own stop.
   const why = verdict?.verdict === 'stop' ? verdict.why : null;
+  const turnPasses = (pilotStatus?.passed ?? []).filter((p) => p.turn === view.turn.number);
+  // A stop the stack emptied back into: the object the host passed last in
+  // this step, once its departure is the latest thing that happened and has
+  // played, as fresh priority follows its resolution (CR 117.3b).
+  const lastPassed = !view.stack.length ? turnPasses.filter((p) => p.object && p.step === view.turn.step).at(-1) : undefined;
+  const latest = (beats?.trail ?? NO_TRAIL).filter((step) => step.events.length).at(-1)?.events;
+  const stopAfter = lastPassed && !beat.pending.has(lastPassed.object!)
+    && latest?.some((e) => e.kind === 'departed' && e.handle === lastPassed.object) && {
+    name: sourceName(cardAt(lastPassed.object!)?.face.name) ?? (lastPassed.oracle ? printed.get(lastPassed.oracle)?.name : undefined) ?? 'Stack object',
+    image: decisionImage(cardAt(lastPassed.object!), lastPassed.oracle ? printed.get(lastPassed.oracle) : undefined) };
   const notice = why?.kind === 'valve' ? why.objects.length
     ? { text: `Targets your ${sourceName(cardAt(why.objects[0]!)?.face.name) ?? 'permanent'}`, media: thumb(why.objects[0], null) }
     : why.player ? { text: 'Targets you' } : null
-    : why?.kind === 'stop' ? { text: 'Your stop', quiet: true } : null;
-  const turnLog = (pilotStatus?.passed ?? []).filter((p) => p.turn === view.turn.number).map((p, i) => passEntry(p, i, {
+    : why?.kind === 'stop' ? { text: stopAfter ? `Your stop · after ${stopAfter.name}` : 'Your stop', media: stopAfter && picture(stopAfter.image), quiet: true } : null;
+  // The bar counts a pass once its object's beat has played; a rule's
+  // merged entry keeps its earlier passes meanwhile.
+  const turnLog = turnPasses.flatMap((p) => !p.object || !beat.pending.has(p.object) ? [p] : p.times > 1 ? [{ ...p, times: p.times - 1 }] : []).map((p, i) => passEntry(p, i, {
     name: (key) => ruleList.find((r) => sameKey(r.key, key))?.name ?? ruleName(key, undefined),
-    object: (id) => sourceName(cardAt(id)?.face.name), image: (p) => decisionImage(p.object ? cardAt(p.object) : undefined, p.oracle ? printed.get(p.oracle) : undefined),
+    // A passed object has usually left: its printed name then.
+    object: (id) => sourceName(cardAt(id)?.face.name) ?? (id === p.object && p.oracle ? printed.get(p.oracle)?.name : undefined), image: (p) => decisionImage(p.object ? cardAt(p.object) : undefined, p.oracle ? printed.get(p.oracle) : undefined),
     owner: seatName(view.turn_owner) }));
   const last = turnLog.at(-1);
   const passed: LivePassed | null = yields.length || last ? {
