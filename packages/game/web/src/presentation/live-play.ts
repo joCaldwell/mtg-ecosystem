@@ -290,17 +290,23 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     const kind = entry.ability ? 'ability' : 'trigger';
     return source ? `${source.name}: ${kind}` : entry.ability ? 'An ability' : 'A trigger';
   };
-  // Each target as core states it now, where the table shows it; one that left is gone.
-  const objectTarget = (t: { readonly current: string | null }): PlayStackTarget => {
-    if (!t.current) return { label: 'a target that is gone', gone: true };
+  // A present illegal target keeps its handle, seat and name.
+  type Target = View['stack'][number]['targets'][number];
+  const targetInfo = (t: Target, label: string): PlayStackTarget => ({
+    label: t.current && t.legal === false ? `${label} (illegal)` : label,
+    ...(t.legal == null ? {} : { legal: t.legal }),
+    ...(!t.current ? { gone: true } : {}),
+  });
+  const objectTarget = (t: Target): PlayStackTarget => {
+    if (!t.current) return targetInfo(t, 'a target that is gone');
     const object = byHandle.get(t.current);
-    return { label: named(t.current), card: t.current, ...(object ? { seat: seatHandle(object.controller) } : {}) };
+    return { ...targetInfo(t, named(t.current)), card: t.current, ...(object ? { seat: seatHandle(object.controller) } : {}) };
   };
   const playerTarget = (player: number): PlayStackTarget => ({ label: name(player), seat: seatHandle(player) });
   const targetsOf = (entry: View['stack'][number]): PlayStackTarget[] => [
     ...entry.targets.map(objectTarget),
     ...(entry.player_targets ?? []).map(playerTarget),
-    ...(entry.stack_targets ?? []).map((t) => t.current ? { label: stackName(t.current), stack: t.current } : { label: 'a stack target that is gone', gone: true }),
+    ...(entry.stack_targets ?? []).map((t) => t.current ? { ...targetInfo(t, stackName(t.current)), stack: t.current } : targetInfo(t, 'a stack target that is gone')),
     ...(entry.entity_targets ?? []).map((t) => t.entity === 'player' ? playerTarget(t.player) : objectTarget(t.object)),
   ];
   const stackInfo = (entry: View['stack'][number]): Omit<PlayStackInfo, 'lines' | 'run'> => ({
@@ -372,6 +378,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     seatPiles,
     objects: new Map(view.objects.filter((object) => object.zone.zone !== 'stack').map((object) => [object.handle, card(object)])),
     stack,
+    passed: (view.passed ?? []).map(seatHandle),
     // The whole mulligan process (CR 103.5) and opening-hand actions (CR
     // 103.6) keep the opening layout, so answering or waiting on another
     // seat never shows the table between two opening choices.

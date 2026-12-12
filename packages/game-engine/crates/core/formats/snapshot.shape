@@ -4638,13 +4638,15 @@ $.state.visibility[].last_view.stack[].selected_additional_costs[]: string
 $.state.visibility[].last_view.stack[].spell: null
 $.state.visibility[].last_view.stack[].spell: string
 $.state.visibility[].last_view.stack[].spell_copy: bool
-$.state.visibility[].last_view.stack[].stack_targets[] {announced,current}
+$.state.visibility[].last_view.stack[].stack_targets[] {announced,current,legal}
 $.state.visibility[].last_view.stack[].stack_targets[].announced: string
 $.state.visibility[].last_view.stack[].stack_targets[].current: string
+$.state.visibility[].last_view.stack[].stack_targets[].legal: bool
 $.state.visibility[].last_view.stack[].targets: []
-$.state.visibility[].last_view.stack[].targets[] {announced,current}
+$.state.visibility[].last_view.stack[].targets[] {announced,current,legal}
 $.state.visibility[].last_view.stack[].targets[].announced: string
 $.state.visibility[].last_view.stack[].targets[].current: string
+$.state.visibility[].last_view.stack[].targets[].legal: bool
 $.state.visibility[].last_view.stack[].triggered {ability,handle,oracle_id,source,text}
 $.state.visibility[].last_view.stack[].triggered {ability,handle,oracle_id,source}
 $.state.visibility[].last_view.stack[].triggered {ability,handle,text}

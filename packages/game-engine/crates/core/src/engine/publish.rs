@@ -13,6 +13,7 @@
 use super::*;
 
 mod handles;
+pub(in crate::engine) mod table_events;
 pub(in crate::engine) use handles::HandleId;
 pub type StoredObjectHandle = HandleId<b'o'>;
 pub mod permitted_history;

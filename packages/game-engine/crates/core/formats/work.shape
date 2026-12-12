@@ -182,9 +182,10 @@ $.data.task.builder.view.stack[].controller: number
 $.data.task.builder.view.stack[].handle: string
 $.data.task.builder.view.stack[].spell: string
 $.data.task.builder.view.stack[].targets: []
-$.data.task.builder.view.stack[].targets[] {announced,current}
+$.data.task.builder.view.stack[].targets[] {announced,current,legal}
 $.data.task.builder.view.stack[].targets[].announced: string
 $.data.task.builder.view.stack[].targets[].current: string
+$.data.task.builder.view.stack[].targets[].legal: bool
 $.data.task.builder.view.turn {lands_played,number,schedule,step}
 $.data.task.builder.view.turn.lands_played: number
 $.data.task.builder.view.turn.number: number

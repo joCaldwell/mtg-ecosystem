@@ -769,6 +769,9 @@ pub enum Publication {
     /// client whose applied view hashes otherwise reads a resume instead.
     ViewChanged {
         changes: Box<ViewChanges>,
+        /// Best-effort animation facts. Never part of the base or its digest.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        events: Vec<mtg_core::VisibleTableEvent>,
         #[schemars(length(min = 64, max = 64), regex(pattern = "^[0-9a-f]{64}$"))]
         digest: String,
     },
