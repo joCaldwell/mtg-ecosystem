@@ -143,7 +143,7 @@ impl RulesTxn {
         slot: ManaSlot,
         resume: Frame,
     ) -> Result<(), String> {
-        start_mana_ability(self, input, source, slot, resume)
+        start_mana_ability(self, input, source, slot, None, resume)
     }
 
     #[inline]
@@ -562,6 +562,27 @@ fn begin_payment_mana(
     source: ObjectId,
     resume: Frame,
 ) -> Result<(), String> {
+    // An answer naming the offered option starts that ability; one that no
+    // longer matches the source's options asks as usual.
+    if let Answer::Pay {
+        pay:
+            PayAnswer::Activate {
+                option: Some(option),
+                output,
+                ..
+            },
+    } = &input.answer
+        && let Some(identity) = txn
+            .mana_option_identities(input.player, source)
+            .ok()
+            .and_then(|identities| identities.get(*option as usize).copied())
+    {
+        let preset = output.and_then(|output| {
+            let option = txn.mana_option(input.player, source, identity).ok()?;
+            option.outputs.get(output as usize).cloned()
+        });
+        return begin_selected_mana(txn, input, source, identity, preset, resume);
+    }
     if txn.is_permanent_mana(source)? {
         txn.begin_permanent_mana(input, source, resume)
     } else {
@@ -589,8 +610,36 @@ fn begin_permanent_mana(
         Ok(())
     } else {
         let slot = txn.only_mana_slot(source)?;
-        txn.start_mana_ability(input, source, slot, resume)
+        start_mana_ability(txn, input, source, slot, None, resume)
     }
+}
+
+/// CR 605.3a: activate the named ability of `source` without its pick;
+/// `preset` is the production chosen up front.
+fn begin_selected_mana(
+    txn: &mut RulesTxn,
+    input: &AcceptedInput,
+    source: ObjectId,
+    identity: ManaAbilityIdentity<ObjectId, crate::EffectKey>,
+    preset: Option<Vec<Color>>,
+    resume: Frame,
+) -> Result<(), String> {
+    if txn.is_permanent_mana(source)? {
+        txn.validate_permanent_mana_activation(input.player, source)?;
+    } else {
+        txn.validate_mana_activation(input.player, source)?;
+    }
+    if !txn.mana_resume_player(&resume, input.player) {
+        return Err("invalid selected mana continuation".into());
+    }
+    let slot = match identity {
+        ManaAbilityIdentity::Intrinsic { color } => {
+            return txn.activate_selected_intrinsic_mana(input, source, color, resume);
+        }
+        ManaAbilityIdentity::Printed { index } => ManaSlot::Printed(index),
+        ManaAbilityIdentity::Granted { grant } => ManaSlot::Granted(grant),
+    };
+    start_mana_ability(txn, input, source, slot, preset, resume)
 }
 
 fn start_mana_ability(
@@ -598,6 +647,7 @@ fn start_mana_ability(
     input: &AcceptedInput,
     source: ObjectId,
     slot: ManaSlot,
+    preset: Option<Vec<Color>>,
     resume: Frame,
 ) -> Result<(), String> {
     let ability = txn.mana_ability_at(source, slot)?;
@@ -626,6 +676,7 @@ fn start_mana_ability(
         receipts: vec![],
         paid: None,
         order: None,
+        preset,
     };
     if !matches!(
         activation.stage,
@@ -693,22 +744,7 @@ fn permanent_mana_request(
             txn.activation_mana_use(a.source, None)?,
         ),
         ManaStage::Color => {
-            let candidates = match txn.active_mana_production(
-                a.player,
-                Some(a.source),
-                &a.ability.production,
-            )? {
-                ManaProduction::Bundles { options } => options
-                    .iter()
-                    .cloned()
-                    .map(|symbols| Candidate::ManaBundle { symbols })
-                    .collect(),
-                production => txn
-                    .mana_colors(a.player, production, Some(a.source))?
-                    .into_iter()
-                    .map(|color| Candidate::Color { color })
-                    .collect(),
-            };
+            let candidates = mana_color_choices(txn, a)?;
             Ok(txn.pick(
                 a.player,
                 Reason::ManaColor {
@@ -845,20 +881,9 @@ fn permanent_mana_step(txn: &mut RulesTxn, mut a: ManaActivation) -> Result<(), 
                 };
             }
         }
-        Answer::Pick { .. } if a.stage == ManaStage::Color => match input.one()? {
-            Candidate::Color { color } => txn.resolve_mana_ability(a, Some(*color), &[])?,
-            Candidate::ManaBundle { symbols } => {
-                let production = ManaProduction::Fixed {
-                    symbols: symbols.clone(),
-                };
-                let units =
-                    txn.mana_production_units(a.player, Some(a.source), &production, None, |_| {
-                        Err("mana bundle cannot read a count".into())
-                    })?;
-                txn.produce_mana_units(a, units)?;
-            }
-            _ => return Err("invalid mana production choice".into()),
-        },
+        Answer::Pick { .. } if a.stage == ManaStage::Color => {
+            produce_mana_choice(txn, a, input.one()?, &[])?
+        }
         _ => return Err("nested mana frame/input invariant".into()),
     }
     Ok(())
@@ -1193,11 +1218,68 @@ fn settle_mana_ability(
             rules_txn.resolve_mana_ability(a, None, &journal.actuals)
         }
         _ => {
+            // A single legal production, or the one chosen up front, needs
+            // no pick.
+            let choices = mana_color_choices(rules_txn, &a)?;
+            let chosen = match (choices.as_slice(), a.preset.as_deref()) {
+                ([only], _) => Some(only),
+                (_, Some(preset)) => choices.iter().find(|choice| match choice {
+                    Candidate::Color { color } => {
+                        !preset.is_empty() && preset.iter().all(|c| c == color)
+                    }
+                    Candidate::ManaBundle { symbols } => symbols == preset,
+                    _ => false,
+                }),
+                _ => None,
+            };
+            if let Some(choice) = chosen.cloned() {
+                return produce_mana_choice(rules_txn, a, &choice, &journal.actuals);
+            }
             a.stage = ManaStage::Color;
             rules_txn.rules_mut().frame = Frame::ManaAbility {
                 activation: Box::new(a),
             };
             Ok(())
         }
+    }
+}
+
+/// CR 106.1a, 605.3b: the productions the Color stage offers, in order.
+fn mana_color_choices(txn: &RulesTxn, a: &ManaActivation) -> Result<Vec<Candidate<Rules>>, String> {
+    Ok(
+        match txn.active_mana_production(a.player, Some(a.source), &a.ability.production)? {
+            ManaProduction::Bundles { options } => options
+                .iter()
+                .cloned()
+                .map(|symbols| Candidate::ManaBundle { symbols })
+                .collect(),
+            production => txn
+                .mana_colors(a.player, production, Some(a.source))?
+                .into_iter()
+                .map(|color| Candidate::Color { color })
+                .collect(),
+        },
+    )
+}
+
+fn produce_mana_choice(
+    txn: &mut RulesTxn,
+    a: ManaActivation,
+    choice: &Candidate<Rules>,
+    costs: &[Actual],
+) -> Result<(), String> {
+    match choice {
+        Candidate::Color { color } => txn.resolve_mana_ability(a, Some(*color), costs),
+        Candidate::ManaBundle { symbols } => {
+            let production = ManaProduction::Fixed {
+                symbols: symbols.clone(),
+            };
+            let units =
+                txn.mana_production_units(a.player, Some(a.source), &production, None, |_| {
+                    Err("mana bundle cannot read a count".into())
+                })?;
+            txn.produce_mana_units(a, units)
+        }
+        _ => Err("invalid mana production choice".into()),
     }
 }

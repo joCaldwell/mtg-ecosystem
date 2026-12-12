@@ -226,18 +226,8 @@ fn frame_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
             scope: ManaSourceScope::Mixed,
             ..
         } => {
-            let mut choices = txn.mixed_mana_choices(*player, *source)?;
-            ability_layers::order_grant_offers(txn, &mut choices, |ability| match ability {
-                ManaAbilityIdentity::Granted { grant } => {
-                    let grantor = grant.grantor();
-                    Some((
-                        *grant,
-                        grantor.and_then(|g| txn.object_handle_id(*player, *g).ok()),
-                    ))
-                }
-                ManaAbilityIdentity::Intrinsic { .. } | ManaAbilityIdentity::Printed { .. } => None,
-            });
-            let candidates = choices
+            let candidates = txn
+                .ordered_mana_choices(*player, *source)?
                 .into_iter()
                 .map(|ability| Candidate::ManaAbility { ability })
                 .collect();

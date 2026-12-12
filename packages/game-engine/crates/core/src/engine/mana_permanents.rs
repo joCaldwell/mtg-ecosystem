@@ -5,6 +5,7 @@ use super::*;
 mod activate;
 mod children;
 mod chosen_sacrifice;
+mod options;
 pub(super) use children::ManaChildren;
 use chosen_sacrifice::ChosenSacrifice;
 mod query;
@@ -87,6 +88,10 @@ pub struct ManaActivation {
     paid: Option<Box<ManaActivationReceipt>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     order: Option<ManaOrder>,
+    /// CR 605.3b: the production named with the activation, used at the
+    /// Color stage while it is still offered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    preset: Option<Vec<Color>>,
 }
 impl ManaActivation {
     /// CR 601.2f, 602.2b: the fixed mana cost plus each announced hybrid

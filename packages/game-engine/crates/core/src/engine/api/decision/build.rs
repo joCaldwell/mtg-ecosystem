@@ -594,16 +594,31 @@ fn payment_decision(
     let pool = txn.mana_payment_pool(player, use_on)?;
     let (reason, step, candidates) = if produce {
         let candidates = txn.beginning_candidates(player, false)?;
+        let sources: Vec<ManaSource> = (0..candidates.len() as u32)
+            .zip(&candidates)
+            .map(|(candidate, row)| ManaSource {
+                candidate,
+                options: match row {
+                    Candidate::Action {
+                        action: Action::ActivateMana { object },
+                    } => txn.mana_options(player, *object),
+                    _ => vec![],
+                },
+            })
+            .collect();
+        // CR 702.51a, 702.66a, 702.126a: tapping or exiling for the cost
+        // is another way to pay.
+        let alternatives = match &txn.state.rules.frame {
+            Frame::Mana { cast } => {
+                txn.delve_decision(cast)?.is_some() || txn.tap_payment_decision(cast)?.is_some()
+            }
+            _ => false,
+        };
         (
             Reason::Mana { source },
             PayStep::Produce {
-                sources: (0..candidates.len() as u32)
-                    .map(|candidate| ManaSource {
-                        candidate,
-                        options: vec![],
-                    })
-                    .collect(),
-                equivalent: false,
+                equivalent: mtg_view::equivalent_payments(&cost, &pool, &sources, alternatives),
+                sources,
             },
             candidates,
         )
