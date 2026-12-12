@@ -1955,6 +1955,10 @@ fn compose_face(
                                     label,
                                 )?);
                                 labels.triggered.push(label);
+                                if keyword.keyword == "ravenous" {
+                                    definition.static_abilities.push(keywords::ravenous());
+                                    labels.statics.push(label);
+                                }
                                 // CR 702.25a: "a creature without flanking"
                                 // reads this marker.
                                 if keyword.keyword == "flanking"

@@ -1477,6 +1477,14 @@ fn triggered(d: &Definition, a: &TriggeredAbility) -> Result<(), String> {
         // CR 607.2i, 702.33e, 702.74a: a self-entry condition reads
         // a cost declared by its own face. A cast trigger can read a
         // different spell's declaration.
+        // CR 107.3m: only a face that announces X reads it on entry.
+        if condition.any_cond(&mut |c| {
+            matches!(c, kir::Cond::Compare { left, right, .. }
+                if left.is_announced_x() || right.is_announced_x())
+        }) && !d.entry_trigger_reads_x(a)
+        {
+            return cell("trigger", "undeclared_x_condition");
+        }
         if *pattern == kir::EventPattern::self_enters() {
             let mut paid = Vec::new();
             paid_cost_reads(condition, &mut paid);
