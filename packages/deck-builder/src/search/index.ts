@@ -23,6 +23,7 @@ export interface SearchResult extends ResolvedPrice {
   image_small: string | null;
   image_normal: string | null;
   image_art_crop: string | null;
+  artist: string | null;
   retired: number;
   /** A token or emblem from the token catalog, not a card; only with `tokens`. */
   token?: 1;
@@ -30,7 +31,7 @@ export interface SearchResult extends ResolvedPrice {
 
 const RESULT_COLUMNS =
   "oracle_id, name, mana_cost, cmc, type_line, oracle_text, power, toughness, loyalty, color_identity, " +
-  `commander_legality, is_commander, image_small, image_normal, image_art_crop, retired`;
+  `commander_legality, is_commander, image_small, image_normal, image_art_crop, artist, retired`;
 
 export interface SearchOptions {
   limit?: number;
@@ -61,7 +62,7 @@ const TOKEN_CARDS = `WITH facts AS (
       ${NUMERIC("power")} AS power_num, ${NUMERIC("toughness")} AS toughness_num, NULL AS loyalty_num,
       colors, colors AS color_identity, ${COLOR_MASK} AS colors_mask, ${COLOR_MASK} AS ci_mask,
       length(colors) AS colors_count, length(colors) AS ci_count, 'not_legal' AS commander_legality, 0 AS is_commander,
-      image_small, image_normal, image_art_crop, 0 AS retired, oracle_text AS search_text, oracle_text AS full_search_text FROM facts)`;
+      image_small, image_normal, image_art_crop, NULL AS artist, 0 AS retired, oracle_text AS search_text, oracle_text AS full_search_text FROM facts)`;
 
 /** Card facts are global; a viewer without an account searches them too (§18.6),
  * priced USD/lowest. A deck context is the owner's. */
