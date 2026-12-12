@@ -149,6 +149,17 @@ impl RulesTxn {
         evaluated_entry_attack(self, task, attack)
     }
 
+    /// CR 508.4, 506.3: the attack the resolving step's `attack` gives an
+    /// entrant, read through the same evaluation as its performance, so a
+    /// committed event is checked against its step and never trusted.
+    #[inline]
+    pub(in crate::engine) fn step_entry_attack(
+        &self,
+        attack: Option<&mtg_contracts::kir::AttackEntry>,
+    ) -> Result<Option<EntryAttack>, String> {
+        step_entry_attack(self, attack)
+    }
+
     /// The object a reference names: the exact incarnation, never a new one
     /// (CR 400.7). An illegal or unchosen target names nothing (CR 608.2b).
     #[inline]
@@ -817,13 +828,20 @@ fn evaluated_entry_attack(
     task: &Task,
     attack: Option<&mtg_contracts::kir::AttackEntry>,
 ) -> Result<Option<EntryAttack>, String> {
+    entry_attack(txn, Some(task), attack)
+}
+fn entry_attack(
+    txn: &RulesTxn,
+    task: Option<&Task>,
+    attack: Option<&mtg_contracts::kir::AttackEntry>,
+) -> Result<Option<EntryAttack>, String> {
     use mtg_contracts::kir::AttackEntry;
     let defender = |defender| Some(EntryAttack::Defender { defender });
     Ok(match attack {
         None => None,
         Some(AttackEntry::Chosen) => Some(EntryAttack::Chosen),
         Some(AttackEntry::Player { player }) => {
-            match txn.measured_player(task, &PlayerExpr::Is { who: *player })? {
+            match measured_player_in(txn, task, &PlayerExpr::Is { who: *player })? {
                 Resolved::Present(player) => defender(AttackDefender {
                     player,
                     planeswalker: None,
@@ -842,12 +860,37 @@ fn evaluated_entry_attack(
         Some(AttackEntry::SameAs { .. }) => return Err("unaudited attack-like object".into()),
     })
 }
+fn step_entry_attack(
+    txn: &RulesTxn,
+    attack: Option<&mtg_contracts::kir::AttackEntry>,
+) -> Result<Option<EntryAttack>, String> {
+    // A performing step holds its task outside the state; a paused batch
+    // resumes the saved one. Without it, only a binding read fails.
+    let task = match txn.active_kernel_task() {
+        Some(task) => Some(task),
+        None => match txn.specialist_resume(&txn.state.rules.frame) {
+            Some(resume) => match txn.saved_frame(resume)? {
+                Frame::Kernel { task } => Some(task.as_ref()),
+                _ => None,
+            },
+            None => None,
+        },
+    };
+    entry_attack(txn, task, attack)
+}
 fn measured_player(
     txn: &RulesTxn,
     task: &Task,
     player: &PlayerExpr,
 ) -> Result<Resolved<PlayerId>, String> {
-    match txn.denoted_players(task, player)? {
+    measured_player_in(txn, Some(task), player)
+}
+fn measured_player_in(
+    txn: &RulesTxn,
+    task: Option<&Task>,
+    player: &PlayerExpr,
+) -> Result<Resolved<PlayerId>, String> {
+    match denoted_players_in_frame(txn, txn.kernel_root()?, task, player)? {
         Resolved::Present(players) => match players.as_slice() {
             [player] => Ok(Resolved::Present(*player)),
             [] => Ok(Resolved::Absent(AbsentReason::NoMatchingPlayer)),

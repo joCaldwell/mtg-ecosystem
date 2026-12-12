@@ -954,7 +954,7 @@ fn commit_batch_inner(
                         attacking: recipe_attacking,
                         ..
                     } if *value == proposed && recipe_tapped == tapped
-                        && recipe_attacking.is_some() == attacking.is_some()
+                        && txn.step_entry_attack(recipe_attacking.as_ref()).is_ok_and(|a| a == *attacking)
                         && recipe_exceptions == exceptions
                 )
         }) {
@@ -965,6 +965,42 @@ fn commit_batch_inner(
             || cause != txn.instruction_cause(frame, block)?
         {
             return Err("unbound token copy event".into());
+        }
+    }
+
+    // CR 508.4, 506.3: a recipe entrant attacks exactly as a step creating
+    // tokens determines; a specified defender that is gone is the entry
+    // gate's to refuse, the same on every path.
+    for event in &events {
+        let ProposedEvent::CreateTokens {
+            spec: TokenCreationSpec::Recipe { .. },
+            attacking,
+            ..
+        } = event
+        else {
+            continue;
+        };
+        let matches = match cause {
+            BatchCause::Instruction { .. } => {
+                let (node, _) = txn.resolving_node(txn.kernel_root()?)?;
+                let mut specified = false;
+                node.any_verb(&mut |verb| match verb {
+                    mtg_contracts::kir::Verb::CreateTokens {
+                        token: mtg_contracts::kir::TokenSpec::Recipe(_),
+                        attacking: step,
+                        ..
+                    } => {
+                        specified |= step.is_some();
+                        txn.step_entry_attack(step.as_ref())
+                            .is_ok_and(|a| a == *attacking)
+                    }
+                    _ => false,
+                }) || (attacking.is_none() && !specified)
+            }
+            _ => attacking.is_none(),
+        };
+        if !matches {
+            return Err("token entry attack differs from its step".into());
         }
     }
 
