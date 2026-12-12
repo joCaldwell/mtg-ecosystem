@@ -166,9 +166,6 @@ impl StackInstance {
         }
     }
 }
-/// CR 122.1, 613.7c: every counter of one kind other than +1/+1 on a
-/// permanent shares the timestamp of the latest one put on it.
-
 /// CR 708.2a: how a face-down spell or permanent came to be face down,
 /// which decides how it may be turned face up.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -183,6 +180,8 @@ pub enum FaceDown {
     Manifested,
 }
 
+/// CR 122.1, 613.7c: every counter of one kind other than +1/+1 on a
+/// permanent shares the timestamp of the latest one put on it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CounterStack {
