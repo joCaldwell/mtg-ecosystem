@@ -1,3 +1,4 @@
+import { SYMBOL_BASE } from "@multiverse/game-ui/symbols";
 // Scryfall writes a mana cost as a run of braced symbols: "{3}{W}{U}", with
 // "{B/G}" for hybrid, "{W/P}" for Phyrexian and " // " between the faces of a
 // two-faced card. Symbol notation: https://scryfall.com/docs/api/card-symbols
@@ -78,7 +79,6 @@ export function parseSymbol(raw: string): ParsedSymbol {
 // {H} (one coloured mana or two life) is left out on purpose: its SVG is a
 // bare black Phyrexian glyph with no disc, invisible on the black canvas.
 // test/web/mana-symbols.test.ts checks this against real /symbology entries.
-const SYMBOL_SVG_BASE = "https://svgs.scryfall.io/card-symbols/";
 
 /** In Scryfall's order: the second colour follows the first by one or two steps of WUBRG. */
 function isHybridPair(a: string, b: string): boolean {
@@ -110,7 +110,7 @@ export function symbolSvgUrl(raw: string): string | null {
     const [a, b, p] = parts;
     if (isHybridPair(a, b) && p === "P") file = a + b + p;
   }
-  return file === null ? null : `${SYMBOL_SVG_BASE}${file}.svg`;
+  return file === null ? null : `${SYMBOL_BASE}${file}.svg`;
 }
 
 /** The faces of a cost, each a list of the symbols inside its braces. Empty faces are dropped. */

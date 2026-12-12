@@ -1,4 +1,4 @@
-import { seatHandle } from '../web/src/presentation/live-play.ts';
+import { ownOriginImages, seatHandle } from '../web/src/presentation/live-play.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { PlayCard, PlayLogPart } from '@multiverse/game-ui';
@@ -7,6 +7,7 @@ import { decisionBudget, stepBeats, withArrivals } from '../web/src/presentation
 import { liveLogPanel, observeLog, voteProgress, type LiveLog, type LogStep } from '../web/src/presentation/live-log.ts';
 import type { View } from '../web/src/presentation/live-play.ts';
 import opening from './current-opening.ts';
+import presentation from '../fixtures/foundations-opening/presentation.json' with { type: 'json' };
 
 // Synthetic structural samples: handles, Oracle ids and names are placeholders,
 // not card facts. Each test pins what the log says for one change between views.
@@ -86,7 +87,13 @@ test('your draws name their cards; another player\'s draws are a count, never a 
   const log = read(a, b, c);
   assert.deepEqual(lines(log), ['You: Drew [Alpha]', 'Seat 2: Drew a card']);
   for (const entry of log.entries.filter((e) => e.player === 1)) assert.ok(entry.parts.every((p) => typeof p === 'string'));
-  assert.deepEqual(liveLogPanel(log, log.view!, metadata).totals.counts, { drawn: 2, lands: 0, spells: 0 });
+  const prints = structuredClone(metadata);
+  prints.cards[0]!.faces[0]!.image_url = presentation.cards[0]!.faces[0]!.image_url;
+  const panel = liveLogPanel(log, log.view!, prints, ownOriginImages('/api/card-images'));
+  const drawn = panel.turns.flatMap(row => row.turns ?? [row]).flatMap(turn => turn.runs().flatMap(run => run.lines.flatMap(line => line.parts)))
+    .find(part => typeof part !== 'string' && 'key' in part);
+  assert.ok(drawn && typeof drawn !== 'string' && 'key' in drawn && drawn.image?.startsWith('/api/card-images/private/grid/') && drawn.preview?.()?.face.image === drawn.image);
+  assert.deepEqual(panel.totals.counts, { drawn: 2, lands: 0, spells: 0 });
 });
 test('a land drop, a cast and its resolution; another player casts from a hidden hand', () => {
   const a = view({ objects: [card('h1', 'land', hand()), card('h2', 'bear', hand())], players: [seat(0, { hand_count: 2 }), seat(1, { hand_count: 5 })] });

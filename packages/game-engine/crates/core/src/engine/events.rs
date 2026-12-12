@@ -1103,6 +1103,48 @@ fn access(
     writes.extend(keys);
     (reads, writes)
 }
+/// CR 400.3, 701.24a,c: append order is immaterial only when each
+/// destination is the object's own library and is immediately shuffled.
+/// All replacements read the common prior.
+/// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+fn shuffle_append(game: &RulesTxn, children: &[EventGroup]) -> bool {
+    let [EventGroup::Simultaneous { occurrences }, rest @ ..] = children else {
+        return false;
+    };
+    let mut owners = BTreeSet::new();
+    for child in rest {
+        let EventGroup::Occurrence {
+            proposed: ProposedEvent::ShuffleLibrary { player },
+        } = child
+        else {
+            return false;
+        };
+        if !owners.insert(*player) {
+            return false;
+        }
+    }
+    occurrences.iter().all(|event| {
+        let ProposedEvent::Move {
+            object,
+            destination: Zone::Library { owner },
+        } = event
+        else {
+            return false;
+        };
+        owners.contains(owner)
+            && game
+                .state
+                .rules
+                .cards
+                .get(&object.card)
+                .is_some_and(|card| card.owner == *owner)
+            && game.current(*object).is_ok_and(|current| {
+                current.present_on_battlefield()
+                    || current.zone == Zone::Graveyard { owner: *owner }
+            })
+    })
+}
+
 fn collect<'a>(
     group: &'a EventGroup,
     game: &RulesTxn,
@@ -1121,28 +1163,9 @@ fn collect<'a>(
             if children.is_empty() || children.len() > limit {
                 return Err("empty or oversized ordered group".into());
             }
-            // CR 701.24a,c: the instruction appends cards from one graveyard
-            // and immediately randomizes that library. Append order is not
-            // a choice, and replacement effects still read the common prior.
-            // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
             let shuffle_append = depth == 0
                 && matches!(cause, BatchCause::Instruction { .. })
-                && matches!(
-                    children.as_slice(),
-                    [
-                        EventGroup::Simultaneous { occurrences },
-                        EventGroup::Occurrence {
-                            proposed: ProposedEvent::ShuffleLibrary { player },
-                        },
-                    ] if occurrences.iter().all(|event| matches!(
-                        event,
-                        ProposedEvent::Move {
-                            object,
-                            destination: Zone::Library { owner },
-                        } if owner == player && game.current(*object).is_ok_and(|current|
-                            current.zone == Zone::Graveyard { owner: *player })
-                    ))
-                );
+                && shuffle_append(game, children);
             for (index, child) in children.iter().enumerate() {
                 collect(
                     child,

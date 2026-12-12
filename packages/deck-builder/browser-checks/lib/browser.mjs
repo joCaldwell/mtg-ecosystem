@@ -1,19 +1,12 @@
 // Browser-side helpers for the checks: deterministic contexts, settling,
 // real-input scrolling, screenshots and accessibility.
 
-import { CACHE, privateName, publish } from "./paths.mjs";
-import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { join } from "node:path";
 
 const require = createRequire(import.meta.url);
 const AXE_SOURCE = readFileSync(require.resolve("axe-core/axe.min.js"), "utf8");
-const IMAGE_CACHE = join(CACHE, "images");
-/** The only external origins a check may load: card images and mana symbol SVGs (web/src/mtg/manaSymbols.ts). */
-const IMAGE_HOSTS = ["https://cards.scryfall.io/", "https://svgs.scryfall.io/"];
 const PIXEL_PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=", "base64");
-const EMPTY_SVG = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"/>');
 
 /**
  * Closes a check's browser, on its failing path too (call it from `finally`).
@@ -47,19 +40,14 @@ export function originArg(fallback = "http://127.0.0.1:8830") {
   return origin;
 }
 
-/**
- * Intercepts non-origin requests on a raw Playwright context: external card/mana
- * images resolve immediately with a 1×1 stub (unless real art is requested via
- * `realImages`), and all other external origins are aborted.
- */
-export async function stubExternal(context, origin, { realImages = false } = {}) {
-  if (realImages) return;
-  await context.route((url) => !url.href.startsWith(origin), (route) => {
-    const url = route.request().url();
-    if (!IMAGE_HOSTS.some((host) => url.startsWith(host))) return route.abort();
-    const isSvg = url.includes(".svg");
-    return route.fulfill({ status: 200, contentType: isSvg ? "image/svg+xml" : "image/png", body: isSvg ? EMPTY_SVG : PIXEL_PNG });
+/** Refuse external requests. Optionally stub the local catalog route. */
+export async function stubExternal(context, origin, { realImages = false, notes } = {}) {
+  await context.route(url => url.origin !== origin, route => {
+    notes?.blocked.add(new URL(route.request().url()).origin);
+    return route.abort();
   });
+  if (!realImages) await context.route(url => url.origin === origin && url.pathname.startsWith("/api/card-images/"),
+    route => route.fulfill({ contentType: "image/png", body: PIXEL_PNG }));
 }
 
 /** The four capture viewports. Under 1100 px the device is touch (coarse pointer), as tablets and phones are. */
@@ -148,11 +136,7 @@ function initScript(frozenNow) {
   } catch { /* not supported: reported as 0 */ }
 }
 
-/**
- * A fresh browser context for one capture. External requests are refused,
- * except card images and Scryfall's mana symbol SVGs, which are served from a
- * local cache after the first fetch so every run sees the same bytes.
- */
+/** A fresh browser context for one capture. */
 export async function newContext(browser, { origin, vp, user, frozenNow, notes }) {
   const context = await browser.newContext({
     viewport: { width: vp.width, height: vp.height },
@@ -167,38 +151,9 @@ export async function newContext(browser, { origin, vp, user, frozenNow, notes }
   });
   if (user) await context.addCookies([{ name: "checks_user", value: String(user), url: origin }]);
   await context.addInitScript(initScript, frozenNow);
-  mkdirSync(IMAGE_CACHE, { recursive: true });
-  await context.route((url) => !url.href.startsWith(origin), async (route) => {
-    const url = route.request().url();
-    if (!IMAGE_HOSTS.some((host) => url.startsWith(host))) {
-      notes.blocked.add(new URL(url).origin);
-      return route.abort();
-    }
-    if (process.env.CHECKS_STUB_IMAGES === "1") {
-      const isSvg = url.includes(".svg");
-      return route.fulfill({ status: 200, contentType: isSvg ? "image/svg+xml" : "image/png", body: isSvg ? EMPTY_SVG : PIXEL_PNG });
-    }
-    const file = join(IMAGE_CACHE, createHash("sha256").update(url).digest("hex").slice(0, 32));
-    if (!existsSync(file)) {
-      let body = null;
-      for (let attempt = 0; attempt < 4 && !body; attempt++) {
-        if (attempt) await new Promise((r) => setTimeout(r, 500 * 2 ** attempt));
-        try {
-          // Scryfall rejects requests without these headers (https://scryfall.com/docs/api, "Required headers").
-          const res = await fetch(url, { headers: { "User-Agent": "deck-builder-browser-checks/1.0", Accept: "image/*" } });
-          if (res.ok) body = Buffer.from(await res.arrayBuffer());
-        } catch { /* retried */ }
-      }
-      if (!body) {
-        notes.imageFailures.add(url);
-        return route.fulfill({ status: 404, body: "" });
-      }
-      const partial = privateName(file);
-      writeFileSync(partial, body);
-      publish(partial, file);
-    }
-    const contentType = url.includes(".svg") ? "image/svg+xml" : url.includes(".png") ? "image/png" : "image/jpeg";
-    return route.fulfill({ status: 200, contentType, body: readFileSync(file) });
+  await stubExternal(context, origin, { realImages: process.env.CHECKS_STUB_IMAGES !== "1", notes });
+  context.on("response", response => {
+    if (!response.ok() && new URL(response.url()).pathname.startsWith("/api/card-images/")) notes.imageFailures.add(response.url());
   });
   return context;
 }

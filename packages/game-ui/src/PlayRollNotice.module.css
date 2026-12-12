@@ -25,7 +25,7 @@
 .throw[data-fading], .panel[data-fading] { opacity: 0; }
 .source { display: flex; align-items: center; gap: .5rem; color: var(--game-muted); font-size: .75rem; }
 .source b { color: var(--game-text); }
-.source img { inline-size: 30px; block-size: 22px; border-radius: 4px; object-fit: cover; object-position: center 31%; }
+.source img { inline-size: 30px; block-size: 22px; border-radius: 4px; object-fit: contain; }
 
 .panel strong { font: 700 1.125rem var(--game-sans); font-variant-numeric: tabular-nums; }
 .details { display: flex; flex-wrap: wrap; gap: .25rem .5rem; font-size: var(--game-text-body); color: var(--game-soft); }

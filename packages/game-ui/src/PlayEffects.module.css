@@ -31,9 +31,9 @@
 .remove:hover { background: rgb(255 255 255 / .08); color: var(--game-text); }
 .remove:focus-visible { outline: 2px solid var(--game-accent); outline-offset: -2px; }
 .effect[data-active] { background: rgb(242 239 230 / .12); box-shadow: inset 0 0 0 1px rgb(242 239 230 / .45); }
-/* The source's art in its chip, the size of a log chip's art crop. */
+/* Match the size of a log chip. */
 .art.chipArt { flex: none; inline-size: 1.5rem; block-size: 1rem; aspect-ratio: auto; border-radius: 3px; }
-/* The art box of a card image: the image is scaled so its art fills the tile. */
+/* Keep the printed frame and credit visible even on a source chip. */
 .art {
   position: relative;
   display: block;
@@ -43,13 +43,7 @@
   border-radius: .1875rem;
   background: var(--game-card, #222);
 }
-.art > img {
-  position: absolute;
-  inset-inline-start: -10%;
-  inset-block-start: -25%;
-  inline-size: 120%;
-  max-inline-size: none;
-}
+.art > img { inline-size: 100%; block-size: 100%; object-fit: contain; }
 .body { display: grid; min-inline-size: 0; }
 .text { color: var(--game-text); line-height: 1.3; }
 .sub { color: var(--game-muted); font-size: var(--game-text-small); overflow-wrap: anywhere; }

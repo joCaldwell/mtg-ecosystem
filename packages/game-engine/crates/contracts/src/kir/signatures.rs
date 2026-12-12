@@ -1065,13 +1065,13 @@ impl Verb {
                     until,
                 },
             )),
-            // CR 608.2n: a resolving spell shuffling itself is its own
-            // departure from the stack, part of its resolution.
+            // CR 608.2n: spell_departure handles the resolving spell
+            // before evaluation. An ability moves its source normally.
             Self::Move {
                 what: SetExpr::One {
                     object: Ref::Source,
                 },
-                to: Destination::OwnerLibraryShuffled | Destination::BattlefieldWithEffects { .. },
+                to: Destination::BattlefieldWithEffects { .. },
             } => None,
             Self::Move { what, to } => Some((&MOVE, Evaluated::Move { what, to })),
             Self::Discard {

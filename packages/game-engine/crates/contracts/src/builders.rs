@@ -111,15 +111,28 @@ impl SpellProgram {
             .count()
     }
 
-    /// CR 115.3, 608.2b: one instruction acts on every announced battlefield
+    /// CR 115.3, 608.2b: one instruction acts on every announced
     /// target as one set ("destroy target A and up to one other target B").
     /// An unchosen or illegal optional slot leaves the set smaller; it does
     /// not skip the instruction.
     pub fn whole_target_set(&self, node: &kir::Node) -> bool {
-        self.targets
-            .iter()
-            .all(|target| target.domain.is_battlefield_permanent())
-            && node.batches_targets(self.targets.len())
+        // CR 701.24d: a shuffle of cards in your graveyard still
+        // names your library when no cards were chosen.
+        let shuffle = matches!(
+            node.verb(),
+            Some(kir::Verb::Move {
+                to: kir::Destination::OwnerLibraryShuffled,
+                ..
+            })
+        );
+        self.targets.iter().all(|target| {
+            target.domain.is_battlefield_permanent()
+                || shuffle
+                    && matches!(
+                        target.domain,
+                        TargetDomain::OwnGraveyardCard | TargetDomain::OwnGraveyardCreatureCard
+                    )
+        }) && node.batches_targets(self.targets.len())
     }
 
     /// The variable bound for a single simultaneous target occurrence.

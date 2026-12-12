@@ -357,7 +357,7 @@ fn move_members(
     task: &Task,
     what: &SetExpr,
 ) -> Result<Resolved<Vec<ObjectId>>, String> {
-    // CR 608.2b-c, 700.1: each battlefield part as a move reads it alone,
+    // CR 608.2b-c, 700.1: each part as a move reads it alone,
     // an object two parts name moved once.
     if let SetExpr::Union { parts } = what {
         let mut members = vec![];
@@ -540,6 +540,12 @@ fn begin_move(
     let entry = txn.entry(frame.stack_id)?;
     let objects = match txn.move_members(&task, what)? {
         Resolved::Present(objects) => objects,
+        // CR 701.24c: the successor left, but the instruction still shuffles.
+        Resolved::Absent(AbsentReason::NoEventMember)
+            if *to == Destination::OwnerLibraryShuffled =>
+        {
+            vec![]
+        }
         Resolved::Absent(_) => {
             let outcome = match what {
                 SetExpr::One {
@@ -747,7 +753,24 @@ fn commit_moves(
     } else {
         None
     };
-    let mut live = surviving_move_members(rules_txn, task, &what, objects)?;
+    let mut live =
+        if to == Destination::OwnerLibraryShuffled && matches!(what, SetExpr::Union { .. }) {
+            // CR 400.7, 800.4a: recheck each frozen incarnation in the
+            // origin of its own part, including a graveyard beside a source.
+            let Resolved::Present(current) = rules_txn.move_members(task, &what)? else {
+                return Err("missing shuffle union".into());
+            };
+            objects
+                .iter()
+                .copied()
+                .filter(|id| {
+                    current.contains(id)
+                        && rules_txn.is_live(rules_txn.state.rules.cards[&id.card].owner)
+                })
+                .collect()
+        } else {
+            surviving_move_members(rules_txn, task, &what, objects)?
+        };
     let stack_move = stack_spell_target(rules_txn, rules_txn.kernel_root()?, &what)?
         .filter(|spell| spell.source.is_some_and(|source| live.contains(&source)))
         .map(|spell| spell.id);
@@ -900,34 +923,7 @@ fn commit_moves(
             // went elsewhere or had already left that zone.
             if to == Destination::OwnerLibraryShuffled {
                 let mut children: Vec<_> = group.into_iter().collect();
-                let mut owners = BTreeSet::new();
-                if let SetExpr::Matching {
-                    zone: ZoneExpr::Graveyard { of },
-                    ..
-                } = &what
-                {
-                    // CR 701.24c: the graveyard already fixes the library,
-                    // including when the set is empty or all moves divert.
-                    if let Resolved::Present(owner) = txn.measured_player(task, of)? {
-                        owners.insert(owner);
-                    }
-                } else {
-                    for object in objects {
-                        owners.insert(txn.state.rules.cards[&object.card].owner);
-                    }
-                }
-                if let SetExpr::One {
-                    object: Ref::Target { slot },
-                } = &what
-                    && objects.is_empty()
-                    && txn.kernel_root()?.legal_targets.get(*slot as usize) == Some(&true)
-                {
-                    let entry = txn.entry(txn.kernel_root()?.stack_id)?;
-                    let target = *txn
-                        .bound_object_target(entry, *slot as usize)
-                        .ok_or("missing move target")?;
-                    owners.insert(txn.state.rules.cards[&target.card].owner);
-                }
+                let owners = shuffle_owners(txn, task, &what)?;
                 children.extend(
                     owners
                         .into_iter()
@@ -1033,6 +1029,37 @@ fn commit_moves(
     };
     rules_txn.complete_evaluated(task, Some(result), [outcome])
 }
+/// CR 608.2h, 701.24c–d: the operands name the libraries, even for
+/// empty sets, objects that left their zone and replaced moves. OwnerOf
+/// reads last known information for a departed source or death successor.
+fn shuffle_owners(
+    txn: &RulesTxn,
+    task: &Task,
+    what: &SetExpr,
+) -> Result<BTreeSet<PlayerId>, String> {
+    let mut owners = BTreeSet::new();
+    for part in what.parts() {
+        let player = match part {
+            SetExpr::One { object } => {
+                txn.measured_player(task, &PlayerExpr::OwnerOf { object: *object })?
+            }
+            SetExpr::Matching {
+                zone: ZoneExpr::Graveyard { of },
+                ..
+            } => txn.measured_player(task, of)?,
+            // The audit proves these slots all read your graveyard.
+            SetExpr::Targets { .. } => {
+                Resolved::Present(txn.entry(txn.kernel_root()?.stack_id)?.controller)
+            }
+            _ => return Err("missing shuffle library".into()),
+        };
+        if let Resolved::Present(owner) = player {
+            owners.insert(owner);
+        }
+    }
+    Ok(owners)
+}
+
 /// CR 400.7, 608.2c: the members still where the step read them, owned by
 /// a player in the game (CR 800.4a).
 fn surviving_move_members(
@@ -1285,6 +1312,20 @@ fn validate_moves(txn: &RulesTxn, task: &Task, progress: &StepProgress) -> Resul
     } else {
         vec![]
     };
+    // Only an unfiltered graveyard can suspend a shuffle. Concession can
+    // remove frozen members but cannot add a card to that graveyard.
+    if *to == Destination::OwnerLibraryShuffled {
+        if !reads_filter(what) {
+            return Err("unexpected shuffle progress".into());
+        }
+        if let Resolved::Present(current) = txn.move_members(task, what)?
+            && !current
+                .iter()
+                .eq(objects.iter().filter(|id| txn.current(**id).is_ok()))
+        {
+            return Err("invalid frozen shuffle members".into());
+        }
+    }
     let named = |object: &ObjectId| match what {
         SetExpr::Captured {} => captured
             .iter()
