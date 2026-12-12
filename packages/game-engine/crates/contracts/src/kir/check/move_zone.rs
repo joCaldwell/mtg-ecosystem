@@ -252,6 +252,17 @@ impl Walk<'_, '_> {
             }
         }
         match (what, to) {
+            // CR 400.3, 701.24c-d: a single shuffle may gather objects
+            // from several zones. Each part identifies its own library.
+            (SetExpr::Union { parts }, Destination::OwnerLibraryShuffled) => {
+                union_shape(parts)?;
+                parts.iter().try_fold(Tiers::ALL, |tiers, part| {
+                    if self.env.context == Context::Spell && *part == SetExpr::source() {
+                        return unaudited("resolving spell leaves separately");
+                    }
+                    Ok(tiers.meet(self.audit_move(part, to)?))
+                })
+            }
             // CR 400.3, 608.2c, 700.1: "return A and B to their owners'
             // hands", "exile A and B": each battlefield part this audit
             // admits alone, moved in one event.
@@ -345,7 +356,47 @@ impl Walk<'_, '_> {
                 },
                 Destination::OwnerLibraryShuffled | Destination::Exile { .. },
             ) if self.env.context == Context::Spell => Ok(Tiers::EXECUTES),
-            // CR 401.1, 404.1, 701.24c: the announced player shuffles their
+            // CR 113.7a, 400.7e, 603.6c: a source, or the card a
+            // permanent became when it died, in its expected zone.
+            (
+                SetExpr::One {
+                    object: Ref::Source,
+                },
+                Destination::OwnerLibraryShuffled,
+            ) if self.env.source_zone == FunctioningZone::Battlefield
+                && self.env.context != Context::Spell =>
+            {
+                Ok(Tiers::EXECUTES)
+            }
+            (
+                SetExpr::One {
+                    object:
+                        Ref::EventObject {
+                            role: EventObjectRole::ZoneChangeSuccessor,
+                        },
+                },
+                Destination::OwnerLibraryShuffled,
+            ) if self.env.context == Context::Triggered
+                && self.env.event.is_some_and(|event| {
+                    event
+                        .pattern()
+                        .alternatives()
+                        .all(|event| matches!(event, EventPattern::Dies { .. }))
+                }) =>
+            {
+                Ok(Tiers::EXECUTES)
+            }
+            (SetExpr::Targets { slots }, Destination::OwnerLibraryShuffled)
+                if slots.iter().all(|slot| {
+                    matches!(
+                        self.domain(*slot),
+                        Ok(TargetDomain::OwnGraveyardCard | TargetDomain::OwnGraveyardCreatureCard)
+                    )
+                }) =>
+            {
+                Ok(Tiers::EXECUTES)
+            }
+            // CR 401.1, 404.1, 701.24c: the named player shuffles their
             // entire graveyard into their library, even if no card moves.
             (
                 SetExpr::Matching {
@@ -353,9 +404,9 @@ impl Walk<'_, '_> {
                     filter,
                 },
                 Destination::OwnerLibraryShuffled,
-            ) if self.env.context == Context::Spell
-                && filter.is_empty()
-                && self.player_target(of)? == Some(&TargetDomain::AnyPlayer) =>
+            ) if filter.is_empty()
+                && (*of == PlayerExpr::you(self.env.context)
+                    || self.player_target(of)? == Some(&TargetDomain::AnyPlayer)) =>
             {
                 Ok(Tiers::EXECUTES)
             }
@@ -734,11 +785,12 @@ impl Walk<'_, '_> {
                 Destination::OwnerLibraryTop | Destination::OwnerLibraryBottom,
                 TargetDomain::BattlefieldPermanent,
             ) => Ok(Tiers::EXECUTES),
-            (Destination::OwnerLibraryShuffled, TargetDomain::BattlefieldPermanent)
-                if self.env.context == Context::Spell && self.env.targets.len() == 1 =>
-            {
-                Ok(Tiers::EXECUTES)
-            }
+            (
+                Destination::OwnerLibraryShuffled,
+                TargetDomain::BattlefieldPermanent
+                | TargetDomain::OwnGraveyardCard
+                | TargetDomain::OwnGraveyardCreatureCard,
+            ) if self.env.targets.len() == 1 => Ok(Tiers::EXECUTES),
             _ => unaudited("move target destination"),
         }
     }
@@ -788,6 +840,9 @@ fn capabilities(what: &SetExpr, to: &Destination, out: &mut BTreeSet<Capability>
             for part in parts {
                 capabilities(part, to, out);
             }
+        }
+        SetExpr::Targets { .. } if *to == Destination::OwnerLibraryShuffled => {
+            out.insert(Capability::OwnerLibraryShuffleMoveV1);
         }
         SetExpr::Targets { .. }
             if matches!(

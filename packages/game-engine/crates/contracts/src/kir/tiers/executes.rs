@@ -689,11 +689,8 @@ fn validate_target_bindings(
                 });
         let first = targeted.next();
         let followup = targeted.next();
-        if !matches!(p.targets.as_slice(), [spec] if matches!(
-            spec.domain,
-                TargetDomain::BattlefieldPermanent
-                | TargetDomain::ControlledBattlefieldPermanent
-        )) || !first.is_some_and(|node| node.batches_targets(1))
+        if p.targets.len() != 1
+            || !first.is_some_and(|node| p.whole_target_set(node))
             || followup.is_some_and(|node| {
                 !(matches!(p.variable_target_count(), Some(kir::VariableTargetCount::X))
                     && matches!(node, kir::Node::If { .. })

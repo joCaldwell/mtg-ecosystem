@@ -57,6 +57,14 @@ fn field(step: &mut ast::Effect) -> Option<&mut ast::ObjectRef> {
         ast::Effect::Exile(exile) => &mut exile.what,
         ast::Effect::ReturnToHand(movement) => &mut movement.what,
         ast::Effect::MoveZone(movement) => &mut movement.what,
+        ast::Effect::ShuffleIntoLibrary(action)
+            if matches!(&*action.who, ast::PlayerRef::You(_)) =>
+        {
+            match action.what.as_mut_slice() {
+                [what] => what,
+                _ => return None,
+            }
+        }
         ast::Effect::Damage(damage) => match damage.to.as_mut() {
             ast::DamageTarget::Object(to) => &mut to.r#ref,
             _ => return None,
@@ -334,6 +342,7 @@ fn verb_kind(step: &ast::Effect) -> Option<bool> {
             | ast::Effect::Destroy(_)
             | ast::Effect::Exile(_)
             | ast::Effect::ReturnToHand(_)
+            | ast::Effect::ShuffleIntoLibrary(_)
     ) || matches!(step, ast::Effect::Variant37(phase)
         if phase.effect == ast::EffectVariant37Effect::PhaseOut);
     let lasting = matches!(
@@ -362,13 +371,9 @@ fn occurrence(
         return Ok(instruction);
     }
     let simultaneous = verb_kind(step).ok_or_else(|| operand("target", "count"))?;
-    // CR 601.2c: only a battlefield occurrence takes a variable count.
-    let battlefield = matches!(
-        cx.program.targets.first().map(|target| &target.domain),
-        Some(TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent)
-    );
     if simultaneous {
-        battlefield.then(|| batch(cx, &[leaf])).flatten()
+        batch(cx, &[leaf])
+            .filter(|Instruction::Kernel { node, .. }| cx.program.whole_target_set(node))
     } else {
         over_occurrence(leaf)
     }
@@ -580,7 +585,10 @@ fn batch(cx: &StepCx<'_>, leaves: &[Instruction]) -> Option<Instruction> {
             to: to.clone(),
         }),
         Verb::Move {
-            to: to @ (Destination::Exile { .. } | Destination::OwnerHand),
+            to:
+                to @ (Destination::Exile { .. }
+                | Destination::OwnerHand
+                | Destination::OwnerLibraryShuffled),
             ..
         } => Some(Verb::Move {
             what: what(),

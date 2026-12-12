@@ -9,8 +9,8 @@
 //!   split destination.
 //! * Shuffle, then put the single found card on top: one `Search` that
 //!   shuffles the remaining cards (CR 701.24b).
-//! * Shuffle your library alone: `Shuffle`. Shuffle this spell, an announced
-//!   permanent, or a target player's graveyard into its owner's library: `Move`.
+//! * Shuffle your library alone: `Shuffle`. Shuffle a source, event card,
+//!   announced objects or a graveyard into the owners’ libraries: `Move`.
 //! * Scry or surveil a fixed positive number: `PartitionLibraryTop`.
 //!
 //! Other search arrangements reject under `verb:search:<detail>`.
@@ -320,22 +320,59 @@ pub(super) fn shuffle_into(
 ) -> Result<Instruction, Failure> {
     uncounted(cx)?;
     let reject = || step("shuffle-into-library", "object_or_owner");
-    if cx.context != Context::Spell {
-        return Err(reject());
-    }
-    let [what] = what else {
-        return Err(reject());
-    };
-    let object = match (who, what) {
+    let parts = what
+        .iter()
+        .map(|object| shuffle_part(cx, who, object, library))
+        .collect::<Result<Vec<_>, _>>()?;
+    let what = simultaneous::combine(parts).ok_or_else(reject)?;
+    Ok(cx.act(Verb::Move {
+        what,
+        to: Destination::OwnerLibraryShuffled,
+    }))
+}
+
+/// CR 400.3, 701.24c–d: prove the printed library for each member of
+/// one shuffle, including parts that might supply no cards at resolution.
+fn shuffle_part(
+    cx: &mut StepCx<'_>,
+    who: &ast::PlayerRef,
+    what: &ast::ObjectRef,
+    library: &ast::ZoneRef,
+) -> Result<SetExpr, Failure> {
+    let reject = || step("shuffle-into-library", "object_or_owner");
+    let into = |owner| zone_is(library, ast::Zone::Library, Some(&owner), None);
+    Ok(match (who, what) {
         (ast::PlayerRef::You(_), ast::ObjectRef::This(this))
-            if this.noun == "spell"
-                && zone_is(library, ast::Zone::Library, Some(&Owner::ItsOwner), None) =>
+            if cx.context == Context::Spell && this.noun == "spell" && into(Owner::ItsOwner) =>
         {
             SetExpr::source()
         }
-        (ast::PlayerRef::Owner(owner), ast::ObjectRef::It(_))
-            if zone_is(library, ast::Zone::Library, Some(&Owner::Their), None) =>
+        (
+            ast::PlayerRef::You(_),
+            ast::ObjectRef::This(_) | ast::ObjectRef::It(_) | ast::ObjectRef::That(_),
+        ) if into(Owner::ItsOwner) => {
+            // CR 400.7e, 700.7: a death's "this card" can name the
+            // successor. Otherwise use the same source proof as move-zone.
+            if let Some(object) = referent::successor(cx, what, &Destination::OwnerLibraryShuffled)?
+            {
+                SetExpr::One { object }
+            } else if cx.context != Context::Spell && crate::references::names_source(what) {
+                SetExpr::source()
+            } else {
+                return Err(reject());
+            }
+        }
+        (ast::PlayerRef::You(_), ast::ObjectRef::Target(target))
+            if into(Owner::Your) && target.filter.zone.is_some() =>
         {
+            let slot = bind_graveyard_target(cx.program, cx.slots, what, true)?;
+            if cx.program.targets[slot as usize].announcement.optional {
+                SetExpr::Targets { slots: vec![slot] }
+            } else {
+                SetExpr::target(slot)
+            }
+        }
+        (ast::PlayerRef::Owner(owner), ast::ObjectRef::It(_)) if into(Owner::Their) => {
             // CR 608.2c: "its owner" and "it" name the same permanent.
             // A separate announcement uses the ordinary antecedent proof.
             let slot = match owner.of.as_ref() {
@@ -355,27 +392,32 @@ pub(super) fn shuffle_into(
             }
             SetExpr::target(slot)
         }
-        (ast::PlayerRef::TargetPlayer(_), ast::ObjectRef::ZoneCards(cards))
-            if cards.zone == ast::ObjectRefZoneCardsZone::Graveyard
-                && zone_is(library, ast::Zone::Library, Some(&Owner::Their), None) =>
+        (_, ast::ObjectRef::ZoneCards(cards))
+            if cards.zone == ast::ObjectRefZoneCardsZone::Graveyard =>
         {
-            let player = pilot_player(cx, who)?;
-            // The account must resolve the graveyard to the same player as
-            // the explicit shuffler. "Their library" belongs to that player.
-            if referent::player(cx, &cards.owner)? != Some(player.clone()) {
-                return Err(reject());
-            }
+            let player = match who {
+                ast::PlayerRef::You(_)
+                    if matches!(&*cards.owner, ast::PlayerRef::You(_))
+                        && (into(Owner::Your) || into(Owner::ItsOwner)) =>
+                {
+                    PlayerExpr::you(cx.context)
+                }
+                ast::PlayerRef::TargetPlayer(_) if into(Owner::Their) => {
+                    let player = pilot_player(cx, who)?;
+                    if referent::player(cx, &cards.owner)? != Some(player.clone()) {
+                        return Err(reject());
+                    }
+                    player
+                }
+                _ => return Err(reject()),
+            };
             SetExpr::Matching {
                 zone: kir::ZoneExpr::Graveyard { of: player },
                 filter: Pred::default(),
             }
         }
         _ => return Err(reject()),
-    };
-    Ok(cx.act(Verb::Move {
-        what: object,
-        to: Destination::OwnerLibraryShuffled,
-    }))
+    })
 }
 
 /// "You", or "its controller" or "that player": the current or last-known

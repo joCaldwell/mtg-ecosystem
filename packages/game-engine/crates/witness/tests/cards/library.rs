@@ -9,6 +9,11 @@ mod hand_choices;
 mod prefix_choices;
 mod revealed_prefix;
 
+const CAVALIER: &str = record!("08e2fead-53e9-445b-8fd1-c108bb09d81c");
+const ELIXIR: &str = record!("204b71fc-4d5f-40dd-903d-56c733171d84");
+const MURDER: &str = record!("938b4e2c-88d9-4637-bc00-e228920c9a78");
+const CREMATE: &str = record!("c6a2e410-b182-48d1-aeb2-bc8de27e9cd2");
+const DISPERSE: &str = record!("9d8fe3f8-5027-4f9e-999e-e277caa96478");
 const RAMPANT_GROWTH: &str = record!("8539f295-5d58-4436-a73a-b9277c4c7795");
 const DEMONIC_TUTOR: &str = record!("82004860-e589-4e38-8d61-8c0210e4ea39");
 const EVOLVING_WILDS: &str = record!("a75445d3-1303-4bb5-89ad-26ea93fecd48");
@@ -77,6 +82,36 @@ fn inspect_private_prefix(
 #[test]
 fn library_search_scry_surveil_and_shuffle_scenarios() {
     run_cases(&[
+        // CR 400.7e, 603.6c, 701.24c: shuffle the successor into its
+        // owner's library before the trigger's controller scries.
+        (
+            "death shuffles a stolen creature before its controller scries",
+            &[CAVALIER, MURDER],
+            "any; 1>0B Cavalier of Gales; 0H Murder; 0B Swamp*3; libs Island*4",
+            "play 1 t=0 pay=2..=4 prio; choice; chk shuffles 1=1; chk zone 0=L1; chk reason=0:LibraryPartitionBottom; chk private 0=2; recover; pickc -; choice; order 0,1; settle",
+            "lib 1=5; shuffles 0=0; stack=0",
+        ),
+        (
+            "a missing successor still shuffles and scries",
+            &[CAVALIER, MURDER, CREMATE],
+            "any; 0B Cavalier of Gales; 0H Murder; 0H Cremate; 0B Swamp*4; libs Island*4",
+            "play 1 t=0 pay=3..=5 prio; pass 4; req; chk zone 0=G0; cast 2; t 0; pay 6; choice; chk shuffles 0=1; chk private 0=2; pickc -; choice; order 0,1; settle",
+            "zone 0=E; lib 0=3; stack=0",
+        ),
+        (
+            "a stolen artifact and the controller's graveyard shuffle into two libraries",
+            &[ELIXIR],
+            "1>0B Elixir of Immortality; 0B Island*2; 0G Swamp*2; 1G Forest; libs Island*4",
+            "use 0 pay=1,2",
+            "life 0=45; zone 0=L1; zone 3=L0; zone 4=L0; zone 5=G1; shuffles 0=1; shuffles 1=1",
+        ),
+        (
+            "absent source and empty graveyard name one library",
+            &[ELIXIR, DISPERSE],
+            "any; 0B Elixir of Immortality; 0B Island*2; 1H Disperse; 1B Island*2; libs Island*4",
+            "use 0 pay=1,2 prio; pass; play 3 t=0 pay=4,5",
+            "life 0=45; zone 0=H0; shuffles 0=1; shuffles 1=0",
+        ),
         (
             "evolving wilds tapped basic land",
             &[EVOLVING_WILDS],
