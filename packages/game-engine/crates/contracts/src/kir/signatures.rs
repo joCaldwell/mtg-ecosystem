@@ -1299,6 +1299,16 @@ impl PerformedRejection {
     }
 }
 
+/// CR 400.7j, 614.6: the public successor zone of a plain move.
+/// Eligibility to read that successor is checked separately.
+pub fn move_result_zone(to: &Destination) -> Option<ResultZone> {
+    match to {
+        Destination::Exile { .. } => Some(ResultZone::Exile),
+        Destination::Battlefield { .. } => Some(ResultZone::Battlefield),
+        _ => None,
+    }
+}
+
 /// CR 603.12, 603.12a: the action `node` performs, when "When you do"
 /// may read it as the trigger event: the ability controller's own direct
 /// or optional action whose result amount counts how much of it happened.
@@ -1330,10 +1340,7 @@ pub fn performed_producer(node: &Node) -> Result<&Verb, PerformedRejection> {
         Verb::CreateTokens { controller, .. } => controller.is_you(),
         Verb::Mill { player, .. } | Verb::Sacrifice { player, .. } => player.is_you(),
         // CR 608.2c: the resolving ability's controller moves it.
-        Verb::Move {
-            to: Destination::Exile { .. } | Destination::Battlefield { .. },
-            ..
-        } => true,
+        Verb::Move { to, .. } if move_result_zone(to).is_some() => true,
         _ => return Err(PerformedRejection::Verb),
     };
     if own {

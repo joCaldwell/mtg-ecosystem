@@ -362,14 +362,7 @@ impl Produced {
                     selected: false,
                 });
             }
-            Verb::Move {
-                to: Destination::Exile { .. },
-                what,
-            } => (Read::Live(kir::ResultZone::Exile), what),
-            Verb::Move {
-                to: Destination::Battlefield { .. },
-                what,
-            } => (Read::Live(kir::ResultZone::Battlefield), what),
+            Verb::Move { what, to } => (Read::Live(kir::move_result_zone(to)?), what),
             // CR 111.1: the tokens the step created, however many a
             // replacement made (CR 614.1).
             Verb::CreateTokens { count, .. } => {
