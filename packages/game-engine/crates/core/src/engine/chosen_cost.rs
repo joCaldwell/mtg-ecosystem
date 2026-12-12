@@ -1212,6 +1212,7 @@ fn validate_paid_objects(
             continue;
         }
         let facts = super::triggers::Frozen {
+            name: None,
             facts: &object.before,
             token: txn
                 .state

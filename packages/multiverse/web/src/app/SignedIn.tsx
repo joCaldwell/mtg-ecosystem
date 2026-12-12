@@ -114,6 +114,7 @@ function screen(route: Route): ReactNode {
 /** Below 720 px the signed-in app is the read-and-rule phone view. */
 export function SignedIn({ route }: { route: Route }) {
   const phone = useIsPhone();
+  if (route.page === "login" || route.page === "signup") route = { page: "home" };
   // Connecting a server is a standalone step, like sign-in, on any screen.
   if (route.page === "server-connect") return screen(route);
   const shell = phone ? <PhoneApp route={route} /> : <AppShell route={route}>{screen(route)}</AppShell>;

@@ -766,11 +766,12 @@ fn pattern_holds(
                     you,
                 )
                 && witness.bound_facts().is_some_and(|producer| {
-                    holds(
+                    mana_producer_holds(
+                        observers,
+                        object.map(|o| o.id),
                         pred,
-                        Some(&observers.frozen_event_fact(producer)),
+                        observers.frozen_event_fact(producer),
                         you,
-                        producer.object,
                         &identity,
                     )
                 })

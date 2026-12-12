@@ -422,6 +422,10 @@ fn pilot_filter_relative(
                 .transpose()?
         }
     };
+    let relation = shared_value(printed, &mut filter, |what| {
+        let object = referent::resolve(cx, what)?;
+        Ok(SetExpr::One { object })
+    })?;
     let excluded = referent::excluded_other(cx, printed, &mut filter)?;
     let other = match filter.other.take() {
         Some(false) => return Err(operand("filter", "other:false")),
@@ -436,6 +440,7 @@ fn pilot_filter_relative(
         .transpose()?;
     let measured = measured_properties(cx, printed, &mut filter, relative_player)?;
     let mut result = lower_filter(&filter, cx.context)?;
+    result.0.extend(relation);
     result.0.extend(entered);
     result.0.extend(measured);
     if let Some(player) = controller {

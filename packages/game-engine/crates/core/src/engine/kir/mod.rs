@@ -348,41 +348,69 @@ fn kernel_set(
     unbound_values(filter)?;
     let entry = txn.entry(frame.stack_id)?;
     let you = entry.controller;
-    // CR 109.1: a top-level "other" excludes the exact source. CR 608.2c:
-    // a spell's "all other" excludes its announced target, which excludes
-    // nothing once illegal (CR 608.2b). The rest of the filter is read as
-    // performed.
-    let source = Atom::IsNot {
-        object: Ref::Source,
-    };
-    let mut excluded: Vec<ObjectId> = entry
-        .source
-        .filter(|_| filter.0.contains(&source))
-        .into_iter()
-        .collect();
-    let target = |atom: &Atom| {
-        matches!(
-            atom,
-            Atom::IsNot {
-                object: Ref::Target { .. }
-            }
-        )
-    };
-    // CR 608.2c: a pool or step result exclusion is the control
-    // executor's (`pool_exclusions`), removed before this read.
-    if filter.0.iter().any(|atom| {
-        matches!(atom, Atom::IsNot { object } if !matches!(object, Ref::Source | Ref::Target { .. }))
-    }) {
-        return Err("kernel set exclusion has no audited evaluation".into());
-    }
-    let other = !excluded.is_empty() || filter.0.iter().any(target);
+    // CR 608.2b,h: an illegal target supplies no information. Otherwise
+    // read current or last-known facts once, before visiting candidates.
+    let mut comparison = None;
+    let mut excluded = Vec::new();
+    let mut event = None;
     for atom in &filter.0 {
-        if let Atom::IsNot {
-            object: Ref::Target { slot },
+        if let Atom::SharesValue {
+            characteristic,
+            set,
         } = atom
-            && frame.legal_targets.get(*slot as usize) == Some(&true)
         {
-            excluded.extend(txn.bound_object_target(entry, *slot as usize).copied());
+            let SetExpr::One { object } = set else {
+                return Err("unsupported set comparison".into());
+            };
+            let measured;
+            let facts = match object {
+                Ref::Target { slot } => {
+                    if frame.legal_targets.get(*slot as usize) != Some(&true) {
+                        return Ok((vec![], graveyards));
+                    }
+                    txn.kernel_target_facts(frame, *slot)?
+                        .object()
+                        .ok_or("missing comparison target")?
+                }
+                Ref::EventObject { role } => {
+                    measured = entry
+                        .kind
+                        .event_binding()?
+                        .measured_object(txn, *role)
+                        .ok_or("missing comparison subject")?;
+                    event = Some((*role, measured.object));
+                    &measured
+                }
+                _ => return Err("unsupported comparison reference".into()),
+            };
+            comparison = Some(triggers::SharedValues::measured(
+                txn,
+                facts,
+                *characteristic,
+            )?);
+        }
+    }
+    // CR 109.1, 608.2c: exclude the exact antecedent, never a new
+    // incarnation. The control executor has removed pool exclusions.
+    let mut other = false;
+    for atom in &filter.0 {
+        if let Atom::IsNot { object } = atom {
+            other = true;
+            match object {
+                Ref::Source => excluded.extend(entry.source),
+                Ref::Target { slot } => {
+                    if frame.legal_targets.get(*slot as usize) == Some(&true) {
+                        excluded.extend(txn.bound_object_target(entry, *slot as usize).copied());
+                    }
+                }
+                Ref::EventObject { role } => {
+                    let (_, id) = event
+                        .filter(|(r, _)| r == role)
+                        .ok_or("unbound comparison exclusion")?;
+                    excluded.push(id);
+                }
+                _ => return Err("kernel set exclusion has no audited evaluation".into()),
+            }
         }
     }
     let histories: Vec<_> = filter
@@ -394,11 +422,14 @@ fn kernel_set(
         })
         .collect();
     let bound;
-    let filter = if !histories.is_empty() || other {
+    let filter = if !histories.is_empty() || other || comparison.is_some() {
         let mut resolved = filter.clone();
-        resolved
-            .0
-            .retain(|a| *a != source && !target(a) && !matches!(a, Atom::History { .. }));
+        resolved.0.retain(|a| {
+            !matches!(
+                a,
+                Atom::History { .. } | Atom::SharesValue { .. } | Atom::IsNot { .. }
+            )
+        });
         bound = resolved;
         &bound
     } else {
@@ -411,6 +442,9 @@ fn kernel_set(
             || object.exiled_face_down.is_some()
             || !crate::query::matches_zone_pred(&txn.object_facts(object), you, zone, filter)
                 .is_yes()
+            || comparison
+                .as_ref()
+                .is_some_and(|values| !values.shared_by(&txn.object_facts(object)))
         {
             continue;
         }
@@ -464,6 +498,7 @@ fn count_graveyard(txn: &RulesTxn, owner: PlayerId, you: PlayerId, filter: &Pred
             .iter()
             .filter(|facts| {
                 let card = triggers::Frozen {
+                    name: None,
                     facts,
                     token: false,
                     commander: None,

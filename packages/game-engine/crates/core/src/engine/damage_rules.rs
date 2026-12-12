@@ -392,7 +392,7 @@ fn damage_fact_matches(
         | Atom::SourceChosenColor {}
         | Atom::SourceChosenCreatureType {}
         | Atom::ChosenValue { .. }
-        | Atom::SharesCreatureTypeWith { .. }
+        | Atom::SharesValue { .. }
         | Atom::History { .. } => false,
         // The checker admits no name in a damage filter (CR 609.7a: the
         // damage-time facts carry no names).

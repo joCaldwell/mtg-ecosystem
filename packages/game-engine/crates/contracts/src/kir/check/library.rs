@@ -396,7 +396,7 @@ impl Walk<'_, '_> {
             | Atom::ControlledBy { .. }
             | Atom::OwnedBy { .. }
             | Atom::CommanderOf { .. }
-            | Atom::SharesCreatureTypeWith { .. }
+            | Atom::SharesValue { .. }
             | Atom::IsNot { .. }
             | Atom::Is { .. }
             | Atom::Counters { .. }

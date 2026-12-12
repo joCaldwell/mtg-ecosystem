@@ -2,8 +2,6 @@
    buttons and menus are game-ui's shared table chrome (`TableBar`). */
 .turnRow { position: relative; display: flex; align-items: center; gap: var(--s-3); min-width: 0; }
 
-.combat[data-idle] { visibility: hidden; }
-
 /* An opponent's turn names its seat in the bar's seat colour. */
 .who {
   display: inline-flex;
@@ -28,15 +26,6 @@
 }
 .dayNight[data-state="night"] { color: rgb(196 190 255); }
 .dayNight svg { width: 14px; height: 14px; }
-.opening {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  height: 34px;
-  padding: 0 12px;
-  border-radius: 9px;
-  background: var(--field-bg);
-}
 .won {
   display: inline-flex;
   align-items: center;
@@ -52,7 +41,7 @@
 /* ---- Save state and chips ---- */
 .saving { color: var(--faint); font-size: 12.5px; white-space: nowrap; margin-inline-end: 6px; }
 .saving:empty { display: none; }
-.chip, .fail, .stale {
+.fail, .stale {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -64,8 +53,6 @@
   white-space: nowrap;
   cursor: pointer;
 }
-.chip { background: var(--field-bg); color: var(--text); }
-.chip:hover:not(:disabled) { background: rgb(255 255 255 / .1); }
 .fail, .stale { margin-inline-end: 6px; padding-inline-end: 6px; }
 .fail { background: color-mix(in srgb, var(--cut) 10%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--cut) 45%, transparent); color: var(--playtest-fail); }
 .stale { background: var(--warn-bg); box-shadow: inset 0 0 0 1px var(--warn-line); color: var(--warn); }

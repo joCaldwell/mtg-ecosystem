@@ -982,7 +982,7 @@ fn facts_pred(filter: &Pred, depth: usize, subject: Subject) -> bool {
                 depth == 0 && matches!(subject, Subject::DurationBoard { .. })
             }
             Atom::OwnedBy { .. }
-            | Atom::SharesCreatureTypeWith { .. }
+            | Atom::SharesValue { .. }
             | Atom::Counters { .. }
             | Atom::Equipped
             | Atom::Modified

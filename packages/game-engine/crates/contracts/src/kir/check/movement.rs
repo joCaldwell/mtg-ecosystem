@@ -88,7 +88,7 @@ fn pred_names(pred: &Pred, named: Ref) -> bool {
         Atom::ControlledBy { player } | Atom::OwnedBy { player } | Atom::CommanderOf { player } => {
             player_names(player, named)
         }
-        Atom::SharesCreatureTypeWith { set } => set_names(set, named),
+        Atom::SharesValue { set, .. } => set_names(set, named),
         Atom::Power { value, .. }
         | Atom::Toughness { value, .. }
         | Atom::ManaValue { value, .. } => amount_names(value, named),

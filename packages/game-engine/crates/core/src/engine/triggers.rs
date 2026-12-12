@@ -350,6 +350,58 @@ impl CreatureTypeSet {
     }
 }
 
+/// CR 201.2a, 205.3m, 105.2c: bind the comparison once, testing each
+/// candidate once even when several values overlap.
+pub(super) enum SharedValues<'a> {
+    Names(Vec<&'a str>),
+    CreatureTypes(CreatureTypeSet),
+    Colors(Vec<Color>),
+}
+
+impl<'a> SharedValues<'a> {
+    pub(super) fn measured(
+        txn: &'a RulesTxn,
+        facts: &ObjectBefore,
+        characteristic: kir::SharedCharacteristic,
+    ) -> Result<Self, String> {
+        Ok(match characteristic {
+            kir::SharedCharacteristic::Name => {
+                Self::Names(fact_name(txn, facts)?.into_iter().collect())
+            }
+            kir::SharedCharacteristic::CreatureType => {
+                let mut types = CreatureTypeSet::default();
+                types.add(&facts.characteristics);
+                Self::CreatureTypes(types)
+            }
+            kir::SharedCharacteristic::Color => Self::Colors(facts.characteristics.colors.clone()),
+        })
+    }
+
+    pub(super) fn shared_by(&self, candidate: &impl ObjectFacts) -> bool {
+        match self {
+            Self::Names(names) => candidate
+                .names()
+                .is_some_and(|other| other.iter().any(|name| names.contains(name))),
+            Self::CreatureTypes(types) => {
+                candidate.structural().is_some_and(|c| types.shared_by(&c))
+            }
+            Self::Colors(colors) => candidate
+                .current()
+                .is_some_and(|c| c.colors.iter().any(|color| colors.contains(color))),
+        }
+    }
+}
+
+/// CR 707.2, 708.2a: use the recorded battlefield face and copy, even
+/// after the permanent has left. A face-down permanent has no name.
+fn fact_name<'a>(txn: &'a RulesTxn, facts: &ObjectBefore) -> Result<Option<&'a str>, String> {
+    if facts.face_down.is_some() {
+        return Ok(None);
+    }
+    let name = txn.fact_definition(facts)?.name.as_str();
+    Ok((!name.is_empty()).then_some(name))
+}
+
 /// CR 106.6, 903.3: whether a mana-spent trigger's spell predicate holds of
 /// the cast spell. Set comparisons read the witness; every other
 /// atom reads the spell's frozen facts on the stack (CR 601.2i), its mana
@@ -361,7 +413,10 @@ fn spent_on(txn: &RulesTxn, spell: &Pred, cast: &CastOccurrence, you: PlayerId) 
     let identity = |_: &Ref| None;
     let mut comparisons = cast.comparison_types.iter();
     spell.0.iter().all(|atom| match atom {
-        Atom::SharesCreatureTypeWith { .. } => comparisons
+        Atom::SharesValue {
+            characteristic: kir::SharedCharacteristic::CreatureType,
+            ..
+        } => comparisons
             .next()
             .is_some_and(|types| types.shared_by(&cast.spell.characteristics)),
         atom => spell_facts_hold(
@@ -423,7 +478,10 @@ pub(crate) fn forget_spent_origins(rules: &mut state::RulesTables) {
 
 fn type_comparison_sets(spell: &Pred) -> impl Iterator<Item = &kir::SetExpr> {
     spell.0.iter().filter_map(|atom| match atom {
-        Atom::SharesCreatureTypeWith { set } => Some(set),
+        Atom::SharesValue {
+            characteristic: kir::SharedCharacteristic::CreatureType,
+            set,
+        } => Some(set),
         _ => None,
     })
 }
@@ -1656,6 +1714,7 @@ impl TriggerEventWitness {
 /// was at that moment: the entering permanent, the declared attacker, the
 /// cast spell or the damage source's battlefield appearance.
 pub(super) struct Frozen<'a> {
+    pub(super) name: Option<&'a str>,
     pub(super) facts: &'a ObjectBefore,
     pub(super) token: bool,
     pub(super) live: bool,
@@ -1689,10 +1748,8 @@ impl ObjectFacts for Frozen<'_> {
     fn is_token(&self) -> bool {
         self.token
     }
-    // No admitted event or history pattern reads a name from last-known
-    // information (the checker rejects name atoms there).
     fn names(&self) -> Option<Vec<&str>> {
-        None
+        self.name.map(|name| vec![name])
     }
     fn copiable(&self) -> Option<Cow<'_, Characteristics>> {
         Some(Cow::Borrowed(&self.facts.characteristics))
@@ -1733,6 +1790,44 @@ pub(super) fn holds<F: ObjectFacts>(
 ) -> bool {
     predicate_holds(pred, Some(subject), identity, &|atom| {
         facts.is_some_and(|f| query::matches_atom(f, you, atom) == Tri::Yes)
+    })
+}
+
+/// CR 106.12a, 607.3: one tap can match any linked name, once. The
+/// producer's appearance is frozen, the linked cards are read at match.
+fn mana_producer_holds(
+    txn: &RulesTxn,
+    source: Option<ObjectId>,
+    pred: &Pred,
+    producer: Frozen<'_>,
+    you: PlayerId,
+    identity: &impl Fn(&Ref) -> Option<ObjectId>,
+) -> bool {
+    let subject = producer.facts.object;
+    if !pred.0.iter().any(Atom::shares_linked_name) {
+        return holds(pred, Some(&producer), you, subject, identity);
+    }
+    let Some(source) = source else { return false };
+    let Ok(Some(name)) = fact_name(txn, producer.facts) else {
+        return false;
+    };
+    let producer = Frozen {
+        name: Some(name),
+        ..producer
+    };
+    let names = txn
+        .linked_cards(source)
+        .into_iter()
+        .filter_map(|id| txn.current(id).ok())
+        .flat_map(|object| txn.object_names(object).unwrap_or_default())
+        .collect();
+    let comparison = SharedValues::Names(names);
+    predicate_holds(pred, Some(subject), identity, &|atom| {
+        if atom.shares_linked_name() {
+            comparison.shared_by(&producer)
+        } else {
+            query::matches_atom(&producer, you, atom) == Tri::Yes
+        }
     })
 }
 
@@ -1826,6 +1921,7 @@ fn spell_facts_hold(
     identity: &impl Fn(&Ref) -> Option<ObjectId>,
 ) -> bool {
     let frozen = Frozen {
+        name: None,
         facts,
         token: copy,
         commander: None,
@@ -2047,6 +2143,7 @@ pub fn damage_matches(
     let identity = |r: &Ref| (*r == Ref::Source).then_some(source);
     condition.pattern().alternatives().any(|pattern| {
         let appearance = match_source.map(|facts| Frozen {
+            name: None,
             facts,
             token: false,
             commander: None,

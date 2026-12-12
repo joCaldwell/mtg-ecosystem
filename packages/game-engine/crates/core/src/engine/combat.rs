@@ -826,12 +826,15 @@ fn require_best_attacks(slots: &mut [Slot], rules: &mut Vec<JointRule>, edges: V
     let uniform = edges
         .windows(2)
         .all(|pair| pair[0].slot != pair[1].slot || pair[0].weight == pair[1].weight);
-    let least = mtg_view::maximum_weight(edges.iter().filter(|e| e.free), rules, &empty);
+    let (least, default_picks) = mtg_view::free_assignment(&edges, rules, slots.len());
     if !uniform
         || edges.iter().any(|e| !e.free)
             && mtg_view::maximum_weight(edges.iter(), rules, &empty) > least
     {
-        rules.push(JointRule::Maximize { edges });
+        rules.push(JointRule::Maximize {
+            edges,
+            default_picks,
+        });
     } else if least > 0 {
         let mut weights = vec![0; slots.len()];
         for e in edges {
@@ -966,18 +969,17 @@ fn joint_damage_groups(
     for (player_bucket, attack) in trample_buckets {
         for &blocker in &attack.blockers {
             let remaining = txn.blocker_damage_remaining(attack.attacker, blocker, false)?;
-            if remaining > Quantity::zero() {
-                let (damage_buckets, deathtouch_buckets) = blocker_buckets[&blocker].clone();
-                lethal.push(CombatLethal {
-                    player_bucket,
-                    damage_buckets,
-                    deathtouch_buckets,
-                    remaining,
-                });
-            }
+            // Keep already-met gates so the default can still find the defender.
+            let (damage_buckets, deathtouch_buckets) = blocker_buckets[&blocker].clone();
+            lethal.push(CombatLethal {
+                player_bucket,
+                damage_buckets,
+                deathtouch_buckets,
+                remaining,
+            });
         }
     }
-    Ok(Some(Shape::CombatDistribute { groups, lethal }))
+    Ok(Some(Shape::combat_distribution(groups, lethal)))
 }
 fn combat_request(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
     let Some(player) = txn.combat_decision_player() else {
@@ -1237,11 +1239,7 @@ fn combat_request(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
                         .max(Quantity::zero()),
                 },
                 candidates,
-                Shape::Distribute {
-                    total,
-                    buckets,
-                    gates,
-                },
+                Shape::distribution(total, buckets, gates),
             )
         }
         Frame::Discard { count, .. } => {

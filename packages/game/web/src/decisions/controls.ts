@@ -1,6 +1,4 @@
-import { weightedPicks } from '@multiverse/game-server-sdk/assignment';
 import type { DecisionContext, Decision, Answer } from '@multiverse/game-server-sdk';
-import { lethalError, lethalFirst } from './combat-damage.ts';
 import { parseQuantity } from './quantity.ts';
 import { COLOR_NAMES, counterName, decisionTitle } from './titles.ts';
 export type { DecisionContext } from '@multiverse/game-server-sdk';
@@ -360,10 +358,10 @@ export function decisionSurface(
         kind: 'quantities',
         maxDigits: 65536,
         total: shape.total,
+        preset: shape.default_amounts.map((amount, i) => [String(i), amount]),
         fields: shape.buckets.map((b, i) => ({ ...option(b.candidate), id: String(i), maximum: b.max })),
       });
     case 'combat_distribute': {
-      const preset = lethalFirst(shape);
       let bucket = 0;
       return supported({
         ...base,
@@ -371,7 +369,7 @@ export function decisionSurface(
         maxDigits: 65536,
         groups: shape.groups.map((g, i) => ({ ...option(g.source), id: `group:${i}`, total: g.total })),
         fields: shape.groups.flatMap((g, group) => g.recipients.map((r) => ({ ...option(r), id: String(bucket++), group }))),
-        preset: preset.map((amount, i) => [String(i), String(amount)]),
+        preset: shape.default_amounts.map((amount, i) => [String(i), amount]),
       });
     }
     case 'pay':
@@ -635,7 +633,7 @@ export function pickError(shape: Extract<Decision['shape'], { shape: 'pick' }>, 
       if (rule.candidates.some((c) => indices.filter((i) => i === c).length > rule.count))
         return `Choose each marked candidate at most ${rule.count} times.`;
     } else if (rule.rule === 'maximize') {
-      if (!weightedPicks(shape, picks)) return 'Choose attacks that satisfy the most requirements.';
+      continue; // The host checks the complete draft.
     } else if (rule.rule === 'filled') {
       // CR 508.1c, 509.1b: a slot listed n times counts n times once it holds a pick.
       const n = rule.slots.filter((i) => (picks[i]?.length ?? 0) > 0).length;
@@ -665,18 +663,6 @@ export function draftError(control: LocalControl, draft: LocalDraft): string | n
   if (shape.shape === 'distribute' && answer.answer === 'distribute') {
     if (shape.buckets.some((b, i) => BigInt(answer.amounts[i]!) < BigInt(b.min)))
       return 'An allocation is below its minimum.';
-    if (
-      shape.gates.some(
-        (g) =>
-          BigInt(answer.amounts[g.bucket]!) > 0n &&
-          g.requires.some(([i, min]) => BigInt(answer.amounts[i]!) < BigInt(min)),
-      )
-    )
-      return 'Meet the required allocations first.';
-  }
-  if (shape.shape === 'combat_distribute' && answer.answer === 'distribute') {
-    const issue = lethalError(shape, answer.amounts.map(BigInt));
-    if (issue) return issue;
   }
   if (shape.shape === 'pay' && answer.answer === 'pay' && (answer.pay.step === 'spend' || answer.pay.step === 'spend_restricted')) {
     const pay = answer.pay;

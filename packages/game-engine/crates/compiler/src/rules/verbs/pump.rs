@@ -27,9 +27,15 @@ pub(super) fn lower(
     let (power, toughness) = match (for_each, &bound) {
         (Some(_), Some(_)) => return Err(operand("forEach", "bound_x")),
         (Some(for_each), None) => {
-            let one = ast::Amount::Fixed(Box::new(ast::AmountFixed { value: 1 }));
             // CR 608.2h: the count is read once, as the effect begins.
-            let count = lower_for_each(for_each, &one, cx.context)?;
+            let count = if for_each.characteristic_relations.is_some() {
+                Amount::Count {
+                    set: SetExpr::battlefield(pilot_filter_relative(cx, for_each, None)?),
+                }
+            } else {
+                let one = ast::Amount::Fixed(Box::new(ast::AmountFixed { value: 1 }));
+                lower_for_each(for_each, &one, cx.context)?
+            };
             (per_object(power, &count)?, per_object(toughness, &count)?)
         }
         (None, bound) => (

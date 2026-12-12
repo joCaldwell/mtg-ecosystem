@@ -1475,6 +1475,25 @@ impl Walker<'_> {
     /// CR 115.3: "another target" can exclude an earlier target occurrence.
     /// CR 201.5: in a permanent's ability "another" can exclude the source.
     pub(super) fn other(&mut self, parent: &str, path: &str) -> Proof<()> {
+        if parent.ends_with("/forEach")
+            && matches!(
+                self.paths.trigger("/trigger"),
+                Some(ast::Trigger::Attacks(_))
+            )
+        {
+            if resolution::attack_count(self.paths, &self.out, parent) {
+                self.refer(path.to_owned(), event_object(EventObjectRole::Attacked));
+                return Ok(());
+            }
+            if self
+                .paths
+                .filter(parent)
+                .is_some_and(|f| f.characteristic_relations.is_some())
+                || self.mentioned
+            {
+                return Err(no("other:context"));
+            }
+        }
         // CR 113.6, 701.9a, 702.29d: each alternative describes the
         // discarded card relative to the observing permanent. The other
         // alternative is not a second object in the same event.

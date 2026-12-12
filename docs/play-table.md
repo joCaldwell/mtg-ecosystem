@@ -19,6 +19,9 @@ Forge prompts/yields/dev mode, MTGO multiplayer layout.
   ([manual](../packages/game-ui/AGENTS.md)); hosts supply the table model and
   affordance adapter. Engine-off playtest records actions without enforcing rules;
   engine-on live games offer only legal candidates and turn gestures into answers.
+  Opening hands never lock the playtest table. Bottom counts are hints. Attack
+  and block marks leave life and commander damage to the player. The step menu
+  controls whether marking an attack also taps the attacker (on by default).
 - **Cards.** Image-first (text fallback + setting). Tapped rotates 90°; hover/focus
   shows live preview; Shift shows the other face.
 - **Gestures.** Click = primary action; Ctrl/Cmd+click or drag-box selects;

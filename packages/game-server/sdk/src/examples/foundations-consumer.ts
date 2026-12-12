@@ -1,5 +1,4 @@
 /** A real seat consumer for the finite pass/draw policy; no trusted engine APIs. */
-import { weightedPicks } from '../assignment.ts';
 import {
   GameClient, HttpError, ProtocolError, TransportError, PROTOCOL_VERSION, resolvePage,
   type CommandEnvelope, type Observation, type Answer, type Shape,
@@ -88,7 +87,7 @@ export function parseBootstrap(value: unknown): ConsumerBootstrap {
 }
 
 /**
- * The answer for a reason a policy does not name: each pick slot takes its first
+ * Use the supplied weighted declaration when present. Otherwise each pick slot takes its first
  * `min` allowed entries (so an optional choice, such as a CR 103.6 opening-hand
  * action, is declined). The joint rules (Rust view/src/check.rs `check_picks`)
  * can reject that pick; then this returns undefined and the caller fails closed.
@@ -96,12 +95,13 @@ export function parseBootstrap(value: unknown): ConsumerBootstrap {
  */
 export function minimumPick(shape: Shape): Answer | undefined {
   if (shape.shape !== 'pick') return undefined;
+  const weighted = shape.rules.find(rule => rule.rule === 'maximize');
+  if (weighted) return { answer: 'pick', picks: weighted.default_picks };
   const picks = shape.slots.map(slot => slot.allowed.slice(0, slot.min));
   if (picks.some((picked, i) => picked.length < shape.slots[i]!.min)) return undefined;
   const times = (candidate: number): number => picks.flat().filter(i => i === candidate).length;
   const legal = shape.rules.every(rule => {
     switch (rule.rule) {
-      case 'maximize': return weightedPicks(shape, picks) !== null;
       case 'distinct': {
         const seen = rule.slots.flatMap(slot => picks[slot] ?? []);
         return rule.slots.every(slot => slot < picks.length) && new Set(seen).size === seen.length;
@@ -123,11 +123,6 @@ export function foundationsPolicy(observation: Observation, viewer: number): Ans
   if (request === null) return null;
   if (request.player !== viewer) throw new ConsumerFailure('foreign_observation');
   const shape = request.shape;
-  if (shape.shape === 'pick' && shape.rules.some(rule => rule.rule === 'maximize')) {
-    const picks = weightedPicks(shape, shape.slots.map(() => []), true);
-    if (!picks) throw new ConsumerFailure('unexpected_request');
-    return { answer: 'pick', picks };
-  }
   if (!['priority', 'commander_return', 'opening_hand'].includes(request.reason.reason)) {
     const answer = minimumPick(shape);
     if (answer === undefined) throw new ConsumerFailure('unexpected_request');

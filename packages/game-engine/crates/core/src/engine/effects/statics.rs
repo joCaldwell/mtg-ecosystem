@@ -850,7 +850,7 @@ fn static_atom(
         | Atom::AttachedTo { .. }
         | Atom::History { .. }
         | Atom::Equipped
-        | Atom::SharesCreatureTypeWith { .. } => false,
+        | Atom::SharesValue { .. } => false,
     })
 }
 
