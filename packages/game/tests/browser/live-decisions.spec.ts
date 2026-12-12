@@ -175,6 +175,8 @@ test('paying from stacked lands, a dual and a Talisman holds every land in place
   await talisman.click();
   await page.keyboard.press('b');
   await expect(page.getByRole('button', { name: 'Pay · 1 damage' })).toBeDisabled();
+  await page.getByRole('button', { name: /4 × .*, 3 of 4 untapped/ }).click();
+  await expect(page.getByRole('button', { name: 'Pay · 1 damage' })).toBeEnabled();
   await page.keyboard.press('Control+z');
   expect(await boxes()).toEqual(before);
   expect(proof.commands).toEqual([]);

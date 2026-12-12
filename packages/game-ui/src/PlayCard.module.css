@@ -418,6 +418,10 @@ button.counters:hover .badge { border-color: rgb(255 255 255 / .6); }
 .plan { flex-wrap: wrap; --game-mana-size: 1.125rem; }
 .plan button {
   pointer-events: auto;
+  min-inline-size: 0;
+  min-block-size: 0;
+  block-size: var(--game-mana-size);
+  border-radius: 1rem;
   display: inline-flex;
   padding: 0;
   border: none;

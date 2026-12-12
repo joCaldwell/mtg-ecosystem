@@ -9,7 +9,7 @@ export interface PlayManaChoice {
   choose: () => void;
 }
 
-/** Offered productions, in host order, in the table's card overlay. */
+/** Offered productions, ordered by need, in the table's card overlay. */
 export function PlayManaChooser({ choices }: { choices: readonly PlayManaChoice[] }) {
   const panel = useRef<HTMLDivElement>(null);
   const shortcut = (choice: PlayManaChoice) => choice.mana.length === 1 &&
