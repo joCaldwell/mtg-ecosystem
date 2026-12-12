@@ -532,9 +532,16 @@ fn validate_step_address(txn: &RulesTxn, task: &Task) -> Result<(), String> {
                 actor,
                 participant: Ref::Controller { .. },
                 ..
+            }
+            | Node::Perform {
+                actor,
+                participant: Ref::Target { .. },
+                action: kir::KeywordAction::ManifestDread,
+                ..
             } => {
-                if bound_player(task, *actor)? != txn.entry(txn.kernel_root()?.stack_id)?.controller
-                {
+                // CR 701.62a: the actor is the player the action measured
+                // as it began, saved on its suspended completion.
+                if Some(bound_player(task, *actor)?) != prefix.saved_player_action(txn) {
                     return Err("incorrect player action controller".into());
                 }
                 scope.insert(*actor, kir::RefKind::Player);

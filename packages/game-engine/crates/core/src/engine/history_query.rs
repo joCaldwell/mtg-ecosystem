@@ -896,7 +896,12 @@ fn validate_history(txn: &RulesTxn) -> Result<(), String> {
                         {
                             if *player != record.player
                                 || action != completed_action
-                                || *action != mtg_contracts::kir::KeywordAction::Tempt
+                                || !matches!(
+                                    action,
+                                    mtg_contracts::kir::KeywordAction::Tempt
+                                        | mtg_contracts::kir::KeywordAction::ManifestDread
+                                )
+                                || chosen.is_some() && !action.chooses_object()
                                 || !completed.insert(origin)
                                 || chosen
                                     .is_some_and(|id| !txn.state.rules.cards.contains_key(&id.card))

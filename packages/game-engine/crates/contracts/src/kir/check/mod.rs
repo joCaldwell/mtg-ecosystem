@@ -668,6 +668,9 @@ struct Walk<'a, 'e> {
     /// CR 701.40a, 701.40e: the member variables of an unshown library
     /// prefix being manifested one at a time, with the manifesting player.
     manifested: Vec<(u32, PlayerExpr)>,
+    /// CR 701.62a: the actor of the enclosing manifest dread, who alone
+    /// looks at and chooses among its cards.
+    dread: Option<u32>,
     player_filter: bool,
     /// Members bound by enclosing `PlayerExpr::Where` filters, the only
     /// binders a [`HistoryPlayer::BoundVar`] reads.
@@ -921,6 +924,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             attachment_choices: vec![],
             own_library: vec![],
             manifested: vec![],
+            dread: None,
             player_filter: false,
             filter_members: Vec::new(),
             steps: Vec::new(),
@@ -955,6 +959,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             attachment_choices: vec![],
             own_library: vec![],
             manifested: vec![],
+            dread: None,
             player_filter: false,
             filter_members: Vec::new(),
             steps: Vec::new(),
@@ -1421,6 +1426,113 @@ impl<'a, 'e> Walk<'a, 'e> {
         self.manifested.push((*member, player.clone()));
         let result = self.nested(body, true);
         self.manifested.pop();
+        self.bound.pop();
+        result
+    }
+
+    /// CR 701.62a: the bound actor of the enclosing manifest dread.
+    fn dread_actor(&self, player: &PlayerExpr) -> bool {
+        matches!((player, self.dread), (PlayerExpr::Is { who: Ref::BoundVar { id } }, Some(actor)) if *id == actor)
+    }
+
+    /// CR 701.62a-b: the acting player privately looks at the top two cards
+    /// of their library, chooses exactly one when any can be, puts it onto
+    /// the battlefield face down, then puts the rest of those cards still
+    /// there into their graveyard. The actor is the controller, or the
+    /// controller of the one announced target.
+    fn manifest_dread(
+        &mut self,
+        actor: u32,
+        participant: &Ref,
+        body: &Node,
+    ) -> Result<(), KirError> {
+        let kind = match participant {
+            Ref::Controller { .. } => RefKind::Player,
+            Ref::Target { slot: 0 } if self.env.targets.len() == 1 => RefKind::Object,
+            _ => return unaudited("manifest dread participant"),
+        };
+        if self.action.is_some() {
+            return unaudited("nested keyword action");
+        }
+        let player = PlayerExpr::Is {
+            who: Ref::BoundVar { id: actor },
+        };
+        let Node::Inspect {
+            var: pool,
+            viewer,
+            source:
+                InspectSource::LibraryTop {
+                    player: library,
+                    count: 2,
+                    until: None,
+                },
+            visibility: InspectVisibility::Private,
+            body: steps,
+        } = body
+        else {
+            return unaudited("manifest dread inspection");
+        };
+        let revealed = |var: u32| SetExpr::Revealed {
+            var,
+            filter: Pred(vec![]),
+            except: None,
+        };
+        let shape = match steps.as_ref() {
+            Node::Seq(nodes) => match nodes.as_slice() {
+                [
+                    Node::Choose {
+                        var: chosen,
+                        chooser: ChoiceBy::Decision { player: chooser },
+                        domain:
+                            ChoiceDomain::Objects {
+                                set,
+                                minimum,
+                                maximum,
+                            },
+                        body: entry,
+                    },
+                    Node::Do(Verb::Move {
+                        what: rest,
+                        to: Destination::OwnerGraveyard,
+                    }),
+                ] if chooser == &player
+                    && *set == revealed(*pool)
+                    && *minimum == Amount::fixed(1)
+                    && *maximum == Amount::fixed(1)
+                    && *rest == revealed(*pool) =>
+                {
+                    match entry.as_ref() {
+                        Node::ForEach {
+                            var: member,
+                            over: Domain::Objects { set },
+                            body: step,
+                        } if *set == revealed(*chosen)
+                            && matches!(step.as_ref(), Node::Do(Verb::Move {
+                                what: SetExpr::One { object: Ref::BoundVar { id } },
+                                to: Destination::Battlefield { controller, tapped: false, counters, face_down: true },
+                            }) if id == member && *controller == player && counters.is_empty()) =>
+                        {
+                            Some(*member)
+                        }
+                        _ => None,
+                    }
+                }
+                _ => None,
+            },
+            _ => None,
+        };
+        let Some(member) = shape.filter(|_| *viewer == player && *library == player) else {
+            return unaudited("manifest dread body");
+        };
+        self.expect(participant, &[kind], "keyword action participant")?;
+        self.bind(actor, RefKind::Player)?;
+        self.action = Some((actor, *participant));
+        self.dread = Some(actor);
+        self.manifested.push((member, player));
+        let result = self.nested(body, false);
+        self.manifested.pop();
+        self.dread = None;
+        self.action = None;
         self.bound.pop();
         result
     }
@@ -2936,6 +3048,12 @@ impl<'a, 'e> Walk<'a, 'e> {
             }
             Node::Perform {
                 actor,
+                participant,
+                action: KeywordAction::ManifestDread,
+                body,
+            } => self.manifest_dread(*actor, participant, body),
+            Node::Perform {
+                actor,
                 participant: object,
                 action,
                 body,
@@ -2975,7 +3093,10 @@ impl<'a, 'e> Walk<'a, 'e> {
                 }
                 // CR 701.20e: a look shows cards only to the controller,
                 // who stays the one viewer while the body is performed.
-                if *visibility == InspectVisibility::Private && !viewer.is_you() {
+                if *visibility == InspectVisibility::Private
+                    && !viewer.is_you()
+                    && !self.dread_actor(viewer)
+                {
                     return unaudited("private inspection viewer");
                 }
                 // The inspected player is the controller or an announced
@@ -3315,7 +3436,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 }
                 let revealed = matches!(from, SetExpr::Revealed { .. });
                 if !self.scan {
-                    if revealed && !chooser.is_you() {
+                    if revealed && !chooser.is_you() && !self.dread_actor(chooser) {
                         return unaudited("revealed library choice needs its controller");
                     }
                     Self::audit_choice(from, minimum, maximum)?;

@@ -546,9 +546,11 @@ fn apply_occurrence_leaf(
                 CompletedAction::Object { binding, .. } => binding.action,
                 CompletedAction::Player { player, action, .. } => {
                     // CR 701.54d: count the instruction, even without a creature.
-                    _txn.rules_mut().players[usize::from(player.0)]
-                        .temptations
-                        .add(&Quantity::from(1));
+                    if *action == mtg_contracts::kir::KeywordAction::Tempt {
+                        _txn.rules_mut().players[usize::from(player.0)]
+                            .temptations
+                            .add(&Quantity::from(1));
+                    }
                     *action
                 }
             };

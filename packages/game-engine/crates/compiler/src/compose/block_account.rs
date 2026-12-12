@@ -1037,6 +1037,8 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
         E::Variant37(phase) => phase.effect == ast::EffectVariant37Effect::PhaseOut,
         // CR 701.40a: manifest, never cloak.
         E::Variant27(manifest) => manifest.effect == ast::EffectVariant27Effect::Manifest,
+        // CR 701.62a.
+        E::ManifestDread(_) => true,
         _ => matches!(
             effect,
             E::Explore(_)

@@ -280,8 +280,10 @@ fn stack_spell_target<'a>(
                 .is_some_and(|source| txn.zone(source) == Some(Zone::Stack))
     }))
 }
-/// CR 701.40a, 701.40e: the card a manifesting `ForEach` binds, when `what`
-/// is that member: one card of an unshown library prefix.
+/// CR 701.40a, 701.40e, 701.62a: the card a manifesting `ForEach` binds,
+/// when `what` is that member: one card of an unshown library prefix, or
+/// the card a manifest dread chose among those its actor looked at. Checked
+/// KIR moves no other inspected member by itself.
 fn manifest_member(
     txn: &RulesTxn,
     task: &Task,
@@ -304,13 +306,7 @@ fn manifest_member(
             ..
         } = txn.node_at(&binder)?.0
             && var == id
-            && matches!(
-                task.bindings.get(pool),
-                Some(Binding::Inspected {
-                    shown_to: Shown::Nobody,
-                    ..
-                })
-            )
+            && matches!(task.bindings.get(pool), Some(Binding::Inspected { .. }))
             && let Some(Binding::Objects(members)) = task.bindings.get(id)
             && let [member] = members.as_slice()
         {

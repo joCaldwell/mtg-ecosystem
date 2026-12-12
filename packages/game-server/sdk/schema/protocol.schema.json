@@ -2968,6 +2968,11 @@
             "const": "tempt",
             "description": "CR 701.54d: completed even if no selection was possible.",
             "type": "string"
+          },
+          {
+            "const": "manifest_dread",
+            "description": "CR 701.62a-b: completed even if no card could be manifested.",
+            "type": "string"
           }
         ]
       },
@@ -11628,6 +11633,11 @@
           {
             "const": "tempt",
             "description": "CR 701.54d: completed even if no selection was possible.",
+            "type": "string"
+          },
+          {
+            "const": "manifest_dread",
+            "description": "CR 701.62a-b: completed even if no card could be manifested.",
             "type": "string"
           }
         ]
@@ -20434,6 +20444,11 @@
           {
             "const": "tempt",
             "description": "CR 701.54d: completed even if no selection was possible.",
+            "type": "string"
+          },
+          {
+            "const": "manifest_dread",
+            "description": "CR 701.62a-b: completed even if no card could be manifested.",
             "type": "string"
           }
         ]
@@ -30124,6 +30139,11 @@
           {
             "const": "tempt",
             "description": "CR 701.54d: completed even if no selection was possible.",
+            "type": "string"
+          },
+          {
+            "const": "manifest_dread",
+            "description": "CR 701.62a-b: completed even if no card could be manifested.",
             "type": "string"
           }
         ]
@@ -48947,6 +48967,11 @@
           {
             "const": "tempt",
             "description": "CR 701.54d: completed even if no selection was possible.",
+            "type": "string"
+          },
+          {
+            "const": "manifest_dread",
+            "description": "CR 701.62a-b: completed even if no card could be manifested.",
             "type": "string"
           }
         ]

@@ -570,15 +570,6 @@ fn run_driver_cmd(g: &mut Game, is_ability: bool, args: &str) {
     }
 }
 
-/// CR 116.2b: `face_up` names the morph permission, `face_up_cost` the
-/// manifested creature card's mana cost (CR 701.40b).
-fn face_up_route(cmd: &str) -> FaceUpRoute {
-    match cmd {
-        "face_up" => FaceUpRoute::Morph,
-        _ => FaceUpRoute::ManaCost,
-    }
-}
-
 #[track_caller]
 fn next_checked(g: &mut Game) -> Decision<Rules> {
     let d = g.req();
@@ -634,7 +625,7 @@ fn run_cmd(g: &mut Game, raw: &str) {
             g,
             Action::TurnFaceUp {
                 object: resolve_obj(g, rest),
-                route: face_up_route(cmd),
+                route: [FaceUpRoute::ManaCost, FaceUpRoute::Morph][usize::from(cmd == "face_up")],
             },
         ),
         "exile_hand" => Driver::action(
@@ -1378,7 +1369,8 @@ fn check_one(g: &Game, raw: &str) {
         }
         "can_face_up" | "can_face_up_cost" => {
             let object = resolve_obj(g, arg);
-            let route = face_up_route(key.strip_prefix("can_").unwrap());
+            let route =
+                [FaceUpRoute::ManaCost, FaceUpRoute::Morph][usize::from(key == "can_face_up")];
             let offered = g
                 .next_test_decision()
                 .index(&Candidate::Action {

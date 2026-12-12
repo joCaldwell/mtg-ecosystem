@@ -92,6 +92,8 @@ pub enum KeywordAction {
     Connive,
     /// CR 701.54d: completed even if no selection was possible.
     Tempt,
+    /// CR 701.62a-b: completed even if no card could be manifested.
+    ManifestDread,
 }
 
 impl KeywordAction {

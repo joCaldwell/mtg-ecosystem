@@ -1605,6 +1605,7 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         // looked-at prefix is consumed with its put by the block loop.
         E::LookAt(_) => look::inspect(cx, s),
         E::Variant27(_) => manifest::lower(cx, s),
+        E::ManifestDread(_) => manifest::dread(cx, s),
         E::Reveal(_) => reveal::inspect(cx, s),
         // CR 608.2d: a choice among the cards of an inspected hand.
         E::ChooseObject(_) => choose_object::lower(cx, s),
@@ -1995,7 +1996,6 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         | E::CardName(_)
         | E::Type(_)
         | E::Flip(_)
-        | E::ManifestDread(_)
         | E::TurnFace(_)
         | E::Variant31(_)
         | E::Variant32(_)

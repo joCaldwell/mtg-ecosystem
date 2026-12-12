@@ -373,6 +373,8 @@ const ETHEREAL_AMBUSH: &str = record!("c0604afb-eae2-41c8-b390-dbc0f7e025ed");
 const HUMILITY: &str = record!("ed7bdb3e-5c51-4547-9266-76a791e0b2b0");
 const RELMS_SKETCHING: &str = record!("dd6601c6-810d-4883-89d2-5d31419fb1cc");
 const VAULT_SKIRGE: &str = record!("64cf5d59-7bcd-4b0b-a160-c8468d4c0f60");
+const UNWANTED_REMAKE: &str = record!("90aa9113-5148-486b-a1c6-b4230e6d3e41");
+const MANIFEST_DREAD: &str = record!("df5a66d1-61f6-44d9-b464-3ee739e78dce");
 
 #[test]
 fn manifest_puts_library_cards_onto_the_battlefield_face_down() {
@@ -477,4 +479,27 @@ fn manifest_puts_library_cards_onto_the_battlefield_face_down() {
     // CR 708.9: a conceding owner's manifested card is revealed as it leaves.
     exec(&mut g, "concede 1; req; recover");
     assert!(g.observe_seat(0).view.revealed_face_down.len() == 1);
+}
+
+#[test]
+fn manifest_dread_chooses_one_of_two_privately() {
+    // CR 701.62a: the destroyed creature's controller looks at their top two,
+    // manifests one and puts the other into their graveyard.
+    let mut g = setup(
+        &[UNWANTED_REMAKE, AINOK],
+        "any; profile=face-down; unstarted; empty; 0H Unwanted Remake; 0B Plains; 1B Grizzly Bears; 1L Ainok Survivalist; 1L Forest; 1L Island",
+    );
+    exec(
+        &mut g,
+        "play 0 t=2 pay=1 prio; choice; chk reason=1:ChooseInspected; chk offer_slot 0=1..1; chk private 1=2; recover; pickc 4; settle; chk zone 2=G1; chk zone 4=B; chk ctrl 4=1; chk face_down 4=y; chk zone 3=G1; chk zone 5=L1; recover",
+    );
+    // CR 701.62b: with an empty library the action still completes.
+    let mut g = setup(
+        &[MANIFEST_DREAD],
+        "any; profile=face-down; unstarted; empty; 0H Manifest Dread; 0B Forest*2",
+    );
+    exec(
+        &mut g,
+        "play 0 pay=1,2 prio; settle; chk zone 0=G0; recover",
+    );
 }

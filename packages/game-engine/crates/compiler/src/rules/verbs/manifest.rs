@@ -1,4 +1,5 @@
-//! "[Player] manifests the top N cards of [their] library" (CR 701.40).
+//! "[Player] manifests the top N cards of [their] library" (CR 701.40) and
+//! "[Player] manifests dread" (CR 701.62).
 //! The cards are bound without being shown to anyone and put onto the
 //! battlefield face down one at a time under the manifesting player's
 //! control (CR 701.40a, 701.40e). Cloak and any other player, zone or count
@@ -84,6 +85,94 @@ pub(super) fn lower(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction,
                     },
                 })),
             }),
+        },
+        source_block: cx.source_block,
+    })
+}
+
+/// CR 701.62a-b: you, or the controller of the one creature an earlier
+/// step targeted, look at the top two cards of their library, put exactly
+/// one onto the battlefield face down when any can be, and put the rest of
+/// those cards still there into their graveyard. The action completes even
+/// when nothing was manifested.
+pub(super) fn dread(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failure> {
+    use kir::{ChoiceBy, ChoiceDomain, Domain, Node};
+    uncounted(cx)?;
+    let ast::Effect::ManifestDread(dread) = s else {
+        return Err(step("manifest-dread", "unlowered"));
+    };
+    reads_only(s, &["who"])?;
+    let participant = match dread.who.as_ref() {
+        ast::PlayerRef::You(_) => Ref::controller(cx.context),
+        who @ ast::PlayerRef::Controller(_) => match pilot_player(cx, who)? {
+            PlayerExpr::ControllerOf {
+                object: object @ Ref::Target { .. },
+            } => object,
+            _ => return Err(step("manifest-dread", "who")),
+        },
+        _ => return Err(step("manifest-dread", "who")),
+    };
+    let actor = cx.vars.bind();
+    let pool = cx.vars.bind();
+    let chosen = cx.vars.bind();
+    let member = cx.vars.bind();
+    let player = PlayerExpr::Is {
+        who: Ref::BoundVar { id: actor.id() },
+    };
+    let revealed = |var| SetExpr::Revealed {
+        var,
+        filter: kir::Pred(vec![]),
+        except: None,
+    };
+    let entry = Node::ForEach {
+        var: member.id(),
+        over: Domain::Objects {
+            set: revealed(chosen.id()),
+        },
+        body: Box::new(Node::Do(Verb::Move {
+            what: SetExpr::One {
+                object: Ref::BoundVar { id: member.id() },
+            },
+            to: Destination::Battlefield {
+                controller: player.clone(),
+                tapped: false,
+                counters: vec![],
+                face_down: true,
+            },
+        })),
+    };
+    let look = Node::Inspect {
+        var: pool.id(),
+        viewer: player.clone(),
+        source: kir::InspectSource::LibraryTop {
+            player: player.clone(),
+            count: 2,
+            until: None,
+        },
+        visibility: kir::InspectVisibility::Private,
+        body: Box::new(Node::Seq(vec![
+            Node::Choose {
+                var: chosen.id(),
+                chooser: ChoiceBy::decision(player),
+                domain: ChoiceDomain::Objects {
+                    set: revealed(pool.id()),
+                    minimum: Amount::fixed(1),
+                    maximum: Amount::fixed(1),
+                },
+                body: Box::new(entry),
+            },
+            Node::Do(Verb::Move {
+                what: revealed(pool.id()),
+                to: Destination::OwnerGraveyard,
+            }),
+        ])),
+    };
+    Ok(Instruction::Kernel {
+        node: Node::Perform {
+            actor: actor.id(),
+            participant,
+            action: kir::KeywordAction::ManifestDread,
+            body: Box::new(look),
         },
         source_block: cx.source_block,
     })
