@@ -1444,11 +1444,14 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 205.3d, 205.3m: at least one member shares a creature subtype\nwith the object being tested.",
+            "description": "At least one member has a value in common with the candidate.",
             "properties": {
               "atom": {
-                "const": "shares_creature_type_with",
+                "const": "shares_value",
                 "type": "string"
+              },
+              "characteristic": {
+                "$ref": "#/definitions/SharedCharacteristic"
               },
               "set": {
                 "$ref": "#/definitions/SetExpr"
@@ -1456,6 +1459,7 @@
             },
             "required": [
               "atom",
+              "characteristic",
               "set"
             ],
             "type": "object"
@@ -4114,6 +4118,15 @@
           }
         ]
       },
+      "SharedCharacteristic": {
+        "description": "Overlap of current values (CR 201.2a, 205.3m, 105.2c).",
+        "enum": [
+          "name",
+          "creature_type",
+          "color"
+        ],
+        "type": "string"
+      },
       "Stat": {
         "enum": [
           "power",
@@ -5683,11 +5696,14 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 205.3d, 205.3m: at least one member shares a creature subtype\nwith the object being tested.",
+            "description": "At least one member has a value in common with the candidate.",
             "properties": {
               "atom": {
-                "const": "shares_creature_type_with",
+                "const": "shares_value",
                 "type": "string"
+              },
+              "characteristic": {
+                "$ref": "#/definitions/SharedCharacteristic"
               },
               "set": {
                 "$ref": "#/definitions/SetExpr"
@@ -5695,6 +5711,7 @@
             },
             "required": [
               "atom",
+              "characteristic",
               "set"
             ],
             "type": "object"
@@ -13817,6 +13834,24 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 121.6, 614.11: one draw, including a child of a replaced draw.",
+            "properties": {
+              "event": {
+                "const": "draw_card",
+                "type": "string"
+              },
+              "except_first_in_draw_step": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "event",
+              "except_first_in_draw_step"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "One draw the controller would attempt when their library is empty.",
             "properties": {
               "event": {
@@ -13831,15 +13866,19 @@
           },
           {
             "additionalProperties": false,
-            "description": "Positive life a single source would cause the controller to gain.",
+            "description": "CR 119.10: positive life one source would cause the player to gain.",
             "properties": {
               "event": {
                 "const": "gain_life",
                 "type": "string"
+              },
+              "player": {
+                "$ref": "#/definitions/PlayerExpr"
               }
             },
             "required": [
-              "event"
+              "event",
+              "player"
             ],
             "type": "object"
           },
@@ -13968,7 +14007,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "Skip the individual draw that would otherwise be attempted.",
+            "description": "CR 614.1a, 614.10, 119.10: the event is replaced by nothing.",
             "properties": {
               "operation": {
                 "const": "skip",
@@ -14879,6 +14918,15 @@
             "type": "object"
           }
         ]
+      },
+      "SharedCharacteristic": {
+        "description": "Overlap of current values (CR 201.2a, 205.3m, 105.2c).",
+        "enum": [
+          "name",
+          "creature_type",
+          "color"
+        ],
+        "type": "string"
       },
       "SourceLabels": {
         "additionalProperties": false,
@@ -19194,11 +19242,14 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 205.3d, 205.3m: at least one member shares a creature subtype\nwith the object being tested.",
+            "description": "At least one member has a value in common with the candidate.",
             "properties": {
               "atom": {
-                "const": "shares_creature_type_with",
+                "const": "shares_value",
                 "type": "string"
+              },
+              "characteristic": {
+                "$ref": "#/definitions/SharedCharacteristic"
               },
               "set": {
                 "$ref": "#/definitions/SetExpr"
@@ -19206,6 +19257,7 @@
             },
             "required": [
               "atom",
+              "characteristic",
               "set"
             ],
             "type": "object"
@@ -21929,6 +21981,15 @@
           }
         ]
       },
+      "SharedCharacteristic": {
+        "description": "Overlap of current values (CR 201.2a, 205.3m, 105.2c).",
+        "enum": [
+          "name",
+          "creature_type",
+          "color"
+        ],
+        "type": "string"
+      },
       "Stat": {
         "enum": [
           "power",
@@ -23704,11 +23765,14 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 205.3d, 205.3m: at least one member shares a creature subtype\nwith the object being tested.",
+            "description": "At least one member has a value in common with the candidate.",
             "properties": {
               "atom": {
-                "const": "shares_creature_type_with",
+                "const": "shares_value",
                 "type": "string"
+              },
+              "characteristic": {
+                "$ref": "#/definitions/SharedCharacteristic"
               },
               "set": {
                 "$ref": "#/definitions/SetExpr"
@@ -23716,6 +23780,7 @@
             },
             "required": [
               "atom",
+              "characteristic",
               "set"
             ],
             "type": "object"
@@ -33122,6 +33187,24 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 121.6, 614.11: one draw, including a child of a replaced draw.",
+            "properties": {
+              "event": {
+                "const": "draw_card",
+                "type": "string"
+              },
+              "except_first_in_draw_step": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "event",
+              "except_first_in_draw_step"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "One draw the controller would attempt when their library is empty.",
             "properties": {
               "event": {
@@ -33136,15 +33219,19 @@
           },
           {
             "additionalProperties": false,
-            "description": "Positive life a single source would cause the controller to gain.",
+            "description": "CR 119.10: positive life one source would cause the player to gain.",
             "properties": {
               "event": {
                 "const": "gain_life",
                 "type": "string"
+              },
+              "player": {
+                "$ref": "#/definitions/PlayerExpr"
               }
             },
             "required": [
-              "event"
+              "event",
+              "player"
             ],
             "type": "object"
           },
@@ -33273,7 +33360,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "Skip the individual draw that would otherwise be attempted.",
+            "description": "CR 614.1a, 614.10, 119.10: the event is replaced by nothing.",
             "properties": {
               "operation": {
                 "const": "skip",
@@ -35471,6 +35558,15 @@
             "type": "object"
           }
         ]
+      },
+      "SharedCharacteristic": {
+        "description": "Overlap of current values (CR 201.2a, 205.3m, 105.2c).",
+        "enum": [
+          "name",
+          "creature_type",
+          "color"
+        ],
+        "type": "string"
       },
       "Slot": {
         "additionalProperties": false,
@@ -42860,11 +42956,14 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 205.3d, 205.3m: at least one member shares a creature subtype\nwith the object being tested.",
+            "description": "At least one member has a value in common with the candidate.",
             "properties": {
               "atom": {
-                "const": "shares_creature_type_with",
+                "const": "shares_value",
                 "type": "string"
+              },
+              "characteristic": {
+                "$ref": "#/definitions/SharedCharacteristic"
               },
               "set": {
                 "$ref": "#/definitions/SetExpr"
@@ -42872,6 +42971,7 @@
             },
             "required": [
               "atom",
+              "characteristic",
               "set"
             ],
             "type": "object"
@@ -52359,6 +52459,24 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 121.6, 614.11: one draw, including a child of a replaced draw.",
+            "properties": {
+              "event": {
+                "const": "draw_card",
+                "type": "string"
+              },
+              "except_first_in_draw_step": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "event",
+              "except_first_in_draw_step"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "One draw the controller would attempt when their library is empty.",
             "properties": {
               "event": {
@@ -52373,15 +52491,19 @@
           },
           {
             "additionalProperties": false,
-            "description": "Positive life a single source would cause the controller to gain.",
+            "description": "CR 119.10: positive life one source would cause the player to gain.",
             "properties": {
               "event": {
                 "const": "gain_life",
                 "type": "string"
+              },
+              "player": {
+                "$ref": "#/definitions/PlayerExpr"
               }
             },
             "required": [
-              "event"
+              "event",
+              "player"
             ],
             "type": "object"
           },
@@ -52510,7 +52632,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "Skip the individual draw that would otherwise be attempted.",
+            "description": "CR 614.1a, 614.10, 119.10: the event is replaced by nothing.",
             "properties": {
               "operation": {
                 "const": "skip",
@@ -54674,6 +54796,15 @@
             "type": "object"
           }
         ]
+      },
+      "SharedCharacteristic": {
+        "description": "Overlap of current values (CR 201.2a, 205.3m, 105.2c).",
+        "enum": [
+          "name",
+          "creature_type",
+          "color"
+        ],
+        "type": "string"
       },
       "Slot": {
         "additionalProperties": false,

@@ -11,6 +11,17 @@ pub enum Cmp {
     Exactly,
 }
 
+/// Overlap of current values (CR 201.2a, 205.3m, 105.2c).
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum SharedCharacteristic {
+    Name,
+    CreatureType,
+    Color,
+}
+
 /// One conjunct of an object predicate. Card types, supertypes and subtypes
 /// are the object's current ones (CR 205, 613.1d); colors are current colors
 /// (CR 105, 613.1e); power, toughness and keywords are fully derived
@@ -86,9 +97,9 @@ pub enum Atom {
     CommanderOf {
         player: PlayerExpr,
     },
-    /// CR 205.3d, 205.3m: at least one member shares a creature subtype
-    /// with the object being tested.
-    SharesCreatureTypeWith {
+    /// At least one member has a value in common with the candidate.
+    SharesValue {
+        characteristic: SharedCharacteristic,
         set: SetExpr,
     },
     Designated {
@@ -160,6 +171,17 @@ pub enum Atom {
 }
 
 impl Atom {
+    /// CR 607.2a: comparison with any member of this source's linked exile.
+    pub fn shares_linked_name(&self) -> bool {
+        matches!(
+            self,
+            Atom::SharesValue {
+                characteristic: SharedCharacteristic::Name,
+                set: SetExpr::LinkedExile {}
+            }
+        )
+    }
+
     /// CR 110.4a: "a permanent card" is an artifact, battle, creature,
     /// enchantment, land, or planeswalker card. Battle cards are rejected at
     /// admission (see [`crate::CardKind`]), so these five are complete. Every

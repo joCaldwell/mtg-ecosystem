@@ -600,7 +600,8 @@ fn static_interference(
                 QuantityEvent::ProduceMana => true,
                 QuantityEvent::DrawCards { .. }
                 | QuantityEvent::DrawFromEmptyLibrary
-                | QuantityEvent::GainLife
+                | QuantityEvent::DrawCard { .. }
+                | QuantityEvent::GainLife { .. }
                 | QuantityEvent::CreateTokens { .. }
                 | QuantityEvent::PutCounters { .. } => false,
             },

@@ -14,12 +14,11 @@ const TARGETS: { to: Destination; label: string }[] = [
 /** A zone's cards in the shared zone view, with the library's positions and
  * the selection's moves. The library opens here only to search it; looking
  * at its top cards is LibraryLook. */
-export function ZoneViewer({ zone, order, card, selected, playing, onSelect, onMove, onClose }: {
+export function ZoneViewer({ zone, order, card, selected, onSelect, onMove, onClose }: {
   zone: Zone;
   order: readonly string[];
   card: (id: string) => PlayCard;
   selected: readonly string[];
-  playing: boolean;
   onSelect: (ids: string[]) => void;
   onMove: (ids: string[], to: Destination, index?: number) => void;
   onClose: () => void;
@@ -28,19 +27,17 @@ export function ZoneViewer({ zone, order, card, selected, playing, onSelect, onM
   // Graveyard and exile read newest first.
   const cards = (library ? order : [...order].reverse()).map(card);
   const chosen = order.filter((id) => selected.includes(id));
-  const moving = !chosen.length || !playing;
+  const moving = !chosen.length;
   return (
     <PlayZoneView label={ZONE_LABELS[zone]} cards={cards} zone={zone} pile={zone} search={library || undefined}
       caption={library ? (shown) => {
         const position = order.indexOf(shown.id);
         return <span className={styles.caption}>
           <span className={styles.position}>{position + 1}</span>
-          {playing && <>
-            <button type="button" className={styles.reorder} aria-label={`Move ${shown.face.name} up`}
-              disabled={position === 0} onClick={() => onMove([shown.id], "library", position - 1)}>↑</button>
-            <button type="button" className={styles.reorder} aria-label={`Move ${shown.face.name} down`}
-              disabled={position === order.length - 1} onClick={() => onMove([shown.id], "library", position + 1)}>↓</button>
-          </>}
+          <button type="button" className={styles.reorder} aria-label={`Move ${shown.face.name} up`}
+            disabled={position === 0} onClick={() => onMove([shown.id], "library", position - 1)}>↑</button>
+          <button type="button" className={styles.reorder} aria-label={`Move ${shown.face.name} down`}
+            disabled={position === order.length - 1} onClick={() => onMove([shown.id], "library", position + 1)}>↓</button>
         </span>;
       } : undefined}
       footer={cards.length ? (shown) => {

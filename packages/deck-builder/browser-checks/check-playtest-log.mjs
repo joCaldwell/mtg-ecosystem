@@ -56,7 +56,7 @@ async function opponentTurn(spells, attack = false) {
   await play(LAND, 1);
   for (let i = 0; i < spells; i++) await play(LAND, 1, true);
   const creature = attack && f().zones.battlefield.find((id) => f().objects[id].controller === 1 && CREATURE.test(typeOf(id)) && f().objects[id].entered?.turn !== f().turn);
-  if (creature) { await act({ type: 'phase', phase: 'combat' }); await act({ type: 'attack', ids: [creature], defender: 0 }); await act({ type: 'combat-damage' }); }
+  if (creature) { await act({ type: 'phase', phase: 'combat' }); await act({ type: 'attack', ids: [creature], defender: 0 }); }
 }
 
 // Three turns: an opening with two mulligans, an opponent playing a deck.
@@ -84,7 +84,6 @@ await untilYou();
 await turn();
 await act({ type: 'phase', phase: 'combat' });
 await act({ type: 'attack', ids: [attacker], defender: 2 });
-await act({ type: 'combat-damage' });
 await act({ type: 'phase', phase: 'main2' });
 for (let i = 0; i < 9; i++) await act({ type: 'draw', count: 1 });
 await play(LAND);
@@ -140,7 +139,6 @@ await act({ type: 'counter', ids: [third], name: 'p1p1', delta: 2 });
 await act({ type: 'phase', phase: 'combat' });
 await act({ type: 'attack', ids: [attacker], defender: 3 });
 await act({ type: 'attack', ids: [second], defender: 2 });
-await act({ type: 'combat-damage' });
 await act({ type: 'phase', phase: 'main2' });
 await artifact();
 await act({ type: 'mill', count: 3 });

@@ -207,4 +207,13 @@ both("a reread that overtakes an action's answer never shows the action twice", 
   await respond("act");
   assert.deepEqual(moved((await done)!), ["c2"]);
   assert.deepEqual(moved(tab.state.view), ["c2"]);
+  // A reread served before the next selection must not report that it failed.
+  void tab.reload();
+  await commit("get");
+  const selection = tab.act({ type: "bottom", ids: ["c1"] });
+  await commit("act");
+  await respond("get");
+  await respond("act");
+  await selection;
+  assert.equal(tab.state.landed, null);
 });
