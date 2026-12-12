@@ -1725,7 +1725,8 @@ fn admit_shape(d: &Definition, source: Option<&serde_json::Value>) -> Result<(),
         return Err("definition layout disagrees with its printed source".into());
     }
     let Some(back) = &d.back_face else {
-        if d.characteristics.front_face_mana_value.is_some() || adventure_subtype(d) {
+        if d.aftermath || d.characteristics.front_face_mana_value.is_some() || adventure_subtype(d)
+        {
             return Err("single-face definition has two-part characteristics".into());
         }
         return validate_face(d, source);
@@ -1745,6 +1746,12 @@ fn admit_shape(d: &Definition, source: Option<&serde_json::Value>) -> Result<(),
         })
         .transpose()
         .map_err(|e| e.to_string())?;
+    // CR 702.127a: at most one half of a split spell has aftermath.
+    if (d.aftermath && back.aftermath)
+        || (layout != FaceLayout::Split && (d.aftermath || back.aftermath))
+    {
+        return Err("aftermath requires a single marked split half".into());
+    }
     if !back.layout.is_single()
         || back.back_face.is_some()
         || back.oracle_id != d.oracle_id
@@ -1820,14 +1827,11 @@ fn admit_shape(d: &Definition, source: Option<&serde_json::Value>) -> Result<(),
                 && back.keywords.is_empty()
         }
         // CR 709.3–4: both parts must be complete spell programs.
-        // Permanent splits, fused casts and Aftermath each need distinct rules.
+        // Permanent splits and fused casts each need distinct rules.
         FaceLayout::Split => {
             let unsupported_keyword = source
                 .and_then(|source| source["keywords"].as_array())
-                .is_some_and(|ks| {
-                    ks.iter()
-                        .any(|k| matches!(k.as_str(), Some("Fuse" | "Aftermath")))
-                });
+                .is_some_and(|ks| ks.iter().any(|k| k == "Fuse"));
             !unsupported_keyword
                 && [d, back].iter().all(|half| {
                     !permanent(half)
