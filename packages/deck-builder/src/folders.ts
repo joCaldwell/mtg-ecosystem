@@ -11,6 +11,9 @@ const layout = z.object({
     id: z.string().uuid(), name: z.string().trim().min(1).max(60), collapsed: z.boolean(), decks: ids,
   })),
   loose: ids,
+  grouping: z.enum(["lifecycle", "folders", "none"]),
+  collapsed_lifecycles: z.array(z.enum(["paper", "theorycrafted", "archived"])),
+  created_folder: z.boolean(),
 });
 type Layout = z.infer<typeof layout>;
 
@@ -18,7 +21,9 @@ type Layout = z.infer<typeof layout>;
 export function deckLayout(db: Database, actor: Actor): Layout {
   requireUi(actor, "view deck folders");
   const value = getSetting(db, actor, "deck_layout");
-  return value ? JSON.parse(value) : { revision: 0, folders: [], loose: [] };
+  const saved = value ? JSON.parse(value) : { revision: 0, folders: [], loose: [] };
+  const filed = saved.folders.length > 0;
+  return { grouping: filed ? "folders" : "lifecycle", collapsed_lifecycles: ["archived"], created_folder: filed, ...saved };
 }
 
 export function saveDeckLayout(db: Database, actor: Actor, input: unknown): Layout {

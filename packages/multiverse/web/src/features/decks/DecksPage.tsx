@@ -56,8 +56,9 @@ function RosterCard({ deck, fork, playable, onAction }: { deck: DeckSummary; for
 
 /** The roster line after the identity, shared with the phone's roster. */
 export function RosterFacts({ deck, playable }: { deck: DeckSummary; playable: boolean }) {
+  const { layout } = useFolders();
   return <>
-    <span data-wide>{DECK_CATEGORY_LABELS[deck.category]}</span>
+    {layout.grouping !== "lifecycle" && <span data-wide>{DECK_CATEGORY_LABELS[deck.category]}</span>}
     {playable && <Text tone="add" size="sm" title="Live games admit every card in this deck">Playable now</Text>}
     {deck.card_count !== 100 && <Text tone="warn" size="sm">{deck.card_count} of 100</Text>}
     {deck.visibility !== "private" && <span data-end role="img" aria-label={VISIBILITY_LABEL[deck.visibility]} title={VISIBILITY_LABEL[deck.visibility]}><Icon name={VISIBILITY_ICON[deck.visibility]} size={14} /></span>}
@@ -81,7 +82,7 @@ export function DecksPage() {
       header={
         <PageHeader hideTitle
           title="My decks"
-          meta={rows.length > 0 ? <DeckFilters {...filters} /> : undefined}
+          meta={rows.length || layout.folders.length ? <DeckFilters {...filters} /> : undefined}
           actions={
             <Row gap={4} wrap><Button variant={rows.length ? "primary" : "default"} icon={<Icon name="plus" />} onClick={() => setCreating(true)} aria-haspopup="dialog">New deck</Button>
             <Button icon={<Icon name="import" />} onClick={() => setImporting(true)} aria-haspopup="dialog">Import deck</Button>
