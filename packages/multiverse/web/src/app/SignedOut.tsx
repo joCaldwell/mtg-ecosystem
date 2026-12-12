@@ -1,6 +1,6 @@
-import { lazy, Suspense, useEffect, useSyncExternalStore } from "react";
+import { lazy, Suspense, useSyncExternalStore } from "react";
 import { HomeLanding } from "../features/home/HomeLanding.tsx";
-import { Button, Icon } from "../ui/index.ts";
+import { ButtonLink, Icon } from "../ui/index.ts";
 import { BrandMark } from "./BrandMark.tsx";
 import { href, parseRoute, requestSignIn, SIGN_IN, signInRequest } from "./routes.ts";
 import sidebar from "./Sidebar.module.css";
@@ -9,17 +9,14 @@ import { useWindowScroll } from "./windowScroll.ts";
 
 const SignInDialog = lazy(() => import("../features/auth/SignInDialog.tsx").then(m => ({ default: m.SignInDialog })));
 
-/** The site before sign-in: the signed-in frame with only what a visitor can
- *  use, and Home's landing in it. A page that needs an account keeps its
- *  address and opens the sign-in pop-up over Home, so sign-in returns there;
- *  so does a returning provider error or an agent's OAuth request (`sig`).
- *  Narrow screens scroll the window, as the tablet frame does. */
+/** Direct links keep their destination while the visitor signs in. */
 export function SignedOut() {
   useWindowScroll();
-  useEffect(() => {
-    const query = new URLSearchParams(location.search);
-    if (parseRoute(location.pathname, location.search).page !== "home" || query.has("sig") || query.has("error")) requestSignIn();
-  }, []);
+  const query = new URLSearchParams(location.search);
+  const { page } = parseRoute(location.pathname, location.search);
+  if (page !== "home" || query.has("sig") || query.has("error")) {
+    return <SignInDialog key={page} page={page} />;
+  }
   return <div className={styles.shell}>
     <aside className={`${sidebar.sidebar} ${styles.side}`} aria-label="Sidebar">
       <div className={`${sidebar.brand} ${styles.brand}`}>
@@ -30,7 +27,7 @@ export function SignedOut() {
         <a href={href({ page: "browse" })} className={styles.browse}><Icon name="globe" /><span className={sidebar.label}>Browse</span></a>
         <button type="button" aria-haspopup="dialog" onClick={() => requestSignIn("Sign in to play")}><Icon name="play" /><span className={sidebar.label}>Play</span></button>
       </nav>
-      <div className={styles.foot}><Button aria-haspopup="dialog" onClick={() => requestSignIn()}>Sign in</Button></div>
+      <div className={styles.foot}><ButtonLink href={href({ page: "login" })}>Sign in</ButtonLink></div>
     </aside>
     <main id="main-content" tabIndex={-1} aria-label="Multiverse" className={styles.main}><HomeLanding /></main>
   </div>;

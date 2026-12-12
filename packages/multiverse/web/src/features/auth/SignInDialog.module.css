@@ -1,5 +1,107 @@
-.providers { display: grid; gap: var(--s-3); }
-.providers > button { inline-size: 100%; }
-/* Inline sentence links keep natural wrapping, not control heights. */
-.legal { line-height: var(--leading); }
-.legal a { text-decoration: underline; text-underline-offset: var(--s-1); }
+.page {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  grid-template-rows: 1fr auto 1fr;
+  gap: var(--s-8);
+  align-items: center;
+  min-height: 100dvh;
+  padding: clamp(var(--s-7), 5vw, calc(2 * var(--s-9)));
+  background: var(--bg);
+}
+.art, .page::before {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 30% 30%;
+  z-index: -2;
+}
+.page::before {
+  content: "";
+  z-index: -1;
+  background: linear-gradient(90deg, transparent 25%, var(--art-caption-scrim)),
+    linear-gradient(0deg, var(--art-overlay-text), transparent 30%, transparent 74%, var(--art-caption-scrim));
+}
+.brand, .credit, .controls { display: flex; align-items: center; }
+.brand {
+  align-self: start;
+  justify-self: start;
+  gap: var(--s-5);
+  font: var(--weight-heading) var(--text-2xl)/1 var(--font-heading);
+  color: var(--text);
+}
+.credit {
+  align-self: end;
+  gap: var(--s-7);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+.credit strong { display: block; font: var(--weight-heading) var(--text-2xl)/1.2 var(--font-heading); }
+.controls { gap: var(--s-2); }
+.controls button {
+  background: var(--glass);
+  backdrop-filter: var(--glass-filter);
+  color: var(--text);
+  border-radius: var(--r-pill);
+}
+.controls button:first-child svg { transform: rotate(90deg); }
+.controls button:last-child svg { transform: rotate(-90deg); }
+.panel {
+  justify-self: end;
+  width: min(100%, calc(var(--panel-w) + var(--s-9)));
+  margin-right: 4vw;
+  padding: clamp(var(--s-7), 4vw, var(--s-9));
+  border-radius: var(--r-toast);
+  background: linear-gradient(140deg, var(--glass), var(--glass-solid)), var(--art-overlay-top);
+  backdrop-filter: var(--glass-filter);
+  box-shadow: var(--glass-edge);
+  --muted: var(--text-soft);
+  --button-bg: var(--glass-rule);
+  --button-bg-hover: color-mix(in srgb, var(--text) 22%, transparent);
+}
+.heading {
+  display: block;
+  text-align: center;
+  text-wrap: balance;
+  font: var(--weight-heading) var(--text-3xl)/1.05 var(--font-heading);
+  letter-spacing: var(--tracking-heading);
+  color: var(--text);
+}
+.panel .heading { font-size: clamp(var(--text-3xl), 4vw, var(--s-9)); }
+.heading img { display: block; height: var(--s-8); margin: 0 auto var(--s-7); }
+.form, .providers { display: grid; gap: var(--s-7); }
+.form { margin-top: var(--s-5); }
+.prompt, .legal { text-align: center; text-wrap: balance; line-height: var(--leading); }
+.prompt { color: var(--text-soft); }
+.prompt button { font-weight: var(--weight-button); color: var(--text); }
+.prompt button, .legal a { text-decoration: underline; text-underline-offset: var(--s-1); }
+.providers { gap: var(--s-5); --action: var(--on); --action-hover: var(--on-hover); --action-ink: var(--on-ink); }
+.providers > button { justify-content: center; gap: var(--s-5); }
+.legal a { color: var(--text-soft); }
+
+/* Keep the native dialog's focus and dismissal behavior, centered over the current page. */
+dialog[open]:modal:has(.modal) {
+  margin: auto;
+  max-height: calc(100dvh - var(--s-8));
+  max-width: calc(var(--panel-w) + var(--s-9));
+  background: var(--surface);
+  --button-bg: var(--raised);
+}
+dialog:has(.modal)::backdrop { backdrop-filter: blur(var(--s-2)); }
+dialog:has(.modal) h2 { padding: var(--s-5) var(--s-4) 0 0; }
+dialog:has(.modal) h2 + button { position: absolute; top: var(--s-5); right: var(--s-5); }
+dialog .modal { padding: 0 var(--s-8) var(--s-8); }
+@media (max-width: 719px) {
+  .page { padding: var(--s-6); gap: var(--s-7); grid-template-rows: minmax(20svh, 1fr) auto minmax(auto, 0.6fr); }
+  .art { height: 70%; object-position: 38% top; }
+  .page::before { background: linear-gradient(0deg, var(--bg) 30%, transparent 72%, var(--art-caption-scrim)); }
+  .panel { justify-self: center; margin: 0; padding: var(--s-8) var(--s-6); }
+  .brand { justify-self: end; }
+  .credit { gap: var(--s-4); justify-content: space-between; }
+  .credit strong { font-size: var(--text-lg); }
+  dialog .modal { padding-inline: var(--s-6); }
+  .heading { font-size: var(--text-2xl); }
+  .form { gap: var(--s-6); }
+}
