@@ -1,6 +1,8 @@
 import { coinPromptInterrupts, type QueuedCoin } from '../../presentation/coin-feed.ts';
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { CountPrompt, effectBoard, HotkeySheet, panelNames, PlayEffects, PlayLog, PlayManaChooser, type PlayManaChoice, PlayManaSymbol, poolHeld, PlayTable, PlayZoneView, TableAction, TableActionChip, TableActionFind, TableActionNote, TableActions, TableKeep, TableMenu, TableMulligan, TableSetAside, useSpaceAction, type PlayAdapter, type PlayBadge, type PlayCard, type PlayEffect, type PlayMenuItem, type PlayPlace, type PlayMenuTarget, type PlayRows, type PlaySettings, type PlayTableModel, type TableMenuItem } from '@multiverse/game-ui';
+import type { CheckDraft } from '../../session/controller.ts';
+import { useDraftCheck } from '../decisions/useDraftCheck.ts';
 import { bindingKey, type DecisionCompletion, type DecisionRequest, type Label, type Option } from '../../decisions/controls.ts';
 import { adviceAt, autoPayState, costText, fillPlan, finishAnswer, loadAdvice, onlySpend, paymentSources, paymentStack, poolText, preview, productions, rankOutputs, startAutoPay, type AdviceRead, type Advise, type AutoPayRun, type Pilot, type Production } from '../../decisions/payment.ts';
 import { PaymentStrip } from './PaymentStrip.tsx';
@@ -41,7 +43,7 @@ const NONE: ReadonlySet<string> = new Set();
 const NO_PRINTED: ReadonlyMap<string, PrintedSource> = new Map();
 
 export function LivePlayTable({ model, view, draft, request, enabled, onIntent, status, command, stops, onStopsChange, rules = NO_RULES, onRulesChange,
-  manaWarning, onManaWarningChange, moveSound = false, onMoveSoundChange, effectsAuto = true, onEffectsAutoChange, effectMarks = false, onEffectMarksChange, rows = 'auto', onRowsChange, cardMarks = true, onCardMarksChange, textCards = false, onTextCardsChange, log, printed = NO_PRINTED, coin, coinSources, onCoinDone, advise, pilot, back, menu = [], menuNote, over = null }: {
+  manaWarning, onManaWarningChange, moveSound = false, onMoveSoundChange, effectsAuto = true, onEffectsAutoChange, effectMarks = false, onEffectMarksChange, rows = 'auto', onRowsChange, cardMarks = true, onCardMarksChange, textCards = false, onTextCardsChange, log, printed = NO_PRINTED, coin, coinSources, onCoinDone, checkDraft, advise, pilot, back, menu = [], menuNote, over = null }: {
   readonly model: LiveTableModel;
   readonly view: View;
   /** The decision captured with its command context; see LiveDecisionDraft. */
@@ -90,6 +92,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   readonly coin?: QueuedCoin | undefined;
   readonly coinSources?: ReadonlyMap<string, PrintedSource> | undefined;
   readonly onCoinDone?: (id: number) => void;
+  readonly checkDraft: CheckDraft;
   /** Core's payment advice for the current decision; none means manual payment only. */
   readonly advise?: Advise | undefined;
   /** The host's autopilot for this seat: pass stops and auto-pay. */
@@ -211,8 +214,14 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const passKey = asked ? `${asked.player}:${asked.token}` : '';
   // An empty combat declaration the client makes for the player (nothing
   // can attack or block, no combat stop, or a turn-long yield).
-  const declareWhy = request && request.player === view.viewer && moment
+  const skip = request && request.player === view.viewer && moment
     ? declareNothing(request, stops, yields.filter((y) => yieldHolds(y, moment, ruleList)), latched.current.has(requestKey)) : null;
+  const weighted = request?.shape.shape === 'pick' && request.shape.rules.some(rule => rule.rule === 'maximize');
+  const declaration = useDraftCheck(checkDraft, binding,
+    current && (pairing?.role === 'attack' || pairing?.role === 'block') && (!skip || weighted)
+      ? { answer: 'pick', picks: state.picks.map(row => [...row]) } : null);
+  // A turn yield cannot skip a required attack. Only the exact empty draft's verdict can permit it.
+  const declareWhy = weighted && (!current || declaration.blocked || state.picks.some(row => row.length)) ? null : skip;
   // What the client answers is judged on the latest decision, so the row
   // never shows it, even before its draft is current or while the answer is
   // in flight; it is sent once per token, once the draft is current.
@@ -714,7 +723,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     if (pick && asked.reason.reason === 'opening_hand') return openingRow(asked.reason, pick);
     if (pick && openingAction) return openingActionRow(pick);
     if (!pick) return { title, note: instruction, actions: [], busy: !current,
-      form: <LiveDecision draft={draft} request={request} labels={labels} enabled={enabled} media={media} onIntent={onIntent} /> };
+      form: <LiveDecision checkDraft={checkDraft} draft={draft} request={request} labels={labels} enabled={enabled} media={media} onIntent={onIntent} /> };
     const focusId = state.focus;
     const focused = focusId ? offered(focusId) : null;
     const picked = (option: TableOption) => state.picks[option.slot]?.includes(option.index) ?? false;
@@ -811,7 +820,9 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   function pairRow(): Row | null {
     if (!pairing || !asked) return null;
     const armed = state.armed !== null ? pairing.slots[state.armed] ?? null : null;
-    const error = tableDraftError(asked, state.picks);
+    const error = tableDraftError(asked, state.picks) ?? (declaration.retry ? 'Could not check this choice.'
+      : declaration.result?.admissible === false ? 'Choose a declaration that satisfies the most requirements.' : null);
+    const blocked = !current || declaration.blocked || !!error;
     const pairs = draftedPairs(pairing, state.picks);
     const words = PAIR_WORDS[pairing.role];
     const set = (next: TableDraft | null, armedSlot: number | null) => { if (next) setLocal({ ...state, picks: next, armed: armedSlot }); };
@@ -827,11 +838,13 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       }))),
       ...(armed ? [{ id: 'done', label: 'Done', onSelect: () => setLocal({ ...state, armed: null }) }] : []),
       { id: 'clear', label: 'Clear', disabled: !current || !pairs.length, onSelect: () => setLocal({ ...state, picks: emptyTableDraft(asked), armed: null }) },
-      { id: 'confirm', label: pairs.length ? 'Confirm' : words.none, disabled: !current || error !== null, ...(error ? { title: error } : {}), onSelect: () => send(state.picks) },
+      ...(declaration.retry ? [{ id: 'retry', label: 'Retry check', onSelect: declaration.retry }] : []),
+      { id: 'confirm', label: pairs.length ? 'Confirm' : words.none, disabled: blocked,
+        title: error ?? (declaration.pending ? 'Checking declaration…' : 'Confirm declaration'), onSelect: () => { if (!blocked) send(state.picks); } },
     ];
     const count = pairs.length ? `${pairs.length} ${pairs.length === 1 ? words.one : words.many}` : null;
     return { title: decisionTitle(asked), note: armed ? `${words.subject} with ${armed.subject.label}` : count ?? instruction(),
-      about: instruction(), alert: pairs.length ? error : null, actions, primary: error === null ? 'confirm' : null, busy: !current };
+      about: instruction(), alert: error, actions, primary: blocked ? null : 'confirm', busy: !current };
   }
   /** Spending from the pool after production. */
   function payRow(title: string, instruction: string | null): Row | null {
@@ -843,7 +856,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       : advised && pilot ? [{ id: 'pay', label: 'Pay', onSelect: () => runPlan(advised, false) }] : [];
     return { title, note: payLine(shape.cost, shape.pool), about: instruction, alert: attention, actions,
       primary: actions[0]?.id ?? null, busy: !ready,
-      form: only ? null : <LiveDecision draft={draft} request={request} labels={labels} enabled={ready} media={media} onIntent={onIntent} /> };
+      form: only ? null : <LiveDecision checkDraft={checkDraft} draft={draft} request={request} labels={labels} enabled={ready} media={media} onIntent={onIntent} /> };
   }
   function payLine(cost: Payment['cost'], pool: Parameters<typeof poolText>[0]): string {
     return `${costText(cost)}; pool ${poolText(pool)}`;

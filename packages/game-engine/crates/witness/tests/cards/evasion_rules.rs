@@ -181,9 +181,17 @@ fn blocker_filters_counts_and_combat_damage_assignment() {
             power: 6.into(),
         },
     );
-    assert!(
-        matches!(&d.shape, Shape::CombatDistribute { groups, lethal } if groups.len() == 2 && lethal.len() == 2)
-    );
+    let Shape::CombatDistribute {
+        default_amounts, ..
+    } = &d.shape
+    else {
+        panic!()
+    };
+    let default = Answer::Distribute {
+        amounts: default_amounts.clone(),
+    };
+    assert_eq!(d.shape.gates_met(&default), [true, true]);
+    assert!(d.shape.check(&default).is_ok());
     let labels = crate::checked_decision_labels(&g, &d)
         .decision_context
         .unwrap()
@@ -208,6 +216,8 @@ fn blocker_filters_counts_and_combat_damage_assignment() {
     let dist = |a: [i64; 4]| Answer::Distribute {
         amounts: a.into_iter().map(Quantity::from).collect(),
     };
+    assert_eq!(default, dist([4, 2, 0, 6]));
+    assert_eq!(d.shape.gates_met(&dist([1, 5, 2, 4])), [false, false]);
     assert!(g.respond(d.player, d.id, dist([1, 5, 2, 4])).is_err());
     g.reply(&d, dist([2, 4, 2, 4]));
     let s3 = g.obj(3);
@@ -488,6 +498,19 @@ fn goad_weighs_defenders_and_only_elected_attack_costs() {
             )
         };
         assert!(d.shape.check(&answer(illegal)).is_err(), "{limit}");
+        if let Shape::Pick { rules, .. } = &d.shape {
+            for rule in rules {
+                if let mtg_core::JointRule::Maximize { default_picks, .. } = rule {
+                    assert!(
+                        d.shape
+                            .check(&Answer::Pick {
+                                picks: default_picks.clone()
+                            })
+                            .is_ok()
+                    );
+                }
+            }
+        }
         let good = answer(legal);
         if limit == "3B Jace Beleren" {
             let mut walker = good.clone();

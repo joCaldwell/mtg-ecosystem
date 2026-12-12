@@ -27,7 +27,7 @@ const DRAG_TYPE = "application/x-playtest-look";
  * the server refuses it if the library changed underneath. The placements are
  * reported through `onStage` and restored from `staged`, so they outlive the
  * strip giving way to another panel. */
-export function LibraryLook({ looked, staged, card, playing, height, onStage, onDone, onClose }: {
+export function LibraryLook({ looked, staged, card, height, onStage, onDone, onClose }: {
   /** The looked-at cards, top first. */
   looked: readonly string[];
   /** The strip's height in px, which sizes its cards. */
@@ -35,7 +35,6 @@ export function LibraryLook({ looked, staged, card, playing, height, onStage, on
   /** Placements from before the strip last unmounted, if any. */
   staged: LookPlaces | null;
   card: (id: string) => PlayCard;
-  playing: boolean;
   onStage: (places: LookPlaces) => void;
   onDone: (action: Arrange) => void;
   onClose: () => void;
@@ -204,7 +203,7 @@ export function LibraryLook({ looked, staged, card, playing, height, onStage, on
         <div className={styles.actions}>
           <IconButton size="sm" label="Close" onClick={onClose}><Icon name="close" /></IconButton>
           <Button size="sm" variant="ghost" onClick={() => { setLists(fresh(looked)); setChosen(looked[0] ?? null); }}>Reset</Button>
-          <Button size="sm" variant="primary" disabled={!playing}
+          <Button size="sm" variant="primary"
             onClick={() => onDone({ type: "arrange-top", looked: [...looked], ...lists })}>Done</Button>
         </div>
       </div>

@@ -1,17 +1,8 @@
-// A person's face and a post's text, shared by the playgroup page and deck
+// A post's text, shared by the playgroup page and deck
 // comments (§19.3). Kept apart from the page's parts so comments load light.
 
 import type { ReactNode } from "react";
-import { artCredit, type CreditedArt } from "../../domain/art.ts";
 import styles from "./post.module.css";
-
-/** A person's face: the commander art of their newest deck the group can
- *  read, credited in its tooltip like the rail's thumbnails. */
-export function Avatar({ art, online }: { art: CreditedArt | null; online?: boolean }) {
-  return <span className={styles.avatar} data-online={online || undefined} aria-hidden="true" title={art ? artCredit(art, false) : undefined}>
-    {art && <img src={art.image_art_crop} alt="" loading="lazy" decoding="async" />}
-  </span>;
-}
 
 // Must match the server's mention rule (deck-builder/src/playgroups.ts).
 const MENTION = /(?<![\w@])@([a-z0-9_-]{3,24})/gi;

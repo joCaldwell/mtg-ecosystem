@@ -149,6 +149,7 @@ impl ChosenSacrifice {
             return false;
         };
         let facts = triggers::Frozen {
+            name: None,
             facts: self.before(receipt),
             token: txn.state.rules.tokens.contains_key(&self.object.card),
             commander: None,

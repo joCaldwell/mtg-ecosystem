@@ -27,11 +27,12 @@ pub const COMMAND_STATUS_ROUTE: &str = "/v1/matches/{match_id}/commands/{command
 pub const COMMAND_CANCEL_ROUTE: &str = "/v1/matches/{match_id}/commands/{command_id}/cancel";
 pub const MANIFEST_ROUTE: &str = "/v1/matches/{match_id}/manifest";
 pub const RESUME_ROUTE: &str = "/v1/matches/{match_id}/resume";
+pub const DRAFT_CHECK_ROUTE: &str = "/v1/matches/{match_id}/draft-check";
 pub const PAYMENT_ADVICE_ROUTE: &str = "/v1/matches/{match_id}/payment-advice";
 pub const AUTOPILOT_ROUTE: &str = "/v1/matches/{match_id}/autopilot";
 pub const PRESENTATION_ROUTE: &str = "/v1/matches/{match_id}/presentation";
 pub const CLIENT_CONFIG_ROUTE: &str = "/client-config.json";
-pub const ROUTES: [RouteSpec; 10] = [
+pub const ROUTES: [RouteSpec; 11] = [
     RouteSpec {
         operation: "get_client_config",
         method: "GET",
@@ -49,6 +50,12 @@ pub const ROUTES: [RouteSpec; 10] = [
         method: "GET",
         path: RESUME_ROUTE,
         response_schema: "resume",
+    },
+    RouteSpec {
+        operation: "check_draft",
+        method: "POST",
+        path: DRAFT_CHECK_ROUTE,
+        response_schema: "draft_check",
     },
     RouteSpec {
         operation: "get_payment_advice",
@@ -240,15 +247,75 @@ pub struct PaymentAdviceRequest {
     pub token: DecisionToken,
 }
 
-impl PaymentAdviceRequest {
-    pub(crate) fn decode(bytes: &[u8]) -> Result<Self, String> {
-        let text = std::str::from_utf8(bytes).map_err(|_| "invalid advice request")?;
-        let request: Self = mtg_contracts::strict_read(text)?;
-        if request.protocol_version != PROTOCOL_VERSION {
-            return Err("unsupported protocol version".into());
-        }
-        Ok(request)
+/// Bind a read to the acting seat's committed public decision, without stepping it.
+fn current_observation(
+    resume: SeatResume,
+    revision: &Counter,
+    token: &DecisionToken,
+) -> Option<Box<Observation>> {
+    let ResumeState::Available { observation } = resume.state else {
+        return None;
+    };
+    (resume.next == *revision && observation.decision.as_ref()?.id == *token).then_some(observation)
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(tag = "answer", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Draft {
+    Pick {
+        picks: Vec<Vec<u32>>,
+    },
+    Distribute {
+        amounts: Vec<mtg_contracts::Quantity>,
+    },
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DraftCheckRequest {
+    #[schemars(range(min = 2, max = 2))]
+    pub protocol_version: u32,
+    pub expected_revision: Counter,
+    pub token: DecisionToken,
+    pub draft: Draft,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DraftCheckResponse {
+    #[schemars(range(min = 2, max = 2))]
+    pub protocol_version: u32,
+    pub revision: Counter,
+    pub token: DecisionToken,
+    pub admissible: bool,
+    pub gates_met: Vec<bool>,
+}
+
+impl DraftCheckRequest {
+    pub(crate) fn check(self, resume: SeatResume) -> Option<DraftCheckResponse> {
+        let revision = self.expected_revision;
+        let token = self.token;
+        let decision = current_observation(resume, &revision, &token)?.decision?;
+        let answer = match self.draft {
+            Draft::Pick { picks } => Answer::Pick { picks },
+            Draft::Distribute { amounts } => Answer::Distribute { amounts },
+        };
+        Some(DraftCheckResponse {
+            protocol_version: PROTOCOL_VERSION,
+            revision,
+            token,
+            admissible: decision.check(&answer).is_ok(),
+            gates_met: decision.shape.gates_met(&answer),
+        })
     }
+}
+
+pub fn draft_check_request_schema() -> Schema {
+    schema::<DraftCheckRequest>(false)
+}
+
+pub fn draft_check_schema() -> Schema {
+    safe_numeric_schema(schema::<DraftCheckResponse>(true))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -298,14 +365,9 @@ impl PaymentAdviceResponse {
         resume: SeatResume,
     ) -> Option<Self> {
         use mtg_core::mana_advice::{PaymentAdvice, payment_advice};
-        let ResumeState::Available { observation } = resume.state else {
-            return None;
-        };
-        let revision = resume.next;
+        let revision = request.expected_revision;
         let token = request.token;
-        if revision != request.expected_revision || observation.decision.as_ref()?.id != token {
-            return None;
-        }
+        let observation = current_observation(resume, &revision, &token)?;
         let protocol_version = PROTOCOL_VERSION;
         Some(match payment_advice(catalog, &observation) {
             None => Self::None {

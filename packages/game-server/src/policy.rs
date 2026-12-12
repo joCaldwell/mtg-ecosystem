@@ -158,22 +158,17 @@ impl SeatPolicy for Scripted {
             (_, Shape::Order { items, min, .. }) => Ok(Answer::Order {
                 order: items.iter().take(*min as usize).copied().collect(),
             }),
-            (_, Shape::CombatDistribute { groups, .. }) => {
-                Ok(mtg_core::combat_allocation_to_blockers(groups))
-            }
-            (_, Shape::Distribute { total, buckets, .. }) => {
-                let mut amounts: Vec<Quantity> = buckets.iter().map(|b| b.min.clone()).collect();
-                let mut rest = total.clone();
-                amounts.iter().for_each(|a| rest.subtract(a));
-                for (amount, bucket) in amounts.iter_mut().zip(buckets) {
-                    let mut room = bucket.max.clone();
-                    room.subtract(amount);
-                    let take = room.min(rest.clone()).max(Quantity::zero());
-                    amount.add(&take);
-                    rest.subtract(&take);
+            (
+                _,
+                Shape::CombatDistribute {
+                    default_amounts, ..
                 }
-                Ok(Answer::Distribute { amounts })
-            }
+                | Shape::Distribute {
+                    default_amounts, ..
+                },
+            ) => Ok(Answer::Distribute {
+                amounts: default_amounts.clone(),
+            }),
             _ => fallback(input),
         };
         match answer {
@@ -392,10 +387,14 @@ pub fn alternatives(shape: &Shape) -> Vec<Answer> {
                 order: items.iter().rev().take(*min as usize).copied().collect(),
             },
         ],
-        Shape::CombatDistribute { groups, .. } => {
-            vec![mtg_core::combat_allocation_to_blockers(groups)]
+        Shape::CombatDistribute {
+            default_amounts, ..
         }
-        Shape::Distribute { .. } => vec![],
+        | Shape::Distribute {
+            default_amounts, ..
+        } => vec![Answer::Distribute {
+            amounts: default_amounts.clone(),
+        }],
         // CR 601.2g-h: finishing with undo rewinds a payment that falls short.
         Shape::Pay {
             step: PayStep::Produce { .. },

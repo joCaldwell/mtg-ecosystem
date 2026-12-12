@@ -32,6 +32,31 @@ pub fn maximum_weight<'a>(
     rules: &[JointRule],
     reserved: &[Vec<u32>],
 ) -> i64 {
+    solve(edges, rules, reserved, None)
+}
+
+/// Return the same optimum and the free declaration that achieves it.
+pub fn free_assignment(
+    edges: &[WeightedPick],
+    rules: &[JointRule],
+    slots: usize,
+) -> (i64, Vec<Vec<u32>>) {
+    let mut picks = vec![vec![]; slots];
+    let score = solve(
+        edges.iter().filter(|e| e.free),
+        rules,
+        &vec![vec![]; slots],
+        Some(&mut picks),
+    );
+    (score, picks)
+}
+
+fn solve<'a>(
+    edges: impl Iterator<Item = &'a WeightedPick>,
+    rules: &[JointRule],
+    reserved: &[Vec<u32>],
+    output: Option<&mut [Vec<u32>]>,
+) -> i64 {
     let mut total = reserved.len();
     let mut caps = BTreeMap::new();
     for rule in rules {
@@ -56,6 +81,7 @@ pub fn maximum_weight<'a>(
     let sink = source + 1;
     let mut targets = BTreeMap::new();
     let mut graph = vec![];
+    let mut choices = vec![];
     for (slot, pick) in reserved.iter().enumerate() {
         if pick.is_empty() {
             link(&mut graph, source, slot, 1, 0);
@@ -77,6 +103,9 @@ pub fn maximum_weight<'a>(
             );
             next
         });
+        if output.is_some() {
+            choices.push((graph.len(), edge));
+        }
         link(&mut graph, slot, target, 1, i64::from(edge.weight));
     }
     let nodes = sink + 1 + targets.len();
@@ -119,6 +148,13 @@ pub fn maximum_weight<'a>(
             graph[i].capacity -= 1;
             graph[i ^ 1].capacity += 1;
             node = graph[i].from;
+        }
+    }
+    if let Some(picks) = output {
+        for (index, edge) in choices {
+            if graph[index].capacity == 0 {
+                picks[edge.slot as usize].push(edge.candidate);
+            }
         }
     }
     score

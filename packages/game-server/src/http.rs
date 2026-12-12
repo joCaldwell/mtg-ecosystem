@@ -106,6 +106,7 @@ impl Host {
             ))
             .merge(
                 Router::new()
+                    .route(protocol::DRAFT_CHECK_ROUTE, post(draft_check))
                     .route(protocol::PAYMENT_ADVICE_ROUTE, post(payment_advice))
                     .layer(middleware::from_fn_with_state(
                         self.0.advice_requests.clone(),
@@ -531,6 +532,47 @@ async fn payment_advice(
     Path(id): Path<String>,
     request: Request,
 ) -> Response {
+    advice_read(
+        host,
+        id,
+        request,
+        protocol::MAX_PAYMENT_ADVICE_REQUEST_BYTES,
+        |r: &PaymentAdviceRequest| r.protocol_version,
+        |item, request, resume| {
+            PaymentAdviceResponse::for_publication(&item.manifest.catalog, request, resume)
+        },
+    )
+    .await
+}
+
+async fn draft_check(
+    State(host): State<Host>,
+    Path(id): Path<String>,
+    request: Request,
+) -> Response {
+    advice_read(
+        host,
+        id,
+        request,
+        protocol::MAX_COMMAND_BYTES,
+        |r: &protocol::DraftCheckRequest| r.protocol_version,
+        |_, request, resume| request.check(resume),
+    )
+    .await
+}
+
+async fn advice_read<T, R>(
+    host: Host,
+    id: String,
+    request: Request,
+    limit: usize,
+    version: fn(&T) -> u32,
+    read: fn(&HostedMatch, T, protocol::SeatResume) -> Option<R>,
+) -> Response
+where
+    T: serde::de::DeserializeOwned + Send + 'static,
+    R: Serialize + Send + 'static,
+{
     let (item, seat) = match host.authenticate(&id, request.headers()) {
         Ok(value) => value,
         Err(status) => return failure(status),
@@ -544,24 +586,23 @@ async fn payment_advice(
     {
         return failure(StatusCode::BAD_REQUEST);
     }
-    let body = match read_body(
-        request.into_body(),
-        protocol::MAX_PAYMENT_ADVICE_REQUEST_BYTES,
-    )
-    .await
-    {
+    let body = match read_body(request.into_body(), limit).await {
         Ok(body) => body,
         Err(status) => return failure(status),
     };
-    let Ok(request) = PaymentAdviceRequest::decode(&body) else {
+    let Some(request) = std::str::from_utf8(&body)
+        .ok()
+        .and_then(|text| mtg_contracts::strict_read(text).ok())
+    else {
         return failure(StatusCode::BAD_REQUEST);
     };
+    if version(&request) != protocol::PROTOCOL_VERSION {
+        return failure(StatusCode::BAD_REQUEST);
+    }
     let match_data = Arc::clone(&item);
     match item
         .broker
-        .advise(seat, move |resume| {
-            PaymentAdviceResponse::for_publication(&match_data.manifest.catalog, request, resume)
-        })
+        .advise(seat, move |resume| read(&match_data, request, resume))
         .await
     {
         Ok(Some(advice)) => json(&advice),

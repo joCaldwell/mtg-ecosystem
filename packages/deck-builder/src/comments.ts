@@ -4,7 +4,8 @@
 
 import type { Database } from "./sqlite.ts";
 import { type Actor, requireUi } from "./actor.ts";
-import { creditedArt, type CardArt } from "./art.ts";
+import type { CardArt } from "./art.ts";
+import { avatar } from "./profile-art.ts";
 import { withTransaction } from "./db.ts";
 import { requireViewableDeck } from "./deck/service.ts";
 import { ServiceError } from "./errors.ts";
@@ -20,15 +21,6 @@ type Row = { id: number; deck_id: number; user_id: number; body: string; created
 
 const isOff = (db: Database, deckId: number) => !!db.prepare("SELECT 1 FROM comments_off WHERE deck_id = ?").get(deckId);
 const HIDDEN = (c: string) => `EXISTS (SELECT 1 FROM moderation_targets t WHERE t.kind = 'comment' AND t.ref = ${c}.id AND t.hidden_at IS NOT NULL)`;
-
-/** A person's face on comments and their profile: commander art of their
- * newest Public deck, which anyone may already read; none for a deleted account. */
-export function avatar(db: Database, userId: number): CardArt | null {
-  const card = db.prepare(`SELECT c.oracle_id, c.name, c.image_art_crop, c.artist FROM decks d JOIN users u ON u.id = d.user_id
-    JOIN deck_cards dc ON dc.deck_id = d.id AND dc.role = 'commander' AND dc.maybe = 0 JOIN cards c ON c.oracle_id = dc.oracle_id
-    WHERE d.user_id = ? AND d.visibility = 'public' AND NOT ${withheldSql("d", "u")} ORDER BY d.id DESC, c.name LIMIT 1`).get(userId) as Parameters<typeof creditedArt>[0] | undefined;
-  return card ? creditedArt(card) : null;
-}
 
 /** The comments one viewer sees (§19.2, §19.6): none while comments are off,
  * except to the owner; never a comment by someone the viewer blocked; a

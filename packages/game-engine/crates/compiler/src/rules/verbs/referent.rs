@@ -70,6 +70,11 @@ pub(super) fn event_members(object: &ast::ObjectRef) -> Result<Option<SetExpr>, 
 /// "attached to it" names the permanent the account resolved the pronoun
 /// to, read as the set is. Any other set lowers unchanged.
 pub(super) fn board_set(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<SetExpr, Failure> {
+    if matches!(what, ast::ObjectRef::All(set) if set.filter.characteristic_relations.is_some())
+        || matches!(what, ast::ObjectRef::Each(set) if set.filter.characteristic_relations.is_some())
+    {
+        return super::pilot_board_set(cx, what, None);
+    }
     let mut plain = what.clone();
     let measured = match (what, &mut plain) {
         (ast::ObjectRef::All(printed), ast::ObjectRef::All(set)) => {
@@ -574,8 +579,8 @@ fn convert(cx: &StepCx<'_>, object: &ast::ObjectRef, acting: bool) -> Result<Ref
 }
 
 /// CR 608.2c: what a set's printed "other" excludes when the block account
-/// proved an antecedent other than the source: an announced target or the
-/// objects the instruction just before recorded. `None` for the source
+/// proved an antecedent other than the source: an announced target, the
+/// attack subject or the objects the preceding instruction recorded. `None` for the source
 /// (CR 109.1, 201.5), which the filter lowerers exclude themselves.
 pub(super) fn other_antecedent(
     cx: &mut StepCx<'_>,
@@ -591,6 +596,9 @@ pub(super) fn other_antecedent(
         },
         ResolvedRef::SpellTarget(target) => Ref::Target {
             slot: spell_slot(cx, &target.selection)?,
+        },
+        ResolvedRef::EventObject(event) => Ref::EventObject {
+            role: accounted_event_object(cx, event)?,
         },
         ResolvedRef::StepResult(result) => super::card_result::excluded_result(cx, result)?,
         _ => return Err(operand("filter", "other:referent")),
