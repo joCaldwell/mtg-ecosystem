@@ -177,7 +177,8 @@ fn known_library_positions(
 fn validate_library_position_memory(txn: &RulesTxn) -> Result<(), String> {
     let views = &txn.state.knowledge.visibility;
     // CR 708.9: every seat saw the same departure reveals, each of a
-    // departed owner's card with morph, under distinct handles.
+    // departed owner's own card (any card can be face down, CR 701.40a),
+    // under distinct handles.
     let identities = |view: &Knowledge| {
         let mut rows: Vec<_> = view
             .revealed_face_down
@@ -198,17 +199,26 @@ fn validate_library_position_memory(txn: &RulesTxn) -> Result<(), String> {
             .enumerate()
             .all(|(i, h)| !handles[..i].contains(h))
     };
+    let mut owned = BTreeMap::<(PlayerId, &str), usize>::new();
+    for card in txn.state.rules.cards.values() {
+        *owned.entry((card.owner, &card.oracle_id)).or_default() += 1;
+    }
+    let mut revealed = BTreeMap::<(PlayerId, &str), usize>::new();
+    for r in views
+        .first()
+        .map_or(&[][..], |view| &view.revealed_face_down)
+    {
+        *revealed.entry((r.owner, &r.oracle_id)).or_default() += 1;
+    }
     if views
         .iter()
         .any(|view| identities(view) != identities(&views[0]) || !handles_distinct(view))
-        || views[0].revealed_face_down.iter().any(|r| {
-            txn.is_live(r.owner)
-                || r.owner.0 as usize >= txn.state.rules.players.len()
-                || !txn
-                    .prepared
-                    .catalog
-                    .definition_by_oracle_id(&r.oracle_id)
-                    .is_some_and(|d| d.face_down.is_some())
+        || revealed.iter().any(|(&(owner, oracle_id), count)| {
+            txn.is_live(owner)
+                || owner.0 as usize >= txn.state.rules.players.len()
+                || owned
+                    .get(&(owner, oracle_id))
+                    .is_none_or(|owned| owned < count)
         })
     {
         return Err("face-down departure reveals invariant".into());

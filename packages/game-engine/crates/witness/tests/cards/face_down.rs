@@ -371,13 +371,14 @@ fn foretell_hides_the_card_until_a_later_turn_cast() {
 const REALITY_SHIFT: &str = record!("70dc830e-d05b-4fc7-88dd-879e140b3fbf");
 const ETHEREAL_AMBUSH: &str = record!("c0604afb-eae2-41c8-b390-dbc0f7e025ed");
 const HUMILITY: &str = record!("ed7bdb3e-5c51-4547-9266-76a791e0b2b0");
+const RELMS_SKETCHING: &str = record!("dd6601c6-810d-4883-89d2-5d31419fb1cc");
 
 #[test]
 fn manifest_puts_library_cards_onto_the_battlefield_face_down() {
     // CR 701.40a, e: one at a time, an instant included, as private 2/2s.
     let mut g = setup(
-        &[ETHEREAL_AMBUSH, AINOK],
-        "any; profile=face-down; unstarted; empty; 0H Ethereal Ambush; 0B Forest*3; 0B Island*2; 0L Ainok Survivalist; 0L Lightning Bolt; 0B Forest*2",
+        &[ETHEREAL_AMBUSH, AINOK, RELMS_SKETCHING],
+        "any; profile=face-down; unstarted; empty; 0H Ethereal Ambush; 0B Forest*3; 0B Island*2; 0L Ainok Survivalist; 0L Lightning Bolt; 0B Forest*2; 0H Relm's Sketching; 0B Island*4",
     );
     exec(
         &mut g,
@@ -415,6 +416,17 @@ fn manifest_puts_library_cards_onto_the_battlefield_face_down() {
         &mut g,
         "pay 8,9; chk face_down 6=n; chk ctr 6:+1=0; chk pt 6=2/1; recover",
     );
+    // CR 707.2, 708.2: a token copy of a manifested instant is a face-up,
+    // nameless 2/2.
+    exec(&mut g, "play 10 t=7 pay=11..=14 prio; settle; recover");
+    assert!(
+        rows(&g, 0).len() == 1
+            && g.observe_seat(1)
+                .view
+                .objects
+                .iter()
+                .any(|o| o.token.is_some() && !o.face_down && o.oracle_id.is_empty())
+    );
     // CR 613.1f, 702.37e: a face-up Ainok would lose megamorph under
     // Humility, leaving only its mana-cost route.
     let mut g = setup(
@@ -434,4 +446,7 @@ fn manifest_puts_library_cards_onto_the_battlefield_face_down() {
         &mut g,
         "play 0 t=3 pay=1,2 prio; settle; chk zone 3=E; chk zone 4=B; chk ctrl 4=1; chk face_down 4=y; recover",
     );
+    // CR 708.9: a conceding owner's manifested card is revealed as it leaves.
+    exec(&mut g, "concede 1; req; recover");
+    assert!(g.observe_seat(0).view.revealed_face_down.len() == 1);
 }

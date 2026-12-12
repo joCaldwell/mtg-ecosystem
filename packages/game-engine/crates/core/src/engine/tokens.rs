@@ -1160,8 +1160,10 @@ fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
                     // CR 111.1, 707.2: the original was an earlier token or
                     // a card of this game, copied by a `Copy` recipe of the
                     // source's own program. Only a card is turned face down
-                    // by this engine (face-down casting, CR 708.2), and its
-                    // copy is face up on its front (CR 707.2, 708.2).
+                    // by this engine, on its front (face-down casting or
+                    // manifest, CR 701.40a, 708.2), and its copy is face up
+                    // (CR 707.2, 708.2). Host replay proves the face-down
+                    // origin at copy time.
                     let provenance =
                         match txn.state.rules.tokens.get(&original.card) {
                             Some(prior) => {
@@ -1180,10 +1182,6 @@ fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
                                     )
                                     && (!*original_face_down
                                         || original.face == CardFace::Front
-                                            && txn
-                                                .physical_definition(original.card)?
-                                                .face_down
-                                                .is_some()
                                             && txn.state.rules.objects.get(id).is_none_or(
                                                 |token| token.id.face == CardFace::Front,
                                             ))

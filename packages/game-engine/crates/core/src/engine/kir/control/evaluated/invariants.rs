@@ -529,7 +529,33 @@ fn validate_step_address(txn: &RulesTxn, task: &Task) -> Result<(), String> {
                 task.action_parent(txn)?.ok_or("unbound keyword action")?;
                 scope.insert(*actor, kir::RefKind::Player);
             }
-            Node::Inspect { var, source, .. } => {
+            Node::Inspect {
+                var,
+                viewer,
+                source,
+                visibility,
+                ..
+            } => {
+                // CR 701.20e, 701.40a: a bound inspection shows its cards to
+                // exactly the instruction's audience; an unshown prefix to
+                // nobody.
+                let Some(Binding::Inspected { shown_to, .. }) = task.bindings.get(var) else {
+                    return Err("missing inspection binding".into());
+                };
+                let shown = match visibility {
+                    kir::InspectVisibility::Public => *shown_to == Shown::All,
+                    kir::InspectVisibility::Unshown => *shown_to == Shown::Nobody,
+                    kir::InspectVisibility::Private => {
+                        match txn.measured_player(&prefix, viewer)? {
+                            Resolved::Present(player) => *shown_to == Shown::Only(player),
+                            // CR 800.4a: a departed viewer's look stays bound.
+                            _ => matches!(shown_to, Shown::Only(player) if !txn.is_live(*player)),
+                        }
+                    }
+                };
+                if !shown {
+                    return Err("inspection binding outside its audience".into());
+                }
                 scope.insert(*var, kir::RefKind::Inspected);
                 if let kir::InspectSource::LibraryTop {
                     until: Some(until), ..
