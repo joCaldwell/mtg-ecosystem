@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode, type RefObject } from 'react';
 import { usePlay } from './play-context.ts';
 import { useDrop } from './play-drop.tsx';
-import type { PlayCard, PlayStackTarget, PlayZone } from './play-model.ts';
+import { decodeHandles, type PlayCard, type PlayStackTarget, type PlayZone } from './play-model.ts';
 import { PlayCardView } from './PlayCard.tsx';
 import { PlayEffectArt } from './PlayEffects.tsx';
 import styles from './PlayStack.module.css';
@@ -167,27 +167,42 @@ function OrderList({ order }: { order: PlayStackOrder }) {
   });
   const move = (id: string, to: number) => {
     const from = ids.indexOf(id);
-    if (from < 0 || to < 0 || to >= ids.length || to === from) return;
+    if (from < 0 || to < 0 || to >= ids.length || to === from) return false;
     const next = ids.filter((other) => other !== id);
     next.splice(to, 0, id);
     order.onChange(next);
+    return true;
   };
+  const moveRef = useRef(move);
+  moveRef.current = move;
+  // The document follows a drag: a moved row is re-inserted, which drops any
+  // pointer capture, and a release outside the list still ends it.
+  useEffect(() => {
+    const owner = list.current?.ownerDocument;
+    if (!dragging || !owner) return;
+    const follow = (e: MouseEvent) => {
+      if (!(e.buttons & 1)) { setDragging(null); return; }
+      if (!list.current) return;
+      // Its place: how many other rows' middles lie above the pointer.
+      const others = [...list.current.querySelectorAll<HTMLElement>('[data-order-id]')].filter((row) => row.dataset.orderId !== dragging);
+      moveRef.current(dragging, others.filter((row) => { const box = row.getBoundingClientRect(); return box.top + box.height / 2 < e.clientY; }).length);
+    };
+    const end = () => setDragging(null);
+    owner.addEventListener('pointermove', follow);
+    owner.addEventListener('pointerup', end);
+    owner.addEventListener('pointercancel', end);
+    return () => { owner.removeEventListener('pointermove', follow); owner.removeEventListener('pointerup', end); owner.removeEventListener('pointercancel', end); };
+  }, [dragging]);
   function pointerDown(e: PointerEvent<HTMLElement>, id: string) {
     if (e.button !== 0) return;
-    e.currentTarget.setPointerCapture(e.pointerId);
+    e.preventDefault();
+    e.currentTarget.focus();
     setDragging(id);
-  }
-  function pointerMove(e: PointerEvent<HTMLElement>, id: string) {
-    if (dragging !== id || !list.current) return;
-    // Its place: how many other rows' middles lie above the pointer.
-    const others = [...list.current.querySelectorAll<HTMLElement>('[data-order-id]')].filter((row) => row.dataset.orderId !== id);
-    move(id, others.filter((row) => { const box = row.getBoundingClientRect(); return box.top + box.height / 2 < e.clientY; }).length);
   }
   function keyDown(e: KeyboardEvent<HTMLElement>, id: string, at: number) {
     if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
     e.preventDefault();
-    refocus.current = id;
-    move(id, at + (e.key === 'ArrowUp' ? -1 : 1));
+    if (move(id, at + (e.key === 'ArrowUp' ? -1 : 1))) refocus.current = id;
   }
   return <div className={styles.order}>
     <span className={styles.edgeLabel}>Resolves first</span>
@@ -195,8 +210,7 @@ function OrderList({ order }: { order: PlayStackOrder }) {
       {order.cards.map((card, i) => <li key={card.id} className={styles.orderRow} data-order-id={card.id} data-play-id={card.id}
         data-dragging={dragging === card.id || undefined} tabIndex={0}
         aria-label={`${card.face.name}, ${i + 1} of ${ids.length}`}
-        onPointerDown={(e) => pointerDown(e, card.id)} onPointerMove={(e) => pointerMove(e, card.id)}
-        onPointerUp={() => setDragging(null)} onPointerCancel={() => setDragging(null)}
+        onPointerDown={(e) => pointerDown(e, card.id)}
         onPointerEnter={(e) => play.hover(card, e.currentTarget)} onPointerLeave={() => play.hover(null, null)}
         onFocus={(e) => play.hover(card, e.currentTarget)} onBlur={() => play.hover(null, null)}
         onKeyDown={(e) => keyDown(e, card.id, i)}>
@@ -228,7 +242,8 @@ function useFlip(scope: RefObject<HTMLElement | null>, order: string, sourceOf: 
       }
       // New: from its source on the board, else down from above.
       const source = sourceOf(id);
-      const start = source && table ? table.querySelector(`[data-play-layout] [data-play-id="${CSS.escape(source)}"]`)?.getBoundingClientRect() : undefined;
+      const layout = table?.querySelector('[data-play-layout]');
+      const start = source && layout ? boardBox(layout, source) ?? undefined : undefined;
       const frames = start && start.width > 0
         ? [{ transform: `translate(${start.left - now.left}px, ${start.top - now.top}px) scale(${start.width / Math.max(1, now.width)})`, transformOrigin: 'top left', opacity: .6 },
           { transform: 'none', transformOrigin: 'top left', opacity: 1 }]
@@ -236,6 +251,18 @@ function useFlip(scope: RefObject<HTMLElement | null>, order: string, sourceOf: 
       item.animate?.(frames, { duration: start ? 320 : 200, easing: 'cubic-bezier(.2, .7, .3, 1)' });
     }
   });
+}
+
+/** Where a card shows on the board: its own card, or the grouped slot it
+ * is one of (a slot shows only its first card). Null when not in view. */
+function boardBox(layout: ParentNode, id: string): DOMRect | null {
+  let element = layout.querySelector<HTMLElement>(`[data-play-id="${CSS.escape(id)}"]`);
+  if (!element) {
+    const slot = [...layout.querySelectorAll<HTMLElement>('[data-play-slot][data-play-ids]')].find((s) => decodeHandles(s.dataset.playIds).includes(id));
+    element = slot?.querySelector<HTMLElement>('[data-play-card]') ?? slot ?? null;
+  }
+  const box = element?.getBoundingClientRect();
+  return box && box.width > 0 ? box : null;
 }
 
 function items(scope: HTMLElement): Map<string, HTMLElement> {
@@ -277,10 +304,21 @@ export function PlayStackArrows({ table, cards, pointed }: {
     const until = performance.now() + 400;
     const follow = () => { measure(); if (performance.now() < until) frame = requestAnimationFrame(follow); };
     follow();
-    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : null;
+    // The board changes under it (another seat shown, cards refit, a prompt
+    // band): measure again on the next frame. Its own arrows are ignored.
+    let queued = 0;
+    const later = (changes?: MutationRecord[]) => {
+      if (changes && changes.every((change) => (change.target as Element).closest?.('svg'))) return;
+      if (!queued) queued = requestAnimationFrame(() => { queued = 0; measure(); });
+    };
+    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(() => later()) : null;
     observer?.observe(root);
+    const layout = root.querySelector('[data-play-layout]');
+    if (layout) observer?.observe(layout);
+    const mutations = typeof MutationObserver === 'function' ? new MutationObserver(later) : null;
+    mutations?.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'data-play-ids', 'data-size'] });
     root.addEventListener('scroll', measure, true);
-    return () => { cancelAnimationFrame(frame); observer?.disconnect(); root.removeEventListener('scroll', measure, true); };
+    return () => { cancelAnimationFrame(frame); cancelAnimationFrame(queued); observer?.disconnect(); mutations?.disconnect(); root.removeEventListener('scroll', measure, true); };
   }, [key, table]);
   if (!marks.length) return null;
   return <svg className={styles.arrows} aria-hidden="true">
@@ -326,7 +364,7 @@ function arrowMarks(root: HTMLElement, cards: readonly PlayCard[]): Mark[] {
         marks.push({ tone, gone: target.gone, path: `M${start.x},${start.y} H${x} V${y} H${onStack.left - frame.left}`, end: { x: onStack.left - frame.left, y } });
         continue;
       }
-      const box = (target.card && find(layout, target.card)) || (target.seat
+      const box = (target.card && boardBox(layout, target.card)) || (target.seat
         ? root.querySelector<HTMLElement>(`[data-play-seat="${CSS.escape(target.seat)}"]`)?.getBoundingClientRect() ?? null : null);
       if (!box || box.width === 0) continue;
       const ring = { x: box.left - frame.left - 3, y: box.top - frame.top - 3, width: box.width + 6, height: box.height + 6 };
@@ -345,10 +383,11 @@ function arrowMarks(root: HTMLElement, cards: readonly PlayCard[]): Mark[] {
  * an empty stack until `turn` changes or `release` (the player closed it),
  * so the board reflows at most once a turn, never per spell. */
 export function useStackHold(busy: boolean, turn: unknown): readonly [boolean, () => void] {
-  const [hold, setHold] = useState({ turn, busy, held: busy });
+  const [hold, setHold] = useState({ turn, busy, held: busy, released: false });
   let next = hold;
-  if (turn !== next.turn) next = { turn, busy: next.busy, held: false };
-  if (busy !== next.busy) next = { ...next, busy, held: next.held || busy };
+  // A release lasts the turn: the next spell this turn does not reopen it.
+  if (turn !== next.turn) next = { turn, busy, held: busy, released: false };
+  if (busy !== next.busy) next = { ...next, busy, held: !next.released && (next.held || busy) };
   if (next !== hold) setHold(next);
-  return [next.held, () => setHold((h) => ({ ...h, held: false }))] as const;
+  return [next.held, () => setHold((h) => ({ ...h, held: false, released: true }))] as const;
 }

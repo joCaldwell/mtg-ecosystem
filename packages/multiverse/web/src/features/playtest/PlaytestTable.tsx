@@ -409,6 +409,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
       <div className={styles.area}>
         <PlayTable key={game}
           label="Playtest table"
+          stackTurn={`${f.turn}:${f.active}`}
           stackAction={f.zones.stack.length ? <TableAction disabled={busy} onClick={() => play.resolve([f.zones.stack.at(-1)!])}>Resolve top</TableAction> : undefined}
           rollNotice={rollNotice}
           model={model}

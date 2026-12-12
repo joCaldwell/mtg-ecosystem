@@ -8,7 +8,7 @@ import { PlayCounterPanel } from './PlayCounters.tsx';
 import { PlayCardView, PlayFaceView, preloadFaces } from './PlayCard.tsx';
 import { PlaySeatView } from './PlaySeat.tsx';
 import { PlayEffectTip } from './PlayEffects.tsx';
-import { PlayStack, PlayStackArrows, type PlayStackOrder } from './PlayStack.tsx';
+import { PlayStack, PlayStackArrows, useStackHold, type PlayStackOrder } from './PlayStack.tsx';
 import { PlayIcon } from './PlayIcon.tsx';
 import { PlayMenu } from './PlayMenu.tsx';
 import { PlayManaPoolView } from './PlayMana.tsx';
@@ -48,6 +48,11 @@ export interface PlayTableProps {
   stackOrder?: PlayStackOrder | null | undefined;
   /** A control in the stack section's header, such as "Resolve top". */
   stackAction?: ReactNode;
+  /** The current turn, any value that changes when it does: once the stack
+   * has held anything, its section keeps its place until then, so the board
+   * reflows at most once a turn. Without it the section shows only while
+   * the stack holds something. */
+  stackTurn?: unknown;
   /** A host panel over the table, such as a zone viewer. */
   overlay?: ReactNode;
   /** The pile the overlay belongs to: it opens beside that pile. */
@@ -88,7 +93,7 @@ interface MenuState {
  * panel, hover preview, card menu and side drawer. The host supplies the
  * model and decides what every gesture means. */
 export function PlayTable({ model: given, adapter: host, settings, selected, onSelectionChange, onHoverChange, alternate = false, renderText,
-  label = 'Table', stackOrder, stackAction, prompt, overlay, overlayAnchor, overlayPlacement = 'pile', onOverlayDismiss, dockHeight = 320, drawer, focus, onFocusChange, highlight, rollNotice, onTableMenu }: PlayTableProps) {
+  label = 'Table', stackOrder, stackAction, stackTurn, prompt, overlay, overlayAnchor, overlayPlacement = 'pile', onOverlayDismiss, dockHeight = 320, drawer, focus, onFocusChange, highlight, rollNotice, onTableMenu }: PlayTableProps) {
   // The table as this viewer may see and use it: each card by its own seat.
   const view = useMemo(() => viewerModel(host, given), [host, given]);
   const model = view.model, actable = view.actable;
@@ -519,7 +524,9 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   const [front = [], ...rest] = board?.battlefield ?? model.battlefield;
   const stack = model.stack;
   // The stack shows in the drawer while it holds anything, open or not.
-  const stacked = !opening && stack && (stack.cards.length > 0 || (stackOrder?.cards.length ?? 0) > 0) ? stack : null;
+  const busy = Boolean(!opening && stack && (stack.cards.length > 0 || (stackOrder?.cards.length ?? 0) > 0));
+  const [held] = useStackHold(busy, stackTurn);
+  const stacked = stack && (busy || (held && stackTurn !== undefined && !opening)) ? stack : null;
   const aside = Boolean(drawer?.open || stacked);
   const counterCard = counters ? cards.get(counters.id) : undefined;
   const hand = <HandView hand={model.hand} scroll={fit?.handScroll ?? false} inPlay={!opening} />;
