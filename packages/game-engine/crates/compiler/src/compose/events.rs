@@ -1568,6 +1568,10 @@ fn discard_event(
             let Some(filter) = card_filter(filter) else {
                 return reject("filter");
             };
+            // CR 113.10: an exclusion in a grant needs the holder's scope.
+            if filter.other.is_some() && crate::references::in_quoted() {
+                return reject("quoted_other");
+            }
             lower_event_filter(&filter)?
         }
         _ => return reject("what"),
