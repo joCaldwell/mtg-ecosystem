@@ -248,6 +248,33 @@ impl kir::Node {
             program: Box::new(body),
         }
     }
+
+    /// CR 702.88a: "At the beginning of your next upkeep, you may cast this
+    /// card from exile without paying its mana cost." The keyword line
+    /// `block` prints it; the captured card is the exiled one (CR 400.7).
+    pub fn rebound(block: u32) -> Self {
+        let mut body = SpellProgram::instructions(SpellTiming::Instant);
+        body.instructions.push(Instruction::Kernel {
+            source_block: block,
+            node: kir::Node::Do(kir::Verb::Play {
+                what: kir::SetExpr::Captured {},
+                action: kir::PlayAction::Cast,
+                cost: kir::PlayCost::Free,
+                any_number: false,
+                graveyard_exile: false,
+            }),
+        });
+        kir::Node::Delayed {
+            event: kir::DelayedEvent::step(
+                crate::BeginningStep::Upkeep,
+                kir::PlayerExpr::you(kir::Context::Triggered),
+                false,
+            ),
+            capture_from: None,
+            capture_event_object: None,
+            program: Box::new(body),
+        }
+    }
 }
 
 impl TriggeredAbility {
@@ -340,7 +367,8 @@ impl TriggeredAbility {
             },
             block,
         ));
-        Self::exiled_trigger(
+        Self::zone_trigger(
+            FunctioningZone::Exile,
             kir::EventPattern::your_upkeep(),
             Some(kir::Cond::Satisfies {
                 object: kir::Ref::Source,
@@ -365,7 +393,7 @@ impl TriggeredAbility {
                 kir::Node::Do(kir::Verb::Play {
                     what: kir::SetExpr::source(),
                     action: kir::PlayAction::Play,
-                    without_mana_cost: true,
+                    cost: kir::PlayCost::Free,
                     any_number: false,
                     graveyard_exile: false,
                 }),
@@ -389,7 +417,8 @@ impl TriggeredAbility {
                 }),
             ]),
         });
-        Self::exiled_trigger(
+        Self::zone_trigger(
+            FunctioningZone::Exile,
             kir::EventPattern::CounterThreshold {
                 object: kir::Pred::source(),
                 counter: kir::CounterKind::Time,
@@ -405,7 +434,64 @@ impl TriggeredAbility {
         )
     }
 
-    fn exiled_trigger(
+    /// CR 702.35a: "When this card is exiled this way, its owner may cast
+    /// it by paying [cost] rather than paying its mana cost. If that player
+    /// doesn't, they put this card into their graveyard." `ability` indexes
+    /// the discard replacement ([`StaticAbility::madness`]). The move finds
+    /// only that exiled object: a card cast, or one that left exile, is a
+    /// new object (CR 400.7).
+    pub fn madness(ability: u32, mana: ManaCost, block: u32) -> Self {
+        let mut program = SpellProgram::instructions(SpellTiming::Instant);
+        program.instructions.push(Instruction::Kernel {
+            source_block: block,
+            node: kir::Node::Seq(vec![
+                kir::Node::Do(kir::Verb::Play {
+                    what: kir::SetExpr::source(),
+                    action: kir::PlayAction::Cast,
+                    cost: kir::PlayCost::Alternative { mana },
+                    any_number: false,
+                    graveyard_exile: false,
+                }),
+                kir::Node::Do(kir::Verb::Move {
+                    what: kir::SetExpr::source(),
+                    to: kir::Destination::OwnerGraveyard,
+                }),
+            ]),
+        });
+        Self::zone_trigger(
+            FunctioningZone::Exile,
+            kir::EventPattern::LinkedStaticApplied { ability },
+            None,
+            program,
+        )
+    }
+
+    /// CR 702.94a: "When you reveal this card this way, you may cast it by
+    /// paying [cost] rather than its mana cost." `ability` indexes the
+    /// reveal static ([`StaticAbility::miracle`]); the card is cast only
+    /// while it is still that hand object (CR 400.7).
+    pub fn miracle(ability: u32, mana: ManaCost, block: u32) -> Self {
+        let mut program = SpellProgram::instructions(SpellTiming::Instant);
+        program.instructions.push(Instruction::Kernel {
+            source_block: block,
+            node: kir::Node::Do(kir::Verb::Play {
+                what: kir::SetExpr::source(),
+                action: kir::PlayAction::Cast,
+                cost: kir::PlayCost::Alternative { mana },
+                any_number: false,
+                graveyard_exile: false,
+            }),
+        });
+        Self::zone_trigger(
+            FunctioningZone::Hand,
+            kir::EventPattern::LinkedStaticApplied { ability },
+            None,
+            program,
+        )
+    }
+
+    fn zone_trigger(
+        functioning_zone: FunctioningZone,
         pattern: kir::EventPattern,
         intervening_if: Option<kir::Cond>,
         program: SpellProgram,
@@ -413,7 +499,7 @@ impl TriggeredAbility {
         Self {
             chapter: None,
             modal: None,
-            functioning_zone: FunctioningZone::Exile,
+            functioning_zone,
             condition: TriggerCondition::Event {
                 pattern,
                 intervening_if,
@@ -422,6 +508,40 @@ impl TriggeredAbility {
                 your_turn: false,
             },
             program,
+        }
+    }
+}
+
+impl StaticAbility {
+    /// CR 702.35a: "If you would discard this card, discard it, but exile it
+    /// instead of putting it into your graveyard." It functions in hand.
+    pub fn madness() -> Self {
+        Self {
+            functioning_zone: FunctioningZone::Hand,
+            effect: kir::StaticEffect::Rule {
+                rule: kir::StaticRule::Replacement {
+                    effect: kir::ReplacementRule::Move {
+                        affects: kir::Scope::Source,
+                        from: None,
+                        to: kir::ZoneExpr::Graveyards,
+                        instead: kir::Destination::Exile { counters: vec![] },
+                        cause: Some(kir::MoveCause::Discard),
+                    },
+                },
+                condition: None,
+            },
+        }
+    }
+
+    /// CR 702.94a: "You may reveal this card the first time you draw it."
+    /// It functions in hand.
+    pub fn miracle() -> Self {
+        Self {
+            functioning_zone: FunctioningZone::Hand,
+            effect: kir::StaticEffect::Rule {
+                rule: kir::StaticRule::RevealAsDrawn,
+                condition: None,
+            },
         }
     }
 }

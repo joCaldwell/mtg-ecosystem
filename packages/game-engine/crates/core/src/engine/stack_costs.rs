@@ -670,7 +670,7 @@ fn announce_ability(
         announced_targets: vec![vec![]; 4],
         paid: None,
         mana_uncounterable: false,
-        without_mana_cost: false,
+        play_cost: PlayCost::Printed,
         cast_children: vec![],
         departure: StackDeparture::Unchanged,
         total_cost,
@@ -1196,7 +1196,7 @@ fn validate_stack_bindings(txn: &RulesTxn, entry: &StackInstance) -> Result<(), 
                     entry.cast_from,
                     Zone::Exile | Zone::Graveyard { .. } | Zone::Library { .. }
                 ))))
-        || (entry.without_mana_cost && !resolution_cast)
+        || (!entry.play_cost.is_printed() && !resolution_cast)
     {
         return Err("unexpected casting permission".into());
     }

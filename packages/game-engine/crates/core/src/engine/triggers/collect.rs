@@ -531,6 +531,22 @@ fn collect_triggers(
                     member: member.id.clone(),
                 });
             }
+            if let Some(&Facet::StaticApplied { object, ability }) =
+                member.facet(FacetKind::StaticApplied)
+            {
+                witnesses.push(TriggerEventWitness::StaticApplied {
+                    object,
+                    ability,
+                    controller_at_match: txn
+                        .state
+                        .rules
+                        .cards
+                        .get(&object.card)
+                        .ok_or("missing static-applied card")?
+                        .owner,
+                    member: member.id.clone(),
+                });
+            }
             if let Some(Facet::KeywordAction {
                 player,
                 action,
@@ -733,6 +749,7 @@ fn collect_triggers(
                         | TriggerEventWitness::CreatureAttacked { .. }
                         | TriggerEventWitness::AttackDeclared { .. }
                         | TriggerEventWitness::CardDrawn { .. }
+                        | TriggerEventWitness::StaticApplied { .. }
                         | TriggerEventWitness::AttackerUnblocked { .. }
                         | TriggerEventWitness::DamageDealt { .. }
                         | TriggerEventWitness::Tapped { .. }

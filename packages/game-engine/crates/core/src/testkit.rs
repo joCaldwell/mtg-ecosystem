@@ -656,7 +656,7 @@ impl GameTestkit for Game {
             caster,
             from,
             None,
-            false,
+            &mtg_contracts::kir::PlayCost::Printed,
             None,
         )
     }

@@ -69,6 +69,7 @@ fn step_frame(txn: &mut RulesTxn, frame: Frame) -> Result<(), RuleError> {
         Frame::SpecialAction { payment } => txn.special_action_step(payment)?,
         Frame::AttackPayment { payment } => txn.attack_payment_step(payment)?,
         frame @ Frame::LegendRule { .. } => txn.legend_step(frame)?,
+        frame @ Frame::RevealAsDrawn { .. } => txn.reveal_as_drawn_step(frame)?,
         Frame::UntapStep { choice } => txn.untap_step_answer(choice)?,
         frame @ Frame::SacrificeCost { .. } => txn.sacrifice_step(frame)?,
         Frame::ChosenObjectCost { cast, selected } => txn.chosen_cost_step(cast, selected)?,

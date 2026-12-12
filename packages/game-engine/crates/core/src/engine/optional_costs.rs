@@ -233,7 +233,7 @@ fn announced_condition<'t>(
     txn: &'t RulesTxn,
     entry: &StackInstance,
 ) -> Result<Option<&'t mtg_contracts::kir::Cond>, String> {
-    if !entry.kind.is_spell() || entry.without_mana_cost || txn.is_spell_copy(entry) {
+    if !entry.kind.is_spell() || !entry.play_cost.is_printed() || txn.is_spell_copy(entry) {
         return Ok(None);
     }
     let definition = txn.stack_definition(entry)?;
@@ -301,9 +301,9 @@ fn offered_alternative_cost<'txn>(
         return Ok(None);
     }
     let definition = txn.stack_definition(entry)?;
-    Ok(if entry.without_mana_cost {
-        // CR 118.9a: casting without paying the mana cost is already
-        // this spell's one alternative cost.
+    Ok(if !entry.play_cost.is_printed() {
+        // CR 118.9a: the resolving effect's cost is already this
+        // spell's one alternative cost.
         None
     } else if txn.is_spell_copy(entry) {
         definition.alternative_cost.as_ref()

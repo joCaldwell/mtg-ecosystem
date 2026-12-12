@@ -93,8 +93,11 @@ fn finish_spell(txn: &mut RulesTxn, id: StackId, resolved: bool) -> Result<(), R
             };
             txn.finish_spell_aura_entry(source, controller, target, id)?;
         } else {
-            let completion =
-                destination == Zone::Battlefield && txn.paid_permanent_completion(stack)?.is_some();
+            // CR 702.88a: a rebound static may exile the departing card.
+            let completion = match destination {
+                Zone::Battlefield => txn.paid_permanent_completion(stack)?.is_some(),
+                _ => resolved && txn.stack_definition(stack)?.rebound.is_some(),
+            };
             let facts = completion.then(|| txn.object_before(source)).transpose()?;
             let movement = txn.move_object_for(
                 source,
@@ -106,11 +109,20 @@ fn finish_spell(txn: &mut RulesTxn, id: StackId, resolved: bool) -> Result<(), R
                     resolved,
                 },
             )?;
+            let departed = match movement.destination {
+                Zone::Battlefield => true,
+                Zone::Exile => movement.redirect.as_ref().is_some_and(|redirect| {
+                    redirect
+                        .applied
+                        .contains(&MoveReplacementKey::Rebound { stack: id })
+                }),
+                _ => false,
+            };
             if let Some(facts) = facts
-                && movement.destination == Zone::Battlefield
+                && departed
                 && txn.current(movement.successor).map(|o| o.id) == Ok(movement.successor)
             {
-                txn.register_permanent_completion(id, controller, facts, movement.clone())?;
+                txn.register_spell_departure(id, controller, facts, movement.clone())?;
             }
         }
         txn.unstack(index)?;

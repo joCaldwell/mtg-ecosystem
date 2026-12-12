@@ -190,6 +190,7 @@ fn vito_awaken_dark_deal_and_plaguecrafter_group_results() {
                     from: Some(ZoneExpr::Battlefield),
                     to: ZoneExpr::Graveyards,
                     instead: Destination::Exile { counters: vec![] },
+                    cause: None,
                 },
             },
             condition: None,

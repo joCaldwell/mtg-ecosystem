@@ -457,10 +457,11 @@ pub struct StackInstance {
     pub paid: Option<ManaCost>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub mana_uncounterable: bool,
-    /// CR 608.2g, 118.9, 107.3b: cast during a resolution without paying
-    /// its mana cost; X is 0 and no other alternative cost applies.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub without_mana_cost: bool,
+    /// CR 608.2g, 118.9: what a spell cast during a resolution paid in
+    /// place of its mana cost; any but `Printed` is its one alternative
+    /// cost (CR 118.9a).
+    #[serde(default, skip_serializing_if = "PlayCost::is_printed")]
+    pub play_cost: PlayCost,
     /// CR 608.2g: the spells cast during this invocation's resolution,
     /// stacked above it in order while it continues to resolve.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
