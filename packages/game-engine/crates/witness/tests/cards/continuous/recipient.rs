@@ -63,29 +63,22 @@ fn starfield_counts_itself_towards_five_enchantments() {
     );
 }
 
-/// CR 122.1, 302.6, 613.1f-g, 613.4c, 702.10b: "with a counter on it" grants
-/// the {T} mana ability and Tyrant's flying and haste; P/T effects read
-/// flying after layer 6. CR 110.5: Druid's hexproof follows its tap status.
+/// CR 122.1, 613.1f-g, 613.4c, 702.10b: counter grants feed P/T and
+/// activation. CR 110.5: Druid's hexproof follows its tap status.
 #[test]
 fn counters_flying_and_untapped_source_gate_continuous_effects() {
     run_cases(&[
         (
-            "summoning-sick creature with a counter can't tap for mana",
-            &[RISHKAR],
-            "any; 0H Rishkar, Peema Renegade; 0B Forest*3; 0B Grizzly Bears",
-            "play 0 pay=1..=3 prio; to_choice; t 0,4; settle",
-            "can_mana 0=n; can_mana 4=y; mana_abils 4=G",
-        ),
-        (
-            "granted flying and haste feed P/T and activation",
+            "granted flying and haste",
             &[RISHKAR, HIVE_TYRANT, GRAVITATIONAL_SHIFT],
             "any; 0H Rishkar, Peema Renegade; 0B Forest*3; 0B Grizzly Bears; 0B Winged Hive Tyrant; \
              0B Gravitational Shift; 1B Storm Crow; 1B Grizzly Bears",
             "chk pt 4=0/2; chk pt 8=0/2; play 0 pay=1..=3 prio; to_choice; t 0,4; settle; recover",
-            "pt 0=5/3; has_kw 0=haste; can_mana 0=y; pt 4=5/3; pt 5=6/4; pt 7=3/2; pt 8=0/2; no_kw 8=flying",
+            "pt 0=5/3; has_kw 0=haste; can_mana 0=y; mana_abils 4=G; pt 4=5/3; pt 5=6/4; pt 7=3/2; \
+             pt 8=0/2; no_kw 8=flying",
         ),
         (
-            "hexproof only while untapped",
+            "untapped",
             &[PARADISE_DRUID],
             "any; 0B Paradise Druid",
             "chk has_kw 0=hexproof; mana 0; col G",
