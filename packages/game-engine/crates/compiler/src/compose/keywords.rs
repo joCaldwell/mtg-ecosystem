@@ -10,8 +10,6 @@
 //! payment and links life gain to the resulting actual loss.
 //!
 //! Located gaps:
-//! - Madness (702.35) needs a discard replacement and a resolving trigger
-//!   that owns the one-use paid exile cast or sends the card to its graveyard.
 //! - Bestow (702.103) needs alternative stack characteristics, Aura entry
 //!   and the fallback to the creature when attachment becomes illegal.
 //! - Miracle (702.94) needs a private first-draw reveal and its linked
@@ -38,7 +36,6 @@ use super::*;
 
 pub(super) fn missing_machinery(name: &str) -> Option<&'static str> {
     match name {
-        "madness" => Some("keyword:madness:discard-replacement-and-exile-cast-trigger"),
         "bestow" => Some("keyword:bestow:cast-characteristics-and-aura-fallback"),
         "miracle" => Some("keyword:miracle:first-draw-reveal-and-triggered-cast"),
         "squad" => Some("keyword:squad:entry-payment-count-and-permanent-copies"),
@@ -56,6 +53,7 @@ pub(super) fn unproved_form(keyword: &ast::KeywordInstance) -> Option<String> {
         .is_some_and(|cost| cost.iter().any(|part| !matches!(part, ast::Cost::Mana(_))));
     match keyword.keyword.as_str() {
         "flashback" if nonmana => Some("keyword:flashback:compound-graveyard-cast-payment".into()),
+        "madness" if nonmana => Some("keyword:madness:nonmana-cost".into()),
         "enchant" if keyword.enchant_player.is_some() => {
             Some("keyword:enchant-player:attachment-host".into())
         }
@@ -362,6 +360,7 @@ const NAMED: &[&str] = &[
     "encore",
     "retrace",
     "rebound",
+    "madness",
     "jump-start",
     "undaunted",
     "dash",
@@ -506,22 +505,23 @@ pub(super) fn admit(keyword: &mut ast::KeywordInstance) -> Result<(), Failure> {
     {
         return Err(gap(format!("keyword:{name}")));
     }
-    let allowed: &[&str] = match name {
-        "kicker" | "multikicker" | "buyback" | "evoke" | "echo" | "entwine" | "escalate"
-        | "overload" | "unearth" | "encore" | "dash" | "escape" | "cycling" | "flashback"
-        | "morph" | "megamorph" | "outlast" | "spectacle" | "disturb" | "foretell" => &["cost"],
-        "enchant" if keyword.enchant_player.is_some() => &["enchantPlayer"],
-        "enchant" | "affinity" | "landwalk" => &["filter"],
-        "equip" if keyword.filter.is_none() => &["cost"],
-        "equip" | "typecycling" => &["cost", "filter"],
-        "protection" => &["from"],
-        "partner with" => &["pairedWith"],
-        "suspend" => &["amount", "cost"],
-        "crew" | "bushido" | "afterlife" | "soulshift" | "afflict" | "rampage" | "annihilator" => {
-            &["amount"]
-        }
-        _ => &[],
-    };
+    let allowed: &[&str] =
+        match name {
+            "kicker" | "multikicker" | "buyback" | "evoke" | "echo" | "entwine" | "escalate"
+            | "overload" | "unearth" | "encore" | "dash" | "escape" | "cycling" | "flashback"
+            | "morph" | "megamorph" | "outlast" | "spectacle" | "disturb" | "foretell"
+            | "madness" => &["cost"],
+            "enchant" if keyword.enchant_player.is_some() => &["enchantPlayer"],
+            "enchant" | "affinity" | "landwalk" => &["filter"],
+            "equip" if keyword.filter.is_none() => &["cost"],
+            "equip" | "typecycling" => &["cost", "filter"],
+            "protection" => &["from"],
+            "partner with" => &["pairedWith"],
+            "suspend" => &["amount", "cost"],
+            "crew" | "bushido" | "afterlife" | "soulshift" | "afflict" | "rampage"
+            | "annihilator" => &["amount"],
+            _ => &[],
+        };
     let present = parameters(keyword);
     if let Some(field) = present.iter().find(|field| !allowed.contains(field)) {
         return Err(gap(format!("keyword:{name}:field:{field}")));
@@ -1124,6 +1124,11 @@ fn spelled_keyword_mana(
         return Err(reject());
     }
     Ok(mana)
+}
+
+/// CR 702.35a: "Madness [cost]"'s one fixed mana cost.
+pub(super) fn madness(keyword: &ast::KeywordInstance, text: &str) -> Result<ManaCost, Failure> {
+    keyword_mana(keyword, "Madness", text)
 }
 
 /// CR 702.143a: "Foretell [cost]" means "During your turn, you may pay {2}

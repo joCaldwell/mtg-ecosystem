@@ -1067,7 +1067,18 @@ pub enum ReplacementRule {
         from: Option<ZoneExpr>,
         to: ZoneExpr,
         instead: Destination,
+        /// CR 702.35a: the move is replaced only when this event causes it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cause: Option<MoveCause>,
     },
+}
+
+/// The event that must cause a replaced move.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum MoveCause {
+    /// CR 701.9a: the card is discarded.
+    Discard,
 }
 
 /// CR 611.2c, 400.7: the class is read at each move. A damage result
@@ -1094,6 +1105,7 @@ impl ReplacementRule {
             from: Some(ZoneExpr::Battlefield),
             to: ZoneExpr::Graveyards,
             instead: Destination::Exile { counters },
+            cause: None,
         } = self
         else {
             return None;

@@ -757,6 +757,7 @@ fn mana_tap(event: &EventPattern, work: &mut Work) -> Option<bool> {
         | EventPattern::Discards { .. }
         | EventPattern::Mills { .. }
         | EventPattern::CoinFlip { .. }
+        | EventPattern::LinkedStaticApplied { .. }
         | EventPattern::KeywordAction { .. }
         | EventPattern::LandPlayed { .. }
         | EventPattern::Moves { .. }

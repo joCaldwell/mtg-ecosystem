@@ -2,7 +2,9 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use crate::engine::{battlefield_entry, events::MoveContext, tokens::TokenIdentity};
-use mtg_contracts::kir::{Atom, Destination, MoveSubject, Pred, ReplacementRule, Scope, ZoneExpr};
+use mtg_contracts::kir::{
+    Atom, Destination, MoveCause, MoveSubject, Pred, ReplacementRule, Scope, ZoneExpr,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -420,7 +422,14 @@ fn move_candidates(
         }
     }
     if destination != Zone::Exile {
-        printed_moves(txn, subject, destination, entrant, &mut add)?;
+        printed_moves(
+            txn,
+            subject,
+            destination,
+            entrant,
+            context.discard,
+            &mut add,
+        )?;
     }
     Ok(rules)
 }
@@ -430,6 +439,7 @@ fn printed_moves(
     subject: &Object,
     destination: Zone,
     entrant: Option<&Object>,
+    discard: bool,
     add: &mut impl FnMut(MoveReplacementKey, Zone),
 ) -> Result<(), String> {
     // CR 113.6, 614.1a: the own-object rule may function in any zone.
@@ -452,7 +462,9 @@ fn printed_moves(
         }
         .static_abilities;
         for (index, ability) in abilities.iter().enumerate() {
-            let Some((affects, instead)) = printed_move(ability, subject.zone, destination) else {
+            let Some((affects, instead)) =
+                printed_move(ability, subject.zone, destination, discard)
+            else {
                 continue;
             };
             let matches = match affects {
@@ -494,6 +506,7 @@ fn printed_move(
     ability: &StaticAbility,
     origin: Zone,
     destination: Zone,
+    discard: bool,
 ) -> Option<(&Scope, Zone)> {
     let StaticEffect::Rule {
         rule:
@@ -504,6 +517,7 @@ fn printed_move(
                         from,
                         to,
                         instead: Destination::Exile { .. },
+                        cause,
                     },
             },
         condition: None,
@@ -511,8 +525,16 @@ fn printed_move(
     else {
         return None;
     };
-    (from.as_ref().is_none_or(|zone| zone_matches(origin, zone)) && zone_matches(destination, to))
-        .then_some((affects, Zone::Exile))
+    // CR 702.35a: a discard-caused rule functions in hand and replaces only
+    // a discard.
+    let caused = match cause {
+        None => true,
+        Some(MoveCause::Discard) => discard && matches!(origin, Zone::Hand { .. }),
+    };
+    (caused
+        && from.as_ref().is_none_or(|zone| zone_matches(origin, zone))
+        && zone_matches(destination, to))
+    .then_some((affects, Zone::Exile))
 }
 
 /// CR 614.6, 701.9: the chosen cost retains its settled move. An external
@@ -533,6 +555,9 @@ pub(in crate::engine) fn paid_move_destination(
     {
         return Ok(false);
     }
+    // CR 701.9a: every paid move from hand to a graveyard is a discard.
+    let discard =
+        matches!(before.zone, Zone::Hand { .. }) && matches!(proposed, Zone::Graveyard { .. });
     // CR 614.5: the admitted rules replace the graveyard move with exile,
     // where neither another exile redirect nor the commander rule applies.
     let (source, key, ability) = match redirect.applied.as_slice() {
@@ -565,7 +590,7 @@ pub(in crate::engine) fn paid_move_destination(
         .face_definition(*key)?
         .static_abilities
         .get(*ability as usize)
-        .and_then(|ability| printed_move(ability, before.zone, proposed))
+        .and_then(|ability| printed_move(ability, before.zone, proposed, discard))
     else {
         return Ok(false);
     };

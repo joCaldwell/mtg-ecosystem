@@ -972,6 +972,17 @@ fn validate_trigger_branch(
                 && matches!(pattern, EventPattern::Draws { player: expected, .. }
                         if player_in(expected, Some(*player), controller))
         }
+        TriggerEventWitness::StaticApplied {
+            object,
+            ability,
+            controller_at_match,
+            ..
+        } => {
+            *controller_at_match == controller
+                && source == Some(*object)
+                && matches!(pattern, EventPattern::LinkedStaticApplied { ability: linked } if linked == ability)
+                && death_controller.is_none()
+        }
         TriggerEventWitness::CoinFlip {
             player,
             won,
@@ -1701,6 +1712,9 @@ fn check_trigger_occurrence(
             member.occurrence == *id && id.batch < txn.state.rules.next_batch_id
         }
         // CR 116.2a: the played land's entry move.
+        (TriggerOccurrenceId::Batch(id), TriggerEventWitness::StaticApplied { member, .. }) => {
+            member.occurrence == *id && id.batch < txn.state.rules.next_batch_id
+        }
         (TriggerOccurrenceId::Batch(id), TriggerEventWitness::Milled { member, .. }) => {
             member.occurrence == *id && id.batch < txn.state.rules.next_batch_id
         }

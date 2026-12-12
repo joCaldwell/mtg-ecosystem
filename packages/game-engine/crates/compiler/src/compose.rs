@@ -1740,6 +1740,21 @@ fn compose_face(
                                 .rebound
                                 .get_or_insert_with(|| kir::Node::rebound(label));
                         }
+                        // CR 702.35a: madness is a hand static that exiles
+                        // the discarded card and its linked exile trigger.
+                        [one] if one.keyword == "madness" => {
+                            let ability = u32::try_from(definition.static_abilities.len());
+                            let (Some(_), Ok(ability)) = (&definition.spell, ability) else {
+                                return Err(unsupported("keyword", "keyword:madness:source"));
+                            };
+                            let mana = keywords::madness(one, text)?;
+                            definition.static_abilities.push(StaticAbility::madness());
+                            labels.statics.push(label);
+                            definition
+                                .triggered
+                                .push(TriggeredAbility::madness(ability, mana, label));
+                            labels.triggered.push(label);
+                        }
                         // CR 702.81a: retrace lets an instant or sorcery be
                         // cast from its owner's graveyard for a land discard.
                         [one] if one.keyword == "retrace" => {

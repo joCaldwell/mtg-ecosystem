@@ -1558,11 +1558,11 @@ fn keyword_cost(keyword: &str) -> KeywordCost {
         | "outlast" | "reconfigure" | "recover" | "reinforce" | "scavenge" | "transfigure"
         | "transmute" | "typecycling" | "unearth" => KeywordCost::Ability,
         // CR 601.2b, 601.2f-h: the player casting the card pays an
-        // alternative or additional cost a keyword prints.
+        // alternative or additional cost a keyword prints (CR 702.35a: the
+        // owner casting a madness card).
         "buyback" | "dash" | "entwine" | "escalate" | "escape" | "evoke" | "flashback"
-        | "foretell" | "kicker" | "multikicker" | "overload" | "spectacle" | "disturb" => {
-            KeywordCost::Payer(ControllerRole::ProspectiveCaster)
-        }
+        | "foretell" | "kicker" | "madness" | "multikicker" | "overload" | "spectacle"
+        | "disturb" => KeywordCost::Payer(ControllerRole::ProspectiveCaster),
         // CR 116.2c, 702.37c: turning a face-down permanent up is the
         // special-action player's.
         // CR 702.62a: suspend's exile cost too.

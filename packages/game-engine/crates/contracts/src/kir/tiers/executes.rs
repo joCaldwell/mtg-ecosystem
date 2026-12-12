@@ -1321,6 +1321,29 @@ fn triggered_mana_body(a: &TriggeredAbility) -> Result<(), String> {
     Ok(())
 }
 
+/// CR 603.11, 607.2a: where the trigger linked to static `ability` looks
+/// for its event: madness's discard replacement leaves the card in exile
+/// (CR 702.35a).
+fn linked_static_zone(d: &Definition, ability: u32) -> Option<FunctioningZone> {
+    let a = d.static_abilities.get(usize::try_from(ability).ok()?)?;
+    match &a.effect {
+        kir::StaticEffect::Rule {
+            rule:
+                kir::StaticRule::Replacement {
+                    effect:
+                        kir::ReplacementRule::Move {
+                            affects: kir::Scope::Source,
+                            instead: kir::Destination::Exile { .. },
+                            cause: Some(kir::MoveCause::Discard),
+                            ..
+                        },
+                },
+            condition: None,
+        } if a.functioning_zone == FunctioningZone::Hand => Some(FunctioningZone::Exile),
+        _ => None,
+    }
+}
+
 fn triggered(d: &Definition, a: &TriggeredAbility) -> Result<(), String> {
     let kind = d.characteristics.kind;
     let pattern = a.condition.pattern();
@@ -1407,7 +1430,18 @@ fn triggered(d: &Definition, a: &TriggeredAbility) -> Result<(), String> {
     // CR 113.6m: the event names the zone, unless the effect moves the
     // card out of its graveyard.
     // CR 702.62a: an exile ability observes a game event from exile.
-    let zone = if a.moves_own_graveyard_card() {
+    let linked = match pattern {
+        kir::EventPattern::LinkedStaticApplied { ability } => {
+            match linked_static_zone(d, *ability) {
+                Some(zone) => Some(zone),
+                None => return cell("trigger", format!("{key}:linked_static")),
+            }
+        }
+        _ => None,
+    };
+    let zone = if let Some(zone) = linked {
+        zone
+    } else if a.moves_own_graveyard_card() {
         FunctioningZone::Graveyard
     } else if a.functioning_zone == FunctioningZone::Exile
         && pattern.functioning_zone() == Some(FunctioningZone::Battlefield)
@@ -1430,7 +1464,9 @@ fn triggered(d: &Definition, a: &TriggeredAbility) -> Result<(), String> {
         // CR 702.62a: a card in exile, of any kind.
         FunctioningZone::Exile => true,
         // CR 114.4: only an emblem's ability functions in the command zone.
-        FunctioningZone::Hand | FunctioningZone::Any | FunctioningZone::Command => false,
+        // CR 607.2a: a hand ability triggers only on its linked static.
+        FunctioningZone::Hand => linked.is_some(),
+        FunctioningZone::Any | FunctioningZone::Command => false,
     };
     if a.functioning_zone != zone || !source_kind {
         return cell("trigger", format!("{key}:source"));

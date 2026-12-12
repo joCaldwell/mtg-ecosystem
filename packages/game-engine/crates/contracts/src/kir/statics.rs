@@ -2938,11 +2938,21 @@ impl crate::StaticAbility {
                                     from,
                                     to,
                                     instead: Destination::Exile { .. },
+                                    cause: None,
                                 } => {
                                     self.functioning_zone == crate::FunctioningZone::Any
                                         && from.as_ref().is_none_or(public)
                                         && public(to)
                                 }
+                                // CR 702.35a: madness's discard replacement
+                                // functions while the card is in hand.
+                                ReplacementRule::Move {
+                                    affects: Scope::Source,
+                                    from: None,
+                                    to: ZoneExpr::Graveyards,
+                                    instead: Destination::Exile { .. },
+                                    cause: Some(crate::kir::MoveCause::Discard),
+                                } => self.functioning_zone == crate::FunctioningZone::Hand,
                                 ReplacementRule::Move {
                                     affects:
                                         Scope::Matching {
@@ -2953,6 +2963,7 @@ impl crate::StaticAbility {
                                     from: None | Some(ZoneExpr::Battlefield),
                                     to: ZoneExpr::Graveyards,
                                     instead: Destination::Exile { .. },
+                                    cause: None,
                                 } => on_battlefield && move_subject(filter),
                                 _ => false,
                             }

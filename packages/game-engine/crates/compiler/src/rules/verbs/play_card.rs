@@ -446,6 +446,7 @@ pub(super) fn lower_move_exile(
             from: Some(kir::ZoneExpr::Battlefield),
             to: kir::ZoneExpr::Graveyards,
             instead: Destination::Exile { counters: vec![] },
+            cause: None,
         },
         until: kir::Until::EndOfTurn,
     };

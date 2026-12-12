@@ -80,6 +80,8 @@ pub(super) struct MoveContext<'a> {
     /// CR 702.37b, 701.40b: the permission a turn-face-up special action
     /// paid.
     pub(super) face_up: Option<mtg_view::FaceUpRoute>,
+    /// CR 701.9a, 702.35a: this move is a discard.
+    pub(super) discard: bool,
 }
 
 impl MoveContext<'_> {
@@ -120,6 +122,7 @@ impl MoveContext<'_> {
             completing_spell,
             hand_exile,
             face_up,
+            discard: false,
         }
     }
 }

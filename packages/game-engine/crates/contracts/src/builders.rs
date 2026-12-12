@@ -449,6 +449,37 @@ impl TriggeredAbility {
         )
     }
 
+    /// CR 702.35a: "When this card is exiled this way, its owner may cast
+    /// it by paying [cost] rather than paying its mana cost. If that player
+    /// doesn't, they put this card into their graveyard." `ability` indexes
+    /// the discard replacement ([`StaticAbility::madness`]). The move finds
+    /// only that exiled object: a card cast, or one that left exile, is a
+    /// new object (CR 400.7).
+    pub fn madness(ability: u32, mana: ManaCost, block: u32) -> Self {
+        let mut program = SpellProgram::instructions(SpellTiming::Instant);
+        program.instructions.push(Instruction::Kernel {
+            source_block: block,
+            node: kir::Node::Seq(vec![
+                kir::Node::Do(kir::Verb::Play {
+                    what: kir::SetExpr::source(),
+                    action: kir::PlayAction::Cast,
+                    cost: kir::PlayCost::Alternative { mana },
+                    any_number: false,
+                    graveyard_exile: false,
+                }),
+                kir::Node::Do(kir::Verb::Move {
+                    what: kir::SetExpr::source(),
+                    to: kir::Destination::OwnerGraveyard,
+                }),
+            ]),
+        });
+        Self::exiled_trigger(
+            kir::EventPattern::LinkedStaticApplied { ability },
+            None,
+            program,
+        )
+    }
+
     fn exiled_trigger(
         pattern: kir::EventPattern,
         intervening_if: Option<kir::Cond>,
@@ -466,6 +497,28 @@ impl TriggeredAbility {
                 your_turn: false,
             },
             program,
+        }
+    }
+}
+
+impl StaticAbility {
+    /// CR 702.35a: "If you would discard this card, discard it, but exile it
+    /// instead of putting it into your graveyard." It functions in hand.
+    pub fn madness() -> Self {
+        Self {
+            functioning_zone: FunctioningZone::Hand,
+            effect: kir::StaticEffect::Rule {
+                rule: kir::StaticRule::Replacement {
+                    effect: kir::ReplacementRule::Move {
+                        affects: kir::Scope::Source,
+                        from: None,
+                        to: kir::ZoneExpr::Graveyards,
+                        instead: kir::Destination::Exile { counters: vec![] },
+                        cause: Some(kir::MoveCause::Discard),
+                    },
+                },
+                condition: None,
+            },
         }
     }
 }
