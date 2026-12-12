@@ -1,5 +1,8 @@
 use super::*;
 
+/// Each token creation a player-action step makes: creator and entry attack.
+type MemberCreations = Vec<(PlayerId, Option<EntryAttack>)>;
+
 impl RulesTxn {
     #[inline]
     pub(in crate::engine::kir::control) fn step_instance(
@@ -173,7 +176,7 @@ impl RulesTxn {
             &Amount,
             Option<&mtg_contracts::kir::AttackEntry>,
         ),
-    ) -> Result<Option<Vec<(PlayerId, Option<EntryAttack>)>>, String> {
+    ) -> Result<Option<MemberCreations>, String> {
         member_entry_attacks(self, performing, step)
     }
 
@@ -938,7 +941,7 @@ fn member_entry_attacks(
         &Amount,
         Option<&mtg_contracts::kir::AttackEntry>,
     ),
-) -> Result<Option<Vec<(PlayerId, Option<EntryAttack>)>>, String> {
+) -> Result<Option<MemberCreations>, String> {
     let Some(task) = step_task(txn, performing)? else {
         return Ok(None);
     };
