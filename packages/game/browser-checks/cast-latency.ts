@@ -307,9 +307,12 @@ try {
   const ready = {
     // Our priority decision is current: the bar's Pass/Resolve is enabled.
     pass: `[...document.querySelectorAll("button")].some(b => /^(Pass|Resolve)/.test(b.textContent.trim()) && !b.disabled) && !document.body.textContent.includes("Auto-paying")`,
-    payDecision: `[...document.querySelectorAll("button")].some(b => b.textContent.trim().startsWith("Finish payment") && !b.disabled)`,
-    autoPay: `[...document.querySelectorAll("button")].some(b => /^Auto-pay(?!ing)/.test(b.textContent.trim()) && !b.disabled)`,
+    // The payment strip is open; its Pay waits for core's answer on the staged plan.
+    strip: `[...document.querySelectorAll("button")].some(b => /^Pay( ·|$)/.test(b.getAttribute("aria-label") ?? ""))`,
+    payEnabled: `[...document.querySelectorAll("button")].some(b => /^Pay( ·|$)/.test(b.getAttribute("aria-label") ?? "") && !b.disabled)`,
+    answered: `[...document.querySelectorAll("button")].some(b => (/^Pay( ·|$)/.test(b.getAttribute("aria-label") ?? "") || b.textContent.trim() === "Auto") && !b.disabled)`,
   };
+  const staged = `document.querySelectorAll('[aria-label^="Choosable: Undo "]').length`;
   const net = () => page.evaluate(() => (window as unknown as { __net: { op: string; start: number; end?: number; status?: number; bytes?: number; aborted?: boolean; kind?: string }[] }).__net);
   async function measure(name: string, click: () => Promise<void>, conditions: Record<string, string>, ms = 30_000) {
     const before = (await net()).length;
@@ -368,16 +371,24 @@ try {
     }
     if (await page.evaluate(ready.pass) as boolean && spell && lands > 0) {
       tried.add(spellLabel);
-      let r = await measure(`cast ${casts + 1}`, () => spell!.click(), { payDecision: ready.payDecision, autoPay: ready.autoPay }, 8_000);
+      let r = await measure(`cast ${casts + 1}`, () => spell!.click(), { strip: ready.strip, payEnabled: ready.payEnabled, pass: ready.pass }, 8_000);
       // A targeted spell: pick the first offered target, then pay.
       const target = page.locator("button:not([disabled])").filter({ hasText: /^Target$/ }).first();
-      if (r.autoPay === undefined && await target.count()) r = await measure(`target ${casts + 1}`, () => target.click(), { payDecision: ready.payDecision, autoPay: ready.autoPay }, 8_000);
-      if (r.autoPay === undefined) {
-        const finish = page.getByRole("button", { name: "Finish payment and undo mana if it fails" });
-        if (await finish.count()) await finish.click();
-        continue;
-      }
-      await measure(`auto-pay ${casts + 1}`, () => page.locator("button:not([disabled])").filter({ hasText: /^Auto-pay(?!ing)/ }).first().click(), { pass: ready.pass });
+      if (r.strip === undefined && r.pass === undefined && await target.count()) r = await measure(`target ${casts + 1}`, () => target.click(), { strip: ready.strip, payEnabled: ready.payEnabled, pass: ready.pass }, 8_000);
+      if (r.strip !== undefined) {
+        // One staged click: the source shows committed at once, and the strip
+        // takes core's answer on the new plan.
+        const lit = page.locator('[aria-label^="Choosable: Activate mana ability"]').first();
+        if (await lit.count()) {
+          const before = await page.evaluate(staged) as number;
+          await measure(`staged click ${casts + 1}`, () => lit.click(), { committed: `${staged} > ${before}`, answered: ready.answered }, 8_000);
+        }
+        const pay = page.locator("button:not([disabled])").filter({ hasText: /^Pay/ }).first();
+        const auto = page.locator("button:not([disabled])").filter({ hasText: /^Auto$/ }).first();
+        if (!await pay.count() && await auto.count()) await measure(`auto ${casts + 1}`, () => auto.click(), { payEnabled: ready.payEnabled });
+        if (!await pay.count()) { await page.keyboard.press("Escape"); continue; }
+        await measure(`pay ${casts + 1}`, () => pay.click(), { pass: ready.pass });
+      } else if (r.pass === undefined) { await page.keyboard.press("Escape"); continue; }
       await measure(`resolve ${casts + 1}`, () => page.locator("button").filter({ hasText: /^(Pass|Resolve)/ }).first().click(), { pass: ready.pass });
       casts++;
       continue;
