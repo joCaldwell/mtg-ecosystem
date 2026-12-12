@@ -270,7 +270,7 @@ fn token_copy_view(txn: &RulesTxn, original: ObjectId) -> Result<TokenCopyView, 
         let live = txn.current(original)?;
         return view(
             txn.copiable_values(CopiableView::Live(original))?,
-            live.face_down,
+            live.face_down.is_some(),
             txn.effective_copy(live).cloned(),
         );
     }
@@ -286,10 +286,10 @@ fn token_copy_view(txn: &RulesTxn, original: ObjectId) -> Result<TokenCopyView, 
         txn.copiable_values(CopiableView::Fact {
             source: original,
             transforms: facts.transforms,
-            face_down: facts.face_down,
+            face_down: facts.face_down.is_some(),
             copy: facts.copy.as_ref(),
         })?,
-        facts.face_down,
+        facts.face_down.is_some(),
         facts.copy.clone(),
     )
 }
@@ -696,7 +696,7 @@ fn enter_token(
         id,
         controller,
         Zone::Battlefield,
-        false,
+        None,
         Some(timestamp),
         &modifiers,
     );
@@ -713,7 +713,7 @@ fn enter_token(
         id,
         controller,
         Zone::Battlefield,
-        false,
+        None,
         Some(timestamp),
         &modifiers,
     );
@@ -1160,8 +1160,10 @@ fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
                     // CR 111.1, 707.2: the original was an earlier token or
                     // a card of this game, copied by a `Copy` recipe of the
                     // source's own program. Only a card is turned face down
-                    // by this engine (face-down casting, CR 708.2), and its
-                    // copy is face up on its front (CR 707.2, 708.2).
+                    // by this engine, on its front (face-down casting or
+                    // manifest, CR 701.40a, 708.2), and its copy is face up
+                    // (CR 707.2, 708.2). Host replay proves the face-down
+                    // origin at copy time.
                     let provenance =
                         match txn.state.rules.tokens.get(&original.card) {
                             Some(prior) => {
@@ -1180,10 +1182,6 @@ fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
                                     )
                                     && (!*original_face_down
                                         || original.face == CardFace::Front
-                                            && txn
-                                                .physical_definition(original.card)?
-                                                .face_down
-                                                .is_some()
                                             && txn.state.rules.objects.get(id).is_none_or(
                                                 |token| token.id.face == CardFace::Front,
                                             ))
@@ -1247,7 +1245,8 @@ fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
                                 || txn.state.rules.tokens.contains_key(&original.card)
                                 || txn.physical_definition(original.card)?.face_down.is_none()))
                         || txn.current(*original).is_ok_and(|object| {
-                            object.zone == Zone::Stack && object.face_down != *original_face_down
+                            object.zone == Zone::Stack
+                                && object.face_down.is_some() != *original_face_down
                         })
                         || txn.state.rules.history.records.iter().any(|row| {
                             matches!(&row.fact, history_query::HistoryFact::Cast { cast }
@@ -1272,7 +1271,7 @@ fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
                     if txn.state.rules.objects.get(id).is_some_and(|object| {
                         object.zone == Zone::Stack
                             && (object.id.face != face
-                                || object.face_down
+                                || object.face_down.is_some()
                                 || !txn.state.rules.stack.iter().any(|entry| {
                                     entry.source == Some(object.id) && entry.id == *stack_id
                                 }))

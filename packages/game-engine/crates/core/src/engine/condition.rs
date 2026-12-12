@@ -957,7 +957,7 @@ fn entry_paid_cost(
         ..read.source
     };
     let (definition, face) =
-        history_query::completion_owner(txn, source, read.last_known.face_down)?;
+        history_query::completion_owner(txn, source, read.last_known.face_down.is_some())?;
     Ok(Quantity::from(i64::from(
         spell.costs.oracle_id == definition.oracle_id
             && spell.costs.face == face

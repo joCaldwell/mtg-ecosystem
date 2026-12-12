@@ -53,7 +53,7 @@ fn evaluate(
         .clone()
         .ok_or("missing contributor power")?;
     let mut indices = vec![];
-    if before.face_down
+    if before.face_down.is_some()
         || suppression.text_removed
         || !suppression.resolved.is_empty()
         || !suppression.statics.is_empty()

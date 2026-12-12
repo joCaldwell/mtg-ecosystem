@@ -57,7 +57,7 @@ impl From<&ObjectBefore> for HistoryAppearance {
             zone: facts.zone,
             controller: facts.controller,
             transforms: facts.transforms,
-            face_down: facts.face_down,
+            face_down: facts.face_down.is_some(),
             copy: facts.copy.clone(),
             characteristics: facts.characteristics.clone(),
         }
@@ -162,7 +162,7 @@ impl CompletedSpell {
             .source_facts
             .as_ref()
             .ok_or("missing spell source facts")?;
-        let (definition, face) = completion_owner(txn, source, facts.face_down)?;
+        let (definition, face) = completion_owner(txn, source, facts.face_down.is_some())?;
         Ok(Self {
             stack_id: entry.id,
             x: entry.x.clone().unwrap_or_default(),
@@ -896,7 +896,12 @@ fn validate_history(txn: &RulesTxn) -> Result<(), String> {
                         {
                             if *player != record.player
                                 || action != completed_action
-                                || *action != mtg_contracts::kir::KeywordAction::Tempt
+                                || !matches!(
+                                    action,
+                                    mtg_contracts::kir::KeywordAction::Tempt
+                                        | mtg_contracts::kir::KeywordAction::ManifestDread
+                                )
+                                || chosen.is_some() && !action.chooses_object()
                                 || !completed.insert(origin)
                                 || chosen
                                     .is_some_and(|id| !txn.state.rules.cards.contains_key(&id.card))

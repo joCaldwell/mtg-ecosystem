@@ -619,10 +619,13 @@ fn run_cmd(g: &mut Game, raw: &str) {
                 },
             );
         }
-        "face_up" => Driver::action(
+        // `face_up N` pays morph; `face_up_cost N` a manifested creature
+        // card's mana cost (CR 701.40b).
+        "face_up" | "face_up_cost" => Driver::action(
             g,
             Action::TurnFaceUp {
                 object: resolve_obj(g, rest),
+                route: [FaceUpRoute::ManaCost, FaceUpRoute::Morph][usize::from(cmd == "face_up")],
             },
         ),
         "exile_hand" => Driver::action(
@@ -1364,12 +1367,14 @@ fn check_one(g: &Game, raw: &str) {
                 .is_some();
             assert_eq!(offered, parse_bool(rhs), "{raw}");
         }
-        "can_face_up" => {
+        "can_face_up" | "can_face_up_cost" => {
             let object = resolve_obj(g, arg);
+            let route =
+                [FaceUpRoute::ManaCost, FaceUpRoute::Morph][usize::from(key == "can_face_up")];
             let offered = g
                 .next_test_decision()
                 .index(&Candidate::Action {
-                    action: Action::TurnFaceUp { object },
+                    action: Action::TurnFaceUp { object, route },
                 })
                 .is_some();
             assert_eq!(offered, parse_bool(rhs), "{raw}");
@@ -1581,7 +1586,7 @@ fn check_one(g: &Game, raw: &str) {
         }
         "face_down" => {
             let obj = g.current(resolve_obj(g, arg)).unwrap();
-            assert_eq!(obj.face_down, parse_bool(rhs), "{raw}");
+            assert_eq!(obj.face_down.is_some(), parse_bool(rhs), "{raw}");
         }
         "transforms" => {
             let obj = g.current(resolve_obj(g, arg)).unwrap();

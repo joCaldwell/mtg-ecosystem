@@ -409,12 +409,15 @@ const MOVE_SLOTS: &[OperandSlot] = &[
         quantity: None,
         absent: Absent::SkipMember,
     },
+    // CR 701.62a: a bound player is a manifest dread's actor; `audit_move`
+    // admits it only for that action's face-down entry.
     OperandSlot {
         field: "controller",
         accepts: &[
             OperandClass::Controller,
             OperandClass::TargetRelation,
             OperandClass::ObjectRelation,
+            OperandClass::Bound,
         ],
         quantity: None,
         absent: Absent::SkipVerb,

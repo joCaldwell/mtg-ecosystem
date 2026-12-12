@@ -598,11 +598,13 @@ fn validate_kernel_task(txn: &RulesTxn, task: &Task, depth: usize) -> Result<(),
     }
 }
 
+/// CR 701.54a: the choice an action that chooses an object makes itself.
 fn choosing_for_action(txn: &RulesTxn, task: &Task) -> Result<bool, String> {
-    Ok(
-        matches!(txn.saved_frame(task.resume)?, Frame::Kernel { task: parent }
-        if matches!(parent.stage, Stage::FinishPlayerAction { .. })),
-    )
+    let Frame::Kernel { task: parent } = txn.saved_frame(task.resume)? else {
+        return Ok(false);
+    };
+    Ok(matches!(parent.stage, Stage::FinishPlayerAction { .. })
+        && matches!(txn.node_at(parent)?.0, Node::Perform { action, .. } if action.chooses_object()))
 }
 
 fn refresh_action_choice(txn: &mut RulesTxn) -> Result<(), String> {
@@ -662,8 +664,8 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
     let (node, block) = txn.node_at(&task)?;
     let node = node.clone();
     if task.pending_action().is_some() || matches!(task.stage, Stage::FinishPlayerAction { .. }) {
-        if matches!(task.stage, Stage::FinishPlayerAction { .. })
-            && !txn.is_live(txn.entry(txn.kernel_root()?.stack_id)?.controller)
+        if let Stage::FinishPlayerAction { player, .. } = task.stage
+            && !txn.is_live(player)
         {
             return txn.return_kernel(task.resume);
         }
@@ -1067,11 +1069,18 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
         Node::Perform {
             actor, participant, ..
         } => {
-            let (player, finish) = if matches!(participant, Ref::Controller { .. }) {
+            let (player, finish) = if let Some(player) = task.acting_player(txn)? {
                 (
-                    txn.entry(txn.kernel_root()?.stack_id)?.controller,
-                    Stage::FinishPlayerAction { chosen: None },
+                    player,
+                    Stage::FinishPlayerAction {
+                        player,
+                        chosen: None,
+                    },
                 )
+            } else if matches!(participant, Ref::Target { .. }) {
+                // CR 608.2b: a target with no controller to act leaves
+                // nothing to perform.
+                return txn.return_kernel(task.resume);
             } else {
                 let binding = Box::new(task.participant(txn)?);
                 (
@@ -1289,6 +1298,7 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
             let shown_to = match visibility {
                 mtg_contracts::kir::InspectVisibility::Public => Shown::All,
                 mtg_contracts::kir::InspectVisibility::Private => Shown::Only(viewer),
+                mtg_contracts::kir::InspectVisibility::Unshown => Shown::Nobody,
             };
             txn.remember_inspection(&cards, shown_to)?;
             let mut child = task.child(0);
@@ -1832,8 +1842,9 @@ fn choose_next(
             selected.extend(remaining.into_iter().rev());
         }
         // CR 701.54d: save the selection even when the designation already holds.
-        if let Frame::Kernel { task: parent } = txn.saved_frame_mut(task.resume)?
-            && let Stage::FinishPlayerAction { chosen } = &mut parent.stage
+        if choosing_for_action(txn, &task)?
+            && let Frame::Kernel { task: parent } = txn.saved_frame_mut(task.resume)?
+            && let Stage::FinishPlayerAction { chosen, .. } = &mut parent.stage
         {
             let [object] = selected.as_slice() else {
                 return Err("missing mandatory selection".into());

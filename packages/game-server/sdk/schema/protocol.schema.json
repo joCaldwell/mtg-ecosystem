@@ -2968,6 +2968,11 @@
             "const": "tempt",
             "description": "CR 701.54d: completed even if no selection was possible.",
             "type": "string"
+          },
+          {
+            "const": "manifest_dread",
+            "description": "CR 701.62a-b: completed even if no card could be manifested.",
+            "type": "string"
           }
         ]
       },
@@ -9190,6 +9195,10 @@
                 },
                 "type": "array"
               },
+              "face_down": {
+                "description": "CR 701.40a, 708.2a: the entrant is manifested, entering face down\nas a 2/2 creature its controller may turn face up for its mana\ncost if it is a creature card (CR 701.40b).",
+                "type": "boolean"
+              },
               "tapped": {
                 "type": "boolean"
               },
@@ -11400,6 +11409,11 @@
             "const": "private",
             "description": "Looked at: only the viewer.",
             "type": "string"
+          },
+          {
+            "const": "unshown",
+            "description": "CR 701.40a, 701.40e: bound without being shown to anyone, so the\ncards stay hidden. Only a filter-free move of the binding reads it.",
+            "type": "string"
           }
         ]
       },
@@ -11619,6 +11633,11 @@
           {
             "const": "tempt",
             "description": "CR 701.54d: completed even if no selection was possible.",
+            "type": "string"
+          },
+          {
+            "const": "manifest_dread",
+            "description": "CR 701.62a-b: completed even if no card could be manifested.",
             "type": "string"
           }
         ]
@@ -20426,6 +20445,11 @@
             "const": "tempt",
             "description": "CR 701.54d: completed even if no selection was possible.",
             "type": "string"
+          },
+          {
+            "const": "manifest_dread",
+            "description": "CR 701.62a-b: completed even if no card could be manifested.",
+            "type": "string"
           }
         ]
       },
@@ -22148,11 +22172,15 @@
               },
               "object": {
                 "type": "string"
+              },
+              "route": {
+                "$ref": "#/definitions/FaceUpRoute"
               }
             },
             "required": [
               "action",
-              "object"
+              "object",
+              "route"
             ],
             "type": "object"
           },
@@ -27271,6 +27299,10 @@
                 },
                 "type": "array"
               },
+              "face_down": {
+                "description": "CR 701.40a, 708.2a: the entrant is manifested, entering face down\nas a 2/2 creature its controller may turn face up for its mana\ncost if it is a creature card (CR 701.40b).",
+                "type": "boolean"
+              },
               "tapped": {
                 "type": "boolean"
               },
@@ -28741,6 +28773,21 @@
           }
         ]
       },
+      "FaceUpRoute": {
+        "description": "CR 116.2b: which permission turns a face-down permanent face up, named\neven when both costs are equal.",
+        "oneOf": [
+          {
+            "const": "morph",
+            "description": "CR 702.37e, 702.168d: its face-up morph or megamorph cost.",
+            "type": "string"
+          },
+          {
+            "const": "mana_cost",
+            "description": "CR 701.40b: a manifested creature card's mana cost.",
+            "type": "string"
+          }
+        ]
+      },
       "Flag": {
         "enum": [
           "accept",
@@ -29692,6 +29739,11 @@
             "const": "private",
             "description": "Looked at: only the viewer.",
             "type": "string"
+          },
+          {
+            "const": "unshown",
+            "description": "CR 701.40a, 701.40e: bound without being shown to anyone, so the\ncards stay hidden. Only a filter-free move of the binding reads it.",
+            "type": "string"
           }
         ]
       },
@@ -30087,6 +30139,11 @@
           {
             "const": "tempt",
             "description": "CR 701.54d: completed even if no selection was possible.",
+            "type": "string"
+          },
+          {
+            "const": "manifest_dread",
+            "description": "CR 701.62a-b: completed even if no card could be manifested.",
             "type": "string"
           }
         ]
@@ -40943,11 +41000,15 @@
               },
               "object": {
                 "type": "string"
+              },
+              "route": {
+                "$ref": "#/definitions/FaceUpRoute"
               }
             },
             "required": [
               "action",
-              "object"
+              "object",
+              "route"
             ],
             "type": "object"
           },
@@ -46066,6 +46127,10 @@
                 },
                 "type": "array"
               },
+              "face_down": {
+                "description": "CR 701.40a, 708.2a: the entrant is manifested, entering face down\nas a 2/2 creature its controller may turn face up for its mana\ncost if it is a creature card (CR 701.40b).",
+                "type": "boolean"
+              },
               "tapped": {
                 "type": "boolean"
               },
@@ -47536,6 +47601,21 @@
           }
         ]
       },
+      "FaceUpRoute": {
+        "description": "CR 116.2b: which permission turns a face-down permanent face up, named\neven when both costs are equal.",
+        "oneOf": [
+          {
+            "const": "morph",
+            "description": "CR 702.37e, 702.168d: its face-up morph or megamorph cost.",
+            "type": "string"
+          },
+          {
+            "const": "mana_cost",
+            "description": "CR 701.40b: a manifested creature card's mana cost.",
+            "type": "string"
+          }
+        ]
+      },
       "Flag": {
         "enum": [
           "accept",
@@ -48487,6 +48567,11 @@
             "const": "private",
             "description": "Looked at: only the viewer.",
             "type": "string"
+          },
+          {
+            "const": "unshown",
+            "description": "CR 701.40a, 701.40e: bound without being shown to anyone, so the\ncards stay hidden. Only a filter-free move of the binding reads it.",
+            "type": "string"
           }
         ]
       },
@@ -48882,6 +48967,11 @@
           {
             "const": "tempt",
             "description": "CR 701.54d: completed even if no selection was possible.",
+            "type": "string"
+          },
+          {
+            "const": "manifest_dread",
+            "description": "CR 701.62a-b: completed even if no card could be manifested.",
             "type": "string"
           }
         ]

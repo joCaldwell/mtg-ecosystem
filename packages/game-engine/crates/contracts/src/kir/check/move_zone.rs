@@ -159,8 +159,15 @@ impl Walk<'_, '_> {
             Destination::Battlefield {
                 controller,
                 counters,
+                face_down,
                 ..
             } => {
+                // CR 701.40a: a face-down entry is only a manifested
+                // member's move (`audit_move`), never a search or other
+                // library result.
+                if *face_down && self.manifested.is_empty() {
+                    return unaudited("face-down entry");
+                }
                 self.player(controller)?;
                 counters
                     .iter()
@@ -183,6 +190,27 @@ impl Walk<'_, '_> {
     }
 
     fn audit_move(&self, what: &SetExpr, to: &Destination) -> Result<Tiers, KirError> {
+        // CR 701.40a: only a member of an unshown manifested prefix enters
+        // face down, under the manifesting player's control.
+        if let Destination::Battlefield {
+            face_down: true,
+            controller,
+            ..
+        } = to
+        {
+            return match what {
+                SetExpr::One {
+                    object: Ref::BoundVar { id },
+                } if self
+                    .manifested
+                    .iter()
+                    .any(|(member, player)| member == id && player == controller) =>
+                {
+                    Ok(Tiers::EXECUTES)
+                }
+                _ => unaudited("face-down entry"),
+            };
+        }
         // CR 122.6, 614.1c, 400.7e: counters ride a printed target's entry
         // or a dies trigger's returned card; the arms below admit each shape.
         // CR 702.62a: a spell exiles itself with counters on it.

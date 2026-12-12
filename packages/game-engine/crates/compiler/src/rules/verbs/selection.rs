@@ -272,6 +272,7 @@ fn destination(cx: &StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Destin
             return Err(step("move-zone", "battlefield_entry_modifier"));
         }
         return Ok(Destination::Battlefield {
+            face_down: false,
             controller: PlayerExpr::you(cx.context),
             tapped: *tapped == Some(true),
             counters: vec![],
