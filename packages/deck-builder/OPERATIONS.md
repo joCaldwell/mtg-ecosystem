@@ -16,9 +16,9 @@ Run from `packages/deck-builder` unless marked repo root, using pinned Node (`sh
 
 ### Card images
 
-Production only. The daily refresh syncs Scryfall `grid` and `art` WebPs to `card-images-production` (ams). This is a rebuildable cache with **no backups**. Never share its bucket or credentials with backups. The 15 GB decimal cap includes stale keys and the compressed game face index. On `image_cap_refused`, inspect inventory before retrying. Pruning follows successful uploads only.
+Production only. The daily refresh syncs Scryfall `grid` and `art` WebPs to `card-images-production` (ams). This is a rebuildable cache with **no backups**. Never share its bucket or credentials with backups. The 15 GB decimal cap includes stale keys and the compressed game face index. Pruning follows successful uploads only. On `image_cap_refused`, run the dry run and compare stored and planned bytes. If stale versions block replacement, stop writers and obtain owner approval to clear the image cache before reseeding. Never raise the cap for recovery.
 
-Seed from a workstation with the locked Oracle input and Railway CLI linked to the deck-builder project in this directory. Reseed after changing the game Oracle pin. Allow only one writer, outside scheduled refresh. The seed stops before exceeding 10 GB. Repeat to resume.
+Seed from a workstation with the locked Oracle input and Railway CLI linked to the deck-builder project in this directory. Reseed a changed game Oracle pin only once the new game server ships and old sessions end. Run outside scheduled refresh. After a crash, confirm both writers are stopped before removing only `catalog/sync.lock` from the image bucket. The seed stops before exceeding 10 GB. Repeat to resume.
 
 ```sh
 npm run images:seed -- --dry-run

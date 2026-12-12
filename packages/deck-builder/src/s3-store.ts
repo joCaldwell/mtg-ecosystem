@@ -12,6 +12,8 @@ export async function s3Store(prefix: "BACKUP" | "CARD_IMAGES") {
     return v;
   };
   const Bucket = value("BUCKET");
+  if (prefix === "BACKUP" && Bucket.startsWith("card-images-production-"))
+    throw new Error("Refusing backups to the image bucket");
   if (prefix === "CARD_IMAGES" && (!Bucket.startsWith("card-images-production-") || Bucket === process.env.BACKUP_S3_BUCKET))
     throw new Error("Expected the dedicated card image bucket");
   const client = new S3Client({ endpoint: value("ENDPOINT"), region: "auto", forcePathStyle: prefix === "BACKUP",

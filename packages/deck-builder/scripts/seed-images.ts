@@ -21,7 +21,8 @@ async function seed(dir: string) {
     // Same printings and shared-face fallback as game-server/tools/client-artifacts.ts.
     for (const face of card.card_faces ?? [card]) {
       const images = face.image_uris ?? card.image_uris;
-      pinned.add(imageFace(images!.normal!));
+      const key = imageFace(images?.normal);
+      if (key) pinned.add(key);
     }
   }
   const { openDb } = await import("../src/db.ts");
@@ -46,8 +47,8 @@ async function seed(dir: string) {
     } finally {
       try {
         const objects = await store.list();
-        for (const kind of ["grid", "art"]) {
-          const rows = objects.filter(row => row.Key!.startsWith(kind + "/"));
+        for (const kind of ["grid", "art", "total"]) {
+          const rows = kind === "total" ? objects : objects.filter(row => row.Key!.startsWith(kind + "/"));
           const bytes = rows.reduce((sum, row) => sum + row.Size!, 0);
           console.log({ kind, objects: rows.length, gb: bytes / 1e9, average_bytes: rows.length ? bytes / rows.length : null });
         }
@@ -57,4 +58,7 @@ async function seed(dir: string) {
 }
 const scratch = mkdtempSync(join(tmpdir(), "card-images-"));
 process.env.DECKBUILDER_DATA = scratch;
-seed(scratch).finally(() => rmSync(scratch, { recursive: true, force: true })).catch(() => { console.error("Image seed failed. Check the locked inputs, Railway link and upstream availability."); process.exitCode = 1; });
+seed(scratch).finally(() => rmSync(scratch, { recursive: true, force: true })).catch(() => {
+  console.error("Image seed failed. Check the locked inputs, Railway link, sync lock and upstream availability.");
+  process.exitCode = 1;
+});
