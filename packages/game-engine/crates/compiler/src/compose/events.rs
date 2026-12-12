@@ -472,6 +472,28 @@ pub(super) fn pattern(
             None,
         ));
     }
+    // CR 701.54a: "you choose a creature as your Ring-bearer" is the Ring
+    // tempting you, when that action actually chose a creature.
+    if let T::Variant51(t) = trigger
+        && t.trigger == ast::TriggerVariant51Trigger::ChoosesRingBearer
+        && trigger.first_unread_field(&["who"]).is_none()
+        && matches!(t.who.as_ref(), ast::PlayerRef::You(_))
+    {
+        return Ok((
+            EventPattern::KeywordAction {
+                subject: kir::ActionSubject::Player(PlayerExpr::you(Context::Triggered)),
+                action: kir::KeywordAction::Tempt,
+            },
+            Some(kir::Cond::Satisfies {
+                object: kir::Ref::EventObject {
+                    role: kir::EventObjectRole::Chosen,
+                },
+                filter: Pred(vec![kir::Atom::Type {
+                    kind: CardKind::Creature,
+                }]),
+            }),
+        ));
+    }
     let name = trigger.tag();
     let held = typed_fields(trigger).is_ok();
     let only = |event: &ast::Trigger, read: &[&str]| event.first_unread_field(read).is_none();
@@ -1157,9 +1179,6 @@ pub(super) fn pattern(
         T::Variant59(t) if t.trigger == ast::TriggerVariant59Trigger::RingTempts
             && only(trigger,&["who"]) && matches!(t.who.as_ref(),ast::PlayerRef::You(_)) =>
             Ok(EventPattern::KeywordAction { subject: kir::ActionSubject::Player(you()), action:kir::KeywordAction::Tempt }),
-        T::Variant51(t) if t.trigger == ast::TriggerVariant51Trigger::ChoosesRingBearer
-            && only(trigger,&["who"]) && matches!(t.who.as_ref(),ast::PlayerRef::You(_)) =>
-            Ok(EventPattern::KeywordAction { subject: kir::ActionSubject::Choosing(you()), action:kir::KeywordAction::Tempt }),
         T::CoinFlip(flip) => tiers(None, Err(unbound()), &|| {
             if let Some(field) = trigger.first_unread_field(&["who", "result"]) {
                 return Err(trigger_field(name, field));

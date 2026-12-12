@@ -642,6 +642,9 @@ struct Walk<'a, 'e> {
     bound: Vec<(u32, RefKind)>,
     bound_reads: BTreeSet<u32>,
     action: Option<(u32, Ref)>,
+    /// CR 701.54c: the node is one half of an adjacent named command-zone
+    /// grant and the tempting action that follows it ([`Walk::sequence`]).
+    tempting: bool,
     /// When scanning, every reference read ([`member_amount`]).
     reads: BTreeSet<Ref>,
     /// When scanning a part amount, the reads that can be absent
@@ -904,6 +907,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             bound: vec![],
             bound_reads: BTreeSet::new(),
             action: None,
+            tempting: false,
             reads: BTreeSet::new(),
             absent_reads: None,
             player_group: None,
@@ -936,6 +940,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             bound: vec![],
             bound_reads: BTreeSet::new(),
             action: None,
+            tempting: false,
             reads: BTreeSet::new(),
             absent_reads: None,
             player_group: None,
@@ -2479,10 +2484,30 @@ impl<'a, 'e> Walk<'a, 'e> {
             // A single token distribution still performs once and may
             // read earlier results when it follows a direct action.
             let tokens = !in_control && node.distributes_tokens();
-            self.node(
+            // CR 701.54c-d: the player gets the named emblem just before
+            // the action that tempts them, so a counted completion always
+            // follows its grant and a grant never outlasts an unfinished one.
+            let grant = |node: &Node| {
+                matches!(node, Node::Do(Verb::CreateEmblem { player, printed: Some(_), .. })
+                    if player.is_you())
+            };
+            let tempt = |node: &Node| {
+                matches!(
+                    node,
+                    Node::Perform {
+                        action: KeywordAction::Tempt,
+                        ..
+                    }
+                )
+            };
+            self.tempting = grant(node) && nodes.get(index + 1).is_some_and(tempt)
+                || tempt(node) && index > 0 && grant(&nodes[index - 1]);
+            let checked = self.node(
                 node,
                 !(final_followup || own_effect || reads_own_effect || repeat || tokens),
-            )?;
+            );
+            self.tempting = false;
+            checked?;
             self.steps.push(StepProducer::of(node));
             self.decisions
                 .push(super::decided_step(node).map(|(_, path)| !path.is_empty()));
@@ -2738,6 +2763,9 @@ impl<'a, 'e> Walk<'a, 'e> {
                 if self.action.is_some() || !matches!(object, Ref::Controller { .. }) {
                     return unaudited("player action participant");
                 }
+                if !std::mem::take(&mut self.tempting) && !self.scan {
+                    return kind("tempting action without its command-zone grant");
+                }
                 // CR 701.54a: one mandatory selection, exactly the controlled
                 // creatures. Only the selected incarnation can be designated.
                 let Node::Choose {
@@ -2754,12 +2782,19 @@ impl<'a, 'e> Walk<'a, 'e> {
                 else {
                     return kind("mandatory creature choice");
                 };
-                let mut eligible = Pred::creatures();
-                eligible.0.push(Atom::ControlledBy {
-                    player: player.clone(),
-                });
+                let eligible = |filter: &Pred| {
+                    let creature = Atom::Type {
+                        kind: CardKind::Creature,
+                    };
+                    let controlled = Atom::ControlledBy {
+                        player: player.clone(),
+                    };
+                    filter.0.len() == 2
+                        && filter.0.contains(&creature)
+                        && filter.0.contains(&controlled)
+                };
                 if !player.is_you()
-                    || *set != SetExpr::battlefield(eligible)
+                    || !matches!(set, SetExpr::Matching { zone: ZoneExpr::Battlefield, filter } if eligible(filter))
                     || *minimum != Amount::fixed(1)
                     || *maximum != Amount::fixed(1)
                     || !matches!(&**assign, Node::Do(Verb::DesignateObjects {
@@ -4262,20 +4297,18 @@ impl ResolutionScope for Walk<'_, '_> {
     /// reader reads exactly this (`engine::condition`).
     fn object(&self, object: &Ref, filter: &Pred) -> Result<(), KirError> {
         match object {
+            // CR 108.4, 701.54e: the core reads the source permanent's
+            // current facts, exact only for atoms that hold solely while it
+            // remains on the battlefield (a designation, your control), in
+            // any order. Anything else needs last-known facts (CR 608.2h).
             Ref::Source
                 if self.env.source_zone == FunctioningZone::Battlefield
-                    && matches!(filter.0.as_slice(), [Atom::ControlledBy { player }, Atom::Designated { designation: ObjectDesignation::RingBearer }] if player.is_you()) =>
-            {
-                Ok(())
-            }
-            Ref::Source
-                if self.env.source_zone == FunctioningZone::Battlefield
-                    && matches!(
-                        filter.0.as_slice(),
-                        [Atom::Designated {
-                            designation: ObjectDesignation::Monstrous
-                        }]
-                    ) =>
+                    && !filter.0.is_empty()
+                    && filter.0.iter().all(|atom| match atom {
+                        Atom::Designated { .. } => true,
+                        Atom::ControlledBy { player } => player.is_you(),
+                        _ => false,
+                    }) =>
             {
                 Ok(())
             }

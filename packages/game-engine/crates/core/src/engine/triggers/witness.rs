@@ -868,9 +868,8 @@ fn pattern_holds(
                 if won == actual && player_in(player, Some(*flipper), you))
         }
         EventPattern::KeywordAction { subject, action } => {
-            matches!(&witness, TriggerEventWitness::KeywordAction { player: actor, action: actual,participant,chosen, .. }
+            matches!(&witness, TriggerEventWitness::KeywordAction { player: actor, action: actual,participant, .. }
             if action == actual && match (subject,participant.as_deref()) {
-                (kir::ActionSubject::Choosing(player),None)=>chosen.is_some() && player_in(player,Some(*actor),you),
                 (kir::ActionSubject::Player(player),None)=>player_in(player,Some(*actor),you),
                 (kir::ActionSubject::Object(pred),Some(object)) =>
                     holds(pred,Some(&observers.frozen_event_fact(object)),you,object.object,&identity),

@@ -987,7 +987,6 @@ fn validate_trigger_branch(
             player,
             action,
             participant,
-            chosen,
             controller_at_match,
             ..
         } => {
@@ -998,7 +997,6 @@ fn validate_trigger_branch(
                 && txn.state.rules.original_seating.contains(player)
                 && matches!(pattern, EventPattern::KeywordAction { subject, action: printed }
                 if printed == action && match (subject,participant.as_deref()) {
-                    (kir::ActionSubject::Choosing(expected), None)=>chosen.is_some() && player_in(expected,Some(*player),controller),
                     (kir::ActionSubject::Player(expected), None)=>player_in(expected,Some(*player),controller),
                     (kir::ActionSubject::Object(pred), Some(object))=>object.zone==Zone::Battlefield
                         && holds(pred,Some(&frozen(object)),controller,object.object,&identity(object.object)),

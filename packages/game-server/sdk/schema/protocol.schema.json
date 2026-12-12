@@ -4365,19 +4365,6 @@
           },
           {
             "additionalProperties": false,
-            "description": "An actual selection during this action, including reselection (CR 701.54d).",
-            "properties": {
-              "choosing": {
-                "$ref": "#/definitions/PlayerExpr"
-              }
-            },
-            "required": [
-              "choosing"
-            ],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
             "properties": {
               "object": {
                 "$ref": "#/definitions/Pred"
@@ -22171,19 +22158,6 @@
             },
             "required": [
               "player"
-            ],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "description": "An actual selection during this action, including reselection (CR 701.54d).",
-            "properties": {
-              "choosing": {
-                "$ref": "#/definitions/PlayerExpr"
-              }
-            },
-            "required": [
-              "choosing"
             ],
             "type": "object"
           },
@@ -40912,19 +40886,6 @@
             },
             "required": [
               "player"
-            ],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "description": "An actual selection during this action, including reselection (CR 701.54d).",
-            "properties": {
-              "choosing": {
-                "$ref": "#/definitions/PlayerExpr"
-              }
-            },
-            "required": [
-              "choosing"
             ],
             "type": "object"
           },

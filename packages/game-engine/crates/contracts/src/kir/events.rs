@@ -94,12 +94,17 @@ pub enum KeywordAction {
     Tempt,
 }
 
+impl KeywordAction {
+    /// CR 701.54a: the action itself chooses an object, when one can be.
+    pub fn chooses_object(self) -> bool {
+        self == Self::Tempt
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ActionSubject {
     Player(PlayerExpr),
-    /// An actual selection during this action, including reselection (CR 701.54d).
-    Choosing(PlayerExpr),
     Object(Pred),
 }
 
@@ -443,7 +448,7 @@ impl EventPattern {
             | Self::GainsLife { .. }
             | Self::CoinFlip { .. }
             | Self::KeywordAction {
-                subject: ActionSubject::Player(_) | ActionSubject::Choosing(_),
+                subject: ActionSubject::Player(_),
                 ..
             } => {}
         }
@@ -693,6 +698,15 @@ impl EventPattern {
 
     /// CR 603.2c: each alternative must supply the exact role read by
     /// the body. A source-keyed damage group has one dealer.
+    /// CR 701.54d: the role is bound only when the action actually chose
+    /// an object; a condition reads it absent as unsatisfied.
+    pub fn may_supply_object(&self, role: EventObjectRole) -> bool {
+        role == EventObjectRole::Chosen
+            && self.alternatives().all(|event| {
+                matches!(event, Self::KeywordAction { action, .. } if action.chooses_object())
+            })
+    }
+
     pub fn supplies_object(&self, role: EventObjectRole) -> bool {
         self.alternatives().all(|event| match event {
             Self::Grouped {
@@ -912,7 +926,7 @@ impl EventPattern {
             | Self::GainsLife { .. }
             | Self::CoinFlip { .. }
             | Self::KeywordAction {
-                subject: ActionSubject::Player(_) | ActionSubject::Choosing(_),
+                subject: ActionSubject::Player(_),
                 ..
             }
             | Self::Grouped { .. }
@@ -1371,11 +1385,10 @@ fn check_event_branches(
             (
                 ActionSubject::Player(_),
                 KeywordAction::Surveil | KeywordAction::Tempt
-            ) | (ActionSubject::Choosing(_), KeywordAction::Tempt)
-                | (
-                    ActionSubject::Object(_),
-                    KeywordAction::Connive | KeywordAction::Explore
-                )
+            ) | (
+                ActionSubject::Object(_),
+                KeywordAction::Connive | KeywordAction::Explore
+            )
         ))
     {
         return Err(KirError::Scope("keyword action subject".into()));
@@ -1397,7 +1410,7 @@ fn check_event_branches(
         | EventPattern::Mills { player, .. }
         | EventPattern::CoinFlip { player, .. }
         | EventPattern::KeywordAction {
-            subject: ActionSubject::Player(player) | ActionSubject::Choosing(player),
+            subject: ActionSubject::Player(player),
             ..
         }
         | EventPattern::LandPlayed { player, .. } => &[player],

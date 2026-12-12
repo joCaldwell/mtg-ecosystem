@@ -491,21 +491,22 @@ fn block_rules_permit(
     blocker: ObjectId,
     attacker: ObjectId,
 ) -> Result<bool, String> {
-    for (source, rule) in txn.static_declaration_rules(|r| matches!(r, StaticRule::Block { .. }))? {
+    for (holder, rule) in txn.block_rules()? {
+        // CR 509.1b: `Recipient` is the creature the rule affects.
         let permitted = match rule {
             StaticRule::Block {
                 affects,
                 restriction: BlockRestriction::Blockers { only, filter },
             } => {
-                !txn.declaration_scope(affects, source, attacker)?
-                    || txn.declaration_matches(filter, source, blocker)? == *only
+                !txn.holder_scope(affects, holder, attacker)?
+                    || txn.holder_matches(filter, holder.affecting(attacker), blocker)? == *only
             }
             StaticRule::Block {
                 affects,
                 restriction: BlockRestriction::Attackers { only, filter },
             } => {
-                !txn.declaration_scope(affects, source, blocker)?
-                    || txn.declaration_matches(filter, source, attacker)? == *only
+                !txn.holder_scope(affects, holder, blocker)?
+                    || txn.holder_matches(filter, holder.affecting(blocker), attacker)? == *only
             }
             _ => true,
         };
@@ -522,12 +523,12 @@ fn blocker_count_bounds(txn: &RulesTxn, attacker: ObjectId) -> Result<(u32, Opti
         1
     };
     let mut most: Option<u32> = None;
-    for (source, rule) in txn.static_declaration_rules(|r| matches!(r, StaticRule::Block { .. }))? {
+    for (holder, rule) in txn.block_rules()? {
         if let StaticRule::Block {
             affects,
             restriction,
         } = rule
-            && txn.declaration_scope(affects, source, attacker)?
+            && txn.holder_scope(affects, holder, attacker)?
         {
             match restriction {
                 BlockRestriction::AtLeast { count } => least = least.max(*count),

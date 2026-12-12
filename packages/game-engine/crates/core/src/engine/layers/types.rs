@@ -241,6 +241,7 @@ pub(in crate::engine) enum EffKind<'a> {
     Emblem {
         owner: PlayerId,
         key: StaticKey,
+        affects: &'a Scope,
         changes: &'a [Change],
     },
     Static {
@@ -455,7 +456,9 @@ fn compute_global_types(txn: &RulesTxn) -> Result<GlobalTypes, String> {
     // CR 114.4, 613.7a: independent command-zone effects participate in
     // the same timestamp and dependency order as other type changes.
     for (emblem, key, effect) in txn.emblem_statics()? {
-        if let mtg_contracts::kir::StaticEffect::Continuous { changes, .. } = effect
+        if let mtg_contracts::kir::StaticEffect::Continuous {
+            affects, changes, ..
+        } = effect
             && first_layer(changes) == Some(Layer::Type)
         {
             effects.push(Eff {
@@ -463,6 +466,7 @@ fn compute_global_types(txn: &RulesTxn) -> Result<GlobalTypes, String> {
                 kind: EffKind::Emblem {
                     owner: emblem.owner,
                     key,
+                    affects,
                     changes,
                 },
             });
@@ -681,16 +685,32 @@ fn layer4_application(
 ) -> Result<Application, String> {
     let facts = |target: ObjectId| txn.layer4_facts(state, target);
     let (source, affects, changes, condition) = match &effect.kind {
-        EffKind::Emblem { owner, .. } => {
-            return Ok(txn
-                .state
-                .rules
-                .objects
-                .values()
-                .filter(|o| o.controller == *owner && o.ring_bearer())
-                .map(|o| (o.id, vec![]))
-                .collect());
+        // CR 114.4, 613.8: the checked scope is re-read with the other
+        // layer-4 effects, with the emblem's owner as "you" (CR 109.5).
+        EffKind::Emblem {
+            owner,
+            affects: Scope::Matching { filter, zone, .. },
+            ..
+        } => {
+            let candidates: Box<dyn Iterator<Item = &Object>> = match &state.off {
+                Some(off) => Box::new(std::iter::once(off)),
+                None => Box::new(txn.state.rules.objects.values()),
+            };
+            let mut out = vec![];
+            for target in candidates.filter(|o| zone_reaches(zone, o)) {
+                if txn.static_predicate(
+                    filter,
+                    effects::Holder::resolved(*owner),
+                    target,
+                    &*facts(target.id)?,
+                    target.controller,
+                )? {
+                    out.push((target.id, vec![]));
+                }
+            }
+            return Ok(out);
         }
+        EffKind::Emblem { .. } => return Err("emblem static outside its admitted form".into()),
         EffKind::Resolved { targets, .. } => {
             return Ok(targets.iter().map(|t| (*t, vec![])).collect());
         }

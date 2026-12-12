@@ -319,17 +319,21 @@ impl Walk<'_, '_, '_> {
                 object: Ref::EventObject { role },
                 filter,
             } if let CondCtx::Trigger(read) = self.ctx => {
-                // CR 603.4, 608.2i: compare the actual choice and original source
-                // incarnations, even after either has changed zones.
-                if *role == mtg_contracts::kir::EventObjectRole::Chosen {
-                    let held = matches!(read.witness, TriggerEventWitness::KeywordAction {chosen:Some(id), ..} if *id != read.source);
-                    self.departure_value(&Bound::Flag, Some(flag(held)))?;
-                    return Ok(Some(held));
-                }
-                let held = read.binding.departure_facts(*role).map(|facts| {
-                    let facts = self.txn.frozen_event_fact(facts);
-                    query::matches_pred(&facts, read.controller, filter) == Tri::Yes
-                });
+                // CR 109.5, 400.7: "other than this" names the trigger's
+                // source incarnation, even after either has changed zones.
+                let identity = |r: &Ref| (*r == Ref::Source).then_some(read.source);
+                let held = match read.binding.departure_facts(*role) {
+                    Some(facts) => Some(triggers::holds(
+                        filter,
+                        Some(&self.txn.frozen_event_fact(facts)),
+                        read.controller,
+                        facts.object,
+                        &identity,
+                    )),
+                    // CR 701.54d: an action that chose nothing binds no object.
+                    None if !read.binding.binds(*role) => Some(false),
+                    None => None,
+                };
                 self.departure_value(&Bound::Flag, held.map(flag))?;
                 held
             }

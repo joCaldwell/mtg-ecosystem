@@ -52,6 +52,9 @@ impl VerbDesc for Player {
                 statics,
             } => {
                 walk.player(player)?;
+                if printed.is_some() && !std::mem::take(&mut walk.tempting) && !walk.scan {
+                    return kind("named emblem outside its tempting action");
+                }
                 if let Some(text) = printed
                     && (text.name.is_empty()
                         || text.continuous.is_empty()

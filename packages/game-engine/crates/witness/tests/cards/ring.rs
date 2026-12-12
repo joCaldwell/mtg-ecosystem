@@ -119,3 +119,71 @@ fn intervening_conditions_use_the_choice_and_the_live_bearer() {
     );
     assert_eq!(g.observe_seat(1).view.players[0].temptations, 2.into());
 }
+
+/// CR 701.54c, 613.6: admission pairs the grant with its action and reads
+/// scopes and domains by rule, not atom order.
+#[test]
+fn admission_pairs_the_grant_with_its_action_in_any_atom_order() {
+    use mtg_contracts::Instruction;
+    use mtg_contracts::kir::{self, Amount, Change, ChoiceDomain, Node, Scope, SetExpr, Verb};
+    let base = mtg_witness::lower(ESCAPE);
+    let tiers = kir::definition_tiers(&base).unwrap();
+    let admits = |edit: &dyn Fn(&mut Vec<Node>)| {
+        let mut d = base.clone();
+        for step in &mut d.spell.as_mut().unwrap().instructions {
+            if let Instruction::Kernel {
+                node: Node::Seq(nodes),
+                ..
+            } = step
+            {
+                edit(nodes);
+            }
+        }
+        d.capabilities = d.requirements();
+        d.validate().is_ok() && kir::definition_tiers(&d).is_ok_and(|t| t == tiers)
+    };
+    let effects = |nodes: &mut Vec<Node>, edit: &dyn Fn(&mut Scope, &mut Vec<Change>)| {
+        let Node::Do(Verb::CreateEmblem { statics, .. }) = &mut nodes[0] else {
+            panic!("grant first");
+        };
+        for s in statics {
+            if let kir::StaticEffect::Continuous {
+                affects, changes, ..
+            } = &mut s.effect
+            {
+                edit(affects, changes);
+            }
+        }
+    };
+    assert!(!admits(&|nodes| drop(nodes.remove(0))));
+    assert!(!admits(&|nodes| drop(nodes.remove(1))));
+    assert!(admits(&|nodes| {
+        let Node::Perform { body, .. } = &mut nodes[1] else {
+            panic!("action second");
+        };
+        let Node::Choose {
+            domain:
+                ChoiceDomain::Objects {
+                    set: SetExpr::Matching { filter, .. },
+                    ..
+                },
+            ..
+        } = body.as_mut()
+        else {
+            panic!("bearer choice");
+        };
+        filter.0.reverse();
+    }));
+    assert!(admits(&|nodes| effects(nodes, &|scope, _| {
+        let Scope::Matching { filter, .. } = scope else {
+            panic!("matched scope");
+        };
+        filter.0.reverse();
+    })));
+    assert!(!admits(&|nodes| effects(nodes, &|_, changes| {
+        changes.push(Change::PowerToughness {
+            power: Amount::fixed(1),
+            toughness: Amount::fixed(1),
+        });
+    })));
+}

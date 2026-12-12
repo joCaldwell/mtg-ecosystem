@@ -588,13 +588,18 @@ impl EventBinding {
         })
     }
 
+    pub(super) fn binds(&self, role: EventObjectRole) -> bool {
+        self.objects.contains_key(&role)
+    }
+
     /// CR 603.10a: the pre-event observer's battlefield appearance, kept
     /// by the pending or stacked trigger even after the successor moves.
+    /// CR 701.54a: likewise the permanent an action chose, as chosen.
     pub(super) fn departure_facts(&self, role: EventObjectRole) -> Option<&ObjectBefore> {
         let facts = self.objects.get(&role)?.facts.as_ref();
         (matches!(
             role,
-            EventObjectRole::Died | EventObjectRole::LeftBattlefield
+            EventObjectRole::Died | EventObjectRole::LeftBattlefield | EventObjectRole::Chosen
         ) && facts.zone == Zone::Battlefield
             && facts.phased_out.is_none())
         .then_some(facts)
@@ -1382,6 +1387,14 @@ impl TriggerEventWitness {
                 },
                 Role::ZoneChangeSuccessor,
             ) => entrant,
+            // CR 701.54a: the permanent the action chose, where it was chosen.
+            (
+                Self::KeywordAction {
+                    chosen: Some(object),
+                    ..
+                },
+                Role::Chosen,
+            ) => return Some(appearance(*object, Zone::Battlefield)),
             (Self::SpellCast { cast }, Role::CastSpell) => &cast.spell,
             (Self::SpellCopied { copy }, Role::CastSpell) => &copy.spell,
             (

@@ -202,17 +202,7 @@ fn evasion_prevents_block(
     {
         return Ok(true);
     }
-    // CR 509.1b, 701.54c: a static restriction survives loss of abilities.
-    let affected = txn.current(attacker)?;
-    let limited_power = has(K::Skulk)
-        || (affected.ring_bearer()
-            && txn.emblem_statics()?.iter().any(|(emblem, _, effect)| {
-                emblem.owner == affected.controller
-                    && matches!(effect, mtg_contracts::kir::StaticEffect::Rule {
-                rule:mtg_contracts::kir::StaticRule::Block {restriction,..}, ..
-            } if restriction.limits_blocker_power())
-            }));
-    if !(has(K::Fear) || has(K::Intimidate) || limited_power) {
+    if !(has(K::Fear) || has(K::Intimidate) || has(K::Skulk)) {
         return Ok(false);
     }
     let (Ok(blocking), Ok(attacking)) =
@@ -228,7 +218,7 @@ fn evasion_prevents_block(
     Ok(
         (has(K::Fear) && !artifact && !blocking.colors.contains(&Color::B))
             || (has(K::Intimidate) && !artifact && !shares_color)
-            || (limited_power
+            || (has(K::Skulk)
                 && blocking
                     .power
                     .as_ref()

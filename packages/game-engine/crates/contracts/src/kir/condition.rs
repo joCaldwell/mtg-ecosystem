@@ -619,26 +619,6 @@ impl Checker<'_> {
             // CR 603.10a, 400.7: every branch must bind the same public
             // departure role. Only characteristics kept for that appearance
             // are readable, at collection and again at resolution (CR 603.4).
-            (
-                CondSite::Trigger {
-                    pattern:
-                        EventPattern::KeywordAction {
-                            action: super::KeywordAction::Tempt,
-                            ..
-                        },
-                },
-                Ref::EventObject {
-                    role: EventObjectRole::Chosen,
-                },
-            ) if matches!(
-                filter.0.as_slice(),
-                [Atom::IsNot {
-                    object: Ref::Source
-                }]
-            ) =>
-            {
-                Ok(false)
-            }
             (CondSite::Trigger { pattern }, Ref::EventObject { role }) => {
                 departure_role(pattern, *role)?;
                 require(
@@ -851,7 +831,8 @@ fn departure_role(pattern: &EventPattern, role: super::EventObjectRole) -> Resul
         matches!(
             role,
             super::EventObjectRole::Died | super::EventObjectRole::LeftBattlefield
-        ) && pattern.supplies_object(role),
+        ) && pattern.supplies_object(role)
+            || pattern.may_supply_object(role),
         "departure_role",
     )
 }
@@ -955,6 +936,11 @@ fn facts_pred(filter: &Pred, depth: usize, subject: Subject) -> bool {
                         .iter()
                         .all(|p| !p.0.is_empty() && facts_pred(p, depth + 1, subject))
             }
+            // CR 109.5, 400.7: "other than this": identity against the
+            // trigger's source incarnation.
+            Atom::IsNot {
+                object: Ref::Source,
+            } if subject == Subject::Departure => true,
             // The frozen departure domain is limited to characteristics.
             _ if subject == Subject::Departure => false,
             Atom::Designated { .. }

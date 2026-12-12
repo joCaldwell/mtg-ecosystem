@@ -2133,16 +2133,38 @@ pub fn emblem_triggered_supported(a: &crate::TriggeredAbility) -> bool {
         })
 }
 
-/// CR 701.54e: membership is independent of all type-changing effects.
-fn bearer_scope(filter: &Pred) -> bool {
-    matches!(filter.0.as_slice(), [Atom::ControlledBy { player }, Atom::Designated {designation:ObjectDesignation::RingBearer}] if *player == PlayerExpr::static_controller())
+/// CR 509.1b: a block restriction's filter, read at declaration. A power or
+/// toughness term may compare with the affected creature's own value (bound
+/// as `Recipient`), read at the same declaration.
+fn block_filter_valid(filter: &Pred) -> bool {
+    filter.0.iter().all(|atom| match atom {
+        Atom::Power {
+            value:
+                Amount::SignedStatOf {
+                    object: Ref::Recipient,
+                    stat: Stat::Power | Stat::Toughness,
+                },
+            ..
+        }
+        | Atom::Toughness {
+            value:
+                Amount::SignedStatOf {
+                    object: Ref::Recipient,
+                    stat: Stat::Power | Stat::Toughness,
+                },
+            ..
+        } => true,
+        atom => declaration_pred_valid(&Pred(vec![atom.clone()])),
+    })
 }
 
-impl BlockRestriction {
-    /// CR 509.1b: compare both creatures at declaration time.
-    pub fn limits_blocker_power(&self) -> bool {
-        matches!(self, Self::Blockers {only:true,filter} if matches!(filter.0.as_slice(),
-            [Atom::Power {cmp:Cmp::AtMost,value: Amount::SignedStatOf {object: Ref::Recipient,stat:Stat::Power}}]))
+fn block_restriction_valid(restriction: &BlockRestriction, linked: impl Fn(&Pred) -> bool) -> bool {
+    match restriction {
+        BlockRestriction::Blockers { filter, .. } | BlockRestriction::Attackers { filter, .. } => {
+            block_filter_valid(filter) && linked(filter)
+        }
+        BlockRestriction::AtMost { count } => *count >= 1,
+        BlockRestriction::AtLeast { count } => *count >= 2,
     }
 }
 
@@ -2165,12 +2187,18 @@ pub fn emblem_static_supported(a: &crate::StaticAbility) -> bool {
                 changes,
                 condition: None,
             } => {
+                // CR 613.6: no card carries a layer-4 set to later layers,
+                // so a type change is the effect's only layer.
+                let typed = changes.iter().any(|c| c.layer() == Layer::Type);
                 !super::check::names_object(filter)
+                    && (!typed
+                        || (layer4_scope(filter)
+                            && changes.iter().all(|c| c.layer() == Layer::Type)))
                     && changes.iter().all(|change| match change {
                         Change::AddSupertype {
                             supertype: Supertype::Legendary,
-                        } => bearer_scope(filter),
-                        Change::AddKeywords { .. } => true,
+                        }
+                        | Change::AddKeywords { .. } => true,
                         Change::PowerToughness { power, toughness } => {
                             power.as_fixed().is_some() && toughness.as_fixed().is_some()
                         }
@@ -2189,7 +2217,12 @@ pub fn emblem_static_supported(a: &crate::StaticAbility) -> bool {
                         restriction,
                     },
                 condition: None,
-            } => bearer_scope(filter) && restriction.limits_blocker_power(),
+            } => {
+                // CR 509.1b: read with the other block rules at declaration.
+                declaration_pred_valid(filter)
+                    && !super::check::names_object(filter)
+                    && block_restriction_valid(restriction, |f| !super::check::names_object(f))
+            }
             StaticEffect::Rule {
                 rule: StaticRule::PlayerKeywords { .. },
                 condition: None,
@@ -2997,15 +3030,9 @@ impl crate::StaticAbility {
                     } => {
                         on_battlefield
                             && declaration_scope_valid(affects, definition, kind)
-                            && match restriction {
-                                BlockRestriction::Blockers { filter, .. }
-                                | BlockRestriction::Attackers { filter, .. } => {
-                                    declaration_pred_valid(filter)
-                                        && choice_predicate_linked(filter, definition)
-                                }
-                                BlockRestriction::AtMost { count } => *count >= 1,
-                                BlockRestriction::AtLeast { count } => *count >= 2,
-                            }
+                            && block_restriction_valid(restriction, |f| {
+                                choice_predicate_linked(f, definition)
+                            })
                     }
                     StaticRule::AttackRestriction {
                         affects, defender, ..

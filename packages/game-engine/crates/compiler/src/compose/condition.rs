@@ -484,28 +484,12 @@ fn lower_clause(
             kir::HistoryQuery::temptations().compare(cmp, value)
         }
         C::RingBearerChoice(c) if matches!(c.who.as_ref(), ast::PlayerRef::You(_)) => {
-            let filter = crate::operands::lower_static_filter(&c.chosen)?;
-            if !matches!(
-                filter.0.as_slice(),
-                [
-                    Atom::Type {
-                        kind: CardKind::Creature
-                    },
-                    Atom::IsNot {
-                        object: Ref::Source
-                    }
-                ]
-            ) {
-                return Err(reject("chosen_object"));
-            }
-            // The action already proves the selected object was a creature.
+            // CR 701.54a: the creature chosen as Ring-bearer, as chosen.
             Cond::Satisfies {
                 object: Ref::EventObject {
                     role: kir::EventObjectRole::Chosen,
                 },
-                filter: kir::Pred(vec![Atom::IsNot {
-                    object: Ref::Source,
-                }]),
+                filter: crate::operands::lower_static_filter(&c.chosen)?,
             }
         }
         C::IsFilter(is)
