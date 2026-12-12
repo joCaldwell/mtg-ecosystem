@@ -11,6 +11,7 @@ mod revealed_prefix;
 
 const CAVALIER: &str = record!("08e2fead-53e9-445b-8fd1-c108bb09d81c");
 const ELIXIR: &str = record!("204b71fc-4d5f-40dd-903d-56c733171d84");
+const WAND: &str = record!("dbf7d799-98c9-4dc6-a58c-258bd9c19425");
 const MURDER: &str = record!("938b4e2c-88d9-4637-bc00-e228920c9a78");
 const CREMATE: &str = record!("c6a2e410-b182-48d1-aeb2-bc8de27e9cd2");
 const DISPERSE: &str = record!("9d8fe3f8-5027-4f9e-999e-e277caa96478");
@@ -111,6 +112,13 @@ fn library_search_scry_surveil_and_shuffle_scenarios() {
             "any; 0B Elixir of Immortality; 0B Island*2; 1H Disperse; 1B Island*2; libs Island*4",
             "use 0 pay=1,2 prio; pass; play 3 t=0 pay=4,5",
             "life 0=45; zone 0=H0; shuffles 0=1; shuffles 1=0",
+        ),
+        (
+            "choosing no graveyard targets still shuffles the controller's library",
+            &[WAND],
+            "1>0B Wand of Vertebrae; 0B Island*2; 0G Swamp; libs Island*4",
+            "act 0.1; t -; pay 1,2; settle",
+            "zone 0=E; zone 3=G0; shuffles 0=1; shuffles 1=0",
         ),
         (
             "evolving wilds tapped basic land",
