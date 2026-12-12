@@ -97,46 +97,15 @@ fn current_quote<'a>(
     .then_some((cost, pool))
 }
 
-fn activate(g: &mut Game, mut view: Observation, step: &ActivationAdvice) -> Observation {
+fn activate(g: &mut Game, view: Observation, step: &ActivationAdvice) -> Observation {
     let source = source_index(view.decision.as_ref().unwrap(), &step.source).unwrap();
-    answer(
-        g,
-        &view,
-        Answer::Pay {
-            pay: PayAnswer::activate(source),
-        },
-    );
-    view = read(g, view.view.viewer.0);
-    if let Reason::ManaAbility { source } = &view.decision.as_ref().unwrap().reason {
-        assert_eq!(source, &step.source);
-        let p = view
-            .decision
-            .as_ref()
-            .unwrap()
-            .pick_one(&Candidate::ManaAbility {
-                ability: step.ability.clone(),
-            })
-            .unwrap();
-        answer(g, &view, p);
-        view = read(g, view.view.viewer.0);
-    }
-    if let Some(color) = step.color {
-        assert_eq!(
-            view.decision.as_ref().unwrap().reason,
-            Reason::ManaColor {
-                source: Some(step.source.clone())
-            }
-        );
-        let p = view
-            .decision
-            .as_ref()
-            .unwrap()
-            .pick_one(&Candidate::Color { color })
-            .unwrap();
-        answer(g, &view, p);
-        view = read(g, view.view.viewer.0);
-    }
-    view
+    let pay = PayAnswer::Activate {
+        source,
+        option: Some(step.option),
+        output: step.output,
+    };
+    answer(g, &view, Answer::Pay { pay });
+    read(g, view.view.viewer.0)
 }
 
 /// CR 602.2b, 608.2d: an ability's mana cost and a resolving "unless pays" get advice on their entry.
@@ -186,9 +155,9 @@ fn payment_advice_plans_blood_moon_restricted_and_privacy() {
     let lotus = source_named(&view, "Gilded Lotus");
     assert!(
         activations.len() == 4
-            && activations.iter().any(|s| s.source == lotus
-                && s.color.is_some()
-                && s.ability == ManaAbilityIdentity::Printed { index: 0 })
+            && activations
+                .iter()
+                .any(|s| s.source == lotus && s.color.is_some() && s.option == 0)
     );
     assert_recoverable_pending(&g);
     let undo = Answer::Pay {
@@ -315,7 +284,7 @@ fn payment_advice_plans_blood_moon_restricted_and_privacy() {
         let view = read(&mut g, 1);
         let before = g.snapshot().unwrap();
         let Some(PaymentAdvice::Plan { stack, activations }) = advice(&g, &view) else { panic!() };
-        let rows: Vec<_> = activations.into_iter().map(|s| (s.source, s.ability, s.color, s.pool_after)).collect();
+        let rows: Vec<_> = activations.into_iter().map(|s| (s.source, s.option, s.output, s.color, s.pool_after)).collect();
         assert!(payment_advice_with_limit(&g.prepared.catalog, &view, 40).is_none() && g.snapshot().unwrap() == before);
         (serde_json::to_vec(&view).unwrap(), serde_json::to_vec(&(stack, rows)).unwrap())
     });

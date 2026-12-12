@@ -1399,7 +1399,7 @@ impl Worker {
             let Some(token) = observation.decision.as_ref().map(|d| d.id.clone()) else {
                 continue;
             };
-            if let Some(answer) = self.autopilot[index].answer(&self.catalog, &observation) {
+            if let Some(answer) = self.autopilot[index].answer(&observation) {
                 return Ok(Some((seat, token, answer)));
             }
         }
@@ -1471,14 +1471,12 @@ impl Worker {
         {
             return Ok(false);
         }
-        use mtg_core::mana_advice::{PaymentAdvice, payment_advice};
-        let (PaymentAdvice::Answer { stack, .. } | PaymentAdvice::Plan { stack, .. }) =
-            match payment_advice(&self.catalog, &observation) {
-                Some(advice) => advice,
-                None => return Ok(false),
-            };
+        let Some((stack, plan)) = crate::autopilot::plan(&self.catalog, &observation, pay.plan)
+        else {
+            return Ok(false);
+        };
         pilot.skip = None;
-        pilot.pay = Some(crate::autopilot::Paying::new(stack));
+        pilot.pay = Some(crate::autopilot::Paying::new(stack, plan));
         Ok(true)
     }
     /// One automated answer, submitted as the seat's own command. Pacing and
