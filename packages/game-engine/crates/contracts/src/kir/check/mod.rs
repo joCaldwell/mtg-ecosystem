@@ -656,9 +656,8 @@ struct Walk<'a, 'e> {
     /// CR 608.2d: object choices taken from the controller's graveyard,
     /// whose cards may be put onto the battlefield.
     graveyard_pools: Vec<u32>,
-    /// Variables of enclosing object `Choose` nodes with fixed bounds of
-    /// one: each names at most one object (CR 608.2d).
-    single_choices: Vec<u32>,
+    /// Singleton choices binding one side of this attachment (CR 608.2d).
+    attachment_choices: Vec<u32>,
     /// Inspected variables whose cards are the controller's own library
     /// cards: an inspection of their library's top, or a choice among one.
     /// The controller is then the owner who orders them (CR 401.4).
@@ -897,7 +896,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             player_group: None,
             permanent_choices: vec![],
             graveyard_pools: vec![],
-            single_choices: vec![],
+            attachment_choices: vec![],
             own_library: vec![],
             player_filter: false,
             filter_members: Vec::new(),
@@ -929,7 +928,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             player_group: None,
             permanent_choices: vec![],
             graveyard_pools: vec![],
-            single_choices: vec![],
+            attachment_choices: vec![],
             own_library: vec![],
             player_filter: false,
             filter_members: Vec::new(),
@@ -3019,7 +3018,12 @@ impl<'a, 'e> Walk<'a, 'e> {
                     },
                 body,
             } => {
-                self.control_player(chooser, true)?;
+                let attachment = node.attachment_operands();
+                if let Some((what, to)) = attachment {
+                    self.attachment_choice(*var, chooser, from, what, to)?;
+                } else {
+                    self.control_player(chooser, true)?;
+                }
                 // CR 608.2c: an earlier step's live result is read as the
                 // choice is offered (core `live_result`); a spell's own
                 // steps have no source permanent to act for.
@@ -3090,21 +3094,27 @@ impl<'a, 'e> Walk<'a, 'e> {
                 if permanents {
                     self.permanent_choices.push((*var, from.clone()));
                 }
-                let single = minimum == maximum && minimum.as_fixed() == Some(&Quantity::from(1));
-                if single {
-                    self.single_choices.push(*var);
+                let binding_attachment = attachment.is_some();
+                if binding_attachment {
+                    self.attachment_choices.push(*var);
                 }
                 let own = matches!(from, SetExpr::Revealed { var: pool, .. }
                     if self.own_library.contains(pool));
                 if own {
                     self.own_library.push(*var);
                 }
-                let result = self.nested(body, true);
+                // A single attachment choice only binds an operand of
+                // this action. Its host can read the enclosing token step.
+                let result = if binding_attachment {
+                    self.control_body(body, true)
+                } else {
+                    self.nested(body, true)
+                };
                 if own {
                     self.own_library.pop();
                 }
-                if single {
-                    self.single_choices.pop();
+                if binding_attachment {
+                    self.attachment_choices.pop();
                 }
                 if permanents {
                     self.permanent_choices.pop();

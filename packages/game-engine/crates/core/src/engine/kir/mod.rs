@@ -216,7 +216,8 @@ fn execute_kernel(
     if matches!(
         node,
         Node::Do(
-            Verb::RemoveCounters { .. }
+            Verb::Attach { .. }
+                | Verb::RemoveCounters { .. }
                 | Verb::TransferCounters { .. }
                 | Verb::DesignateObjects { .. }
         )
@@ -276,10 +277,6 @@ fn execute_kernel(
             amount,
         } => txn.give_counters(frame, &player, counter, &amount, source_block),
         Verb::Fight { first, second } => txn.execute_fight(frame, &first, &second, source_block),
-        Verb::Attach {
-            what: Ref::Source,
-            to: Ref::Target { slot: 0 },
-        } => txn.kernel_equip(frame, source_block),
         Verb::AddMana {
             production,
             spend_restriction,

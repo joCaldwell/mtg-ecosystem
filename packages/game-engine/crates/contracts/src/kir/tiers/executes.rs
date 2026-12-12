@@ -574,6 +574,10 @@ fn skips_on_absent_target(node: &kir::Node) -> bool {
     let kir::Node::Do(verb) = node else {
         return false;
     };
+    // CR 701.3: omitting the sole optional target leaves no pair.
+    if matches!(verb, kir::Verb::Attach { .. }) {
+        return true;
+    }
     let mut verb = verb.clone();
     let (kir::Verb::GainLife { player, amount }
     | kir::Verb::LoseLife { player, amount }
@@ -993,8 +997,62 @@ fn validate_target_bindings(
     Ok(())
 }
 
+// CR 301.5c, 303.4: a source attaching itself needs an attachment
+// type. Only Equipment can have a choice among multiplied hosts.
+fn attachment_source(d: &Definition, program: &SpellProgram) -> Result<(), String> {
+    let c = &d.characteristics;
+    if c.subtypes != ["Equipment"]
+        && program
+            .instructions
+            .iter()
+            .any(|Instruction::Kernel { node, .. }| {
+                node.any_verb(&mut |verb| {
+                    matches!(verb,
+            kir::Verb::Attach { what: kir::Ref::Source, to }
+                if !c.has_supported_aura_subtypes() || matches!(to, kir::Ref::BoundVar { .. }))
+                })
+            })
+    {
+        return cell("attachment", "source");
+    }
+    Ok(())
+}
+
 fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
-    if !a.cost.validate_terms(a.functioning_zone, false) {
+    // CR 702.6a: only the Equip keyword imposes sorcery timing and
+    // the controlled creature target on this use of Attach.
+    if a.keyword == Some(ActivationKeyword::Equip)
+        && !(a.functioning_zone == FunctioningZone::Battlefield
+            && a.modal.is_none()
+            && d.characteristics.subtypes == ["Equipment"]
+            && a.cost.mana_only().is_some()
+            && a.program.timing == SpellTiming::MainPhase
+            && matches!(a.program.targets.as_slice(), [t]
+                if !t.announcement.optional && t.domain == TargetDomain::ControlledBattlefieldPermanent
+                    && t.filter.as_ref().is_some_and(equip_filter))
+            && matches!(
+                a.program.instructions.as_slice(),
+                [Instruction::Kernel {
+                    node: kir::Node::Do(kir::Verb::Attach {
+                        what: kir::Ref::Source,
+                        to: kir::Ref::Target { slot: 0 }
+                    }),
+                    ..
+                }]
+            ))
+    {
+        return cell("activated", "equip");
+    }
+    if !a.cost.validate_terms(a.functioning_zone, false)
+        || a.cost
+            .has_source_object_cost(ChosenCostAction::EXILE_FROM_BATTLEFIELD)
+            && (a.x_mana != 0
+                || !a.hybrid_mana.is_empty()
+                || !a.cost_changes.is_empty()
+                || a.modal.is_some()
+                || a.restriction.is_some()
+                || a.keyword.is_some())
+    {
         return cell("cost", "activation_terms");
     }
     if a.cost.chosen_counter_removal().is_some()
@@ -1190,44 +1248,9 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
     {
         return cell("activated", "restriction");
     }
-    let equips_source = a.programs().any(|p| {
-        p.instructions
-            .iter()
-            .any(|Instruction::Kernel { node, .. }| {
-                node.any_verb(&mut |verb| {
-                    matches!(
-                        verb,
-                        kir::Verb::Attach {
-                            to: kir::Ref::Target { .. },
-                            ..
-                        }
-                    )
-                })
-            })
-    });
-    if equips_source
-        && !(a.modal.is_none()
-            && d.characteristics.subtypes == ["Equipment"]
-            && a.cost.mana_only().is_some()
-            && a.program.timing == SpellTiming::MainPhase
-            && matches!(a.program.targets.as_slice(), [t]
-                if t.domain == TargetDomain::ControlledBattlefieldPermanent
-                    && t.filter.as_ref().is_some_and(equip_filter))
-            && matches!(
-                a.program.instructions.as_slice(),
-                [Instruction::Kernel {
-                    node: kir::Node::Do(kir::Verb::Attach {
-                        what: kir::Ref::Source,
-                        to: kir::Ref::Target { slot: 0 }
-                    }),
-                    ..
-                }]
-            ))
-    {
-        return cell("activated", "equip");
-    }
     for p in a.programs() {
         if a.modal.as_ref().and_then(|m| m.selections.get(&0)) != Some(p) {
+            attachment_source(d, p)?;
             validate_program(
                 p,
                 Context::Activated,
@@ -1418,23 +1441,7 @@ fn triggered(d: &Definition, a: &TriggeredAbility) -> Result<(), String> {
     }
     for p in a.programs() {
         if a.modal.as_ref().and_then(|m| m.selections.get(&0)) != Some(p) {
-            if d.characteristics.subtypes != ["Equipment"]
-                && p.instructions
-                    .iter()
-                    .any(|Instruction::Kernel { node, .. }| {
-                        node.any_verb(&mut |verb| {
-                            matches!(
-                                verb,
-                                kir::Verb::Attach {
-                                    what: kir::Ref::Source,
-                                    to: kir::Ref::BoundVar { .. },
-                                }
-                            )
-                        })
-                    })
-            {
-                return cell("trigger", "attachment_choice_requires_equipment");
-            }
+            attachment_source(d, p)?;
             validate_program(
                 p,
                 Context::Triggered,

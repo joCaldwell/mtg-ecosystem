@@ -277,17 +277,18 @@ fn aura_enchants_player(definition: &Definition) -> bool {
 }
 fn attachment_legal(txn: &RulesTxn, source: ObjectId, target: ObjectId) -> Result<bool, String> {
     let definition = txn.copiable_definition(source)?;
-    // CR 301.5, 301.5c: Equipment attaches only to a creature, and an Equipment
-    // that's also a creature can't equip.
-    if definition.characteristics.subtypes == ["Equipment"] {
-        return Ok(!txn
-            .structural_characteristics(source)?
-            .has_type(CardKind::Creature)
-            && txn
-                .structural_characteristics(target)?
-                .has_type(CardKind::Creature));
+    // CR 301.5c, 303.4d: neither a creature nor a permanent that
+    // lost its attachment subtype can attach (no reconfigure admitted).
+    let current = txn.structural_characteristics(source)?;
+    if current.has_type(CardKind::Creature) {
+        return Ok(false);
     }
-    if definition.characteristics.has_supported_aura_subtypes() {
+    if current.has_subtype("Equipment") {
+        return Ok(txn
+            .structural_characteristics(target)?
+            .has_type(CardKind::Creature));
+    }
+    if current.has_subtype("Aura") && definition.characteristics.has_supported_aura_subtypes() {
         return txn.enchant_allows(definition, target, txn.current(source)?.controller);
     }
     Ok(false)

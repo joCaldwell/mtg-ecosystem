@@ -479,6 +479,7 @@ fn cost_candidate(
     object: &Object,
 ) -> bool {
     let matches_zone = match cost.action {
+        ChosenCostAction::EXILE_FROM_BATTLEFIELD => false,
         Discard | Reveal => object.zone == (Zone::Hand { owner: player }),
         Exile {
             from: CostCardZone::Graveyard,
@@ -1208,6 +1209,9 @@ fn validate_paid_object(
         }
         (CostOutcome::Moved(movement), Discard | Exile { .. } | ReturnToHand | Sacrifice) => {
             let (from, to) = match action {
+                ChosenCostAction::EXILE_FROM_BATTLEFIELD => {
+                    return Err("invalid chosen exile origin".into());
+                }
                 // CR 701.21a: a permanent you control goes to its owner's graveyard.
                 Sacrifice => (
                     Zone::Battlefield,

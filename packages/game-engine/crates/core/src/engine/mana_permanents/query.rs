@@ -1042,13 +1042,17 @@ fn reserved_mana_source(txn: &RulesTxn, source: ObjectId) -> Result<bool, String
         }
         f = txn.saved_frame(activation.resume)?;
     }
-    // Mind Stone cannot tap itself for mana while paying its own tap cost.
+    // CR 601.2g–h, 602.2b: when the source must be exiled, the payment
+    // budget checks each mana slot and chosen payer. A slot that sacrifices
+    // another permanent can still leave the source untapped for {T}.
     if let Frame::Mana { cast } | Frame::SpendMana { cast } | Frame::Payment { cast, .. } = f
         && cast.origin == AnnouncementOrigin::Activated
         && let Ok(top) = txn.top()
         && top.source_id()? == source
         && txn.stack_cost_terms(top).is_some_and(|terms| {
-            terms.taps_source() || terms.has_source_object_cost(ChosenCostAction::Sacrifice)
+            terms.has_source_object_cost(ChosenCostAction::Sacrifice)
+                || (terms.taps_source()
+                    && !terms.has_source_object_cost(ChosenCostAction::EXILE_FROM_BATTLEFIELD))
         })
     {
         return Ok(true);

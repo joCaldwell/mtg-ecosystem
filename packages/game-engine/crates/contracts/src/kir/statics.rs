@@ -2096,9 +2096,7 @@ pub fn granted_activated_supported(affects: &Scope, a: &crate::ActivatedAbility)
             .0
             .iter()
             .any(|term| matches!(term, crate::CostTerm::RemovePlayerCounters { .. }))
-        && !a
-            .cost
-            .has_source_object_cost(crate::ChosenCostAction::EXILE_FROM_GRAVEYARD)
+        && !a.cost.exiles_source()
 }
 
 /// CR 113.10a, 603.1-603.4: a granted trigger functions on the battlefield
@@ -2223,7 +2221,8 @@ pub fn granted_mana_supported(
     stable
         && condition.is_none()
         && {
-            a.costs.taps_source()
+            super::immediate_mana_payment_supported(a)
+                && a.costs.taps_source()
                 && a.costs.chosen().is_none()
                 && !a.costs.has_source_object_cost(crate::ChosenCostAction::Sacrifice)
                 && a.costs.mana().is_none()

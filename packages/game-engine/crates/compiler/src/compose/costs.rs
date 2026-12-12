@@ -145,11 +145,27 @@ pub(super) fn printed(costs: &[ast::Cost], line: PrintedCosts<'_>) -> Result<(),
             ast::Cost::PayLife(_) => term.starts_with("Pay "),
             ast::Cost::RemoveCounters(_) => term.starts_with("Remove "),
             ast::Cost::PutCounters(_) => chosen && term.starts_with("Put "),
-            ast::Cost::Exile(exile) if matches!(*exile.what, ast::ObjectRef::This(_)) => {
-                exile.from.as_deref().is_some_and(your_graveyard)
-                    && term == "Exile this card from your graveyard"
-            }
-            ast::Cost::Discard(_) | ast::Cost::TapObjects(_) | ast::Cost::Exile(_) => chosen,
+            ast::Cost::Exile(exile) => match (&*exile.what, exile.from.as_deref()) {
+                (ast::ObjectRef::This(this), Some(from)) => {
+                    this.noun == "card"
+                        && your_graveyard(from)
+                        && term == "Exile this card from your graveyard"
+                }
+                (ast::ObjectRef::This(this), None) => {
+                    term.strip_prefix("Exile this ") == Some(this.noun.as_str())
+                        && matches!(
+                            this.noun.as_str(),
+                            "artifact"
+                                | "creature"
+                                | "enchantment"
+                                | "land"
+                                | "planeswalker"
+                                | "permanent"
+                        )
+                }
+                _ => chosen,
+            },
+            ast::Cost::Discard(_) | ast::Cost::TapObjects(_) => chosen,
             other => return Err(unread(other)),
         };
         if !same {
@@ -179,32 +195,44 @@ fn exile_gap() -> Failure {
     )
 }
 
-/// CR 113.6j, 602.2a-b, 701.13a: the cost defines which zone this
-/// activation comes from. Only one fixed mana term and the exact source
-/// card in its owner's graveyard are admitted; a hand exile cost rejects.
+/// CR 113.6j, 602.2, 700.7: the explicit graveyard phrase changes the
+/// functioning zone. The battlefield noun proved by printed and source_nouns
+/// identifies the source even if its type changes before payment.
 pub(super) fn exile_source(
     costs: &[ast::Cost],
 ) -> Result<Option<(ActivationCost, FunctioningZone)>, Failure> {
-    if !costs.iter().any(|term| {
-        matches!(term, ast::Cost::Exile(exile) if matches!(*exile.what, ast::ObjectRef::This(_)))
-    }) {
+    let Some((ast::Cost::Exile(exile), prefix)) = costs.split_last() else {
+        return Ok(None);
+    };
+    if !matches!(*exile.what, ast::ObjectRef::This(_)) {
         return Ok(None);
     }
-    let [mana @ ast::Cost::Mana(_), ast::Cost::Exile(exile)] = costs else {
-        return Err(exile_gap());
+    let (action, zone) = match (exile.from.as_deref(), prefix) {
+        (Some(from), [ast::Cost::Mana(_)]) if your_graveyard(from) => (
+            ChosenCostAction::EXILE_FROM_GRAVEYARD,
+            FunctioningZone::Graveyard,
+        ),
+        (
+            None,
+            []
+            | [ast::Cost::Mana(_)]
+            | [ast::Cost::TapSelf(_)]
+            | [ast::Cost::Mana(_), ast::Cost::TapSelf(_)],
+        ) => (
+            ChosenCostAction::EXILE_FROM_BATTLEFIELD,
+            FunctioningZone::Battlefield,
+        ),
+        _ => return Err(exile_gap()),
     };
-    if !matches!(&*exile.what, ast::ObjectRef::This(this) if this.noun == "card")
-        || !exile.from.as_deref().is_some_and(your_graveyard)
-    {
-        return Err(exile_gap());
-    }
-    let ActivationCost(mut terms) = lower(std::slice::from_ref(mana))?;
+    let mut terms = if prefix.is_empty() {
+        vec![]
+    } else {
+        lower(prefix)?.0
+    };
     terms.push(CostTerm::Object {
-        cost: ObjectCost::Source {
-            action: ChosenCostAction::EXILE_FROM_GRAVEYARD,
-        },
+        cost: ObjectCost::Source { action },
     });
-    Ok(Some((ActivationCost(terms), FunctioningZone::Graveyard)))
+    Ok(Some((ActivationCost(terms), zone)))
 }
 
 /// A cost whose mana term announces nothing: a keyword or graveyard

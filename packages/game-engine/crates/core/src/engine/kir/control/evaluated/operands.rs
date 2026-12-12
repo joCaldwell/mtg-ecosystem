@@ -229,10 +229,11 @@ impl RulesTxn {
     pub(in crate::engine) fn nested_attach(
         &mut self,
         task: Task,
-        target: &Ref,
+        what: Ref,
+        to: Ref,
         block: u32,
     ) -> Result<(), String> {
-        nested_attach(self, task, target, block)
+        nested_attach(self, task, what, to, block)
     }
 
     #[inline]
@@ -486,6 +487,7 @@ fn enclosing_seq(txn: &RulesTxn, task: &Task) -> Option<(Task, u32)> {
         let current = parent.path.pop()?;
         match txn.node_at(&parent).ok()?.0 {
             Node::Seq(_) => return Some((parent, current)),
+            node if node.attachment_operands().is_some() => {}
             Node::If { .. }
             | Node::Optional { .. }
             | Node::IfPays { .. }
@@ -1294,20 +1296,15 @@ fn nested_create_emblems(
     txn.complete_evaluated(&task, None, [InstructionOutcome::Effect { actual: None }])
 }
 
-/// CR 701.3a-b: attach the source to the object an enclosing choice
-/// named. A source or host that is gone or can no longer legally be
-/// attached stays where it is (`resolution_attachment_legal`).
-fn nested_attach(txn: &mut RulesTxn, task: Task, target: &Ref, block: u32) -> Result<(), String> {
-    let target = match txn.evaluated_object(&task, target)? {
-        Resolved::Present(target) => Some(target),
-        Resolved::Absent(_) => None,
-    };
-    let frame = txn.kernel_root()?.clone();
-    let source = txn.entry(frame.stack_id)?.source_id()?;
-    let actual = match target {
-        Some(target) => txn.attach_during_resolution(&frame, source, target, block)?,
-        None => None,
-    };
+/// CR 701.3a-b: resolve both operands in the same continuation.
+fn nested_attach(
+    txn: &mut RulesTxn,
+    task: Task,
+    what: Ref,
+    to: Ref,
+    block: u32,
+) -> Result<(), String> {
+    let actual = super::super::attach::attach_during_resolution(txn, &task, &what, &to, block)?;
     txn.complete_evaluated(&task, None, [InstructionOutcome::Effect { actual }])
 }
 
