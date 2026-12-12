@@ -103,6 +103,7 @@ fn restricted_pool_buckets_are_public_to_every_seat_and_omitted_when_empty() {
         assert_eq!(seen.view.players, after[0].view.players);
         let mut stripped = seen.view.clone();
         stripped.players[0].restricted_mana.clear();
+        stripped.players[0].emptying_mana = old.view.players[0].emptying_mana.clone();
         let sc = seen.decision.as_ref().map(|d| &d.candidates);
         let oc = old.decision.as_ref().map(|d| &d.candidates);
         assert!(stripped == old.view && sc == oc);

@@ -267,7 +267,24 @@ fn collect_pass(
                         _ => Err("trigger limit outside a printed ability".to_string()),
                     })
                     .transpose()?;
+                // CR 603.2h: "Do this only once each turn" triggers only if
+                // the source's controller has not yet taken the action this
+                // turn through this incarnation's ability. Accepting the
+                // action at resolution records it.
+                let action_taken = definition.condition.action_once_each_turn()
+                    && match (ability, object) {
+                        (EffectiveTriggerAbility::Intrinsic { index }, Some(object)) => {
+                            txn.state.rules.action_uses.contains(&ActionUse {
+                                source: object.id,
+                                key: observers.values_key(object.id)?,
+                                ability: index,
+                                player: you,
+                            })
+                        }
+                        _ => return Err("action limit outside a printed ability".into()),
+                    };
                 if matches
+                    && !action_taken
                     && use_key.is_none_or(|key| !txn.state.rules.trigger_uses.contains(&key))
                     // CR 102.1, 500.1: "during your turn".
                     && (!definition.condition.your_turn() || txn.state.rules.active == Some(you))

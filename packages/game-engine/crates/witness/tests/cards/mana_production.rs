@@ -3,6 +3,7 @@ use mtg_core::testkit::*;
 use mtg_witness::{check, exec, record, reject_forged, run_cases, setup};
 
 mod chosen_counter_removal;
+mod kept_mana;
 
 const DARK_RITUAL: &str = record!("53f7c868-b03e-4fc2-8dcf-a75bbfa3272b");
 const SEETHING_SONG: &str = record!("64bf8929-f5f2-4d50-8667-13b1d007bcfc");
@@ -188,7 +189,8 @@ fn mana_flare_and_multiplicative_replacements() {
             [ManaBucket {
                 color,
                 amount: 1.into(),
-                restriction: None
+                restriction: None,
+                kept: false
             }]
         );
         exec(&mut g, "pay -; req; chk reason=Priority");

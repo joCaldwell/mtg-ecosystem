@@ -43,11 +43,17 @@ impl VerbDesc for Mana {
             player,
             production,
             spend_restriction,
+            kept_until_end_of_turn,
         } = verb
         else {
             foreign(verb)
         };
-        walk.stack_mana_output(player, production, spend_restriction.as_ref())?;
+        walk.stack_mana_output(
+            player,
+            production,
+            spend_restriction.as_ref(),
+            *kept_until_end_of_turn,
+        )?;
         Ok(Tiers::EXECUTES)
     }
 
@@ -183,13 +189,14 @@ impl Walk<'_, '_> {
         player: &PlayerExpr,
         production: &ManaProduction,
         rule: Option<&crate::ManaUnitRule>,
+        kept: bool,
     ) -> Result<(), KirError> {
         if self
             .env
             .event
             .is_some_and(|event| event.pattern().taps_for_mana())
         {
-            return if rule.is_none() && immediate_trigger_mana_output(player, production) {
+            return if rule.is_none() && !kept && immediate_trigger_mana_output(player, production) {
                 Ok(())
             } else {
                 unaudited("mana-production:immediate-body")
@@ -205,6 +212,11 @@ impl Walk<'_, '_> {
                 .is_some_and(|event| stack_mana_trigger(event.pattern()))
         {
             return unaudited("trigger mana origin");
+        }
+        // CR 106.4, 106.6: kept mana is unrestricted mana; a restricted
+        // pool empties as every step ends.
+        if kept && rule.is_some() {
+            return unaudited("kept mana unit rule");
         }
         if let Some(rule) = rule
             && (!rule.valid_production()

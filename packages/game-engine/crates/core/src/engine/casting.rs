@@ -2040,6 +2040,7 @@ fn activate_selected_intrinsic_mana(
             input.player,
             object,
             None,
+            false,
             BatchCause::ManaActivation {
                 decision_id: input.decision_id,
                 player: input.player,
@@ -2074,6 +2075,7 @@ fn activate_selected_intrinsic_mana(
             .and_then(|mana| mana.production.as_ref())
             .and_then(|production| production.producer_at_tap.clone()),
         spent: BTreeMap::new(),
+        spent_kept: BTreeMap::new(),
         spent_restricted: vec![],
         sacrificed: false,
         sacrifice_handles: None,

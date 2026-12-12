@@ -1893,6 +1893,12 @@ pub enum TriggerCondition {
         /// the source triggers this ability at most once per turn (CR 400.7).
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         once_each_turn: bool,
+        /// CR 603.2h: "[Instruction]. Do this only once each turn." The
+        /// ability triggers only if its source's controller has not yet
+        /// taken the indicated action, the program's one optional action,
+        /// this turn; taking it spends the allowance.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        action_once_each_turn: bool,
         /// "[Event] during your turn": the event occurs while the ability's
         /// controller is the active player (CR 102.1, 500.1).
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -1907,6 +1913,7 @@ impl TriggerCondition {
             intervening_if: None,
             match_if: None,
             once_each_turn: false,
+            action_once_each_turn: false,
             your_turn: false,
         }
     }
@@ -1918,6 +1925,14 @@ impl TriggerCondition {
     pub fn once_each_turn(&self) -> bool {
         match self {
             Self::Event { once_each_turn, .. } => *once_each_turn,
+        }
+    }
+    pub fn action_once_each_turn(&self) -> bool {
+        match self {
+            Self::Event {
+                action_once_each_turn,
+                ..
+            } => *action_once_each_turn,
         }
     }
     pub fn pattern(&self) -> &kir::EventPattern {
@@ -2028,6 +2043,7 @@ impl TriggeredAbility {
                             player,
                             production,
                             spend_restriction: None,
+                            kept_until_end_of_turn: false,
                         }),
                     ..
                 },

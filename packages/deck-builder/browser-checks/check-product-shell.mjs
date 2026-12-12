@@ -128,6 +128,9 @@ try {
     const anonymous = await actor(null), signedOut = await anonymous.newPage();
     const privateRequests = [];
     signedOut.on('request', request => { if (new URL(request.url()).pathname === '/api/decks') privateRequests.push(request.url()); });
+    const missing = await signedOut.goto('/missing-address');
+    assert.equal(missing.status(), 404);
+    await signedOut.locator('main a[href="/browse"]').waitFor();
     await signedOut.goto('/play?deck=23');
     const provider = signedOut.getByRole('button', { name: /Google|Discord/ }).first();
     await provider.waitFor();

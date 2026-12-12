@@ -17,6 +17,21 @@ impl RulesTxn {
         validate_turn_history(self)
     }
 
+    /// CR 603.2h, 603.3a: the action allowance a trigger names as it
+    /// triggers: its source incarnation and values then, its printed index
+    /// and the controller it triggered for. None unless the ability limits
+    /// its action to once each turn.
+    #[inline]
+    pub(in crate::engine) fn action_allowance(
+        &self,
+        source: Option<ObjectId>,
+        key: Option<copiable_identity::ValuesKey>,
+        ability: EffectiveTriggerAbility,
+        player: PlayerId,
+    ) -> Result<Option<ActionUse>, String> {
+        action_allowance(self, source, key, ability, player)
+    }
+
     #[inline]
     pub(in crate::engine) fn followup_event_binding(
         &self,
@@ -281,7 +296,57 @@ fn validate_turn_history(txn: &RulesTxn) -> Result<(), String> {
     }) {
         return Err("snapshot trigger use invariant".into());
     }
+    if txn.state.rules.action_uses.iter().any(|used| {
+        txn.action_allowance(
+            Some(used.source),
+            Some(used.key),
+            EffectiveTriggerAbility::Intrinsic {
+                index: used.ability,
+            },
+            used.player,
+        )
+        .ok()
+        .flatten()
+            != Some(*used)
+    }) {
+        return Err("snapshot action use invariant".into());
+    }
     Ok(())
+}
+
+fn action_allowance(
+    txn: &RulesTxn,
+    source: Option<ObjectId>,
+    key: Option<copiable_identity::ValuesKey>,
+    ability: EffectiveTriggerAbility,
+    player: PlayerId,
+) -> Result<Option<ActionUse>, String> {
+    match ability {
+        // CR 708.2: face-down values have no key and no abilities.
+        EffectiveTriggerAbility::Intrinsic { index } if key.is_some() => {
+            if !txn
+                .effective_trigger(key, ability)?
+                .condition
+                .action_once_each_turn()
+            {
+                return Ok(None);
+            }
+            Ok(Some(ActionUse {
+                source: source.ok_or("action limit without its source")?,
+                key: key.ok_or("action limit without its values key")?,
+                ability: index,
+                player,
+            }))
+        }
+        // Use rows are keyed by printed index; a granted trigger with a
+        // limit is rejected before it is granted, and the witness refuses
+        // any other limited trigger.
+        EffectiveTriggerAbility::Intrinsic { .. }
+        | EffectiveTriggerAbility::Granted { .. }
+        | EffectiveTriggerAbility::Emblem { .. }
+        | EffectiveTriggerAbility::Followup { .. }
+        | EffectiveTriggerAbility::Rule { .. } => Ok(None),
+    }
 }
 
 fn followup_event_binding(
@@ -615,6 +680,13 @@ fn trigger_step(txn: &mut RulesTxn, frame: Frame) -> Result<(), String> {
                     .next_stack_id
                     .checked_add(1)
                     .ok_or("stack ID resource limit")?;
+                // CR 603.3a: the controller and values as it triggered.
+                let action_use = txn.action_allowance(
+                    trigger.source,
+                    trigger.source_key,
+                    trigger.ability,
+                    trigger.controller,
+                )?;
                 let targeted = match trigger.ability {
                     EffectiveTriggerAbility::Intrinsic { .. }
                     | EffectiveTriggerAbility::Granted { .. }
@@ -679,6 +751,7 @@ fn trigger_step(txn: &mut RulesTxn, frame: Frame) -> Result<(), String> {
                         witness: trigger.witness,
                         binding: trigger.binding,
                         repeat: trigger.repeat,
+                        action_use,
                     },
                     player_targets: vec![],
                     target_players: vec![],
