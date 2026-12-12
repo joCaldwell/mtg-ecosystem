@@ -298,6 +298,7 @@ fn object_designations(
 ) -> Result<mtg_view::ObjectDesignations, String> {
     use mtg_contracts::kir::{CombatRequirement, ObjectDesignation, StaticRule};
     let mut result = object.designations.clone();
+    result.ring_bearer = object.ring_bearer();
     if object.present_on_battlefield() {
         for (source, rule) in txn.static_declaration_rules(|rule| {
             matches!(
@@ -340,6 +341,7 @@ fn designation_batch(txn: &RulesTxn) -> Result<Option<(BatchCause, EventGroup)>,
         }
         let prior = txn.object_designations(o)?;
         let already = match designation {
+            ObjectDesignation::RingBearer => prior.ring_bearer,
             ObjectDesignation::Monstrous => prior.monstrous,
             ObjectDesignation::Goaded => prior.goaders.contains(&controller),
         };

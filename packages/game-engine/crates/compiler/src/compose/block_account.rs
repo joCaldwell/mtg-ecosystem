@@ -1030,7 +1030,10 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
         ),
         E::Variant25(change) => matches!(change.effect, ast::EffectVariant25Effect::Transform),
         E::CreateReplacement(replacement) => crate::rules::move_exile(replacement).is_ok(),
-        E::Variant53(status) => matches!(status.effect, ast::EffectVariant53Effect::BecomeMonarch),
+        E::Variant53(status) => matches!(
+            status.effect,
+            ast::EffectVariant53Effect::BecomeMonarch | ast::EffectVariant53Effect::RingTempts
+        ),
         E::Variant37(phase) => phase.effect == ast::EffectVariant37Effect::PhaseOut,
         _ => matches!(
             effect,
@@ -1204,6 +1207,8 @@ fn admitted_trigger(trigger: &ast::Trigger) -> bool {
     }
     use ast::Trigger as T;
     match trigger {
+        T::Variant59(t) => t.trigger == ast::TriggerVariant59Trigger::RingTempts,
+        T::Variant51(t) => t.trigger == ast::TriggerVariant51Trigger::ChoosesRingBearer,
         T::BecomesStatus(t) => t.status == ast::TriggerBecomesStatusStatus::Monstrous,
         T::Recipient(t) => t.trigger == ast::TriggerRecipientTrigger::Crews,
         T::Variant34(t) => matches!(
@@ -1268,6 +1273,8 @@ fn admitted_condition(condition: &ast::Condition) -> bool {
             | C::ControlsSubset(_)
             | C::Count(_)
             | C::DamageHistory(_)
+            | C::RingTempted(_)
+            | C::RingBearerChoice(_)
             | C::Designation(_)
             | C::IsFilter(_)
             | C::Kicked(_)

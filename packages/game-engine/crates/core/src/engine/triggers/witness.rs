@@ -517,18 +517,19 @@ fn collect_pass(
                         None
                     };
                     if let Some(check) = &match_condition {
-                        txn.record_event(Event::TriggerConditionChecked {
-                            source: source_facts
-                                .as_ref()
-                                .ok_or("trigger match condition needs a card source")?
-                                .object,
-                            controller: you,
-                            ability,
-                            stage: InterveningStage::Match {
-                                occurrence: event.clone(),
-                            },
-                            check: check.clone(),
-                        })?;
+                        // CR 114.5: a command-zone gate keeps its evidence on the
+                        // trigger, without inventing a card for the card trace.
+                        if let Some(facts) = &source_facts {
+                            txn.record_event(Event::TriggerConditionChecked {
+                                source: facts.object,
+                                controller: you,
+                                ability,
+                                stage: InterveningStage::Match {
+                                    occurrence: event.clone(),
+                                },
+                                check: check.clone(),
+                            })?;
+                        }
                         if !check.passed {
                             continue;
                         }
@@ -867,8 +868,9 @@ fn pattern_holds(
                 if won == actual && player_in(player, Some(*flipper), you))
         }
         EventPattern::KeywordAction { subject, action } => {
-            matches!(&witness, TriggerEventWitness::KeywordAction { player: actor, action: actual,participant, .. }
+            matches!(&witness, TriggerEventWitness::KeywordAction { player: actor, action: actual,participant,chosen, .. }
             if action == actual && match (subject,participant.as_deref()) {
+                (kir::ActionSubject::Choosing(player),None)=>chosen.is_some() && player_in(player,Some(*actor),you),
                 (kir::ActionSubject::Player(player),None)=>player_in(player,Some(*actor),you),
                 (kir::ActionSubject::Object(pred),Some(object)) =>
                     holds(pred,Some(&observers.frozen_event_fact(object)),you,object.object,&identity),

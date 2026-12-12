@@ -305,14 +305,10 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
     // CR 113.7a, 701.27g: an ability's face and transform baseline name
     // a face its source card has; a spell has neither.
     for entry in s.rules.stack.iter().chain(s.rules.detached.values()) {
-        if matches!(
-            entry.kind,
-            StackKind::Triggered {
-                ability: EffectiveTriggerAbility::Rule { .. }
-                    | EffectiveTriggerAbility::Emblem { .. },
-                ..
-            }
-        ) {
+        if let StackKind::Triggered { ability, .. } = entry.kind
+            && (matches!(ability, EffectiveTriggerAbility::Rule { .. })
+                || ability.emblem_origin(txn).is_some())
+        {
             continue; // validate_trigger_state checks entries with no card source.
         }
         let definition = txn.physical_definition(entry.source_id()?.card)?;

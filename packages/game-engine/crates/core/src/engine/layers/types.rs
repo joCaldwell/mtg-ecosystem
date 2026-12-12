@@ -122,6 +122,9 @@ pub(in crate::engine) fn apply_type_change(
     rules_text_removed: &mut bool,
 ) {
     match change {
+        Change::AddSupertype {
+            supertype: mtg_contracts::kir::Supertype::Legendary,
+        } => facts.legendary = true,
         Change::AddTypes { kinds } => {
             for kind in kinds {
                 if !facts.has_type(*kind) {
@@ -234,6 +237,11 @@ pub(in crate::engine) enum EffKind<'a> {
     Resolved {
         targets: Vec<ObjectId>,
         changes: Vec<Change>,
+    },
+    Emblem {
+        owner: PlayerId,
+        key: StaticKey,
+        changes: &'a [Change],
     },
     Static {
         key: StaticKey,
@@ -441,6 +449,22 @@ fn compute_global_types(txn: &RulesTxn) -> Result<GlobalTypes, String> {
             effects.push(Eff {
                 order: (effect.timestamp, 1, 0, effects.len()),
                 kind: EffKind::Resolved { targets, changes },
+            });
+        }
+    }
+    // CR 114.4, 613.7a: independent command-zone effects participate in
+    // the same timestamp and dependency order as other type changes.
+    for (emblem, key, effect) in txn.emblem_statics()? {
+        if let mtg_contracts::kir::StaticEffect::Continuous { changes, .. } = effect
+            && first_layer(changes) == Some(Layer::Type)
+        {
+            effects.push(Eff {
+                order: (emblem.timestamp, 0, 0, effects.len()),
+                kind: EffKind::Emblem {
+                    owner: emblem.owner,
+                    key,
+                    changes,
+                },
             });
         }
     }
@@ -657,6 +681,16 @@ fn layer4_application(
 ) -> Result<Application, String> {
     let facts = |target: ObjectId| txn.layer4_facts(state, target);
     let (source, affects, changes, condition) = match &effect.kind {
+        EffKind::Emblem { owner, .. } => {
+            return Ok(txn
+                .state
+                .rules
+                .objects
+                .values()
+                .filter(|o| o.controller == *owner && o.ring_bearer())
+                .map(|o| (o.id, vec![]))
+                .collect());
+        }
         EffKind::Resolved { targets, .. } => {
             return Ok(targets.iter().map(|t| (*t, vec![])).collect());
         }
@@ -769,7 +803,7 @@ fn apply_layer4_effect(
                     );
                 }
             }
-            EffKind::Static { key, changes, .. } => {
+            EffKind::Emblem { key, changes, .. } | EffKind::Static { key, changes, .. } => {
                 for change in changes.iter().filter(|c| c.layer() == Layer::Type) {
                     apply_type_change(&mut entry.facts, change, printed, &mut entry.removed);
                 }

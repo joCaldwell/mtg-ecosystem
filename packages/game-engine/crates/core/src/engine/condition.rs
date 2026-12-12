@@ -319,6 +319,13 @@ impl Walk<'_, '_, '_> {
                 object: Ref::EventObject { role },
                 filter,
             } if let CondCtx::Trigger(read) = self.ctx => {
+                // CR 603.4, 608.2i: compare the actual choice and original source
+                // incarnations, even after either has changed zones.
+                if *role == mtg_contracts::kir::EventObjectRole::Chosen {
+                    let held = matches!(read.witness, TriggerEventWitness::KeywordAction {chosen:Some(id), ..} if *id != read.source);
+                    self.departure_value(&Bound::Flag, Some(flag(held)))?;
+                    return Ok(Some(held));
+                }
                 let held = read.binding.departure_facts(*role).map(|facts| {
                     let facts = self.txn.frozen_event_fact(facts);
                     query::matches_pred(&facts, read.controller, filter) == Tri::Yes
@@ -641,14 +648,15 @@ impl Walk<'_, '_, '_> {
                 CondCtx::Resolution { .. },
                 Cond::Satisfies {
                     object: Ref::Source,
-                    ..
+                    filter,
                 },
             ) => {
-                let id = txn.entry(txn.kernel_root()?.stack_id)?.source_id()?;
-                Some(
-                    txn.current(id)
-                        .is_ok_and(|o| o.present_on_battlefield() && o.designations.monstrous),
-                )
+                let entry = txn.entry(txn.kernel_root()?.stack_id)?;
+                Some(txn.current(entry.source_id()?).is_ok_and(|o| {
+                    o.present_on_battlefield()
+                        && query::matches_pred(&txn.object_facts(o), entry.controller, filter)
+                            == Tri::Yes
+                }))
             }
             (CondCtx::Static { source, types }, Cond::Exists { set }) => {
                 Some(txn.static_count(source, set, *types)? > 0)

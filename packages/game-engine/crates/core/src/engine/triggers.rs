@@ -971,6 +971,8 @@ pub enum TriggerEventWitness {
         action: mtg_contracts::kir::KeywordAction,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         participant: Option<Box<ObjectBefore>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        chosen: Option<ObjectId>,
         controller_at_match: PlayerId,
         member: EventId,
     },
@@ -2143,7 +2145,7 @@ pub enum EffectiveTriggerAbility {
     /// CR 114.4, 113.8: the `index`th triggered ability of the emblem its
     /// timestamp names, controlled by the emblem's owner (CR 109.4c).
     Emblem {
-        emblem: u64,
+        emblem: emblems::Emblem,
         index: u32,
     },
 }

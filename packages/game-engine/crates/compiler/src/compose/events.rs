@@ -1154,6 +1154,12 @@ pub(super) fn pattern(
             )
         }),
         // CR 705.2: the player who called the flip is its sole winner or loser.
+        T::Variant59(t) if t.trigger == ast::TriggerVariant59Trigger::RingTempts
+            && only(trigger,&["who"]) && matches!(t.who.as_ref(),ast::PlayerRef::You(_)) =>
+            Ok(EventPattern::KeywordAction { subject: kir::ActionSubject::Player(you()), action:kir::KeywordAction::Tempt }),
+        T::Variant51(t) if t.trigger == ast::TriggerVariant51Trigger::ChoosesRingBearer
+            && only(trigger,&["who"]) && matches!(t.who.as_ref(),ast::PlayerRef::You(_)) =>
+            Ok(EventPattern::KeywordAction { subject: kir::ActionSubject::Choosing(you()), action:kir::KeywordAction::Tempt }),
         T::CoinFlip(flip) => tiers(None, Err(unbound()), &|| {
             if let Some(field) = trigger.first_unread_field(&["who", "result"]) {
                 return Err(trigger_field(name, field));

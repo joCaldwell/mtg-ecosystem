@@ -500,6 +500,17 @@ fn apply_occurrence_leaf(
             {
                 return Err("designation without a bound permanent".into());
             }
+            if *designation == ObjectDesignation::RingBearer {
+                if _txn.current(*object)?.controller != *controller {
+                    return Err("selection no longer controlled".into());
+                }
+                // CR 701.54a: even a phased-out former bearer is superseded.
+                for permanent in _txn.rules_mut().objects.values_mut() {
+                    if permanent.controller == *controller {
+                        permanent.designations.ring_bearer = false;
+                    }
+                }
+            }
             let marks = &mut _txn
                 .rules_mut()
                 .objects
@@ -507,6 +518,7 @@ fn apply_occurrence_leaf(
                 .ok_or("missing designation object")?
                 .designations;
             match designation {
+                ObjectDesignation::RingBearer => marks.ring_bearer = true,
                 ObjectDesignation::Monstrous if !marks.monstrous => marks.monstrous = true,
                 ObjectDesignation::Goaded
                     if let Err(i) = marks.goaders.binary_search(controller) =>
@@ -527,9 +539,19 @@ fn apply_occurrence_leaf(
             if task.completion(_txn)? != **completion {
                 return Err("unbound keyword action completion".into());
             }
+            let action = match completion.as_ref() {
+                CompletedAction::Object { binding, .. } => binding.action,
+                CompletedAction::Player { player, action, .. } => {
+                    // CR 701.54d: count the instruction, even without a creature.
+                    _txn.rules_mut().players[usize::from(player.0)]
+                        .temptations
+                        .add(&Quantity::from(1));
+                    *action
+                }
+            };
             EventFacts {
-                player: Some(completion.binding.participant.controller),
-                keyword_action: Some(completion.binding.action),
+                player: Some(completion.player()),
+                keyword_action: Some(action),
                 completion: Some(completion.clone()),
                 ..Default::default()
             }

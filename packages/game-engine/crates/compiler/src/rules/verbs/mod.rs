@@ -1820,6 +1820,11 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         E::Discover(e) => exile::discover(cx, e),
         E::Variant53(e) => {
             reads_only(s, &["who"])?;
+            if e.effect == ast::EffectVariant53Effect::RingTempts
+                && matches!(e.who.as_ref(), ast::PlayerRef::You(_))
+            {
+                return Ok(emblem::tempt(cx));
+            }
             if e.effect != ast::EffectVariant53Effect::BecomeMonarch
                 || !matches!(&*e.who, ast::PlayerRef::You(_))
             {

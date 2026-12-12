@@ -10,7 +10,7 @@ impl TriggerInstance<'_> {
             }
             EffectiveTriggerAbility::Emblem { emblem, index } => {
                 let definition = txn.emblem_trigger(emblem, index)?;
-                if txn.emblem(emblem)?.owner != self.controller {
+                if emblem.owner != self.controller {
                     return Err("snapshot emblem trigger invariant".into());
                 }
                 validate_trigger_pattern(
@@ -23,6 +23,7 @@ impl TriggerInstance<'_> {
                     (self.witness, &self.binding.handle_roles()),
                 )?;
             }
+            EffectiveTriggerAbility::Followup { .. } if self.source.is_none() => {}
             _ => return Ok(false),
         }
         Ok(true)
@@ -30,6 +31,19 @@ impl TriggerInstance<'_> {
 }
 
 impl RulesTxn {
+    /// CR 603.7e: authenticate the original gate and pair independently of
+    /// the current bearer, grant visibility or blocker controller.
+    #[inline]
+    pub(in crate::engine) fn validate_emblem_registration(
+        &self,
+        origin: &StackKind,
+        grant: emblems::Emblem,
+        index: u32,
+        controller: PlayerId,
+    ) -> Result<(), String> {
+        validate_emblem_registration(self, origin, grant, index, controller)
+    }
+
     #[inline]
     pub(in crate::engine) fn revalidate_trigger_departure(&mut self) -> Result<(), String> {
         revalidate_trigger_departure(self)
@@ -124,6 +138,7 @@ impl RulesTxn {
     pub(crate) fn validate_trigger_state(&self) -> Result<(), String> {
         validate_trigger_state(self)
     }
+
     #[inline]
     pub(super) fn bind_trigger_entity_targets(
         &mut self,
@@ -151,6 +166,7 @@ impl RulesTxn {
     ) -> Result<(), String> {
         bind_trigger_object_targets(self, placement, stack_id)
     }
+
     #[inline]
     pub(in crate::engine) fn effective_trigger(
         &self,
@@ -159,10 +175,58 @@ impl RulesTxn {
     ) -> Result<std::borrow::Cow<'_, mtg_contracts::TriggeredAbility>, String> {
         effective_trigger(self, key, ability)
     }
+
     #[inline]
     pub(crate) fn trigger_payload_charge(&self) -> usize {
         trigger_payload_charge(self)
     }
+}
+
+fn validate_emblem_registration(
+    txn: &RulesTxn,
+    origin: &StackKind,
+    grant: emblems::Emblem,
+    index: u32,
+    controller: PlayerId,
+) -> Result<(), String> {
+    let StackKind::Triggered {
+        ability,
+        witness,
+        binding,
+        match_condition,
+        event,
+        source_handles,
+        grantor,
+        trigger_id,
+        ..
+    } = origin
+    else {
+        return Err("missing emblem invocation".into());
+    };
+    let instance = TriggerInstance {
+        ability: *ability,
+        controller,
+        witness,
+        binding,
+        source: None,
+        key: None,
+        source_facts: None,
+    };
+    if *ability
+        != (EffectiveTriggerAbility::Emblem {
+            emblem: grant,
+            index,
+        })
+        || !source_handles.is_empty()
+        || grantor.is_some()
+        || trigger_id.0 >= txn.state.rules.next_trigger_id
+        || check_trigger_occurrence(txn, event, witness, None, *ability).is_none()
+        || !instance.validate_noncard_trigger(txn)?
+    {
+        return Err("invalid delayed emblem invocation".into());
+    }
+    instance.validate_binding(txn)?;
+    txn.validate_match_condition(&instance, match_condition.as_ref())
 }
 
 fn revalidate_trigger_departure(txn: &mut RulesTxn) -> Result<(), String> {
@@ -923,6 +987,7 @@ fn validate_trigger_branch(
             player,
             action,
             participant,
+            chosen,
             controller_at_match,
             ..
         } => {
@@ -933,6 +998,7 @@ fn validate_trigger_branch(
                 && txn.state.rules.original_seating.contains(player)
                 && matches!(pattern, EventPattern::KeywordAction { subject, action: printed }
                 if printed == action && match (subject,participant.as_deref()) {
+                    (kir::ActionSubject::Choosing(expected), None)=>chosen.is_some() && player_in(expected,Some(*player),controller),
                     (kir::ActionSubject::Player(expected), None)=>player_in(expected,Some(*player),controller),
                     (kir::ActionSubject::Object(pred), Some(object))=>object.zone==Zone::Battlefield
                         && holds(pred,Some(&frozen(object)),controller,object.object,&identity(object.object)),
@@ -1569,12 +1635,13 @@ fn check_trigger_occurrence(
                 player,
                 action,
                 participant,
+                chosen,
                 member,
                 ..
             },
         ) => {
             return checked_history_occurrence(txn, id, member, *player, |fact| {
-                matches!(fact, HistoryFact::KeywordAction { action: recorded,completion } if recorded == action && completion.as_ref().map(|c|c.binding.participant.object)==participant.as_ref().map(|p|p.object))
+                matches!(fact, HistoryFact::KeywordAction { action: recorded,completion } if recorded == action && completion.as_deref().and_then(CompletedAction::chosen)==*chosen && completion.as_deref().and_then(CompletedAction::object).map(|p|p.object)==participant.as_ref().map(|p|p.object))
             });
         }
         (
@@ -1900,12 +1967,27 @@ fn check_trigger_entry(
         return Err("snapshot immediate mana trigger on stack".into());
     }
     validate_trigger_grantor(txn, *ability, grantor.as_deref())?;
+    if let EffectiveTriggerAbility::Followup { creator } = *ability {
+        txn.validate_resolution_trigger_invocation(
+            creator,
+            entry.source,
+            controller,
+            *trigger_id,
+            event,
+            witness,
+        )?;
+        if entry.death_controller.is_some() || !binding.handle_roles().is_empty() {
+            return Err("resolution trigger has intrinsic event facts".into());
+        }
+    }
     if instance.validate_noncard_trigger(txn)? {
         let occurrence = check_trigger_occurrence(txn, event, witness, entry.source, *ability);
         if entry.source.is_some()
             || entry.source_facts.is_some()
             || !source_handles.is_empty()
-            || match_condition.is_some()
+            || txn
+                .validate_match_condition(&instance, match_condition.as_ref())
+                .is_err()
             || entry.death_controller.is_some()
             || entry.cast_from != Zone::Stack
             || entry.source_transforms != 0
@@ -1935,19 +2017,7 @@ fn check_trigger_entry(
             .ok_or("snapshot missing triggered source facts")?,
         source_handles,
     )?;
-    if let EffectiveTriggerAbility::Followup { creator } = *ability {
-        txn.validate_resolution_trigger_invocation(
-            creator,
-            entry.source_id()?,
-            controller,
-            *trigger_id,
-            event,
-            witness,
-        )?;
-        if entry.death_controller.is_some() || !binding.handle_roles().is_empty() {
-            return Err("resolution trigger has intrinsic event facts".into());
-        }
-    } else {
+    if !matches!(*ability, EffectiveTriggerAbility::Followup { .. }) {
         txn.validate_trigger_witness(
             entry.source_id()?,
             entry.source_key,
@@ -2059,13 +2129,28 @@ fn validate_trigger_state(txn: &RulesTxn) -> Result<(), String> {
         {
             return Err("snapshot pending trigger identity invariant".into());
         }
+        if let EffectiveTriggerAbility::Followup { creator } = trigger.ability {
+            txn.validate_resolution_trigger_invocation(
+                creator,
+                trigger.source,
+                trigger.controller,
+                trigger.id,
+                &trigger.event,
+                &trigger.witness,
+            )?;
+            if trigger.death_controller.is_some() || !trigger.binding.handle_roles().is_empty() {
+                return Err("resolution trigger has intrinsic event facts".into());
+            }
+        }
         if instance.validate_noncard_trigger(txn)? {
             if trigger.source.is_some()
                 || trigger.source_facts.is_some()
                 || !trigger.source_handles.is_empty()
                 || trigger.source_key.is_some()
                 || trigger.death_controller.is_some()
-                || trigger.match_condition.is_some()
+                || txn
+                    .validate_match_condition(&instance, trigger.match_condition.as_ref())
+                    .is_err()
             {
                 return Err("snapshot source-independent pending trigger invariant".into());
             }
@@ -2081,20 +2166,7 @@ fn validate_trigger_state(txn: &RulesTxn) -> Result<(), String> {
                     .ok_or("missing pending trigger source facts")?,
                 &trigger.source_handles,
             )?;
-            if let EffectiveTriggerAbility::Followup { creator } = trigger.ability {
-                txn.validate_resolution_trigger_invocation(
-                    creator,
-                    trigger.source_id()?,
-                    trigger.controller,
-                    trigger.id,
-                    &trigger.event,
-                    &trigger.witness,
-                )?;
-                if trigger.death_controller.is_some() || !trigger.binding.handle_roles().is_empty()
-                {
-                    return Err("resolution trigger has intrinsic event facts".into());
-                }
-            } else {
+            if !matches!(trigger.ability, EffectiveTriggerAbility::Followup { .. }) {
                 txn.validate_trigger_witness(
                     trigger.source_id()?,
                     trigger.source_key,

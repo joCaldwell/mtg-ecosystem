@@ -1324,7 +1324,7 @@ fn predicate_in_layer(filter: &Pred, layer: Layer) -> bool {
         | Atom::Basic
         | Atom::NotBasic
         | Atom::Designated {
-            designation: ObjectDesignation::Monstrous,
+            designation: ObjectDesignation::Monstrous | ObjectDesignation::RingBearer,
         }
         | Atom::Tapped
         | Atom::Untapped
@@ -1457,7 +1457,7 @@ fn cda_pred(filter: &Pred, battlefield: bool) -> bool {
         Atom::ControlledBy { player } => battlefield && player_is_bound(player),
         Atom::OwnedBy { player } => player_is_bound(player),
         Atom::Designated {designation:ObjectDesignation::Goaded}=>false,
-        Atom::Designated {designation:ObjectDesignation::Monstrous} | Atom::Tapped | Atom::Untapped | Atom::Token | Atom::NotToken => battlefield,
+        Atom::Designated {designation:ObjectDesignation::Monstrous | ObjectDesignation::RingBearer} | Atom::Tapped | Atom::Untapped | Atom::Token | Atom::NotToken => battlefield,
         Atom::ManaValue { value, .. } => value.as_fixed().is_some(),
         Atom::IsNot { object } => *object == Ref::Source,
         Atom::AnyOf { alternatives } => {
@@ -2110,7 +2110,10 @@ pub fn granted_triggered_supported(condition: Option<&Cond>, a: &crate::Triggere
 /// and is held as a granted one is, with the emblem as its source.
 pub fn emblem_triggered_supported(a: &crate::TriggeredAbility) -> bool {
     held_trigger_supported(a, crate::FunctioningZone::Command)
-        && a.condition.match_if().is_none()
+        && a.condition.match_if().is_none_or(|gate| {
+            HistoryQuery::compared(gate).is_some_and(|(q, _, _)| *q == HistoryQuery::temptations())
+                && super::check_trigger_gate(a.condition.pattern(), gate).is_ok()
+        })
         && !a.condition.pattern().alternatives().any(|event| {
             event.casts_source()
                 || event.object().is_some_and(super::check::names_object)
@@ -2128,6 +2131,19 @@ pub fn emblem_triggered_supported(a: &crate::TriggeredAbility) -> bool {
                     EventPattern::BecomesTarget { .. } | EventPattern::BecomesStatus { .. }
                 )
         })
+}
+
+/// CR 701.54e: membership is independent of all type-changing effects.
+fn bearer_scope(filter: &Pred) -> bool {
+    matches!(filter.0.as_slice(), [Atom::ControlledBy { player }, Atom::Designated {designation:ObjectDesignation::RingBearer}] if *player == PlayerExpr::static_controller())
+}
+
+impl BlockRestriction {
+    /// CR 509.1b: compare both creatures at declaration time.
+    pub fn limits_blocker_power(&self) -> bool {
+        matches!(self, Self::Blockers {only:true,filter} if matches!(filter.0.as_slice(),
+            [Atom::Power {cmp:Cmp::AtMost,value: Amount::SignedStatOf {object: Ref::Recipient,stat:Stat::Power}}]))
+    }
 }
 
 /// CR 114.4, 613.1: an emblem's static ability functions in the command
@@ -2151,6 +2167,9 @@ pub fn emblem_static_supported(a: &crate::StaticAbility) -> bool {
             } => {
                 !super::check::names_object(filter)
                     && changes.iter().all(|change| match change {
+                        Change::AddSupertype {
+                            supertype: Supertype::Legendary,
+                        } => bearer_scope(filter),
                         Change::AddKeywords { .. } => true,
                         Change::PowerToughness { power, toughness } => {
                             power.as_fixed().is_some() && toughness.as_fixed().is_some()
@@ -2158,6 +2177,19 @@ pub fn emblem_static_supported(a: &crate::StaticAbility) -> bool {
                         _ => false,
                     })
             }
+            StaticEffect::Rule {
+                rule:
+                    StaticRule::Block {
+                        affects:
+                            Scope::Matching {
+                                filter,
+                                zone: ZoneExpr::Battlefield,
+                                member: None,
+                            },
+                        restriction,
+                    },
+                condition: None,
+            } => bearer_scope(filter) && restriction.limits_blocker_power(),
             StaticEffect::Rule {
                 rule: StaticRule::PlayerKeywords { .. },
                 condition: None,
@@ -2173,7 +2205,10 @@ pub(super) fn held_trigger_supported(
     zone: crate::FunctioningZone,
 ) -> bool {
     a.functioning_zone == zone
-        && !granted_program_creates_trigger(&a.program)
+        && (!granted_program_creates_trigger(&a.program)
+            || (zone == crate::FunctioningZone::Command && matches!(a.program.instructions.as_slice(),
+                [crate::Instruction::Kernel { node:Node::Delayed {capture_event_object:Some(EventObjectRole::CombatCounterpart), capture_from:None, ..}, .. }])
+                && a.condition.pattern().supplies_battlefield_object(EventObjectRole::CombatCounterpart)))
         && a.chapter.is_none()
         && a.modal.is_none()
         && (zone == crate::FunctioningZone::Exile || a.condition.intervening_if().is_none())
@@ -2692,6 +2727,7 @@ impl crate::StaticAbility {
                         // CR 205.1b: a static adds card types, keeping every
                         // other type; a creature gets its base P/T from the
                         // same effect.
+                        Change::AddSupertype { .. } => false,
                         Change::AddTypes { kinds } => {
                             !replaces
                                 && !kinds.is_empty()

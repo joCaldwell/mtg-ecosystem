@@ -326,7 +326,7 @@ fn facts(
         }
         match event {
             ProposedEvent::CompleteAction { completion } => {
-                players.insert(completion.binding.participant.controller);
+                players.insert(completion.player());
             }
             ProposedEvent::Mill {
                 player,

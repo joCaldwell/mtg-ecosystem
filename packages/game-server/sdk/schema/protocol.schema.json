@@ -2283,6 +2283,11 @@
             "type": "string"
           },
           {
+            "const": "chosen",
+            "description": "CR 701.54d: the optional object actually chosen by an action.",
+            "type": "string"
+          },
+          {
             "const": "zone_change_successor",
             "description": "CR 400.7d: the event object's exact successor in the public zone it reached.",
             "type": "string"
@@ -2958,6 +2963,11 @@
             "const": "surveil",
             "description": "CR 701.25a.",
             "type": "string"
+          },
+          {
+            "const": "tempt",
+            "description": "CR 701.54d: completed even if no selection was possible.",
+            "type": "string"
           }
         ]
       },
@@ -3172,11 +3182,20 @@
       },
       "ObjectDesignation": {
         "description": "CR 701.15b, 701.37b: public facts of one incarnation, never abilities.",
-        "enum": [
-          "monstrous",
-          "goaded"
-        ],
-        "type": "string"
+        "oneOf": [
+          {
+            "enum": [
+              "monstrous",
+              "goaded"
+            ],
+            "type": "string"
+          },
+          {
+            "const": "ring_bearer",
+            "description": "CR 701.54a: held only while control lasts.",
+            "type": "string"
+          }
+        ]
       },
       "PayAnswer": {
         "oneOf": [
@@ -4341,6 +4360,19 @@
             },
             "required": [
               "player"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "An actual selection during this action, including reselection (CR 701.54d).",
+            "properties": {
+              "choosing": {
+                "$ref": "#/definitions/PlayerExpr"
+              }
+            },
+            "required": [
+              "choosing"
             ],
             "type": "object"
           },
@@ -6595,6 +6627,24 @@
             "required": [
               "change",
               "kinds"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 205.4b, 613.1d: independent of card types and subtypes.",
+            "properties": {
+              "change": {
+                "const": "add_supertype",
+                "type": "string"
+              },
+              "supertype": {
+                "$ref": "#/definitions/Supertype"
+              }
+            },
+            "required": [
+              "change",
+              "supertype"
             ],
             "type": "object"
           },
@@ -9179,6 +9229,30 @@
         ],
         "type": "string"
       },
+      "EmblemText": {
+        "additionalProperties": false,
+        "description": "CR 114.2: stable text for a named emblem, in checked ability order.",
+        "properties": {
+          "continuous": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "triggered": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "continuous",
+          "triggered"
+        ],
+        "type": "object"
+      },
       "EntryChoiceSpec": {
         "description": "CR 614.1c, 614.12: a public value chosen by the entering controller.",
         "oneOf": [
@@ -9331,6 +9405,11 @@
           {
             "const": "combat_counterpart",
             "description": "CR 509.3b, 509.3d: the other creature of a declared blocking pair.",
+            "type": "string"
+          },
+          {
+            "const": "chosen",
+            "description": "CR 701.54d: the optional object actually chosen by an action.",
             "type": "string"
           },
           {
@@ -9939,6 +10018,28 @@
             "required": [
               "event",
               "player"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 705.2: only the flipper wins or loses a called flip.",
+            "properties": {
+              "event": {
+                "const": "coin_flip",
+                "type": "string"
+              },
+              "player": {
+                "$ref": "#/definitions/PlayerExpr"
+              },
+              "won": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "event",
+              "player",
+              "won"
             ],
             "type": "object"
           },
@@ -11460,6 +11561,11 @@
             "const": "surveil",
             "description": "CR 701.25a.",
             "type": "string"
+          },
+          {
+            "const": "tempt",
+            "description": "CR 701.54d: completed even if no selection was possible.",
+            "type": "string"
           }
         ]
       },
@@ -12240,13 +12346,13 @@
                   "body": {
                     "$ref": "#/definitions/Node"
                   },
-                  "object": {
+                  "participant": {
                     "$ref": "#/definitions/Ref"
                   }
                 },
                 "required": [
                   "actor",
-                  "object",
+                  "participant",
                   "action",
                   "body"
                 ],
@@ -12675,11 +12781,20 @@
       },
       "ObjectDesignation": {
         "description": "CR 701.15b, 701.37b: public facts of one incarnation, never abilities.",
-        "enum": [
-          "monstrous",
-          "goaded"
-        ],
-        "type": "string"
+        "oneOf": [
+          {
+            "enum": [
+              "monstrous",
+              "goaded"
+            ],
+            "type": "string"
+          },
+          {
+            "const": "ring_bearer",
+            "description": "CR 701.54a: held only while control lasts.",
+            "type": "string"
+          }
+        ]
       },
       "ObjectStatus": {
         "oneOf": [
@@ -16619,6 +16734,17 @@
               "player": {
                 "$ref": "#/definitions/PlayerExpr"
               },
+              "printed": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/EmblemText"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "CR 114.2, 701.54c: a uniquely named grant and its public lines."
+              },
               "statics": {
                 "items": {
                   "$ref": "#/definitions/StaticAbility"
@@ -19492,6 +19618,11 @@
             "type": "string"
           },
           {
+            "const": "chosen",
+            "description": "CR 701.54d: the optional object actually chosen by an action.",
+            "type": "string"
+          },
+          {
             "const": "zone_change_successor",
             "description": "CR 400.7d: the event object's exact successor in the public zone it reached.",
             "type": "string"
@@ -20236,6 +20367,11 @@
             "const": "surveil",
             "description": "CR 701.25a.",
             "type": "string"
+          },
+          {
+            "const": "tempt",
+            "description": "CR 701.54d: completed even if no selection was possible.",
+            "type": "string"
           }
         ]
       },
@@ -20552,11 +20688,20 @@
       },
       "ObjectDesignation": {
         "description": "CR 701.15b, 701.37b: public facts of one incarnation, never abilities.",
-        "enum": [
-          "monstrous",
-          "goaded"
-        ],
-        "type": "string"
+        "oneOf": [
+          {
+            "enum": [
+              "monstrous",
+              "goaded"
+            ],
+            "type": "string"
+          },
+          {
+            "const": "ring_bearer",
+            "description": "CR 701.54a: held only while control lasts.",
+            "type": "string"
+          }
+        ]
       },
       "PayAnswer": {
         "oneOf": [
@@ -22026,6 +22171,19 @@
             },
             "required": [
               "player"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "An actual selection during this action, including reselection (CR 701.54d).",
+            "properties": {
+              "choosing": {
+                "$ref": "#/definitions/PlayerExpr"
+              }
+            },
+            "required": [
+              "choosing"
             ],
             "type": "object"
           },
@@ -24383,6 +24541,24 @@
             "required": [
               "change",
               "kinds"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 205.4b, 613.1d: independent of card types and subtypes.",
+            "properties": {
+              "change": {
+                "const": "add_supertype",
+                "type": "string"
+              },
+              "supertype": {
+                "$ref": "#/definitions/Supertype"
+              }
+            },
+            "required": [
+              "change",
+              "supertype"
             ],
             "type": "object"
           },
@@ -27080,6 +27256,30 @@
         ],
         "type": "string"
       },
+      "EmblemText": {
+        "additionalProperties": false,
+        "description": "CR 114.2: stable text for a named emblem, in checked ability order.",
+        "properties": {
+          "continuous": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "triggered": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "continuous",
+          "triggered"
+        ],
+        "type": "object"
+      },
       "EntryChoiceSpec": {
         "description": "CR 614.1c, 614.12: a public value chosen by the entering controller.",
         "oneOf": [
@@ -27272,6 +27472,11 @@
           {
             "const": "combat_counterpart",
             "description": "CR 509.3b, 509.3d: the other creature of a declared blocking pair.",
+            "type": "string"
+          },
+          {
+            "const": "chosen",
+            "description": "CR 701.54d: the optional object actually chosen by an action.",
             "type": "string"
           },
           {
@@ -27882,6 +28087,28 @@
             "required": [
               "event",
               "player"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 705.2: only the flipper wins or loses a called flip.",
+            "properties": {
+              "event": {
+                "const": "coin_flip",
+                "type": "string"
+              },
+              "player": {
+                "$ref": "#/definitions/PlayerExpr"
+              },
+              "won": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "event",
+              "player",
+              "won"
             ],
             "type": "object"
           },
@@ -29748,6 +29975,11 @@
             "const": "surveil",
             "description": "CR 701.25a.",
             "type": "string"
+          },
+          {
+            "const": "tempt",
+            "description": "CR 701.54d: completed even if no selection was possible.",
+            "type": "string"
           }
         ]
       },
@@ -30725,13 +30957,13 @@
                   "body": {
                     "$ref": "#/definitions/Node"
                   },
-                  "object": {
+                  "participant": {
                     "$ref": "#/definitions/Ref"
                   }
                 },
                 "required": [
                   "actor",
-                  "object",
+                  "participant",
                   "action",
                   "body"
                 ],
@@ -31167,11 +31399,20 @@
       },
       "ObjectDesignation": {
         "description": "CR 701.15b, 701.37b: public facts of one incarnation, never abilities.",
-        "enum": [
-          "monstrous",
-          "goaded"
-        ],
-        "type": "string"
+        "oneOf": [
+          {
+            "enum": [
+              "monstrous",
+              "goaded"
+            ],
+            "type": "string"
+          },
+          {
+            "const": "ring_bearer",
+            "description": "CR 701.54a: held only while control lasts.",
+            "type": "string"
+          }
+        ]
       },
       "ObjectDesignations": {
         "additionalProperties": false,
@@ -31187,6 +31428,9 @@
             "type": "array"
           },
           "monstrous": {
+            "type": "boolean"
+          },
+          "ring_bearer": {
             "type": "boolean"
           }
         },
@@ -36982,6 +37226,17 @@
               "player": {
                 "$ref": "#/definitions/PlayerExpr"
               },
+              "printed": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/EmblemText"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "CR 114.2, 701.54c: a uniquely named grant and its public lines."
+              },
               "statics": {
                 "items": {
                   "$ref": "#/definitions/StaticAbility"
@@ -38967,7 +39222,7 @@
         "additionalProperties": false,
         "properties": {
           "abilities": {
-            "description": "Printed text of the creating ability, including the emblem's quotes.",
+            "description": "Earned ability text, or the quoted grant for an anonymous emblem.",
             "items": {
               "type": "string"
             },
@@ -38976,6 +39231,12 @@
           "creator": {
             "description": "Oracle identity of the face that created the emblem.",
             "type": "string"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "owner": {
             "format": "uint8",
@@ -39471,6 +39732,14 @@
           },
           "status": {
             "$ref": "#/definitions/PlayerStatus"
+          },
+          "temptations": {
+            "allOf": [
+              {
+                "$ref": "#/definitions/ExactQuantity"
+              }
+            ],
+            "description": "CR 701.54d: completed temptations, including those without a choice."
           }
         },
         "required": [
@@ -39898,7 +40167,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 114.4: an emblem's triggered ability, labelled by the line that\ncreated the emblem.",
+            "description": "CR 114.4: the original emblem ability or its anonymous grant line.",
             "properties": {
               "label": {
                 "type": "string"
@@ -40643,6 +40912,19 @@
             },
             "required": [
               "player"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "An actual selection during this action, including reselection (CR 701.54d).",
+            "properties": {
+              "choosing": {
+                "$ref": "#/definitions/PlayerExpr"
+              }
+            },
+            "required": [
+              "choosing"
             ],
             "type": "object"
           },
@@ -43000,6 +43282,24 @@
             "required": [
               "change",
               "kinds"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 205.4b, 613.1d: independent of card types and subtypes.",
+            "properties": {
+              "change": {
+                "const": "add_supertype",
+                "type": "string"
+              },
+              "supertype": {
+                "$ref": "#/definitions/Supertype"
+              }
+            },
+            "required": [
+              "change",
+              "supertype"
             ],
             "type": "object"
           },
@@ -45697,6 +45997,30 @@
         ],
         "type": "string"
       },
+      "EmblemText": {
+        "additionalProperties": false,
+        "description": "CR 114.2: stable text for a named emblem, in checked ability order.",
+        "properties": {
+          "continuous": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "triggered": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "continuous",
+          "triggered"
+        ],
+        "type": "object"
+      },
       "EntryChoiceSpec": {
         "description": "CR 614.1c, 614.12: a public value chosen by the entering controller.",
         "oneOf": [
@@ -45889,6 +46213,11 @@
           {
             "const": "combat_counterpart",
             "description": "CR 509.3b, 509.3d: the other creature of a declared blocking pair.",
+            "type": "string"
+          },
+          {
+            "const": "chosen",
+            "description": "CR 701.54d: the optional object actually chosen by an action.",
             "type": "string"
           },
           {
@@ -46499,6 +46828,28 @@
             "required": [
               "event",
               "player"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 705.2: only the flipper wins or loses a called flip.",
+            "properties": {
+              "event": {
+                "const": "coin_flip",
+                "type": "string"
+              },
+              "player": {
+                "$ref": "#/definitions/PlayerExpr"
+              },
+              "won": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "event",
+              "player",
+              "won"
             ],
             "type": "object"
           },
@@ -48365,6 +48716,11 @@
             "const": "surveil",
             "description": "CR 701.25a.",
             "type": "string"
+          },
+          {
+            "const": "tempt",
+            "description": "CR 701.54d: completed even if no selection was possible.",
+            "type": "string"
           }
         ]
       },
@@ -49342,13 +49698,13 @@
                   "body": {
                     "$ref": "#/definitions/Node"
                   },
-                  "object": {
+                  "participant": {
                     "$ref": "#/definitions/Ref"
                   }
                 },
                 "required": [
                   "actor",
-                  "object",
+                  "participant",
                   "action",
                   "body"
                 ],
@@ -49784,11 +50140,20 @@
       },
       "ObjectDesignation": {
         "description": "CR 701.15b, 701.37b: public facts of one incarnation, never abilities.",
-        "enum": [
-          "monstrous",
-          "goaded"
-        ],
-        "type": "string"
+        "oneOf": [
+          {
+            "enum": [
+              "monstrous",
+              "goaded"
+            ],
+            "type": "string"
+          },
+          {
+            "const": "ring_bearer",
+            "description": "CR 701.54a: held only while control lasts.",
+            "type": "string"
+          }
+        ]
       },
       "ObjectDesignations": {
         "additionalProperties": false,
@@ -49804,6 +50169,9 @@
             "type": "array"
           },
           "monstrous": {
+            "type": "boolean"
+          },
+          "ring_bearer": {
             "type": "boolean"
           }
         },
@@ -55662,6 +56030,17 @@
               "player": {
                 "$ref": "#/definitions/PlayerExpr"
               },
+              "printed": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/EmblemText"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "CR 114.2, 701.54c: a uniquely named grant and its public lines."
+              },
               "statics": {
                 "items": {
                   "$ref": "#/definitions/StaticAbility"
@@ -57908,7 +58287,7 @@
         "additionalProperties": false,
         "properties": {
           "abilities": {
-            "description": "Printed text of the creating ability, including the emblem's quotes.",
+            "description": "Earned ability text, or the quoted grant for an anonymous emblem.",
             "items": {
               "type": "string"
             },
@@ -57917,6 +58296,12 @@
           "creator": {
             "description": "Oracle identity of the face that created the emblem.",
             "type": "string"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "owner": {
             "format": "uint8",
@@ -58412,6 +58797,14 @@
           },
           "status": {
             "$ref": "#/definitions/PlayerStatus"
+          },
+          "temptations": {
+            "allOf": [
+              {
+                "$ref": "#/definitions/ExactQuantity"
+              }
+            ],
+            "description": "CR 701.54d: completed temptations, including those without a choice."
           }
         },
         "required": [
@@ -58839,7 +59232,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 114.4: an emblem's triggered ability, labelled by the line that\ncreated the emblem.",
+            "description": "CR 114.4: the original emblem ability or its anonymous grant line.",
             "properties": {
               "label": {
                 "type": "string"

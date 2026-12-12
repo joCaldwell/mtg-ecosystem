@@ -479,6 +479,49 @@ fn lower_clause(
         // CR 400.7, 608.2h: "if it was a [filter]" / "if it's a [card
         // filter]": the characteristics of the object the site binds the
         // mention to, as it is now or as it last existed.
+        C::RingTempted(t) if matches!(t.who.as_ref(), ast::PlayerRef::You(_)) => {
+            let (cmp, value) = compared(site, &t.comparison)?;
+            kir::HistoryQuery::temptations().compare(cmp, value)
+        }
+        C::RingBearerChoice(c) if matches!(c.who.as_ref(), ast::PlayerRef::You(_)) => {
+            let filter = crate::operands::lower_static_filter(&c.chosen)?;
+            if !matches!(
+                filter.0.as_slice(),
+                [
+                    Atom::Type {
+                        kind: CardKind::Creature
+                    },
+                    Atom::IsNot {
+                        object: Ref::Source
+                    }
+                ]
+            ) {
+                return Err(reject("chosen_object"));
+            }
+            // The action already proves the selected object was a creature.
+            Cond::Satisfies {
+                object: Ref::EventObject {
+                    role: kir::EventObjectRole::Chosen,
+                },
+                filter: kir::Pred(vec![Atom::IsNot {
+                    object: Ref::Source,
+                }]),
+            }
+        }
+        C::IsFilter(is)
+            if site.at == ReadAt::Resolution
+                && is.time.is_none()
+                && matches!(
+                    is.what.as_ref(),
+                    ast::ObjectRef::SelfObject(_) | ast::ObjectRef::This(_)
+                )
+                && is.filter.ring_bearer.is_some() =>
+        {
+            source(crate::operands::lower_object_filter(
+                &is.filter,
+                site.you.clone(),
+            )?)
+        }
         C::IsFilter(is) => {
             let ast::ConditionIsFilter { what, filter, time } = is.as_ref();
             // CR 611.2c: a duration binds its captured recipient only as an

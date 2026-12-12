@@ -591,6 +591,7 @@ fn static_interference(
                     | Change::Subtypes { .. }
                     | Change::Colors { .. }
                     | Change::AddTypes { .. }
+                    | Change::AddSupertype { .. }
                     | Change::SetCardTypes { .. }
                     | Change::RemoveCardTypes { .. }
                     | Change::AllCreatureTypes

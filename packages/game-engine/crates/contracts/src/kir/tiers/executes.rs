@@ -2507,6 +2507,23 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
     // CR 114.4: an emblem's static is checked as the same static of its
     // creator on the battlefield would be.
     for a in d.emblem_statics() {
+        // CR 114.4: command-zone type changes and relative restrictions
+        // have no card source. Their complete scopes are checked at grant.
+        if matches!(&a.effect,
+            kir::StaticEffect::Continuous {changes,..} if changes.iter().any(|c|matches!(c,kir::Change::AddSupertype {..})))
+            || matches!(
+                &a.effect,
+                kir::StaticEffect::Rule {
+                    rule: kir::StaticRule::Block { .. },
+                    ..
+                }
+            )
+        {
+            if !kir::emblem_static_supported(a) {
+                return Err("unsupported emblem effect".into());
+            }
+            continue;
+        }
         crate::StaticAbility {
             functioning_zone: FunctioningZone::Battlefield,
             effect: a.effect.clone(),

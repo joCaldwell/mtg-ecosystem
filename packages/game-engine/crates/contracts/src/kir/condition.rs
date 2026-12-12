@@ -619,6 +619,26 @@ impl Checker<'_> {
             // CR 603.10a, 400.7: every branch must bind the same public
             // departure role. Only characteristics kept for that appearance
             // are readable, at collection and again at resolution (CR 603.4).
+            (
+                CondSite::Trigger {
+                    pattern:
+                        EventPattern::KeywordAction {
+                            action: super::KeywordAction::Tempt,
+                            ..
+                        },
+                },
+                Ref::EventObject {
+                    role: EventObjectRole::Chosen,
+                },
+            ) if matches!(
+                filter.0.as_slice(),
+                [Atom::IsNot {
+                    object: Ref::Source
+                }]
+            ) =>
+            {
+                Ok(false)
+            }
             (CondSite::Trigger { pattern }, Ref::EventObject { role }) => {
                 departure_role(pattern, *role)?;
                 require(
@@ -690,6 +710,14 @@ impl Checker<'_> {
             && !matches!(self.site, CondSite::Resolution { .. })
         {
             return Err(unread("history:bound_player"));
+        }
+        if *query == HistoryQuery::temptations()
+            && matches!(
+                self.site,
+                CondSite::Trigger { .. } | CondSite::Resolution { .. } | CondSite::Rule { .. }
+            )
+        {
+            return Ok(());
         }
         match self.site {
             // CR 611.3a: the controller's own history, read continuously.

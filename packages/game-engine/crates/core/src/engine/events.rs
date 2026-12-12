@@ -24,9 +24,42 @@ pub struct ActionBinding {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct CompletedAction {
-    pub binding: ActionBinding,
-    pub placements: Vec<EventId>,
+#[serde(tag = "participant", rename_all = "snake_case")]
+pub enum CompletedAction {
+    Object {
+        binding: ActionBinding,
+        placements: Vec<EventId>,
+    },
+    /// CR 701.54d: record the choice independently of any designation change.
+    Player {
+        origin: StepInstance,
+        player: PlayerId,
+        action: mtg_contracts::kir::KeywordAction,
+        chosen: Option<ObjectId>,
+    },
+}
+
+impl CompletedAction {
+    pub(super) fn player(&self) -> PlayerId {
+        match self {
+            Self::Object { binding, .. } => binding.participant.controller,
+            Self::Player { player, .. } => *player,
+        }
+    }
+
+    pub(super) fn chosen(&self) -> Option<ObjectId> {
+        match self {
+            Self::Object { .. } => None,
+            Self::Player { chosen, .. } => *chosen,
+        }
+    }
+
+    pub(super) fn object(&self) -> Option<&ObjectBefore> {
+        match self {
+            Self::Object { binding, .. } => Some(&binding.participant),
+            Self::Player { .. } => None,
+        }
+    }
 }
 
 mod occurrence;
@@ -513,6 +546,16 @@ pub struct OccurrenceResult {
 }
 
 impl OccurrenceResult {
+    /// CR 509.1, 509.4: blocking by effect or on entry is not a declaration.
+    pub(super) fn declared_blocks(&self) -> &[(ObjectId, ObjectId)] {
+        match &self.proposed {
+            ProposedEvent::DeclareBlockers { blocks, .. } if *blocks == self.actual.blocks => {
+                &self.actual.blocks
+            }
+            _ => &[],
+        }
+    }
+
     pub(super) fn counter_applications(
         &self,
     ) -> impl Iterator<Item = &replacement::QuantityApplication> {
@@ -556,6 +599,7 @@ enum FactKey {
     Mana(PlayerId),
     Life(PlayerId),
     PlayerCounters(PlayerId),
+    CompletedActions(PlayerId),
     CommanderDamage(PlayerId),
     Libraries,
     Library(PlayerId),
@@ -744,10 +788,16 @@ fn access(
             let keys = BTreeSet::from([FactKey::PlayerCounters(*player)]);
             (keys.clone(), keys)
         }
-        ProposedEvent::CompleteAction { completion } => (
-            BTreeSet::from([FactKey::Object(completion.binding.participant.object.card)]),
-            BTreeSet::new(),
-        ),
+        ProposedEvent::CompleteAction { completion } => match completion.object() {
+            Some(o) => (
+                BTreeSet::from([FactKey::Object(o.object.card)]),
+                BTreeSet::new(),
+            ),
+            None => {
+                let keys = BTreeSet::from([FactKey::CompletedActions(completion.player())]);
+                (keys.clone(), keys)
+            }
+        },
         ProposedEvent::PutCounters { object, .. }
         | ProposedEvent::PayCounterCost { object, .. }
         | ProposedEvent::RemoveCounters { object, .. } => {

@@ -373,7 +373,8 @@ impl Walk<'_, '_> {
             }
             Change::RemoveAllAbilities { .. } => Ok(()),
             // CR 205.1a, 305.7: resolving type replacement is not admitted.
-            Change::SetCardTypes { .. }
+            Change::AddSupertype { .. }
+            | Change::SetCardTypes { .. }
             | Change::RemoveCardTypes { .. }
             | Change::Subtypes {
                 family: SubtypeFamily::Land,

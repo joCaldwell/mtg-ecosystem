@@ -235,6 +235,7 @@ pub fn encode(
             restricted.add(&unit.amount);
         }
         row[19] = int(&restricted);
+        row[20] = int(&p.temptations);
         row[10] = p.status as i32;
         for cmd in &v.commanders {
             let src = relative(cmd.history.owner) as usize;
@@ -281,7 +282,8 @@ pub fn encode(
         n[9] = int(&o.plus_one_counters);
         // CR 701.15, 701.37: bit zero marks monstrous, bits 1..4
         // are the goaders in the observer's relative seat order.
-        n[23] = i32::from(o.designations.monstrous);
+        // CR 701.54a: bit 5 marks the effective bearer.
+        n[23] = i32::from(o.designations.monstrous) | (i32::from(o.designations.ring_bearer) << 5);
         for &player in &o.designations.goaders {
             n[23] |= 1 << (1 + relative(player));
         }

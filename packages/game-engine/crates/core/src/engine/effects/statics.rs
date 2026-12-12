@@ -749,6 +749,7 @@ fn static_atom(
         Atom::NotToken => !txn.state.rules.tokens.contains_key(&target.id.card),
         Atom::Designated {designation}=>match designation {
             mtg_contracts::kir::ObjectDesignation::Monstrous=>target.designations.monstrous,
+            mtg_contracts::kir::ObjectDesignation::RingBearer=>target.ring_bearer(),
             _=>txn.object_designations(target)?.has(*designation),
         },
         Atom::Tapped => target.tapped,
@@ -1518,8 +1519,11 @@ fn static_changes_bound<'a>(
         else {
             return Err("emblem static outside its admitted form".into());
         };
-        // Its membership is read on layers 1-5 (CR 613.6), so it changes
-        // nothing before layer 6.
+        // The layer-4 application was settled with the other type changes.
+        if changes.iter().all(|c| c.layer() == Layer::Type) {
+            continue;
+        }
+        // Remaining membership is read on layers 1-5 (CR 613.6).
         if changes.iter().any(|c| c.layer() < Layer::Ability) {
             return Err("emblem static outside its admitted form".into());
         }

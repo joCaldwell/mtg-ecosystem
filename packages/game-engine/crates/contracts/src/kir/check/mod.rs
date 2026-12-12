@@ -830,7 +830,8 @@ fn public_event_object(role: EventObjectRole) -> bool {
     use EventObjectRole::*;
     match role {
         Entered | Died | DealtDamage | Damaged | CastSpell | ManaProducer | AbilitySource
-        | Attacked | CombatCounterpart | Sacrificed | LeftBattlefield | ZoneChangeSuccessor => true,
+        | Attacked | CombatCounterpart | Chosen | Sacrificed | LeftBattlefield
+        | ZoneChangeSuccessor => true,
     }
 }
 
@@ -2730,7 +2731,54 @@ impl<'a, 'e> Walk<'a, 'e> {
             }
             Node::Perform {
                 actor,
-                object,
+                participant: object,
+                action: KeywordAction::Tempt,
+                body,
+            } => {
+                if self.action.is_some() || !matches!(object, Ref::Controller { .. }) {
+                    return unaudited("player action participant");
+                }
+                // CR 701.54a: one mandatory selection, exactly the controlled
+                // creatures. Only the selected incarnation can be designated.
+                let Node::Choose {
+                    var,
+                    chooser: ChoiceBy::Decision { player },
+                    domain:
+                        ChoiceDomain::Objects {
+                            set,
+                            minimum,
+                            maximum,
+                        },
+                    body: assign,
+                } = &**body
+                else {
+                    return kind("mandatory creature choice");
+                };
+                let mut eligible = Pred::creatures();
+                eligible.0.push(Atom::ControlledBy {
+                    player: player.clone(),
+                });
+                if !player.is_you()
+                    || *set != SetExpr::battlefield(eligible)
+                    || *minimum != Amount::fixed(1)
+                    || *maximum != Amount::fixed(1)
+                    || !matches!(&**assign, Node::Do(Verb::DesignateObjects {
+                        on:SetExpr::Pool {pool:Ref::BoundVar {id}}, designation:ObjectDesignation::RingBearer
+                    }) if id == var)
+                {
+                    return kind("invalid designation choice");
+                }
+                self.expect(object, &[RefKind::Player], "keyword action player")?;
+                self.bind(*actor, RefKind::Player)?;
+                self.action = Some((*actor, *object));
+                let result = self.nested(body, false);
+                self.action = None;
+                self.bound.pop();
+                result
+            }
+            Node::Perform {
+                actor,
+                participant: object,
                 action,
                 body,
             } => {
@@ -3430,7 +3478,9 @@ impl<'a, 'e> Walk<'a, 'e> {
                         && !supplies(true)
                         && supplies(false);
                     if self.env.context != Context::Triggered
-                        || self.env.granted
+                        || (self.env.granted
+                            && !(self.env.source_zone == FunctioningZone::Command
+                                && *role == EventObjectRole::CombatCounterpart))
                         || !(supplies(true) || public_successor)
                     {
                         return unaudited(
@@ -3444,6 +3494,12 @@ impl<'a, 'e> Walk<'a, 'e> {
                             to: Destination::OwnerHand,
                         }) => public_successor,
                         _ if public_successor => false,
+                        Node::Do(Verb::Sacrifice {
+                            player: PlayerExpr::EachPlayer,
+                            count: None,
+                            what: SetExpr::Captured {},
+                            greatest_power: false,
+                        }) => true,
                         Node::Do(Verb::Destroy {
                             what: SetExpr::Captured {},
                             ..
@@ -4208,6 +4264,12 @@ impl ResolutionScope for Walk<'_, '_> {
         match object {
             Ref::Source
                 if self.env.source_zone == FunctioningZone::Battlefield
+                    && matches!(filter.0.as_slice(), [Atom::ControlledBy { player }, Atom::Designated { designation: ObjectDesignation::RingBearer }] if player.is_you()) =>
+            {
+                Ok(())
+            }
+            Ref::Source
+                if self.env.source_zone == FunctioningZone::Battlefield
                     && matches!(
                         filter.0.as_slice(),
                         [Atom::Designated {
@@ -4382,7 +4444,7 @@ fn locks_its_reads(verb: &Verb) -> bool {
         | Change::RemoveKeywords { .. }
         | Change::ForbidKeywords { .. }
         | Change::RemoveAllAbilities { .. }
-        | Change::AddTypes { .. }
+        | Change::AddSupertype { .. } | Change::AddTypes { .. }
         | Change::Subtypes { .. }
         | Change::SetCardTypes { .. }
         | Change::RemoveCardTypes { .. }

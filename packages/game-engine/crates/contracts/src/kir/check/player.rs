@@ -47,10 +47,20 @@ impl VerbDesc for Player {
             // CR 114.4: each ability functions in the command zone.
             Verb::CreateEmblem {
                 player,
+                printed,
                 triggered,
                 statics,
             } => {
                 walk.player(player)?;
+                if let Some(text) = printed
+                    && (text.name.is_empty()
+                        || text.continuous.is_empty()
+                        || text.triggered.len() != triggered.len()
+                        || text.triggered.iter().any(String::is_empty)
+                        || statics.is_empty())
+                {
+                    return kind("incomplete named emblem");
+                }
                 if triggered.is_empty() && statics.is_empty() {
                     return kind("emblem with no ability");
                 }
@@ -90,6 +100,12 @@ impl VerbDesc for Player {
                                         | Verb::LoseLife { .. }
                                         | Verb::GameResult { .. }
                                         | Verb::Discard { .. }
+                                        | Verb::Sacrifice {
+                                            player: PlayerExpr::EachPlayer,
+                                            what: SetExpr::Captured {},
+                                            count: None,
+                                            greatest_power: false
+                                        }
                                         | Verb::SetDesignation { .. }
                                         | Verb::AddPhases { .. }
                                 )
@@ -170,7 +186,10 @@ impl VerbDesc for Player {
 
     fn nested(&self, _walk: &Walk<'_, '_>, verb: &Verb) -> Result<(), KirError> {
         match verb {
-            Verb::AddPhases { .. } => Ok(()),
+            Verb::AddPhases { .. }
+            | Verb::CreateEmblem {
+                printed: Some(_), ..
+            } => Ok(()),
             _ => nested_default(verb),
         }
     }

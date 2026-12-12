@@ -90,12 +90,16 @@ pub enum KeywordAction {
     Surveil,
     Explore,
     Connive,
+    /// CR 701.54d: completed even if no selection was possible.
+    Tempt,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ActionSubject {
     Player(PlayerExpr),
+    /// An actual selection during this action, including reselection (CR 701.54d).
+    Choosing(PlayerExpr),
     Object(Pred),
 }
 
@@ -439,7 +443,7 @@ impl EventPattern {
             | Self::GainsLife { .. }
             | Self::CoinFlip { .. }
             | Self::KeywordAction {
-                subject: ActionSubject::Player(_),
+                subject: ActionSubject::Player(_) | ActionSubject::Choosing(_),
                 ..
             } => {}
         }
@@ -908,7 +912,7 @@ impl EventPattern {
             | Self::GainsLife { .. }
             | Self::CoinFlip { .. }
             | Self::KeywordAction {
-                subject: ActionSubject::Player(_),
+                subject: ActionSubject::Player(_) | ActionSubject::Choosing(_),
                 ..
             }
             | Self::Grouped { .. }
@@ -1362,7 +1366,17 @@ fn check_event_branches(
         _ => {}
     }
     if let EventPattern::KeywordAction { subject, action } = pattern
-        && matches!(subject, ActionSubject::Player(_)) != (*action == KeywordAction::Surveil)
+        && (!matches!(
+            (subject, action),
+            (
+                ActionSubject::Player(_),
+                KeywordAction::Surveil | KeywordAction::Tempt
+            ) | (ActionSubject::Choosing(_), KeywordAction::Tempt)
+                | (
+                    ActionSubject::Object(_),
+                    KeywordAction::Connive | KeywordAction::Explore
+                )
+        ))
     {
         return Err(KirError::Scope("keyword action subject".into()));
     }
@@ -1383,7 +1397,7 @@ fn check_event_branches(
         | EventPattern::Mills { player, .. }
         | EventPattern::CoinFlip { player, .. }
         | EventPattern::KeywordAction {
-            subject: ActionSubject::Player(player),
+            subject: ActionSubject::Player(player) | ActionSubject::Choosing(player),
             ..
         }
         | EventPattern::LandPlayed { player, .. } => &[player],
@@ -1542,7 +1556,12 @@ fn check_event_branches(
                 | EventPattern::BecomesBlocked { .. }
                 | EventPattern::BlockingPair { .. }
         ) && any_atom(object, &|a| {
-            matches!(a, Atom::Designated { .. } | Atom::Tapped | Atom::Untapped)
+            matches!(a, Atom::Tapped | Atom::Untapped)
+                || (matches!(a, Atom::Designated { .. })
+                    && !matches!(
+                        pattern,
+                        EventPattern::Attacks { .. } | EventPattern::BlockingPair { .. }
+                    ))
         }) {
             return Err(KirError::Unaudited("event status atom".into()));
         }

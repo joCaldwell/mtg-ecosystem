@@ -520,7 +520,7 @@ pub enum Node {
     /// out the body, then publish its completion even if no step succeeded.
     Perform {
         actor: u32,
-        object: Ref,
+        participant: Ref,
         action: KeywordAction,
         body: Box<Node>,
     },
