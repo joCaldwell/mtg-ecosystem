@@ -59,6 +59,10 @@ export interface TableObject {
   power: string | null;
   toughness: string | null;
   attached_to: string | null;
+  /** The player it is attached to, as an Aura enchants a player (CR 303.4):
+   * a seat, on the battlefield only. Absent is none; never with
+   * `attached_to`. */
+  attached_player?: number;
   cast_count: number;
   /** The player this creature attacks, 0 for you, or null (CR 508.1b). */
   attacking: number | null;
@@ -451,6 +455,8 @@ const attachAction = z.object({
   type: z.literal("attach"),
   id: z.string(),
   host: z.string().nullable(),
+  /** A player to attach to instead of a host. */
+  player: z.number().int().min(0).max(MAX_OPPONENTS).optional(),
 });
 const tokenAction = z
   .object({
@@ -806,6 +812,7 @@ function move(
       obj.face_down = false;
       delete obj.phased_out;
       obj.attached_to = null;
+      delete obj.attached_player;
       // A new object in its owner's zone (CR 400.3, 400.7); its attack mark
       // clears.
       obj.controller = obj.owner;
@@ -890,6 +897,7 @@ function leave(frame: Frame, seat: number) {
       obj.attacking = null;
     }
     if (obj.attacking === seat) obj.attacking = null;
+    if (obj.attached_player === seat) delete obj.attached_player;
   }
 }
 /** Block marks and marked damage live on the battlefield: a permanent that
@@ -1594,6 +1602,13 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       const obj = object(f, action.id);
       if (zoneOf(f, action.id) !== "battlefield")
         throw new ServiceError("Move an attachment onto the battlefield first");
+      if (action.player !== undefined) {
+        if (action.host) throw new ServiceError("Attach to a permanent or a player, not both");
+        livePlayer(f, action.player);
+        obj.attached_to = null;
+        obj.attached_player = action.player;
+        break;
+      }
       if (action.host) {
         object(f, action.host);
         if (zoneOf(f, action.host) !== "battlefield")
@@ -1608,6 +1623,7 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
         }
       }
       obj.attached_to = action.host;
+      delete obj.attached_player;
       break;
     }
     case "token": {
@@ -1633,6 +1649,7 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
           control: [],
         };
         delete obj.phased_out;
+        delete obj.attached_player;
         // A copy of a face-down permanent copies its face-down values: a
         // face-up nameless 2/2 that cannot be turned face up (CR 707.2, 708.2a).
         if (original.face_down) {
@@ -1831,6 +1848,7 @@ const objectSchema = z.object({
   power: z.string().nullable(),
   toughness: z.string().nullable(),
   attached_to: z.string().nullable(),
+  attached_player: z.number().int().min(0).max(MAX_OPPONENTS).optional(),
   cast_count: z.number().int().min(0),
   attacking: z.number().int().min(0).max(MAX_OPPONENTS).nullable(),
   attacking_permanent: z.object({ id: z.string().optional(), oracle_id: z.string() }).optional(),

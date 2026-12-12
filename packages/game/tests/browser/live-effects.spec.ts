@@ -18,7 +18,7 @@ const presentationSha = createHash('sha256').update(presentation).digest('hex');
 // EFFECTS_SHOTS=<dir> saves review screenshots (and lets card art load).
 const shots = process.env.EFFECTS_SHOTS;
 
-async function host(page: Page, effects = true) {
+async function host(page: Page, effects = true, edit?: (view: Extract<SeatResume['state'], { status: 'available' }>['observation']['view']) => void) {
   const read = structuredClone(opening.resume) as SeatResume;
   if (read.state.status !== 'available') throw Error('fixture');
   const view = read.state.observation.view;
@@ -50,6 +50,7 @@ async function host(page: Page, effects = true) {
     { effect: 'player_restriction', handle: 'fx-life', origin: by(mine), players: [1, 2, 3], action: 'gain_life', duration: { duration: 'indefinite' } },
   ];
   if (!effects) view.effects = [];
+  edit?.(view);
   await page.route('**/client-config.json', route => route.fulfill({ json: { client_config_version: 1, server_origin: 'http://127.0.0.1:18741' } }));
   await page.route(`**/presentation/${presentationSha}.json`, route => route.fulfill({ body: presentation, contentType: 'application/json' }));
   if (!shots) await page.route('https://cards.scryfall.io/**', route => route.fulfill({ status: 503 }));
@@ -118,6 +119,24 @@ test('the Effects tab groups ongoing effects, lights what each touches and shows
   await toggle.click();
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
   await expect(panel).toHaveCount(0);
+});
+test('a card attached to a player marks and lights that player, from the card and from its Effects line', async ({ page }, info) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  // The Plains enchants Seat 3, as a Curse would.
+  await host(page, false, (view) => { view.objects.find((o) => o.handle === 'v0-o1')!.attached_player = 2; });
+  const plains = page.locator('[data-play-card][data-play-id="v0-o1"]'), lit = page.locator('[data-play-seat][data-lit]');
+  await expect(page.locator('[data-play-slot]', { has: plains }).locator('[data-attached]')).toHaveText('3');
+  await plains.hover();
+  await expect(lit).toHaveAttribute('data-play-seat', 'seat:2');
+  if (shots && info.project.name === 'chromium') { await page.waitForTimeout(400); await page.screenshot({ path: `${shots}/attached-card-hovered.png` }); }
+  await page.mouse.move(0, 0);
+  await expect(lit).toHaveCount(0);
+  const line = page.locator('[data-effect-id="attached:v0-o1"]');
+  await expect(line).toContainText('Attached Plains → Seat 3');
+  await line.hover();
+  await expect(plains).toHaveAttribute('data-lit', 'source');
+  await expect(lit).toHaveAttribute('data-play-seat', 'seat:2');
+  if (shots && info.project.name === 'chromium') { await page.waitForTimeout(400); await page.screenshot({ path: `${shots}/attached-effect-hovered.png` }); }
 });
 test('effect marks are off until turned on, then mark cards and players with a tip', async ({ page }, info) => {
   await page.setViewportSize({ width: 1440, height: 900 });

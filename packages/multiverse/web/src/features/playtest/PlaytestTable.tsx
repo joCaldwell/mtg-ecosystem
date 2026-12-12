@@ -479,7 +479,9 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
               : drawer === "effects" ? <PlayEffects effects={model.effects ?? []} active={lit} seats={model.opponents}
                 onHover={(effect) => setLit(effect?.id ?? null)}
                 onShow={(effect) => { const board = effectBoard(model, effect); if (board !== undefined) setFocus(board); }}
-                onRemove={(effect) => act({ type: "effect-remove", ids: [effect.id] })} />
+                // A player attachment's line ends by detaching its card.
+                onRemove={(effect) => act(effect.id === `attached:${effect.source.id}` ? { type: "attach", id: effect.source.id!, host: null }
+                  : { type: "effect-remove", ids: [effect.id] })} />
               : <PlaytestNotes controller={c} deck={deck} objectId={pinned} onDeckReload={onDeckReload} />,
           }}
         />

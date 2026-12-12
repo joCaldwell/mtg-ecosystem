@@ -524,6 +524,25 @@ test("a seat is marked out by hand in one undoable step: its tokens go, your per
   assert.deepEqual([seat(t, 2).defeated_turn, f.objects[soldier]?.owner, f.objects[ball].controller, f.objects[hawk].attacking], [null, 2, 2, 2]);
 });
 
+test("a permanent attaches to a player by hand, never with a host, and lets go as it leaves the battlefield or the player leaves the game", () => {
+  const t = table(["id-ball", "id-squadron-hawk"], 2);
+  const [ball, hawk] = field(t, "id-ball", "id-squadron-hawk");
+  const on = () => t.view.session.frame.objects[ball]!;
+  t.act({ type: "attach", id: ball, host: null, player: 2 });
+  assert.deepEqual([on().attached_player, on().attached_to], [2, null]);
+  assert.throws(() => t.act({ type: "attach", id: ball, host: hawk, player: 1 }), /not both/);
+  t.act({ type: "attach", id: ball, host: hawk });
+  assert.deepEqual([on().attached_player, on().attached_to], [undefined, hawk]);
+  t.act({ type: "undo" });
+  assert.equal(on().attached_player, 2);
+  t.act({ type: "out", seat: 2 });
+  assert.equal(on().attached_player, undefined);
+  assert.throws(() => t.act({ type: "attach", id: ball, host: null, player: 2 }), /left the game/);
+  t.act({ type: "attach", id: ball, host: null, player: 0 });
+  t.act({ type: "move", ids: [ball], zone: "graveyard" });
+  assert.equal(on().attached_player, undefined);
+});
+
 test("control and tokens for opponents: owners never change, and tokens leaving the battlefield cease to exist", () => {
   const t = table(["id-squadron-hawk"], 3);
   const [hawk] = field(t, "id-squadron-hawk");

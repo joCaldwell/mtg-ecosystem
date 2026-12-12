@@ -1,4 +1,4 @@
-import { blockingBadge, commanderDamageBadge, commanderTaxMark, damageBadge, handBadge, counterBadge as sharedCounterBadge, exiledFaceDown, facePair, foretoldMark, printedStats } from "@multiverse/game-ui/badges";
+import { blockingBadge, commanderDamageBadge, commanderTaxMark, damageBadge, handBadge, counterBadge as sharedCounterBadge, exiledFaceDown, facePair, foretoldMark, printedStats, withPlayerAttachments } from "@multiverse/game-ui/badges";
 import type { PlayBadge, PlayCard, PlayEffect, PlayEffectMark, PlayFace, PlayIconName, PlayLane, PlayPile, PlaySeat, PlayTableModel, PlayZone } from "@multiverse/game-ui";
 import type { PlaytestView, TableCard, TableObject, TableRow, Zone } from "../../api/client.ts";
 import { ROW_LABELS, ZONE_LABELS, faceOf } from "../../domain/table.ts";
@@ -214,11 +214,13 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
     const faces = down ? null : facePair(playFaces(tc), obj.face);
     const host = obj.attached_to && zoneOf.get(obj.attached_to) === "battlefield" ? obj.attached_to : null;
     const tucked = onField ? attachments.get(id) ?? [] : [];
+    const enchants = onField ? obj.attached_player : undefined;
     const entered = onField && obj.entered?.turn === f.turn && obj.entered.seat === f.active;
     const facts = [
       // Shown, never enforced (CR 302.6).
       entered ? "Entered this turn" : null,
       host ? `Attached to ${nameOf(host)}` : null,
+      enchants !== undefined ? `Attached to ${seatName(view, enchants)}` : null,
       tucked.length ? `Equipped or enchanted by ${tucked.map(nameOf).join(", ")}` : null,
       obj.role === "commander" ? `Cast ${obj.cast_count} ${obj.cast_count === 1 ? "time" : "times"} from the command zone` : null,
       obj.role === "companion" ? "Companion" : null,
@@ -241,6 +243,8 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
       // Each seat has its colour; an attacker wears its seat's number in it.
       attack: onField && obj.attacking !== null ? { seat: seatId(obj.attacking), short: obj.attacking ? `→ ${obj.attacking}` : "→ You",
         label: attackLabel(obj.attacking, obj.attacking_permanent), tone: obj.attacking } : null,
+      ...(enchants !== undefined ? { enchanting: { seat: seatId(enchants), short: enchants ? String(enchants) : "You",
+        label: `Attached to ${seatName(view, enchants)}`, tone: enchants } } : {}),
       counters,
       marks,
       ...(bottom >= 0 ? { setAside: true } : {}),
@@ -255,7 +259,7 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
       // with set power/toughness or a face-down card (a group would tell the
       // cards are the same) stays on its own. The key is a structured tuple,
       // so no free-text name can collide with another field.
-      stackKey: onField && !host && !tucked.length && obj.role === "card" && !manual && !down
+      stackKey: onField && !host && enchants === undefined && !tucked.length && obj.role === "card" && !manual && !down
         ?JSON.stringify([obj.oracle_id, obj.token, obj.face, obj.face_down, !!obj.phased_out, obj.controller, obj.owner, entered, obj.attacking !== null,
           obj.attacking_permanent?.id ?? !!obj.attacking_permanent, obj.damage ?? 0, obj.blocking ?? null, Object.entries(obj.counters).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))])
         : null,
@@ -463,7 +467,7 @@ export function buildModel(view: PlaytestView, options: ModelOptions): PlayTable
   // shows the back, since those cards are out in the strip.
   const revealed = options.playing && !options.looking && !!library.length &&
     (me.top_revealed || f.revealed === library[0]);
-  return {
+  return withPlayerAttachments({
     player: {
       id: seatId(side),
       hint: String(side),
@@ -499,5 +503,5 @@ export function buildModel(view: PlaytestView, options: ModelOptions): PlayTable
     stack: options.playing ? { id: "stack", label: "Stack", cards: f.zones.stack.map(card) } : null,
     handReveal: options.playing ? "peek" : "full",
     ...(f.effects?.length ? { effects: effectsOf(view) } : {}),
-  };
+  });
 }

@@ -88,6 +88,9 @@ export interface PlayCard {
   /** The seat this card attacks: the card shows `short` (such as "→ 2") in
    * the seat's colour, and pointing at the card lights the seat. */
   readonly attack?: PlayAttack | null;
+  /** The player this card is attached to, as an Aura enchants a player (CR
+   * 303.4): shown and lit like `attack`, and listed among the effects. */
+  readonly enchanting?: PlayAttack | null;
   /** What the viewer is responding to, such as the top of the stack while
    * they hold priority: an accent ring. */
   readonly current?: boolean;
