@@ -654,6 +654,7 @@ fn static_interference(
             | StaticRule::AdditionalLandPlays { .. }
             | StaticRule::AdditionalTriggers { .. }
             | StaticRule::LookPermission { .. }
+            | StaticRule::RevealAsDrawn
             | StaticRule::PlayPermission { .. }
             | StaticRule::CastAsThoughFlash { .. }
             | StaticRule::Block { .. }
@@ -723,6 +724,7 @@ fn mana_tap(event: &EventPattern, work: &mut Work) -> Option<bool> {
         | EventPattern::Discards { .. }
         | EventPattern::Mills { .. }
         | EventPattern::CoinFlip { .. }
+        | EventPattern::LinkedStaticApplied { .. }
         | EventPattern::KeywordAction { .. }
         | EventPattern::LandPlayed { .. }
         | EventPattern::Moves { .. }

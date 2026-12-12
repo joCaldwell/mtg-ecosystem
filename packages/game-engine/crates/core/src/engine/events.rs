@@ -80,6 +80,8 @@ pub(super) struct MoveContext<'a> {
     /// CR 702.37b, 701.40b: the permission a turn-face-up special action
     /// paid.
     pub(super) face_up: Option<mtg_view::FaceUpRoute>,
+    /// CR 701.9a, 702.35a: this move is a discard.
+    pub(super) discard: bool,
 }
 
 impl MoveContext<'_> {
@@ -120,6 +122,7 @@ impl MoveContext<'_> {
             completing_spell,
             hand_exile,
             face_up,
+            discard: false,
         }
     }
 }
@@ -218,6 +221,13 @@ pub enum BatchCause {
         kind: face_down::SpecialActionKind,
     },
     ControlReconciliation,
+    /// CR 702.94a, 701.20a: `player` revealed `object`, the card just drawn,
+    /// as its static `ability` allows.
+    RevealAsDrawn {
+        player: PlayerId,
+        object: ObjectId,
+        ability: u32,
+    },
     Fixture,
 }
 impl BatchCause {
@@ -248,6 +258,7 @@ impl BatchCause {
             Self::Departure { .. } => &["800.4a"],
             Self::SpecialAction { .. } => &["116.2b", "701.40b", "702.37e", "702.143a", "708.8"],
             Self::ControlReconciliation => &["110.2", "613.1b", "800.4a", "800.4c"],
+            Self::RevealAsDrawn { .. } => &["702.94a", "701.20a"],
             Self::Fixture => &["700.1"],
         };
         rules.iter().map(|r| (*r).into()).collect()

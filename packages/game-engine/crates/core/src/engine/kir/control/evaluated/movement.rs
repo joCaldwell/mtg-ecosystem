@@ -414,6 +414,12 @@ fn move_members(
             _ => Resolved::Absent(AbsentReason::NoEventMember),
         });
     }
+    if exiled_source_move(txn, task, what)? {
+        return Ok(match txn.evaluated_object(task, &Ref::Source)? {
+            Resolved::Present(id) if exiled_present(txn, id) => Resolved::Present(vec![id]),
+            _ => Resolved::Absent(AbsentReason::NoEventMember),
+        });
+    }
     if let Some(spell) = stack_spell_target(txn, txn.kernel_root()?, what)? {
         return Ok(Resolved::Present(vec![spell.source_id()?]));
     }
@@ -486,6 +492,28 @@ fn move_members(
             })
             .collect(),
     ))
+}
+/// CR 702.35a: the source move into its owner's graveyard, which the
+/// checker admits only for an exile-functioning trigger's own card.
+fn exiled_source_move(txn: &RulesTxn, task: &Task, what: &SetExpr) -> Result<bool, String> {
+    Ok(matches!(
+        what,
+        SetExpr::One {
+            object: Ref::Source
+        }
+    ) && matches!(
+        txn.node_at(task)?.0.verb(),
+        Some(Verb::Move {
+            to: Destination::OwnerGraveyard,
+            ..
+        })
+    ))
+}
+/// CR 400.7: still that exiled object; a card cast or returned to exile
+/// is a new one.
+fn exiled_present(txn: &RulesTxn, object: ObjectId) -> bool {
+    txn.current(object)
+        .is_ok_and(|o| o.id == object && o.zone == Zone::Exile)
 }
 /// CR 607.2a, 400.7: the cards linked to the resolving object's source.
 pub(super) fn linked_members(txn: &RulesTxn) -> Result<Vec<ObjectId>, String> {
@@ -1013,6 +1041,7 @@ fn surviving_move_members(
     let origin = txn.move_origin(task, what)?;
     let spell = stack_spell_target(txn, txn.kernel_root()?, what)?.and_then(|spell| spell.source);
     let manifested = manifest_member(txn, task, what)?;
+    let exiled_source = exiled_source_move(txn, task, what)?;
     let captured = match what {
         _ if let Some(member) = manifested => vec![member],
         SetExpr::One {
@@ -1052,6 +1081,9 @@ fn surviving_move_members(
                 SetExpr::One {
                     object: Ref::Target { .. },
                 } if spell.is_some() => spell == Some(*o),
+                // CR 400.7, 702.35a: an exile ability's card while it is
+                // still that exiled object.
+                _ if exiled_source => exiled_present(txn, *o),
                 _ => txn.move_member_present(*o, origin),
             }) && txn.is_live(txn.state.rules.cards[&o.card].owner)
         })

@@ -110,9 +110,10 @@ impl VerbDesc for Play {
             // CR 608.2g, 400.7: the cards are the live exiled results of an
             // earlier step, an announced target, the controller's own hand or
             // graveyard, or a linked pool; each is read as it is offered.
-            // Only a cast without paying the mana cost is executed so far.
+            // A cast paying its own mana cost is not executed yet; free and
+            // alternative-cost casts are (CR 118.9).
             Evaluated::Play {
-                without_mana_cost: false,
+                cost: PlayCost::Printed,
                 ..
             } => unaudited("resolution cast paying its mana cost"),
             Evaluated::Play { what, .. } => {

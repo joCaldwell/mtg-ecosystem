@@ -2,9 +2,12 @@ import type { SVGAttributes } from "react";
 
 // Simple 16x16 stroke icons. The first six are the prototype's; the rest follow
 // the same weight.
+const folder = "M1.5 4a1 1 0 011-1H6l1.5 2h6a1 1 0 011 1v6a1 1 0 01-1 1h-11a1 1 0 01-1-1z";
 const PATHS = {
   bot: "M2 5h12v9H2zM8 5V2M6.5 2h3M5.5 8v3M10.5 8v3",
-  folder: "M1.5 4a1 1 0 011-1H6l1.5 2h6a1 1 0 011 1v6a1 1 0 01-1 1h-11a1 1 0 01-1-1z",
+  folder,
+  group: "M2 2.5h9 M5 5.5h9 M2 10h9 M5 13h9",
+  folderPlus: folder + " M8 7v4 M6 9h4",
   grid: "M2 2h5v5H2zM9 2h5v5H9zM2 9h5v5H2zM9 9h5v5H9z",
   home: "M2 7l6-5 6 5 M3.5 6.5V14h9V6.5 M6.5 14V9h3v5",
   play: "M5 2.5L13 8l-8 5.5z",

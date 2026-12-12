@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { DeckThumbnail } from "../mtg/index.ts";
 import { BrandMark } from "./BrandMark.tsx";
-import { useFolders } from "./Folders.tsx";
+import { GroupControl, useFolders } from "./Folders.tsx";
 import { FolderGroups, useDeckDrag } from "./FolderGroups.tsx";
 // The left rail: where to go and which decks exist, with icons and labels. Decks are
 // one click away from anywhere; what waits on the owner is an ivory count.
@@ -40,7 +40,7 @@ export function Sidebar({ route, brand = true, collapsed = false, onToggle, togg
   const deckWaiting = counts ?? NONE;
   const { session } = useSession();
   const { hasAgentActivity, hasMemories } = usePreferences();
-  const { decks, groups, layout, folderOf, edit } = useFolders();
+  const { decks, visibleGroups, layout, folderOf, edit } = useFolders();
   const drag = useDeckDrag();
   const [menu, setMenu] = useState<{ target: ContextMenuTarget; deck: number; name: string } | null>(null);
   const connections = useQuery(() => api.agentConnections(), [], "agents");
@@ -49,7 +49,7 @@ export function Sidebar({ route, brand = true, collapsed = false, onToggle, togg
   const deckNav = useRef<HTMLElement>(null);
   const canFilter = !collapsed && ((decks.data?.length ?? 0) > 8 || layout.folders.length > 0);
   const query = canFilter ? deckQuery.trim().toLocaleLowerCase() : "";
-  const orderedDecks = groups.flatMap(group => group.rows);
+  const orderedDecks = visibleGroups.flatMap(group => group.rows);
   const shownDecks = orderedDecks.filter(({ deck }) => !query || [deck.name, ...deck.commanders, folderOf(deck.id)?.name ?? (layout.folders.length ? "Unfiled" : "")].some(name => name.toLocaleLowerCase().includes(query)));
   const currentDeckId = route.page === "deck" || route.page === "review" || route.page === "playtest" ? route.deckId : null;
   useLayoutEffect(() => {
@@ -116,7 +116,13 @@ export function Sidebar({ route, brand = true, collapsed = false, onToggle, togg
 
       {collapsed ? <div className={styles.divider} /> : <div className={styles.heading}>
         <h2>Your decks</h2>
-        <IconButton size="sm" label="New folder" onClick={() => edit({ kind: "create" })}><Icon name="plus" /></IconButton>
+        <GroupControl rail />
+        <IconButton size={brand ? "sm" : "touch"} label="New folder" aria-haspopup="dialog" onClick={() => edit({ kind: "create" })}>
+          <Icon name="folderPlus" size={16} />
+        </IconButton>
+        <IconButton size={brand ? "sm" : "touch"} label="Add deck" aria-haspopup="dialog" onClick={() => edit({ kind: "newDeck" })}>
+          <Icon name="plus" size={16} />
+        </IconButton>
       </div>}
       <span className="visually-hidden" role="status">{query && `${shownDecks.length} ${shownDecks.length === 1 ? "match" : "matches"}`}</span>
       {canFilter && <div className={styles.filter}>
@@ -158,14 +164,14 @@ export function Sidebar({ route, brand = true, collapsed = false, onToggle, togg
                   <Dot tone="neutral" className={collapsed && pending ? styles.pending : styles.fallback} />
                 </span>
                 <span className={styles.name}>{deck.name}</span>
-                {!collapsed && deck.category === "paper" && <span className="visually-hidden">Paper</span>}
+                {!collapsed && (layout.grouping === "lifecycle" || deck.category === "paper") && <span className="visually-hidden">{DECK_CATEGORY_LABELS[deck.category]}</span>}
                 {!collapsed && <span className={styles.status}>
                   {count > 0 && <span className={styles.count}>{count}<span className="visually-hidden"> {count === 1 ? "change" : "changes"} waiting</span></span>}
                   {pending && !count && <span className="visually-hidden">waiting on you</span>}
                   {deck.visibility !== "private" && <span role="img" title={VISIBILITY_LABEL[deck.visibility]} aria-label={VISIBILITY_LABEL[deck.visibility]}>
                     <Icon name={VISIBILITY_ICON[deck.visibility]} />
                   </span>}
-                  {deck.category !== "paper" && <span role="img" title={DECK_CATEGORY_LABELS[deck.category]} aria-label={DECK_CATEGORY_LABELS[deck.category]}>
+                  {layout.grouping !== "lifecycle" && deck.category !== "paper" && <span role="img" title={DECK_CATEGORY_LABELS[deck.category]} aria-label={DECK_CATEGORY_LABELS[deck.category]}>
                     <Icon name={deck.category} />
                   </span>}
                 </span>}

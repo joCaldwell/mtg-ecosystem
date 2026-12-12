@@ -36,8 +36,6 @@ try {
   assert.ok(deck, 'Source-backed populated deck fixture required');
   const before = await (await owner.request.get(`/api/decks/${deck.id}`)).json();
   const page = await owner.newPage();
-  // The deck-builder fixture runs without the native game extension.
-  await page.route('**/api/games**', route => route.fulfill({ json: { site_host: true, servers: [], games: [], precons: [] } }));
   const errors = [], gameRequests = [];
   page.on('pageerror', error => errors.push(error.message));
   page.on('request', request => { if (/\/(v1|presentation)\//.test(new URL(request.url()).pathname)) gameRequests.push(request.url()); });
@@ -147,11 +145,21 @@ try {
     await page.goto('/decks');
     const sidebar = page.getByRole('complementary', { name: 'Sidebar' });
     const dialog = page.getByRole('dialog');
+    const main = page.locator('main');
+    const archived = main.getByRole('button', { name: /^Archived/, expanded: false });
+    await archived.waitFor();
     await sidebar.getByRole('button', { name: 'New folder' }).click();
     await dialog.getByLabel('Folder name').fill('Friday night');
     await dialog.getByRole('checkbox', { name: deck.name, exact: true }).check();
     await dialog.getByRole('button', { name: 'Create folder' }).click();
     const folder = sidebar.getByRole('button', { name: /^Friday night/ });
+    await folder.waitFor();
+    await page.getByRole('button', { name: 'Undo', exact: true }).click();
+    await archived.waitFor();
+    await sidebar.getByRole('button', { name: 'Group decks by' }).click();
+    await page.getByRole('menuitemradio', { name: 'None' }).click();
+    await main.getByRole('button', { name: 'Group by: None' }).click();
+    await page.getByRole('menuitemradio', { name: 'Folders' }).click();
     await folder.click();
     await sidebar.getByRole('button', { name: /^Friday night/, expanded: false }).waitFor();
     await page.reload();

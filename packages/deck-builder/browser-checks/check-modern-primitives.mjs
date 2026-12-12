@@ -173,19 +173,31 @@ try {
       assert.ok(await field.evaluate(element => element === document.activeElement));
     });
 
-    await check(`${mode}: typography scales and meaningful boundaries retain contrast`, async () => {
-      const result = await page.evaluate(() => {
+    await check(`${mode}: typography scales and focused fields retain contrast`, async () => {
+      const field = page.getByRole("textbox", { name: "Explicit field ID", exact: true });
+      await focused(field);
+      const result = await field.evaluate(element => {
         const root = document.documentElement;
         const baseline = parseFloat(getComputedStyle(document.body).fontSize);
         root.style.fontSize = "200%";
         const enlarged = parseFloat(getComputedStyle(document.body).fontSize);
         root.style.removeProperty("font-size");
-        const style = getComputedStyle(root);
-        const rgb = hex => hex.trim().replace("#", "").match(/.{2}/g).map(value => parseInt(value, 16) / 255).map(value => value <= .04045 ? value / 12.92 : ((value + .055) / 1.055) ** 2.4);
-        const luminance = hex => rgb(hex).reduce((sum, value, index) => sum + value * [.2126, .7152, .0722][index], 0);
-        const border = luminance(style.getPropertyValue("--control-line"));
-        const background = luminance(style.getPropertyValue("--raised"));
-        return { baseline, enlarged, contrast: (border + .05) / (background + .05) };
+        // Let the browser composite translucent fills and resolve CSS color-mix.
+        const ctx = document.createElement("canvas").getContext("2d");
+        const paint = color => { ctx.fillStyle = color; ctx.fillRect(0, 0, 1, 1); };
+        const luminance = () => {
+          const [r, g, b] = Array.from(ctx.getImageData(0, 0, 1, 1).data, byte => byte / 255)
+            .map(v => v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4);
+          return .2126 * r + .7152 * g + .0722 * b;
+        };
+        const fills = [];
+        for (let el = element; el; el = el.parentElement) fills.push(getComputedStyle(el).backgroundColor);
+        fills.reverse().forEach(paint);
+        const background = luminance();
+        const style = getComputedStyle(element);
+        if (parseFloat(style.borderTopWidth)) paint(style.borderTopColor);
+        const border = luminance();
+        return { baseline, enlarged, contrast: (Math.max(border, background) + .05) / (Math.min(border, background) + .05) };
       });
       assert.equal(result.enlarged, result.baseline * 2);
       assert.ok(result.contrast >= 3, `Control boundary contrast ${result.contrast}`);
@@ -196,7 +208,7 @@ try {
       await page.locator("main").getByRole("button", { name: "Import deck", exact: true }).click();
       const dialog = page.getByRole("dialog", { name: "Import deck", exact: true });
       await dialog.waitFor();
-      const combo = dialog.getByRole("combobox");
+      const combo = dialog.getByRole("combobox", { name: "Lifecycle", exact: true });
       await combo.click();
       const list = dialog.getByRole("listbox");
       await list.waitFor();

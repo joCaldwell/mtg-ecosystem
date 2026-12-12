@@ -26,6 +26,9 @@ enum CreatorProgram {
     },
     /// The paid alternative cost supplies the trigger printed by this spell.
     PermanentCompletion,
+    /// CR 702.88a: the resolved spell's own stack-functioning static
+    /// ability supplies the delayed trigger it creates as it departs.
+    SpellStatic,
     Activated {
         index: u32,
     },
@@ -232,7 +235,7 @@ impl CreatorProgram {
                 };
                 Some(&triggered.get(index as usize)?.program)
             }
-            Self::PermanentCompletion => None,
+            Self::PermanentCompletion | Self::SpellStatic => None,
             Self::OpeningHand => match &definition.opening_hand_action {
                 Some(OpeningHandAction::Reveal { program }) => Some(program),
                 _ => None,
@@ -454,17 +457,19 @@ impl RulesTxn {
         stamp_opening_hand_turn_owner(self, owner)
     }
 
-    /// CR 603.7c, 608.3: capture the battlefield incarnation produced by a
-    /// resolving permanent spell. Its paid cost supplies the registered body.
+    /// CR 603.7c, 608.3, 702.88a: capture the incarnation a resolving
+    /// spell's departure produced: the permanent its paid cost completes,
+    /// or the card its rebound static exiled. That cost or static supplies
+    /// the registered body.
     #[inline]
-    pub(super) fn register_permanent_completion(
+    pub(super) fn register_spell_departure(
         &mut self,
         creator: StackId,
         controller: PlayerId,
         source_facts: ObjectBefore,
         movement: MoveOutcome,
     ) -> Result<(), String> {
-        register_permanent_completion(self, creator, controller, source_facts, movement)
+        register_spell_departure(self, creator, controller, source_facts, movement)
     }
 
     /// CR 400.7, 608.2h: resolve the move on the bound graveyard source.
@@ -568,6 +573,12 @@ fn resolution_trigger_root<'a>(
 ) -> Result<&'a Node, String> {
     if row.creator_program == CreatorProgram::PermanentCompletion {
         return Ok(&permanent_completion(creator_definition(txn, row)?)?.delayed);
+    }
+    if row.creator_program == CreatorProgram::SpellStatic {
+        return creator_definition(txn, row)?
+            .rebound
+            .as_ref()
+            .ok_or_else(|| "missing rebound delayed trigger".into());
     }
     let definition = creator_definition(txn, row)?;
     let program = row
@@ -712,7 +723,7 @@ fn permanent_completion(
         .and_then(|cost| cost.permanent_completion.as_ref())
         .ok_or_else(|| "missing alternative-cost completion".into())
 }
-fn register_permanent_completion(
+fn register_spell_departure(
     txn: &mut RulesTxn,
     creator: StackId,
     controller: PlayerId,
@@ -722,14 +733,20 @@ fn register_permanent_completion(
     if !txn.is_live(controller) {
         return Ok(());
     }
-    // CR 702.109a, 603.7d: dash's stack-functioning static ability is the
-    // admission fence's sole static exception. The resolved spell and its
-    // controller supply the delayed ability's source and controller.
+    // CR 702.109a, 702.88a, 603.7d: dash's and rebound's stack-functioning
+    // static abilities are the admission fence's static exceptions. The
+    // resolved spell and its controller supply the delayed ability's source
+    // and controller.
+    let creator_program = if movement.destination == Zone::Exile {
+        CreatorProgram::SpellStatic
+    } else {
+        CreatorProgram::PermanentCompletion
+    };
     let row = ResolutionTrigger {
         source_key: copiable_identity::ValuesKey::of_spell(source_facts.object),
         source_transforms: 0,
         controller,
-        creator_program: CreatorProgram::PermanentCompletion,
+        creator_program,
         cursor: 0,
         first_batch: txn.state.rules.next_batch_id,
         turn: txn.state.rules.turn.number,
@@ -1318,6 +1335,10 @@ fn resolution_capture_members(txn: &RulesTxn, frame: &Resolving) -> Result<Vec<O
             let current = txn.state.rules.objects.get(&member.card)?;
             let present = match capture {
                 Capture::Exiled { .. } => current.zone == Zone::Exile,
+                // CR 400.7, 702.88a: the card a rebound static exiled.
+                Capture::Moved { actual, .. } if actual.destination == Zone::Exile => {
+                    current.zone == Zone::Exile
+                }
                 // CR 400.7e, 603.7c: the captured successor card, still the
                 // graveyard incarnation the trigger saw.
                 Capture::EventObject { .. } if matches!(current.zone, Zone::Graveyard { .. }) => {
@@ -1616,7 +1637,10 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
         {
             return Err("resolution trigger time or retirement invariant".into());
         }
-        let from_completion = row.creator_program == CreatorProgram::PermanentCompletion;
+        let from_completion = matches!(
+            row.creator_program,
+            CreatorProgram::PermanentCompletion | CreatorProgram::SpellStatic
+        );
 
         if let Origin::Card(facts) = &row.origin {
             let source = facts.object;
@@ -1644,7 +1668,9 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
 
             if matches!(
                 row.creator_program,
-                CreatorProgram::Spell { .. } | CreatorProgram::PermanentCompletion
+                CreatorProgram::Spell { .. }
+                    | CreatorProgram::PermanentCompletion
+                    | CreatorProgram::SpellStatic
             ) && (facts.zone != Zone::Stack || facts.controller != row.controller)
             {
                 return Err("resolution trigger spell controller invariant".into());
@@ -1762,7 +1788,11 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
                 }) = &row.capture
                 {
                     let capture_target = *target;
-                    let landed = Zone::Battlefield;
+                    let landed = if row.creator_program == CreatorProgram::SpellStatic {
+                        Zone::Exile
+                    } else {
+                        Zone::Battlefield
+                    };
                     let bound = if from_completion {
                         movement.from == Zone::Stack && capture_target == row.card_source()?
                     } else {

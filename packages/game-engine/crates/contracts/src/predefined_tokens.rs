@@ -595,6 +595,7 @@ fn token_definition(
         graveyard_costs: vec![],
         face_down: None,
         retrace: false,
+        rebound: None,
         escape: None,
         delve: false,
         convoke: false,

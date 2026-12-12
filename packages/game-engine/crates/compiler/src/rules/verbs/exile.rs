@@ -370,7 +370,7 @@ pub(crate) fn exile_until_cast(
         kir::Node::Do(Verb::Play {
             what: exiled(found.clone()),
             action: kir::PlayAction::Cast,
-            without_mana_cost: true,
+            cost: kir::PlayCost::Free,
             any_number: false,
             graveyard_exile: false,
         }),

@@ -55,6 +55,22 @@ impl RulesTxn {
     ) -> Result<(), String> {
         draw_result(self, task, actual, controller_before)
     }
+
+    /// CR 121.2: the sequence after its latest recorded attempt.
+    #[inline]
+    pub(in crate::engine) fn advance_draws(&mut self, task: Task) -> Result<(), String> {
+        advance_draws(self, task)
+    }
+}
+
+fn draw_result(
+    txn: &mut RulesTxn,
+    mut task: Task,
+    actual: Option<&Actual>,
+    controller_before: Option<PlayerId>,
+) -> Result<(), String> {
+    record_draw(&mut task, actual, controller_before)?;
+    advance_draws(txn, task)
 }
 
 fn begin_draw_sequence(
@@ -178,19 +194,30 @@ fn commit_draw(txn: &mut RulesTxn, task: Task) -> Result<(), String> {
     let [actual] = journal.actuals.as_slice() else {
         return Err("unexpected draw actual count".into());
     };
-    txn.draw_result(task, Some(actual), controller_before)
+    let mut task = task;
+    record_draw(&mut task, Some(actual), controller_before)?;
+    // CR 702.94a: a card revealed as it is drawn is offered before the
+    // next attempt.
+    match txn.offer_reveal_as_drawn(
+        actual,
+        Frame::Kernel {
+            task: Box::new(task),
+        },
+    )? {
+        Some(Frame::Kernel { task }) => advance_draws(txn, *task),
+        Some(_) => Err("draw resume changed".into()),
+        None => Ok(()),
+    }
 }
 
-fn draw_result(
-    txn: &mut RulesTxn,
-    mut task: Task,
+fn record_draw(
+    task: &mut Task,
     actual: Option<&Actual>,
     controller_before: Option<PlayerId>,
 ) -> Result<(), String> {
     let Stage::Step(StepProgress::Sequence {
         players,
         at,
-        settled_counts,
         result,
         last,
         ..
@@ -240,7 +267,23 @@ fn draw_result(
     } else {
         *last = Some(InstructionOutcome::PlayerActionSkipped { player });
     }
-    if actual.is_none() || settled_counts[*at].as_ref() == Some(&players[*at].attempted) {
+    Ok(())
+}
+
+fn advance_draws(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
+    let Stage::Step(StepProgress::Sequence {
+        players,
+        at,
+        settled_counts,
+        last,
+        ..
+    }) = &mut task.stage
+    else {
+        return Err("missing draw progress".into());
+    };
+    let one = Quantity::from(1);
+    let skipped = matches!(last, Some(InstructionOutcome::PlayerActionSkipped { .. }));
+    if skipped || settled_counts[*at].as_ref() == Some(&players[*at].attempted) {
         *at += 1;
         if *at == players.len() {
             let (verb, _) = txn.node_at(&task)?;

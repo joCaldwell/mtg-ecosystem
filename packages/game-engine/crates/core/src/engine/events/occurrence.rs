@@ -1048,7 +1048,10 @@ fn apply_occurrence_leaf(
                 },
                 before,
                 authority,
-                movement,
+                MoveContext {
+                    discard: true,
+                    ..movement
+                },
             )?
             else {
                 return Err("missing discard movement".into());
