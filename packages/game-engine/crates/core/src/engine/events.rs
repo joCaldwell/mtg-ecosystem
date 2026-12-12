@@ -77,6 +77,9 @@ pub(super) struct MoveContext<'a> {
     /// CR 702.143a: the player whose exile-from-hand special action this
     /// move is.
     pub(super) hand_exile: Option<PlayerId>,
+    /// CR 702.37b, 701.40b: the permission a turn-face-up special action
+    /// paid.
+    pub(super) face_up: Option<mtg_view::FaceUpRoute>,
 }
 
 impl MoveContext<'_> {
@@ -102,6 +105,13 @@ impl MoveContext<'_> {
             } => Some(*player),
             _ => None,
         };
+        let face_up = match cause {
+            BatchCause::SpecialAction {
+                kind: face_down::SpecialActionKind::TurnFaceUp { route },
+                ..
+            } => Some(*route),
+            _ => None,
+        };
         MoveContext {
             prior,
             occurrence: Some((batch, path)),
@@ -109,6 +119,7 @@ impl MoveContext<'_> {
             member_time: None,
             completing_spell,
             hand_exile,
+            face_up,
         }
     }
 }
@@ -235,7 +246,7 @@ impl BatchCause {
             Self::Instruction { .. } => &["400.7", "608.2"],
             Self::SpellCompletion { .. } => &["400.7", "608.2", "608.3a"],
             Self::Departure { .. } => &["800.4a"],
-            Self::SpecialAction { .. } => &["116.2b", "702.37e", "702.143a", "708.8"],
+            Self::SpecialAction { .. } => &["116.2b", "701.40b", "702.37e", "702.143a", "708.8"],
             Self::ControlReconciliation => &["110.2", "613.1b", "800.4a", "800.4c"],
             Self::Fixture => &["700.1"],
         };
@@ -257,9 +268,9 @@ pub struct ObjectBefore {
     /// CR 701.27a: the object's transform count (`Object::transforms`).
     #[serde(default, skip_serializing_if = "state::is_zero_count")]
     pub transforms: u32,
-    /// CR 708.2: the object was face down (`Object::face_down`).
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub face_down: bool,
+    /// CR 708.2: how the object was face down (`Object::face_down`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub face_down: Option<FaceDown>,
     /// CR 707.2, 603.10a: `Object::copy` as last known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub copy: Option<CopiedValues>,
@@ -619,6 +630,8 @@ pub(super) struct EntryOverride<'a> {
     pub(super) accepted: Option<bool>,
     /// CR 122.6: counters the effect gives the entrant.
     pub(super) counters: &'a [(mtg_contracts::kir::CounterKind, Quantity)],
+    /// CR 701.40a: the entrant is manifested, entering face down.
+    pub(super) manifested: bool,
 }
 
 type EntryOverrides<'a> = &'a [(ObjectId, EntryOverride<'a>)];

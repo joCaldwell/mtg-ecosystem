@@ -508,6 +508,9 @@ pub enum InspectVisibility {
     Public,
     /// Looked at: only the viewer.
     Private,
+    /// CR 701.40a, 701.40e: bound without being shown to anyone, so the
+    /// cards stay hidden. Only a filter-free move of the binding reads it.
+    Unshown,
 }
 
 /// Control over verbs. A node is performed in written order (CR 608.2c).

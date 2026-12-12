@@ -25,7 +25,7 @@ Rules baseline: frozen [2026-11-06 Comprehensive Rules](https://media.wizards.co
 
 - Advance one step per rule unit.
 - Reject forged answers.
-- Hidden-zone choices always offer `Decline`.
+- Hidden-zone choices offer `Decline`, except a mandatory choice whose eligibility reads no hidden characteristic (manifest dread): it requires as many as are possible.
 
 ## Derived capability tiers
 

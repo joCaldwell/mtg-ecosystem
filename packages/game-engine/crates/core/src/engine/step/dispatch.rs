@@ -118,9 +118,9 @@ fn step_frame(txn: &mut RulesTxn, frame: Frame) -> Result<(), RuleError> {
                 Action::CastFaceDown { card } => {
                     txn.announce_face_down_spell(input.player, card.card)?;
                 }
-                Action::TurnFaceUp { object } => {
+                Action::TurnFaceUp { object, route } => {
                     txn.begin_special_action(
-                        face_down::SpecialActionKind::TurnFaceUp,
+                        face_down::SpecialActionKind::TurnFaceUp { route },
                         input.player,
                         object,
                     )?;

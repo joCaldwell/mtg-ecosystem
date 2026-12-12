@@ -848,6 +848,7 @@ fn static_atom(
         // CR 611.2b: any other host is read only by a duration's set.
         | Atom::AttachedTo { .. }
         | Atom::History { .. }
+        | Atom::Equipped
         | Atom::SharesCreatureTypeWith { .. } => false,
     })
 }
@@ -1109,6 +1110,38 @@ fn static_matches(
     characteristics: &Characteristics,
     controller: PlayerId,
 ) -> Result<bool, String> {
+    scope_matches(
+        txn,
+        scope,
+        source,
+        target,
+        characteristics,
+        controller,
+        None,
+    )
+}
+
+/// CR 613.1f-g, 613.4c: whether `pred` reads a keyword, which only a P/T
+/// effect may do once layer 6 has settled it.
+fn reads_keyword(pred: &Pred) -> bool {
+    pred.0.iter().any(|atom| match atom {
+        Atom::Keyword { .. } | Atom::NotKeyword { .. } => true,
+        Atom::AnyOf { alternatives } => alternatives.iter().any(reads_keyword),
+        _ => false,
+    })
+}
+
+/// [`static_matches`], reading `keywords` (the recipient's settled layer-6
+/// keywords) for a filter's keyword atoms.
+fn scope_matches(
+    txn: &RulesTxn,
+    scope: &Scope,
+    source: &Object,
+    target: &Object,
+    characteristics: &Characteristics,
+    controller: PlayerId,
+    keywords: Option<&[KeywordAbility]>,
+) -> Result<bool, String> {
     // CR 614.12: the entrant's own statics can affect the entrant
     // during lookahead; they are not yet in effect for other objects.
     if txn
@@ -1121,13 +1154,22 @@ fn static_matches(
     }
     match scope {
         Scope::Source => Ok(source.id == target.id),
-        Scope::Matching { filter, .. } => txn.static_predicate(
-            filter,
-            Holder::of(source),
-            target,
-            characteristics,
-            controller,
-        ),
+        Scope::Matching { filter, .. } => match keywords {
+            Some(keywords) => txn.declaration_predicate(
+                filter,
+                Holder::of(source),
+                target,
+                characteristics,
+                keywords,
+            ),
+            None => txn.static_predicate(
+                filter,
+                Holder::of(source),
+                target,
+                characteristics,
+                controller,
+            ),
+        },
     }
 }
 
@@ -1578,8 +1620,23 @@ fn static_changes_bound<'a>(
                     Layer::Color => txn.structural_characteristics(target.id),
                     _ => txn.color_layer_with_sources(target.id, sources),
                 };
-                txn.static_matches(affects, source, target, facts?.as_ref(), target.controller)?
-                    && txn.condition_holds(source, condition.as_ref())?
+                // CR 613.1f-g, 613.4c: a P/T effect's keyword filter reads
+                // the keywords layer 6 settled, over the same sources.
+                let keywords = match affects.filter() {
+                    Some(filter) if first > Layer::Ability && reads_keyword(&filter) => {
+                        Some(txn.current_keywords_with_sources(target.id, sources)?)
+                    }
+                    _ => None,
+                };
+                scope_matches(
+                    txn,
+                    affects,
+                    source,
+                    target,
+                    facts?.as_ref(),
+                    target.controller,
+                    keywords.as_deref(),
+                )? && txn.condition_holds(source, condition.as_ref())?
                     && txn.static_exists(source, key, Some(first), &alive, setters)?
             }
         };
@@ -2061,7 +2118,7 @@ fn static_cost_changes(
     let object = Object {
         id: proposed,
         controller: caster,
-        face_down,
+        face_down: face_down.then_some(FaceDown::Cast),
         ..object.clone()
     };
     let definition = txn.proposal_definition(proposed, face_down)?;
@@ -2195,7 +2252,7 @@ fn has_flash_permission(
     let object = Object {
         id: ObjectId { face, ..object.id },
         controller: caster,
-        face_down,
+        face_down: face_down.then_some(FaceDown::Cast),
         ..object.clone()
     };
     // CR 708.4: a face-down cast reads the face-down spell's values, its

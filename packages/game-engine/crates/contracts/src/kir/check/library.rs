@@ -399,6 +399,7 @@ impl Walk<'_, '_> {
             | Atom::IsNot { .. }
             | Atom::Is { .. }
             | Atom::Counters { .. }
+            | Atom::Equipped
             | Atom::Modified
             | Atom::SourceChosenColor {}
             | Atom::SourceChosenCreatureType {}

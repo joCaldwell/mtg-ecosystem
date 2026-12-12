@@ -583,14 +583,18 @@ impl Checker<'_> {
     fn satisfies(&self, object: &Ref, filter: &Pred) -> Result<bool, KirError> {
         require(!filter.0.is_empty(), "satisfies")?;
         match (self.site, object) {
-            // CR 701.37b: a persistent marker independent of continuous layers.
+            // CR 701.37b, 110.5: a persistent marker or the tap status,
+            // independent of continuous layers.
             (CondSite::Static, Ref::Source)
-                if matches!(
-                    filter.0.as_slice(),
-                    [Atom::Designated {
-                        designation: ObjectDesignation::Monstrous
-                    }]
-                ) =>
+                if filter.0.iter().all(|atom| {
+                    matches!(
+                        atom,
+                        Atom::Designated {
+                            designation: ObjectDesignation::Monstrous
+                        } | Atom::Tapped
+                            | Atom::Untapped
+                    )
+                }) =>
             {
                 Ok(false)
             }
@@ -979,6 +983,7 @@ fn facts_pred(filter: &Pred, depth: usize, subject: Subject) -> bool {
             Atom::OwnedBy { .. }
             | Atom::SharesCreatureTypeWith { .. }
             | Atom::Counters { .. }
+            | Atom::Equipped
             | Atom::Modified
             | Atom::SourceChosenColor {}
             | Atom::SourceChosenCreatureType {}

@@ -51,7 +51,7 @@ use super::*;
 /// | Trigger | Fields read |
 /// | --- | --- |
 /// | `deals-damage` | `what`, `combat`, `to` (required), `grouping` |
-/// | `attacks` | `what`, either `whom` or `alone` |
+/// | `attacks` | `what`, at most one of `whom`, `alone`, `grouping` |
 /// | `attacks-and-isnt-blocked` | `what` |
 /// | `player-attacks` | `who`, `per`, `with`, `count`, `whom`, `whomPermanents`, `whomGrouping` |
 /// | `you-attack` | (none) |
@@ -85,9 +85,11 @@ pub(super) fn typed_fields(trigger: &ast::Trigger) -> Result<(), Failure> {
                 .ok_or_else(|| trigger_field(name, "to"))?;
             shaped(&damage.what, Shape::Damage)?;
         }
+        T::Attacks(attack) if attack.grouping.is_some() => {
+            reads(&["what", "grouping"])?;
+            grouped_attackers(&attack.what)?;
+        }
         T::Attacks(attack) => {
-            // CR 508.3a/e: "one or more creatures attack a player"
-            // needs a group of attackers for one defending seat.
             if attack.alone == Some(true) {
                 reads(&["what", "alone"])?;
             } else {
@@ -260,6 +262,28 @@ fn attacked(attack: &ast::TriggerIsAttacked) -> Result<EventPattern, Failure> {
         }),
         per_defender: true,
     })
+}
+
+/// CR 508.1k/m, 603.2c: one or more matching members of the entire
+/// declaration. The singular count belongs to the member filter.
+fn grouped_attackers(what: &ast::ObjectRef) -> Result<&ast::ObjectFilter, Failure> {
+    if let ast::ObjectRef::Filter(subject) = what
+        && let ast::ObjectRefFilter {
+            filter,
+            count,
+            up_to: None,
+            group_constraints: None,
+            random: None,
+        } = subject.as_ref()
+        && crate::operands::fixed_count(count) == Some(1)
+        && (filter.types.is_some() || filter.subtypes.is_some())
+        && crate::operands::present_fields(filter)
+            .iter()
+            .all(|field| matches!(*field, "types" | "subtypes" | "control" | "non_token"))
+    {
+        return Ok(filter);
+    }
+    Err(trigger_field("attacks", "what"))
 }
 
 /// CR 508.3c–e and 603.2c: count matching members of a completed declaration,
@@ -733,6 +757,18 @@ pub(super) fn pattern(
                     recipient: Some(PlayerExpr::EachPlayer),
                     permanent_recipient: None,
                 }))
+            })
+        }
+        // CR 508.2a, 508.4: only declared attackers, across all destinations.
+        T::Attacks(attack) if attack.grouping.is_some() => {
+            typed_fields(trigger)?;
+            Ok(EventPattern::AttackDeclaration {
+                player: PlayerExpr::EachPlayer,
+                attackers: crate::operands::lower_event_filter(grouped_attackers(&attack.what)?)?,
+                cmp: kir::Cmp::AtLeast,
+                count: 1,
+                defender: None,
+                per_defender: false,
             })
         }
         // CR 506.5, 508.3a: only one attacker in the whole declaration.

@@ -665,6 +665,12 @@ struct Walk<'a, 'e> {
     /// cards: an inspection of their library's top, or a choice among one.
     /// The controller is then the owner who orders them (CR 401.4).
     own_library: Vec<u32>,
+    /// CR 701.40a, 701.40e: the member variables of an unshown library
+    /// prefix being manifested one at a time, with the manifesting player.
+    manifested: Vec<(u32, PlayerExpr)>,
+    /// CR 701.62a: the actor of the enclosing manifest dread, who alone
+    /// looks at and chooses among its cards.
+    dread: Option<u32>,
     player_filter: bool,
     /// Members bound by enclosing `PlayerExpr::Where` filters, the only
     /// binders a [`HistoryPlayer::BoundVar`] reads.
@@ -917,6 +923,8 @@ impl<'a, 'e> Walk<'a, 'e> {
             graveyard_pools: vec![],
             attachment_choices: vec![],
             own_library: vec![],
+            manifested: vec![],
+            dread: None,
             player_filter: false,
             filter_members: Vec::new(),
             steps: Vec::new(),
@@ -950,6 +958,8 @@ impl<'a, 'e> Walk<'a, 'e> {
             graveyard_pools: vec![],
             attachment_choices: vec![],
             own_library: vec![],
+            manifested: vec![],
+            dread: None,
             player_filter: false,
             filter_members: Vec::new(),
             steps: Vec::new(),
@@ -1346,6 +1356,187 @@ impl<'a, 'e> Walk<'a, 'e> {
         }
     }
 
+    /// CR 701.40a, 701.40e: a player manifests the top cards of their own
+    /// library one at a time. The prefix is bound without being shown, and
+    /// its only reader is the face-down move of each member under that
+    /// player's control. The player is the controller, or the current or
+    /// last known controller of the sole announced target (CR 608.2h).
+    fn manifest_prefix(
+        &mut self,
+        var: u32,
+        viewer: &PlayerExpr,
+        source: &InspectSource,
+        body: &Node,
+    ) -> Result<(), KirError> {
+        let InspectSource::LibraryTop {
+            player,
+            count,
+            until: None,
+        } = source
+        else {
+            return unaudited("unshown inspection source");
+        };
+        let actor = player.is_you()
+            || matches!(player, PlayerExpr::ControllerOf { object: Ref::Target { slot } }
+                if self.env.targets.len() == 1 && *slot == 0);
+        if !actor || viewer != player || *count == 0 {
+            return unaudited("unshown inspection subject");
+        }
+        let Node::ForEach {
+            var: member,
+            over:
+                Domain::Objects {
+                    set:
+                        SetExpr::Revealed {
+                            var: pool,
+                            filter,
+                            except: None,
+                        },
+                },
+            body: step,
+        } = body
+        else {
+            return unaudited("unshown inspection body");
+        };
+        let Node::Do(Verb::Move {
+            what: SetExpr::One {
+                object: Ref::BoundVar { id },
+            },
+            to:
+                Destination::Battlefield {
+                    controller,
+                    tapped: false,
+                    counters,
+                    face_down: true,
+                },
+        }) = step.as_ref()
+        else {
+            return unaudited("unshown inspection body");
+        };
+        if *pool != var
+            || !filter.is_empty()
+            || id != member
+            || controller != player
+            || !counters.is_empty()
+        {
+            return unaudited("unshown inspection body");
+        }
+        self.single_player(player)?;
+        self.bind(var, RefKind::Inspected)?;
+        self.manifested.push((*member, player.clone()));
+        let result = self.nested(body, true);
+        self.manifested.pop();
+        self.bound.pop();
+        result
+    }
+
+    /// CR 701.62a: the bound actor of the enclosing manifest dread.
+    fn dread_actor(&self, player: &PlayerExpr) -> bool {
+        matches!((player, self.dread), (PlayerExpr::Is { who: Ref::BoundVar { id } }, Some(actor)) if *id == actor)
+    }
+
+    /// CR 701.62a-b: the acting player privately looks at the top two cards
+    /// of their library, chooses exactly one when any can be, puts it onto
+    /// the battlefield face down, then puts the rest of those cards still
+    /// there into their graveyard. The actor is the controller, or the
+    /// controller of the one announced target.
+    fn manifest_dread(
+        &mut self,
+        actor: u32,
+        participant: &Ref,
+        body: &Node,
+    ) -> Result<(), KirError> {
+        let kind = match participant {
+            Ref::Controller { .. } => RefKind::Player,
+            Ref::Target { slot: 0 } if self.env.targets.len() == 1 => RefKind::Object,
+            _ => return unaudited("manifest dread participant"),
+        };
+        if self.action.is_some() {
+            return unaudited("nested keyword action");
+        }
+        let player = PlayerExpr::Is {
+            who: Ref::BoundVar { id: actor },
+        };
+        let Node::Inspect {
+            var: pool,
+            viewer,
+            source:
+                InspectSource::LibraryTop {
+                    player: library,
+                    count: 2,
+                    until: None,
+                },
+            visibility: InspectVisibility::Private,
+            body: steps,
+        } = body
+        else {
+            return unaudited("manifest dread inspection");
+        };
+        let revealed = |var: u32| SetExpr::Revealed {
+            var,
+            filter: Pred(vec![]),
+            except: None,
+        };
+        let shape = match steps.as_ref() {
+            Node::Seq(nodes) => match nodes.as_slice() {
+                [
+                    Node::Choose {
+                        var: chosen,
+                        chooser: ChoiceBy::Decision { player: chooser },
+                        domain:
+                            ChoiceDomain::Objects {
+                                set,
+                                minimum,
+                                maximum,
+                            },
+                        body: entry,
+                    },
+                    Node::Do(Verb::Move {
+                        what: rest,
+                        to: Destination::OwnerGraveyard,
+                    }),
+                ] if chooser == &player
+                    && *set == revealed(*pool)
+                    && *minimum == Amount::fixed(1)
+                    && *maximum == Amount::fixed(1)
+                    && *rest == revealed(*pool) =>
+                {
+                    match entry.as_ref() {
+                        Node::ForEach {
+                            var: member,
+                            over: Domain::Objects { set },
+                            body: step,
+                        } if *set == revealed(*chosen)
+                            && matches!(step.as_ref(), Node::Do(Verb::Move {
+                                what: SetExpr::One { object: Ref::BoundVar { id } },
+                                to: Destination::Battlefield { controller, tapped: false, counters, face_down: true },
+                            }) if id == member && *controller == player && counters.is_empty()) =>
+                        {
+                            Some(*member)
+                        }
+                        _ => None,
+                    }
+                }
+                _ => None,
+            },
+            _ => None,
+        };
+        let Some(member) = shape.filter(|_| *viewer == player && *library == player) else {
+            return unaudited("manifest dread body");
+        };
+        self.expect(participant, &[kind], "keyword action participant")?;
+        self.bind(actor, RefKind::Player)?;
+        self.action = Some((actor, *participant));
+        self.dread = Some(actor);
+        self.manifested.push((member, player));
+        let result = self.nested(body, false);
+        self.manifested.pop();
+        self.dread = None;
+        self.action = None;
+        self.bound.pop();
+        result
+    }
+
     fn single_player(&mut self, player: &PlayerExpr) -> Result<(), KirError> {
         if player.is_group() {
             return kind("one player required");
@@ -1381,6 +1572,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 | Atom::Keyword { .. }
                 | Atom::NotKeyword { .. }
                 | Atom::Counters { .. }
+                | Atom::Equipped
                 | Atom::Modified => {}
                 Atom::History { query, .. } => self.history_reads(query),
                 Atom::AnyType { kinds } => {
@@ -2857,6 +3049,12 @@ impl<'a, 'e> Walk<'a, 'e> {
             }
             Node::Perform {
                 actor,
+                participant,
+                action: KeywordAction::ManifestDread,
+                body,
+            } => self.manifest_dread(*actor, participant, body),
+            Node::Perform {
+                actor,
                 participant: object,
                 action,
                 body,
@@ -2891,9 +3089,15 @@ impl<'a, 'e> Walk<'a, 'e> {
                 body,
             } => {
                 self.single_player(viewer)?;
+                if *visibility == InspectVisibility::Unshown {
+                    return self.manifest_prefix(*var, viewer, source, body);
+                }
                 // CR 701.20e: a look shows cards only to the controller,
                 // who stays the one viewer while the body is performed.
-                if *visibility == InspectVisibility::Private && !viewer.is_you() {
+                if *visibility == InspectVisibility::Private
+                    && !viewer.is_you()
+                    && !self.dread_actor(viewer)
+                {
                     return unaudited("private inspection viewer");
                 }
                 // The inspected player is the controller or an announced
@@ -3233,7 +3437,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 }
                 let revealed = matches!(from, SetExpr::Revealed { .. });
                 if !self.scan {
-                    if revealed && !chooser.is_you() {
+                    if revealed && !chooser.is_you() && !self.dread_actor(chooser) {
                         return unaudited("revealed library choice needs its controller");
                     }
                     Self::audit_choice(from, minimum, maximum)?;
@@ -3986,6 +4190,16 @@ impl<'a, 'e> Walk<'a, 'e> {
         }
     }
 
+    /// CR 301.5a, 608.2h: only a count of current battlefield members can
+    /// test equipped. Check every other term under its usual reader.
+    fn battlefield_count_terms(filter: &Pred) -> std::borrow::Cow<'_, Pred> {
+        let mut terms = std::borrow::Cow::Borrowed(filter);
+        if filter.0.contains(&Atom::Equipped) {
+            terms.to_mut().0.retain(|atom| *atom != Atom::Equipped);
+        }
+        terms
+    }
+
     fn audit_verb_count(&self, set: &SetExpr) -> Result<(), KirError> {
         match set {
             SetExpr::Matching {
@@ -3993,7 +4207,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 filter,
             } => self.bound_filter(
                 &ZoneExpr::Battlefield,
-                &self.without_source_exclusion(filter)?,
+                &self.without_source_exclusion(&Self::battlefield_count_terms(filter))?,
             ),
             SetExpr::Matching {
                 zone: zone @ ZoneExpr::Graveyards,
@@ -4243,7 +4457,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                         .iter()
                         .try_for_each(|alternative| Self::audit_set_filter(zone, alternative, measured, bound))?;
                 }
-                Atom::Blocking | Atom::CommanderOf { .. } | Atom::SharesCreatureTypeWith { .. } | Atom::OwnedBy { .. } | Atom::IsNot { .. } | Atom::Is { .. }
+                Atom::Equipped | Atom::Blocking | Atom::CommanderOf { .. } | Atom::SharesCreatureTypeWith { .. } | Atom::OwnedBy { .. } | Atom::IsNot { .. } | Atom::Is { .. }
                 | Atom::AttachedTo { .. }
                 | Atom::History { .. }
                 | Atom::SourceChosenColor {} | Atom::SourceChosenCreatureType {} => {

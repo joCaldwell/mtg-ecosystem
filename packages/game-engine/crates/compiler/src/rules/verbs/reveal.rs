@@ -282,6 +282,7 @@ pub(crate) fn top_card_put(
         let own = revealed_library_owner(reveal);
         let to = match hand {
             None => Destination::Battlefield {
+                face_down: false,
                 controller: player.clone(),
                 tapped: false,
                 counters: vec![],
@@ -454,6 +455,7 @@ pub(crate) fn until_put(
         let to = match to {
             None => Destination::OwnerHand,
             Some(tapped) => Destination::Battlefield {
+                face_down: false,
                 controller: kir::PlayerExpr::you(cx.context),
                 tapped,
                 counters: vec![],

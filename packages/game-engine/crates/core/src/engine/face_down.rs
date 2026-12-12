@@ -87,13 +87,16 @@ fn is_face_down(txn: &RulesTxn, id: ObjectId) -> bool {
         .rules
         .objects
         .get(&id.card)
-        .is_some_and(|o| o.id == id && o.face_down)
+        .is_some_and(|o| o.id == id && o.face_down.is_some())
 }
 
 /// CR 702.37e: the stage of paying a morph cost to turn a permanent face up.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SpecialStage {
+    /// CR 118.13, 107.4e–f: the payer announces how each printed hybrid or
+    /// Phyrexian symbol is paid before mana abilities (as CR 601.2f).
+    Hybrid,
     /// Mana abilities may be activated (CR 605.3a).
     Mana,
     Spend,
@@ -104,8 +107,9 @@ pub enum SpecialStage {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SpecialActionKind {
-    /// CR 702.37e: turning a face-down permanent face up for its morph cost.
-    TurnFaceUp,
+    /// CR 702.37e, 701.40b: turning a face-down permanent face up by the
+    /// named permission.
+    TurnFaceUp { route: FaceUpRoute },
     /// CR 702.143a: exiling a card from hand face down during its owner's
     /// turn (foretell).
     ExileFromHand,
@@ -124,8 +128,46 @@ pub struct SpecialPayment {
     pub object: ObjectId,
     pub cost: ManaCost,
     pub stage: SpecialStage,
+    /// CR 107.4e–f: one announced payment per printed hybrid symbol.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) hybrid: Vec<HybridPayment>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) receipts: Vec<ManaActivationReceipt>,
+}
+
+impl SpecialPayment {
+    /// CR 601.2f by analogy: the quoted cost plus each announced symbol.
+    fn due(&self) -> ManaCost {
+        let mut due = self.cost.clone();
+        for payment in &self.hybrid {
+            payment.add_to(&mut due);
+        }
+        due
+    }
+
+    /// CR 119.4: the life its Phyrexian symbols pay.
+    fn life(&self) -> Quantity {
+        payments::phyrexian_life(&self.hybrid)
+    }
+}
+
+/// CR 701.40b, 107.4e–f: the printed hybrid symbols of the cost `kind`
+/// pays; only the creature card's mana cost has any.
+fn printed_hybrid(
+    txn: &RulesTxn,
+    kind: SpecialActionKind,
+    object: ObjectId,
+) -> Result<&[ColorHybridSymbol], String> {
+    Ok(match kind {
+        SpecialActionKind::TurnFaceUp {
+            route: FaceUpRoute::ManaCost,
+        } => {
+            &txn.physical_definition(object.card)?
+                .characteristics
+                .hybrid_mana
+        }
+        _ => &[],
+    })
 }
 
 /// CR 106.6, 702.37e, 702.143a: a special action's cost is paid by neither
@@ -198,6 +240,28 @@ impl RulesTxn {
     }
 }
 
+/// CR 701.40b: the manifested permanent whose mana cost is being paid to
+/// turn it face up, in the current frame or one a nested mana ability
+/// resumes. It is shown to every player until the action ends; a morph
+/// payment shows only its cost (CR 702.37e).
+pub(crate) fn turning_face_up(rules: &RulesTables) -> Option<ObjectId> {
+    std::iter::once(&rules.frame)
+        .chain(rules.frames.iter())
+        .find_map(|frame| match frame {
+            Frame::SpecialAction { payment }
+                if matches!(
+                    payment.kind,
+                    SpecialActionKind::TurnFaceUp {
+                        route: FaceUpRoute::ManaCost
+                    }
+                ) =>
+            {
+                Some(payment.object)
+            }
+            _ => None,
+        })
+}
+
 fn special_action_cost(
     txn: &RulesTxn,
     kind: SpecialActionKind,
@@ -207,18 +271,45 @@ fn special_action_cost(
     let o = txn.current(object)?;
     let definition = txn.physical_definition(object.card)?;
     match kind {
-        // CR 702.37e: a face-down permanent they control whose face-up card
-        // has a morph or megamorph ability.
-        SpecialActionKind::TurnFaceUp => {
-            if !o.present_on_battlefield() || !o.face_down || o.controller != player {
+        SpecialActionKind::TurnFaceUp { route } => {
+            if !o.present_on_battlefield() || o.face_down.is_none() || o.controller != player {
                 return Err("turning face up needs a face-down permanent you control".into());
             }
-            Ok(definition
-                .face_down
-                .as_ref()
-                .ok_or("a face-down permanent without a morph cost cannot turn face up")?
-                .cost
-                .clone())
+            match route {
+                // CR 702.37e, 702.168d: its face-up characteristics have
+                // morph or megamorph after every ability change (CR 613.1f).
+                FaceUpRoute::Morph => {
+                    let morph = definition
+                        .face_down
+                        .as_ref()
+                        .ok_or("a face-down permanent without a morph cost cannot turn face up")?;
+                    let mut face_up = txn.fork();
+                    face_up
+                        .rules_mut()
+                        .objects
+                        .get_mut(&object.card)
+                        .ok_or("missing face-down object")?
+                        .face_down = None;
+                    if face_up.printed_abilities_lost(object)? {
+                        return Err("its face-up permanent would have no morph ability".into());
+                    }
+                    Ok(morph.cost.clone())
+                }
+                // CR 701.40b, 107.3g: a manifested creature card's mana cost,
+                // each X zero.
+                FaceUpRoute::ManaCost => {
+                    let front = &definition.characteristics;
+                    if o.face_down != Some(FaceDown::Manifested)
+                        || !front.has_type(CardKind::Creature)
+                        || front.has_type(CardKind::Land)
+                    {
+                        return Err(
+                            "only a manifested creature card turns up for its mana cost".into()
+                        );
+                    }
+                    Ok(front.mana_cost.clone())
+                }
+            }
         }
         // CR 702.143a: foretell, from its owner's hand during their turn.
         // CR 702.62a: suspend, any time its owner could begin to cast it.
@@ -268,6 +359,11 @@ fn begin_special_action(
 ) -> Result<(), String> {
     txn.validate_special_action(kind, player, object)?;
     let cost = txn.special_action_cost(kind, player, object)?;
+    let stage = if printed_hybrid(txn, kind, object)?.is_empty() {
+        SpecialStage::Mana
+    } else {
+        SpecialStage::Hybrid
+    };
     txn.rules_mut().frame = Frame::SpecialAction {
         payment: SpecialPayment {
             look_tops: txn.look_tops(None)?,
@@ -275,7 +371,8 @@ fn begin_special_action(
             kind,
             object,
             cost,
-            stage: SpecialStage::Mana,
+            stage,
+            hybrid: vec![],
             receipts: vec![],
         },
     };
@@ -285,9 +382,13 @@ fn special_action_request(
     txn: &RulesTxn,
     payment: &SpecialPayment,
 ) -> Result<Decision<Rules>, String> {
+    if payment.stage == SpecialStage::Hybrid {
+        let symbols = printed_hybrid(txn, payment.kind, payment.object)?;
+        return Ok(txn.hybrid_pick(payment.player, symbols));
+    }
     txn.payment_decision(
         payment.player,
-        payment.cost.clone(),
+        payment.due(),
         None,
         payment.stage == SpecialStage::Mana,
         SPECIAL_ACTION_USE,
@@ -310,6 +411,15 @@ fn special_action_step(txn: &mut RulesTxn, mut payment: SpecialPayment) -> Resul
         return Err("special action input from another player".into());
     }
     match (&input.answer, payment.stage) {
+        (_, SpecialStage::Hybrid) => {
+            let colors = input.hybrid_colors()?;
+            stack_costs::validate_hybrid_choice(
+                printed_hybrid(txn, payment.kind, payment.object)?,
+                &colors,
+            )?;
+            payment.hybrid = colors;
+            payment.stage = SpecialStage::Mana;
+        }
         (
             Answer::Pay {
                 pay: PayAnswer::Activate { source },
@@ -328,7 +438,10 @@ fn special_action_step(txn: &mut RulesTxn, mut payment: SpecialPayment) -> Resul
             },
             SpecialStage::Mana,
         ) => {
-            if !txn.can_pay_for(payment.player, &payment.cost, SPECIAL_ACTION_USE)? {
+            // CR 119.4: life and mana are both payable as payment begins.
+            if !txn.can_pay_for(payment.player, &payment.due(), SPECIAL_ACTION_USE)?
+                || !txn.can_pay_life(payment.player, &payment.life())?
+            {
                 if *undo_mana {
                     return txn.abandon_special_action(&payment);
                 }
@@ -347,9 +460,10 @@ fn special_action_step(txn: &mut RulesTxn, mut payment: SpecialPayment) -> Resul
                 return txn.abandon_special_action(&payment);
             }
             let (unrestricted, restricted) = pay.spending().ok_or("expected mana allocation")?;
+            let due = payment.due();
             txn.validate_spending(
                 payment.player,
-                &payment.cost,
+                &due,
                 SPECIAL_ACTION_USE,
                 unrestricted,
                 restricted,
@@ -361,28 +475,38 @@ fn special_action_step(txn: &mut RulesTxn, mut payment: SpecialPayment) -> Resul
                     kind: payment.kind,
                 },
                 EventGroup::Ordered {
-                    children: vec![
-                        EventGroup::Occurrence {
-                            proposed: ProposedEvent::PayManaSelected {
-                                player: payment.player,
-                                cost: payment.cost.clone(),
-                                spending: unrestricted.clone(),
-                                restricted: restricted.to_vec(),
+                    children: vec![EventGroup::Occurrence {
+                        proposed: ProposedEvent::PayManaSelected {
+                            player: payment.player,
+                            cost: due,
+                            spending: unrestricted.clone(),
+                            restricted: restricted.to_vec(),
+                        },
+                    }]
+                    .into_iter()
+                    // CR 119.4, 601.2h by analogy: Phyrexian life is paid
+                    // with the mana.
+                    .chain(
+                        (payment.life() > Quantity::zero()).then(|| EventGroup::Occurrence {
+                            proposed: activation_payment::life_cost_event(
+                                payment.player,
+                                payment.life(),
+                            ),
+                        }),
+                    )
+                    .chain([EventGroup::Occurrence {
+                        proposed: match payment.kind {
+                            SpecialActionKind::TurnFaceUp { .. } => ProposedEvent::ChangeFace {
+                                object: payment.object,
+                                change: mtg_contracts::kir::FaceChange::RevealFront,
+                            },
+                            SpecialActionKind::ExileFromHand => ProposedEvent::Move {
+                                object: payment.object,
+                                destination: Zone::Exile,
                             },
                         },
-                        EventGroup::Occurrence {
-                            proposed: match payment.kind {
-                                SpecialActionKind::TurnFaceUp => ProposedEvent::ChangeFace {
-                                    object: payment.object,
-                                    change: mtg_contracts::kir::FaceChange::RevealFront,
-                                },
-                                SpecialActionKind::ExileFromHand => ProposedEvent::Move {
-                                    object: payment.object,
-                                    destination: Zone::Exile,
-                                },
-                            },
-                        },
-                    ],
+                    }])
+                    .collect(),
                 },
             )?;
             // CR 117.3c: the player receives priority again.
@@ -397,18 +521,30 @@ fn special_action_step(txn: &mut RulesTxn, mut payment: SpecialPayment) -> Resul
     Ok(())
 }
 fn validate_special_payment(txn: &RulesTxn, payment: &SpecialPayment) -> Result<(), String> {
-    if !txn.valid_look_tops(&payment.look_tops, None, &payment.receipts)?
+    // The card's printed symbols, read without presence: a nested mana
+    // ability may have removed the permanent.
+    let symbols = printed_hybrid(txn, payment.kind, payment.object)?;
+    let announced = match payment.stage {
+        SpecialStage::Hybrid => {
+            payment.hybrid.is_empty() && payment.receipts.is_empty() && !symbols.is_empty()
+        }
+        _ if symbols.is_empty() => payment.hybrid.is_empty(),
+        _ => stack_costs::validate_hybrid_choice(symbols, &payment.hybrid).is_ok(),
+    };
+    if !announced
+        || !txn.valid_look_tops(&payment.look_tops, None, &payment.receipts)?
         || payment.player.0 >= 4
         || payment.cost.generic.is_negative()
         || payment.receipts.iter().any(|r| r.player != payment.player)
         || (payment.stage == SpecialStage::Spend
-            && !txn.can_pay_for(payment.player, &payment.cost, SPECIAL_ACTION_USE)?)
+            && !(txn.can_pay_for(payment.player, &payment.due(), SPECIAL_ACTION_USE)?
+                && txn.can_pay_life(payment.player, &payment.life())?))
     {
         return Err("special action payment invariant".into());
     }
     txn.validate_mana_receipt_conditions(&payment.receipts)?;
     if matches!(txn.state.rules.frame, Frame::SpecialAction { .. })
-        && payment.stage == SpecialStage::Mana
+        && payment.stage != SpecialStage::Spend
         && txn.special_action_cost(payment.kind, payment.player, payment.object)? != payment.cost
     {
         return Err("special action payment names no legal special action".into());

@@ -2937,6 +2937,7 @@ pub(super) fn triggered(
                 Node::Do(Verb::Move {
                     what: SetExpr::One { object: card },
                     to: kir::Destination::Battlefield {
+                        face_down: false,
                         controller: PlayerExpr::OwnerOf { object: card },
                         tapped: false,
                         counters: vec![kir::EntryCounter {

@@ -468,7 +468,7 @@ fn object_candidate_text(txn: &RulesTxn, viewer: PlayerId, handle: &ObjectHandle
         return "Card".into();
     };
     let definition = identified_candidate_object(txn, viewer, id).and_then(|object| {
-        if object.face_down || object.exiled_face_down.is_some() {
+        if object.face_down.is_some() || object.exiled_face_down.is_some() {
             txn.physical_definition(id.card)
                 .ok()
                 .and_then(|card| card.face(object.face()))
@@ -570,7 +570,9 @@ fn trigger_candidate_source(
     // CR 113.7a, 603.10a: a departed permanent's trigger can still name
     // the public occurrence that produced it.
     let public_permanent = |facts: &ObjectBefore| {
-        facts.zone == Zone::Battlefield && !facts.face_down && facts.exiled_face_down.is_none()
+        facts.zone == Zone::Battlefield
+            && facts.face_down.is_none()
+            && facts.exiled_face_down.is_none()
     };
     if let Some((grant, index)) = trigger.ability.emblem_origin(txn) {
         return emblem_description(txn, grant, index);
@@ -822,9 +824,13 @@ fn candidate_label(
                 source = describe(card, DecisionSourceKind::Spell, None);
                 "Cast face down".into()
             }
-            Action::TurnFaceUp { object } => {
+            Action::TurnFaceUp { object, route } => {
                 source = describe(object, DecisionSourceKind::Spell, None);
-                "Turn face up".into()
+                match route {
+                    FaceUpRoute::Morph => "Turn face up",
+                    FaceUpRoute::ManaCost => "Turn face up for its mana cost",
+                }
+                .into()
             }
             // CR 702.62a, 702.143a: only the acting seat sees the hand action.
             Action::ExileFromHand { card } => {
@@ -1143,6 +1149,9 @@ fn frame_context(
         (Frame::ResolutionPayment { frame, .. } | Frame::ResolutionChoice { frame, .. }, _) => {
             txn.entry(frame.stack_id).ok()?
         }
+        // CR 116.2b: a special action uses no stack, so no spell on it is
+        // its source.
+        (Frame::SpecialAction { .. }, _) => return None,
         (
             _,
             Reason::ManaCostChoices

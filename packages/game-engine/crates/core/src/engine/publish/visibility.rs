@@ -1456,9 +1456,12 @@ fn object_identity_visible(txn: &RulesTxn, viewer: PlayerId, object: &Object) ->
     }
     // CR 708.5, 708.9: only the controller may look at a face-down spell
     // or permanent during the game. All face-down cards are revealed at its end.
-    !object.face_down
+    // CR 701.40b: a manifested permanent turned face up for its mana cost
+    // is shown to every player as it is paid, nested mana abilities included.
+    object.face_down.is_none()
         || (viewer == object.controller && txn.is_live(viewer))
         || matches!(txn.state.rules.frame, Frame::Finished { .. })
+        || face_down::turning_face_up(&txn.state.rules) == Some(object.id)
 }
 
 #[derive(Clone, Eq, PartialEq, Ord, PartialOrd, Serialize)]
@@ -1702,7 +1705,7 @@ fn project_visible_object<H: Clone + Ord, E>(
     let identified = txn.object_identity_visible(viewer, object);
     // CR 607.2a, 406.3: a face-up exiled card names the permanent it is
     // linked to; a face-down or unidentified row leaks nothing.
-    let exiled_by = if object.zone == Zone::Exile && !object.face_down && identified {
+    let exiled_by = if object.zone == Zone::Exile && object.face_down.is_none() && identified {
         txn.readable_link_source(object.id)
             .map(&handle)
             .transpose()?
@@ -1712,7 +1715,7 @@ fn project_visible_object<H: Clone + Ord, E>(
     Ok(VisibleObject {
         entry_selection: object.entry_selection,
         faces: faces.filter(|_| identified),
-        face_down: object.face_down,
+        face_down: object.face_down.is_some(),
         exiled_by,
         exile_permission: visible_exile_permission(object),
         phased_out: object.phased_out.is_some(),
@@ -1812,7 +1815,7 @@ fn object_core(
         // current public incarnation and the same ability layers for every seat.
         let mana_template = match &token.spec {
             super::super::tokens::TokenTemplate::Predefined { kind }
-                if object.present_on_battlefield() && !object.face_down =>
+                if object.present_on_battlefield() && object.face_down.is_none() =>
             {
                 let abilities = kind.printed_abilities();
                 (!abilities.mana_abilities.is_empty()
@@ -1827,7 +1830,7 @@ fn object_core(
             keywords: token.definition.keywords.clone(),
             mana_template,
             // CR 708.2: a face-down token shows no printing.
-            creator_oracle_id: if object.face_down {
+            creator_oracle_id: if object.face_down.is_some() {
                 None
             } else {
                 txn.token_creator_oracle_id(token)?
@@ -1912,7 +1915,7 @@ fn object_core(
         // CR 708.2, 702.26b, 613.1f: a face-down, phased-out or ability-less
         // permanent shows no printed static line.
         statics: if object.present_on_battlefield()
-            && !object.face_down
+            && object.face_down.is_none()
             && !txn.printed_abilities_lost_with_sources(object.id, static_sources)?
         {
             static_rows(definition)
@@ -2353,6 +2356,13 @@ fn publish_full(
     let rules = &_txn.state.rules;
     let dirty = previous.as_ref().map(|old| {
         let mut dirty = rules.objects.changed_cards(&old.rules.objects);
+        // CR 701.40b: a manifested permanent's identity is shown while its
+        // mana cost is paid to turn it face up.
+        dirty.extend(
+            [rules, &old.rules]
+                .into_iter()
+                .filter_map(|rules| face_down::turning_face_up(rules).map(|id| id.card)),
+        );
         // CR 613.2a: a copy effect that begins or ends changes its target's
         // copiable values, its static abilities included, while the object
         // itself is unchanged.

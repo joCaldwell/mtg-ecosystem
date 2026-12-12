@@ -255,8 +255,9 @@ fn viewer_candidate(
                 Action::CastFaceDown { card } => Action::CastFaceDown {
                     card: handle(card)?,
                 },
-                Action::TurnFaceUp { object } => Action::TurnFaceUp {
+                Action::TurnFaceUp { object, route } => Action::TurnFaceUp {
                     object: handle(object)?,
+                    route,
                 },
                 Action::ExileFromHand { card } => Action::ExileFromHand {
                     card: handle(card)?,

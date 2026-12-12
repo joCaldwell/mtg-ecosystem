@@ -571,7 +571,7 @@ fn effective_copy<'a>(txn: &'a RulesTxn, object: &'a Object) -> Option<&'a Copie
         .or(object.copy.as_ref())
 }
 fn gained_abilities<'a>(txn: &'a RulesTxn, object: &'a Object) -> &'a [AbilityKey] {
-    if object.face_down {
+    if object.face_down.is_some() {
         return &[];
     }
     let copy = txn.effective_copy(object).or_else(|| {
@@ -594,7 +594,7 @@ fn fact_key(txn: &RulesTxn, fact: &ObjectBefore) -> Result<Option<ValuesKey>, St
         .copiable_values(CopiableView::Fact {
             source: fact.object,
             transforms: fact.transforms,
-            face_down: fact.face_down,
+            face_down: fact.face_down.is_some(),
             copy: fact.copy.as_ref(),
         })?
         .key)
@@ -716,7 +716,7 @@ fn copiable_values<'txn: 'c, 'c>(
             (
                 id.card,
                 live.face(),
-                live.face_down,
+                live.face_down.is_some(),
                 live.zone != Zone::Stack,
                 txn.effective_copy(live),
             )
@@ -852,7 +852,7 @@ fn copiable_definition(
 ///
 /// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 fn object_names<'txn>(txn: &'txn RulesTxn, object: &Object) -> Result<Vec<&'txn str>, String> {
-    if object.face_down || object.exiled_face_down.is_some() {
+    if object.face_down.is_some() || object.exiled_face_down.is_some() {
         return Ok(vec![]);
     }
     let card = definition(txn, object.id.card)?;
@@ -887,7 +887,7 @@ fn copiable_characteristics<'txn>(
     let mut characteristics = values.characteristics()?;
     // CR 202.3b, 712.6d: a copy of a transforming card's back face has mana
     // value 0; only that back face carries its front face's mana value.
-    if !object.face_down
+    if object.face_down.is_none()
         && matches!(txn.effective_copy(object), Some(CopiedValues::Card { .. }))
         && characteristics.front_face_mana_value.is_some()
     {
@@ -1010,7 +1010,7 @@ fn fact_definition<'txn>(
         CopiableView::Fact {
             source: fact.object,
             transforms: fact.transforms,
-            face_down: fact.face_down,
+            face_down: fact.face_down.is_some(),
             copy: fact.copy.as_ref(),
         },
     )?
