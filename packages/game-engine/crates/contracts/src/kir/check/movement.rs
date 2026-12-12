@@ -117,7 +117,7 @@ fn pred_names(pred: &Pred, named: Ref) -> bool {
         | Atom::Designated { .. }
         | Atom::Tapped
         | Atom::Untapped
-        | Atom::Attacking
+        | Atom::Attacking { .. }
         | Atom::Unblocked
         | Atom::Blocking
         | Atom::Token

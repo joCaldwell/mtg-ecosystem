@@ -331,12 +331,20 @@ fn damage_fact_matches(
         Atom::Designated { designation } => fact.effective_designations.has(*designation),
         Atom::Tapped => fact.tapped,
         Atom::Untapped => !fact.tapped,
-        Atom::Attacking => txn
-            .state
-            .rules
-            .combat
-            .iter()
-            .any(|attack| same_incarnation(attack.attacker, fact.object)),
+        Atom::Attacking { defender } => {
+            crate::query::attacking_matches(
+                Some(
+                    txn.state
+                        .rules
+                        .combat
+                        .iter()
+                        .find(|attack| same_incarnation(attack.attacker, fact.object))
+                        .map(Attacker::attacked),
+                ),
+                defender.as_ref(),
+                you,
+            ) == crate::query::Tri::Yes
+        }
         Atom::Unblocked => {
             txn.unblocked_attacker(|attacker| same_incarnation(attacker, fact.object))
         }

@@ -953,10 +953,11 @@ fn facts_pred(filter: &Pred, depth: usize, subject: Subject) -> bool {
             } if subject == Subject::Departure => true,
             // The frozen departure domain is limited to characteristics.
             _ if subject == Subject::Departure => false,
+            atom if atom.unreadable_attack() => false,
             Atom::Designated { .. }
             | Atom::Tapped
             | Atom::Untapped
-            | Atom::Attacking
+            | Atom::Attacking { .. }
             | Atom::Unblocked
             | Atom::Blocking
             | Atom::Token
@@ -1006,7 +1007,7 @@ fn facts_pred(filter: &Pred, depth: usize, subject: Subject) -> bool {
 pub(crate) fn object_facts_pred(filter: &Pred) -> bool {
     fn combat(filter: &Pred) -> bool {
         filter.0.iter().any(|atom| match atom {
-            Atom::Attacking | Atom::Unblocked | Atom::Blocking => true,
+            Atom::Attacking { .. } | Atom::Unblocked | Atom::Blocking => true,
             Atom::AnyOf { alternatives } => alternatives.iter().any(combat),
             _ => false,
         })
