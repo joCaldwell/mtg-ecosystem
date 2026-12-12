@@ -311,12 +311,12 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(super) fn cast_spending_prevents_countering(
+    pub(super) fn cast_spending_riders(
         &self,
         stack: &StackInstance,
         cast: &Casting,
-    ) -> Result<bool, String> {
-        cast_spending_prevents_countering(self, stack, cast)
+    ) -> Result<SpentRiders, String> {
+        cast_spending_riders(self, stack, cast)
     }
 
     // CR 601.2i: announce the cast once all payments settle. The caller
@@ -327,9 +327,9 @@ impl RulesTxn {
         &mut self,
         stack: &StackInstance,
         cast: &Casting,
-        uncounterable: bool,
+        riders: SpentRiders,
     ) -> Result<(), String> {
-        finish_paid_cast(self, stack, cast, uncounterable)
+        finish_paid_cast(self, stack, cast, riders)
     }
 }
 
@@ -1039,30 +1039,56 @@ fn stack_spell_payment(
         subjects,
     )))
 }
-fn cast_spending_prevents_countering(
+/// CR 106.6: what the units spent on a cast spell do to it.
+#[derive(Default)]
+pub(super) struct SpentRiders {
+    /// CR 101.2: the spell can't be countered.
+    pub(super) uncounterable: bool,
+    /// CR 106.6a: each entry-counter rider, once per unit spent.
+    pub(super) entry_counters: Vec<ManaEntryCounters>,
+}
+
+fn cast_spending_riders(
     txn: &RulesTxn,
     stack: &StackInstance,
     cast: &Casting,
-) -> Result<bool, String> {
-    Ok(match txn.announced_mana_use(stack)? {
-        ManaUse::Spell { spell, .. } => cast
-            .spending_restricted
-            .iter()
-            .any(|unit| unit.restriction.prevents_countering(&spell)),
-        _ => false,
-    })
+) -> Result<SpentRiders, String> {
+    if !stack.kind.is_spell() {
+        return Ok(SpentRiders::default());
+    }
+    let ManaUse::Spell { spell, .. } = txn.announced_mana_use(stack)? else {
+        return Ok(SpentRiders::default());
+    };
+    // CR 903.3d: casting a commander is a spell that is a commander; "your"
+    // commander is one its caster owns.
+    let commander = txn
+        .state
+        .rules
+        .commanders
+        .history(stack.source_id()?.card)
+        .is_some_and(|history| history.owner == stack.controller);
+    let mut riders = SpentRiders::default();
+    for unit in &cast.spending_restricted {
+        riders.uncounterable |= unit.restriction.prevents_countering(&spell);
+        if let Some((kind, amount)) = unit.restriction.entry_counters(&spell, commander) {
+            riders.entry_counters.push(ManaEntryCounters {
+                kind: kind.clone(),
+                amount: amount.clone(),
+                units: unit.amount.clone(),
+            });
+        }
+    }
+    Ok(riders)
 }
 fn finish_paid_cast(
     txn: &mut RulesTxn,
     stack: &StackInstance,
     cast: &Casting,
-    uncounterable: bool,
+    riders: SpentRiders,
 ) -> Result<(), String> {
-    txn.rules_mut()
-        .stack
-        .last_mut()
-        .ok_or("missing stack")?
-        .mana_uncounterable = uncounterable;
+    let entry = txn.rules_mut().stack.last_mut().ok_or("missing stack")?;
+    entry.mana_uncounterable = riders.uncounterable;
+    entry.mana_entry_counters = riders.entry_counters;
     txn.record_event(Event::SpellCast { stack_id: stack.id })?;
     txn.finish_target_triggers(stack.id)?;
     txn.record_cast_history(

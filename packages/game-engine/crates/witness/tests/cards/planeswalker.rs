@@ -4,7 +4,7 @@ use mtg_core::testkit::*;
 use mtg_witness::{check, exec, record, setup};
 
 pub(super) const JACE: &str = record!("cc2b6e58-2d6f-495e-95f3-9496105c4cba");
-const FREYALISE: &str = record!("659dfdbf-5e9d-4828-a967-348cb3bcf05a");
+pub(crate) const FREYALISE: &str = record!("659dfdbf-5e9d-4828-a967-348cb3bcf05a");
 const CONTENTIOUS_PLAN: &str = record!("2fc6de19-9d04-422b-90bc-eee2f9f8c84c");
 
 fn jace_loyalty(g: &Game, seat: u8) -> Quantity {
