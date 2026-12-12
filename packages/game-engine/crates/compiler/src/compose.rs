@@ -1828,6 +1828,17 @@ fn compose_face(
                             definition.triggered.push(trigger);
                             labels.triggered.push(label);
                         }
+                        // CR 702.127a: only the half bearing the keyword.
+                        [one] if one.keyword == "aftermath" => {
+                            if card_source.layout != FaceLayout::Split
+                                || !spell_kind
+                                || definition.can_cast_from_graveyard()
+                                || text != "Aftermath"
+                            {
+                                return Err(unsupported("keyword", "keyword:aftermath:source"));
+                            }
+                            definition.aftermath = true;
+                        }
                         // CR 702.81a: retrace lets an instant or sorcery be
                         // cast from its owner's graveyard for a land discard.
                         [one] if one.keyword == "retrace" => {

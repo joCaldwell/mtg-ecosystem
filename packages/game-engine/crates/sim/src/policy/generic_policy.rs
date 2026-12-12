@@ -1739,6 +1739,11 @@ impl Strategy<'_> {
         // CR 702.34a, 702.138a: flashback and escape replace the mana
         // cost. Retrace and jump-start add a discard (CR 702.81a, 702.133a).
         let graveyard = o.zone == (Zone::Graveyard { owner: v.viewer });
+        // CR 709.3a: d is the chosen face. An observation alone can
+        // price its printed graveyard route only.
+        if game.is_none() && graveyard && !d.can_cast_from_graveyard() {
+            return None;
+        }
         let alternative_graveyard_mana = graveyard && (d.flashback.is_some() || d.escape.is_some());
         // CR 702.138a: an escape cast exiles other graveyard cards.
         if graveyard
@@ -1791,7 +1796,9 @@ impl Strategy<'_> {
                 .ok(),
             // CR 601.2f: use an engine quote for a graveyard cast with
             // nonmana payments, which the engine checks along with the mana.
-            None if graveyard && (d.flashback.is_none() || !d.graveyard_costs.is_empty()) => {
+            None if graveyard
+                && (d.retrace || d.escape.is_some() || !d.graveyard_costs.is_empty()) =>
+            {
                 return None;
             }
             None if d.static_abilities.iter().any(|a| {
@@ -1812,7 +1819,6 @@ impl Strategy<'_> {
             None => {
                 let mut cost = match (&d.flashback, graveyard) {
                     (Some(flashback), true) => flashback.clone(),
-                    (None, true) => return None,
                     _ => d.characteristics.mana_cost.clone(),
                 };
                 cost.generic.add(&mtg_contracts::x_part(
@@ -2615,10 +2621,6 @@ impl Strategy<'_> {
                 }
                 let d = definition(self.catalog, o.values_oracle_id())?;
                 let transformed_cast = graveyard && d.transformed_cast_cost().is_some();
-                if game.is_none() && graveyard && !d.can_cast_from_graveyard() && !transformed_cast
-                {
-                    continue;
-                }
                 let Some(p) = &d.spell else { continue };
                 let taxed = command
                     && v.commanders.iter().any(|c| {

@@ -24,6 +24,7 @@ static FACE_DOWN: LazyLock<Definition> = LazyLock::new(|| Definition {
     convoke: false,
     improvise: false,
     retrace: false,
+    aftermath: false,
     rebound: None,
     escape: None,
     oracle_id: String::new(),

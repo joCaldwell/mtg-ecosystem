@@ -255,24 +255,15 @@ pub(crate) fn read_card(row: &VerifiedRow) -> Result<CardSource, Failure> {
             let faces = <[SourceFace; 2]>::deserialize(faces)
                 .map_err(|e| invalid("source.card_faces", e.to_string()))?;
             if layout == FaceLayout::Split {
-                // CR 709.5, 702.102, 702.127: each shell needs its own rules.
+                // CR 709.5, 702.102: each shell needs its own rules.
                 if faces
                     .iter()
                     .any(|f| f.type_line.split_whitespace().any(|t| t == "Room"))
                 {
                     return Err(unsupported("source.type_line", "subtype:Room"));
                 }
-                for (printed, reason) in
-                    [("Fuse", "keyword:fuse"), ("Aftermath", "keyword:aftermath")]
-                {
-                    if source
-                        .keywords()
-                        .into_iter()
-                        .flatten()
-                        .any(|k| k == printed)
-                    {
-                        return Err(unsupported("source.keywords", reason));
-                    }
+                if source.keywords().into_iter().flatten().any(|k| k == "Fuse") {
+                    return Err(unsupported("source.keywords", "keyword:fuse"));
                 }
             }
             if source.name != format!("{} // {}", faces[0].name, faces[1].name) {
