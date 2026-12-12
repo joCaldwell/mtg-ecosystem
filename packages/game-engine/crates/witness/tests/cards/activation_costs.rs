@@ -26,6 +26,8 @@ const VIZIER_SANDS: &str = record!("699fc7cf-1ad3-4c32-b3e4-49f9a2da4b26");
 const SHORELINE_RANGER: &str = record!("606fbf99-d3e3-4131-b991-3cb71c003834");
 const CLOUD: &str = record!("8512bd08-ecba-4e0e-b65c-8209764a65e5");
 const FERVENT_CHAMPION: &str = record!("8de50bda-1ef6-4ccf-9efc-fab10b7eb2e5");
+const ELDRAZI_DISPLACER: &str = record!("9b1f552a-bddc-4fcb-ac67-b4a65b2f48ba");
+const ENDBRINGER: &str = record!("db1ea6e0-4076-49dd-92f7-7e6d7eb65a27");
 
 fn act_lock(g: &mut Game, id: u32, ability: u32, target: Option<u32>, cost: &str) {
     let action = Action::ActivateAbility {
@@ -200,4 +202,20 @@ fn battlefield_statics_and_mana_ability_cost_locks() {
     Driver::pick_object(&mut g, tortoise);
     exec(&mut g, "finish_undo; restore");
     check(&g, "mana 0=B:2,C:1");
+}
+
+/// CR 107.4c: {C} in an activation cost takes colorless mana only; Displacer's
+/// exiled creature returns tapped under its owner's control (CR 110.2a).
+#[test]
+fn colorless_activation_costs() {
+    let mut g = setup(
+        &[ELDRAZI_DISPLACER, ENDBRINGER],
+        "0B Eldrazi Displacer; 0B Grizzly Bears; 0B Plains*3; 0B Sol Ring*2; 0B Endbringer; libs Island*4",
+    );
+    exec(
+        &mut g,
+        "act 0; t 1; pay 2,3,4; chk tap 2=n; chk zone 1=B; \
+         act 0; t 1; pay 2,5; settle_stack; chk tap 1=y; \
+         act 7.2; pay 6; settle_stack; chk hand 0=1",
+    );
 }

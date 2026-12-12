@@ -765,9 +765,14 @@ fn commit_entry_group(
         let player = payer.unwrap_or(owner);
         let mut controller = foreign.filter(|p| owner != *p);
         if tapped && host.is_none() && controller.is_none() {
+            // Exile is shared (CR 400.1); a card put from there under its
+            // owner's control enters as its owner's (CR 110.2a).
             if !matches!(txn.current(*object)?.zone, Zone::Library { owner: p } | Zone::Graveyard { owner: p } | Zone::Hand { owner: p } if p == owner)
+                && txn.current(*object)?.zone != Zone::Exile
             {
-                return Err("tapped entry outside owner's library, hand or graveyard".into());
+                return Err(
+                    "tapped entry outside owner's library, hand, graveyard or exile".into(),
+                );
             }
             controller = Some(owner);
         }
