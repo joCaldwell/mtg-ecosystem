@@ -151,6 +151,8 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   const stackSpell = stTable.stack!.cards[0]!;
   assert.equal(stackSpell.id, 's1'); assert.equal(stackSpell.face.name, 'Back Name');
   assert.ok(stackSpell.facts!.includes('Targets: Back Name, a target that is gone, Seat 3'));
+  // The drawer draws an arrow to each live target, at its card or its seat; a gone one has neither.
+  assert.deepEqual(stackSpell.onStack!.targets!.map(t => [t.card ?? null, Boolean(t.seat), Boolean(t.gone)]), [[cmd.handle, true, false], [null, false, true], [null, true, false]]);
   assert.ok(stackSpell.facts!.includes('X = 9007199254740993'));
   assert.ok(stackSpell.facts!.includes('Mana value: 9007199254740995') && stackSpell.facts!.includes('Kicker ×2'));
   assert.ok(stackSpell.facts!.includes('Payment choices: Blue, 2 life'));

@@ -1,0 +1,99 @@
+/* The stack section, pinned at the top of the side drawer (PlayTable). Its
+   rows scroll; the header and the top object never do. */
+.stack {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: .375rem;
+  max-block-size: 70%;
+  min-block-size: 0;
+  padding: .625rem .5rem .5rem;
+  border-block-end: 1px solid var(--game-line);
+}
+.head { display: flex; align-items: center; justify-content: space-between; gap: .5rem; min-block-size: 1.75rem; padding-inline: .5rem; }
+.title { margin: 0; font-size: var(--game-text-md); font-weight: 600; }
+.count { margin-inline-start: .375rem; font-variant-numeric: tabular-nums; }
+
+/* The top object: a card in its controller's colour, its facts beside it. */
+.top { display: flex; align-items: flex-start; gap: .75rem; padding: .375rem .5rem .25rem; }
+.facts { display: grid; gap: .125rem; min-inline-size: 0; padding-block-start: .25rem; font-size: var(--game-text-body); line-height: 1.35; }
+.name { font-size: var(--game-text-md); font-weight: 600; overflow-wrap: anywhere; }
+.controller { display: flex; align-items: center; gap: .375rem; color: var(--game-soft); }
+.dot { inline-size: .5rem; block-size: .5rem; border-radius: 999px; background: var(--game-seat); }
+.target { color: var(--game-text); overflow-wrap: anywhere; }
+.target[data-gone] { color: var(--game-muted); }
+.target[data-gone] .targetName { text-decoration: line-through; }
+.line { color: var(--game-muted); overflow-wrap: anywhere; }
+.hidden { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* An ability's frame: its name, its source's art, its text. */
+.frame {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  gap: .3125rem;
+  padding: .375rem;
+  border-radius: inherit;
+  background: var(--game-raised);
+  overflow: hidden;
+  font-size: .6875rem;
+  line-height: 1.3;
+  text-align: start;
+}
+.frameName { font-size: .6875rem; font-weight: 600; overflow-wrap: anywhere; }
+.frameArt { flex: none; inline-size: 100%; border-radius: .25rem; }
+.frameText { overflow: hidden; color: var(--game-soft); overflow-wrap: anywhere; mask-image: linear-gradient(black 75%, transparent); }
+
+/* Rows, newest first: a seat-colour edge, art, name and a sub-line. Past
+   the section's share they shrink to names only. */
+.rows {
+  --game-row-h: 2.375rem;
+  display: flex;
+  flex-direction: column;
+  gap: .25rem;
+  min-block-size: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.rows[data-compact] { --game-row-h: 1.75rem; }
+.row { position: absolute; inset: 0; display: flex; align-items: center; gap: .5rem; padding-inline: .625rem .5rem; border-radius: inherit; text-align: start; }
+.edge { position: absolute; inset-block: .25rem; inset-inline-start: 0; inline-size: 3px; border-radius: 0 2px 2px 0; background: var(--game-seat); }
+.thumb { flex: none; inline-size: 2.5rem; block-size: 1.75rem; aspect-ratio: auto; border-radius: .25rem; }
+.thumb.round { inline-size: 1.75rem; border-radius: 999px; }
+.rows[data-compact] .thumb { display: none; }
+.rowText { display: grid; min-inline-size: 0; line-height: 1.2; }
+.rowName, .rowSub { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.rowName { font-size: var(--game-text-body); font-weight: 600; }
+.rowSub { color: var(--game-muted); font-size: var(--game-text-small); }
+.rows[data-compact] .rowSub { display: none; }
+
+/* Objects being ordered: dashed rows between "Resolves first" and "Resolves last". */
+.order { display: grid; gap: .25rem; padding: .375rem; border: 1px dashed var(--game-control-line); border-radius: .5rem; }
+.edgeLabel { padding-inline: .25rem; color: var(--game-muted); font-size: var(--game-text-small); font-weight: 600; }
+.orderList { display: grid; gap: .25rem; margin: 0; padding: 0; list-style: none; }
+.orderRow {
+  position: relative;
+  block-size: 2.375rem;
+  border: 1px dashed var(--game-control-line);
+  border-radius: .375rem;
+  background: rgb(255 255 255 / .04);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.orderRow:hover { background: rgb(255 255 255 / .08); }
+.orderRow:focus-visible { outline: 2px solid var(--game-accent); outline-offset: 1px; }
+.orderRow[data-dragging] { z-index: 1; cursor: grabbing; background: var(--game-raised); box-shadow: 0 .375rem 1rem rgb(0 0 0 / .5); }
+
+/* Target arrows over the whole table: 2px in the controller's colour over a
+   5px dark halo, dashed to a gone target. */
+.arrows { position: absolute; inset: 0; z-index: 25; inline-size: 100%; block-size: 100%; overflow: visible; pointer-events: none; animation: fade 160ms ease-out; }
+.arrows path, .arrows rect { fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.halo { stroke: rgb(0 0 0 / .7); stroke-width: 5px; }
+.line, .ring { stroke: var(--game-seat); stroke-width: 2px; }
+.end { fill: var(--game-seat); stroke: rgb(0 0 0 / .7); stroke-width: 1.5px; }
+[data-gone] > .line { stroke-dasharray: 5 4; }
+@keyframes fade { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .arrows { animation: none; } }
