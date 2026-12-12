@@ -474,6 +474,7 @@ fn apply_departure(txn: &mut RulesTxn, player: PlayerId) -> Result<(), String> {
 }
 fn finish_departure(txn: &mut RulesTxn, player: PlayerId) -> Result<(), String> {
     txn.refresh_controllers(player)?;
+    txn.refresh_action_choice()?;
     // A departure can remove a legend or change a controller while choices
     // are pending. Recompute the entire SBA wave; no stale keep survives.
     if let Frame::LegendRule { resume, .. } = &txn.state.rules.frame {

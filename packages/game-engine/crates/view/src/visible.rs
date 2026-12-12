@@ -8,17 +8,20 @@ fn is_zero_quantity(value: &Quantity) -> bool {
 #[serde(deny_unknown_fields)]
 pub struct ObjectDesignations {
     pub monstrous: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ring_bearer: bool,
     pub goaders: Vec<PlayerId>,
 }
 
 impl ObjectDesignations {
     pub fn is_empty(&self) -> bool {
-        !self.monstrous && self.goaders.is_empty()
+        !self.monstrous && !self.ring_bearer && self.goaders.is_empty()
     }
     pub fn has(&self, designation: mtg_contracts::kir::ObjectDesignation) -> bool {
         use mtg_contracts::kir::ObjectDesignation::*;
         match designation {
             Monstrous => self.monstrous,
+            RingBearer => self.ring_bearer,
             Goaded => !self.goaders.is_empty(),
         }
     }
@@ -170,8 +173,7 @@ pub enum VisibleTriggerAbility<O = ObjectHandle, E = EffectHandle> {
     Rule {
         label: String,
     },
-    /// CR 114.4: an emblem's triggered ability, labelled by the line that
-    /// created the emblem.
+    /// CR 114.4: the original emblem ability or its anonymous grant line.
     Emblem {
         label: String,
     },
@@ -265,6 +267,9 @@ pub struct DecisionToken(pub String);
 #[schemars(rename = "VisiblePlayer")]
 #[serde(bound(deserialize = "O: Deserialize<'de>"))]
 pub struct VisiblePlayer<O = ObjectHandle> {
+    /// CR 701.54d: completed temptations, including those without a choice.
+    #[serde(default, skip_serializing_if = "is_zero_quantity")]
+    pub temptations: Quantity,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub monarch: bool,
     /// Public viewer handles, grouped by physical owner (CR406.1–3).
@@ -314,6 +319,7 @@ impl<O> VisiblePlayer<O> {
             exile: self.exile.iter().map(T::from).collect(),
             graveyard: self.graveyard.iter().map(T::from).collect(),
             library_shuffles: self.library_shuffles,
+            temptations: self.temptations,
             poison_counters: self.poison_counters,
             energy_counters: self.energy_counters,
             player: self.player,
@@ -518,10 +524,12 @@ impl<H, E> VisibleObject<H, E> {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VisibleEmblem {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     pub owner: PlayerId,
     /// Oracle identity of the face that created the emblem.
     pub creator: String,
-    /// Printed text of the creating ability, including the emblem's quotes.
+    /// Earned ability text, or the quoted grant for an anonymous emblem.
     pub abilities: Vec<String>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]

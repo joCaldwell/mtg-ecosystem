@@ -319,10 +319,21 @@ impl Walk<'_, '_, '_> {
                 object: Ref::EventObject { role },
                 filter,
             } if let CondCtx::Trigger(read) = self.ctx => {
-                let held = read.binding.departure_facts(*role).map(|facts| {
-                    let facts = self.txn.frozen_event_fact(facts);
-                    query::matches_pred(&facts, read.controller, filter) == Tri::Yes
-                });
+                // CR 109.5, 400.7: "other than this" names the trigger's
+                // source incarnation, even after either has changed zones.
+                let identity = |r: &Ref| (*r == Ref::Source).then_some(read.source);
+                let held = match read.binding.departure_facts(*role) {
+                    Some(facts) => Some(triggers::holds(
+                        filter,
+                        Some(&self.txn.frozen_event_fact(facts)),
+                        read.controller,
+                        facts.object,
+                        &identity,
+                    )),
+                    // CR 701.54d: an action that chose nothing binds no object.
+                    None if !read.binding.binds(*role) => Some(false),
+                    None => None,
+                };
                 self.departure_value(&Bound::Flag, held.map(flag))?;
                 held
             }
@@ -641,14 +652,15 @@ impl Walk<'_, '_, '_> {
                 CondCtx::Resolution { .. },
                 Cond::Satisfies {
                     object: Ref::Source,
-                    ..
+                    filter,
                 },
             ) => {
-                let id = txn.entry(txn.kernel_root()?.stack_id)?.source_id()?;
-                Some(
-                    txn.current(id)
-                        .is_ok_and(|o| o.present_on_battlefield() && o.designations.monstrous),
-                )
+                let entry = txn.entry(txn.kernel_root()?.stack_id)?;
+                Some(txn.current(entry.source_id()?).is_ok_and(|o| {
+                    o.present_on_battlefield()
+                        && query::matches_pred(&txn.object_facts(o), entry.controller, filter)
+                            == Tri::Yes
+                }))
             }
             (CondCtx::Static { source, types }, Cond::Exists { set }) => {
                 Some(txn.static_count(source, set, *types)? > 0)

@@ -691,6 +691,14 @@ impl Checker<'_> {
         {
             return Err(unread("history:bound_player"));
         }
+        if *query == HistoryQuery::temptations()
+            && matches!(
+                self.site,
+                CondSite::Trigger { .. } | CondSite::Resolution { .. } | CondSite::Rule { .. }
+            )
+        {
+            return Ok(());
+        }
         match self.site {
             // CR 611.3a: the controller's own history, read continuously.
             CondSite::Static => require(query.static_read(), "history"),
@@ -820,10 +828,11 @@ fn committed_cast<'a>(
 
 fn departure_role(pattern: &EventPattern, role: super::EventObjectRole) -> Result<(), KirError> {
     require(
-        matches!(
+        (matches!(
             role,
             super::EventObjectRole::Died | super::EventObjectRole::LeftBattlefield
-        ) && pattern.supplies_object(role),
+        ) && pattern.supplies_object(role))
+            || pattern.may_supply_object(role),
         "departure_role",
     )
 }
@@ -927,6 +936,11 @@ fn facts_pred(filter: &Pred, depth: usize, subject: Subject) -> bool {
                         .iter()
                         .all(|p| !p.0.is_empty() && facts_pred(p, depth + 1, subject))
             }
+            // CR 109.5, 400.7: "other than this": identity against the
+            // trigger's source incarnation.
+            Atom::IsNot {
+                object: Ref::Source,
+            } if subject == Subject::Departure => true,
             // The frozen departure domain is limited to characteristics.
             _ if subject == Subject::Departure => false,
             Atom::Designated { .. }

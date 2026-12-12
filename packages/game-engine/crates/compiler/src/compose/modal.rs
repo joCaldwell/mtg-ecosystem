@@ -1,7 +1,7 @@
-//! CR 601.2b–c, 602.2b, 603.3c, 700.2a–d, 608.2c: choose distinct printed
-//! modes before announcing targets. Each choice runs its modes in their
-//! printed order. Spells, activated and triggered abilities share one
-//! declaration; each mode lowers through its block's ordinary lowerer.
+//! CR 601.2b–c, 602.2b, 603.3c, 700.2a–d, 608.2c: choose modes before
+//! announcing targets. Each chosen occurrence runs in printed order.
+//! Spells and abilities share one declaration. Each mode lowers through
+//! its block's ordinary lowerer.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use mtg_contracts::{ConditionalModeCount, ModalCountCondition, ModeCost};
@@ -211,12 +211,16 @@ fn printed<'a>(
         .filter(|labels| labels.len() == len)
         .ok_or_else(|| unsupported_modal("printed_options"))?;
     let segments = site.resolution.segments(site.index)?;
-    if alternate.is_some()
+    if (alternate.is_some() || repeat)
         && !segments.iter().any(|(fields, start, end)| {
             fields.as_slice() == ["/effects/0"] && (*start, *end) == (0, first.len())
         })
     {
-        return Err(unsupported_modal("conditional-count-header"));
+        return Err(unsupported_modal(if repeat {
+            "printed_repeat"
+        } else {
+            "conditional-count-header"
+        }));
     }
     for (index, (bullet, option)) in labels.iter().zip(options).enumerate() {
         // CR 207.2c–d: ability words and flavor words have no rules meaning.

@@ -40,6 +40,12 @@ fn scalar_payment(
 }
 
 impl RulesTxn {
+    /// CR 608.2d, 800.4a: a departure can change the entire mandatory domain.
+    #[inline]
+    pub(in crate::engine) fn refresh_action_choice(&mut self) -> Result<(), String> {
+        refresh_action_choice(self)
+    }
+
     /// CR 118.12. The pending choice stays installed through this one debit.
     #[inline]
     pub(in crate::engine) fn accepted_counter_payment(
@@ -277,6 +283,7 @@ fn validate_kernel_task(txn: &RulesTxn, task: &Task, depth: usize) -> Result<(),
         {
             Ok(())
         }
+        (Stage::FinishPlayerAction { .. }, Node::Perform { .. }) => task.completion(txn).map(drop),
         (Stage::FinishAction { binding }, Node::Perform { .. }) => {
             // The action itself may already have changed the participant's
             // counters and characteristics. Authenticate the original actor
@@ -470,6 +477,15 @@ fn validate_kernel_task(txn: &RulesTxn, task: &Task, depth: usize) -> Result<(),
                 return Err("kernel choice differs from its chooser".into());
             }
             let permitted = txn.control_objects(task, from)?;
+            if choosing_for_action(txn, task)?
+                && (*minimum != 1
+                    || *maximum != 1
+                    || !selected.is_empty()
+                    || remaining.len() != permitted.len()
+                    || permitted.iter().any(|id| !remaining.contains(id)))
+            {
+                return Err("mandatory choice differs from its current domain".into());
+            }
             if matches!(from, SetExpr::Union { .. }) {
                 if *minimum != 0
                     || *maximum != remaining.len()
@@ -582,6 +598,26 @@ fn validate_kernel_task(txn: &RulesTxn, task: &Task, depth: usize) -> Result<(),
     }
 }
 
+fn choosing_for_action(txn: &RulesTxn, task: &Task) -> Result<bool, String> {
+    Ok(
+        matches!(txn.saved_frame(task.resume)?, Frame::Kernel { task: parent }
+        if matches!(parent.stage, Stage::FinishPlayerAction { .. })),
+    )
+}
+
+fn refresh_action_choice(txn: &mut RulesTxn) -> Result<(), String> {
+    let Frame::Kernel { task } = &txn.state.rules.frame else {
+        return Ok(());
+    };
+    if !matches!(task.stage, Stage::Ask(AskKind::Pick { .. })) || !choosing_for_action(txn, task)? {
+        return Ok(());
+    }
+    let mut task = task.as_ref().clone();
+    txn.rules_mut().pending = None;
+    task.stage = Stage::Run;
+    step_kernel_task(txn, task)
+}
+
 /// CR 608.2d: rederive the exact public pick, including order and
 /// the live chooser. A lone result would already have been bound.
 pub(super) fn current_pick(txn: &RulesTxn, task: &Task, node: &Node) -> Result<bool, String> {
@@ -625,7 +661,12 @@ fn ordered(
 fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
     let (node, block) = txn.node_at(&task)?;
     let node = node.clone();
-    if task.pending_action().is_some() {
+    if task.pending_action().is_some() || matches!(task.stage, Stage::FinishPlayerAction { .. }) {
+        if matches!(task.stage, Stage::FinishPlayerAction { .. })
+            && !txn.is_live(txn.entry(txn.kernel_root()?.stack_id)?.controller)
+        {
+            return txn.return_kernel(task.resume);
+        }
         let completion = Box::new(task.completion(txn)?);
         let actual = txn.commit(
             ProposedEvent::CompleteAction { completion },
@@ -1006,6 +1047,7 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
             }
             Stage::Run
             | Stage::FinishAction { .. }
+            | Stage::FinishPlayerAction { .. }
             | Stage::AwaitProcedure
             | Stage::Step(_)
             | Stage::Repeat { .. }
@@ -1022,12 +1064,23 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
         return Ok(());
     }
     match &node {
-        Node::Perform { actor, .. } => {
-            let binding = Box::new(task.participant(txn)?);
-            let mut body = task
-                .child(0)
-                .with_player(*actor, binding.participant.controller)?;
-            task.stage = Stage::FinishAction { binding };
+        Node::Perform {
+            actor, participant, ..
+        } => {
+            let (player, finish) = if matches!(participant, Ref::Controller { .. }) {
+                (
+                    txn.entry(txn.kernel_root()?.stack_id)?.controller,
+                    Stage::FinishPlayerAction { chosen: None },
+                )
+            } else {
+                let binding = Box::new(task.participant(txn)?);
+                (
+                    binding.participant.controller,
+                    Stage::FinishAction { binding },
+                )
+            };
+            let mut body = task.child(0).with_player(*actor, player)?;
+            task.stage = finish;
             body.resume = txn.save_frame(Frame::Kernel {
                 task: Box::new(task),
             });
@@ -1162,6 +1215,9 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
                 won: call.map(|call| call == landed),
             };
             txn.record_coin_flip(player, flip.public())?;
+            if node.called_choice() && !task.path.is_empty() {
+                evaluated::record_number(txn, &task, flip.reading())?;
+            }
             let mut child = task.child(0);
             child.bindings.insert(*var, Binding::Coin(flip));
             txn.install_kernel(child);
@@ -1272,6 +1328,9 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
                 };
                 (player, txn.control_objects(&task, from)?)
             };
+            if objects.is_empty() && choosing_for_action(txn, &task)? {
+                return txn.return_kernel(task.resume);
+            }
             if !matches!(from, SetExpr::Revealed { .. }) {
                 objects = ordered(txn, player, objects)?;
             }
@@ -1541,7 +1600,23 @@ fn repeat_after(
     let mut reader = task.child(0);
     reader.iterations.push(iteration);
     reader.path.push(steps.len() as u32);
-    if more == Some(0) || !txn.condition(&reader, again)? {
+    // CR 800.4a: if the flipper left, this pass produced no result.
+    // Never continue on an earlier pass's win or invent a terminal loss.
+    let flipper = node.repeated_flipper();
+    let missing = if let Some(player) = flipper
+        && txn.read_step_result(&reader, 0)?.is_none()
+    {
+        if txn.chooser(&task, player)?.is_some() {
+            return Err("missing called flip for a live player".into());
+        }
+        true
+    } else {
+        false
+    };
+    if more == Some(0) || missing || !txn.condition(&reader, again)? {
+        if flipper.is_some() && !task.path.is_empty() {
+            evaluated::record_number(txn, &task, Quantity::from_u64(iteration.into()))?;
+        }
         return txn.return_kernel(task.resume);
     }
     let next = iteration + 1;
@@ -1755,6 +1830,15 @@ fn choose_next(
     {
         if remaining.len() + selected.len() == minimum {
             selected.extend(remaining.into_iter().rev());
+        }
+        // CR 701.54d: save the selection even when the designation already holds.
+        if let Frame::Kernel { task: parent } = txn.saved_frame_mut(task.resume)?
+            && let Stage::FinishPlayerAction { chosen } = &mut parent.stage
+        {
+            let [object] = selected.as_slice() else {
+                return Err("missing mandatory selection".into());
+            };
+            *chosen = Some(*object);
         }
         let mut child = task.child(0);
         // CR 701.20a, 701.20e: a choice among inspected cards keeps

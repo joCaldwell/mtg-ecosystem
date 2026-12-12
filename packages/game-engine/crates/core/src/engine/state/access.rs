@@ -229,6 +229,13 @@ fn program_for<'a>(
         let ability = txn.emblem_trigger(*emblem, *index)?;
         return selected(&ability.program, ability.modal.as_ref(), stack.mode_mask);
     }
+    if let StackKind::Triggered {
+        ability: EffectiveTriggerAbility::Followup { creator },
+        ..
+    } = stack.kind
+    {
+        return Ok(txn.resolution_trigger_program(creator)?);
+    }
     if stack.kind.is_spell() {
         return Ok(spell_program(
             txn.stack_definition(stack)?,
