@@ -1043,7 +1043,16 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
     {
         return cell("activated", "equip");
     }
-    if !a.cost.validate_terms(a.functioning_zone, false) {
+    if !a.cost.validate_terms(a.functioning_zone, false)
+        || a.cost
+            .has_source_object_cost(ChosenCostAction::EXILE_FROM_BATTLEFIELD)
+            && (a.x_mana != 0
+                || !a.hybrid_mana.is_empty()
+                || !a.cost_changes.is_empty()
+                || a.modal.is_some()
+                || a.restriction.is_some()
+                || a.keyword.is_some())
+    {
         return cell("cost", "activation_terms");
     }
     if a.cost.chosen_counter_removal().is_some()
