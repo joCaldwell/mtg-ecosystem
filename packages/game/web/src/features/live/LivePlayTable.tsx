@@ -561,7 +561,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   });
   const shape = asked?.shape.shape === 'pay' ? asked.shape : null;
   const produce = shape?.step.step === 'produce' ? shape.step : null;
-  const ready = current && !running;
+  // An answer in flight holds the table until core's next decision arrives.
+  const ready = current && !running && !inFlight;
   const nameOf = (id: string) => cardAt(id)?.face.name ?? 'source';
   const available = useMemo(() => new Map(sources?.map(s => [s.handle, productions(s, nameOf(s.handle))] as const)), [sources]);
   const offeredAs = (steps: readonly PlannedMana[]) => steps.flatMap(step => available.get(step.source)?.filter(p =>
@@ -571,9 +572,9 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const [edit, setEdit] = useState<{ key: string; picks: Production[] | null; chooser: string | null; from?: string } | null>(null);
   // Lands staged by hand stay staged across a tap reservation's new decision,
   // less any source the reservation took.
-  const carryKey = payStack && produce ? `taps:${payStack}` : null;
-  if (edit?.from && edit.key === carryKey && identity && identity !== edit.from)
-    setEdit({ key: identity, picks: edit.picks?.filter(p => available.has(p.plan.source)) ?? null, chooser: null });
+  const carryKey = payStack && produce ? `taps:${payStack}:${payResolving}` : null;
+  if (edit?.from && identity && identity !== edit.from)
+    setEdit(edit.key === carryKey ? { key: identity, picks: edit.picks?.filter(p => available.has(p.plan.source)) ?? null, chooser: null } : null);
   const edited = edit?.key === identity || (!!carryKey && edit?.key === carryKey) ? edit : null;
   const manual = edited?.picks ?? [];
   const chooser = edited?.chooser;
@@ -806,7 +807,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     canAct: (seat) => seat === own,
     // Live cards move only by core's answers: no manual edit.
     activate: () => true,
-    menu: ({ id, ids }) => {
+    menu: ({ id, ids, group }) => {
       // Right-click lists what core offers on the card, as its hover list
       // does: the playtester's card menu, limited to the legal choices.
       if (!declaring) {
@@ -814,6 +815,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
         if (sources) return current && !insufficient ? [
           ...available.has(id) ? [{ id: 'mana', label: 'Choose mana', onSelect: () => chooseSource(id, true) }] : [],
           ...tapPayers.has(id) || tapReserved.has(id) ? [{ id: 'tap', label: tapReserved.has(id) ? `Undo ${alternative ?? 'tap'}` : alternative ?? 'Tap', onSelect: () => tapFor(id) }] : [],
+          // A stack's face is a free copy; a reserved copy under it is taken back here.
+          ...((held) => held && !tapReserved.has(id) ? [{ id: 'untap', label: `Undo ${alternative ?? 'tap'}`, onSelect: () => tapFor(held) }] : [])(group.find((g) => tapReserved.has(g))),
         ] : [];
         if (!current || !pick || !asked) return [];
         const here = [...new Map(offered(id).map((option) => [option.index, option])).values()];
