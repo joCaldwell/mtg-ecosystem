@@ -441,6 +441,7 @@ test('a library search opens its cards in the library panel to choose from', asy
   const proof = await host(page, 'search');
   const cards = page.getByRole('region', { name: 'Your library', exact: true }).getByRole('listitem');
   await expect(cards).toHaveCount(6);
+  await expect(page.getByRole('button', { name: 'Find nothing', exact: true })).toBeEnabled();
   await cards.nth(1).click();
   await expect(cards.nth(1)).toHaveAttribute('aria-selected', 'true');
   await page.getByRole('button', { name: 'Find', exact: true }).click();

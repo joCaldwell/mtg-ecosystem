@@ -67,3 +67,7 @@
 .taps { display: inline-flex; gap: 2px; margin-inline-end: 6px; vertical-align: -3px; }
 .room { display: contents; }
 .room > * { visibility: hidden; }
+/* A commit whose label switches: both share one cell, so it keeps the wider's room. */
+.labels { display: inline-grid; justify-items: center; }
+.labels > * { grid-area: 1 / 1; }
+.labels > [aria-hidden] { visibility: hidden; }
