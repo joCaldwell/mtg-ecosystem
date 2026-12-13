@@ -99,12 +99,17 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
     try { void Promise.resolve(options.diagnostic?.(event)).catch(() => {}); } catch { /* observations cannot affect operations */ }
   };
   type Context = Omit<Extract<GameDiagnosticEvent, { source: "coordinator" }>, "source" | "cause">;
-  async function call<T>(work: (signal: AbortSignal) => Promise<T>, deadline = timeout, context?: Context): Promise<T> {
+  async function call<T>(work: (signal: AbortSignal) => Promise<T>, deadline = timeout, context?: Context, caller?: AbortSignal): Promise<T> {
+    if (caller?.aborted) throw new Error("Native game operation unavailable");
     const controller = new AbortController();
-    let handle: ReturnType<typeof setTimeout> | undefined, expired = false;
+    let handle: ReturnType<typeof setTimeout> | undefined, expired = false, onCancel: (() => void) | undefined;
     if (context?.stage === "stop") diagnostic({ source: "coordinator", ...context, cause: "started" });
     try {
       const result = await Promise.race([work(controller.signal), new Promise<never>((_, reject) => {
+        if (caller) {
+          onCancel = () => { controller.abort(); reject(new Error("Native game operation unavailable")); };
+          caller.addEventListener("abort", onCancel, { once: true });
+        }
         // Measure at the existing arm point, AFTER work invocation. Clock
         // failures cannot change timer ordering, the delay or abort behavior.
         const stamp = () => { try { return performance.now(); } catch { return NaN; } };
@@ -124,11 +129,14 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
     } catch (error) {
       if (context && !expired) diagnostic({ source: "coordinator", ...context, cause: "adapter_failure" });
       throw error;
-    } finally { clearTimeout(handle); }
+    } finally {
+      clearTimeout(handle);
+      if (onCancel) caller?.removeEventListener("abort", onCancel);
+    }
   }
   /** `fill`: precons are a launch's raw lists, whose unplayable cards the
    * host replaces; a game's recorded decks are already filled. */
-  async function check(decks: readonly SeatDeck[], server: string | undefined, fill: boolean, useCache = false): Promise<{ admission: GameAdmission; decks?: GameCards[] }> {
+  async function check(decks: readonly SeatDeck[], server: string | undefined, fill: boolean, useCache = false, caller?: AbortSignal): Promise<{ admission: GameAdmission; decks?: GameCards[] }> {
     const native = adapterFor({ server });
     if (!native) return { admission: unavailable(server ? "native_unavailable" : "native_unconfigured") };
     if (!validIdentity(native.identity)) return { admission: unavailable("identity_mismatch") };
@@ -147,7 +155,7 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
     if (calls >= 4) return { admission: unavailable("native_unavailable") };
     admissionCalls.set(native, calls + 1);
     try {
-      const answer = await call(signal => native.admit(structuredClone(request), signal));
+      const answer = await call(signal => native.admit(structuredClone(request), signal), timeout, undefined, caller);
       if (answer.state === "supported") {
         if (!validIdentity(answer.identity) || !sameIdentity(answer.identity, native.identity) || !Array.isArray(answer.decks) || answer.decks.length !== 4) return { admission: unavailable("identity_mismatch") };
         // Construct an allowlist: adapter fields and credentials never enter JSON.
@@ -180,10 +188,12 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
       if (left > 0) admissionCalls.set(native, left); else admissionCalls.delete(native);
     }
   }
-  async function admission(actor: Actor, seats: readonly SeatChoice[], server?: string): Promise<GameAdmission> {
+  async function admission(actor: Actor, seats: readonly SeatChoice[], server?: string, signal?: AbortSignal): Promise<GameAdmission> {
     const decks = await sql(() => transaction( () => { owns(actor, server); return seatDecks(actor, seats); }));
     if ("state" in decks) return decks;
-    const result = await check(decks, server, true);
+    if (signal?.aborted) return unavailable("native_unavailable");
+    const result = await check(decks, server, true, false, signal);
+    if (signal?.aborted) return result.admission;
     return sql(() => {
       const latest = seatDecks(actor, seats);
       return "state" in latest ? latest : result.admission;

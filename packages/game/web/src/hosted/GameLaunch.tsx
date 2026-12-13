@@ -6,7 +6,7 @@ import styles from "./GameLaunch.module.css";
 import { openGame } from "../../../shared/open-game.ts";
 import { admissionMessage, refusalMessage } from "./admission.ts";
 
-const ADMISSION_DEBOUNCE_MS = 150;
+const ADMISSION_DEBOUNCE_MS = 250;
 const CHECK_FAILED = "Couldn't check these decks. Check your connection and try again.";
 
 /** Automatically checks deck/server compatibility after a short debounce;

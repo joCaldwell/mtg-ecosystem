@@ -75,7 +75,13 @@ export async function handleGameRequest(games: ReturnType<typeof createGameCoord
   };
   const body = req.method === "POST" ? await readJson(req) : {};
   const match = url.pathname.match(/^\/api\/games\/([a-f0-9]{32})(\/(resume|seat|end))?$/);
-  if (req.method === "POST" && url.pathname === "/api/games/admission") return json(200, { admission: await games.admission(actor, seats(body.seats), server(body.server_id)) });
+  if (req.method === "POST" && url.pathname === "/api/games/admission") {
+    const gone = new AbortController();
+    res.once("close", () => { if (!res.writableFinished) gone.abort(); });
+    const admission = await games.admission(actor, seats(body.seats), server(body.server_id), gone.signal);
+    if (!gone.signal.aborted) json(200, { admission });
+    return;
+  }
   if (req.method === "POST" && url.pathname === "/api/games") return sendJson(200, await games.launch(actor, seats(body.seats), body.request_id, server(body.server_id)));
   if (req.method === "GET" && url.pathname === "/api/games/precons") return json(200, { precons: await games.precons() });
   // The deck builder's "playable now" marks: the list (revalidated by its
