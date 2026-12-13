@@ -333,9 +333,6 @@ pub struct ObjectBefore {
     /// CR 702.26: `Object::phased_out` as last known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub phased_out: Option<PhaseReturn>,
-    /// CR 702.75: `Object::hideaway` as last known.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub hideaway: Option<Box<HideawayLink>>,
     /// CR 406.3: `Object::exiled_face_down` as last known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exiled_face_down: Option<FaceDownExile>,
@@ -408,7 +405,6 @@ impl ObjectBefore {
             attached_to,
             attachment_timestamp,
             phased_out,
-            hideaway,
             exiled_face_down,
             exile_permission,
             object,
@@ -426,7 +422,6 @@ impl ObjectBefore {
             designations,
             entry_selection,
             completion_costs,
-            hideaway,
             exiled_face_down,
             phased_out,
             attached_to,
@@ -650,6 +645,8 @@ pub(super) struct EntryOverride<'a> {
     pub(super) attacking: Option<EntryAttack>,
     /// CR 701.40a: the entrant is manifested, entering face down.
     pub(super) manifested: bool,
+    /// CR 406.3: a card exiled face down, and who may look at it.
+    pub(super) exiled_face_down: Option<FaceDownExile>,
 }
 
 type EntryOverrides<'a> = &'a [(ObjectId, EntryOverride<'a>)];

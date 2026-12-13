@@ -218,7 +218,6 @@ fn object_before(txn: &RulesTxn, object: ObjectId) -> Result<ObjectBefore, Strin
         attached_to: o.attached_to,
         attachment_timestamp: o.attachment_timestamp,
         phased_out: o.phased_out,
-        hideaway: o.hideaway.clone(),
         exiled_face_down: o.exiled_face_down,
         exile_permission: o.exile_permission,
         object,

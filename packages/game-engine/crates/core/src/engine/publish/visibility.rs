@@ -1517,7 +1517,6 @@ pub(in crate::engine) fn reserve_battlefield_arrivals(
                         (handle, |key: EffectKey| {
                             txn.effect_handle_id(viewer, &key).cloned()
                         }),
-                        |prior| ArrivalHandle::Known(prior.clone()),
                     )?;
                     let key = serde_json::to_vec(&row).map_err(|e| e.to_string())?;
                     Ok(((rank, key), id))
@@ -1565,7 +1564,6 @@ where
             |id| txn.object_handle_id(viewer, id).map(H::from),
             |key: EffectKey| txn.effect_handle_id(viewer, &key).map(E::from),
         ),
-        |handle| H::from(handle),
     )
 }
 
@@ -1579,7 +1577,6 @@ fn project_visible_object<H: Clone + Ord, E>(
         impl Fn(ObjectId) -> Result<H, String>,
         impl Fn(EffectKey) -> Result<E, String>,
     ),
-    prior_handle: impl Fn(&HandleId<b'o'>) -> H,
 ) -> Result<VisibleObject<H, E>, String> {
     let physical = txn
         .state
@@ -1599,10 +1596,11 @@ fn project_visible_object<H: Clone + Ord, E>(
             },
             face_down: true,
             exile_permission: visible_exile_permission(object),
-            exiled_by: object
-                .hideaway
-                .as_ref()
-                .map(|link| prior_handle(link.source_handle(viewer))),
+            // CR 607.2a, 406.3: the permanent it is linked to is public.
+            exiled_by: txn
+                .readable_link_source(object.id)
+                .map(&handle)
+                .transpose()?,
             oracle_id: if identified {
                 physical.oracle_id.clone()
             } else {
@@ -2462,7 +2460,7 @@ fn publish_full(
     // Static sources can read other permanents, so a dirty board with a static
     // source in either revision or an active effect invalidates the whole layer.
     // Reusing a viewer row also requires unchanged viewer knowledge, the same
-    // issued handle, and no attachment or hideaway links (see stored_view).
+    // issued handle, and no attachment or face-down exile (see stored_view).
     // New inputs to either projection must participate in these checks.
     let clean_except = previous
         .as_ref()

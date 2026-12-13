@@ -10364,7 +10364,11 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 607.2a: exile linked to the invocation's source, read by its other\nlinked abilities. CR 406.3: `face_down` exiles it face down; only\nthe players allowed to look at it (an inspection's viewers and a\n[`super::StaticRule::LinkedExileLook`] grant) may look at it.",
             "properties": {
+              "face_down": {
+                "type": "boolean"
+              },
               "to": {
                 "const": "exile_linked_to_source",
                 "type": "string"
@@ -16928,6 +16932,20 @@
             "properties": {
               "rule": {
                 "const": "reveal_as_drawn",
+                "type": "string"
+              }
+            },
+            "required": [
+              "rule"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 406.3, 607.2a: this permanent's controller may look at the cards\nexiled face down with it (\"You may look at cards exiled with ~\";\nhideaway's grant, CR 702.75a). A player allowed once keeps looking\nwhile the card stays in exile.",
+            "properties": {
+              "rule": {
+                "const": "linked_exile_look",
                 "type": "string"
               }
             },
@@ -29346,7 +29364,11 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 607.2a: exile linked to the invocation's source, read by its other\nlinked abilities. CR 406.3: `face_down` exiles it face down; only\nthe players allowed to look at it (an inspection's viewers and a\n[`super::StaticRule::LinkedExileLook`] grant) may look at it.",
             "properties": {
+              "face_down": {
+                "type": "boolean"
+              },
               "to": {
                 "const": "exile_linked_to_source",
                 "type": "string"
@@ -38573,6 +38595,20 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 406.3, 607.2a: this permanent's controller may look at the cards\nexiled face down with it (\"You may look at cards exiled with ~\";\nhideaway's grant, CR 702.75a). A player allowed once keeps looking\nwhile the card stays in exile.",
+            "properties": {
+              "rule": {
+                "const": "linked_exile_look",
+                "type": "string"
+              }
+            },
+            "required": [
+              "rule"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 113.6m, 611.3: permit playing cards in the stated zone.",
             "properties": {
               "action": {
@@ -42598,7 +42634,7 @@
             "$ref": "#/definitions/ExactQuantity"
           },
           "names": {
-            "description": "CR 201.2: the object's names, published with its identity. Empty for\na face-down object or a card exiled face down by hideaway, which\nhave no name (CR 708.2a, 406.3a); absent when unpublished.",
+            "description": "CR 201.2: the object's names, published with its identity. Empty for\na face-down object or a card exiled face down, which\nhave no name (CR 708.2a, 406.3a); absent when unpublished.",
             "items": {
               "type": "string"
             },
@@ -49228,7 +49264,11 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 607.2a: exile linked to the invocation's source, read by its other\nlinked abilities. CR 406.3: `face_down` exiles it face down; only\nthe players allowed to look at it (an inspection's viewers and a\n[`super::StaticRule::LinkedExileLook`] grant) may look at it.",
             "properties": {
+              "face_down": {
+                "type": "boolean"
+              },
               "to": {
                 "const": "exile_linked_to_source",
                 "type": "string"
@@ -58509,6 +58549,20 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 406.3, 607.2a: this permanent's controller may look at the cards\nexiled face down with it (\"You may look at cards exiled with ~\";\nhideaway's grant, CR 702.75a). A player allowed once keeps looking\nwhile the card stays in exile.",
+            "properties": {
+              "rule": {
+                "const": "linked_exile_look",
+                "type": "string"
+              }
+            },
+            "required": [
+              "rule"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 113.6m, 611.3: permit playing cards in the stated zone.",
             "properties": {
               "action": {
@@ -62821,7 +62875,7 @@
             "$ref": "#/definitions/ExactQuantity"
           },
           "names": {
-            "description": "CR 201.2: the object's names, published with its identity. Empty for\na face-down object or a card exiled face down by hideaway, which\nhave no name (CR 708.2a, 406.3a); absent when unpublished.",
+            "description": "CR 201.2: the object's names, published with its identity. Empty for\na face-down object or a card exiled face down, which\nhave no name (CR 708.2a, 406.3a); absent when unpublished.",
             "items": {
               "type": "string"
             },

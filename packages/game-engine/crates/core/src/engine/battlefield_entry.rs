@@ -16,6 +16,16 @@ pub struct PendingEntry {
     force_tapped: bool,
 }
 
+impl PendingEntry {
+    /// The player whose land play this entry is (CR 305.1).
+    pub(super) fn land_player(&self) -> Option<PlayerId> {
+        match self.cause {
+            BatchCause::LandPlay { player, .. } => Some(player),
+            _ => None,
+        }
+    }
+}
+
 fn entry_face(object: ObjectId, cause: &BatchCause) -> ObjectId {
     match cause {
         BatchCause::LandPlay { face, .. } => ObjectId {
@@ -58,6 +68,8 @@ pub(super) struct EntryModifiers<'a> {
     pub(super) attacking: Option<EntryAttack>,
     /// CR 701.40a: the entrant is manifested, entering face down.
     pub(super) manifested: bool,
+    /// CR 406.3: a card exiled face down, and who may look at it.
+    pub(super) exiled_face_down: Option<FaceDownExile>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -376,7 +388,6 @@ fn new_zone_object(
         control_upkeeps: timestamp.map(|_| txn.state.rules.players[controller.0 as usize].upkeeps),
         keyword_timestamp: timestamp,
         keyword_rank: txn.apnap_rank(controller),
-        hideaway: None,
         exiled_face_down: None,
         phased_out: None,
         plus_one_counters: Quantity::zero(),
@@ -1238,6 +1249,9 @@ fn finish_battlefield_entry(
         },
     });
     let land_play = matches!(cause, BatchCause::LandPlay { .. });
+    // CR 608.2g: a land played as an instruction resolves continues that
+    // resolution; no state-based action or priority comes between.
+    let priority_land_play = land_play && matches!(resume, Frame::Priority);
     if let BatchCause::LandPlay { player, .. } = &cause {
         children.push(EventGroup::Occurrence {
             proposed: ProposedEvent::LandPlayed { player: *player },
@@ -1266,7 +1280,7 @@ fn finish_battlefield_entry(
             txn.commit_entry_batch(cause, EventGroup::Ordered { children }, &[(object, entry)])?;
         }
     }
-    if land_play {
+    if priority_land_play {
         txn.rules_mut().passes.clear();
         txn.stabilize()?;
     }
@@ -1299,7 +1313,7 @@ fn validate_battlefield_entry(txn: &RulesTxn) -> Result<(), String> {
             if player != entry.controller
                 || entry.force_tapped
                 || source != entry.object
-                || !matches!(resume, Frame::Priority)
+                || !matches!(resume, Frame::Priority | Frame::Kernel { .. })
                 || !accepted
             {
                 return Err("invalid suspended land play origin".into());

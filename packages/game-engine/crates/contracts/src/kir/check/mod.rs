@@ -2154,7 +2154,19 @@ impl<'a, 'e> Walk<'a, 'e> {
                     _ => scope("distinct colours of a set that can hold a hidden card"),
                 }
             }
-            Amount::Total { .. } => kind("total outside a cost change or trigger predicate"),
+            // CR 208.1, 208.3, 608.2h: the total power or toughness of the
+            // permanents a battlefield set matches, read once as it is
+            // applied; a member with none (a noncreature) adds 0. Every
+            // object it reads is public (CR 400.2).
+            Amount::Total {
+                set:
+                    set @ SetExpr::Matching {
+                        zone: ZoneExpr::Battlefield,
+                        ..
+                    },
+                stat: Stat::Power | Stat::Toughness,
+            } => self.set(set),
+            Amount::Total { .. } => kind("total outside the battlefield or of another stat"),
             Amount::UpkeepsInControl { .. } => kind("control history outside a trigger predicate"),
         }
     }
@@ -2381,6 +2393,16 @@ impl<'a, 'e> Walk<'a, 'e> {
                 self.audited_relative_filter(filter)
             }
             Amount::Count { set } => self.audit_control_set(set),
+            // CR 208.3, 608.2h: total power or toughness of the matching
+            // permanents, read as the condition is checked.
+            Amount::Total {
+                set:
+                    set @ SetExpr::Matching {
+                        zone: ZoneExpr::Battlefield,
+                        ..
+                    },
+                stat: Stat::Power | Stat::Toughness,
+            } => self.audit_control_set(set),
             // CR 122.1, 800.4a: a player's counters; one who has left has
             // none, so no last-known read is needed.
             Amount::PlayerCounters { player, .. } if player.is_you() || member(player) => Ok(()),

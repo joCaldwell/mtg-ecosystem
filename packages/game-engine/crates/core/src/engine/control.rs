@@ -125,7 +125,7 @@ fn reconcile_control_wave(txn: &mut RulesTxn) -> Result<bool, String> {
             .retain(|effect| !ended.contains(&effect.id));
     }
     let controllers = txn.derived_controllers()?;
-    txn.grant_hideaway_looks(&controllers);
+    txn.grant_linked_looks(&controllers)?;
     let mut changed = vec![];
     let mut exiled = vec![];
     let phased = phased_out_controllers(txn);
