@@ -32,7 +32,7 @@ try {
   const response = await owner.request.get('/api/decks');
   assert.equal(response.status(), 200);
   const decks = await response.json();
-  const deck = decks.find(value => value.visibility === 'private' && value.commanders.length > 0 && value.category !== 'archived');
+  const deck = decks.find(value => value.visibility === 'private' && value.commander_art.length > 0 && value.category !== 'archived');
   assert.ok(deck, 'Source-backed populated deck fixture required');
   const before = await (await owner.request.get(`/api/decks/${deck.id}`)).json();
   const page = await owner.newPage();
@@ -56,11 +56,19 @@ try {
     await page.goto('/'); await heading(page, 'Home');
     await page.locator('a[href="/play"]:visible').first().click();
     await heading(page, 'New game');
+    await page.getByRole('button', { name: 'List', exact: true }).click();
     const select = page.getByRole('button', { name: /^Your deck:/ });
     await select.click();
     await page.getByRole('dialog').getByText(deck.name, { exact: true }).first().click();
     await page.getByRole('button', { name: 'Use this deck' }).click();
     await page.getByRole('link', { name: 'Edit deck', exact: true }).waitFor();
+    const seats = page.getByRole('group', { name: 'Game seats' }).getByRole('button');
+    assert.equal(await seats.count(), 4);
+    for (const seat of await seats.all()) {
+      const art = seat.locator(`img[src="${deck.commander_art[0].image_art_crop}"]`);
+      await art.waitFor({ state: 'visible', timeout: 5000 });
+      await art.evaluate(img => img.decode());
+    }
     assert.ok((await page.locator('main').innerText()).includes(deck.name));
     assert.ok(await page.getByRole('button', { name: 'Start game', exact: true }).isDisabled());
     if (out) await page.screenshot({ path: join(out, 'setup-1440.png'), fullPage: true });
