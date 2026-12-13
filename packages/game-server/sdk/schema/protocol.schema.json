@@ -29263,15 +29263,24 @@
         "type": "string"
       },
       "DamageEffectKind": {
-        "enum": [
-          "prevent_damage",
-          "modify_damage",
-          "redirect_damage",
-          "protection_from_each_color",
-          "protection_from_everything",
-          "protection_from_color"
-        ],
-        "type": "string"
+        "oneOf": [
+          {
+            "enum": [
+              "prevent_damage",
+              "modify_damage",
+              "redirect_damage",
+              "protection_from_each_color",
+              "protection_from_everything",
+              "protection_from_color"
+            ],
+            "type": "string"
+          },
+          {
+            "const": "shield_counter",
+            "description": "CR 122.1c: a shield counter's prevention effect.",
+            "type": "string"
+          }
+        ]
       },
       "DamageEvent": {
         "additionalProperties": false,
@@ -49680,15 +49689,24 @@
         "type": "string"
       },
       "DamageEffectKind": {
-        "enum": [
-          "prevent_damage",
-          "modify_damage",
-          "redirect_damage",
-          "protection_from_each_color",
-          "protection_from_everything",
-          "protection_from_color"
-        ],
-        "type": "string"
+        "oneOf": [
+          {
+            "enum": [
+              "prevent_damage",
+              "modify_damage",
+              "redirect_damage",
+              "protection_from_each_color",
+              "protection_from_everything",
+              "protection_from_color"
+            ],
+            "type": "string"
+          },
+          {
+            "const": "shield_counter",
+            "description": "CR 122.1c: a shield counter's prevention effect.",
+            "type": "string"
+          }
+        ]
       },
       "DamageEvent": {
         "additionalProperties": false,
