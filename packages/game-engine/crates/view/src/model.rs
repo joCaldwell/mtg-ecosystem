@@ -1,7 +1,7 @@
 //! The same ordered decision in rules identity space and in one seat's
 //! permitted identity space. Only the latter is exported to the host schema.
 use super::*;
-use mtg_contracts::{CardFace, Color, HybridPayment, ManaCost, Quantity, TargetSpec};
+use mtg_contracts::{CardFace, Color, ManaCost, Quantity, TargetSpec};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::fmt::Debug;
@@ -52,6 +52,10 @@ pub struct Decision<S: Space> {
     /// stack, or a mana ability activated, and can still be reversed (CR 734.1).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub cancel: bool,
+    /// `Answer::Back` is legal: the spell or ability's hybrid announcement
+    /// may be made again; nothing has been chosen or paid since (CR 601.2b).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub back: bool,
     /// Presentation only. Never removes an announcement or changes a legal answer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mana_hint: Option<ManaHint>,
@@ -60,7 +64,17 @@ pub struct Decision<S: Space> {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ManaHint {
-    ShortCasts { candidates: Vec<u32> },
+    ShortCasts {
+        candidates: Vec<u32>,
+    },
+    /// A cost announcement's outcomes by candidate index: `short` provably
+    /// can't be paid; `only`, the one outcome left, pays no life and may be
+    /// announced by the host, after which `Answer::Back` is offered.
+    CostOutcomes {
+        short: Vec<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        only: Option<u32>,
+    },
     Insufficient,
     Convoke,
     Improvise,
@@ -68,11 +82,14 @@ pub enum ManaHint {
 }
 
 impl<S: Space> Decision<S> {
-    /// The shape's structural check, plus `Answer::Cancel` where offered.
+    /// The shape's structural check, plus `Answer::Cancel` and
+    /// `Answer::Back` where offered.
     pub fn check(&self, answer: &Answer) -> Result<(), String> {
         match answer {
             Answer::Cancel if self.cancel => Ok(()),
             Answer::Cancel => Err("cancel not offered".into()),
+            Answer::Back if self.back => Ok(()),
+            Answer::Back => Err("back not offered".into()),
             _ => self.shape.check(answer),
         }
     }
@@ -139,15 +156,16 @@ pub enum Candidate<S: Space> {
         mana: ManaCost,
     },
     Modes {
-        /// Selection key within the modal declaration.
-        mask: u8,
-        labels: Vec<String>,
         /// Zero-based printed mode indices, with repeats.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         chosen_modes: Vec<u8>,
     },
-    HybridPayment {
-        payment: HybridPayment,
+    /// CR 601.2b, 107.4e-f: one announcement of the hybrid and Phyrexian
+    /// symbols: the mana they add and the life they pay.
+    CostOutcome {
+        cost: ManaCost,
+        #[serde(default, skip_serializing_if = "crate::visible::quantity_is_zero")]
+        life: Quantity,
     },
     Flag {
         flag: Flag,
@@ -326,9 +344,11 @@ pub enum Reason<S: Space> {
         previous: Vec<S::PreviousCommanderChoice>,
     },
     OptionalEffect,
-    /// CR 101.4b: public choices already made for this same instruction.
+    /// CR 101.4b: public choices already made for this same instruction,
+    /// as the number of cards each player chose to draw. An "up to N" draw
+    /// asks a number from 0 to N; any other asks Accept or Decline.
     OptionalResolution {
-        previous: Vec<(PlayerId, bool)>,
+        previous: Vec<(PlayerId, Quantity)>,
     },
     /// The destination of an attack. The shape identifies the legal players and permanents.
     AttackDestination,
@@ -489,6 +509,66 @@ impl<S: Space> Decision<S> {
             .get(index as usize)
             .ok_or_else(|| "index outside decision candidates".into())
     }
+    /// Read an indexed announcement in printed order, including repeats
+    /// across all filled slots (CR 700.2d).
+    pub fn selected_modes(&self, answer: &Answer) -> Result<Vec<u8>, String> {
+        let (Reason::ChooseModes, Answer::Pick { picks }) = (&self.reason, answer) else {
+            return Err("expected a mode selection".into());
+        };
+        self.shape.check(answer)?;
+        let mut modes = vec![];
+        for &index in picks.iter().flatten() {
+            let Candidate::Modes { chosen_modes } = self.candidate(index)? else {
+                return Err("expected a mode row".into());
+            };
+            modes.extend_from_slice(chosen_modes);
+        }
+        modes.sort_unstable();
+        Ok(modes)
+    }
+
+    /// Canonical answers to a bounded mode pick, keyed by printed indices
+    /// in resolution order (CR 700.2d). Repeated modes keep their multiplicity.
+    pub fn mode_answers(&self) -> BTreeMap<Vec<u8>, Answer> {
+        let mut answers = BTreeMap::new();
+        let (Reason::ChooseModes, Shape::Pick { slots, .. }) = (&self.reason, &self.shape) else {
+            return answers;
+        };
+        // One bounded ordinary slot (or complete vectors), plus an optional
+        // all-modes slot. Enumerate independently of the legal program keys.
+        if !(1..=2).contains(&slots.len())
+            || slots.iter().any(|slot| {
+                slot.max as usize > ModalSpell::MAX_MODES
+                    || (slot.max > 1 && slot.allowed.len() > ModalSpell::MAX_MODES)
+            })
+        {
+            return answers;
+        }
+        let mut drafts = vec![(0, vec![vec![]; slots.len()])];
+        while let Some((slot, picks)) = drafts.pop() {
+            for i in slot..slots.len() {
+                if picks[i].len() >= slots[i].max as usize {
+                    continue;
+                }
+                for &index in &slots[i].allowed {
+                    if picks[i]
+                        .last()
+                        .is_none_or(|&last| last < index || (slots[i].repeat && last == index))
+                    {
+                        let mut next = picks.clone();
+                        next[i].push(index);
+                        drafts.push((i, next));
+                    }
+                }
+            }
+            let answer = Answer::Pick { picks };
+            if let Ok(modes) = self.selected_modes(&answer) {
+                answers.insert(modes, answer);
+            }
+        }
+        answers
+    }
+
     pub fn pick_one(&self, candidate: &Candidate<S>) -> Result<Answer, String> {
         let index = self.index(candidate).ok_or("candidate not offered")?;
         let answer = Answer::Pick {

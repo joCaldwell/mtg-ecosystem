@@ -1085,11 +1085,24 @@ fn kernel_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>>
         )));
     }
     if let Stage::Ask(AskKind::OptionalDraws { choices, .. }) = &task.stage {
+        let reason = Reason::OptionalResolution {
+            previous: choices.clone(),
+        };
+        // CR 107.1c: "up to N" names any count from 0 to N.
+        if matches!(txn.node_at(task)?.0, Node::Optional { up_to: true, .. }) {
+            return Ok(Some(txn.decision(
+                player,
+                reason,
+                vec![],
+                Shape::Number {
+                    min: Quantity::zero(),
+                    max: Some(txn.optional_draw_count(task)?),
+                },
+            )));
+        }
         return Ok(Some(txn.pick_flags(
             player,
-            Reason::OptionalResolution {
-                previous: choices.clone(),
-            },
+            reason,
             &[Flag::Accept, Flag::Decline],
         )));
     }

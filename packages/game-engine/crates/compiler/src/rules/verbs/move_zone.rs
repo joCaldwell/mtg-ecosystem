@@ -408,6 +408,7 @@ pub(super) fn own_graveyard_card(
     let node = if optional {
         kir::Node::Optional {
             chooser: PlayerExpr::you(cx.context),
+            up_to: false,
             node: Box::new(node),
         }
     } else {

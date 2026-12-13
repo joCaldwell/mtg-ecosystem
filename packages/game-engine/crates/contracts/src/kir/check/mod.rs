@@ -440,6 +440,14 @@ pub fn target_slots(node: &Node) -> BTreeSet<u32> {
     walk.out.target_slots
 }
 
+/// CR 603.7c: whether a delayed body reads its creator's captured objects.
+pub fn reads_capture(node: &Node) -> bool {
+    let env = scan_env();
+    let mut walk = Walk::scan(&env, None);
+    let _ = walk.node(node, false);
+    walk.reads_capture
+}
+
 /// CR 608.2b: a missing object may suppress a whole instruction only if
 /// every action in it needs that object. Several operands can be jointly
 /// necessary (both fighters), even when only one of them is optional.
@@ -692,6 +700,8 @@ struct Walk<'a, 'e> {
     required_target: Option<u32>,
     /// CR 603.7c: the enclosing delayed ability supplies a captured result.
     capture: bool,
+    /// Scan only: a body read [`SetExpr::Captured`].
+    reads_capture: bool,
     /// CR 603.7, 603.12: a delayed or reflexive program, whose stack entry
     /// may keep no source facts.
     nested_trigger: bool,
@@ -777,10 +787,9 @@ struct StepProducer {
     signature: Option<&'static VerbSignature>,
     result_zone: Option<ResultZone>,
     singleton_move: bool,
-    /// The step takes at most one permanent off the battlefield, one
-    /// player's sacrifice of one (CR 701.21a), so a later read of it is of
-    /// an object that left the zone it was expected in (CR 608.2h).
-    single_departure: bool,
+    /// A later read of the step finds at most one object, in a public zone
+    /// (CR 400.7j, [`signatures::object_result`]).
+    single_object: bool,
     /// Even an empty mandatory discard or sacrifice round settles its
     /// player projection. A guarded leaf can skip the round altogether.
     settled_group_movement: bool,
@@ -797,7 +806,7 @@ impl StepProducer {
                 signature: None,
                 result_zone: None,
                 singleton_move: false,
-                single_departure: false,
+                single_object: false,
                 settled_group_movement: false,
                 performed: Err(signatures::PerformedRejection::Producer),
             });
@@ -807,14 +816,13 @@ impl StepProducer {
         let StepFacts {
             result_zone,
             singleton_move,
-            single_departure,
         } = verb_desc(verb).step(verb);
         Some(Self {
             battlefield_producer: battlefield_producer(verb, earlier),
             signature: Some(signature),
             result_zone,
             singleton_move,
-            single_departure,
+            single_object: signatures::object_result(verb) == Some(signatures::ObjectResult::One),
             settled_group_movement: node.verb().and_then(group_movement_player).is_some(),
             performed: signatures::performed_producer(node)
                 .map(|verb| matches!(verb, Verb::Move { .. })),
@@ -827,7 +835,6 @@ impl StepProducer {
 struct StepFacts {
     result_zone: Option<ResultZone>,
     singleton_move: bool,
-    single_departure: bool,
 }
 
 /// One verb family's checker descriptor: everything the walk asks of a verb
@@ -975,6 +982,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             scan: false,
             required_target: None,
             capture: false,
+            reads_capture: false,
             nested_trigger: false,
             event_subject: None,
             event_reads: None,
@@ -1013,6 +1021,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             scan: true,
             required_target: None,
             capture: false,
+            reads_capture: false,
             nested_trigger: false,
             event_subject,
             event_reads: None,
@@ -1791,7 +1800,11 @@ impl<'a, 'e> Walk<'a, 'e> {
                 }
                 Ok(())
             }
-            SetExpr::Captured {} if self.capture || self.scan => Ok(()),
+            SetExpr::Captured {} if self.scan => {
+                self.reads_capture = true;
+                Ok(())
+            }
+            SetExpr::Captured {} if self.capture => Ok(()),
             SetExpr::Captured {} => scope("captured objects outside a delayed ability"),
             // CR 607.2a: only an ability of the linked object reads its
             // exiled cards; a delayed or reflexive ability it creates later
@@ -2060,10 +2073,8 @@ impl<'a, 'e> Walk<'a, 'e> {
                 }
                 self.set(set)
             }
-            // CR 608.2h, 701.21a: the one permanent an earlier step of the
-            // sequence sacrificed is measured from its current information
-            // while it is where it was expected, else its last-known
-            // information.
+            // CR 400.7j, 608.2h: the one object an earlier step of the
+            // sequence acted on and left in a public zone.
             Amount::StatOf {
                 object:
                     pool @ Ref::StepResult {
@@ -2078,9 +2089,9 @@ impl<'a, 'e> Walk<'a, 'e> {
                         .steps
                         .get(*step as usize)
                         .and_then(Option::as_ref)
-                        .is_some_and(|producer| producer.single_departure)
+                        .is_some_and(|producer| producer.single_object)
                 {
-                    return scope(format!("step {step} records no single departed object"));
+                    return scope(format!("step {step} records no single public object"));
                 }
                 Ok(())
             }
@@ -3153,12 +3164,20 @@ impl<'a, 'e> Walk<'a, 'e> {
             }
             Node::Optional {
                 chooser,
+                up_to,
                 node: child,
             } => {
                 // CR 608.2d, 800.4a/g: a player may choose to draw. If
                 // that player has left, the draw cannot be performed.
                 let own_draw = matches!(child.verb(), Some(Verb::Draw { player, .. })
                     if player == chooser);
+                // CR 107.1c: "up to N" counts only the chooser's own fixed draw.
+                if *up_to
+                    && !matches!(child.as_ref(), Node::Do(Verb::Draw { player, amount })
+                        if player == chooser && amount.as_fixed().is_some_and(|n| *n > Quantity::zero()))
+                {
+                    return unaudited("up to N needs the chooser's fixed draw");
+                }
                 let own_copy = matches!(child.verb(), Some(Verb::CopyStackObject { copier, .. })
                     if copier == chooser);
                 if self.target_controller_chooser(chooser) {
@@ -4043,9 +4062,13 @@ impl<'a, 'e> Walk<'a, 'e> {
                 event,
                 capture_from,
                 capture_event_object,
+                capture_target,
                 program,
             } => {
                 if self.scan {
+                    if let Some(slot) = capture_target {
+                        self.reference(&Ref::Target { slot: *slot })?;
+                    }
                     if event.watched_target().is_some() {
                         self.delayed(event)?;
                     } else if self.event_subject.is_some() {
@@ -4062,11 +4085,36 @@ impl<'a, 'e> Walk<'a, 'e> {
                 }
                 if capture_event_object.is_some()
                     && (capture_from.is_some() || event.watched_target().is_some())
+                    || capture_target.is_some()
+                        && (capture_from.is_some() || capture_event_object.is_some())
                 {
                     return unaudited("delayed trigger has multiple capture producers");
                 }
+                // CR 603.7c: a death watch captures the target it watches.
+                if event.watched_target().is_some() && event.watched_target() != *capture_target {
+                    return unaudited("delayed watch must capture its watched target");
+                }
                 self.delayed(event)?;
                 let child = resolution_trigger_body(program)?;
+                if let Some(slot) = capture_target.filter(|_| event.watched_target().is_none()) {
+                    self.reference(&Ref::Target { slot })?;
+                    // CR 603.7c, 400.7: only the captured permanent, while it
+                    // is still the incarnation the creator targeted.
+                    if !self.domain(slot)?.is_battlefield_permanent()
+                        || !matches!(
+                            child,
+                            Node::Do(Verb::Destroy {
+                                what: SetExpr::Captured {},
+                                ..
+                            })
+                        )
+                    {
+                        return unaudited("delayed target capture body");
+                    }
+                    self.resolution_trigger_child(program, child, true)?;
+                    self.resolution_trigger();
+                    return Ok(());
+                }
                 let condition = event
                     .this_turn
                     .then(|| TriggerCondition::on(event.pattern.clone()));
@@ -4429,6 +4477,15 @@ impl<'a, 'e> Walk<'a, 'e> {
             .target_slot()
             .map(|slot| self.domain(slot))
             .transpose()
+    }
+
+    /// CR 608.2h: the resolving frame records this target's current or
+    /// last-known controller.
+    fn target_records_controller(&self, slot: u32) -> bool {
+        self.env
+            .targets
+            .get(slot as usize)
+            .is_some_and(|target| target.domain.records_controller())
     }
 
     /// Filtered battlefield targets save current or last-known facts.

@@ -82,7 +82,7 @@ fn doubling_reads_each_creatures_own_value() {
         (
             &[CHOOSE_YOUR_WEAPON][..],
             "any; 0H Choose Your Weapon; 0B Grizzly Bears; 0B Forest*3",
-            &[("cast 0; mode 0; t 1; pay 2,3,4; settle_stack", "pt 1=4/4")],
+            &[("cast 0; t 1; pay 2,3,4; settle_stack", "pt 1=4/4")],
         ),
     ] {
         let mut g = setup(cards, board);

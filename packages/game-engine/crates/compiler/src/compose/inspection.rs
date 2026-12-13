@@ -240,12 +240,17 @@ fn ask_unconditionally(var: u32, viewer: &kir::PlayerExpr, body: &mut Node) -> R
             then,
             otherwise: None,
         } = last
-        && let Node::Optional { chooser, node } = then.as_mut()
+        && let Node::Optional {
+            chooser,
+            up_to: false,
+            node,
+        } = then.as_mut()
         && chooser == viewer
         && reads_var(condition, var)?
     {
         let asked = Node::Optional {
             chooser: chooser.clone(),
+            up_to: false,
             node: Box::new(Node::If {
                 condition: condition.clone(),
                 then: std::mem::replace(node, Box::new(Node::Seq(vec![]))),

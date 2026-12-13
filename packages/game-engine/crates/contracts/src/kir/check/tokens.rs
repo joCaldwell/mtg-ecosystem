@@ -246,7 +246,7 @@ impl Walk<'_, '_> {
             } => {}
             PlayerExpr::ControllerOf {
                 object: Ref::Target { slot },
-            } if self.target_has_facts(*slot) => {}
+            } if self.target_records_controller(*slot) => {}
             PlayerExpr::ControllerOf {
                 object: Ref::EventObject { .. },
             } => {}

@@ -105,14 +105,14 @@ fn independent_target_domains() {
             "declining the only target still draws",
             &[heritage],
             reclaim,
-            "cast 0; mode 2; t -; pay 3,4; settle",
+            "cast 0; t -; pay 3,4; settle",
             "hand 0=2; zone 2=G0",
         ),
         (
             "only the first spell to exile the chosen card resolves and draws",
             &[heritage],
             reclaim,
-            "cast 0; mode 2; t 2; pay 3,4; cast 1; mode 2; t 2; pay 5,6; settle",
+            "cast 0; t 2; pay 3,4; cast 1; t 2; pay 5,6; settle",
             "hand 0=1; zone 2=E",
         ),
         (
@@ -149,8 +149,15 @@ fn independent_target_domains() {
                 record!("cc187110-1148-4090-bbb8-e205694a39f5"),
             ],
             "any; 0H Silumgar's Command; 0H Sol Ring; 1B Forest; 0H Counterspell; 0B Swamp; 0B Island*7",
-            "cast 1; pay 5; cast 0; mode 0,1; t s0,2; pay 4,6..=9; cast 3; t s0; pay 10,11; settle",
+            "cast 1; pay 5; cast 0; t s0,2; pay 4,6..=9; cast 3; t s0; pay 10,11; settle",
             "zone 1=G0; zone 2=H1",
+        ),
+        (
+            "only discard and damage have legal targets",
+            &[record!("45f1e957-09f0-4d46-8e32-238f26060a87")],
+            "0H Kolaghan's Command; 0B Mountain*2; 0B Swamp; 1H Forest",
+            "cast 0; chk reason=0:Targets; t p1,p2; pay 1..=3; restore; pass 4; pickc 4; settle",
+            "zone 4=G1; life 2=38",
         ),
         (
             "return a creature card and deal damage to a player",
@@ -213,6 +220,38 @@ fn independent_target_domains() {
             "0H Inferno Titan; 1B Grizzly Bears; 0B Mountain*6",
             "cast 0; pay 2..=7; choice; t 1,p2; div 1,1,p2; settle",
             "zone 1=G1; life 2=39",
+        ),
+    ]);
+}
+
+// CR 608.2h, 603.7c, 107.1c: a countered spell's controller, a delayed
+// destroy of the captured target, and each player's own "up to N" draw.
+#[test]
+fn departed_targets_and_chosen_counts() {
+    mtg_witness::run_cases(&[
+        (
+            "the countered enchantment's controller gets the Bird",
+            &[
+                record!("8ddfc283-c9b4-41a5-af88-cf0068e986cc"),
+                record!("88cf4c1a-5863-45fc-b76d-7ad33b175b2b"),
+            ],
+            "0H Burgeoning; 1H Swan Song; 0B Forest; 1B Island",
+            "cast 0; pay 2; pass; cast 1; t s0; pay 3; settle",
+            "zone 0=G0; zone 1=G1; tok 0=1; tok 1=0",
+        ),
+        (
+            "the captured creature is destroyed at the next end step",
+            &[record!("710a51e1-a305-49b5-a429-0ff1a10244fa")],
+            "0B Mogg Cannon; 0B Grizzly Bears",
+            "use 0 t=1; settle; chk pt 1=3/2; recover; to End; settle",
+            "zone 1=G0",
+        ),
+        (
+            "each other player draws the count they chose",
+            &[record!("8ccb3bca-73da-450d-a9d0-61d3e2bd05a5")],
+            "0H Indentured Djinn; 0B Island*3; libs Island*6",
+            "cast 0; pay 1..=3; choice; recover; num 3; num 0; num 1; settle",
+            "hand 1=3; hand 2=0; hand 3=1",
         ),
     ]);
 }

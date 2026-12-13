@@ -254,8 +254,11 @@ impl ResolutionTrigger {
         }
     }
 
-    fn watch_expired(&self, turn: u64) -> bool {
-        matches!(self.capture, Some(Capture::Watched { .. })) && self.turn < turn
+    /// CR 603.7c: a "this turn" watch ends with its registering turn.
+    fn watch_expired(&self, txn: &RulesTxn, turn: u64) -> bool {
+        self.turn < turn
+            && matches!(self.capture, Some(Capture::Watched { .. }))
+            && matches!(txn.resolution_trigger_node(self), Ok(Node::Delayed { event, .. }) if event.this_turn)
     }
 
     fn observes_step(
@@ -495,11 +498,17 @@ impl RulesTxn {
     pub(super) fn execute_delayed_trigger(
         &mut self,
         frame: Resolving,
-        event: &DelayedEvent,
         capture_from: Option<u32>,
         capture_event_object: Option<EventObjectRole>,
+        capture_target: Option<u32>,
     ) -> Result<(), String> {
-        execute_delayed_trigger(self, frame, event, capture_from, capture_event_object)
+        execute_delayed_trigger(
+            self,
+            frame,
+            capture_from,
+            capture_event_object,
+            capture_target,
+        )
     }
 
     #[inline]
@@ -879,11 +888,11 @@ fn entry_move_outcome<'a>(
 fn execute_delayed_trigger(
     txn: &mut RulesTxn,
     frame: Resolving,
-    event: &DelayedEvent,
     capture_from: Option<u32>,
     capture_event_object: Option<EventObjectRole>,
+    capture_target: Option<u32>,
 ) -> Result<(), String> {
-    if let Some(slot) = event.watched_target() {
+    if let Some(slot) = capture_target {
         // CR 608.2b, 603.7c: registration uses the legal announced
         // identity even when a replacement prevented the preceding damage.
         if let Some(&watched) = txn.legal_kernel_object_targets(&frame, &[slot])?.first()
@@ -1479,7 +1488,7 @@ fn retire_resolution_triggers(txn: &mut RulesTxn) {
             (!row.retired
                 && (row.firing.is_some()
                     || !txn.is_live(row.controller)
-                    || row.watch_expired(txn.state.rules.turn.number))
+                    || row.watch_expired(txn, txn.state.rules.turn.number))
                 && !in_flight.contains(&id))
             .then_some(id)
         })
@@ -1570,6 +1579,27 @@ fn validate_event_capture(
     Ok(())
 }
 
+/// CR 603.7c: a captured target is the bound target while the creator is
+/// on the stack.
+fn validate_target_capture(
+    txn: &RulesTxn,
+    creator: StackId,
+    row: &ResolutionTrigger,
+    slot: u32,
+) -> Result<(), String> {
+    let Some(Capture::Watched { watched }) = row.capture else {
+        return Err("delayed target capture is missing".into());
+    };
+    if !valid_capture_incarnation(txn, watched)
+        || txn
+            .entry(creator)
+            .is_ok_and(|entry| txn.bound_object_target(entry, slot as usize) != Some(&watched))
+    {
+        return Err("delayed target capture invariant".into());
+    }
+    Ok(())
+}
+
 fn validate_death_watch(
     txn: &RulesTxn,
     creator: StackId,
@@ -1628,7 +1658,7 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
     let in_flight = txn.resolution_triggers_in_flight();
     let mut consumed_ids = BTreeSet::new();
     for (&creator, row) in &rules.resolution_triggers {
-        let expired = row.watch_expired(rules.turn.number);
+        let expired = row.watch_expired(txn, rules.turn.number);
         if creator.0 >= rules.next_stack_id
             || row.first_batch > rules.next_batch_id
             || row.turn == 0
@@ -1732,10 +1762,20 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
                 event,
                 capture_from: None,
                 capture_event_object: None,
+                capture_target,
                 ..
             } if let Some(slot) = event.watched_target() => {
+                if *capture_target != Some(slot) {
+                    return Err("delayed watch target capture invariant".into());
+                }
                 validate_death_watch(txn, creator, row, event, slot)?;
             }
+            Node::Delayed {
+                capture_from: None,
+                capture_event_object: None,
+                capture_target: Some(slot),
+                ..
+            } => validate_target_capture(txn, creator, row, *slot)?,
             Node::Delayed {
                 event,
                 capture_from,

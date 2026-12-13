@@ -1,6 +1,6 @@
 import { coinPromptInterrupts, type QueuedCoin } from '../../presentation/coin-feed.ts';
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
-import { CountPrompt, effectBoard, HotkeySheet, LibraryView, type LibraryPlacement, panelNames, PlayEffects, PlayLog, PlayManaChooser, type PlayManaChoice, PlayManaSymbol, PlayManaText, PlayTable, PlayZoneView, TableAction, TableActionFind, TableActionHeading, TableActionSplit, TableDecisionBar, TableActionNote, TableActions, TableMenu, TableSetAsideMark, useSpaceAction, useStackHold, useTableMenu, type PlayAdapter, type PlayAmount, type PlayBadge, type PlayCard, type PlayEffect, type PlayLane, type PlayMenuItem, type PlayPlace, type PlayMenuTarget, type PlayRows, type PlaySettings, type PlayTableModel, type TableMenuItem } from '@multiverse/game-ui';
+import { CountPrompt, effectBoard, HotkeySheet, LibraryView, type LibraryPlacement, panelNames, PlayEffects, PlayLog, PlayManaChooser, type PlayManaChoice, PlayManaSymbol, PlayManaText, PlayTable, PlayZoneView, TableAction, TableActionFind, TableActionHeading, TableDecisionBar, TableActionNote, TableActions, TableMenu, TableSetAsideMark, useSpaceAction, useStackHold, useTableMenu, type PlayAdapter, type PlayAmount, type PlayBadge, type PlayCard, type PlayEffect, type PlayLane, type PlayMenuItem, type PlayPlace, type PlayMenuTarget, type PlayRows, type PlaySettings, type PlayTableModel, type TableMenuItem } from '@multiverse/game-ui';
 import type { CheckDraft } from '../../session/controller.ts';
 import { useDraftCheck } from '../decisions/useDraftCheck.ts';
 import { commandMessage } from '../opening/CommandStatus.tsx';
@@ -10,7 +10,7 @@ import { PaymentCost, PaymentStrip } from './PaymentStrip.tsx';
 import { addYield, autoPassStep, DECLARE_LABELS, dropRule, hostPassStops, hostYield, putRule, sameKey, stepName, toggleStop, yieldLabel, type PassRule, type PriorityStops, type PriorityYield, type RuleWhose, type StopStep, type TriggerKey } from '../../decisions/priority-stops.ts';
 import { passLabel } from '../../presentation/your-move.ts';
 import { useCtrlHeld, useMoveTitle, useMoveTone } from './your-move.ts';
-import { admitsTablePick, cardOffers, chooseTablePick, emptyTableDraft, hybridSlots, offeredPass, onTableHandles, playOffers, promptTableOptions, seatHandle, tableAnswer, tableDraftComplete, tableMost, tableProgress, tablePick, tableSlotOrder, tapSymbols, targetSlots, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
+import { admitsTablePick, cardOffers, chooseTablePick, emptyTableDraft, offeredPass, onTableHandles, playOffers, promptTableOptions, seatHandle, tableAnswer, tableDraftComplete, tableMost, tableProgress, tablePick, tableSlotOrder, tapSymbols, targetSlots, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
 import { libraryLayout, stagedOrder, type StagedLibrary } from '../../decisions/library-view.ts';
 import { draftedPairs, dropTablePairs, pairTablePick, subjectSlots, tablePairing, type PairEnd, type PairSlot, type TablePairing } from '../../decisions/table-pairing.ts';
 import type { CommandSnapshot, DecisionIntent } from '../../session/command.ts';
@@ -606,7 +606,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const hint = asked?.mana_hint?.kind;
   const alternative = hint === 'convoke' ? 'Convoke' : hint === 'improvise' ? 'Improvise' : hint === 'delve' ? 'Delve' : null;
   const insufficient = hint === 'insufficient' && !paid?.covered && !suggested.length;
-  const undo = manual.length ? () => stage(manual.slice(0, -1)) : null;
+  // With nothing staged, Undo takes back the cost announcement (CR 601.2b).
+  const undo = manual.length ? () => stage(manual.slice(0, -1)) : asked?.back ? () => respond({ answer: 'back' }) : null;
   const cancel = () => {
     if (asked?.cancel) respond({ answer: 'cancel' });
     else stage([]);
@@ -892,8 +893,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     },
   }), [own, current, pick, pairing, declaring, asked, state, draft, binding, sources, running, advised, payment, edited, follow, view, canYield, rules, onRulesChange, handIds.join(' '), pileCards]);
 
-  const media = (option: Option | TableOption) => option.symbol || option.color
-    ? <PlayManaSymbol symbol={option.symbol ?? option.color!} /> : thumb(option.object, option.oracle);
+  const media = (option: Option | TableOption) => option.color
+    ? <PlayManaSymbol symbol={option.color} /> : thumb(option.object, option.oracle);
   const holder = (option: Option) => option.object ? chipNames.get(opponentCards.get(option.object) ?? model.player.id ?? own) ?? null : null;
   const stepNote = step === 'player' ? 'Auto-pass not accepted' : null;
   // A refused answer says so in the bar's prompt slot; a stale one closes it.
@@ -952,16 +953,15 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     const focusId = state.focus;
     const focused = focusId ? offered(focusId) : null;
     const picked = (option: TableOption) => state.picks[option.slot]?.includes(option.index) ?? false;
+    // Outcomes core proves unpayable stay in place, greyed (CR 601.2b).
+    const short = asked.mana_hint?.kind === 'cost_outcomes' ? asked.mana_hint.short : [];
     const button = (option: TableOption): RowAction => {
       const at = pick.ordered ? state.picks[0]?.indexOf(option.index) ?? -1 : -1;
-      return { id: String(option.index), label: option.label, title: option.detail && option.detail !== option.object ? option.detail : option.label, disabled: !current, media: media(option),
+      return { id: String(option.index), label: option.label, title: option.detail && option.detail !== option.object ? option.detail : option.label, disabled: !current || short.includes(option.index), media: media(option),
         ...(pick.single ? {} : { pressed: picked(option) }), ...(pick.ordered ? { badge: at < 0 ? null : at + 1 } : {}), onSelect: () => take([option]) };
     };
     const complete = tableDraftComplete(asked, state.picks);
     const most = tableMost(asked);
-    // Each printed hybrid symbol is one split control (CR 107.4e): the
-    // chosen half lit, a click on the other half replaces it.
-    const hybrid = pick.single ? null : hybridSlots(asked, pick);
     // The bar's Pass answers a priority decision; the row keeps the rest.
     const barPass = passIndex !== null && pick.pass === passIndex;
     // Opponents' permanents are buttons under each seat's name, whichever
@@ -1010,9 +1010,6 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       return [...(seat && seat !== before ? [{ id: `seat:${seat}`, heading: chipNames.get(seat) ?? 'Opponent' } as const] : []), card];
     });
     const options: RowOption[] = focused?.length ? focused.map(button)
-      : hybrid ? hybrid.map(({ slot, options: parts }): RowSplit => ({ id: `symbol:${slot}`, split: true, label: explanation.slots![slot]!.name,
-        parts: parts.map((option) => ({ id: String(option.index), label: option.label, media: media(option), pressed: picked(option),
-          onSelect: () => draftStep({ picks: state.picks.map((picks, i) => i === slot ? [option.index] : picks) }) })) }))
       : [
         ...slotButtons,
         ...(gridCards.length ? [{ id: 'grid', label: `${gridCards.length} cards`, pressed: gridOpen, onSelect: () => setGridShut(gridOpen ? requestKey : null) }] : []),
@@ -1020,8 +1017,11 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       ];
     const empty = state.picks.every((slot) => !slot.length);
     const back = focused?.length;
+    // Undo takes back the cost announcement behind these targets (CR 601.2b).
+    const announced: RowAction[] = asked.back ? [{ id: 'undo', label: 'Undo', disabled: !current, onSelect: () => respond({ answer: 'back' }) }] : [];
     const commits: RowAction[] = back ? [{ id: 'back', label: 'Back', onSelect: () => { stepBack(); } }] : [
-      ...(!hybrid && most >= 3 ? [{ id: 'clear', label: 'Clear', disabled: !current || empty, onSelect: () => draftStep({ picks: emptyTableDraft(asked) }) }] : []),
+      ...announced,
+      ...(most >= 3 ? [{ id: 'clear', label: 'Clear', disabled: !current || empty, onSelect: () => draftStep({ picks: emptyTableDraft(asked) }) }] : []),
       // Offered only when nothing is a complete answer (a convoke tap needs some).
       ...(explanation.empty ? [{ id: 'none', label: explanation.empty, disabled: !current || !tableDraftComplete(asked, emptyTableDraft(asked)), onSelect: () => send(emptyTableDraft(asked)) }] : []),
       ...(passOption ? [{ id: 'pass', label: passOption.label, disabled: !current, onSelect: () => take([passOption]) }] : []),
@@ -1252,9 +1252,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   };
   const rowOptions = row && (row.content || row.options.length) ? <>
     {row.content}
-    {row.options.map((option) => 'split' in option
-      ? <TableActionSplit key={option.id} label={option.label} parts={option.parts} disabled={row.busy} />
-      : 'members' in option ? <GroupedChoice key={identity + option.id} group={option} busy={row.busy} />
+    {row.options.map((option) => 'members' in option ? <GroupedChoice key={identity + option.id} group={option} busy={row.busy} />
       : 'heading' in option ? <TableActionHeading key={option.id}>{option.heading}</TableActionHeading>
       : rowButton(option, false))}
   </> : null;
@@ -1544,20 +1542,13 @@ interface RowAction {
   readonly current?: boolean;
   readonly onSelect: () => void;
 }
-/** One printed symbol's choices as one split control (TableActionSplit). */
-interface RowSplit {
-  readonly id: string;
-  readonly split: true;
-  readonly label: string;
-  readonly parts: readonly { readonly id: string; readonly label: string; readonly media: ReactNode; readonly pressed: boolean; readonly onSelect: () => void }[];
-}
 interface RowGroup {
   readonly id: string;
   readonly label: string;
   readonly media: ReactNode;
   readonly members: readonly RowAction[];
 }
-type RowOption = RowAction | RowSplit | RowGroup | RowHeading;
+type RowOption = RowAction | RowGroup | RowHeading;
 
 /** Keep the counted button and commits still while the chooser inspects individual copies. */
 function GroupedChoice({ group, busy }: { group: RowGroup; busy: boolean }) {
@@ -1857,6 +1848,7 @@ function passEntry(pass: PilotPass, index: number, names: PassNames): PassEntry 
     return { ...base, name, sub: yieldLabel(held).replace(/^Passing until/, 'Until') };
   }
   if (why.kind === 'own') return { ...base, name, sub: 'Yours' };
+  if (why.kind === 'announce') return { ...base, name, sub: 'Only payable cost' };
   const sub = why.kind === 'step' ? 'No stop' : why.kind === 'idle' ? 'Nothing to play' : 'No attack on you';
   return { ...base, name, sub, ...(why.kind === 'step' ? { stop: { side: pass.own ? 'own' : 'others', step: pass.step as StopStep } } : {}) };
 }

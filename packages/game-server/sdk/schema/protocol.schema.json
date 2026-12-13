@@ -173,7 +173,7 @@
         "type": "object"
       },
       "PilotWhy": {
-        "description": "Why the host answers: a yield, a rule, the seat's own object under the\nOthers stack rule, no stop at the step, the stop's condition unmet,\nnothing but mana offered, or an empty declaration.",
+        "description": "Why the host answers: a yield, a rule, the seat's own object under the\nOthers stack rule, no stop at the step, the stop's condition unmet,\nnothing but mana offered, an empty declaration, or the one cost\noutcome core leaves payable (`ManaHint::CostOutcomes.only`).",
         "oneOf": [
           {
             "additionalProperties": false,
@@ -283,6 +283,19 @@
               "kind",
               "why",
               "attack"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "announce",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
             ],
             "type": "object"
           }
@@ -1799,6 +1812,20 @@
             "properties": {
               "answer": {
                 "const": "cancel",
+                "type": "string"
+              }
+            },
+            "required": [
+              "answer"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 601.2b: return to the hybrid announcement of the spell or ability\nbeing put on the stack. Legal only when the decision's `back` is set.",
+            "properties": {
+              "answer": {
+                "const": "back",
                 "type": "string"
               }
             },
@@ -14024,6 +14051,10 @@
                   },
                   "node": {
                     "$ref": "#/definitions/Node"
+                  },
+                  "up_to": {
+                    "description": "CR 107.1c, 608.2d: \"may draw up to N\": `chooser` names any\ncount from 0 to the draw's fixed N instead of all or none.",
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -14239,6 +14270,15 @@
                   },
                   "capture_from": {
                     "description": "Index of the preceding instruction whose actual result supplies\nthe captured incarnations: the source its entry move returned, or\neach token its creation made (CR 111.1, 400.7, 603.7c).",
+                    "format": "uint32",
+                    "minimum": 0,
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "capture_target": {
+                    "description": "CR 603.7c: the creator's announced target in this slot, as its\nbattlefield incarnation at registration, which the body reads as\n`SetExpr::Captured`. A death watch names its watched slot here.",
                     "format": "uint32",
                     "minimum": 0,
                     "type": [
@@ -20288,6 +20328,20 @@
             "properties": {
               "answer": {
                 "const": "cancel",
+                "type": "string"
+              }
+            },
+            "required": [
+              "answer"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 601.2b: return to the hybrid announcement of the spell or ability\nbeing put on the stack. Legal only when the decision's `back` is set.",
+            "properties": {
+              "answer": {
+                "const": "back",
                 "type": "string"
               }
             },
@@ -26533,42 +26587,31 @@
                   "type": "integer"
                 },
                 "type": "array"
-              },
-              "labels": {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
-              },
-              "mask": {
-                "description": "Selection key within the modal declaration.",
-                "format": "uint8",
-                "maximum": 255,
-                "minimum": 0,
-                "type": "integer"
               }
             },
             "required": [
-              "candidate",
-              "mask",
-              "labels"
+              "candidate"
             ],
             "type": "object"
           },
           {
             "additionalProperties": false,
+            "description": "CR 601.2b, 107.4e-f: one announcement of the hybrid and Phyrexian\nsymbols: the mana they add and the life they pay.",
             "properties": {
               "candidate": {
-                "const": "hybrid_payment",
+                "const": "cost_outcome",
                 "type": "string"
               },
-              "payment": {
-                "$ref": "#/definitions/HybridPayment"
+              "cost": {
+                "$ref": "#/definitions/ManaCost"
+              },
+              "life": {
+                "$ref": "#/definitions/ExactQuantity"
               }
             },
             "required": [
               "candidate",
-              "payment"
+              "cost"
             ],
             "type": "object"
           },
@@ -29485,6 +29528,10 @@
       "Decision": {
         "additionalProperties": false,
         "properties": {
+          "back": {
+            "description": "`Answer::Back` is legal: the spell or ability's hybrid announcement\nmay be made again; nothing has been chosen or paid since (CR 601.2b).",
+            "type": "boolean"
+          },
           "cancel": {
             "description": "`Answer::Cancel` is legal: a spell or ability is being put on the\nstack, or a mana ability activated, and can still be reversed (CR 734.1).",
             "type": "boolean"
@@ -33129,6 +33176,39 @@
           },
           {
             "additionalProperties": false,
+            "description": "A cost announcement's outcomes by candidate index: `short` provably\ncan't be paid; `only`, the one outcome left, pays no life and may be\nannounced by the host, after which `Answer::Back` is offered.",
+            "properties": {
+              "kind": {
+                "const": "cost_outcomes",
+                "type": "string"
+              },
+              "only": {
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "short": {
+                "items": {
+                  "format": "uint32",
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "kind",
+              "short"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "properties": {
               "kind": {
                 "const": "insufficient",
@@ -34216,6 +34296,10 @@
                   },
                   "node": {
                     "$ref": "#/definitions/Node"
+                  },
+                  "up_to": {
+                    "description": "CR 107.1c, 608.2d: \"may draw up to N\": `chooser` names any\ncount from 0 to the draw's fixed N instead of all or none.",
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -34435,6 +34519,16 @@
                   },
                   "capture_from": {
                     "description": "Index of the preceding instruction whose actual result supplies\nthe captured incarnations: the source its entry move returned, or\neach token its creation made (CR 111.1, 400.7, 603.7c).",
+                    "format": "uint32",
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "capture_target": {
+                    "description": "CR 603.7c: the creator's announced target in this slot, as its\nbattlefield incarnation at registration, which the body reads as\n`SetExpr::Captured`. A death watch names its watched slot here.",
                     "format": "uint32",
                     "maximum": 9007199254740991,
                     "minimum": 0,
@@ -36395,7 +36489,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 101.4b: public choices already made for this same instruction.",
+            "description": "CR 101.4b: public choices already made for this same instruction,\nas the number of cards each player chose to draw. An \"up to N\" draw\nasks a number from 0 to N; any other asks Accept or Decline.",
             "properties": {
               "previous": {
                 "items": {
@@ -36407,7 +36501,7 @@
                       "type": "integer"
                     },
                     {
-                      "type": "boolean"
+                      "$ref": "#/definitions/ExactQuantity"
                     }
                   ],
                   "maxItems": 2,
@@ -38476,26 +38570,6 @@
             },
             "required": [
               "role"
-            ],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "properties": {
-              "index": {
-                "format": "uint32",
-                "maximum": 9007199254740991,
-                "minimum": 0,
-                "type": "integer"
-              },
-              "role": {
-                "const": "hybrid_symbol",
-                "type": "string"
-              }
-            },
-            "required": [
-              "role",
-              "index"
             ],
             "type": "object"
           }
@@ -46991,42 +47065,31 @@
                   "type": "integer"
                 },
                 "type": "array"
-              },
-              "labels": {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
-              },
-              "mask": {
-                "description": "Selection key within the modal declaration.",
-                "format": "uint8",
-                "maximum": 255,
-                "minimum": 0,
-                "type": "integer"
               }
             },
             "required": [
-              "candidate",
-              "mask",
-              "labels"
+              "candidate"
             ],
             "type": "object"
           },
           {
             "additionalProperties": false,
+            "description": "CR 601.2b, 107.4e-f: one announcement of the hybrid and Phyrexian\nsymbols: the mana they add and the life they pay.",
             "properties": {
               "candidate": {
-                "const": "hybrid_payment",
+                "const": "cost_outcome",
                 "type": "string"
               },
-              "payment": {
-                "$ref": "#/definitions/HybridPayment"
+              "cost": {
+                "$ref": "#/definitions/ManaCost"
+              },
+              "life": {
+                "$ref": "#/definitions/ExactQuantity"
               }
             },
             "required": [
               "candidate",
-              "payment"
+              "cost"
             ],
             "type": "object"
           },
@@ -49943,6 +50006,10 @@
       "Decision": {
         "additionalProperties": false,
         "properties": {
+          "back": {
+            "description": "`Answer::Back` is legal: the spell or ability's hybrid announcement\nmay be made again; nothing has been chosen or paid since (CR 601.2b).",
+            "type": "boolean"
+          },
           "cancel": {
             "description": "`Answer::Cancel` is legal: a spell or ability is being put on the\nstack, or a mana ability activated, and can still be reversed (CR 734.1).",
             "type": "boolean"
@@ -53587,6 +53654,39 @@
           },
           {
             "additionalProperties": false,
+            "description": "A cost announcement's outcomes by candidate index: `short` provably\ncan't be paid; `only`, the one outcome left, pays no life and may be\nannounced by the host, after which `Answer::Back` is offered.",
+            "properties": {
+              "kind": {
+                "const": "cost_outcomes",
+                "type": "string"
+              },
+              "only": {
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "short": {
+                "items": {
+                  "format": "uint32",
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "kind",
+              "short"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "properties": {
               "kind": {
                 "const": "insufficient",
@@ -54674,6 +54774,10 @@
                   },
                   "node": {
                     "$ref": "#/definitions/Node"
+                  },
+                  "up_to": {
+                    "description": "CR 107.1c, 608.2d: \"may draw up to N\": `chooser` names any\ncount from 0 to the draw's fixed N instead of all or none.",
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -54893,6 +54997,16 @@
                   },
                   "capture_from": {
                     "description": "Index of the preceding instruction whose actual result supplies\nthe captured incarnations: the source its entry move returned, or\neach token its creation made (CR 111.1, 400.7, 603.7c).",
+                    "format": "uint32",
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "capture_target": {
+                    "description": "CR 603.7c: the creator's announced target in this slot, as its\nbattlefield incarnation at registration, which the body reads as\n`SetExpr::Captured`. A death watch names its watched slot here.",
                     "format": "uint32",
                     "maximum": 9007199254740991,
                     "minimum": 0,
@@ -56941,7 +57055,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 101.4b: public choices already made for this same instruction.",
+            "description": "CR 101.4b: public choices already made for this same instruction,\nas the number of cards each player chose to draw. An \"up to N\" draw\nasks a number from 0 to N; any other asks Accept or Decline.",
             "properties": {
               "previous": {
                 "items": {
@@ -56953,7 +57067,7 @@
                       "type": "integer"
                     },
                     {
-                      "type": "boolean"
+                      "$ref": "#/definitions/ExactQuantity"
                     }
                   ],
                   "maxItems": 2,
@@ -58988,26 +59102,6 @@
             },
             "required": [
               "role"
-            ],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "properties": {
-              "index": {
-                "format": "uint32",
-                "maximum": 9007199254740991,
-                "minimum": 0,
-                "type": "integer"
-              },
-              "role": {
-                "const": "hybrid_symbol",
-                "type": "string"
-              }
-            },
-            "required": [
-              "role",
-              "index"
             ],
             "type": "object"
           }

@@ -604,7 +604,7 @@ fn registered_move_capture() -> Game {
 }
 
 fn registered_death_watch() -> Game {
-    let raw = r#"[{"node":{"delayed":{"event":{"pattern":{"event":"dies","object":[{"atom":"is","object":{"ref":"target","slot":0}}]},"this_turn":true},"program":{"functioning_zone":"stack","instructions":[{"node":{"do":{"amount":{"amount":"fixed","value":"1"},"player":{"player":"is","who":{"ref":"controller","role":"ability_controller"}},"verb":"draw"}},"op":"kernel","source_block":0}],"resolution":"instructions","targets":[],"timing":"instant"}}},"op":"kernel","source_block":0}]"#;
+    let raw = r#"[{"node":{"delayed":{"event":{"pattern":{"event":"dies","object":[{"atom":"is","object":{"ref":"target","slot":0}}]},"this_turn":true},"capture_target":0,"program":{"functioning_zone":"stack","instructions":[{"node":{"do":{"amount":{"amount":"fixed","value":"1"},"player":{"player":"is","who":{"ref":"controller","role":"ability_controller"}},"verb":"draw"}},"op":"kernel","source_block":0}],"resolution":"instructions","targets":[],"timing":"instant"}}},"op":"kernel","source_block":0}]"#;
     let cat = edit_sp(W, "Unsummon", |p| {
         (p.targets[0].filter, p.instructions) = (Some(PermanentFilter::any()), j(raw));
     });
@@ -737,12 +737,12 @@ fn chosen_mana_counter_removal_offer() -> Game {
     g
 }
 
-fn suspended_copy_targets(with_mode_cost: bool) -> Game {
+fn suspended_copy_targets(mut mode_samples: Option<&mut Vec<Game>>) -> Game {
     let trig = r#"{"condition":{"event":{"pattern":{"caster":{"player":"is","who":{"ref":"controller","role":"ability_controller"}},"event":"cast","spell":[{"atom":"is","object":{"ref":"source"}}]}}},"functioning_zone":"stack","program":{"functioning_zone":"stack","instructions":[{"node":{"do":{"copier":{"player":"is","who":{"ref":"controller","role":"ability_controller"}},"count":{"amount":"difference","minuend":{"amount":"history","query":{"aggregate":{"aggregate":"count"},"event":{"event":"cast","filter":{}},"player":"any","window":"event_prefix"}},"subtrahend":{"amount":"fixed","value":"1"}},"may_retarget":true,"verb":"copy_stack_object","what":{"ref":"event_stack_object"}}},"op":"kernel","source_block":0}],"resolution":"instructions","targets":[],"timing":"instant"}}"#;
     let sac2 = r#"{"term":"object","cost":{"subject":"chosen","action":"sacrifice","filter":[],"count":2,"another":false}}"#;
     let oid = "c6f805c0-7d5a-4b31-a6e8-0a0000000000";
     let cat = clone_def("Lightning Bolt", "Copy Source", oid, |cs| {
-        if with_mode_cost {
+        if mode_samples.is_some() {
             let sp = SpellProgram::instructions(SpellTiming::Instant);
             let mode = cs.spell.replace(sp).unwrap();
             let sb = mode.instructions[0].source_block();
@@ -756,13 +756,12 @@ fn suspended_copy_targets(with_mode_cost: bool) -> Game {
     let mut g = g_lib(cat, h, bf, Some(("Forest", 3)));
     for c in 0..3 {
         Driver::cast(&mut g, CardId(c));
-        if with_mode_cost && c == 2 {
+        if c == 2
+            && let Some(out) = mode_samples.take()
+        {
             let d = req1(&mut g);
-            let sel = d
-                .candidates
-                .iter()
-                .find(|x| matches!(x, Candidate::Modes { mask: 1, .. }));
-            g.reply(&d, d.pick_one(sel.unwrap()).unwrap());
+            g.reply(&d, d.mode_answers().remove(&[0][..]).unwrap());
+            push_r(out, g.fork());
         }
         let d = req1(&mut g);
         let p1 = TargetEntity::Player {
@@ -1139,11 +1138,9 @@ fn spell_and_combat_games() -> (Vec<Game>, Game) {
     });
     let mut g = g4(cat, "Unsummon", "", "Island");
     Driver::cast(&mut g, CardId(0));
-    g.req();
-    out.push(g.fork());
-    pick0(&mut g);
-    g.req();
-    out.push(g);
+    // Without a creature the only legal announcement is overload.
+    assert!(matches!(g.req().reason, Reason::Mana { .. }));
+    push_r(&mut out, g);
 
     let dash = r#"{"identity":"dash","permanent_completion":{"delayed":{"delayed":{"event":{"pattern":{"active":{"player":"each_player"},"event":"step_begins","step":"end"}},"program":{"functioning_zone":"stack","instructions":[{"node":{"do":{"to":{"to":"owner_hand"},"verb":"move","what":{"set":"captured"}}},"op":"kernel","source_block":0}],"resolution":"instructions","targets":[],"timing":"instant"}}},"grant_haste":true},"source_block":0,"terms":[{"cost":{"colored":["G"],"generic":"0"},"term":"mana"}]}"#;
     let cat = edit_def(B, "Grizzly Bears", |b| b.alternative_cost = Some(j(dash)));
@@ -1193,7 +1190,7 @@ fn spell_and_combat_games() -> (Vec<Game>, Game) {
     assert!(!g.state.rules.resolution_triggers.is_empty());
     push_r(&mut out, g);
 
-    let mut g = suspended_copy_targets(true);
+    let mut g = suspended_copy_targets(Some(&mut out));
     pick_p(&mut g, 0);
     assert_eq!(req1(&mut g).reason, Reason::Priority);
     let src_c = g.state.rules.stack.last().unwrap().source.unwrap().card;
@@ -1323,7 +1320,7 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
     let (mid, entry) = (mid_resolution(), suspended_battlefield_entry());
     let (reps, copy0, mov_cap) = (
         representatives(),
-        suspended_copy_targets(false),
+        suspended_copy_targets(None),
         registered_move_capture(),
     );
     let (mc_games, last_rider) = mana_and_cost_games();
@@ -1647,7 +1644,7 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
     let kc = super::kernel_control_tests::suspended_control();
     let (kcs, kco) = (snap(&kc), kc.obj(0));
     let kcases = json!([
-        [{"stage": "optional_draws", "remaining": [1], "choices": [[0, true]]}, {}],
+        [{"stage": "optional_draws", "remaining": [1], "choices": [[0, "1"]]}, {}],
         [{"stage": "value", "chooser": 0}, {}],
         [{"stage": "run"}, {"0": {"objects": [kco]}, "1": {"die": {"natural": 14, "value": 15}}}],
         [{"stage": "run"}, {"0": {"value": {"value": "creature_type", "kind": "Bear"}}}],

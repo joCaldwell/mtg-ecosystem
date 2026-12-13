@@ -59,6 +59,9 @@ pub(super) fn mana_hint(txn: &RulesTxn, d: &Decision<Rules>) -> Option<ManaHint>
             }
             Some((def, &entry.total_cost))
         }
+        (Reason::ManaCostChoices, Frame::HybridCost { cast }) => {
+            return cost_outcomes(txn, d, cast);
+        }
         (Reason::Priority, _) => None,
         _ => return None,
     };
@@ -94,4 +97,49 @@ pub(super) fn mana_hint(txn: &RulesTxn, d: &Decision<Rules>) -> Option<ManaHint>
         })
         .collect();
     (!candidates.is_empty()).then_some(ManaHint::ShortCasts { candidates })
+}
+
+/// CR 601.2b, 601.2f, 119.4: the announced outcomes the bound proves this
+/// player can't pay, and, for a cancellable spell, the one left when every
+/// other is short and it pays no life.
+fn cost_outcomes(txn: &RulesTxn, d: &Decision<Rules>, cast: &Casting) -> Option<ManaHint> {
+    let player = d.player;
+    let entry = txn.top().ok()?;
+    let def = txn.stack_definition(entry).ok()?;
+    let mana = chosen_cost::mana_ceiling(txn, player)?;
+    let outcomes = mtg_contracts::hybrid_outcomes(txn.entry_hybrid_symbols(entry).ok()?).ok()?;
+    let mut unpayable = vec![];
+    let mut open = vec![];
+    for (i, candidate) in d.candidates.iter().enumerate() {
+        let Candidate::CostOutcome { cost, life } = candidate else {
+            return None;
+        };
+        let outcome = outcomes
+            .iter()
+            .find(|o| &o.cost == cost && &o.life == life)?;
+        let (mut total, reducible) = txn.hybrid_quote(entry, &outcome.payments).ok()?;
+        if reducible {
+            total.generic = Quantity::zero();
+        }
+        if !txn.can_pay_life(player, life).ok()? || short(txn, player, def, &total, mana)? {
+            unpayable.push(i as u32);
+        } else {
+            open.push((i as u32, life));
+        }
+    }
+    let only = match open[..] {
+        [(i, life)]
+            if *life == Quantity::zero()
+                && cast.origin.is_spell()
+                && cast.resume.is_none()
+                && txn.cancellable().ok()? =>
+        {
+            Some(i)
+        }
+        _ => None,
+    };
+    Some(ManaHint::CostOutcomes {
+        short: unpayable,
+        only,
+    })
 }
