@@ -958,8 +958,9 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     // Each printed hybrid symbol is one split control (CR 107.4e): the
     // chosen half lit, a click on the other half replaces it.
     const hybrid = pick.single ? null : hybridSlots(asked, pick);
-    // The bar's Pass answers a priority decision; the row keeps the rest.
-    const barPass = passIndex !== null && pick.pass === passIndex;
+    // The bar's Pass answers a priority decision; the row keeps the rest,
+    // the same while an answer is on its way, so no commit comes and goes.
+    const barPass = pick.pass !== null && pick.pass === offeredPass(asked);
     // Opponents' permanents are buttons under each seat's name, whichever
     // board is shown, so none needs its seat opened first.
     const seated = asked.reason.reason === 'priority' ? null : opponentCards;
