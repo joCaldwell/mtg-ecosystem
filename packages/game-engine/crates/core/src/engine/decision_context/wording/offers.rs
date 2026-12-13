@@ -40,7 +40,8 @@ pub(super) fn destination(to: &Destination) -> &'static str {
         OneTappedRestOwnerHand => "Put one into play tapped and the rest into hand",
         Battlefield { tapped: true, .. } => "Put into play tapped",
         Battlefield { .. } | BattlefieldWithEffects { .. } => "Put into play",
-        Exile { .. } | ExileUntilSourceLeaves | ExileLinkedToSource => "Exile",
+        ExileLinkedToSource { face_down: true } => "Exile face down",
+        Exile { .. } | ExileUntilSourceLeaves | ExileLinkedToSource { .. } => "Exile",
     }
 }
 
@@ -126,7 +127,12 @@ pub(super) fn selection(node: Option<&Node>, inspected: bool, max: u32) -> Selec
                 "Put none into play",
             )
         }
-        Some(Exile { .. } | ExileUntilSourceLeaves | ExileLinkedToSource) => {
+        Some(ExileLinkedToSource { face_down: true }) => (
+            "Choose what to exile face down",
+            "Exile face down",
+            "Exile none",
+        ),
+        Some(Exile { .. } | ExileUntilSourceLeaves | ExileLinkedToSource { .. }) => {
             // CR 608.2d: the instructed player acts on their own objects,
             // even while another player's spell or ability is resolving.
             let prompt = match node {
