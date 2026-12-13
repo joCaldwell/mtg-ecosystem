@@ -201,6 +201,9 @@ fn viewer_candidate(
                     destination,
                     grants_play,
                 },
+                ReplacementOption::Destroy { effect } => ReplacementOption::Destroy {
+                    effect: txn.effect_handle(viewer, &effect)?,
+                },
             },
         },
         Candidate::CreatureType { kind } => Candidate::CreatureType { kind },

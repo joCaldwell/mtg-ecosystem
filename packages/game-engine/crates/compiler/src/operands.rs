@@ -4063,6 +4063,8 @@ pub(crate) fn object_counter_kind(name: &str) -> Result<kir::CounterKind, Failur
         "stun" => Ok(kir::CounterKind::Stun),
         "lore" => Ok(kir::CounterKind::Lore),
         "time" => Ok(kir::CounterKind::Time),
+        "shield" => Ok(kir::CounterKind::Shield),
+        "finality" => Ok(kir::CounterKind::Finality),
         name if kir::plain_counter_name(name) => Ok(kir::CounterKind::Named { name: name.into() }),
         _ => Err(unsupported(
             "effects.steps",

@@ -424,6 +424,10 @@ pub fn encode(
             Candidate::Replacement {
                 choice: ReplacementOption::Damage { .. },
             } => (3, -1, -1, 0, 0),
+            // CR 616.1: `a` marks the destruction replacement offers.
+            Candidate::Replacement {
+                choice: ReplacementOption::Destroy { .. },
+            } => (3, -1, -1, 1, 0),
             Candidate::Replacement {
                 choice:
                     ReplacementOption::Move {
