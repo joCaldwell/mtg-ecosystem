@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ComponentPropsWithou
 import { PlayIcon } from './PlayIcon.tsx';
 import { TableKeys } from './TableBar.tsx';
 import { takesPrimaryKey, type SpaceOptions } from './prompt-key.ts';
+import { useTableVoid } from './TableVoid.tsx';
 import styles from './TableActions.module.css';
 
 /** A callback ref, such as `useTableMenu().trigger.ref`. */
@@ -10,14 +11,17 @@ type ButtonRef = ((element: HTMLButtonElement | null) => void) | undefined;
 /** The table's choices in one quiet row, as `PlayTable`'s `prompt`: under
  * the opening hand, or above the hand in play. The playtester's Keep and
  * Mulligan and every live decision use it alike. */
-export function TableActions({ label, busy, className, children }: {
+export function TableActions({ label, busy, backdrop, className, children }: {
   label: string;
+  /** The row is the slot's decision, with the void behind it. */
+  backdrop?: boolean | undefined;
   /** An answer is on its way. */
   busy?: boolean | undefined;
   className?: string | undefined;
   children: ReactNode;
 }) {
   const row = useRef<HTMLElement>(null);
+  const voided = useTableVoid(row, !!backdrop);
   // A row that scrolls sideways scrolls with a mouse's vertical wheel too.
   useEffect(() => {
     const element = row.current!;
@@ -33,7 +37,8 @@ export function TableActions({ label, busy, className, children }: {
     element.addEventListener('wheel', wheel, { passive: false });
     return () => element.removeEventListener('wheel', wheel);
   }, []);
-  return <section ref={row} className={`${styles.row} ${className ?? ''}`} aria-label={label} aria-busy={busy || undefined} data-play-keep="">
+  return <section ref={row} className={`${styles.row} ${className ?? ''}`} aria-label={label} aria-busy={busy || undefined} data-play-keep=""
+    data-void={voided || undefined}>
     {children}
   </section>;
 }
@@ -129,6 +134,11 @@ export function TableActionHeading({ children }: { children: ReactNode }) {
 function roomOf(bar: HTMLElement): HTMLElement | null {
   return bar.closest<HTMLElement>('[data-play-prompt]') ?? bar.parentElement;
 }
+/** The width inside that box's padding (the void's ends sit in the padding). */
+function roomWidth(room: HTMLElement): number {
+  const style = getComputedStyle(room);
+  return room.clientWidth - (parseFloat(style.paddingLeft) || 0) - (parseFloat(style.paddingRight) || 0);
+}
 
 interface BarFit {
   readonly key: string;
@@ -179,6 +189,7 @@ export function TableDecisionBar({ label, layoutKey, name, progress, prompt, pro
   className?: string | undefined;
 }) {
   const bar = useRef<HTMLElement>(null);
+  const voided = useTableVoid(bar);
   const [fit, setFit] = useState<BarFit | null>(null);
   const [open, setOpen] = useState<string | null>(layoutKey);
   const probing = fit?.key !== layoutKey;
@@ -186,9 +197,11 @@ export function TableDecisionBar({ label, layoutKey, name, progress, prompt, pro
     const element = bar.current;
     if (!probing || !element) return;
     const zone = (z: string) => element.querySelector<HTMLElement>(`[data-zone="${z}"]`)?.getBoundingClientRect().width ?? 0;
-    const room = roomOf(element)?.clientWidth || Infinity;
+    const host = roomOf(element), room = (host && roomWidth(host)) || Infinity;
     const l = zone('l'), c = zone('c'), r = zone('r'), found = zone('find');
-    const toggle = zone('toggle') + (found ? found + 8 : 0);
+    // The trayed C zone: its inset and the find box beside the toggle.
+    const zc = element.querySelector<HTMLElement>('[data-zone="c"]'), zs = zc && getComputedStyle(zc);
+    const toggle = zone('toggle') + (zs && parseFloat(zs.paddingInlineStart) || 0) + (found ? found + (zs && parseFloat(zs.columnGap) || 0) : 0);
     const chrome = element.getBoundingClientRect().width - l - c - r;
     const gap = parseFloat(getComputedStyle(element).columnGap) || 0;
     // L takes 200–380 px, in a tight room down to its own width (140 at
@@ -219,7 +232,7 @@ export function TableDecisionBar({ label, layoutKey, name, progress, prompt, pro
   useEffect(() => {
     const element = bar.current && roomOf(bar.current);
     if (!element || typeof ResizeObserver === 'undefined') return;
-    const watch = new ResizeObserver(() => setFit((was) => was && Math.abs(element.clientWidth - was.room) > 1 ? null : was));
+    const watch = new ResizeObserver(() => setFit((was) => was && Math.abs(roomWidth(element) - was.room) > 1 ? null : was));
     watch.observe(element);
     return () => watch.disconnect();
   }, []);
@@ -227,7 +240,7 @@ export function TableDecisionBar({ label, layoutKey, name, progress, prompt, pro
   const tray = !probing && !!fit?.tray;
   const trayOpen = tray && open === layoutKey;
   return <section ref={bar} className={`${styles.bar} ${className ?? ''}`} aria-label={label} aria-busy={busy || undefined}
-    data-play-keep="" data-probe={probing || undefined} data-stacked={!probing && fit?.stacked || undefined} style={style}>
+    data-play-keep="" data-void={voided || undefined} data-probe={probing || undefined} data-stacked={!probing && fit?.stacked || undefined} style={style}>
     <div className={styles.zl} data-zone="l">
       <span className={styles.name}>{name}</span>
       <span className={styles.progress} role="status" aria-live="polite">{progress}</span>

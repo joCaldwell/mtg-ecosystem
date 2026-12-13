@@ -366,7 +366,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   const hint = mode === "practice" ? 0 : Math.min(opening.mulligans, handSize);
   const bottomNote = `${seatId(side)}-bottom`;
   const prompt = opening.stage === "choosing" && (
-    <TableActions label={side ? `${seatName(v, side)}: opening hand` : "Opening hand"}>
+    <TableActions label={side ? `${seatName(v, side)}: opening hand` : "Opening hand"} backdrop>
       {/* The mode is the table's, changeable until your own hand is kept. */}
       {!kept && <TableActionGroup className={styles.ruleSlot} divided><RuleMenu className={styles.rule} view={v} busy={busy} act={act} /></TableActionGroup>}
       <TableSetAside count={opening.mulligans} word={mode === "practice" ? "redraw" : "mulligan"} />
