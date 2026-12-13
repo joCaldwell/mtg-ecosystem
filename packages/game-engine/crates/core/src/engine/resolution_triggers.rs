@@ -13,7 +13,7 @@ use super::tokens::{TokenOrigin, TokenTemplate};
 use super::*;
 use history_query::{ExilingInstruction, HistoryFact, HistoryId};
 use mtg_contracts::kir::{
-    self, DelayedEvent, EventObjectRole, EventPattern, Node, PlayerExpr, TokenSpec,
+    self, DelayedEvent, EventObjectRole, EventPattern, Node, PlayerExpr, TokenPart, TokenSpec,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1372,7 +1372,7 @@ pub(super) fn created_members_match(
     origin: &TokenOrigin,
     source: ObjectId,
     controller: PlayerId,
-    recipe: &mtg_contracts::kir::TokenSpec,
+    parts: &[TokenPart],
     created: &[ObjectId],
 ) -> bool {
     let rules = &txn.state.rules;
@@ -1389,11 +1389,9 @@ pub(super) fn created_members_match(
                 let recipe_matches = identity
                     .spec
                     .creation_recipe()
-                    .is_some_and(|created| recipe.made(&created))
-                    || matches!(
-                        (&identity.spec, recipe),
-                        (TokenTemplate::TokenCopy { .. }, TokenSpec::Copy { .. })
-                    );
+                    .is_some_and(|created| parts.iter().any(|part| part.token.made(&created)))
+                    || matches!(&identity.spec, TokenTemplate::TokenCopy { .. })
+                        && TokenPart::sole_copy(parts).is_some();
                 (identity.source == source
                     && recipe_matches
                     && rules

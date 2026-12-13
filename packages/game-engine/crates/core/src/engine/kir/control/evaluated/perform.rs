@@ -501,63 +501,137 @@ fn perform_step(
             txn.install_kernel(task);
             Ok(())
         }
-        (
-            Distribution::EachSimultaneous,
-            Evaluated::Tokens {
-                controller,
-                token,
-                tapped,
-                attacking,
-                ..
-            },
-        ) => {
-            let Some(players) = RulesTxn::present_operand(
-                &signature.slots[0],
-                txn.evaluated_players(&task, controller)?,
-            )?
-            else {
-                return txn.complete_evaluated(&task, None, [empty]);
-            };
-            let attacking = txn.evaluated_entry_attack(&task, attacking)?;
-            let quantities = players
-                .into_iter()
-                .map(|creator| super::operands::Creation {
-                    creator,
-                    count: amount.clone(),
-                    attacking,
-                    member: None,
-                })
-                .collect();
-            perform_tokens(txn, &task, quantities, token, tapped, block)
-        }
         _ => Err("unsupported evaluated distribution".into()),
     }
 }
-/// CR 111.1, 608.2c: each creator's tokens, with what they enter
-/// attacking (CR 508.4) as its own member's step read it.
-pub(super) fn perform_tokens(
-    txn: &mut RulesTxn,
+/// CR 111.1, 608.2h: positive proposals and their player-action ordinals,
+/// evaluated together before any entry changes the battlefield.
+pub(super) struct TokenCreations {
+    pub(super) events: Vec<ProposedEvent>,
+    members: Vec<u32>,
+}
+
+pub(super) fn token_creations(
+    txn: &RulesTxn,
     task: &Task,
-    quantities: Vec<super::operands::Creation>,
-    token: &kir::TokenSpec,
-    tapped: bool,
-    block: u32,
-) -> Result<(), String> {
-    let empty = InstructionOutcome::Effect { actual: None };
-    let performed = StepResult {
-        amount: Some(Quantity::zero()),
-        ..StepResult::default()
+    operands: Evaluated<'_>,
+) -> Result<Option<TokenCreations>, String> {
+    let Evaluated::Tokens {
+        controller,
+        parts,
+        tapped,
+        attacking,
+    } = operands
+    else {
+        return Err("expected token creation operands".into());
     };
-    let distributed =
-        matches!(token, kir::TokenSpec::Copy { .. }) && txn.player_action_scope(task)?.is_some();
-    let (members, quantities): (Vec<_>, Vec<_>) = quantities
-        .into_iter()
-        .filter(|c| c.count > Quantity::zero())
-        .map(|c| (c.member, (c.creator, c.count, c.attacking)))
-        .unzip();
-    if quantities.is_empty() {
-        return txn.complete_evaluated(task, Some(performed), [empty]);
+    let source = txn.entry(txn.kernel_root()?.stack_id)?.source_id()?;
+    let members = txn.player_action_members(task)?;
+    let mut wave = TokenCreations {
+        events: vec![],
+        members: vec![],
+    };
+    let mut read = |reader: &Task, distributed: bool| -> Result<bool, String> {
+        let Resolved::Present(creators) = txn.evaluated_players(reader, controller)? else {
+            return Ok(false);
+        };
+        let attack = txn.evaluated_entry_attack(reader, attacking)?;
+        let mut recipes = Vec::new();
+        for part in parts {
+            let Resolved::Present(count) = txn.evaluated_amount(reader, &part.count)? else {
+                continue;
+            };
+            if count <= Quantity::zero() {
+                continue;
+            }
+            let Some(spec) = token_spec(txn, reader, &part.token)? else {
+                return Ok(false);
+            };
+            recipes.push((count.to_u32().unwrap_or(u32::MAX), spec));
+        }
+        for controller in creators {
+            for (count, spec) in &recipes {
+                if distributed && matches!(spec, TokenCreationSpec::Copy { .. }) {
+                    wave.members
+                        .push(*reader.iterations.last().ok_or("missing creation member")?);
+                }
+                wave.events.push(ProposedEvent::CreateTokens {
+                    controller,
+                    source,
+                    count: *count,
+                    spec: spec.clone(),
+                    tapped,
+                    attacking: attack,
+                });
+            }
+        }
+        Ok(true)
+    };
+    if let Some(members) = members {
+        for (_, member) in &members {
+            read(member, true)?;
+        }
+    } else if !read(task, false)? {
+        return Ok(None);
     }
+    Ok(Some(wave))
+}
+
+impl RulesTxn {
+    /// CR 608.2c: bind the entire ordered creation to the performing node.
+    #[inline]
+    pub(in crate::engine) fn validate_token_group(
+        &self,
+        task: &Task,
+        cause: &BatchCause,
+        group: &EventGroup,
+    ) -> Result<(), String> {
+        validate_token_group(self, task, cause, group)
+    }
+}
+
+fn validate_token_group(
+    txn: &RulesTxn,
+    task: &Task,
+    cause: &BatchCause,
+    group: &EventGroup,
+) -> Result<(), String> {
+    let (Node::Do(verb), block) = txn.node_at(task)? else {
+        return Err("missing creation verb".into());
+    };
+    let (_, operands) = verb.evaluated().ok_or("missing creation operands")?;
+    let frame = txn.kernel_root()?;
+    let payer = txn.entry(frame.stack_id)?.controller;
+    let wave = token_creations(txn, task, operands)?.ok_or("absent creation operands")?;
+    // CR 119.4, 614.12a: only a copy's entry payment can precede the group.
+    let group = if let EventGroup::Ordered { children } = group {
+        let (last, payments) = children.split_last().ok_or("empty copy payment")?;
+        let copy = matches!(verb, Verb::CreateTokens { parts, .. } if kir::TokenPart::sole_copy(parts).is_some());
+        let paid = |g: &EventGroup| {
+            matches!(g, EventGroup::Occurrence {
+            proposed: ProposedEvent::LoseLife { player, .. }
+        } if *player == payer)
+        };
+        if !copy || payments.is_empty() || !payments.iter().all(paid) {
+            return Err("invalid token entry payment".into());
+        }
+        last
+    } else {
+        group
+    };
+    if *cause != txn.instruction_cause(frame, block)?
+        || !matches!(group, EventGroup::Simultaneous { occurrences } if *occurrences == wave.events)
+    {
+        return Err("token creation differs from its step".into());
+    }
+    Ok(())
+}
+
+fn token_spec(
+    txn: &RulesTxn,
+    task: &Task,
+    token: &kir::TokenSpec,
+) -> Result<Option<TokenCreationSpec>, String> {
     // CR 111.1, 608.2b, 707.2: a copy reads its original as the step is
     // performed; a target or chosen original that left, or a target that
     // became illegal, is not copied. CR 608.2h, 400.7: an original a
@@ -572,14 +646,6 @@ pub(super) fn perform_tokens(
             exceptions,
         } => {
             use mtg_contracts::kir::Ref;
-            if quantities.len() != 1
-                && !(distributed
-                    && quantities
-                        .iter()
-                        .all(|(creator, _, _)| *creator == quantities[0].0))
-            {
-                return Err("token copy names one creator".into());
-            }
             let object = match original {
                 // CR 113.7a, 608.2h: an activation that exiled its source
                 // still copies the card as it last existed in its graveyard.
@@ -610,7 +676,7 @@ pub(super) fn perform_tokens(
                         exceptions: exceptions.clone(),
                     }
                 }
-                _ => return txn.complete_evaluated(task, None, [empty]),
+                _ => return Ok(None),
             }
         }
         // CR 608.2h: a computed power or toughness is determined once, as
@@ -635,8 +701,29 @@ pub(super) fn perform_tokens(
             token: Box::new(recipe.clone()),
         },
     };
+    Ok(Some(spec))
+}
+
+pub(super) fn perform_tokens(
+    txn: &mut RulesTxn,
+    task: &Task,
+    operands: Evaluated<'_>,
+    block: u32,
+) -> Result<(), String> {
+    let empty = InstructionOutcome::Effect { actual: None };
+    let Some(TokenCreations { events, members }) = token_creations(txn, task, operands)? else {
+        return txn.complete_evaluated(task, None, [empty]);
+    };
+    let performed = StepResult {
+        amount: Some(Quantity::zero()),
+        ..StepResult::default()
+    };
+    if events.is_empty() {
+        return txn.complete_evaluated(task, Some(performed), [empty]);
+    }
+    let distributed = !members.is_empty();
     let cause = txn.instruction_cause(txn.kernel_root()?, block)?;
-    let actuals = txn.create_evaluated_tokens(quantities, spec, tapped, (cause, task))?;
+    let actuals = txn.create_evaluated_tokens(events, (cause, task))?;
     // CR 111.1, 614.1: the step's objects are the tokens it
     // created, however many a replacement made, and its events are their
     // creations (CR 603.12: "When you do" reads the first).
@@ -666,19 +753,11 @@ pub(super) fn perform_tokens(
                 last_known: None,
             }));
         if distributed {
-            let index = if members.len() == 1 {
-                0
-            } else {
-                *occurrence
-                    .path
-                    .last()
-                    .ok_or("missing creation occurrence")? as usize
-            };
-            let ordinal = members
-                .get(index)
-                .copied()
-                .flatten()
-                .ok_or("missing creation member")?;
+            let index = *occurrence
+                .path
+                .last()
+                .ok_or("missing creation occurrence")? as usize;
+            let ordinal = *members.get(index).ok_or("missing creation member")?;
             let mut member = task.clone();
             member.iterations.push(ordinal);
             super::operands::record_evaluated_result(txn, &member, result)?;

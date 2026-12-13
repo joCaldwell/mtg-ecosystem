@@ -1301,13 +1301,15 @@ pub(crate) fn append_spell_effects(
                             },
                             then: Box::new(kir::Node::Do(Verb::CreateTokens {
                                 controller: player,
-                                count: Amount::fixed(1),
-                                token: kir::TokenSpec::Recipe(TokenRecipe::creature(
-                                    vec![Color::B],
-                                    vec![subtype.name().into(), "Army".into()],
-                                    0.into(),
-                                    0.into(),
-                                )),
+                                parts: vec![kir::TokenPart {
+                                    count: Amount::fixed(1),
+                                    token: kir::TokenSpec::Recipe(TokenRecipe::creature(
+                                        vec![Color::B],
+                                        vec![subtype.name().into(), "Army".into()],
+                                        0.into(),
+                                        0.into(),
+                                    )),
+                                }],
                                 tapped: false,
                                 attacking: None,
                             })),
