@@ -443,7 +443,7 @@ test('a library search opens its cards in the library panel to choose from', asy
   await expect(cards).toHaveCount(6);
   await cards.nth(1).click();
   await expect(cards.nth(1)).toHaveAttribute('aria-selected', 'true');
-  await page.getByRole('button', { name: 'Done', exact: true }).click();
+  await page.getByRole('button', { name: 'Find', exact: true }).click();
   await expect.poll(() => proof.commands).toEqual([{ answer: 'pick', picks: [[1]] }]);
 });
 

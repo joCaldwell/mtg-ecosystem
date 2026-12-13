@@ -938,7 +938,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
         busy: !current || !!carried, primary: 'done',
         // Always present, so the bar keeps its measured zones; live only while the panel is set aside.
         options: [{ id: 'show', label: 'Show cards', disabled: !current || !shelved.hidden, onSelect: () => setShelf({ ...shelved, hidden: false }) }],
-        commits: [{ id: 'done', label: 'Done', disabled: !current || !done || !!carried, onSelect: libraryDone }] };
+        // Core's commit wording when it has one ("Find"); Done only when it has none.
+        commits: [{ id: 'done', label: explanation.submit ?? 'Done', disabled: !current || !done || !!carried, onSelect: libraryDone }] };
     }
     if (asked.shape.shape === 'pay') return payRow();
     if (pick && asked.reason.reason === 'opening_hand') return openingRow(asked.reason, pick);
