@@ -469,11 +469,12 @@ impl MatchRegistry {
                 &directory.join("record.json"),
                 self.owner_uid,
             )?)?;
-            let catalog: Catalog = crate::codec::exact(&read_private(
-                &directory.join("catalog.json"),
-                self.owner_uid,
-            )?)?;
+            let catalog_text = read_private(&directory.join("catalog.json"), self.owner_uid)?;
+            let catalog: Catalog = mtg_contracts::strict_read(&catalog_text)?;
             catalog.validate()?;
+            if canonical(&catalog)? != catalog_text {
+                return Err("private catalog bytes are not canonical".into());
+            }
             let config: MatchConfig = crate::codec::exact(&read_private(
                 &directory.join("config.json"),
                 self.owner_uid,
@@ -680,6 +681,22 @@ impl MatchRegistry {
         self.vacancy(id)?;
         let catalog = crate::bulk::project(Some(pin), &config.decks)?;
         self.register(id, &catalog, config, issued_path, initializer)
+    }
+    /// Same as [`Self::create_projected`] using a catalog already projected by
+    /// the same binary's resident bulk service from the pinned bulk artifact.
+    pub(crate) fn create_projected_catalog(
+        &mut self,
+        id: &str,
+        catalog: &Catalog,
+        config: &MatchConfig,
+        issued_path: &Path,
+        initializer: impl FnOnce(&Path, &Catalog, &MatchConfig) -> Result<(), String>,
+    ) -> Result<RegisteredMatch, String> {
+        if config.profile != mtg_core::HOSTED_DYNAMIC_PROFILE {
+            return Err("only a dynamic match is projected".into());
+        }
+        self.vacancy(id)?;
+        self.register(id, catalog, config, issued_path, initializer)
     }
     fn vacancy(&self, id: &str) -> Result<(), String> {
         self.verify_current()?;

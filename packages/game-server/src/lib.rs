@@ -66,5 +66,6 @@ pub mod delivery;
 
 pub mod admission;
 pub mod bulk;
+pub mod catalog_service;
 
 pub mod lifecycle;
