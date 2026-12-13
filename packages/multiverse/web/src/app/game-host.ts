@@ -3,7 +3,7 @@ import { useCallback, type ComponentType, type ReactNode } from "react";
 import { api, ApiError } from "../api/client.ts";
 import { useQuery } from "../api/useQuery.ts";
 import { href, navigate } from "./routes.ts";
-import { cancelDeckImagePrefetch, setDeckImagePrefetchPaused } from "./deck-image-cache.ts";
+import { cancelDeckImagePrefetch, pauseDeckImagePrefetch } from "./deck-image-cache.ts";
 import { Button, ButtonLink, ConfirmDialog, ErrorLine, ErrorPanel, Loading, useToast } from "../ui/index.ts";
 
 /** Ephemeral in-memory handoff for one launch/resume opening bundle (never URL,
@@ -59,13 +59,25 @@ function useErrorToast() {
 export const gameBrowserHost: GameBrowserHost = {
   api: {
     ...api,
-    launchGame: (seats, requestId, server) => {
-      setDeckImagePrefetchPaused(true);
-      return api.launchGame(seats, requestId, server);
+    launchGame: async (seats, requestId, server) => {
+      const release = pauseDeckImagePrefetch();
+      try {
+        const result = await api.launchGame(seats, requestId, server);
+        if (result.admission.state === "supported" && result.admission.launch_ready && result.game?.state === "active") cancelDeckImagePrefetch();
+        return result;
+      } finally {
+        release();
+      }
     },
-    resumeGame: id => {
-      setDeckImagePrefetchPaused(true);
-      return api.resumeGame(id);
+    resumeGame: async id => {
+      const release = pauseDeckImagePrefetch();
+      try {
+        const result = await api.resumeGame(id);
+        if (result.admission.state === "supported" && result.admission.launch_ready && result.game?.state === "active") cancelDeckImagePrefetch();
+        return result;
+      } finally {
+        release();
+      }
     },
   },
   ApiError, backHref: href({ page: "play" }),

@@ -52,6 +52,7 @@ export interface PrefetchImageHandle {
   onload: (() => void) | null;
   onerror: (() => void) | null;
   decode?: () => Promise<void>;
+  removeAttribute?: (name: string) => void;
 }
 
 export interface DeckImageCacheDeps {
@@ -68,12 +69,13 @@ export function createDeckImageCache(deps: DeckImageCacheDeps) {
   const deckPlans = new Map<number, { revision: number; plan: DeckPrefetchPlan }>();
   const inflightUrls = new Set<string>();
   let generation = 0;
-  let paused = false;
+  let pauseCount = 0;
   let activeRun: {
     readonly gen: number;
     readonly deckId: number;
     revision: number | undefined;
     readonly queue: Array<{ url: string; priority: "high" | "low" }>;
+    readonly inflight: Map<string, PrefetchImageHandle>;
     readonly abort: AbortController;
     active: number;
     errors: number;
@@ -91,7 +93,7 @@ export function createDeckImageCache(deps: DeckImageCacheDeps) {
   }
 
   function pump(run: NonNullable<typeof activeRun>): void {
-    while (!paused && !run.cancelled && run.gen === generation && run.active < concurrency && run.queue.length > 0) {
+    while (pauseCount === 0 && !run.cancelled && run.gen === generation && run.active < concurrency && run.queue.length > 0) {
       const next = run.queue.shift()!;
       if (images.has(next.url)) {
         touchImage(next.url, images.get(next.url)!);
@@ -101,14 +103,16 @@ export function createDeckImageCache(deps: DeckImageCacheDeps) {
       const img = deps.createImage();
       if (!img) { run.cancelled = true; return; }
       run.active++;
+      run.inflight.set(next.url, img);
       inflightUrls.add(next.url);
       const runGen = run.gen;
       const finish = (ok: boolean) => {
         img.onload = null;
         img.onerror = null;
+        run.inflight.delete(next.url);
         inflightUrls.delete(next.url);
-        run.active--;
-        if (runGen !== generation) return;
+        run.active = Math.max(0, run.active - 1);
+        if (run.cancelled || runGen !== generation) return;
         if (ok && img.naturalWidth > 0) {
           run.errors = 0;
           touchImage(next.url, img);
@@ -133,28 +137,36 @@ export function createDeckImageCache(deps: DeckImageCacheDeps) {
     run.cancelled = true;
     run.queue.length = 0;
     run.abort.abort();
+    for (const [url, img] of run.inflight) {
+      img.onload = null;
+      img.onerror = null;
+      if (typeof img.removeAttribute === "function") img.removeAttribute("src");
+      else img.src = "";
+      inflightUrls.delete(url);
+    }
+    run.inflight.clear();
+    run.active = 0;
     if (activeRun === run) activeRun = null;
   }
 
   function prefetchDeck(deckId: number, revision?: number): () => void {
     // Keep an already-active run for the same deck & revision intact so loading
     // the deck summary list (which supplies `revision`) never aborts an
-    // already-started `/play?deck=<id>` prefetch.
+    // already-started `/play?deck=<id>` prefetch. Never overrides active pauses.
     if (activeRun && !activeRun.cancelled && activeRun.gen === generation && activeRun.deckId === deckId
       && (revision === undefined || activeRun.revision === undefined || activeRun.revision === revision)) {
       if (revision !== undefined) activeRun.revision = revision;
-      paused = false;
       pump(activeRun);
       const kept = activeRun;
       return () => cancelRun(kept);
     }
     cancelRun(activeRun);
-    paused = false;
     const run: NonNullable<typeof activeRun> = {
       gen: generation,
       deckId,
       revision,
       queue: [],
+      inflight: new Map(),
       abort: new AbortController(),
       active: 0,
       errors: 0,
@@ -197,14 +209,19 @@ export function createDeckImageCache(deps: DeckImageCacheDeps) {
 
   function cancel(): void { cancelRun(activeRun); }
 
-  function setPaused(next: boolean): void {
-    paused = next;
-    if (!paused && activeRun) pump(activeRun);
+  function pause(): () => void {
+    pauseCount++;
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      pauseCount = Math.max(0, pauseCount - 1);
+      if (pauseCount === 0 && activeRun) pump(activeRun);
+    };
   }
 
   function clear(): void {
     generation++;
-    paused = false;
     cancelRun(activeRun);
     images.clear();
     deckPlans.clear();
@@ -214,7 +231,7 @@ export function createDeckImageCache(deps: DeckImageCacheDeps) {
   return {
     prefetchDeck,
     cancel,
-    setPaused,
+    pause,
     clear,
     hasCachedImage: (url: string) => images.has(url),
     cachedCount: () => images.size,
@@ -228,5 +245,5 @@ const defaultCache = createDeckImageCache({
 
 export const prefetchDeckImages = defaultCache.prefetchDeck;
 export const cancelDeckImagePrefetch = defaultCache.cancel;
-export const setDeckImagePrefetchPaused = defaultCache.setPaused;
+export const pauseDeckImagePrefetch = defaultCache.pause;
 export const clearDeckImageCache = defaultCache.clear;

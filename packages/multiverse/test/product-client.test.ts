@@ -149,14 +149,17 @@ test("deck image prefetch orders commanders and high-quantity cards first, bound
     { role: "card" as const, maybe: 0, quantity: 1, image_normal: "https://cards.scryfall.io/normal/front/x/y/z.jpg" },
   ];
   assert.deepEqual(selectDeckPrefetchUrls(cards), { commanders: [cmd], cards: [forest, sol] });
-  const pending: Array<{ img: PrefetchImageHandle; url: string; priority: string }> = [];
+  const pending: Array<{ img: PrefetchImageHandle; url: string; priority: string; aborted: boolean }> = [];
   let loads = 0;
   const cache = createDeckImageCache({
     loadDeck: async () => { loads++; return { deck: { revision: 7 }, cards }; },
     concurrency: 2,
     createImage: () => {
-      const handle: PrefetchImageHandle = { referrerPolicy: "", decoding: "", fetchPriority: "", src: "", naturalWidth: 488, onload: null, onerror: null };
-      Object.defineProperty(handle, "src", { get: () => pending.find(p => p.img === handle)?.url ?? "", set(url: string) { pending.push({ img: handle, url, priority: handle.fetchPriority }); } });
+      const handle: PrefetchImageHandle = {
+        referrerPolicy: "", decoding: "", fetchPriority: "", src: "", naturalWidth: 488, onload: null, onerror: null,
+        removeAttribute(name: string) { if (name === "src") { const entry = pending.find(p => p.img === handle); if (entry) entry.aborted = true; } },
+      };
+      Object.defineProperty(handle, "src", { get: () => pending.find(p => p.img === handle)?.url ?? "", set(url: string) { if (url) pending.push({ img: handle, url, priority: handle.fetchPriority, aborted: false }); } });
       return handle;
     },
   });
@@ -165,13 +168,15 @@ test("deck image prefetch orders commanders and high-quantity cards first, bound
   await Promise.resolve();
   assert.equal(loads, 1, "resolving revision keeps the in-flight prefetch run");
   assert.deepEqual(pending.map(p => [p.url, p.priority]), [[cmd, "high"], [forest, "low"]]);
-  cache.setPaused(true);
+  const release = cache.pause();
+  cache.prefetchDeck(1, 7);
   pending[0]!.img.onload?.();
-  assert.equal(pending.length, 2, "paused launch queues no further images");
+  assert.equal(pending.length, 2, "paused launch stays paused even if prefetchDeck reruns");
   assert.equal(cache.hasCachedImage(cmd), true);
   cache.cancel();
-  cache.setPaused(false);
-  assert.equal(pending.length, 2, "cancelling on navigation prevents stray prefetch after unpause");
+  assert.equal(pending[1]!.aborted, true, "cancelling aborts in-flight image fetches");
+  release();
+  assert.equal(pending.length, 2, "releasing pause after cancel queues no stray prefetch");
   cache.clear();
   pending[1]!.img.onload?.();
   assert.equal(cache.cachedCount(), 0, "sign-out clear drops cache and fences in-flight loads");

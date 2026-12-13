@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { type GameServersView } from "../../api/client.ts";
 import { useGameServers } from "../../api/useGameServers.ts";
 import { href, navigate } from "../../app/routes.ts";
-import { cancelDeckImagePrefetch, prefetchDeckImages, setDeckImagePrefetchPaused } from "../../app/deck-image-cache.ts";
+import { cancelDeckImagePrefetch, prefetchDeckImages } from "../../app/deck-image-cache.ts";
 import { gameBrowserHost, preloadLiveGamePage } from "../../app/game-host.ts";
 import { DeckThumbnail } from "../../mtg/index.ts";
 import { ButtonLink, Dot, EmptyState, ErrorLine, Loading, Page, PageHeader, Icon, Segmented, Select, useLocalStorage, type SelectOption } from "../../ui/index.ts";
@@ -55,19 +55,21 @@ export function PlayPage({ deckId, server }: { deckId?: number; server?: string 
   const runOn = host && (!host.disabled || launching === host.value) ? { server: host.value === SITE ? undefined : host.value } : null;
   const [view, setView] = useLocalStorage("play.view", value => value === "list" ? "list" : "gallery", String);
   const pickedDeck = !openCard && deckId !== undefined ? decks.data?.find(deck => deck.id === deckId) : undefined;
-  const prefetchDeckId = open ? open.deck.deck_id : deckId;
-  useEffect(() => () => { cancelDeckImagePrefetch(); setDeckImagePrefetchPaused(false); }, []);
-  // Warm the picked (or open) deck's card images in document memory (commander
-  // high priority, main deck low priority) as soon as the deck id is known,
-  // overlapping with the `/play` roster fetch so the opening hand paints with
-  // zero image fetch delay.
+  const openDeck = open ? decks.data?.find(deck => deck.id === open.deck.deck_id && deck.revision === open.deck.revision) : undefined;
+  const prefetchDeckId = open ? openDeck?.id : deckId;
+  const prefetchRevision = open ? openDeck?.revision : pickedDeck?.revision;
+  useEffect(() => () => cancelDeckImagePrefetch(), []);
+  // Warm the picked deck's (or unchanged open game's) card images in document
+  // memory (commander high priority, main deck low priority) as soon as the
+  // deck id is known, overlapping with `/play` setup so the opening hand paints
+  // with zero image fetch delay.
   useEffect(() => {
     if (prefetchDeckId === undefined || (decks.data && !open && !pickedDeck)) {
       cancelDeckImagePrefetch();
       return;
     }
-    prefetchDeckImages(prefetchDeckId, pickedDeck?.revision);
-  }, [prefetchDeckId, pickedDeck?.revision, decks.data !== undefined, !!open]);
+    prefetchDeckImages(prefetchDeckId, prefetchRevision);
+  }, [prefetchDeckId, prefetchRevision, decks.data !== undefined, !!open]);
   // Preload the lazy live-table chunk while the start screen is idle.
   useEffect(() => {
     if (decks.loading || servers.loading) return;
@@ -105,7 +107,6 @@ export function PlayPage({ deckId, server }: { deckId?: number; server?: string 
             <span className={styles.summary}>You and 3 automated opponents</span>
             <Lobby deckId={deckId} decks={decks.data} gallery={view === "gallery"} host={runOn} onConflict={games.reload}
               onLaunching={on => {
-                setDeckImagePrefetchPaused(on);
                 if (on) void preloadLiveGamePage();
                 setLaunching(on && host ? host.value : null);
               }}
