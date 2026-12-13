@@ -225,12 +225,13 @@
 .zc > *, .zr > * { flex: none; }
 .toggleProbe { position: absolute; inset-block-start: 0; inset-inline-start: 0; }
 /* Options too wide for the bar: one tray above it at its width, over the
-   table (it never moves a card). Long lists scroll inside it. */
+   table (it never moves a card), even a raised hovered or focused hand card.
+   Long lists scroll inside it. */
 .tray {
   position: absolute;
   inset-block-end: calc(100% + .5rem);
   inset-inline: 0;
-  z-index: 3;
+  z-index: 9;
   display: flex;
   flex-wrap: wrap;
   align-content: flex-start;
