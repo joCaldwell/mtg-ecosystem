@@ -125,14 +125,15 @@ class Lines {
 }
 /** Only collapse repeated names when the same printing can represent them. */
 const cardKey = (o: VisibleObject) => o.face_down ? `handle:${o.handle}` : o.token
-  ? JSON.stringify([o.copied_oracle_id, o.token.creator_oracle_id, o.token.name, o.token.keywords,
-    o.characteristics?.power, o.characteristics?.toughness, o.characteristics?.colors]) : o.copied_oracle_id ?? o.oracle_id;
-const sameCard = (a: VisibleObject, b: VisibleObject) => !a.face_down && !b.face_down && cardKey(a) === cardKey(b);
+  ? JSON.stringify([o.copied_oracle_id, o.token.creator_oracle_id, o.token.name, o.token.keywords]) : o.copied_oracle_id ?? o.oracle_id;
+const sameCard = (a: VisibleObject, b: VisibleObject) => !a.face_down && !b.face_down && cardKey(a) === cardKey(b)
+  && (!a.token || (a.characteristics?.power === b.characteristics?.power && a.characteristics?.toughness === b.characteristics?.toughness
+    && a.characteristics?.colors?.join() === b.characteristics?.colors?.join()));
 const list = (objects: readonly VisibleObject[]): LogPart[] => {
   const shown = objects.slice(0, MAX_NAMES), more = objects.length - shown.length;
   return [...shown.flatMap((object, i): LogPart[] => {
     const token = !object.face_down && object.token;
-    const detail = token && shown.some((o) => !o.face_down && o.token?.name === token.name && !sameCard(o, object))
+    const detail = token && shown.some((o) => !o.face_down && o.token?.name === token.name && o.token.keywords.join() !== token.keywords.join())
       ? keywordText(token.keywords) : null;
     return [...(i ? [', '] : []), { object }, ...(detail ? [` (${detail})`] : [])];
   }), ...(more > 0 ? [` and ${more} more`] : [])];

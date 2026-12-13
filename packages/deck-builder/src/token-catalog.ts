@@ -72,7 +72,7 @@ export function stageTokenCatalog(db: Database) {
   const flush = () => {
     withTransaction(db, () => {
       for (const card of batch.flatMap(card => card.layout === "reversible_card"
-        ? (card.card_faces ?? []).map(face => ({ ...card, ...face, card_faces: undefined, layout: "normal" }))
+        ? (card.card_faces ?? []).map(face => ({ ...card, ...face, card_faces: undefined, keywords: undefined, layout: "normal" }))
         : [card])) {
         if (!card.oracle_id) continue;
         if (TOKEN_LAYOUTS.has(card.layout) || /(?:^| \/\/ )(?:Token|Emblem)\b/.test(card.type_line ?? "")) {

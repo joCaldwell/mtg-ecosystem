@@ -154,7 +154,7 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
     { ...wurm, oracle_id: '1b9ccdd7-4935-45e2-bb16-b09870dd965d', keywords: ['Lifelink'], oracle_text: 'Lifelink', image_normal: lifelink },
     { ...wurm, oracle_id: '5e3f41f7-9b42-437a-a9f9-f09250b083db', keywords: ['Deathtouch'], oracle_text: 'Deathtouch', image_normal: deathtouch },
   ]]]));
-  Object.assign(obj, { keywords: ['deathtouch', 'lifelink'], characteristics: { kind: 'creature', subtypes: ['Phyrexian', 'Wurm'], colors: [], power: '3', toughness: '3' } });
+  Object.assign(obj, { keywords: ['deathtouch', 'lifelink'], characteristics: { kind: 'creature', subtypes: ['Phyrexian', 'Wurm'], colors: [], power: '4', toughness: '4' } });
   assert.deepEqual((['deathtouch', 'lifelink'] as const).map((keyword) => facesOf({ ...obj,
     token: { name: 'Phyrexian Wurm Token', keywords: [keyword], creator_oracle_id: engine } }, prints, route).face.image), [deathtouch, lifelink]);
 

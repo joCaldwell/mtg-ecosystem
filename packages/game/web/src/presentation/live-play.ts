@@ -64,14 +64,17 @@ function tokenPrinting(object: VisibleObject, tokens: TokenPrintings): TokenPrin
     const names = subtypes.slice(1).map((_, i) => subtypes.slice(i + 1).join(' '));
     candidates = related.filter((t) => subtypeName(t) && names.includes(t.name));
   }
-  // Recipe keywords are stable. Current P/T and colours can veto a match,
-  // but must never break a tie or redirect art after a continuous effect.
+  // Only recipe keywords can break a tie. When all printings share the
+  // same stats and colours, counters and continuous effects must not hide
+  // the art. Otherwise require corroboration from the visible object.
   if (candidates.some((t) => !t.keywords)) return;
   const key = keywordKey(token.keywords);
   const matches = candidates.filter((t) => keywordKey(t.keywords!) === key);
   const t = matches[0];
-  if (matches.length === 1 && t && t.power === c.power && t.toughness === c.toughness
-      && [...t.colors].sort().join('') === [...c.colors].sort().join('')) return t;
+  if (!t || matches.length !== 1) return;
+  if (candidates.length > 1 && candidates.every((other) => other.type_line === t.type_line
+      && other.power === t.power && other.toughness === t.toughness && other.colors === t.colors)) return t;
+  if (t.power === c.power && t.toughness === c.toughness && [...t.colors].sort().join('') === [...c.colors].sort().join('')) return t;
 }
 
 /** Standalone inspection has no product session or image route. */
