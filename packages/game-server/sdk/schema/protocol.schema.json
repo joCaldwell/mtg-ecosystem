@@ -11482,7 +11482,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 603.6c, 603.2: a card moves between zones other than the\nbattlefield: \"a card leaves your graveyard\", \"a card is put into a\ngraveyard from anywhere other than the battlefield\". Each moved card\nis one occurrence (CR 603.2c). A move from a graveyard looks back\n(CR 603.10a) and `object` is matched on the card in that graveyard;\notherwise on the card in its public destination (CR 400.7e). Both read\nprinted characteristics only (CR 109.4). (D) The battlefield is never\n`from` or `to`, and without `from`, `not_from` is the battlefield:\n[`Self::Enters`], [`Self::Dies`] and [`Self::LeavesBattlefield`] own\nbattlefield moves. Without `from` a graveyard, `to` is a graveyard.",
+            "description": "CR 603.2c, 603.6c, 603.10a: one occurrence per card. A card\nleaving a graveyard is matched there before the move. A card put\ninto a graveyard \"from anywhere\" is matched there after the move\n(CR 400.7e), even when it came from the battlefield.\n(D) Match printed characteristics, card identity and ownership\n(CR 108.2, 400.3). A graveyard is the origin or destination.\n[`Self::Dies`] and [`Self::LeavesBattlefield`] own explicit\nbattlefield origins.\nWithout an origin, `not_from` may exclude the battlefield. With\nneither restriction, `object` must exclude tokens (CR 111.6–7).",
             "properties": {
               "event": {
                 "const": "moves",
@@ -17738,6 +17738,23 @@
         ],
         "type": "string"
       },
+      "TokenPart": {
+        "additionalProperties": false,
+        "description": "CR 111.1, 111.4: one quantity and its own token characteristics.",
+        "properties": {
+          "count": {
+            "$ref": "#/definitions/Amount"
+          },
+          "token": {
+            "$ref": "#/definitions/TokenSpec"
+          }
+        },
+        "required": [
+          "count",
+          "token"
+        ],
+        "type": "object"
+      },
       "TokenSpec": {
         "oneOf": [
           {
@@ -18824,7 +18841,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 111.",
+            "description": "CR 111.1, 701.7a: one simultaneous creation, in printed order.",
             "properties": {
               "attacking": {
                 "anyOf": [
@@ -18840,15 +18857,15 @@
               "controller": {
                 "$ref": "#/definitions/PlayerExpr"
               },
-              "count": {
-                "$ref": "#/definitions/Amount"
+              "parts": {
+                "items": {
+                  "$ref": "#/definitions/TokenPart"
+                },
+                "type": "array"
               },
               "tapped": {
                 "description": "CR 111.1, 614.1c: the tokens enter tapped.",
                 "type": "boolean"
-              },
-              "token": {
-                "$ref": "#/definitions/TokenSpec"
               },
               "verb": {
                 "const": "create_tokens",
@@ -18858,8 +18875,7 @@
             "required": [
               "verb",
               "controller",
-              "count",
-              "token"
+              "parts"
             ],
             "type": "object"
           },
@@ -29243,6 +29259,17 @@
             },
             "type": "array"
           },
+          "mana_hint": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/ManaHint"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Presentation only. Never removes an announcement or changes a legal answer."
+          },
           "player": {
             "format": "uint8",
             "maximum": 255,
@@ -30571,7 +30598,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 603.6c, 603.2: a card moves between zones other than the\nbattlefield: \"a card leaves your graveyard\", \"a card is put into a\ngraveyard from anywhere other than the battlefield\". Each moved card\nis one occurrence (CR 603.2c). A move from a graveyard looks back\n(CR 603.10a) and `object` is matched on the card in that graveyard;\notherwise on the card in its public destination (CR 400.7e). Both read\nprinted characteristics only (CR 109.4). (D) The battlefield is never\n`from` or `to`, and without `from`, `not_from` is the battlefield:\n[`Self::Enters`], [`Self::Dies`] and [`Self::LeavesBattlefield`] own\nbattlefield moves. Without `from` a graveyard, `to` is a graveyard.",
+            "description": "CR 603.2c, 603.6c, 603.10a: one occurrence per card. A card\nleaving a graveyard is matched there before the move. A card put\ninto a graveyard \"from anywhere\" is matched there after the move\n(CR 400.7e), even when it came from the battlefield.\n(D) Match printed characteristics, card identity and ownership\n(CR 108.2, 400.3). A graveyard is the origin or destination.\n[`Self::Dies`] and [`Self::LeavesBattlefield`] own explicit\nbattlefield origins.\nWithout an origin, `not_from` may exclude the battlefield. With\nneither restriction, `object` must exclude tokens (CR 111.6–7).",
             "properties": {
               "event": {
                 "const": "moves",
@@ -32740,6 +32767,85 @@
             },
             "required": [
               "effect"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "ManaHint": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "candidates": {
+                "items": {
+                  "format": "uint32",
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              "kind": {
+                "const": "short_casts",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "candidates"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "insufficient",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "convoke",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "improvise",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "delve",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
             ],
             "type": "object"
           }
@@ -39458,6 +39564,23 @@
         ],
         "type": "string"
       },
+      "TokenPart": {
+        "additionalProperties": false,
+        "description": "CR 111.1, 111.4: one quantity and its own token characteristics.",
+        "properties": {
+          "count": {
+            "$ref": "#/definitions/Amount"
+          },
+          "token": {
+            "$ref": "#/definitions/TokenSpec"
+          }
+        },
+        "required": [
+          "count",
+          "token"
+        ],
+        "type": "object"
+      },
       "TokenSpec": {
         "oneOf": [
           {
@@ -40752,7 +40875,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 111.",
+            "description": "CR 111.1, 701.7a: one simultaneous creation, in printed order.",
             "properties": {
               "attacking": {
                 "anyOf": [
@@ -40768,15 +40891,15 @@
               "controller": {
                 "$ref": "#/definitions/PlayerExpr"
               },
-              "count": {
-                "$ref": "#/definitions/Amount"
+              "parts": {
+                "items": {
+                  "$ref": "#/definitions/TokenPart"
+                },
+                "type": "array"
               },
               "tapped": {
                 "description": "CR 111.1, 614.1c: the tokens enter tapped.",
                 "type": "boolean"
-              },
-              "token": {
-                "$ref": "#/definitions/TokenSpec"
               },
               "verb": {
                 "const": "create_tokens",
@@ -40786,8 +40909,7 @@
             "required": [
               "verb",
               "controller",
-              "count",
-              "token"
+              "parts"
             ],
             "type": "object"
           },
@@ -49190,6 +49312,17 @@
             },
             "type": "array"
           },
+          "mana_hint": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/ManaHint"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Presentation only. Never removes an announcement or changes a legal answer."
+          },
           "player": {
             "format": "uint8",
             "maximum": 255,
@@ -50518,7 +50651,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 603.6c, 603.2: a card moves between zones other than the\nbattlefield: \"a card leaves your graveyard\", \"a card is put into a\ngraveyard from anywhere other than the battlefield\". Each moved card\nis one occurrence (CR 603.2c). A move from a graveyard looks back\n(CR 603.10a) and `object` is matched on the card in that graveyard;\notherwise on the card in its public destination (CR 400.7e). Both read\nprinted characteristics only (CR 109.4). (D) The battlefield is never\n`from` or `to`, and without `from`, `not_from` is the battlefield:\n[`Self::Enters`], [`Self::Dies`] and [`Self::LeavesBattlefield`] own\nbattlefield moves. Without `from` a graveyard, `to` is a graveyard.",
+            "description": "CR 603.2c, 603.6c, 603.10a: one occurrence per card. A card\nleaving a graveyard is matched there before the move. A card put\ninto a graveyard \"from anywhere\" is matched there after the move\n(CR 400.7e), even when it came from the battlefield.\n(D) Match printed characteristics, card identity and ownership\n(CR 108.2, 400.3). A graveyard is the origin or destination.\n[`Self::Dies`] and [`Self::LeavesBattlefield`] own explicit\nbattlefield origins.\nWithout an origin, `not_from` may exclude the battlefield. With\nneither restriction, `object` must exclude tokens (CR 111.6–7).",
             "properties": {
               "event": {
                 "const": "moves",
@@ -52687,6 +52820,85 @@
             },
             "required": [
               "effect"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "ManaHint": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "candidates": {
+                "items": {
+                  "format": "uint32",
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              "kind": {
+                "const": "short_casts",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "candidates"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "insufficient",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "convoke",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "improvise",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "delve",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
             ],
             "type": "object"
           }
@@ -59475,6 +59687,23 @@
         ],
         "type": "string"
       },
+      "TokenPart": {
+        "additionalProperties": false,
+        "description": "CR 111.1, 111.4: one quantity and its own token characteristics.",
+        "properties": {
+          "count": {
+            "$ref": "#/definitions/Amount"
+          },
+          "token": {
+            "$ref": "#/definitions/TokenSpec"
+          }
+        },
+        "required": [
+          "count",
+          "token"
+        ],
+        "type": "object"
+      },
       "TokenSpec": {
         "oneOf": [
           {
@@ -60769,7 +60998,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 111.",
+            "description": "CR 111.1, 701.7a: one simultaneous creation, in printed order.",
             "properties": {
               "attacking": {
                 "anyOf": [
@@ -60785,15 +61014,15 @@
               "controller": {
                 "$ref": "#/definitions/PlayerExpr"
               },
-              "count": {
-                "$ref": "#/definitions/Amount"
+              "parts": {
+                "items": {
+                  "$ref": "#/definitions/TokenPart"
+                },
+                "type": "array"
               },
               "tapped": {
                 "description": "CR 111.1, 614.1c: the tokens enter tapped.",
                 "type": "boolean"
-              },
-              "token": {
-                "$ref": "#/definitions/TokenSpec"
               },
               "verb": {
                 "const": "create_tokens",
@@ -60803,8 +61032,7 @@
             "required": [
               "verb",
               "controller",
-              "count",
-              "token"
+              "parts"
             ],
             "type": "object"
           },

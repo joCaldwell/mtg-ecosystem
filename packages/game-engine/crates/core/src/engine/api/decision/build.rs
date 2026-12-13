@@ -136,6 +136,7 @@ fn decision(
         candidates,
         shape,
         cancel: false,
+        mana_hint: None,
     }
 }
 fn public_candidate_order(

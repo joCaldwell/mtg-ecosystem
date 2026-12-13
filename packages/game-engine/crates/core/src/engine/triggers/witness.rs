@@ -52,10 +52,10 @@ fn collect_trigger_witness_staged(
     witness: TriggerEventWitness,
 ) -> Result<(), String> {
     let after = txn.fork();
-    // CR 603.10a: a card leaving a graveyard is seen as the game was before
-    // the move by the patterns that look back for it, and as it is after by
-    // every other pattern (an entry among them).
-    let passes: &[Option<bool>] = if witness.leaves_graveyard() {
+    // CR 603.6c, 603.10a: "from anywhere" never looks back, even
+    // when a permanent dies. The same move can also have look-back
+    // observers, as can a card leaving a graveyard and entering play.
+    let passes: &[Option<bool>] = if witness.leaves_graveyard() || witness.dies() {
         &[Some(false), Some(true)]
     } else {
         &[None]
@@ -85,7 +85,9 @@ fn collect_pass(
     // the game just after it (CR 603.10).
     let mut additional = None;
     let look_back = split.unwrap_or_else(|| witness.looks_back());
-    let observers = if look_back {
+    // CR 400.7e, 603.6c: even a post-event observer of a death
+    // binds the departed permanent from before and the successor from after.
+    let event_objects = if look_back || dies {
         before
             .as_deref()
             .ok_or("leave trigger requires actual pre-event lookback")?
@@ -93,11 +95,12 @@ fn collect_pass(
     } else {
         after
     };
+    let observers = if look_back { event_objects } else { after };
     // CR 700.4, 603.10a: a dying object is read on the battlefield
     // immediately before the event.
     let dying = if dies || witness.leaves() {
         let subject = subject.ok_or("missing object trigger subject")?;
-        observers
+        event_objects
             .current(subject)
             .ok()
             .filter(|o| o.present_on_battlefield())
@@ -474,7 +477,7 @@ fn collect_pass(
                     let mut binding = EventBinding::from_witness(
                         &matched_witness,
                         Some(definition.condition.pattern()),
-                        observers,
+                        event_objects,
                         after,
                         &[],
                     )?;

@@ -1,13 +1,12 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useState } from "react";
 
 /** Whether an element has come within `margin` of being seen, measured in
  * the nearest container that actually scrolls (a sidebar, a pane) or else the
  * window. It stays true once seen, so a picture is requested at most once. */
 export function useNearView<T extends Element>(margin = "200px") {
-  const ref = useRef<T>(null);
   const [near, setNear] = useState(false);
-  useEffect(() => {
-    const el = ref.current;
+  // A seat can mount empty and attach its thumbnail only after a deck is picked.
+  const ref = useCallback((el: T | null) => {
     if (near || !el) return;
     if (typeof IntersectionObserver !== "function") return setNear(true);
     const io = new IntersectionObserver((entries) => {

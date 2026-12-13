@@ -95,6 +95,9 @@ test('a card glows unless every action it offers activates a mana ability; its h
   assert.deepEqual(on('nothing'), { quiet: false, offers: [] });
   // A hand card dropped on the board takes its one play or cast; an ability is not one.
   assert.deepEqual(playOffers(request, pick.options.filter(o => o.handle === 'h-b')).map(o => o.index), [5]);
+  const short: Decision = { ...request, mana_hint: { kind: 'short_casts', candidates: [5] } };
+  assert.equal(cardOffers(short, pick.options.filter(o => o.index === 5)).quiet, true);
+  assert.equal(cardOffers(short, pick.options.filter(o => o.handle === 'h-b')).quiet, false);
   // Outside priority a mana ability is the choice itself and stays lit.
   assert.equal(cardOffers({ ...request, reason: { reason: 'mana', source: null } as unknown as Decision['reason'] }, pick.options.filter(o => o.handle === 'h-a')).quiet, false);
   // A target or other choice lists no actions.
@@ -190,6 +193,11 @@ test('trigger order, additional costs on stack aliases, and attack/block combat 
   });
   const atk = combat('attack_with', [{ subject: 0, allowed: [2, 3], max: 1 }, { subject: 1, allowed: [2], max: 1 }]);
   assert.equal(tablePick(atk, labels, null), null);
+  // One choice about an entering card (CR 614.12) is a plain pick, never a pairing: decline or a hand card.
+  const reveal: Decision = { ...atk, reason: { reason: 'optional_effect' }, candidates: [{ candidate: 'flag', flag: 'decline' }, ...atk.candidates],
+    shape: { shape: 'pick', slots: [{ role: { role: 'choice' }, subject: 1, allowed: [0, 2], min: 1, max: 1, repeat: false }], rules: [] } };
+  const revealPick = tablePick(reveal, labels, null)!;
+  assert.deepEqual([revealPick.subject, revealPick.single, revealPick.options.map(o => [o.label, o.handle])], [{ label: 'Card A', handle: 'h-a' }, true, [['Decline', null], ['Card B', 'h-b']]]);
   const atkPair = tablePairing(atk, labels, null)!;
   assert.deepEqual(subjectSlots(atkPair, 'h-b').map(s => s.slot), [1]);
   let pDraft = pairTablePick(atk, emptyTableDraft(atk), 0, 2)!;

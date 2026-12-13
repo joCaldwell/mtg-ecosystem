@@ -52,6 +52,19 @@ pub struct Decision<S: Space> {
     /// stack, or a mana ability activated, and can still be reversed (CR 734.1).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub cancel: bool,
+    /// Presentation only. Never removes an announcement or changes a legal answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mana_hint: Option<ManaHint>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ManaHint {
+    ShortCasts { candidates: Vec<u32> },
+    Insufficient,
+    Convoke,
+    Improvise,
+    Delve,
 }
 
 impl<S: Space> Decision<S> {

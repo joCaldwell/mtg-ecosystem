@@ -352,6 +352,24 @@ pub enum PlayerCounterKind {
     Energy,
 }
 
+/// CR 111.1, 111.4: one quantity and its own token characteristics.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TokenPart {
+    pub count: Amount,
+    pub token: TokenSpec,
+}
+
+impl TokenPart {
+    /// CR 707.2, 707.9: only a sole copy has an original and copy exceptions.
+    pub fn sole_copy(parts: &[Self]) -> Option<&TokenSpec> {
+        match parts {
+            [part] if matches!(part.token, TokenSpec::Copy { .. }) => Some(&part.token),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "token", rename_all = "snake_case", deny_unknown_fields)]
 pub enum TokenSpec {
@@ -1437,11 +1455,10 @@ pub enum Verb {
         counter: CounterKind,
         amount: Quantity,
     },
-    /// CR 111.
+    /// CR 111.1, 701.7a: one simultaneous creation, in printed order.
     CreateTokens {
         controller: PlayerExpr,
-        count: Amount,
-        token: TokenSpec,
+        parts: Vec<TokenPart>,
         /// CR 111.1, 614.1c: the tokens enter tapped.
         #[serde(default, skip_serializing_if = "is_false")]
         tapped: bool,

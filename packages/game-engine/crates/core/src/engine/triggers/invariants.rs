@@ -1524,7 +1524,7 @@ fn validate_trigger_branch(
                         } else {
                             m.successor
                         };
-                        witness.moves_off_battlefield()
+                        witness.involves_graveyard()
                             && cast_zone_holds(*from, *not_from, m.from, controller)
                             && to.is_none_or(|to| {
                                 history_query::zone_matches(to, Some(m.destination), controller)

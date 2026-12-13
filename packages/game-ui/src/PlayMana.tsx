@@ -44,11 +44,15 @@ export function PlayCostPip({ symbol, fill, dotted }: {
   fill?: readonly { color: PlayManaColor; percent: number }[];
   dotted?: boolean;
 }) {
-  return <span className={styles.pip} data-suggested={dotted || undefined} aria-hidden="true">
-    {!!fill?.length && <span className={styles.fill}>
-      {fill.map(({ color, percent }) => <i key={color} data-color={color} style={{ width: `${percent}%` }} />)}
-    </span>}
-    <span>{symbol}</span>
+  const color = PLAY_MANA.find(c => c === symbol);
+  return <span className={styles.pip} data-suggested={dotted || undefined}
+    data-unpaid={fill?.length === 0 || undefined} aria-hidden="true">
+    {color ? <PlayManaSymbol color={color} /> : <>
+      {!!fill?.length && <span className={styles.fill}>
+        {fill.map(({ color, percent }) => <i key={color} data-color={color} style={{ width: `${percent}%` }} />)}
+      </span>}
+      <span className={styles.number}>{symbol}</span>
+    </>}
   </span>;
 }
 

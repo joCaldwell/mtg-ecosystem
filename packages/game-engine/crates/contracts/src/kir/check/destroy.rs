@@ -135,8 +135,8 @@ impl Walk<'_, '_> {
             }
             // CR 701.8, 608.2h: destroy every battlefield permanent that
             // satisfies the filter as the instruction is performed.
-            // CR 701.19c: forbidding regeneration is audited for the nonland
-            // permanent wave only.
+            // CR 701.19c: each destruction in the batch has the same
+            // regeneration permission.
             SetExpr::Matching {
                 zone: ZoneExpr::Battlefield,
                 filter,
@@ -148,10 +148,7 @@ impl Walk<'_, '_> {
                     true,
                     &self.bound,
                 )?;
-                if regeneration_forbidden && *filter != Pred::nonland_permanents() {
-                    return unaudited("regeneration prohibition for this set");
-                }
-                Ok(if *filter == Pred::creatures() {
+                Ok(if *filter == Pred::creatures() && !regeneration_forbidden {
                     Tiers::HOSTING
                 } else {
                     Tiers::EXECUTES
