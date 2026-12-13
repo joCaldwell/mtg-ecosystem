@@ -80,10 +80,12 @@ export function tablePick(request: Decision, labels: readonly Label[], context: 
   const shape = tableShape(request);
   const ordered = request.shape.shape === 'order';
   if (!shape || shape.slots.length === 0) return null;
-  // Only a card is a subject here; a colour subject (a convoke tap) stays a pairing.
+  // A card subject is one choice about it; a colour subject is the symbol its
+  // slot's picks pay (a convoke tap, CR 702.51a), so its creatures click on
+  // the table. Any other subject is a pairing.
   const only = shape.slots.length === 1 ? shape.slots[0]! : null;
   const about = only?.role.role === 'choice' && only.max === 1 && only.subject != null && request.candidates[only.subject]?.candidate === 'object' ? only.subject : null;
-  if (about == null && shape.slots.some((slot) => slot.subject != null)) return null;
+  if (about == null && shape.slots.some((slot) => slot.subject != null && request.candidates[slot.subject]?.candidate !== 'color')) return null;
   const options: TableOption[] = shape.slots.flatMap((slot, i) => slot.allowed.map((index) => {
     const option = candidateOption(request, labels, context, index);
     const label = context?.candidates?.[index];
@@ -283,6 +285,19 @@ export function hybridSlots(request: Decision, pick: TablePick): { slot: number;
   if (!shape?.slots.length || !shape.slots.every((slot) => slot.role.role === 'hybrid_symbol' && slot.min === 1 && slot.max === 1)) return null;
   return shape.slots.map((slot, i) => ({ slot: i, index: slot.role.role === 'hybrid_symbol' ? slot.role.index : i,
     options: pick.options.filter((option) => option.slot === i) }));
+}
+
+/** The symbol each drafted tap pays, in slot order: its slot's colour
+ * subject, else `1` for core's generic slot (CR 702.51a). Null unless some
+ * slot is about a colour. */
+export function tapSymbols(request: Decision, draft: TableDraft): string[] | null {
+  const shape = tableShape(request);
+  const colour = (slot: PickShape['slots'][number]) => {
+    const c = slot.subject == null ? undefined : request.candidates[slot.subject];
+    return c?.candidate === 'color' ? c.color : null;
+  };
+  if (!shape?.slots.some(colour)) return null;
+  return shape.slots.flatMap((slot, i) => (draft[i] ?? []).map(() => colour(slot) ?? '1'));
 }
 
 /** Each target slot of a pick with several (CR 601.2c), named by core, for the bar's slot buttons; null for fewer than two. */

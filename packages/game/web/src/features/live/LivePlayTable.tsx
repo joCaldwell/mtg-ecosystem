@@ -10,7 +10,7 @@ import { PaymentStrip } from './PaymentStrip.tsx';
 import { addYield, autoPassStep, DECLARE_LABELS, dropRule, hostPassStops, hostYield, putRule, sameKey, stepName, toggleStop, yieldLabel, type PassRule, type PriorityStops, type PriorityYield, type RuleWhose, type StopStep, type TriggerKey } from '../../decisions/priority-stops.ts';
 import { passLabel } from '../../presentation/your-move.ts';
 import { useCtrlHeld, useMoveTitle, useMoveTone } from './your-move.ts';
-import { admitsTablePick, cardOffers, chooseTablePick, emptyTableDraft, hybridSlots, offeredPass, onTableHandles, playOffers, promptTableOptions, seatHandle, tableAnswer, tableDraftComplete, tableMost, tableProgress, tablePick, tableSlotOrder, targetSlots, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
+import { admitsTablePick, cardOffers, chooseTablePick, emptyTableDraft, hybridSlots, offeredPass, onTableHandles, playOffers, promptTableOptions, seatHandle, tableAnswer, tableDraftComplete, tableMost, tableProgress, tablePick, tableSlotOrder, tapSymbols, targetSlots, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
 import { draftedPairs, dropTablePairs, pairTablePick, subjectSlots, tablePairing, type PairEnd, type PairSlot, type TablePairing } from '../../decisions/table-pairing.ts';
 import type { CommandSnapshot, DecisionIntent } from '../../session/command.ts';
 import { liveDecisionBinding, originalDecisionIntent, type LiveDecisionDraft } from '../../session/live-decision.ts';
@@ -645,12 +645,14 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       else respond(finishAnswer(true));
     }
   };
-  // Keep the secondary route to an output prompt or an alternative
-  // cost (such as convoke) separate from paying a fully funded plan.
+  // Keep the secondary route to an output prompt separate from paying a
+  // fully funded plan. An alternative cost (convoke, improvise, delve) keeps
+  // its own button from open, never swallowed by a suggested plan: it
+  // finishes mana now, so lands staged by hand hold it disabled.
   const manualRoute = !payStack || !pilot || !advise || readNow === 'failed' || !asked?.cancel;
-  const proceed = !insufficient && !paid?.covered && !paid?.funding && !chooser &&
+  const proceed = !!alternative || !insufficient && !paid?.covered && !paid?.funding && !chooser &&
     (plan.length ? (answered || !advise) && (manualRoute || offeredAdvice?.advice.kind === 'none' || plan.some(p => !p.mana.length))
-      : alternative || manualRoute);
+      : manualRoute);
   // Pay, Auto and Space wait for core's answer on the staged plan.
   const payable = answered && !!paid?.covered && !chooser;
   const paySpace = ready && produce && payable ? pay : null;
@@ -952,13 +954,17 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     const back = focused?.length;
     const commits: RowAction[] = back ? [{ id: 'back', label: 'Back', onSelect: () => { stepBack(); } }] : [
       ...(!hybrid && most >= 3 ? [{ id: 'clear', label: 'Clear', disabled: !current || empty, onSelect: () => draftStep({ picks: emptyTableDraft(asked) }) }] : []),
-      ...(explanation.empty ? [{ id: 'none', label: explanation.empty, disabled: !current, onSelect: () => send(emptyTableDraft(asked)) }] : []),
+      // Offered only when nothing is a complete answer (a convoke tap needs some).
+      ...(explanation.empty ? [{ id: 'none', label: explanation.empty, disabled: !current || !tableDraftComplete(asked, emptyTableDraft(asked)), onSelect: () => send(emptyTableDraft(asked)) }] : []),
       ...(passOption ? [{ id: 'pass', label: passOption.label, disabled: !current, onSelect: () => take([passOption]) }] : []),
       ...(explanation.submit && most > 0 ? [{ id: 'confirm', label: explanation.submit, disabled: !current || !complete || (!!explanation.empty && empty), onSelect: () => send(state.picks) }] : []),
     ];
     // A priority decision answered from the table and the bar needs no row.
     if (barPass && !options.length && !stepNote && !refusal) return null;
-    const progress = ballots ?? (back || pick.single || !most ? null : tableProgress(asked, state.picks));
+    // A convoke tap shows the symbol each pick pays, lit, before the count.
+    const taps = tapSymbols(asked, state.picks);
+    const counted = back || pick.single || !most ? null : tableProgress(asked, state.picks);
+    const progress = ballots ?? (taps && counted ? <>{taps.map((symbol, i) => <PlayManaSymbol key={i} symbol={symbol} />)} {counted}</> : counted);
     const primary = back ? null : passOption ? 'pass' : explanation.submit && most > 0 ? 'confirm' : !pick.options.length ? 'none' : null;
     return { ...words, progress,
       ...(findable ? { find: { text: needle ? found.text : '', count: matching.length, onChange: (text: string) => setFound({ key: requestKey, text }) } } : {}),
@@ -1165,8 +1171,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     pay={payable ? pay : null} auto={answered && suggested.length ? () => stage(fill) : null}
     undo={undo} cancel={cancel} busy={!ready} alert={attention} retry={!insufficient && readNow === 'failed' ? () => { setAdviceRead(null); setRetries(n => n + 1); } : null}
     insufficient={insufficient} proceed={proceed ? {
-      label: plan.length ? 'Continue' : alternative ?? 'Continue',
-      onSelect: plan.length ? pay : () => respond(finishAnswer(true)),
+      label: alternative ?? 'Continue', disabled: !!alternative && (manual.length > 0 || !!chooser),
+      onSelect: plan.length && !alternative ? pay : () => respond(finishAnswer(true)),
     } : null} /> : row ? <>
     <TableDecisionBar className={gridOpen ? styles.inGrid : model.handReveal === 'full' ? styles.opening : undefined} label={row.name} busy={row.busy}
       layoutKey={`${requestKey}:${state.focus ?? ''}:${gridOpen}:${row.layout ?? ''}`}
@@ -1183,7 +1189,10 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
 
   // Pairs are drawn only while their decision is current.
   const fronted = useMemo(() => withAttackers(ordered, view, cards), [ordered, view, cards]);
-  const shown = useMemo(() => withTapped(withMove(withSlotMarks(placed()), move), new Set(staged.map(p => p.plan.source)), payment?.tapped ?? null),
+  // Creatures or artifacts picked to tap for a cost show tapped, pending, as staged lands do.
+  const costTaps = current && pick && asked?.reason.reason === 'chosen_object_cost' && asked.reason.action === 'tap'
+    ? pick.options.flatMap((option) => option.handle && state.picks[option.slot]?.includes(option.index) ? [option.handle] : []) : [];
+  const shown = useMemo(() => withTapped(withMove(withSlotMarks(placed()), move), new Set([...staged.map(p => p.plan.source), ...costTaps]), payment?.tapped ?? null),
     [current, fronted, pairing, asked, state.picks, bottoming, pick, tapKey, move, payment]);
   /** Each card picked for one of several targets shows its slot's number. */
   function withSlotMarks(table: PlayTableModel): PlayTableModel {
@@ -1444,7 +1453,7 @@ interface RowHeading {
  * stays from open to close; `busy` while an answer is on its way. */
 interface Row {
   readonly name: string;
-  readonly progress?: string | null;
+  readonly progress?: ReactNode;
   readonly prompt?: string | null;
   readonly about?: string | null | undefined;
   readonly alert?: string | null;
