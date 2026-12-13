@@ -333,12 +333,13 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     return { ...targetInfo(t, named(t.current)), card: t.current, ...(object ? { seat: seatHandle(object.controller) } : {}) };
   };
   const playerTarget = (player: number): PlayStackTarget => ({ label: name(player), seat: seatHandle(player) });
+  // CR 601.2d: a divided amount's shares follow the targets in order.
   const targetsOf = (entry: View['stack'][number]): PlayStackTarget[] => [
     ...entry.targets.map(objectTarget),
     ...(entry.player_targets ?? []).map(playerTarget),
     ...(entry.stack_targets ?? []).map((t) => t.current ? { ...targetInfo(t, stackName(t.current)), stack: t.current } : targetInfo(t, 'a stack target that is gone')),
     ...(entry.entity_targets ?? []).map((t) => t.entity === 'player' ? playerTarget(t.player) : objectTarget(t.object)),
-  ];
+  ].map((target, i) => entry.divided?.[i] ? { ...target, share: entry.divided[i] } : target);
   const stackInfo = (entry: View['stack'][number]): Omit<PlayStackInfo, 'lines' | 'run'> => ({
     ability: !entry.spell, tone: entry.controller === view.viewer ? 0 : tones.get(entry.controller) ?? 1, controller: name(entry.controller),
     targets: targetsOf(entry), casting: !entry.cast_complete, copy: Boolean(entry.spell_copy),
@@ -646,7 +647,7 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
   }
   const payments = entry.hybrid_colors?.map((choice) => choice === 'pay_two_life' ? '2 life'
     : choice === 'pay_two_generic' ? '2 generic mana' : COLOR_WORDS[choice]);
-  const targetNames = (info.targets ?? []).map((t) => t.label);
+  const targetNames = (info.targets ?? []).map((t) => t.share ? `${t.label} (${t.share})` : t.label);
   // Modes, X and costs, as the stack section shows them.
   const lines = [
     entry.chosen_mode_labels?.length ? `Modes: ${entry.chosen_mode_labels.join('; ')}`
