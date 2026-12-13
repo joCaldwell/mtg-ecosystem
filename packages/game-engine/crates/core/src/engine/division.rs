@@ -98,8 +98,7 @@ fn divided_target(txn: &RulesTxn, entry: &StackInstance, slot: usize) -> Option<
     }
 }
 
-/// CR 601.2d: each bound target receives at least one; the first takes
-/// what the others leave by default.
+/// CR 601.2d: each bound target receives at least one.
 fn division_decision(txn: &RulesTxn) -> Result<Decision<Rules>, String> {
     let entry = txn.top()?;
     let (total, count) =
@@ -120,18 +119,11 @@ fn division_decision(txn: &RulesTxn) -> Result<Decision<Rules>, String> {
             max: most.clone(),
         })
         .collect();
-    let mut default_amounts = vec![Quantity::from(1); count];
-    default_amounts[0] = most;
     Ok(txn.decision(
         entry.controller,
         Reason::Divide,
         candidates,
-        Shape::Distribute {
-            total,
-            buckets,
-            gates: vec![],
-            default_amounts,
-        },
+        Shape::distribution(total, buckets, vec![]),
     ))
 }
 

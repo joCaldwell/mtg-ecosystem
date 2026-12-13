@@ -733,6 +733,84 @@ impl Walk<'_, '_> {
         if let [Change::Copy { .. }] = changes {
             return self.audit_continuous_objects(what);
         }
+        let activated_source = self.env.context == Context::Activated && *what == SetExpr::source();
+        let creature_target = match what {
+            SetExpr::One {
+                object: Ref::Target { slot },
+            } => self.creature_target(*slot)?,
+            _ => false,
+        };
+        self.characteristic_values(changes, until, creature_target, activated_source)?;
+        if self.spell_target(what)? {
+            // CR 611.2c, 400.7a: a colour set on a spell lasts while it is on
+            // the stack and carries to the permanent it becomes; a later
+            // zone change ends it (CR 400.7).
+            if matches!(until, Until::AsLongAs { .. })
+                || !changes
+                    .iter()
+                    .all(|change| matches!(change, Change::Colors { .. }))
+            {
+                return unaudited("characteristic setter on a spell");
+            }
+            return Ok(());
+        }
+        if matches!(
+            what,
+            SetExpr::LiveResult {
+                zone: ResultZone::Battlefield,
+                ..
+            }
+        ) {
+            return Ok(());
+        }
+        self.audit_continuous_objects(what)
+    }
+
+    /// CR 611.2e: fixed characteristics applied with a creature card's
+    /// entry. The move checks the slot. No change reads a second object.
+    pub(super) fn entry_changes(
+        &mut self,
+        what: &SetExpr,
+        changes: &[Change],
+    ) -> Result<(), KirError> {
+        for (i, change) in changes.iter().enumerate() {
+            let fixed = match change {
+                Change::Subtypes {
+                    family: SubtypeFamily::Creature,
+                    ..
+                }
+                | Change::Colors {
+                    colors: ColorsValue::Listed { .. },
+                    ..
+                } => true,
+                Change::AddKeywords { keywords } => {
+                    !keywords.contains(&crate::KeywordAbility::Haste)
+                }
+                Change::SetPowerToughness { power, toughness } => [power, toughness]
+                    .into_iter()
+                    .flatten()
+                    .all(|v| v.as_fixed().is_some()),
+                _ => false,
+            };
+            if !fixed
+                || changes[..i]
+                    .iter()
+                    .any(|prior| same_change_kind(prior, change))
+            {
+                return unaudited("unsupported or repeated entry characteristic");
+            }
+            self.resolving_change(what, change)?;
+        }
+        self.characteristic_values(changes, &Until::Indefinite, true, false)
+    }
+
+    fn characteristic_values(
+        &self,
+        changes: &[Change],
+        until: &Until,
+        creature_target: bool,
+        activated_source: bool,
+    ) -> Result<(), KirError> {
         let mut animation = None;
         let mut subtypes = None;
         let mut base = None;
@@ -811,17 +889,8 @@ impl Walk<'_, '_> {
         // CR 205.1a-b, 205.3d: creature subtypes belong to an animation or
         // to an announced creature ("becomes a blue Frog").
         let both_stats = matches!(base, Some((Some(_), Some(_))));
-        let crew = self.env.context == Context::Activated
-            && *what == SetExpr::source()
-            && animation == Some(true)
-            && subtypes.is_none()
-            && base.is_none();
-        let creature_target = match what {
-            SetExpr::One {
-                object: Ref::Target { slot },
-            } => self.creature_target(*slot)?,
-            _ => false,
-        };
+        let crew =
+            activated_source && animation == Some(true) && subtypes.is_none() && base.is_none();
         if (subtypes.is_some() && animation.is_none() && !creature_target)
             || (animation.is_some() && !both_stats && !crew)
             // One effect's grants and its ability loss apply together in
@@ -830,29 +899,7 @@ impl Walk<'_, '_> {
         {
             return unaudited("characteristic setter values or duration");
         }
-        if self.spell_target(what)? {
-            // CR 611.2c, 400.7a: a colour set on a spell lasts while it is on
-            // the stack and carries to the permanent it becomes; a later
-            // zone change ends it (CR 400.7).
-            if matches!(until, Until::AsLongAs { .. })
-                || !changes
-                    .iter()
-                    .all(|change| matches!(change, Change::Colors { .. }))
-            {
-                return unaudited("characteristic setter on a spell");
-            }
-            return Ok(());
-        }
-        if matches!(
-            what,
-            SetExpr::LiveResult {
-                zone: ResultZone::Battlefield,
-                ..
-            }
-        ) {
-            return Ok(());
-        }
-        self.audit_continuous_objects(what)
+        Ok(())
     }
 
     /// An announced spell, or a spell or permanent (CR 109.2-b).

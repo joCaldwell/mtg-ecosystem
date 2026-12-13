@@ -448,7 +448,7 @@ pub(super) fn modify(
                     change.subtypes = None;
                 }
                 if change.card_types.is_some() || !all {
-                    changes.extend(animation(&change)?);
+                    changes.extend(type_changes::Site::Resolving.lower(&change)?);
                 }
                 if all {
                     changes.push(Change::AllCreatureTypes);
@@ -542,14 +542,17 @@ pub(super) fn modify(
     if !cx.x_consumed {
         uncounted(cx)?;
     }
-    // CR 611.2e: admitted objects already exist on the battlefield. "Is"
-    // or "has" tied to an entering step's result needs a different route.
-    let _ = stated_as;
     let mut changes = types.unwrap_or_default();
     changes.extend(colors);
     changes.extend(keywords);
     changes.extend(base);
     let instruction = setter(cx, what, changes, duration)?;
+    if stated_as.is_some()
+        && crate::references::objects_step(what).is_some()
+        && (cx.result_from.is_none() || chosen.is_some() || duration.is_some())
+    {
+        return Err(step("modify-characteristics", "entry_timing"));
+    }
     let Some((bound, minimum, maximum)) = chosen else {
         return Ok(instruction);
     };
@@ -565,6 +568,69 @@ pub(super) fn modify(
         },
         source_block,
     })
+}
+
+/// CR 611.2e: the block account bound the statement to this Move's
+/// successor. Keep its instruction address and produce no later setter.
+pub(super) fn on_entry(
+    program: &mut SpellProgram,
+    from: usize,
+    instruction: Instruction,
+    context: Context,
+) -> Result<(), Failure> {
+    let gap = || step("modify-characteristics", "entry_result");
+    let Instruction::Kernel {
+        node:
+            kir::Node::Do(Verb::Continuous {
+                what:
+                    SetExpr::LiveResult {
+                        step: 0,
+                        zone: kir::ResultZone::Battlefield,
+                        ..
+                    },
+                changes,
+                until: Until::Indefinite,
+            }),
+        source_block,
+    } = instruction
+    else {
+        return Err(gap());
+    };
+    let [
+        Instruction::Kernel {
+            node:
+                kir::Node::Do(Verb::Move {
+                    what:
+                        SetExpr::One {
+                            object: Ref::Target { slot },
+                        },
+                    to,
+                }),
+            source_block: block,
+        },
+    ] = &mut program.instructions[from..]
+    else {
+        return Err(gap());
+    };
+    if *block != source_block
+        || !program
+            .targets
+            .get(*slot as usize)
+            .is_some_and(TargetSpec::graveyard_creature)
+        || !matches!(to, kir::Destination::Battlefield { controller, tapped: false, counters, attacking: None, face_down: false }
+            if *controller == PlayerExpr::you(context) && counters.is_empty())
+    {
+        return Err(gap());
+    }
+    if changes.iter().any(|change| matches!(change, Change::AddKeywords { keywords } if keywords.contains(&KeywordAbility::Haste))) {
+        return Err(step("modify-characteristics", "entry_haste"));
+    }
+    *to = kir::Destination::BattlefieldWithEffects {
+        changes,
+        haste: false,
+        exile_on_leave: false,
+    };
+    Ok(())
 }
 
 fn all_creature_types(change: &ast::TypeChange, op: ast::TypeChangeCardTypesOperation) -> bool {
@@ -637,70 +703,6 @@ pub(super) fn set_pt(
         toughness: Some(stat.1),
     });
     setter(cx, what, changes, Some(duration))
-}
-
-/// CR 205.1b: become a creature (and an artifact) keeping the existing card
-/// types, adding or replacing creature subtypes.
-fn animation(change: &ast::TypeChange) -> Result<Vec<Change>, Failure> {
-    use ast::TypeChangeCardTypesOperation as Op;
-    let ast::TypeChange {
-        card_types: Some(card_types),
-        subtypes,
-        chosen_subtype: None,
-        supertypes: None,
-    } = change
-    else {
-        return Err(step("modify-characteristics", "type_operation"));
-    };
-    let ast::TypeChangeCardTypes {
-        operation: Op::Add,
-        types,
-    } = &**card_types
-    else {
-        return Err(step("modify-characteristics", "card_type_operation"));
-    };
-    let add_artifact = types.iter().any(|kind| kind == "artifact");
-    if types.len() != 1 + usize::from(add_artifact) || !types.iter().any(|kind| kind == "creature")
-    {
-        return Err(step("modify-characteristics", "animation_card_types"));
-    }
-    let (replace_creature_subtypes, creature_subtypes) = match subtypes.as_deref() {
-        None => (false, vec![]),
-        Some(
-            [
-                ast::TypeChangeSubtypesItem {
-                    family: ast::SubtypeFamily::Creature,
-                    operation: operation @ (Op::Add | Op::Set),
-                    types,
-                },
-            ],
-        ) => match &**types {
-            ast::TypeChangeSubtypesItemTypes::Array(types) if !types.is_empty() => {
-                (*operation == Op::Set, types.clone())
-            }
-            _ => return Err(step("modify-characteristics", "animation_subtypes")),
-        },
-        _ => return Err(step("modify-characteristics", "type_family")),
-    };
-    let mut changes = vec![Change::AddTypes {
-        kinds: if add_artifact {
-            vec![CardKind::Artifact, CardKind::Creature]
-        } else {
-            vec![CardKind::Creature]
-        },
-    }];
-    if replace_creature_subtypes || !creature_subtypes.is_empty() {
-        changes.push(Change::Subtypes {
-            op: if replace_creature_subtypes {
-                ChangeOp::Set
-            } else {
-                ChangeOp::Add
-            },
-            family: SubtypeFamily::Creature,
-            subtypes: creature_subtypes,
-        });
-    }
-    Ok(changes)
 }
 
 /// CR 611.2a-c: a setter for its printed duration; none is indefinite. The

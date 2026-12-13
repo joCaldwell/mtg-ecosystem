@@ -881,6 +881,60 @@ fn create_resolved_effect(
     until: &Until,
     block: u32,
 ) -> Result<EventFacts, String> {
+    let effect = resolved_effect(txn, (frame, path), kind, until, block)?;
+    txn.commit(
+        ProposedEvent::CreateEffect {
+            effect: Box::new(effect),
+        },
+        txn.instruction_cause(frame, block)?,
+    )
+}
+
+/// CR 611.2e, 613.7n: the Move owns this effect, with its successor's
+/// handles. No nested commit or later occurrence.
+pub(in crate::engine) fn entry_effect(
+    txn: &mut RulesTxn,
+    successor: ObjectId,
+    block: u32,
+) -> Result<Box<ResolvedEffect>, String> {
+    let frame = txn.kernel_root()?.clone();
+    let entry = txn.entry(frame.stack_id)?;
+    let changes = txn
+        .program_for(entry)?
+        .instructions
+        .get(frame.cursor as usize)
+        .and_then(Instruction::verb)
+        .and_then(Verb::entry_changes)
+        .ok_or("entry effect without a move")?;
+    let kind = entry_kind(changes, successor)?;
+    let effect = resolved_effect(txn, (&frame, &[]), kind, &Until::Indefinite, block)?;
+    damage::install_entry_effect(txn, effect, successor)
+}
+
+pub(super) fn entry_kind(
+    changes: &[mtg_contracts::kir::Change],
+    successor: ObjectId,
+) -> Result<ResolvedEffectKind, String> {
+    Ok(ResolvedEffectKind::Continuous {
+        targets: vec![successor],
+        changes: changes
+            .iter()
+            .map(|change| {
+                RulesTxn::fixed_resolved_change(change, 1)?
+                    .ok_or_else(|| "nonfixed entrant characteristic".to_string())
+            })
+            .collect::<Result<_, _>>()?,
+        announced_x: None,
+    })
+}
+
+fn resolved_effect(
+    txn: &mut RulesTxn,
+    (frame, path): (&Resolving, &[u32]),
+    kind: ResolvedEffectKind,
+    until: &Until,
+    block: u32,
+) -> Result<ResolvedEffect, String> {
     let handles = match &txn.entry(frame.stack_id)?.kind {
         StackKind::Activated { source_handles, .. }
         | StackKind::Triggered { source_handles, .. } => source_handles.clone(),
@@ -926,10 +980,5 @@ fn create_resolved_effect(
         },
         kind,
     };
-    txn.commit(
-        ProposedEvent::CreateEffect {
-            effect: Box::new(effect),
-        },
-        txn.instruction_cause(frame, block)?,
-    )
+    Ok(effect)
 }
