@@ -167,7 +167,7 @@ fn vocabulary_pin_rollout_determinism_and_mask_contracts() {
                     }
                     _ => panic!("spend"),
                 },
-                Cancel => panic!("cancel"),
+                Cancel | Back => panic!("exit"),
             };
             let row = encode(&s.observer, &o, pfx.len(), &m, true).unwrap();
             assert_eq!(

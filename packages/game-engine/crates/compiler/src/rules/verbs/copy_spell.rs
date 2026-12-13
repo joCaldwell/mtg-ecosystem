@@ -34,10 +34,12 @@ pub(super) fn lower(
         (None, None) => node,
         (Some(_), Some(chooser)) if player(cx, chooser)? == copier => kir::Node::Optional {
             chooser: copier,
+            up_to: false,
             node: Box::new(node),
         },
         (Some(_), None) if copier.is_you() => kir::Node::Optional {
             chooser: copier,
+            up_to: false,
             node: Box::new(node),
         },
         _ => return Err(step("copy-stack-object", "copy_chooser")),

@@ -133,6 +133,7 @@ fn a_pending_duration_starts_when_its_bound_holds_later_in_the_resolution() {
             source_block,
             node: Node::Optional {
                 chooser: you.clone(),
+                up_to: false,
                 node: Box::new(Node::Do(Verb::GainLife {
                     player: you.clone(),
                     amount: Amount::fixed(1),

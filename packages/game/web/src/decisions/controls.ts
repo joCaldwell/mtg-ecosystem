@@ -41,8 +41,6 @@ export interface Option {
   readonly oracle?: string;
   /** A colour candidate's colour, for its mana symbol. */
   readonly color?: Extract<Candidate, { candidate: 'color' }>['color'];
-  /** A hybrid payment's mana symbol (`G`, `2`, or `P` for 2 life). */
-  readonly symbol?: string;
 }
 export interface ChoiceRow extends Option {
   readonly options: readonly Option[];
@@ -200,7 +198,6 @@ export function candidateOption(
     id: String(index), label: name + ordinal + mana, detail: detail || (c?.candidate === 'object' ? c.object : ''),
     ...(object ? { object } : {}), ...(source && !label?.hit ? { oracle: source.oracle_id } : {}),
     ...(c?.candidate === 'color' ? { color: c.color } : {}),
-    ...(c?.candidate === 'hybrid_payment' ? { symbol: c.payment === 'pay_two_life' ? 'P' : c.payment === 'pay_two_generic' ? '2' : c.payment } : {}),
   };
 }
 /** Spend field ids for restricted pool buckets, by index; colour ids are single letters. */

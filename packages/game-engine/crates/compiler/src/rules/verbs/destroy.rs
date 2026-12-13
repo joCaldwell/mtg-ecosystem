@@ -41,6 +41,7 @@ pub(super) fn lower(
         (true, false) => Ok(Instruction::Kernel {
             node: kir::Node::Optional {
                 chooser: PlayerExpr::you(cx.context),
+                up_to: false,
                 node: Box::new(kir::Node::Do(Verb::Destroy {
                     what,
                     regeneration_forbidden: false,

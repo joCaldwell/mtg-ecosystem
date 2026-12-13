@@ -736,10 +736,11 @@ fn activated_announcement(txn: &mut RulesTxn, cast: Casting) -> Result<(), Strin
     let entry = txn.top()?;
     txn.rules_mut().frame = if activated.modal.is_some() && entry.mode_mask.is_none() {
         Frame::ChooseModes { cast }
+    } else if activated.x_mana > 0 && entry.x.is_none() {
+        // CR 601.2b, 602.2b: X before the hybrid symbols' payments.
+        Frame::AnnounceX { cast }
     } else if !activated.hybrid_mana.is_empty() && entry.hybrid_colors.is_empty() {
         Frame::HybridCost { cast }
-    } else if activated.x_mana > 0 && entry.x.is_none() {
-        Frame::AnnounceX { cast }
     } else if activated.cost.chosen_counter_removal().is_some() && entry.counter_removal.is_none() {
         Frame::AnnounceCounterRemoval { cast }
     } else if !txn.program_for(entry)?.targets.is_empty() {
@@ -1300,11 +1301,11 @@ fn validate_stack_bindings(txn: &RulesTxn, entry: &StackInstance) -> Result<(), 
     };
     let announcing_x =
         matches!(&txn.state.rules.frame, Frame::AnnounceX { cast } if cast.stack_id == entry.id);
-    // CR 601.2b: optional additional costs and hybrid symbols are
-    // announced before X, so X stays unbound through those stages.
+    // CR 601.2b: modes and optional additional costs are announced before
+    // X, so X stays unbound through those stages.
     let before_x = announcing_x
         || matches!(&txn.state.rules.frame,
-                Frame::ChooseModes { cast } | Frame::AdditionalCosts { cast } | Frame::HybridCost { cast } if cast.stack_id == entry.id);
+                Frame::ChooseModes { cast } | Frame::AdditionalCosts { cast } if cast.stack_id == entry.id);
     let x_bound = x_spell && !before_x;
     // A game can end (CR 104.2a) while a spell is still being announced;
     // its unpaid entry then keeps whatever it had announced.
@@ -1322,7 +1323,10 @@ fn validate_stack_bindings(txn: &RulesTxn, entry: &StackInstance) -> Result<(), 
     {
         return Err("snapshot X/death LKI binding invariant".into());
     }
-    validate_counter_removal_binding(txn, entry, before_x, unfinished)?;
+    // Counter removal is announced after the hybrid symbols too.
+    let before_counters = before_x
+        || matches!(&txn.state.rules.frame, Frame::HybridCost { cast } if cast.stack_id == entry.id);
+    validate_counter_removal_binding(txn, entry, before_counters, unfinished)?;
     let program = txn.program_for(entry)?;
     let stack_domain = program
         .targets

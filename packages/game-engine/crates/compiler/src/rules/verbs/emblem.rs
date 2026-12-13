@@ -199,6 +199,7 @@ fn ring(player: PlayerExpr, block: u32) -> Verb {
                 ),
                 capture_from: None,
                 capture_event_object: Some(EventObjectRole::CombatCounterpart),
+                capture_target: None,
                 program: Box::new(program(vec![Node::Do(Verb::Sacrifice {
                     player: PlayerExpr::EachPlayer,
                     count: None,

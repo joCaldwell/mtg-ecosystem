@@ -2,7 +2,7 @@
 use mtg_contracts::kir::Tiers;
 use mtg_core::testkit::*;
 use mtg_sim::policy::{Policy, Strategy};
-use mtg_witness::{exec, record, setup};
+use mtg_witness::{exec, outcome, record, setup};
 
 const SPECTRAL_PROCESSION: &str = record!("376271a6-80f0-47a6-990a-5ec5517aae42");
 const PEARL_MEDALLION: &str = record!("19015380-1332-4960-8cc6-0732009525a2");
@@ -29,12 +29,7 @@ fn develop_hybrid(g: &mut Game) -> Vec<Candidate<Rules>> {
 
 #[test]
 fn monocolored_hybrid_announcements_mv_and_develop_convoke_planning() {
-    let w = Candidate::HybridPayment {
-        payment: HybridPayment::Mana(Color::W),
-    };
-    let two = Candidate::HybridPayment {
-        payment: HybridPayment::PayTwoGeneric,
-    };
+    let (w, two) = (HybridPayment::Mana(Color::W), HybridPayment::PayTwoGeneric);
 
     // Spectral Procession manual announcement: {W}{2}{2} -> cost 4+W, stack MV=6, 3 Spirit tokens.
     let mut g = setup(
@@ -44,7 +39,7 @@ fn monocolored_hybrid_announcements_mv_and_develop_convoke_planning() {
     exec(&mut g, "cast 0");
     assert_eq!(
         g.expect_decision(0, Reason::ManaCostChoices).candidates,
-        [w.clone(), two.clone()]
+        [[w, w, w], [w, w, two], [w, two, two], [two, two, two]].map(|p| outcome(&p))
     );
     exec(
         &mut g,
@@ -58,7 +53,7 @@ fn monocolored_hybrid_announcements_mv_and_develop_convoke_planning() {
         &[SPECTRAL_PROCESSION],
         "0H Spectral Procession; 0B Plains; 0B Island*4",
     );
-    assert_eq!(develop_hybrid(&mut g), [w.clone(), two.clone(), two]);
+    assert_eq!(develop_hybrid(&mut g), [outcome(&[w, two, two])]);
     exec(&mut g, "chk paid=4+W");
 
     // Merrow Skyswimmer + Pearl Medallion: Develop announces [W, W], locks 2+W,W, convokes 4 white creatures.
@@ -67,7 +62,7 @@ fn monocolored_hybrid_announcements_mv_and_develop_convoke_planning() {
         &[MERROW_SKYSWIMMER, PEARL_MEDALLION],
         "any; 0H Merrow Skyswimmer; 0B Pearl Medallion; 0B Soul's Attendant*4",
     );
-    assert_eq!(develop_hybrid(&mut g), [w.clone(), w]);
+    assert_eq!(develop_hybrid(&mut g), [outcome(&[w, w])]);
     exec(
         &mut g,
         "chk zone 0=S; chk cost=2+W,W; chk tap 2=y; chk tap 3=y; chk tap 4=y; chk tap 5=y",
