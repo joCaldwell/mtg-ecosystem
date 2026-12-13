@@ -656,7 +656,7 @@ fn resolution_trigger_body(program: &SpellProgram) -> Result<&Node, KirError> {
     Ok(node)
 }
 
-/// CR 603.12: a paid reflexive trigger is its own ability, whose
+/// CR 603.12: a reflexive trigger is its own ability, whose
 /// instructions each pass the ordinary audit.
 fn resolution_trigger_instructions(program: &SpellProgram) -> Result<Vec<&Node>, KirError> {
     if program.instructions.is_empty() {
@@ -4347,8 +4347,10 @@ impl<'a, 'e> Walk<'a, 'e> {
                         }
                     }
                 }
-                let child = resolution_trigger_body(program)?;
-                self.resolution_trigger_child(program, child, false)?;
+                // CR 603.12: like a paid body, each instruction passes the
+                // ordinary audit.
+                let children = resolution_trigger_instructions(program)?;
+                self.resolution_trigger_children(program, &children, false, None)?;
                 self.resolution_trigger();
                 Ok(())
             }
