@@ -132,6 +132,38 @@ export function TableActionStepper({ label, media, value, min, max, up = true, d
   </span>;
 }
 
+/** One printed choice as a full-width row of the decision tray, such as a
+ * mode or an additional cost: its lead control, its printed `children`
+ * (wrapping) and its `cost` at the end. The lead is a box, ticked while
+ * `pressed`, the whole row toggling it; `locked` shows a required term,
+ * taken and fixed; with `count`, − n + for a choice taken more than once
+ * (a repeatable mode, multikicker), each step allowed only when the host
+ * says (`up`/`down`). The host supplies every bound. */
+export function TableChoiceRow({ label, pressed, locked, count, cost, disabled, onToggle, children }: {
+  label: string;
+  pressed?: boolean | undefined;
+  locked?: boolean | undefined;
+  count?: { readonly value: number; readonly up: boolean; readonly down: boolean; readonly onChange: (value: number) => void } | undefined;
+  cost?: ReactNode;
+  disabled?: boolean | undefined;
+  onToggle?: (() => void) | undefined;
+  children: ReactNode;
+}) {
+  const body = <><span className={styles.choiceText}>{children}</span>{cost && <span className={styles.choiceCost}>{cost}</span>}</>;
+  if (count) return <span className={styles.choice} role="group" aria-label={label} data-pressed={count.value > 0 || undefined}>
+    <span className={styles.choiceCount}>
+      <button type="button" aria-label={`Fewer: ${label}`} disabled={disabled || !count.down} onClick={() => count.onChange(count.value - 1)}>−</button>
+      <output aria-label={label}>{count.value}</output>
+      <button type="button" aria-label={`More: ${label}`} disabled={disabled || !count.up} onClick={() => count.onChange(count.value + 1)}>+</button>
+    </span>{body}
+  </span>;
+  return <button type="button" className={styles.choice} aria-pressed={locked || !!pressed} disabled={disabled || locked} data-locked={locked || undefined}
+    title={locked ? 'Required' : undefined} onClick={onToggle}>
+    <span className={styles.choiceBox} aria-hidden="true">{locked ? <PlayIcon name="lock" />
+      : <svg viewBox="0 0 16 16"><path d="m3.5 8.5 3 3 6-7" /></svg>}</span>{body}
+  </button>;
+}
+
 /** A heading among the options, such as an opponent's seat or a source's
  * share: inline in the bar, a full-width section heading in its tray. */
 export function TableActionHeading({ children }: { children: ReactNode }) {
@@ -201,7 +233,9 @@ export function TableDecisionBar({ label, layoutKey, name, progress, prompt, pro
     const zone = (z: string) => element.querySelector<HTMLElement>(`[data-zone="${z}"]`)?.getBoundingClientRect().width ?? 0;
     const room = roomOf(element)?.clientWidth || Infinity;
     const l = zone('l'), c = zone('c'), r = zone('r'), found = zone('find');
-    const toggle = zone('toggle') + (found ? found + 8 : 0);
+    // The tray's toggle stands in C after C's own inset.
+    const inset = parseFloat(getComputedStyle(element.querySelector('[data-zone="c"]')!).paddingInlineStart) || 0;
+    const toggle = zone('toggle') + inset + (found ? found + 8 : 0);
     const chrome = element.getBoundingClientRect().width - l - c - r;
     const gap = parseFloat(getComputedStyle(element).columnGap) || 0;
     // L takes 200–380 px, in a tight room down to its own width (140 at

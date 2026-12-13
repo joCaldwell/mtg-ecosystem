@@ -4,7 +4,7 @@ import type { Decision, Observation } from '@multiverse/game-server-sdk';
 import { adviceAt, autoPayState, costText, loadAdvice, paymentSources, paymentStack, poolText, startAutoPay, type AdviceRead, type PaymentAdviceResponse } from '../web/src/decisions/payment.ts';
 import { DEFAULT_STOPS, STOP_PRESETS, addYield, autoPassStep, dropRule, hostPassStops, migrateStops, parseRules, parseStops, presetName, putRule, stopPreset, toggleStop, type PassRule } from '../web/src/decisions/priority-stops.ts';
 import { markTitle, moveTitle, passLabel, unmarkTitle } from '../web/src/presentation/your-move.ts';
-import { admitsTablePick, cardOffers, chooseTablePick, emptyTableDraft, hybridSlots, offeredPass, onTableHandles, playOffers, promptTableOptions, seatHandle, tableAnswer, tableDraftComplete, tablePick, tableProgress, tapSymbols, type TableDraft } from '../web/src/decisions/table-choice.ts';
+import { admitsTablePick, cardOffers, chooseTablePick, countTablePick, emptyTableDraft, hybridSlots, openingTableDraft, offeredPass, onTableHandles, playOffers, promptTableOptions, seatHandle, tableAnswer, tableDraftComplete, tablePick, tableProgress, tapSymbols, type TableDraft } from '../web/src/decisions/table-choice.ts';
 import { libraryLayout, stagedOrder } from '../web/src/decisions/library-view.ts';
 import { draftedPairs, dropTablePairs, pairTablePick, subjectSlots, tablePairing } from '../web/src/decisions/table-pairing.ts';
 import { seatHandle as tableSeat } from '../web/src/presentation/live-play.ts';
@@ -128,8 +128,8 @@ test('targets draft into slots, honor distinct/repeat/picked_at_most, and prompt
   const optPick = tablePick(optFirst, labels, null)!;
   const after = click(optFirst, optPick, emptyTableDraft(optFirst), 'h-a')!;
   assert.deepEqual(after, [[], [0]]);
-  // The bar's progress counts filled one-pick slots.
-  assert.equal(tableProgress(optFirst, after), '1 of 2');
+  // The bar's progress counts filled one-pick slots, of the most when fewer may do.
+  assert.equal(tableProgress(optFirst, after), '1 (max 2)');
   assert.deepEqual(click(optFirst, optPick, after, 'h-a'), [[0], [0]]);
 
   // Repeat capped by picked_at_most
@@ -241,6 +241,28 @@ test('trigger order, additional costs as bar options, and attack/block combat pa
 // ---- Priority stops and yields ----
 
 const FULL = STOP_PRESETS.full, STANDARD = STOP_PRESETS.standard, MINIMAL = STOP_PRESETS.minimal;
+
+test('modes count repeats and exclude entwine; a required cost starts locked in the draft', () => {
+  const choice = (allowed: number[], min: number, max: number, repeat = false) => ({ role: { role: 'choice' as const }, subject: null, allowed, min, max, repeat });
+  const modes = (n: number) => Array.from({ length: n }, (_, i) => ({ candidate: 'modes', chosen_modes: [i] })) as unknown as Decision['candidates'];
+  // Righteous Confluence: three picks, repeats allowed; counts step within core's bounds.
+  const confluence = { reason: { reason: 'choose_modes' }, player: 0, token: 'm', candidates: modes(3), shape: { shape: 'pick', slots: [choice([0, 1, 2], 3, 3, true)], rules: [] } } as unknown as Decision;
+  let draft = countTablePick(confluence, emptyTableDraft(confluence), { index: 0, slot: 0 }, 5);
+  assert.deepEqual(draft, [[0, 0, 0]]);
+  draft = countTablePick(confluence, countTablePick(confluence, draft, { index: 0, slot: 0 }, 2), { index: 2, slot: 0 }, 1);
+  assert.deepEqual(tableAnswer(confluence, draft), { answer: 'pick', picks: [[0, 0, 2]] });
+  assert.equal(tableProgress(confluence, draft), '3 of 3');
+  // One Dozen Eyes: one mode or entwine, never both.
+  const eyes = { ...confluence, candidates: [...modes(2), { candidate: 'modes', chosen_modes: [0, 1] }],
+    shape: { shape: 'pick', slots: [choice([0, 1], 0, 1), choice([2], 0, 1)], rules: [{ rule: 'filled', slots: [0, 1], min: 1, max: 1 }] } } as unknown as Decision;
+  assert.equal(admitsTablePick(eyes, [[], [2]], { index: 0, slot: 0 }), false);
+  assert.equal(tableProgress(eyes, [[], [2]]), '1 of 1');
+  // Collective Effort: one to three, so progress is not a requirement.
+  assert.equal(tableProgress({ ...confluence, shape: { shape: 'pick', slots: [choice([0, 1, 2], 1, 3)], rules: [] } } as unknown as Decision, [[0, 2]]), '2 (max 3)');
+  // A required alternative cost beside optional ones opens taken.
+  const costs = { reason: { reason: 'additional_costs' }, player: 0, token: 'c', candidates: [], shape: { shape: 'pick', slots: [choice([0], 1, 1), choice([1, 2], 0, 2)], rules: [] } } as unknown as Decision;
+  assert.deepEqual(openingTableDraft(costs), [[0], []]);
+});
 
 test('scry 3 in the library panel: one bottom pick, then core\'s follow-up order answered from the arrangement only on an exact match', () => {
   const objects = (...hs: string[]) => hs.map((object) => ({ candidate: 'object' as const, object }));

@@ -1,6 +1,6 @@
 import { coinPromptInterrupts, type QueuedCoin } from '../../presentation/coin-feed.ts';
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
-import { CountPrompt, effectBoard, HotkeySheet, LibraryView, type LibraryPlacement, panelNames, PlayEffects, PlayLog, PlayManaChooser, type PlayManaChoice, PlayManaSymbol, PlayManaText, PlayTable, PlayZoneView, TableAction, TableActionFind, TableActionHeading, TableActionSplit, TableDecisionBar, TableActionNote, TableActions, TableMenu, TableSetAsideMark, useSpaceAction, useStackHold, useTableMenu, type PlayAdapter, type PlayAmount, type PlayBadge, type PlayCard, type PlayEffect, type PlayLane, type PlayMenuItem, type PlayPlace, type PlayMenuTarget, type PlayRows, type PlaySettings, type PlayTableModel, type TableMenuItem } from '@multiverse/game-ui';
+import { CountPrompt, effectBoard, HotkeySheet, LibraryView, type LibraryPlacement, panelNames, PlayEffects, PlayLog, PlayManaChooser, type PlayManaChoice, PlayManaSymbol, PlayManaText, PlayTable, PlayZoneView, TableAction, TableActionFind, TableActionHeading, TableActionSplit, TableChoiceRow, TableDecisionBar, TableActionNote, TableActions, TableMenu, TableSetAsideMark, useSpaceAction, useStackHold, useTableMenu, type PlayAdapter, type PlayAmount, type PlayBadge, type PlayCard, type PlayEffect, type PlayLane, type PlayMenuItem, type PlayPlace, type PlayMenuTarget, type PlayRows, type PlaySettings, type PlayTableModel, type TableMenuItem } from '@multiverse/game-ui';
 import type { CheckDraft } from '../../session/controller.ts';
 import { useDraftCheck } from '../decisions/useDraftCheck.ts';
 import { commandMessage } from '../opening/CommandStatus.tsx';
@@ -10,7 +10,7 @@ import { PaymentStrip } from './PaymentStrip.tsx';
 import { addYield, autoPassStep, DECLARE_LABELS, dropRule, hostPassStops, hostYield, putRule, sameKey, stepName, toggleStop, yieldLabel, type PassRule, type PriorityStops, type PriorityYield, type RuleWhose, type StopStep, type TriggerKey } from '../../decisions/priority-stops.ts';
 import { passLabel } from '../../presentation/your-move.ts';
 import { useCtrlHeld, useMoveTitle, useMoveTone } from './your-move.ts';
-import { admitsTablePick, cardOffers, chooseTablePick, emptyTableDraft, hybridSlots, offeredPass, onTableHandles, playOffers, promptTableOptions, seatHandle, tableAnswer, tableDraftComplete, tableMost, tableProgress, tablePick, tableSlotOrder, tapSymbols, targetSlots, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
+import { admitsTablePick, cardOffers, chooseTablePick, countTablePick, emptyTableDraft, hybridSlots, lockedSlot, openingTableDraft, offeredPass, onTableHandles, playOffers, promptTableOptions, seatHandle, tableAnswer, tableDraftComplete, tableMost, tableProgress, tablePick, tableSlotOrder, tapSymbols, targetSlots, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
 import { libraryLayout, stagedOrder, type StagedLibrary } from '../../decisions/library-view.ts';
 import { draftedPairs, dropTablePairs, pairTablePick, subjectSlots, tablePairing, type PairEnd, type PairSlot, type TablePairing } from '../../decisions/table-pairing.ts';
 import type { CommandSnapshot, DecisionIntent } from '../../session/command.ts';
@@ -204,7 +204,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const pairing = useMemo(() => asked && !pick && !library ? tablePairing(asked, labels, explanation) : null, [asked, pick, library, labels, explanation]);
   // No current request (or a new one) drops the draft, pairs included.
   const identity = binding && asked && request ? JSON.stringify([bindingKey(binding), asked.candidates, asked.shape]) : '';
-  const fresh = (): DraftState => ({ identity, picks: asked ? emptyTableDraft(asked) : [], focus: null, armed: null, past: [] });
+  const fresh = (): DraftState => ({ identity, picks: asked ? openingTableDraft(asked) : [], focus: null, armed: null, past: [] });
   const [local, setLocal] = useState<DraftState>(fresh);
   // A new decision or binding drops the draft while rendering, so a stale
   // pick can never be confirmed for one frame. A moment with no decision
@@ -1005,7 +1005,32 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       const card: RowAction = same.length > 1 ? { ...button(option), id: option.handle!, pressed: same.some(picked), onSelect: () => take(same) } : button(option);
       return [...(seat && seat !== before ? [{ id: `seat:${seat}`, heading: chipNames.get(seat) ?? 'Opponent' } as const] : []), card];
     });
+    // Modes (CR 700.2) and additional costs (CR 601.2b): a row per printed
+    // choice in the tray, its text and cost; a repeatable one counts (CR
+    // 700.2d, 702.33c), a required one starts taken and locked, and a row
+    // core's bounds leave no room for waits disabled.
+    const printedRows = !focused?.length && !hybrid && (asked.reason.reason === 'choose_modes'
+      || (asked.reason.reason === 'additional_costs' && !pick.single));
+    const choices = printedRows ? <>
+      {explanation.detail && <span className={styles.choiceNote}><PlayManaText text={explanation.detail} /></span>}
+      {pick.options.filter((option, i, all) => option.index !== pick.pass && all.findIndex((other) => other.index === option.index) === i).map((option) => {
+        const slot = asked.shape.shape === 'pick' ? asked.shape.slots[option.slot] : undefined;
+        const said = explanation.candidates?.[option.index];
+        const held = state.picks[option.slot]?.filter((index) => index === option.index).length ?? 0;
+        const cost = said?.mana ? <PlayManaText text={costText(said.mana)} /> : null;
+        const text = said?.text ?? option.label;
+        return <TableChoiceRow key={option.index} label={text} cost={cost} disabled={!current}
+          {...(slot?.repeat && !pick.single ? { count: { value: held, down: held > 0, up: admitsTablePick(asked, state.picks, option),
+            onChange: (n: number) => draftStep({ picks: countTablePick(asked, state.picks, option, n) }) } }
+            : asked.reason.reason === 'additional_costs' && slot && lockedSlot(slot) ? { locked: true }
+            : { pressed: held > 0, onToggle: () => take([option]),
+              ...(!held && !pick.single && !admitsTablePick(asked, state.picks, option) ? { disabled: true } : {}) })}>
+          <PlayManaText text={text} />
+        </TableChoiceRow>;
+      })}
+    </> : null;
     const options: RowOption[] = focused?.length ? focused.map(button)
+      : choices ? []
       : hybrid ? hybrid.map(({ slot, options: parts }): RowSplit => ({ id: `symbol:${slot}`, split: true, label: explanation.slots![slot]!.name,
         parts: parts.map((option) => ({ id: String(option.index), label: option.label, media: media(option), pressed: picked(option),
           onSelect: () => draftStep({ picks: state.picks.map((picks, i) => i === slot ? [option.index] : picks) }) })) }))
@@ -1015,9 +1040,11 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
         ...headed(matching),
       ];
     const empty = state.picks.every((slot) => !slot.length);
+    const opening = openingTableDraft(asked);
+    const untouched = state.picks.every((picks, i) => picks.length === (opening[i]?.length ?? 0));
     const back = focused?.length;
     const commits: RowAction[] = back ? [{ id: 'back', label: 'Back', onSelect: () => { stepBack(); } }] : [
-      ...(!hybrid && most >= 3 ? [{ id: 'clear', label: 'Clear', disabled: !current || empty, onSelect: () => draftStep({ picks: emptyTableDraft(asked) }) }] : []),
+      ...(!hybrid && most >= 3 ? [{ id: 'clear', label: 'Clear', disabled: !current || untouched, onSelect: () => draftStep({ picks: opening }) }] : []),
       // Offered only when nothing is a complete answer (a convoke tap needs some).
       ...(explanation.empty ? [{ id: 'none', label: explanation.empty, disabled: !current || !tableDraftComplete(asked, emptyTableDraft(asked)), onSelect: () => send(emptyTableDraft(asked)) }] : []),
       ...(passOption ? [{ id: 'pass', label: passOption.label, disabled: !current, onSelect: () => take([passOption]) }] : []),
@@ -1032,6 +1059,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     const taps = paid && { paid, room: Math.max(most, paid.length) };
     const primary = back ? null : passOption ? 'pass' : explanation.submit && most > 0 ? 'confirm' : !pick.options.length ? 'none' : null;
     return { ...words, progress, taps,
+      ...(choices ? { content: choices, trayed: true, trayLabel: explanation.slots?.[0]?.name ?? (asked.reason.reason === 'choose_modes' ? 'Modes' : 'Costs') } : {}),
       ...(findable ? { find: { text: needle ? found.text : '', count: matching.length, onChange: (text: string) => setFound({ key: requestKey, text }) } } : {}),
       options, commits, primary, busy: !current };
   })();
@@ -1251,7 +1279,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
         {row.taps.paid.map((symbol, i) => <PlayManaSymbol key={i} symbol={symbol} state="on" />)}
         <span className={styles.room}>{Array.from({ length: row.taps.room - row.taps.paid.length }, (_, i) => <PlayManaSymbol key={i} symbol="1" />)}</span>
       </span>}<PlayManaText text={row.prompt} /></> : null} promptTitle={row.about ?? row.prompt}
-      alert={stepNote ?? refusal ?? row.alert} options={rowOptions} trayed={row.trayed || !!row.find}
+      alert={stepNote ?? refusal ?? row.alert} options={rowOptions} trayed={row.trayed || !!row.find} trayLabel={row.trayLabel}
       find={row.find && <TableActionFind label={`Find: ${row.prompt}`} value={row.find.text} count={row.find.count} onChange={row.find.onChange} />}
       commits={commits.length ? commits.map((action) => rowButton(action, action.id === row.primary)) : null}
       stack={model.handReveal === 'full'} />
@@ -1579,6 +1607,8 @@ interface Row {
   readonly content?: ReactNode;
   /** The options open in the tray from the start. */
   readonly trayed?: boolean;
+  /** The tray's toggle, such as the slot's name: "Modes". */
+  readonly trayLabel?: string;
   /** A find field before the options, filtering a long list of them. */
   readonly find?: { readonly text: string; readonly count: number; readonly onChange: (text: string) => void };
   /** The viewer's mulligans, as the pile mark in the progress slot (TableSetAsideMark). */
