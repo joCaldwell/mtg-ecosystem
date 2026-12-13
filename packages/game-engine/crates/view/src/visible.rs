@@ -1277,6 +1277,15 @@ pub struct SlotLabel {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub struct DeclarationProduction {
+    pub activate: String,
+    pub finish: String,
+    /// Finish abandons this declaration instead of advancing to spending.
+    pub exit: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct DecisionContext {
     pub name: String,
     pub prompt: String,
@@ -1293,6 +1302,9 @@ pub struct DecisionContext {
     pub empty: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cancel: Option<String>,
+    /// Only for producing mana during an attack or block declaration.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub production: Option<DeclarationProduction>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<DecisionSource>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

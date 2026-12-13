@@ -90,7 +90,7 @@ impl DeclarationPayment {
         payments::phyrexian_life(&self.hybrid)
     }
 
-    fn payable(&self, txn: &RulesTxn) -> Result<bool, String> {
+    pub(super) fn payable(&self, txn: &RulesTxn) -> Result<bool, String> {
         Ok(txn.can_pay_for(self.player, &self.due(), DECLARATION_USE)?
             && txn.can_pay_life(self.player, &self.life())?)
     }
