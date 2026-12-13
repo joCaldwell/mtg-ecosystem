@@ -1,8 +1,9 @@
 import { createHash, randomBytes } from "node:crypto";
 import { ServiceError, type Actor, type ApplicationPorts } from "@mtg-ecosystem/deck-builder/application";
-import type { GameAdmission, GameCards, GameCoordinatorOptions, GameDiagnosticEvent, GameDeck, GameIdentity, SeatChoice, SeatDeck, GameLaunchResult, GamePause, GameRecord, GameServersView, GameStopTarget, NativeGameAdapter, NativeGameStatus, NativeGameProxyRequest, NativeGameProxyResponse } from "../shared/contracts.ts";
+import type { GameAdmission, GameCards, GameCoordinatorOptions, GameDiagnosticEvent, GameDeck, GameIdentity, GameOpening, SeatChoice, SeatDeck, GameLaunchResult, GamePause, GameRecord, GameServersView, GameStopTarget, HumanSeatResult, NativeGameAdapter, NativeGameStatus, NativeGameProxyRequest, NativeGameProxyResponse } from "../shared/contracts.ts";
 import { openGame } from "../shared/open-game.ts";
 import { precon, precons } from "./precons.ts";
+import { collectOpening, validOpeningReads } from "./relay-protocol.ts";
 
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 const sameIdentity = (a: GameIdentity, b: GameIdentity) => a.catalog_sha256 === b.catalog_sha256 && a.profile === b.profile && a.engine_build_id === b.engine_build_id && a.server_build_id === b.server_build_id;
@@ -36,6 +37,11 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
   for (const n of [timeout, thinkTime, lifetime, interval]) if (!Number.isSafeInteger(n) || n < 1) throw new Error("Invalid game coordinator limits");
   // Admission slots per adapter: an unresponsive server only exhausts its own.
   const admissionCalls = new Map<NativeGameAdapter, number>();
+  // Bounded site admission cache keyed on exact deck content + server identity
+  // (never deck IDs), expired per server on hello/reconnect/disconnect.
+  const MAX_ADMISSION_SERVERS = 64, MAX_ADMISSION_ENTRIES = 64;
+  const admissionCache = new Map<string, Map<string, { adapter: NativeGameAdapter; decks: GameCards[] }>>();
+  options.servers?.onServerChange(server => { admissionCache.delete(server); });
   let closed = false, timer: ReturnType<typeof setInterval> | undefined, ticking: Promise<void> | undefined;
   const inflight = new Map<string, Promise<GameRecord>>();
   const owned = new Map<string, GameRecord>();
@@ -74,6 +80,20 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
     return JSON.parse(row.record_json);
   };
   const sorted = (cards: GameCards) => JSON.stringify(cards.map(c => [c.oracle_id, c.role === "commander", c.quantity]).sort());
+  const admissionKey = (server: string | undefined, identity: GameIdentity, request: readonly { cards: GameCards; fill: boolean }[]) =>
+    hash([server ?? "", identity.catalog_sha256, identity.profile, identity.engine_build_id, identity.server_build_id,
+      request.map(r => [r.fill, r.cards.map(c => [c.oracle_id, c.role, c.quantity]).sort()])]);
+  const validateOpening = (native: NativeGameAdapter, record: GameRecord, candidate: GameOpening | undefined): GameOpening | undefined => {
+    if (!candidate || typeof candidate.bootstrap_file !== "string" || candidate.bootstrap_file.length === 0 || Buffer.byteLength(candidate.bootstrap_file) > 4096) return undefined;
+    if (!validOpeningReads(candidate) || native.validateHumanBootstrap(candidate.bootstrap_file, structuredClone(record)) !== true) return undefined;
+    return {
+      bootstrap_file: candidate.bootstrap_file,
+      client_config: candidate.client_config,
+      resume: candidate.resume,
+      presentation_descriptor: candidate.presentation_descriptor,
+      presentation_body: candidate.presentation_body,
+    };
+  };
   const diagnostic = (event: GameDiagnosticEvent) => {
     if (!/^[a-f0-9]{32}$/.test(event.game_id)) return;
     try { void Promise.resolve(options.diagnostic?.(event)).catch(() => {}); } catch { /* observations cannot affect operations */ }
@@ -108,15 +128,25 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
   }
   /** `fill`: precons are a launch's raw lists, whose unplayable cards the
    * host replaces; a game's recorded decks are already filled. */
-  async function check(decks: readonly SeatDeck[], server: string | undefined, fill: boolean): Promise<{ admission: GameAdmission; decks?: GameCards[] }> {
+  async function check(decks: readonly SeatDeck[], server: string | undefined, fill: boolean, useCache = false): Promise<{ admission: GameAdmission; decks?: GameCards[] }> {
     const native = adapterFor({ server });
     if (!native) return { admission: unavailable(server ? "native_unavailable" : "native_unconfigured") };
     if (!validIdentity(native.identity)) return { admission: unavailable("identity_mismatch") };
+    const request = decks.map(deck => ({ cards: deck.cards, fill: fill && "precon" in deck }));
+    const serverKey = server ?? "", cacheKey = admissionKey(server, native.identity, request);
+    if (useCache) {
+      const bucket = admissionCache.get(serverKey);
+      const cached = bucket?.get(cacheKey);
+      if (cached && cached.adapter === native) {
+        bucket!.delete(cacheKey); bucket!.set(cacheKey, cached);
+        admissionCache.delete(serverKey); admissionCache.set(serverKey, bucket!);
+        return { admission: { state: "supported", identity: publicIdentity(native.identity), launch_ready: native.lifecycle_qualified === true && browserQualified({ server }, native) }, decks: structuredClone(cached.decks) };
+      }
+    }
     const calls = admissionCalls.get(native) ?? 0;
     if (calls >= 4) return { admission: unavailable("native_unavailable") };
     admissionCalls.set(native, calls + 1);
     try {
-      const request = decks.map(deck => ({ cards: deck.cards, fill: fill && "precon" in deck }));
       const answer = await call(signal => native.admit(structuredClone(request), signal));
       if (answer.state === "supported") {
         if (!validIdentity(answer.identity) || !sameIdentity(answer.identity, native.identity) || !Array.isArray(answer.decks) || answer.decks.length !== 4) return { admission: unavailable("identity_mismatch") };
@@ -127,8 +157,20 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
         if (admitted.some((cards, i) => cards.some(c => !Number.isSafeInteger(c.quantity) || c.quantity < 1)
           || ![1, 2].includes(cards.filter(c => c.role === "commander").length) || !request[i]!.fill && sorted(cards) !== sorted(request[i]!.cards)))
           return { admission: unavailable("native_unavailable") };
+        let bucket = admissionCache.get(serverKey);
+        if (!bucket) {
+          if (admissionCache.size >= MAX_ADMISSION_SERVERS) admissionCache.delete(admissionCache.keys().next().value!);
+          bucket = new Map();
+          admissionCache.set(serverKey, bucket);
+        } else {
+          admissionCache.delete(serverKey); admissionCache.set(serverKey, bucket);
+        }
+        bucket.delete(cacheKey);
+        if (bucket.size >= MAX_ADMISSION_ENTRIES) bucket.delete(bucket.keys().next().value!);
+        bucket.set(cacheKey, { adapter: native, decks: structuredClone(admitted) });
         return { admission: { state: "supported", identity: publicIdentity(native.identity), launch_ready: native.lifecycle_qualified === true && browserQualified({ server }, native) }, decks: admitted };
       }
+      admissionCache.get(serverKey)?.delete(cacheKey);
       if (answer.state === "unsupported" && ["deck", "companion", "catalog"].includes(answer.code) && [0, 1, 2, 3].includes(answer.seat)) return { admission: { state: "unsupported", code: answer.code, seat: answer.seat, ...await sql(() => unplayable(answer, ports.cardName)) } };
       if (answer.state === "unavailable" && answer.reason === "identity_mismatch") return { admission: unavailable("identity_mismatch") };
       return { admission: unavailable("native_unavailable") };
@@ -180,7 +222,7 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
       (status.human_waiting_since === null || Number.isSafeInteger(status.human_waiting_since) && status.human_waiting_since >= 0 && (remote || status.human_waiting_since <= now())) &&
       (status.outcome === null || status.outcome.kind === "draw" || status.outcome.kind === "win" && [0, 1, 2, 3].includes(status.outcome.winner));
   }
-  async function reconcile(record: GameRecord): Promise<GameRecord> {
+  async function reconcile(record: GameRecord, onOpening?: (opening: GameOpening, adapter: NativeGameAdapter) => void): Promise<GameRecord> {
     if (closed) return record;
     const native = adapterFor(record);
     if (record.server && !native) return away(record, record.server);
@@ -209,8 +251,17 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
       // and atomically retain its minimal native stop identity.
       if (!await save(record)) { owned.delete(record.id); return record; }
       supervising = true;
-      await call(signal => native.ensure(structuredClone(record), signal), timeout, { game_id: record.id, stage: "ensure", phase: "operation" });
-      const status = await call(signal => native.status(structuredClone(record), signal), timeout, { game_id: record.id, stage: "status", phase: "operation" });
+      const wantOpening = Boolean(onOpening) && browserQualified(record, native);
+      let status: NativeGameStatus;
+      let bundledOpening: GameOpening | undefined;
+      if (native.ensureWithStatus) {
+        const ensured = await call(signal => native.ensureWithStatus!(structuredClone(record), { opening: wantOpening }, signal), timeout, { game_id: record.id, stage: "ensure", phase: "operation" });
+        status = ensured.status;
+        bundledOpening = ensured.opening;
+      } else {
+        await call(signal => native.ensure(structuredClone(record), signal), timeout, { game_id: record.id, stage: "ensure", phase: "operation" });
+        status = await call(signal => native.status(structuredClone(record), signal), timeout, { game_id: record.id, stage: "status", phase: "operation" });
+      }
       supervising = false; failures.delete(record.id);
       const validStatus = statusValid(status, !!record.server);
       // The host's first report names the match's own catalog for good.
@@ -233,7 +284,15 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
       else if (status.human_waiting_since !== record.host_waiting_since) { record.host_waiting_since = status.human_waiting_since; record.human_waiting_since = now(); }
       if (record.human_waiting_since !== null && now() - Math.max(record.human_waiting_since, record.resumed_at ?? 0) >= thinkTime) { await pause(native, record, "human_timeout"); return record; }
       record.state = "active"; record.pause = null;
-      if (!await save(record)) { await call(signal => native.stop(record, "owner_deleted", signal), timeout, { game_id: record.id, stage: "stop", phase: "owner_deleted" }); owned.delete(record.id); }
+      if (!await save(record)) { await call(signal => native.stop(record, "owner_deleted", signal), timeout, { game_id: record.id, stage: "stop", phase: "owner_deleted" }); owned.delete(record.id); return record; }
+      if (wantOpening) {
+        if (!bundledOpening && !native.ensureWithStatus && native.proxy) {
+          const collected = await call(signal => collectOpening(native, structuredClone(record), signal)).catch(() => undefined);
+          if (collected?.opening) bundledOpening = { bootstrap_file: collected.bootstrap_file, ...collected.opening };
+        }
+        const verified = validateOpening(native, record, bundledOpening);
+        if (verified) onOpening!(verified, native);
+      }
     } catch {
       const lost = !!record.server && adapterFor(record) !== native;
       const failed = supervising && !lost ? (failures.get(record.id) ?? 0) + 1 : 0;
@@ -268,7 +327,7 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
     if (live) { record.state = "paused"; record.pause = "native_unavailable"; record.absent_since ??= Math.min(now(), record.updated_at); await save(record); }
     return record;
   }
-  function run(record: GameRecord, restartActor?: Actor): Promise<GameRecord> {
+  function run(record: GameRecord, restartActor?: Actor, onOpening?: (opening: GameOpening, adapter: NativeGameAdapter) => void): Promise<GameRecord> {
     const existing = inflight.get(record.id); if (existing && !restartActor) return existing;
     // Tick/admission may have awaited other work since their initial read.
     // Serialize by game and re-read current durable state before applying any
@@ -288,7 +347,7 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
         }
         return row;
       }));
-      return current ? reconcile(current) : record;
+      return current ? reconcile(current, onOpening) : record;
     })().finally(() => { if (inflight.get(record.id) === task) inflight.delete(record.id); });
     inflight.set(record.id, task); return task;
   }
@@ -306,7 +365,7 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
     if (previous) return resume(actor, previous.id);
     const decks = await sql(() => transaction( () => { owns(actor, server); return seatDecks(actor, seats); }));
     if ("state" in decks) return { admission: decks };
-    const { admission: admitted, decks: played } = await check(decks, server, true);
+    const { admission: admitted, decks: played } = await check(decks, server, true, true);
     // Recheck owner/revision even if native reported unavailable/unsupported.
     const captured = await sql(() => transaction( () => {
       owns(actor, server);
@@ -336,9 +395,14 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
     }));
     if (captured && "current_revision" in captured) return { admission: captured };
     if (!captured) return { admission: admitted };
-    const game = await run(captured);
-    await sql(() => read(actor, game.id));
-    return { admission: admitted, game };
+    let opening: GameOpening | undefined;
+    let openingAdapter: NativeGameAdapter | undefined;
+    const game = await run(captured, undefined, (bundled, adapter) => { opening = bundled; openingAdapter = adapter; });
+    const verified = await sql(() => read(actor, game.id));
+    const safeOpening = !closed && verified.state === "active" && opening && openingAdapter && adapterFor(verified) === openingAdapter
+      && browserQualified(verified, openingAdapter) && sameIdentity(verified.identity, openingAdapter.identity)
+      ? validateOpening(openingAdapter, verified, opening) : undefined;
+    return { admission: admitted, game, ...(safeOpening ? { opening: safeOpening } : {}) };
   }
   async function resume(actor: Actor, id: string): Promise<GameLaunchResult> {
     const initial = await sql(() => read(actor, id));
@@ -347,12 +411,17 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
     if (initial.server && !native && !closed) return { admission: unavailable("native_unavailable"), game: await run(initial) };
     if (closed || !native?.lifecycle_qualified || !browserQualified(initial, native)) return { admission: unavailable("session_incomplete"), game: initial };
     // Reconcile the immutable game deck, never the mutable library deck.
-    const { admission: admitted } = await check([initial.deck, ...initial.bots], initial.server, false);
+    const { admission: admitted } = await check([initial.deck, ...initial.bots], initial.server, false, true);
     const game = await sql(() => read(actor, id));
     if (admitted.state !== "supported" || !sameIdentity(game.identity, admitted.identity)) return { admission: unavailable("identity_mismatch"), game };
-    const result = await run(game, actor);
-    await sql(() => read(actor, id));
-    return { admission: admitted, game: result };
+    let opening: GameOpening | undefined;
+    let openingAdapter: NativeGameAdapter | undefined;
+    const result = await run(game, actor, (bundled, adapter) => { opening = bundled; openingAdapter = adapter; });
+    const verified = await sql(() => read(actor, id));
+    const safeOpening = !closed && verified.state === "active" && opening && openingAdapter && adapterFor(verified) === openingAdapter
+      && browserQualified(verified, openingAdapter) && sameIdentity(verified.identity, openingAdapter.identity)
+      ? validateOpening(openingAdapter, verified, opening) : undefined;
+    return { admission: admitted, game: result, ...(safeOpening ? { opening: safeOpening } : {}) };
   }
   const ended = (game: GameRecord) => game.state === "completed" || game.state === "interrupted";
   const ownedOn = (actor: Actor, server: string) => sql(() => {
@@ -545,27 +614,28 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
       if (closed || !readable(current) || adapterFor(current) !== native || !sameIdentity(current.identity, game.identity) || !sameIdentity(current.identity, native.identity)) throw new ServiceError("Games are unavailable right now. Try again in a minute.", 503);
       return { status: response.status, body: response.body };
     },
-    async humanSeat(actor: Actor, id: string): Promise<{ bootstrap_file: string }> {
+    async humanSeat(actor: Actor, id: string): Promise<HumanSeatResult> {
       const game = await sql(() => read(actor, id));
       const native = adapterFor(game);
       if (closed || !native?.lifecycle_qualified || !browserQualified(game, native) || game.state !== "active" || !sameIdentity(game.identity, native.identity)) throw new ServiceError("Games are unavailable right now. Try again in a minute.", 503);
-      let bytes: string;
+      let delivered: HumanSeatResult;
       try {
-        bytes = await call(signal => native.humanBootstrap(structuredClone(game), signal));
+        delivered = await call(signal => native.humanOpening ? native.humanOpening(structuredClone(game), signal) : collectOpening(native, structuredClone(game), signal));
+        const bytes = delivered.bootstrap_file;
         if (typeof bytes !== "string" || Buffer.byteLength(bytes) > 4096 || bytes.length === 0 || native.validateHumanBootstrap(bytes, structuredClone(game)) !== true) throw new Error("Invalid seat delivery");
       } catch { throw new ServiceError("Games are unavailable right now. Try again in a minute.", 503); }
       // Native adapter must validate generated SeatBootstrap and exact human
       // binding. Recheck ownership after I/O before releasing any capability.
       const current = await sql(() => read(actor, id));
       if (current.state !== "active" || adapterFor(current) !== native) throw new ServiceError("Games are unavailable right now. Try again in a minute.", 503);
-      return { bootstrap_file: bytes };
+      return { bootstrap_file: delivered.bootstrap_file, ...(validOpeningReads(delivered.opening) ? { opening: delivered.opening } : {}) };
     },
     get: (actor: Actor, id: string) => sql(() => read(actor, id)),
     list: (actor: Actor) => sql(() => { authorize(actor); return (db.prepare("SELECT record_json FROM game_launches WHERE user_id=? ORDER BY rowid DESC LIMIT 100").all(actor.user_id) as { record_json: string }[]).map(row => JSON.parse(row.record_json) as GameRecord); }),
     tick: () => ticking ??= tick().finally(() => { ticking = undefined; }),
     start() { if (!timer && !closed) { timer = setInterval(() => { void this.tick().catch(() => {}); }, interval); timer.unref(); void this.tick().catch(() => {}); } },
     async close() {
-      closed = true; clearInterval(timer); await ticking; await Promise.allSettled(inflight.values());
+      closed = true; clearInterval(timer); admissionCache.clear(); await ticking; await Promise.allSettled(inflight.values());
       await Promise.allSettled([...owned.values()].map(record => {
         const native = adapterFor(record);
         return native && call(signal => native.stop(record, "shutdown", signal), timeout, { game_id: record.id, stage: "stop", phase: "shutdown" });

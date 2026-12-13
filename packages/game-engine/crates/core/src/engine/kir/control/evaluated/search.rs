@@ -675,6 +675,7 @@ fn settle_found_cards(
         let to = match destination {
             Destination::OwnerHand => Zone::Hand { owner: player },
             Destination::OwnerGraveyard => Zone::Graveyard { owner: player },
+            Destination::Exile { counters } if counters.is_empty() => Zone::Exile,
             Destination::ExileLinkedToSource => Zone::Exile,
             _ => return Err("missing search destination".into()),
         };

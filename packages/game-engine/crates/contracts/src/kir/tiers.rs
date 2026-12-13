@@ -378,6 +378,7 @@ fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
             // CR 107.3a, 602.2b: a spell or an activated ability announces
             // its own X.
             announced_x,
+            divided: p.division.is_some(),
             single_cost_object,
             exiles_graveyard_source,
             chosen_counter_removal,

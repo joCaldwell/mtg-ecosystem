@@ -140,38 +140,53 @@ async function connect() {
   }
 }
 
-const connected = await connect();
-if (!connected) process.exit(0);
-if (!quiet) console.log(`✓ Connected to ${connected.owner.display_name}'s account as ${connected.server.name}`);
-if (!quiet) console.log("  Games 0 of 2 running");
+// Start the resident catalog service immediately in the background so bulk
+// catalog loading overlaps with pairing and the relay WebSocket handshake.
 // Diagnostics are closed, credential-free causes; failures are worth a line.
 const quietCauses = new Set(["cleanup_started", "cleanup_succeeded", "child_exit_during_stop", "status_timing"]);
 const adapter = createNativeLifecycle({ executable, identity, directory: join(data, "games"), humanOrigin,
   diagnostic: event => { if (event.source === "adapter" && !quietCauses.has(event.cause)) console.log(`Game ${event.game_id.slice(0, 8)}: ${event.stage} ${event.cause.replaceAll("_", " ")}`); } });
-let told = "", first = true;
-function notify(message: HostMessage) {
-  if (managed && process.connected) process.send!(message);
+
+let exitCode: number | undefined;
+let failMessage: string | undefined;
+try {
+  const connected = await connect();
+  if (!connected) {
+    exitCode = 0;
+  } else {
+    if (!quiet) console.log(`✓ Connected to ${connected.owner.display_name}'s account as ${connected.server.name}`);
+    if (!quiet) console.log("  Games 0 of 2 running");
+    let told = "", first = true;
+    function notify(message: HostMessage) {
+      if (managed && process.connected) process.send!(message);
+    }
+    function update(required: boolean, release: ServerRelease | null, waiting: boolean) {
+      const newer = installableOffer(required, release, packaged);
+      first = false;
+      notify({ type: "offer", release: newer });
+      const said = JSON.stringify([required, release, waiting]);
+      if (said === told) return;
+      told = said;
+      if (!required || newer) return;
+      if (!packagedRoot) return console.log("Update required. Pull the repository and rebuild the engine.");
+      if (waiting) return console.log("Update waiting for your game to finish.");
+      if (!release) return console.log("Update required. No download is published yet.");
+      console.log(`The site offers ${release.build.slice(0, 12)}, which is not newer than this build. Keeping this one.`);
+    }
+    const relay = new URL(RELAY_PATH, site); relay.protocol = site.protocol === "https:" ? "wss:" : "ws:";
+    const outcome = await runBridge({
+      relay, key, adapter, human_origin: humanOrigin, server_version: serverVersion, platform, log: line => { if (!quiet || !first) console.log(line); }, payload_sha256: packaged?.payload_sha256 ?? null,
+      revoked: async () => (await pairingState()) === null, update, withdraw: () => notify({ type: "withdraw" }),
+    }, stop.signal);
+    if (outcome === "revoked") {
+      rmSync(keyPath, { force: true });
+      failMessage = "This server was removed from your account. Run it again to connect it.";
+    } else if (outcome === "stopped") {
+      exitCode = 0;
+    }
+  }
+} finally {
+  await adapter.close();
 }
-function update(required: boolean, release: ServerRelease | null, waiting: boolean) {
-  const newer = installableOffer(required, release, packaged);
-  first = false;
-  notify({ type: "offer", release: newer });
-  const said = JSON.stringify([required, release, waiting]);
-  if (said === told) return;
-  told = said;
-  if (!required || newer) return;
-  if (!packagedRoot) return console.log("Update required. Pull the repository and rebuild the engine.");
-  if (waiting) return console.log("Update waiting for your game to finish.");
-  if (!release) return console.log("Update required. No download is published yet.");
-  console.log(`The site offers ${release.build.slice(0, 12)}, which is not newer than this build. Keeping this one.`);
-}
-const relay = new URL(RELAY_PATH, site); relay.protocol = site.protocol === "https:" ? "wss:" : "ws:";
-const outcome = await runBridge({
-  relay, key, adapter, human_origin: humanOrigin, server_version: serverVersion, platform, log: line => { if (!quiet || !first) console.log(line); }, payload_sha256: packaged?.payload_sha256 ?? null,
-  revoked: async () => (await pairingState()) === null, update, withdraw: () => notify({ type: "withdraw" }),
-}, stop.signal);
-if (outcome === "revoked") {
-  rmSync(keyPath, { force: true });
-  fail("This server was removed from your account. Run it again to connect it.");
-}
-if (outcome === "stopped") process.exit(0);
+if (failMessage) fail(failMessage);
+if (exitCode !== undefined) process.exit(exitCode);

@@ -121,11 +121,49 @@ pub(super) fn lower(cx: &mut StepCx<'_>, members: &[ast::Effect]) -> Result<Inst
     let mut damage: Option<(Ref, Vec<kir::DamageHit>)> = None;
     // CR 122.6, 608.2c: counter clauses are parts of one placement.
     let mut counters: Option<Vec<kir::CounterPart>> = None;
+    let mut creation = None;
     for effect in members {
         let Instruction::Kernel { node, .. } = lower_step(cx, effect)?;
         let kir::Node::Do(verb) = node else {
             return Err(step("simultaneous", "unlowered"));
         };
+        // CR 111.1, 701.7a: keep each printed quantity and recipe in one event.
+        if let Verb::CreateTokens {
+            controller,
+            parts,
+            tapped,
+            attacking,
+        } = verb
+        {
+            if action.is_some() || damage.is_some() || counters.is_some() {
+                return Err(step("simultaneous", "mixed_verbs"));
+            }
+            if parts
+                .iter()
+                .any(|part| matches!(part.token, kir::TokenSpec::Copy { .. }))
+            {
+                return Err(step("simultaneous", "token_copy"));
+            }
+            match &mut creation {
+                None => creation = Some((controller, parts, tapped, attacking)),
+                Some((first, all, tap, attack)) => {
+                    if *first != controller {
+                        return Err(step("simultaneous", "token_controller"));
+                    }
+                    if *tap != tapped {
+                        return Err(step("simultaneous", "token_tapped"));
+                    }
+                    if *attack != attacking {
+                        return Err(step("simultaneous", "token_attacking"));
+                    }
+                    all.extend(parts);
+                }
+            }
+            continue;
+        }
+        if creation.is_some() {
+            return Err(step("simultaneous", "mixed_verbs"));
+        }
         if let Verb::PutCounters { parts } = verb {
             if action.is_some() || damage.is_some() {
                 return Err(step("simultaneous", "mixed_verbs"));
@@ -167,6 +205,14 @@ pub(super) fn lower(cx: &mut StepCx<'_>, members: &[ast::Effect]) -> Result<Inst
             Some(_) => return Err(step("simultaneous", "mixed_verbs")),
         }
         operands.push(what);
+    }
+    if let Some((controller, parts, tapped, attacking)) = creation {
+        return Ok(cx.act(Verb::CreateTokens {
+            controller,
+            parts,
+            tapped,
+            attacking,
+        }));
     }
     if let Some((source, hits)) = damage {
         return Ok(cx.act(Verb::Damage { source, hits }));

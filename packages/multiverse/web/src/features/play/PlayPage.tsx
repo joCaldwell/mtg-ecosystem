@@ -75,7 +75,10 @@ export function PlayPage({ deckId, server }: { deckId?: number; server?: string 
           : <>
             <span className={styles.summary}>You and 3 automated opponents</span>
             <Lobby deckId={deckId} decks={decks.data} gallery={view === "gallery"} host={runOn} onConflict={games.reload}
-              onLaunching={on => setLaunching(on && host ? host.value : null)}
+              onLaunching={on => {
+                if (on) void import("../live-game/index.ts").catch(() => {});
+                setLaunching(on && host ? host.value : null);
+              }}
               onDeck={id => navigate({ page: "play", deckId: id, ...(server ? { server } : {}) })} />
           </>)}
       </>}

@@ -30,7 +30,7 @@ export function PlayManaChooser({ choices }: { choices: readonly PlayManaChoice[
       const key = shortcut(choice);
       return <button type="button" key={i} autoFocus={!i} aria-keyshortcuts={key}
         aria-label={[...choice.mana, choice.label].filter(Boolean).join(' ')} onClick={choice.choose}>
-        {choice.mana.map((color, j) => <PlayManaSymbol key={j} color={color} />)}
+        {choice.mana.map((color, j) => <PlayManaSymbol key={j} symbol={color} />)}
         {choice.label}{key && <kbd>{key}</kbd>}
       </button>;
     })}

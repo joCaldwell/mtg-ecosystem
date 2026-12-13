@@ -62,6 +62,7 @@ export function decisionTitle(request: Decision): string {
     case 'sacrifice_cost': return 'Sacrifice to pay a cost';
     case 'chosen_object_cost': return costTitle(reason.action);
     case 'announce_x': return ranged('Choose X');
+    case 'divide': return 'Divide among targets';
     case 'counter_removal_cost': return ranged(`Remove ${counterName(reason.counter)} counters`);
     case 'legend_rule': return 'Legend rule: choose one to keep';
     case 'untap_step': return 'Choose what untaps';

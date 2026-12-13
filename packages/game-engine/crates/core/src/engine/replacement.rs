@@ -666,6 +666,73 @@ pub(super) fn replace_quantity(
     produced_by_effect: bool,
     entry_addition: Option<&Quantity>,
 ) -> Result<QuantityApplication, RuleError> {
+    settle_quantity(
+        txn,
+        member,
+        original,
+        produced_by_effect,
+        entry_addition,
+        &mut [],
+    )
+}
+
+/// CR 614.5, 614.16: one replacement decision per affected creator. Keep
+/// the application on each part for occurrence evidence in proposal order.
+pub(super) fn token_quantities(
+    txn: &RulesTxn,
+    events: &[ProposedEvent],
+) -> Result<Vec<QuantityApplication>, RuleError> {
+    let mut creators = BTreeMap::<PlayerId, Vec<usize>>::new();
+    let mut rows = Vec::new();
+    for (index, event) in events.iter().enumerate() {
+        let ProposedEvent::CreateTokens {
+            controller, count, ..
+        } = event
+        else {
+            return Err("mixed token creation group".into());
+        };
+        creators.entry(*controller).or_default().push(index);
+        let original = Quantity::from(i64::from(*count));
+        rows.push(QuantityApplication {
+            holder: None,
+            player: None,
+            counter: None,
+            amount: original.clone(),
+            original,
+            applied: vec![],
+        });
+    }
+    for (controller, indices) in creators {
+        let mut total = Quantity::zero();
+        let mut parts = Vec::with_capacity(indices.len());
+        for &index in &indices {
+            total.add(&rows[index].original);
+            parts.push(rows[index].original.clone());
+        }
+        let application = settle_quantity(
+            txn,
+            QuantityMember::Tokens { controller },
+            &total,
+            true,
+            None,
+            &mut parts,
+        )?;
+        for (index, amount) in indices.into_iter().zip(parts) {
+            rows[index].amount = amount;
+            rows[index].applied.clone_from(&application.applied);
+        }
+    }
+    Ok(rows)
+}
+
+fn settle_quantity(
+    txn: &RulesTxn,
+    member: QuantityMember<'_>,
+    original: &Quantity,
+    produced_by_effect: bool,
+    entry_addition: Option<&Quantity>,
+    token_parts: &mut [Quantity],
+) -> Result<QuantityApplication, RuleError> {
     let mut amount = original.clone();
     let inherited = match member {
         QuantityMember::DrawCard { inherited, .. } => inherited,
@@ -774,6 +841,14 @@ pub(super) fn replace_quantity(
             let Some(chosen) = chosen else {
                 break;
             };
+            if matches!(member, QuantityMember::Tokens { .. }) {
+                if !matches!(chosen.change, QuantityModification::Multiply { .. }) {
+                    return Err("token creation requires a multiplicative replacement".into());
+                }
+                for count in &mut *token_parts {
+                    *count = chosen.change.apply(count);
+                }
+            }
             amount = chosen.change.apply(&amount);
             applied.push(chosen.key);
             // CR 121.6b: the next event is a child draw, with its

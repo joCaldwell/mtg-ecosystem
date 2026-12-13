@@ -846,6 +846,7 @@ pub struct SeatResume {
     pub engine_build_id: String,
     pub server_build_id: String,
     pub catalog_sha256: String,
+    pub profile: String,
     /// Last included own publication cursor; poll strictly after this value.
     pub next: Counter,
     pub state: ResumeState,
@@ -1041,6 +1042,7 @@ mod tests {
             engine_build_id: "e".into(),
             server_build_id: "s".into(),
             catalog_sha256: "c".into(),
+            profile: "commander-foundations-v1".into(),
             next: Counter::new(u64::MAX),
             state: ResumeState::Pending,
             lifecycle: None,

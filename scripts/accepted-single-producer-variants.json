@@ -21,5 +21,6 @@
  {"variant": "CounterKind::Finality", "item": "CAP-162"},
  {"variant": "MoveReplacementKey::Finality", "item": "CAP-162"},
  {"variant": "EffectKey::ShieldCounter", "item": "CAP-162"},
- {"variant": "ReplacementOption::Destroy", "item": "CAP-162"}
+ {"variant": "ReplacementOption::Destroy", "item": "CAP-162"},
+ {"variant": "Ref::DividedShare", "item": "CAP-154"}
 ]

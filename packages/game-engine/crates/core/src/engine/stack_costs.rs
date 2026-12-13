@@ -637,6 +637,7 @@ fn announce_ability(
         selected_additional_costs: None,
 
         x: None,
+        divided: vec![],
         counter_removal: None,
         death_controller: None,
         chosen_payment: vec![],
@@ -890,6 +891,7 @@ fn validate_activated_entry(
         | Frame::Targets { cast }
         | Frame::PlayerTargets { cast }
         | Frame::EntityTargets { cast }
+        | Frame::Divide { cast }
         | Frame::StackTargets { cast }
         | Frame::Mana { cast }
         | Frame::SacrificeCost { cast }

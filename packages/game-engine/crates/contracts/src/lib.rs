@@ -919,21 +919,21 @@ pub enum Instruction {
     Kernel { node: kir::Node, source_block: u32 },
 }
 impl Instruction {
-    /// The token recipe this instruction performs at `path`
-    /// ([`kir::Node::performed_once_at`]), if that node creates tokens
-    /// (CR 111.1). A created token records this address as its origin, so
-    /// restore reads exactly the recipe that created it.
-    pub fn token_recipe_at(&self, path: &[u32]) -> Option<&kir::TokenSpec> {
+    /// CR 111.1, 707.2: the recipes at the token's recorded node.
+    /// Copies also carry the chosen original, so they may be nested
+    /// under an object choice such as populate (CR 701.36a).
+    pub fn token_parts_at(&self, path: &[u32]) -> Option<&[kir::TokenPart]> {
         let Self::Kernel { node, .. } = self;
-        match node.performed_once_at(path)? {
-            kir::Node::Do(kir::Verb::CreateTokens { token, .. }) => Some(token),
-            _ => None,
-        }
+        let kir::Node::Do(kir::Verb::CreateTokens { parts, .. }) = node.at(path)? else {
+            return None;
+        };
+        (kir::TokenPart::sole_copy(parts).is_some() || node.performed_once_at(path).is_some())
+            .then_some(parts)
     }
 
     /// CR 111.1, 603.7c: the unique creation by the controller in this
     /// action, including a single batch distributed over a player set.
-    pub fn controller_creation(&self) -> Option<(&[u32], &kir::TokenSpec)> {
+    pub fn controller_creation(&self) -> Option<(&[u32], &[kir::TokenPart])> {
         use kir::Node;
         let Self::Kernel { node, .. } = self;
         let path: &[u32] = match node {
@@ -949,8 +949,8 @@ impl Instruction {
         };
         match node.performed_once_at(path)? {
             Node::Do(kir::Verb::CreateTokens {
-                controller, token, ..
-            }) if controller.is_you() => Some((path, token)),
+                controller, parts, ..
+            }) if controller.is_you() => Some((path, parts)),
             _ => None,
         }
     }
@@ -972,8 +972,10 @@ impl Instruction {
         Self::act(
             kir::Verb::CreateTokens {
                 controller: kir::PlayerExpr::you(context),
-                count: kir::Amount::fixed(i64::from(count)),
-                token,
+                parts: vec![kir::TokenPart {
+                    count: kir::Amount::fixed(i64::from(count)),
+                    token,
+                }],
                 tapped: false,
                 attacking: None,
             },
@@ -1300,6 +1302,9 @@ pub struct SpellProgram {
     /// Its one target specification applies to every distinct chosen member.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub variable_target_count: Option<kir::VariableTargetCount>,
+    /// CR 601.2d: the amount the sole target occurrence divides.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub division: Option<kir::Division>,
     pub targets: Vec<TargetSpec>,
     pub instructions: Vec<Instruction>,
 }
@@ -3239,10 +3244,7 @@ fn trigger_capabilities(ability: &TriggeredAbility) -> Vec<Capability> {
                 node.any_verb(&mut |verb| {
                     matches!(
                         verb,
-                        kir::Verb::CreateTokens {
-                            token: kir::TokenSpec::Recipe(recipe),
-                            ..
-                        } if recipe.is_creature()
+                        kir::Verb::CreateTokens { parts, .. } if parts.iter().any(|part| matches!(&part.token, kir::TokenSpec::Recipe(recipe) if recipe.is_creature()))
                     )
                 })
             },

@@ -652,6 +652,9 @@ pub struct VisibleStackEntry<H = StackHandle, O = ObjectHandle, E = EffectHandle
     pub selected_additional_costs: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub x: Option<Quantity>,
+    /// CR 601.2d: the announced share of each target, in target order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub divided: Vec<Quantity>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hybrid_colors: Vec<HybridPayment>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -701,6 +704,7 @@ impl<H, O, E> VisibleStackEntry<H, O, E> {
             chosen_mode_labels: self.chosen_mode_labels,
             selected_additional_costs: self.selected_additional_costs,
             x: self.x,
+            divided: self.divided,
             hybrid_colors: self.hybrid_colors,
             mana_value: self.mana_value,
             triggered: self.triggered.map(|row| row.map_handles(&mut convert)),

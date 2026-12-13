@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { get as httpGet } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after } from "node:test";
+import { brotliCompressSync, brotliDecompressSync, gunzipSync, gzipSync } from "node:zlib";
 import { createApp } from "../src/app.ts";
 import { createCardImages } from "../src/card-images.ts";
 import { OWNER } from "./actors.ts";
@@ -137,4 +139,50 @@ test("an unknown page address gets the app with a 404 status while API paths sta
       assert.match(res.headers.get("content-type") ?? "", new RegExp(type), path);
     }
   } finally { await pages.close(); rmSync(dist, { recursive: true, force: true }); }
+});
+
+test("immutable assets negotiate pre-compressed br/gz, refuse raw siblings, and serve images across catalog refreshes", async () => {
+  const dist = mkdtempSync(join(tmpdir(), "dist-"));
+  mkdirSync(join(dist, "assets"));
+  const body = Buffer.from("export const payload = " + JSON.stringify("x".repeat(4096)) + ";\n");
+  writeFileSync(join(dist, "assets", "chunk.js"), body);
+  writeFileSync(join(dist, "assets", "chunk.js.br"), brotliCompressSync(body));
+  writeFileSync(join(dist, "assets", "chunk.js.gz"), gzipSync(body));
+  const pages = createApp(db, { mode: "local", webDist: dist, resolveUiActor: () => OWNER });
+  await new Promise<void>(r => pages.server.listen(0, "127.0.0.1", r));
+  const port = (pages.server.address() as { port: number }).port;
+  const rawGet = (path: string, acceptEncoding?: string) => new Promise<{ status: number; headers: Record<string, string | string[] | undefined>; body: Buffer }>((resolve, reject) => {
+    const req = httpGet({ host: "127.0.0.1", port, path, headers: acceptEncoding ? { "Accept-Encoding": acceptEncoding } : {} }, res => {
+      const chunks: Buffer[] = [];
+      res.on("data", c => chunks.push(c));
+      res.on("end", () => resolve({ status: res.statusCode ?? 0, headers: res.headers, body: Buffer.concat(chunks) }));
+    });
+    req.on("error", reject);
+  });
+  try {
+    const br = await rawGet("/assets/chunk.js", "gzip, deflate, br");
+    assert.equal(br.headers["content-encoding"], "br");
+    assert.equal(br.headers.vary, "Accept-Encoding");
+    assert.deepEqual(brotliDecompressSync(br.body), body);
+    const gz = await rawGet("/assets/chunk.js", "br;q=0, gzip");
+    assert.equal(gz.headers["content-encoding"], "gzip");
+    assert.deepEqual(gunzipSync(gz.body), body);
+    const plain = await rawGet("/assets/chunk.js", "identity");
+    assert.equal(plain.headers["content-encoding"], undefined);
+    assert.deepEqual(plain.body, body);
+    assert.equal((await rawGet("/assets/chunk.js.br", "br")).status, 404);
+  } finally { await pages.close(); rmSync(dist, { recursive: true, force: true }); }
+
+  const images = createCardImages(db, async work => work(), () => false, {
+    fetch: async () => new Response(JPEG, { headers: { "Content-Type": "image/jpeg" } }),
+  });
+  const call = () => {
+    let status = 0;
+    const res = { setHeader() {}, writeHead(s: number) { status = s; }, end() {} };
+    return images.serve({ method: "GET" } as never, res as never, new URL(`http://x${IMG_PATH}`), 1).then(() => status);
+  };
+  assert.equal(await call(), 200);
+  assert.equal(await call(), 200);
+  db.prepare("INSERT INTO meta (key, value) VALUES ('last_ingest', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run("2026-12-12T00:00:00Z");
+  assert.equal(await call(), 200);
 });

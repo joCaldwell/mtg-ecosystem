@@ -4627,6 +4627,26 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 601.2d, 608.2d: the share of the program's divided amount\nannounced for target slot `slot` as it was put on the stack; zero\nfor a slot no target was announced for.",
+            "properties": {
+              "ref": {
+                "const": "divided_share",
+                "type": "string"
+              },
+              "slot": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "ref",
+              "slot"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 603.2, 608.2h: the number the triggering event carried, such as\nthe damage dealt or the life gained (\"that much\", \"that many\").",
             "properties": {
               "ref": {
@@ -10546,6 +10566,19 @@
         ],
         "type": "string"
       },
+      "Division": {
+        "additionalProperties": false,
+        "description": "CR 601.2b-c: the sole occurrence's cardinality at announcement. Its one\nslot's `optional` sets the minimum (CR 115.6): an optional slot announces\nat least none (\"any number\", \"up to X\"); a required `Any` slot at least\none (\"one or more\"), a required `X` slot exactly X. Read through\n`SpellProgram::target_count_bounds`.\nCR 601.2d, 603.3d: the program's sole target occurrence divides\n`total` among its announced targets, at least one each, as it is put on\nthe stack; [`Ref::DividedShare`] reads each slot's share. The division is\nnot chosen again on resolution (CR 608.2d), and a copy keeps it (CR\n707.10, 115.7f).",
+        "properties": {
+          "total": {
+            "$ref": "#/definitions/Amount"
+          }
+        },
+        "required": [
+          "total"
+        ],
+        "type": "object"
+      },
       "Domain": {
         "oneOf": [
           {
@@ -15385,6 +15418,26 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 601.2d, 608.2d: the share of the program's divided amount\nannounced for target slot `slot` as it was put on the stack; zero\nfor a slot no target was announced for.",
+            "properties": {
+              "ref": {
+                "const": "divided_share",
+                "type": "string"
+              },
+              "slot": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "ref",
+              "slot"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 603.2, 608.2h: the number the triggering event carried, such as\nthe damage dealt or the life gained (\"that much\", \"that many\").",
             "properties": {
               "ref": {
@@ -16258,6 +16311,17 @@
               "$ref": "#/definitions/CostTerm2"
             },
             "type": "array"
+          },
+          "division": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/Division"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "CR 601.2d: the amount the sole target occurrence divides."
           },
           "functioning_zone": {
             "$ref": "#/definitions/FunctioningZone"
@@ -17674,6 +17738,23 @@
         ],
         "type": "string"
       },
+      "TokenPart": {
+        "additionalProperties": false,
+        "description": "CR 111.1, 111.4: one quantity and its own token characteristics.",
+        "properties": {
+          "count": {
+            "$ref": "#/definitions/Amount"
+          },
+          "token": {
+            "$ref": "#/definitions/TokenSpec"
+          }
+        },
+        "required": [
+          "count",
+          "token"
+        ],
+        "type": "object"
+      },
       "TokenSpec": {
         "oneOf": [
           {
@@ -18179,7 +18260,6 @@
         ]
       },
       "VariableTargetCount": {
-        "description": "CR 601.2b-c: the sole occurrence's cardinality at announcement. Its one\nslot's `optional` sets the minimum (CR 115.6): an optional slot announces\nat least none (\"any number\", \"up to X\"); a required `Any` slot at least\none (\"one or more\"), a required `X` slot exactly X. Read through\n`SpellProgram::target_count_bounds`.",
         "oneOf": [
           {
             "enum": [
@@ -18761,7 +18841,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 111.",
+            "description": "CR 111.1, 701.7a: one simultaneous creation, in printed order.",
             "properties": {
               "attacking": {
                 "anyOf": [
@@ -18777,15 +18857,15 @@
               "controller": {
                 "$ref": "#/definitions/PlayerExpr"
               },
-              "count": {
-                "$ref": "#/definitions/Amount"
+              "parts": {
+                "items": {
+                  "$ref": "#/definitions/TokenPart"
+                },
+                "type": "array"
               },
               "tapped": {
                 "description": "CR 111.1, 614.1c: the tokens enter tapped.",
                 "type": "boolean"
-              },
-              "token": {
-                "$ref": "#/definitions/TokenSpec"
               },
               "verb": {
                 "const": "create_tokens",
@@ -18795,8 +18875,7 @@
             "required": [
               "verb",
               "controller",
-              "count",
-              "token"
+              "parts"
             ],
             "type": "object"
           },
@@ -23176,6 +23255,27 @@
             },
             "required": [
               "ref"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 601.2d, 608.2d: the share of the program's divided amount\nannounced for target slot `slot` as it was put on the stack; zero\nfor a slot no target was announced for.",
+            "properties": {
+              "ref": {
+                "const": "divided_share",
+                "type": "string"
+              },
+              "slot": {
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "ref",
+              "slot"
             ],
             "type": "object"
           },
@@ -29538,6 +29638,19 @@
           "power"
         ],
         "type": "string"
+      },
+      "Division": {
+        "additionalProperties": false,
+        "description": "CR 601.2b-c: the sole occurrence's cardinality at announcement. Its one\nslot's `optional` sets the minimum (CR 115.6): an optional slot announces\nat least none (\"any number\", \"up to X\"); a required `Any` slot at least\none (\"one or more\"), a required `X` slot exactly X. Read through\n`SpellProgram::target_count_bounds`.\nCR 601.2d, 603.3d: the program's sole target occurrence divides\n`total` among its announced targets, at least one each, as it is put on\nthe stack; [`Ref::DividedShare`] reads each slot's share. The division is\nnot chosen again on resolution (CR 608.2d), and a copy keeps it (CR\n707.10, 115.7f).",
+        "properties": {
+          "total": {
+            "$ref": "#/definitions/Amount"
+          }
+        },
+        "required": [
+          "total"
+        ],
+        "type": "object"
       },
       "Domain": {
         "oneOf": [
@@ -36115,6 +36228,20 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 601.2d, 603.3d: divide an amount among the announced targets,\nat least one to each.",
+            "properties": {
+              "reason": {
+                "const": "divide",
+                "type": "string"
+              }
+            },
+            "required": [
+              "reason"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 601.2b, 602.2b: announce how many counters to remove as a cost.",
             "properties": {
               "counter": {
@@ -36664,6 +36791,27 @@
             },
             "required": [
               "ref"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 601.2d, 608.2d: the share of the program's divided amount\nannounced for target slot `slot` as it was put on the stack; zero\nfor a slot no target was announced for.",
+            "properties": {
+              "ref": {
+                "const": "divided_share",
+                "type": "string"
+              },
+              "slot": {
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "ref",
+              "slot"
             ],
             "type": "object"
           },
@@ -37982,6 +38130,17 @@
               "$ref": "#/definitions/CostTerm3"
             },
             "type": "array"
+          },
+          "division": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/Division"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "CR 601.2d: the amount the sole target occurrence divides."
           },
           "functioning_zone": {
             "$ref": "#/definitions/FunctioningZone"
@@ -39405,6 +39564,23 @@
         ],
         "type": "string"
       },
+      "TokenPart": {
+        "additionalProperties": false,
+        "description": "CR 111.1, 111.4: one quantity and its own token characteristics.",
+        "properties": {
+          "count": {
+            "$ref": "#/definitions/Amount"
+          },
+          "token": {
+            "$ref": "#/definitions/TokenSpec"
+          }
+        },
+        "required": [
+          "count",
+          "token"
+        ],
+        "type": "object"
+      },
       "TokenSpec": {
         "oneOf": [
           {
@@ -40118,7 +40294,6 @@
         ]
       },
       "VariableTargetCount": {
-        "description": "CR 601.2b-c: the sole occurrence's cardinality at announcement. Its one\nslot's `optional` sets the minimum (CR 115.6): an optional slot announces\nat least none (\"any number\", \"up to X\"); a required `Any` slot at least\none (\"one or more\"), a required `X` slot exactly X. Read through\n`SpellProgram::target_count_bounds`.",
         "oneOf": [
           {
             "enum": [
@@ -40700,7 +40875,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 111.",
+            "description": "CR 111.1, 701.7a: one simultaneous creation, in printed order.",
             "properties": {
               "attacking": {
                 "anyOf": [
@@ -40716,15 +40891,15 @@
               "controller": {
                 "$ref": "#/definitions/PlayerExpr"
               },
-              "count": {
-                "$ref": "#/definitions/Amount"
+              "parts": {
+                "items": {
+                  "$ref": "#/definitions/TokenPart"
+                },
+                "type": "array"
               },
               "tapped": {
                 "description": "CR 111.1, 614.1c: the tokens enter tapped.",
                 "type": "boolean"
-              },
-              "token": {
-                "$ref": "#/definitions/TokenSpec"
               },
               "verb": {
                 "const": "create_tokens",
@@ -40734,8 +40909,7 @@
             "required": [
               "verb",
               "controller",
-              "count",
-              "token"
+              "parts"
             ],
             "type": "object"
           },
@@ -43071,6 +43245,13 @@
             "minimum": 0,
             "type": "integer"
           },
+          "divided": {
+            "description": "CR 601.2d: the announced share of each target, in target order.",
+            "items": {
+              "$ref": "#/definitions/ExactQuantity"
+            },
+            "type": "array"
+          },
           "entity_targets": {
             "items": {
               "$ref": "#/definitions/VisibleEntityTarget"
@@ -43806,6 +43987,9 @@
           }
         ]
       },
+      "profile": {
+        "type": "string"
+      },
       "protocol_version": {
         "format": "uint32",
         "maximum": 2,
@@ -43832,6 +44016,7 @@
       "engine_build_id",
       "server_build_id",
       "catalog_sha256",
+      "profile",
       "next",
       "state",
       "lifecycle",
@@ -49510,6 +49695,19 @@
           "power"
         ],
         "type": "string"
+      },
+      "Division": {
+        "additionalProperties": false,
+        "description": "CR 601.2b-c: the sole occurrence's cardinality at announcement. Its one\nslot's `optional` sets the minimum (CR 115.6): an optional slot announces\nat least none (\"any number\", \"up to X\"); a required `Any` slot at least\none (\"one or more\"), a required `X` slot exactly X. Read through\n`SpellProgram::target_count_bounds`.\nCR 601.2d, 603.3d: the program's sole target occurrence divides\n`total` among its announced targets, at least one each, as it is put on\nthe stack; [`Ref::DividedShare`] reads each slot's share. The division is\nnot chosen again on resolution (CR 608.2d), and a copy keeps it (CR\n707.10, 115.7f).",
+        "properties": {
+          "total": {
+            "$ref": "#/definitions/Amount"
+          }
+        },
+        "required": [
+          "total"
+        ],
+        "type": "object"
       },
       "Domain": {
         "oneOf": [
@@ -56175,6 +56373,20 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 601.2d, 603.3d: divide an amount among the announced targets,\nat least one to each.",
+            "properties": {
+              "reason": {
+                "const": "divide",
+                "type": "string"
+              }
+            },
+            "required": [
+              "reason"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 601.2b, 602.2b: announce how many counters to remove as a cost.",
             "properties": {
               "counter": {
@@ -56724,6 +56936,27 @@
             },
             "required": [
               "ref"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 601.2d, 608.2d: the share of the program's divided amount\nannounced for target slot `slot` as it was put on the stack; zero\nfor a slot no target was announced for.",
+            "properties": {
+              "ref": {
+                "const": "divided_share",
+                "type": "string"
+              },
+              "slot": {
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "ref",
+              "slot"
             ],
             "type": "object"
           },
@@ -58008,6 +58241,17 @@
               "$ref": "#/definitions/CostTerm3"
             },
             "type": "array"
+          },
+          "division": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/Division"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "CR 601.2d: the amount the sole target occurrence divides."
           },
           "functioning_zone": {
             "$ref": "#/definitions/FunctioningZone"
@@ -59447,6 +59691,23 @@
         ],
         "type": "string"
       },
+      "TokenPart": {
+        "additionalProperties": false,
+        "description": "CR 111.1, 111.4: one quantity and its own token characteristics.",
+        "properties": {
+          "count": {
+            "$ref": "#/definitions/Amount"
+          },
+          "token": {
+            "$ref": "#/definitions/TokenSpec"
+          }
+        },
+        "required": [
+          "count",
+          "token"
+        ],
+        "type": "object"
+      },
       "TokenSpec": {
         "oneOf": [
           {
@@ -60160,7 +60421,6 @@
         ]
       },
       "VariableTargetCount": {
-        "description": "CR 601.2b-c: the sole occurrence's cardinality at announcement. Its one\nslot's `optional` sets the minimum (CR 115.6): an optional slot announces\nat least none (\"any number\", \"up to X\"); a required `Any` slot at least\none (\"one or more\"), a required `X` slot exactly X. Read through\n`SpellProgram::target_count_bounds`.",
         "oneOf": [
           {
             "enum": [
@@ -60742,7 +61002,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 111.",
+            "description": "CR 111.1, 701.7a: one simultaneous creation, in printed order.",
             "properties": {
               "attacking": {
                 "anyOf": [
@@ -60758,15 +61018,15 @@
               "controller": {
                 "$ref": "#/definitions/PlayerExpr"
               },
-              "count": {
-                "$ref": "#/definitions/Amount"
+              "parts": {
+                "items": {
+                  "$ref": "#/definitions/TokenPart"
+                },
+                "type": "array"
               },
               "tapped": {
                 "description": "CR 111.1, 614.1c: the tokens enter tapped.",
                 "type": "boolean"
-              },
-              "token": {
-                "$ref": "#/definitions/TokenSpec"
               },
               "verb": {
                 "const": "create_tokens",
@@ -60776,8 +61036,7 @@
             "required": [
               "verb",
               "controller",
-              "count",
-              "token"
+              "parts"
             ],
             "type": "object"
           },
@@ -63383,6 +63642,13 @@
             "maximum": 255,
             "minimum": 0,
             "type": "integer"
+          },
+          "divided": {
+            "description": "CR 601.2d: the announced share of each target, in target order.",
+            "items": {
+              "$ref": "#/definitions/ExactQuantity"
+            },
+            "type": "array"
           },
           "entity_targets": {
             "items": {
