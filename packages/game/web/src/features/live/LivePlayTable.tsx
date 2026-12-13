@@ -604,7 +604,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   // While core's own fill auto-pays, its projection is what's committed.
   const committed = staging && (running && !manual.length ? staging.projected ?? staging.paid : staging.paid);
   const hint = asked?.mana_hint?.kind;
-  const alternative = hint === 'convoke' ? 'Convoke' : hint === 'improvise' ? 'Improvise' : hint === 'delve' ? 'Delve' : null;
+  const payer = produce?.tap_payers[0] ?? produce?.tapped[0];
+  const alternative = payer ? explanation?.candidates?.[payer.candidate]?.verb : explanation?.submit;
   const insufficient = hint === 'insufficient' && !paid?.covered && !suggested.length;
   // With nothing staged, Undo takes back the cost announcement (CR 601.2b).
   const undo = manual.length ? () => stage(manual.slice(0, -1)) : asked?.back ? () => respond({ answer: 'back' }) : null;
@@ -695,10 +696,10 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   // mana now. Lands staged by hand turn it into that plan's Continue when one
   // is due, else hold it disabled.
   const manualRoute = !payStack || !pilot || !advise || readNow === 'failed' || !asked?.cancel;
-  const continuing = !insufficient && !paid?.covered && !paid?.funding && !chooser &&
+  const continuing = (!payer || !!plan.length) && !insufficient && !paid?.covered && !paid?.funding && !chooser &&
     (plan.length ? (answered || !advise) && (manualRoute || offeredAdvice?.advice.kind === 'none' || plan.some(p => !p.mana.length))
       : manualRoute);
-  const finishing = !!alternative && !manual.length && !chooser;
+  const finishing = !!alternative && !!explanation?.submit && !manual.length && !chooser;
   const proceed = finishing || continuing || !!alternative;
   // Pay, Auto and Space wait for core's answer on the staged plan.
   const payable = answered && !!paid?.covered && !chooser;

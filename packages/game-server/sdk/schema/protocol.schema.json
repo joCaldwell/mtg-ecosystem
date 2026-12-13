@@ -4228,6 +4228,27 @@
           },
           {
             "additionalProperties": false,
+            "description": "Replace all staged tap payments, clearing them with an empty list.",
+            "properties": {
+              "picks": {
+                "items": {
+                  "$ref": "#/definitions/TapPick"
+                },
+                "type": "array"
+              },
+              "step": {
+                "const": "tap",
+                "type": "string"
+              }
+            },
+            "required": [
+              "step",
+              "picks"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "properties": {
               "step": {
                 "const": "finish",
@@ -5109,6 +5130,46 @@
             "const": "amount",
             "description": "The number the step actually produced (cards drawn, damage dealt).",
             "type": "string"
+          }
+        ]
+      },
+      "TapPick": {
+        "additionalProperties": false,
+        "properties": {
+          "candidate": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "symbol": {
+            "$ref": "#/definitions/TapSymbol"
+          }
+        },
+        "required": [
+          "candidate",
+          "symbol"
+        ],
+        "type": "object"
+      },
+      "TapSymbol": {
+        "oneOf": [
+          {
+            "enum": [
+              "generic"
+            ],
+            "type": "string"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "color": {
+                "$ref": "#/definitions/Color"
+              }
+            },
+            "required": [
+              "color"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -22793,6 +22854,27 @@
           },
           {
             "additionalProperties": false,
+            "description": "Replace all staged tap payments, clearing them with an empty list.",
+            "properties": {
+              "picks": {
+                "items": {
+                  "$ref": "#/definitions/TapPick"
+                },
+                "type": "array"
+              },
+              "step": {
+                "const": "tap",
+                "type": "string"
+              }
+            },
+            "required": [
+              "step",
+              "picks"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "properties": {
               "step": {
                 "const": "finish",
@@ -23910,6 +23992,47 @@
             "const": "amount",
             "description": "The number the step actually produced (cards drawn, damage dealt).",
             "type": "string"
+          }
+        ]
+      },
+      "TapPick": {
+        "additionalProperties": false,
+        "properties": {
+          "candidate": {
+            "format": "uint32",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "symbol": {
+            "$ref": "#/definitions/TapSymbol"
+          }
+        },
+        "required": [
+          "candidate",
+          "symbol"
+        ],
+        "type": "object"
+      },
+      "TapSymbol": {
+        "oneOf": [
+          {
+            "enum": [
+              "generic"
+            ],
+            "type": "string"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "color": {
+                "$ref": "#/definitions/Color"
+              }
+            },
+            "required": [
+              "color"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -33224,32 +33347,6 @@
             "additionalProperties": false,
             "properties": {
               "kind": {
-                "const": "convoke",
-                "type": "string"
-              }
-            },
-            "required": [
-              "kind"
-            ],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "properties": {
-              "kind": {
-                "const": "improvise",
-                "type": "string"
-              }
-            },
-            "required": [
-              "kind"
-            ],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "properties": {
-              "kind": {
                 "const": "delve",
                 "type": "string"
               }
@@ -34940,6 +35037,27 @@
           },
           {
             "additionalProperties": false,
+            "description": "Replace all staged tap payments, clearing them with an empty list.",
+            "properties": {
+              "picks": {
+                "items": {
+                  "$ref": "#/definitions/TapPick"
+                },
+                "type": "array"
+              },
+              "step": {
+                "const": "tap",
+                "type": "string"
+              }
+            },
+            "required": [
+              "step",
+              "picks"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "properties": {
               "step": {
                 "const": "finish",
@@ -35044,7 +35162,7 @@
         "oneOf": [
           {
             "additionalProperties": false,
-            "description": "`equivalent`: every legal way to pay leaves the same board (design\nE): an empty pool, no convoke, improvise or delve, and sources whose\noptions are one mana each, free of costs, side effects and spend\nrestrictions, of which exactly one multiset pays.",
+            "description": "`equivalent`: every legal way to pay leaves the same board (design\nE): an empty pool, no tap payment, undo or delve, and sources whose\noptions are one mana each, free of costs, side effects and spend\nrestrictions, of which exactly one multiset pays.",
             "properties": {
               "equivalent": {
                 "type": "boolean"
@@ -35058,11 +35176,27 @@
               "step": {
                 "const": "produce",
                 "type": "string"
+              },
+              "tap_payers": {
+                "description": "CR 601.2g–h: unreserved payers for the remaining cost.",
+                "items": {
+                  "$ref": "#/definitions/TapPayer"
+                },
+                "type": "array"
+              },
+              "tapped": {
+                "description": "Reversible reservations in answer order. No tap occurs until payment.",
+                "items": {
+                  "$ref": "#/definitions/TapPick"
+                },
+                "type": "array"
               }
             },
             "required": [
               "step",
               "sources",
+              "tap_payers",
+              "tapped",
               "equivalent"
             ],
             "type": "object"
@@ -39867,6 +40001,30 @@
         ],
         "type": "string"
       },
+      "TapPayer": {
+        "additionalProperties": false,
+        "description": "A permanent that may tap to pay one of the listed symbols (CR 702.51a, 702.126a).",
+        "properties": {
+          "candidate": {
+            "description": "Index of an object candidate, independent of its mana abilities.",
+            "format": "uint32",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "pays": {
+            "items": {
+              "$ref": "#/definitions/TapSymbol"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "candidate",
+          "pays"
+        ],
+        "type": "object"
+      },
       "TapPayment": {
         "additionalProperties": false,
         "description": "CR 602.2b, 702.122b: the ability whose cost a tap paid.",
@@ -39883,6 +40041,47 @@
           "source"
         ],
         "type": "object"
+      },
+      "TapPick": {
+        "additionalProperties": false,
+        "properties": {
+          "candidate": {
+            "format": "uint32",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "symbol": {
+            "$ref": "#/definitions/TapSymbol"
+          }
+        },
+        "required": [
+          "candidate",
+          "symbol"
+        ],
+        "type": "object"
+      },
+      "TapSymbol": {
+        "oneOf": [
+          {
+            "enum": [
+              "generic"
+            ],
+            "type": "string"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "color": {
+                "$ref": "#/definitions/Color"
+              }
+            },
+            "required": [
+              "color"
+            ],
+            "type": "object"
+          }
+        ]
       },
       "TargetAnnouncement": {
         "additionalProperties": false,
@@ -53702,32 +53901,6 @@
             "additionalProperties": false,
             "properties": {
               "kind": {
-                "const": "convoke",
-                "type": "string"
-              }
-            },
-            "required": [
-              "kind"
-            ],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "properties": {
-              "kind": {
-                "const": "improvise",
-                "type": "string"
-              }
-            },
-            "required": [
-              "kind"
-            ],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "properties": {
-              "kind": {
                 "const": "delve",
                 "type": "string"
               }
@@ -55418,6 +55591,27 @@
           },
           {
             "additionalProperties": false,
+            "description": "Replace all staged tap payments, clearing them with an empty list.",
+            "properties": {
+              "picks": {
+                "items": {
+                  "$ref": "#/definitions/TapPick"
+                },
+                "type": "array"
+              },
+              "step": {
+                "const": "tap",
+                "type": "string"
+              }
+            },
+            "required": [
+              "step",
+              "picks"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "properties": {
               "step": {
                 "const": "finish",
@@ -55522,7 +55716,7 @@
         "oneOf": [
           {
             "additionalProperties": false,
-            "description": "`equivalent`: every legal way to pay leaves the same board (design\nE): an empty pool, no convoke, improvise or delve, and sources whose\noptions are one mana each, free of costs, side effects and spend\nrestrictions, of which exactly one multiset pays.",
+            "description": "`equivalent`: every legal way to pay leaves the same board (design\nE): an empty pool, no tap payment, undo or delve, and sources whose\noptions are one mana each, free of costs, side effects and spend\nrestrictions, of which exactly one multiset pays.",
             "properties": {
               "equivalent": {
                 "type": "boolean"
@@ -55536,11 +55730,27 @@
               "step": {
                 "const": "produce",
                 "type": "string"
+              },
+              "tap_payers": {
+                "description": "CR 601.2g–h: unreserved payers for the remaining cost.",
+                "items": {
+                  "$ref": "#/definitions/TapPayer"
+                },
+                "type": "array"
+              },
+              "tapped": {
+                "description": "Reversible reservations in answer order. No tap occurs until payment.",
+                "items": {
+                  "$ref": "#/definitions/TapPick"
+                },
+                "type": "array"
               }
             },
             "required": [
               "step",
               "sources",
+              "tap_payers",
+              "tapped",
               "equivalent"
             ],
             "type": "object"
@@ -60415,6 +60625,30 @@
         ],
         "type": "string"
       },
+      "TapPayer": {
+        "additionalProperties": false,
+        "description": "A permanent that may tap to pay one of the listed symbols (CR 702.51a, 702.126a).",
+        "properties": {
+          "candidate": {
+            "description": "Index of an object candidate, independent of its mana abilities.",
+            "format": "uint32",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "pays": {
+            "items": {
+              "$ref": "#/definitions/TapSymbol"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "candidate",
+          "pays"
+        ],
+        "type": "object"
+      },
       "TapPayment": {
         "additionalProperties": false,
         "description": "CR 602.2b, 702.122b: the ability whose cost a tap paid.",
@@ -60431,6 +60665,47 @@
           "source"
         ],
         "type": "object"
+      },
+      "TapPick": {
+        "additionalProperties": false,
+        "properties": {
+          "candidate": {
+            "format": "uint32",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "symbol": {
+            "$ref": "#/definitions/TapSymbol"
+          }
+        },
+        "required": [
+          "candidate",
+          "symbol"
+        ],
+        "type": "object"
+      },
+      "TapSymbol": {
+        "oneOf": [
+          {
+            "enum": [
+              "generic"
+            ],
+            "type": "string"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "color": {
+                "$ref": "#/definitions/Color"
+              }
+            },
+            "required": [
+              "color"
+            ],
+            "type": "object"
+          }
+        ]
       },
       "TargetAnnouncement": {
         "additionalProperties": false,
