@@ -54,7 +54,17 @@ async function host(page: Page, mode: 'discard' | 'payment' | 'produce' | 'board
   // `aimed`: it targets the viewer, so the safety valve stops for it.
   if (mode === 'trigger') read.state.observation.view.stack = [{ handle: 'synthetic-trigger', spell: null, controller: 1, cast_complete: true, targets: [], player_targets: options.aimed ? [0] : [],
     triggered: { handle: 'synthetic-trigger-t', oracle_id: hand[0]!.oracle_id, source: { announced: hand[0]!.handle, current: hand[0]!.handle }, ability: { origin: 'intrinsic', index: 0 } } }] as never;
-  read.state.observation.decision_context = null;
+  const name = mode === 'type' ? 'Creature type' : mode === 'search' ? 'Library' : 'Test';
+  const submit = mode === 'attack' ? 'Attack' : mode === 'block' ? 'Block' : mode === 'search' ? 'Find' : 'Pay';
+  const prompt = mode === 'type' ? 'Choose a creature type' : mode === 'search' ? 'Find up to 2 cards' : 'Choose';
+  read.state.observation.decision_context = { name, prompt, submit,
+    ...(request.cancel ? { cancel: 'Cancel cast' } : {}),
+    ...(mode === 'search' ? { empty: 'Find nothing' } : mode === 'attack' ? { empty: 'No attacks' } : mode === 'block' ? { empty: 'No blocks' } : {}),
+    candidates: request.candidates.map((c, i) => ({
+      text: c.candidate === 'creature_type' ? c.kind : c.candidate === 'action' ? c.action.action : `Card ${i + 1}`,
+      verb: mode === 'search' ? 'Find' : mode === 'discard' ? 'Discard' : 'Choose',
+    })),
+  };
   read.state.observation.decision = request;
   if (options.floating) Object.assign(read.state.observation.view.players[0]!, { mana: { U: '1' }, emptying_mana: { U: '1' } });
   if (mode === 'board') {
@@ -90,7 +100,7 @@ async function host(page: Page, mode: 'discard' | 'payment' | 'produce' | 'board
     return { paid: progress(staged.length), fill, ...(fill.length && { projected: progress(fill.length) }), recommended };
   };
   const advised: unknown[] = [], consumed = new Set<string>();
-  if (mode === 'payment') read.state.observation.decision_context = { source: { kind: 'spell', oracle_id: 'synthetic-source', text: '' } };
+
   const commands: unknown[] = [], payments: unknown[] = [];
   // The seat's stops as this host holds them, and its answers for the seat.
   let stops: { full: boolean; own: string[]; yields?: { until: { kind: string } }[]; rules?: { key: unknown; whose: string }[] } | null = null;
@@ -171,7 +181,7 @@ async function host(page: Page, mode: 'discard' | 'payment' | 'produce' | 'board
 test('live supplied discard submits its original context and journals exact bytes before sending', async ({ page }) => {
   const proof = await host(page, 'discard');
   // A plain pick lights exactly its supplied candidate; one click answers it.
-  const lit = page.getByRole('button', { name: /^Choosable: Choose\b/ });
+  const lit = page.getByRole('button', { name: /^Choosable: Discard\b/ });
   await expect(lit).toHaveCount(1);
   await lit.click();
   await expect.poll(() => proof.commands.length).toBe(1);
@@ -180,7 +190,7 @@ test('live supplied discard submits its original context and journals exact byte
 
 test('live source-bound mana payment preserves exact quantities beyond Number precision', async ({ page }) => {
   const proof = await host(page, 'payment');
-  await page.getByRole('button', { name: 'Spend 1 U, 9007199254740993 C', exact: true }).click();
+  await page.getByRole('button', { name: 'Pay', exact: true }).click();
   await expect.poll(() => proof.commands.length).toBe(1);
   expect(proof.commands[0]).toEqual({answer:'pay',pay:{step:'spend',unrestricted:{U:'1',C:'9007199254740993'}}});
 });
@@ -231,6 +241,9 @@ test('paying from stacked lands, a dual and a Talisman holds every land in place
   expect(proof.commands).toEqual([]);
   expect(proof.payments).toEqual([]);
   await page.keyboard.press('Escape');
+  await expect(page.getByRole('button', { name: 'Pay · 1 damage' })).toBeHidden();
+  expect(proof.commands).toEqual([]);
+  await page.getByRole('button', { name: 'Cancel cast', exact: true }).click();
   await expect.poll(() => proof.commands).toEqual([{ answer: 'cancel' }]);
 });
 test('a stop cannot discard floating mana, and dismissing returns priority', async ({ page }) => {
@@ -389,15 +402,15 @@ test('Esc takes back one pick without sending, and a refused answer keeps the pi
 
 test('a library search opens its cards in a grid', async ({ page }) => {
   const proof = await host(page, 'search');
-  const grid = page.getByRole('region', { name: /6 cards$/ });
-  await grid.getByRole('button', { name: /^Choosable: Choose\b/ }).nth(1).click();
-  await grid.getByRole('button', { name: 'Confirm', exact: true }).click();
+  const grid = page.getByRole('region', { name: 'Find up to 2 cards, 6 cards', exact: true });
+  await grid.getByRole('button', { name: /^Choosable: Find\b/ }).nth(1).click();
+  await grid.getByRole('button', { name: 'Find', exact: true }).click();
   await expect.poll(() => proof.commands).toEqual([{ answer: 'pick', picks: [[1]] }]);
 });
 
 test('a long list of values finds by name', async ({ page }) => {
   const types = await host(page, 'type');
-  await page.getByRole('searchbox', { name: /^Find:/ }).fill('gob');
+  await page.getByRole('searchbox', { name: 'Find: Choose a creature type', exact: true }).fill('gob');
   await page.getByRole('button', { name: 'Goblin', exact: true }).click();
   await expect.poll(() => types.commands).toEqual([{ answer: 'pick', picks: [[1]] }]);
 });

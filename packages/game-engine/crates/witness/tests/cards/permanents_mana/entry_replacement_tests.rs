@@ -150,6 +150,12 @@ fn conditional_entry_counters_shockland_and_hand_reveals() {
         let Shape::Pick { slots, .. } = &d.shape else {
             panic!()
         };
+        let view = crate::checked_decision_labels(&g, &d)
+            .decision_context
+            .unwrap();
+        assert!(view.empty.is_none() && view.candidates[1].verb.is_none());
+        assert!(view.candidates[2..].iter().all(|card| card.verb.is_some()));
+        assert!(g.observe_seat(1).decision_context.is_none());
         let allowed: Vec<u32> = std::iter::once(0).chain(2..want.len() as u32).collect();
         assert!(
             slots[0].subject == Some(1)

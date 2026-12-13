@@ -223,6 +223,7 @@
 .tray > * { flex: none; max-inline-size: 100%; }
 /* A long option, such as a whole Confluence bundle, wraps in the tray. */
 .tray > .action { block-size: auto; min-block-size: 2.5rem; padding-block: 6px; white-space: normal; text-align: start; line-height: 1.25; }
+.tray > .action [role="img"] { flex-wrap: wrap; min-inline-size: 0; }
 .findSlot { display: inline-flex; }
 /* A section of options, such as one opponent's permanents. */
 .heading { color: var(--game-muted); font: 600 .6875rem/1 var(--game-sans); letter-spacing: .02em; text-transform: uppercase; white-space: nowrap; }
