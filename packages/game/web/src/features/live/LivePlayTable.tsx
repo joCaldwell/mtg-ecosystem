@@ -646,13 +646,16 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     }
   };
   // Keep the secondary route to an output prompt separate from paying a
-  // fully funded plan. An alternative cost (convoke, improvise, delve) keeps
-  // its own button from open, never swallowed by a suggested plan: it
-  // finishes mana now, so lands staged by hand hold it disabled.
+  // fully funded plan. An alternative cost (convoke, improvise, delve) holds
+  // the same slot from open, never swallowed by a suggested plan: it finishes
+  // mana now. Lands staged by hand turn it into that plan's Continue when one
+  // is due, else hold it disabled.
   const manualRoute = !payStack || !pilot || !advise || readNow === 'failed' || !asked?.cancel;
-  const proceed = !!alternative || !insufficient && !paid?.covered && !paid?.funding && !chooser &&
+  const continuing = !insufficient && !paid?.covered && !paid?.funding && !chooser &&
     (plan.length ? (answered || !advise) && (manualRoute || offeredAdvice?.advice.kind === 'none' || plan.some(p => !p.mana.length))
       : manualRoute);
+  const finishing = !!alternative && !manual.length && !chooser;
+  const proceed = finishing || continuing || !!alternative;
   // Pay, Auto and Space wait for core's answer on the staged plan.
   const payable = answered && !!paid?.covered && !chooser;
   const paySpace = ready && produce && payable ? pay : null;
@@ -961,12 +964,13 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     ];
     // A priority decision answered from the table and the bar needs no row.
     if (barPass && !options.length && !stepNote && !refusal) return null;
-    // A convoke tap shows the symbol each pick pays, lit, before the count.
-    const taps = tapSymbols(asked, state.picks);
-    const counted = back || pick.single || !most ? null : tableProgress(asked, state.picks);
-    const progress = ballots ?? (taps && counted ? <>{taps.map((symbol, i) => <PlayManaSymbol key={i} symbol={symbol} />)} {counted}</> : counted);
+    const progress = ballots ?? (back || pick.single || !most ? null : tableProgress(asked, state.picks));
+    // A convoke tap shows the symbol each pick pays before the prompt, in
+    // room kept from open for the most it takes, so the prompt never moves.
+    const paid = tapSymbols(asked, state.picks);
+    const taps = paid && { paid, room: Math.max(most, paid.length) };
     const primary = back ? null : passOption ? 'pass' : explanation.submit && most > 0 ? 'confirm' : !pick.options.length ? 'none' : null;
-    return { ...words, progress,
+    return { ...words, progress, taps,
       ...(findable ? { find: { text: needle ? found.text : '', count: matching.length, onChange: (text: string) => setFound({ key: requestKey, text }) } } : {}),
       options, commits, primary, busy: !current };
   })();
@@ -1171,12 +1175,15 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     pay={payable ? pay : null} auto={answered && suggested.length ? () => stage(fill) : null}
     undo={undo} cancel={cancel} busy={!ready} alert={attention} retry={!insufficient && readNow === 'failed' ? () => { setAdviceRead(null); setRetries(n => n + 1); } : null}
     insufficient={insufficient} proceed={proceed ? {
-      label: alternative ?? 'Continue', disabled: !!alternative && (manual.length > 0 || !!chooser),
-      onSelect: plan.length && !alternative ? pay : () => respond(finishAnswer(true)),
+      label: finishing || !continuing ? alternative ?? 'Continue' : 'Continue', disabled: !finishing && !continuing,
+      onSelect: plan.length && !finishing ? pay : () => respond(finishAnswer(true)),
     } : null} /> : row ? <>
     <TableDecisionBar className={gridOpen ? styles.inGrid : model.handReveal === 'full' ? styles.opening : undefined} label={row.name} busy={row.busy}
       layoutKey={`${requestKey}:${state.focus ?? ''}:${gridOpen}:${row.layout ?? ''}`}
-      name={row.name} progress={row.aside ? <TableSetAsideMark count={row.aside} /> : row.progress} prompt={row.prompt ? <PlayManaText text={row.prompt} /> : null} promptTitle={row.about ?? row.prompt}
+      name={row.name} progress={row.aside ? <TableSetAsideMark count={row.aside} /> : row.progress} prompt={row.prompt ? <>{row.taps && <span className={styles.taps}>
+        {row.taps.paid.map((symbol, i) => <PlayManaSymbol key={i} symbol={symbol} state="on" />)}
+        <span className={styles.room}>{Array.from({ length: row.taps.room - row.taps.paid.length }, (_, i) => <PlayManaSymbol key={i} symbol="1" />)}</span>
+      </span>}<PlayManaText text={row.prompt} /></> : null} promptTitle={row.about ?? row.prompt}
       alert={stepNote ?? refusal ?? row.alert} options={rowOptions} trayed={row.trayed || !!row.find}
       find={row.find && <TableActionFind label={`Find: ${row.prompt}`} value={row.find.text} count={row.find.count} onChange={row.find.onChange} />}
       commits={commits.length ? commits.map((action) => rowButton(action, action.id === row.primary)) : null}
@@ -1453,7 +1460,9 @@ interface RowHeading {
  * stays from open to close; `busy` while an answer is on its way. */
 interface Row {
   readonly name: string;
-  readonly progress?: ReactNode;
+  readonly progress?: string | null;
+  /** A convoke tap's symbols paid so far, in room for the most it takes. */
+  readonly taps?: { readonly paid: readonly string[]; readonly room: number } | null;
   readonly prompt?: string | null;
   readonly about?: string | null | undefined;
   readonly alert?: string | null;

@@ -160,6 +160,14 @@ test('a convoke tap is a table pick: a click fills a colour first, then generic,
   assert.equal(tableDraftComplete(request, emptyTableDraft(request)), false);
   assert.deepEqual(tapSymbols(request, draft), ['W', '1', '1']);
   assert.deepEqual(click(request, pick, draft, 'b-c'), [[], [0, 1]]);
+  // {W}{G}: a G/W creature first in W moves to G when a W-only one is clicked;
+  // a lone colour slot of one still drafts for Confirm.
+  const white: Extract<Decision['shape'], { shape: 'pick' }>['slots'][number] = { role: { role: 'choice' }, subject: 2, allowed: [0, 1], min: 1, max: 1, repeat: false };
+  const both: Decision = { ...request, candidates: [{ candidate: 'object', object: 'h-a' }, { candidate: 'object', object: 'h-b' }, { candidate: 'color', color: 'W' }, { candidate: 'color', color: 'G' }],
+    shape: { shape: 'pick', slots: [white, { ...white, subject: 3, allowed: [0] }], rules: [{ rule: 'distinct', slots: [0, 1] }] } };
+  const bothPick = tablePick(both, labels, null)!;
+  assert.deepEqual(click(both, bothPick, click(both, bothPick, emptyTableDraft(both), 'h-a')!, 'h-b'), [[1], [0]]);
+  assert.equal(tablePick({ ...both, shape: { shape: 'pick', slots: [white], rules: [] } }, labels, null)!.single, false);
 });
 
 test('trigger order, additional costs as bar options, and attack/block combat pairing', () => {

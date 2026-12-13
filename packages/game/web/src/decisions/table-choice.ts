@@ -100,7 +100,9 @@ export function tablePick(request: Decision, labels: readonly Label[], context: 
     && (request.candidates[option.index] as Extract<Candidate, { candidate: 'action' }>).action.action === 'pass');
   const subject = about == null ? null
     : { label: candidateOption(request, labels, context, about).label, handle: candidateHandle(request.candidates[about], context, about) };
-  return { options, subject, single: !ordered && only?.max === 1, ordered, pass: pass?.index ?? null };
+  // A lone colour slot of one still drafts: its tap answers on Confirm.
+  const colourOnly = only?.subject != null && request.candidates[only.subject]?.candidate === 'color';
+  return { options, subject, single: !ordered && only?.max === 1 && !colourOnly, ordered, pass: pass?.index ?? null };
 }
 
 /** The pass a priority decision offers, read from the decision itself: a
@@ -215,7 +217,8 @@ export function tableSlotOrder(request: Decision, draft: TableDraft): number[] {
 /** A click on a card, seat or prompt button offering `options`: the option
  * in the earliest slot of `tableSlotOrder` that can take another pick does,
  * so a candidate core lets repeat fills the next open slot. Otherwise a held
- * one gives up its latest pick. Null when neither applies. */
+ * one gives up its latest pick, else a held pick moves aside to make room.
+ * Null when none applies. */
 export function chooseTablePick(request: Decision, draft: TableDraft, options: readonly Pick<TableOption, 'index' | 'slot'>[], prefer?: number | null): TableDraft | null {
   const shape = tableShape(request);
   if (!shape) return null;
@@ -233,8 +236,25 @@ export function chooseTablePick(request: Decision, draft: TableDraft, options: r
   const add = order.flatMap((slot) => options.filter((option) => option.slot === slot)).find((option) => admitsTablePick(request, all, option));
   if (add) return all.map((picks, i) => i === add.slot ? [...picks, add.index] : picks);
   const held = [...options].reverse().find((option) => all[option.slot]?.includes(option.index));
-  if (!held) return null;
+  if (!held) return moveTablePick(request, all, options);
   return removeTablePick(all, held.slot, all[held.slot]!.lastIndexOf(held.index));
+}
+
+/** A click no open slot takes, placed by moving one held pick to another
+ * slot it also fits ({G}{W}: a G/W creature first in W, then a W-only one).
+ * Null when no single move makes room. */
+function moveTablePick(request: Decision, all: TableDraft, options: readonly Pick<TableOption, 'index' | 'slot'>[]): TableDraft | null {
+  for (const option of options) {
+    const picks = all[option.slot] ?? [];
+    for (let k = picks.length - 1; k >= 0; k--) {
+      const freed = removeTablePick(all, option.slot, k);
+      if (!admitsTablePick(request, freed, option)) continue;
+      const placed = freed.map((p, i) => i === option.slot ? [...p, option.index] : p);
+      const to = tableSlotOrder(request, placed).find((slot) => slot !== option.slot && admitsTablePick(request, placed, { index: picks[k]!, slot }));
+      if (to != null) return placed.map((p, i) => i === to ? [...p, picks[k]!] : p);
+    }
+  }
+  return null;
 }
 
 /** Drops the pick at `position` in `slot`. */
