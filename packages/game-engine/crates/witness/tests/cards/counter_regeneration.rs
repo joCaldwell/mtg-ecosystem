@@ -11,6 +11,8 @@ const DRUDGE_SKELETONS: &str = record!("c180ed02-07f4-4538-9bea-8c249234a8e2");
 const STIFLE: &str = record!("b3b00911-ece7-4484-bc36-f211ce72b6cc");
 const MENDING_TOUCH: &str = record!("e3172ac0-213c-4da4-8b7a-8f84bc237cde");
 const TERROR: &str = record!("b81f041d-98db-4408-9472-c483e4a502bc");
+const DECREE: &str = record!("932668fa-d6e3-41c0-ad0c-8e0a00e68d11");
+const REIVER: &str = record!("7dcb95a9-c114-4333-8b45-4380f92d9695");
 const DELIGHTED_HALFLING: &str = record!("f9d3b046-0b95-4103-a630-4b3fb88bb60b");
 
 #[test]
@@ -57,6 +59,13 @@ fn counterspell_mana_leak_stifle_and_shield_bypass_scenarios() {
             "any; profile=r4-counter-regeneration; 0B Grizzly Bears; 0H Mending Touch; 0H Terror; 0B Forest; 0B Swamp*2; libs Forest*4",
             "play 1 t=0 pay=3; play 2 t=0 pay=4,5",
             "zone 0=G0",
+        ),
+        (
+            "Decree bypasses the shield and draws only for creatures actually destroyed",
+            &[MENDING_TOUCH, DECREE, REIVER],
+            "0B Grizzly Bears; 0H Mending Touch; 0H Decree of Pain; 0B Forest; 0B Swamp*8; 1B Reiver Demon; 1B Darksteel Myr; libs Forest*4",
+            "play 1 t=0 pay=3; play 2 pay=4..=11",
+            "zone 0=G0; zone 12=G1; zone 13=B; hand 0=2",
         ),
         (
             "zero toughness bypasses regeneration shield",
