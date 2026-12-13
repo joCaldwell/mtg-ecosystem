@@ -9,14 +9,17 @@ test.use({ trace: 'off', screenshot: 'off', video: 'off' });
 const catalog = JSON.parse(readFileSync(new URL('../../../game-engine/tests/fixtures/expected-match-ir.json', import.meta.url), 'utf8'));
 const deck = { commanders: [catalog.definitions[0].oracle_id], cards: [{ oracle_id: catalog.definitions[0].oracle_id, count: 99 }] };
 const identity = { protocol_version: 2, match_id: opening.resume.match_id, engine_build_id: opening.resume.engine_build_id, server_build_id: opening.resume.server_build_id, catalog_sha256: opening.resume.catalog_sha256 };
-async function host(page: Page, mode: 'discard' | 'payment' | 'produce' | 'board' | 'land' | 'number' | 'priority' | 'trigger' | 'glow' | 'attack' | 'block' | 'search' | 'type', options: { step?: string; aimed?: boolean; late?: boolean; floating?: boolean; equivalent?: boolean; refuse?: boolean } = {}) {
+async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produce' | 'board' | 'land' | 'number' | 'priority' | 'trigger' | 'glow' | 'attack' | 'block' | 'search' | 'type', options: { step?: string; aimed?: boolean; late?: boolean; floating?: boolean; equivalent?: boolean; refuse?: boolean } = {}) {
   let read = structuredClone(opening.resume) as SeatResume;
   if (read.state.status !== 'available') throw Error('fixture');
   const hand = read.state.observation.view.objects.filter(object => object.zone.zone === 'hand' && object.owner === 0);
   const token = 'synthetic-current-decision';
   const base = {player:0,token};
   const pick = {shape:'pick',slots:[{role:{role:'choice'},subject:null,allowed:[0],min:1,max:1,repeat:false}],rules:[]} satisfies Decision['shape'];
-  const request: Decision = mode === 'discard' ? {...base,reason:{reason:'discard'},shape:pick,candidates:[{candidate:'object',object:hand[0]!.handle}]}
+  const asked = read.state.observation.decision!;
+  // The fixture's own opening hand, after one mulligan.
+  const request: Decision = mode === 'opening' ? {...asked,reason:{...asked.reason,mulligans_taken:1,bottom_if_mulligan:1} as never}
+    : mode === 'discard' ? {...base,reason:{reason:'discard'},shape:pick,candidates:[{candidate:'object',object:hand[0]!.handle}]}
     : mode === 'payment' ? {...base,reason:{reason:'spend_mana',source:null},candidates:[],shape:{shape:'pay',cost:{generic:'9007199254740993',colored:['U']},pool:{unrestricted:{U:'1',C:'9007199254740993'}},step:{step:'spend',forced:{step:'spend',unrestricted:{U:'1',C:'9007199254740993'}}}}}
     // A spell's mana payment on its produce step: two offered sources on hand objects.
     : mode === 'produce' ? {...base,reason:{reason:'mana',source:null},candidates:hand.slice(0,2).map(object=>({candidate:'action' as const,action:{action:'activate_mana' as const,object:object.handle}})),
@@ -167,6 +170,20 @@ async function host(page: Page, mode: 'discard' | 'payment' | 'produce' | 'board
   await expect(page.getByRole('region', { name: 'Live table', exact: true })).toBeVisible();
   return { commands, payments, advised, release, passed, handle: hand[0]!.handle, names: hand.map(object => object.handle) };
 }
+
+test('the opening hand after a mulligan fits one bar, its count in the progress slot, at 1280 and 375 px', async ({ page }) => {
+  await host(page, 'opening');
+  const bar = page.getByRole('region', { name: 'Opening hand', exact: true });
+  for (const width of [1280, 375]) {
+    await page.setViewportSize({ width, height: 800 });
+    await expect(bar.getByRole('img', { name: '1 mulligan' })).toBeVisible();
+    await expect(bar.getByRole('button', { name: 'Choices' })).toHaveCount(0);
+    await expect.poll(async () => {
+      const [box, keep] = [await bar.boundingBox(), await bar.getByRole('button', { name: /Keep/ }).boundingBox()];
+      return keep!.x >= box!.x && keep!.x + keep!.width <= box!.x + box!.width;
+    }).toBe(true);
+  }
+});
 
 test('live supplied discard submits its original context and journals exact bytes before sending', async ({ page }) => {
   const proof = await host(page, 'discard');
