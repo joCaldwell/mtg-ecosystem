@@ -1,0 +1,18 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { chipSpan, LANE, toBox, toSeat } from "../src/play-arrows.ts";
+
+const tip = (route) => route.head.match(/^M([-\d.]+),([-\d.]+)/).slice(1).map(Number);
+const ys = (route) => [...route.path.matchAll(/[ ,]([-\d.]+)(?= |$|[A-Z])|V([-\d.]+)/g)].map((m) => Number(m[1] ?? m[2]));
+
+test("stack arrows meet the centre of the target's facing edge and pass under the seat chips", () => {
+  const start = { x: 1157, y: 101 }, chip = { x: 840, y: 17, width: 275, height: 60 };
+  // A player: up into the middle of the chip's ring, never above the gap under the row.
+  const seat = toSeat(start, chip);
+  assert.deepEqual(tip(seat), [977.5, 81]);
+  assert.ok(Math.min(...ys(seat)) >= 81 && ys(seat).includes(77 + LANE));
+  // A card on the shown board, left of the stack: its right edge's middle.
+  assert.deepEqual(tip(toBox(start, { x: 425, y: 115, width: 120, height: 160 })), [546, 195]);
+  // A chip under a narrow window's drawer gets no arrow.
+  assert.equal(chipSpan({ x: 740, y: 101 }, { x: 700, y: 17, width: 275, height: 60 }), null);
+});

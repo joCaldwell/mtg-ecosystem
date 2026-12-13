@@ -4,6 +4,7 @@ import { useDrop } from './play-drop.tsx';
 import { decodeHandles, type PlayCard, type PlayStackTarget, type PlayZone } from './play-model.ts';
 import { PlayCardView } from './PlayCard.tsx';
 import { PlayEffectArt } from './PlayEffects.tsx';
+import { chipSpan, grow, LANE, RING, toBox, toSeat, toStackObject, type Box } from './play-arrows.ts';
 import styles from './PlayStack.module.css';
 
 /** From this many objects, neighbouring rows with equal `run` keys fold into one. */
@@ -311,9 +312,13 @@ function rects(scope: HTMLElement): Map<string, DOMRect> {
 }
 
 /** Arrows from the top object, and from the one pointed at, to what they
- * target, in the controller's colour over a dark halo: a card on the shown
- * board gets a ring, a seat its chip, another stack object a bracket along
- * the drawer's edge. A gone or illegal target's arrow is dashed. */
+ * target, in the controller's colour over a dark halo, each ending in a head
+ * at the centre of the target's facing edge (play-arrows.ts). A card on the
+ * shown board gets a ring; a player, a ring round their seat chip; a card on
+ * a board not shown, a tag with its name hung under its seat's chip; another
+ * stack object, a bracket along the drawer's edge. Chip arrows run in the gap
+ * under the chip row, never across chips. A gone or illegal target's arrow is
+ * dashed. A new arrow draws in, then its head and tag settle. */
 export function PlayStackArrows({ table, cards, pointed }: {
   table: RefObject<HTMLElement | null>;
   /** The stack, bottom first, as PlayTableModel.stack. */
@@ -340,7 +345,7 @@ export function PlayStackArrows({ table, cards, pointed }: {
     // band): measure again on the next frame. Its own arrows are ignored.
     let queued = 0;
     const later = (changes?: MutationRecord[]) => {
-      if (changes && changes.every((change) => (change.target as Element).closest?.('svg'))) return;
+      if (changes && changes.every((change) => (change.target as Element).closest?.('[data-play-arrows]'))) return;
       if (!queued) queued = requestAnimationFrame(() => { queued = 0; measure(); });
     };
     const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(() => later()) : null;
@@ -353,22 +358,31 @@ export function PlayStackArrows({ table, cards, pointed }: {
     return () => { cancelAnimationFrame(frame); cancelAnimationFrame(queued); observer?.disconnect(); mutations?.disconnect(); root.removeEventListener('scroll', measure, true); };
   }, [key, table]);
   if (!marks.length) return null;
-  return <svg className={styles.arrows} aria-hidden="true">
-    {marks.map((mark, i) => <g key={i} style={seatStyle(mark.tone)} data-gone={mark.gone || undefined} data-illegal={mark.illegal || undefined}>
-      {mark.ring && <rect className={styles.halo} {...mark.ring} rx={8} />}
-      {mark.ring && <rect className={styles.ring} {...mark.ring} rx={8} />}
-      <path className={styles.halo} d={mark.path} />
-      <path className={styles.line} d={mark.path} />
-      <circle className={styles.end} cx={mark.end.x} cy={mark.end.y} r={3.5} />
-    </g>)}
-  </svg>;
+  return <div className={styles.arrows} aria-hidden="true" data-play-arrows="">
+    <svg>
+      {marks.map((mark) => <g key={mark.key} style={seatStyle(mark.tone)} data-gone={mark.gone || undefined} data-illegal={mark.illegal || undefined}>
+        {mark.ring && <rect className={`${styles.halo} ${styles.settle}`} {...mark.ring} rx={8} />}
+        {mark.ring && <rect className={`${styles.ring} ${styles.settle}`} {...mark.ring} rx={8} />}
+        {/* A solid line draws in along its length (pathLength 1); a dashed one keeps its dash in pixels. */}
+        <path className={`${styles.halo} ${styles.draw}`} d={mark.path} pathLength={mark.gone || mark.illegal ? undefined : 1} />
+        <path className={`${styles.line} ${styles.draw}`} d={mark.path} pathLength={mark.gone || mark.illegal ? undefined : 1} />
+        <path className={`${styles.head} ${styles.settle}`} d={mark.head} />
+      </g>)}
+    </svg>
+    {marks.flatMap((mark) => mark.tag ? [<span key={mark.key} className={`${styles.cardTag} ${styles.settle}`} style={{ ...seatStyle(mark.tone), left: mark.tag.x, top: mark.tag.y }}
+      data-illegal={mark.illegal || undefined}><span>{mark.tag.label}</span></span>] : [])}
+  </div>;
 }
 
 interface Mark {
+  /** The stack object and the target's index: a new target draws in. */
+  readonly key: string;
   readonly tone: number;
   readonly path: string;
-  readonly end: { readonly x: number; readonly y: number };
-  readonly ring?: { readonly x: number; readonly y: number; readonly width: number; readonly height: number } | undefined;
+  readonly head: string;
+  readonly ring?: Box | undefined;
+  /** A card on a board not shown: its name, right edge at x, centred on y. */
+  readonly tag?: { readonly x: number; readonly y: number; readonly label: string } | undefined;
   readonly gone?: boolean | undefined;
   /** Present but no longer legal: dashed, its ring dashed too. */
   readonly illegal?: boolean | undefined;
@@ -383,31 +397,43 @@ function arrowMarks(root: HTMLElement, cards: readonly PlayCard[]): Mark[] {
     const box = element?.getBoundingClientRect();
     return box && box.width > 0 ? box : null;
   };
+  const local = (box: DOMRect): Box => ({ x: box.left - frame.left, y: box.top - frame.top, width: box.width, height: box.height });
   const layout = root.querySelector('[data-play-layout]') ?? root;
   const marks: Mark[] = [];
+  // Off-board cards on one seat share one tag.
+  const tags = new Map<string, { x: number; y: number; label: string }>();
   for (const card of cards) {
     const from = find(stack, card.id);
     if (!from) continue;
     const start = { x: from.left - frame.left, y: from.top + Math.min(from.height / 2, 40) - frame.top };
     const tone = card.onStack?.tone ?? 0;
-    for (const target of card.onStack?.targets ?? []) {
+    for (const [i, target] of (card.onStack?.targets ?? []).entries()) {
+      const base = { key: `${card.id}>${i}`, tone, gone: target.gone, illegal: target.legal === false };
       const onStack = target.stack ? find(stack, target.stack) : null;
       if (onStack) {
-        // A bracket along the drawer's left edge, from one object to the other.
-        const y = onStack.top + onStack.height / 2 - frame.top, x = Math.min(start.x, onStack.left - frame.left) - 10;
-        marks.push({ tone, gone: target.gone, illegal: target.legal === false, path: `M${start.x},${start.y} H${x} V${y} H${onStack.left - frame.left}`, end: { x: onStack.left - frame.left, y } });
+        marks.push({ ...base, ...toStackObject(start, local(onStack)) });
         continue;
       }
-      const box = (target.card && boardBox(layout, target.card)) || (target.seat
-        ? root.querySelector<HTMLElement>(`[data-play-seat="${CSS.escape(target.seat)}"]`)?.getBoundingClientRect() ?? null : null);
-      if (!box || box.width === 0) continue;
-      const ring = { x: box.left - frame.left - 3, y: box.top - frame.top - 3, width: box.width + 6, height: box.height + 6 };
-      // The nearest point of its ring, so the arrow meets it from the stack's side.
-      const end = { x: Math.max(ring.x, Math.min(start.x, ring.x + ring.width)), y: Math.max(ring.y, Math.min(start.y, ring.y + ring.height)) };
-      const lift = Math.min(60, Math.abs(start.x - end.x) / 6);
-      const control = { x: (start.x + end.x) / 2, y: Math.min(start.y, end.y) - lift };
-      marks.push({ tone, gone: target.gone, illegal: target.legal === false, ring: target.gone ? undefined : ring, end,
-        path: `M${start.x},${start.y} Q${control.x},${control.y} ${end.x},${end.y}` });
+      const onBoard = target.card ? boardBox(layout, target.card) : null;
+      if (onBoard) {
+        const ring = grow(local(onBoard), RING);
+        marks.push({ ...base, ...toBox(start, ring), ring: target.gone ? undefined : ring });
+        continue;
+      }
+      const seat = target.seat ? root.querySelector<HTMLElement>(`[data-play-seat="${CSS.escape(target.seat)}"]`)?.getBoundingClientRect() : null;
+      const chip = seat && seat.width > 0 ? chipSpan(start, local(seat)) : null;
+      if (!chip) continue;
+      if (!target.card) {
+        marks.push({ ...base, ...toSeat(start, chip), ring: target.gone ? undefined : grow(chip, RING) });
+        continue;
+      }
+      // A card on a board not shown: the tag hangs under the chip's end
+      // nearest the stack, centred on the gap route.
+      const shared = tags.get(target.seat!);
+      const tag = shared ?? { x: chip.x + chip.width - 10, y: chip.y + chip.height + LANE, label: target.label };
+      if (shared) { if (!shared.label.split(', ').includes(target.label)) shared.label += `, ${target.label}`; }
+      else tags.set(target.seat!, tag);
+      marks.push({ ...base, ...toSeat(start, chip, tag), ...(shared ? {} : { tag }) });
     }
   }
   return marks;
