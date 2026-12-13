@@ -4,7 +4,8 @@ import { useDrop } from './play-drop.tsx';
 import { decodeHandles, type PlayCard, type PlayStackTarget, type PlayZone } from './play-model.ts';
 import { PlayCardView } from './PlayCard.tsx';
 import { PlayEffectArt } from './PlayEffects.tsx';
-import { chipSpan, grow, LANE, RING, toBox, toSeat, toStackObject, type Box } from './play-arrows.ts';
+import { FIT } from './play-fit.ts';
+import { chipSpan, grow, LANE, riseAt, RING, TAG_DROP, toBox, toSeat, toStackObject, type Box } from './play-arrows.ts';
 import styles from './PlayStack.module.css';
 
 /** From this many objects, neighbouring rows with equal `run` keys fold into one. */
@@ -317,7 +318,8 @@ function rects(scope: HTMLElement): Map<string, DOMRect> {
  * shown board gets a ring; a player, a ring round their seat chip; a card on
  * a board not shown, a tag with its name hung under its seat's chip; another
  * stack object, a bracket along the drawer's edge. Chip arrows run in the gap
- * under the chip row, never across chips. A gone or illegal target's arrow is
+ * under the chip band, never across chip text; a chip under the drawer gets
+ * none. A gone or illegal target's arrow is
  * dashed. A new arrow draws in, then its head and tag settle. */
 export function PlayStackArrows({ table, cards, pointed }: {
   table: RefObject<HTMLElement | null>;
@@ -370,7 +372,7 @@ export function PlayStackArrows({ table, cards, pointed }: {
       </g>)}
     </svg>
     {marks.flatMap((mark) => mark.tag ? [<span key={mark.key} className={`${styles.cardTag} ${styles.settle}`} style={{ ...seatStyle(mark.tone), left: mark.tag.x, top: mark.tag.y }}
-      data-illegal={mark.illegal || undefined}><span>{mark.tag.label}</span></span>] : [])}
+      data-illegal={mark.tag.illegal || undefined}><span>{mark.tag.label}</span></span>] : [])}
   </div>;
 }
 
@@ -381,8 +383,9 @@ interface Mark {
   readonly path: string;
   readonly head: string;
   readonly ring?: Box | undefined;
-  /** A card on a board not shown: its name, right edge at x, centred on y. */
-  readonly tag?: { readonly x: number; readonly y: number; readonly label: string } | undefined;
+  /** A card on a board not shown: its name, right edge at x, centred on y;
+   * dashed when any target it names is illegal. */
+  readonly tag?: { readonly x: number; readonly y: number; readonly label: string; readonly illegal: boolean } | undefined;
   readonly gone?: boolean | undefined;
   /** Present but no longer legal: dashed, its ring dashed too. */
   readonly illegal?: boolean | undefined;
@@ -400,8 +403,11 @@ function arrowMarks(root: HTMLElement, cards: readonly PlayCard[]): Mark[] {
   const local = (box: DOMRect): Box => ({ x: box.left - frame.left, y: box.top - frame.top, width: box.width, height: box.height });
   const layout = root.querySelector('[data-play-layout]') ?? root;
   const marks: Mark[] = [];
+  // The chip band's boxes; chip routes run under its lowest chip.
+  const chips = [...root.querySelectorAll<HTMLElement>('[data-play-seat]')].map((c) => local(c.getBoundingClientRect())).filter((c) => c.width > 0);
+  const lane = Math.max(...chips.map((c) => c.y + c.height)) + LANE;
   // Off-board cards on one seat share one tag.
-  const tags = new Map<string, { x: number; y: number; label: string }>();
+  const tags = new Map<string, { drop: number; x: number; y: number; label: string; illegal: boolean }>();
   for (const card of cards) {
     const from = find(stack, card.id);
     if (!from) continue;
@@ -420,20 +426,30 @@ function arrowMarks(root: HTMLElement, cards: readonly PlayCard[]): Mark[] {
         marks.push({ ...base, ...toBox(start, ring), ring: target.gone ? undefined : ring });
         continue;
       }
-      const seat = target.seat ? root.querySelector<HTMLElement>(`[data-play-seat="${CSS.escape(target.seat)}"]`)?.getBoundingClientRect() : null;
-      const chip = seat && seat.width > 0 ? chipSpan(start, local(seat)) : null;
+      const element = target.seat ? root.querySelector<HTMLElement>(`[data-play-seat="${CSS.escape(target.seat)}"]`) : null;
+      const box = element?.getBoundingClientRect();
+      const chip = box && box.width > 0 ? chipSpan(start, local(box)) : null;
       if (!chip) continue;
+      // Chips of lower rows, when the band wraps: the route threads a gap between them.
+      const below = chips.filter((c) => c.y >= chip.y + chip.height);
       if (!target.card) {
-        marks.push({ ...base, ...toSeat(start, chip), ring: target.gone ? undefined : grow(chip, RING) });
+        const route = toSeat(start, chip, lane, riseAt(chip, below));
+        if (route) marks.push({ ...base, ...route, ring: target.gone ? undefined : grow(chip, RING) });
         continue;
       }
-      // A card on a board not shown: the tag hangs under the chip's end
-      // nearest the stack, centred on the gap route.
+      // A card on a board not shown: a tag with its name hung under the lane,
+      // its right end under the end of the chip's head (a lone seat in a
+      // wrapped row spans the band). Under a lower row it also names the seat.
       const shared = tags.get(target.seat!);
-      const tag = shared ?? { x: chip.x + chip.width - 10, y: chip.y + chip.height + LANE, label: target.label };
-      if (shared) { if (!shared.label.split(', ').includes(target.label)) shared.label += `, ${target.label}`; }
-      else tags.set(target.seat!, tag);
-      marks.push({ ...base, ...toSeat(start, chip, tag), ...(shared ? {} : { tag }) });
+      const x = shared?.drop ?? chip.x + Math.min(chip.width, 1.25 * FIT.seatFloor) - 22;
+      const route = toSeat(start, chip, lane, x, true);
+      if (!route) continue;
+      const label = below.length ? `${element!.getAttribute('aria-label')} · ${target.label}` : target.label;
+      if (shared) {
+        if (!shared.label.split(', ').includes(label)) shared.label += `, ${label}`;
+        shared.illegal ||= base.illegal;
+      } else tags.set(target.seat!, { drop: x, x: x + 12, y: lane + TAG_DROP + 9, label, illegal: base.illegal });
+      marks.push({ ...base, ...route, ...(shared ? {} : { tag: tags.get(target.seat!) }) });
     }
   }
   return marks;

@@ -8,8 +8,10 @@ export interface Route { readonly path: string; readonly head: string }
 
 /** Arrowhead length; its base is 0.6 of that each side of the line. */
 export const HEAD = 7;
-/** The gap route runs this far below a seat chip, under the chip row. */
+/** The gap route runs this far below the chip band's lowest chip. */
 export const LANE = 14;
+/** A card tag's top hangs this far under the lane. */
+export const TAG_DROP = 11;
 /** A target's ring stands this far out from its box. */
 export const RING = 3;
 
@@ -22,7 +24,7 @@ function head(tip: Point, dir: Point): { base: Point; head: string } {
   return { base, head: `M${tip.x},${tip.y} L${base.x - dir.y * w},${base.y + dir.x * w} L${base.x + dir.y * w},${base.y - dir.x * w}Z` };
 }
 
-/** A card on the shown board, or any box with no gap route: a curve that
+/** A card on the shown board: a curve that
  * leaves the stack heading left and arrives square to the facing edge. */
 export function toBox(start: Point, box: Box): Route {
   const cx = box.x + box.width / 2, cy = box.y + box.height / 2;
@@ -35,20 +37,30 @@ export function toBox(start: Point, box: Box): Route {
   return { head: mark, path: `M${start.x},${start.y} C${start.x - k},${start.y} ${base.x - dir.x * k},${base.y - dir.y * k} ${base.x},${base.y}` };
 }
 
-/** A seat chip above and left of the stack: up into the gap under the chip
- * row, along it, then into the chip. `tag` ends it at the right edge of a
- * tag hung under the chip (a card on a board not shown); otherwise it rises
- * into the centre of the bottom edge of the chip's ring. */
-export function toSeat(start: Point, chip: Box, tag?: Point): Route {
-  const lane = chip.y + chip.height + LANE, bottom = chip.y + chip.height + RING + 1;
-  const tip = tag ? { x: tag.x + 1, y: lane } : { x: chip.x + chip.width / 2, y: bottom };
-  const { base, head: mark } = head(tip, tag ? { x: -1, y: 0 } : { x: 0, y: -1 });
-  const r = tag ? 0 : clamp(lane - base.y, 0, 6), end = tag ? base.x : tip.x + r;
-  // No room for the gap route (the chip is not up and to the left): a curve.
-  if (start.y < bottom || end > start.x - 20) return toBox(start, grow(chip, RING));
-  const rise = Math.abs(start.y - lane), run = clamp(rise * 1.5, 20, Math.min(60, start.x - end));
-  const path = `M${start.x},${start.y} ` + (rise < 2 ? '' : `C${start.x - run / 2},${start.y} ${start.x - run / 2},${lane} ${start.x - run},${lane} `) + `H${end}`;
-  return { head: mark, path: tag ? path : `${path} Q${tip.x},${lane} ${tip.x},${lane - r} V${base.y}` };
+/** A seat chip above the stack, by the gap under the whole chip band
+ * (`lane`): along it, then up at `x` into the bottom edge of the chip's ring;
+ * with `tag`, down at `x` into the top of a tag hung TAG_DROP under the lane
+ * (a card on a board not shown), so the lane stays clear of tags. Null when
+ * the chip lies below the start or not left of it. */
+export function toSeat(start: Point, chip: Box, lane: number, x: number, tag = false): Route | null {
+  const bottom = chip.y + chip.height + RING + 1;
+  if (start.y < chip.y || x > start.x - 28) return null;
+  const dir = { x: 0, y: tag ? 1 : -1 };
+  const { base, head: mark } = head({ x, y: tag ? lane + TAG_DROP - 1 : bottom }, dir);
+  const r = clamp(Math.abs(lane - base.y), 0, 6);
+  const rise = Math.abs(start.y - lane), run = clamp(rise * 1.5, 20, Math.min(60, start.x - x - r));
+  const bend = rise < 2 ? '' : `C${start.x - run / 2},${start.y} ${start.x - run / 2},${lane} ${start.x - run},${lane} `;
+  return { head: mark, path: `M${start.x},${start.y} ${bend}H${x + r} Q${x},${lane} ${x},${lane + dir.y * r} V${base.y}` };
+}
+
+/** Where a route rises into `chip`: the middle of its bottom edge or, when
+ * chips of a lower row (a wrapped band) lie under that, the nearest gap
+ * between them. */
+export function riseAt(chip: Box, below: readonly Box[]): number {
+  const centre = chip.x + chip.width / 2;
+  const open = (x: number) => x >= chip.x + 12 && x <= chip.x + chip.width - 12 && !below.some((b) => x >= b.x - 1 && x <= b.x + b.width + 1);
+  const gaps = [centre, ...below.flatMap((b) => [b.x - 3, b.x + b.width + 3])].filter(open);
+  return gaps.sort((p, q) => Math.abs(p - centre) - Math.abs(q - centre))[0] ?? centre;
 }
 
 /** The part of a seat chip left of the stack: a narrow window's drawer lies
