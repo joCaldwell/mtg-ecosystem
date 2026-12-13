@@ -73,7 +73,6 @@ impl OperandClass {
             Ref::Source => Self::Source,
             Ref::Grantor => Self::Grantor,
             Ref::AttachedTo => Self::Attached,
-            // CR 603.7c: the delayed ability's capture, as `SetExpr::Captured`.
             Ref::Controller { .. } => Self::Controller,
             Ref::ActivePlayer | Ref::Recipient | Ref::PickPlayer => return None,
             Ref::Target { .. } => Self::Target,
@@ -1611,7 +1610,8 @@ pub fn optional_feasible(node: &Node) -> bool {
 /// A choice made by each of several players is not one decision.
 pub fn records_decision(node: &Node) -> bool {
     match node {
-        Node::Optional { chooser, .. } => !chooser.is_group(),
+        // "Draw up to N" records a count, not a decision (CR 107.1c).
+        Node::Optional { chooser, up_to, .. } => !chooser.is_group() && !*up_to,
         Node::IfPays { .. } | Node::UnlessPays { .. } => true,
         _ => false,
     }

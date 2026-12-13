@@ -496,7 +496,11 @@ pub(super) fn optional(
             );
         entry(choice, tapped, d, ctx)
     } else if matches!(d.reason, Reason::OptionalResolution { .. }) {
-        offer("Draw a card?", "Draw", "Skip draw")
+        if matches!(d.shape, Shape::Number { .. }) {
+            offer("Draw how many?", "Draw", "Skip draw")
+        } else {
+            offer("Draw a card?", "Draw", "Skip draw")
+        }
     } else {
         match frame {
             Frame::RevealAsDrawn { .. } => offer("Reveal for miracle?", "Reveal", "Keep private"),

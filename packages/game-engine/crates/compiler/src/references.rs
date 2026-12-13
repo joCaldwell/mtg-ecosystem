@@ -1185,8 +1185,6 @@ pub(crate) fn instruction_enclosing(path: &str) -> Option<usize> {
     })
 }
 
-/// The selection id of the account's target `slot` in the block lowering
-/// now.
 /// The account's block-local target slot announcing `selection`.
 pub(crate) fn slot_of_selection(selection: &str) -> Option<i64> {
     BLOCK.with(|block| {
@@ -1198,6 +1196,8 @@ pub(crate) fn slot_of_selection(selection: &str) -> Option<i64> {
     })
 }
 
+/// The selection id of the account's target `slot` in the block lowering
+/// now.
 pub(crate) fn selection_of(slot: i64) -> Option<String> {
     BLOCK.with(|block| {
         block
