@@ -188,41 +188,54 @@ export function parsePermanentRepresentatives(c: Cursor): Sentence | null {
     }
     if (!pool) return null;
     const choose: Effect = c.mark({ effect: "choose-object", who, ...(owners ? { for: owners } : {}), what: pool, perPermanentType }, start);
+    // "For each player, you choose ...": the sacrifice of the rest is its own
+    // printed sentence ("Then each player sacrifices all other ..."), parsed as
+    // a continuation by parseRestSacrifice.
+    if (owners) {
+      if (!c.punct(".")) return null;
+      return { steps: [choose] };
+    }
     const restStart = c.pos;
-    let sacrificing: PlayerRef;
-    let of: ObjectRef;
-    let whatStart: number;
-    if (!owners && (c.punct(",") ? c.words("then", "sacrifices") : c.words("and", "sacrifices"))) {
-      sacrificing = c.alias(who);
-      of = c.alias(pool);
-      whatStart = c.pos;
-      if (!c.words("the", "rest")) return null;
-    } else if (owners && c.punct(".") && c.words("then")) {
-      // "Then each player sacrifices all other nonland permanents they control."
-      const playerStart = c.pos;
-      if (!c.words("each", "player")) return null;
-      sacrificing = c.mark({ player: "each-player" } as const, playerStart);
-      if (c.word("sacrifices") === null) return null;
-      whatStart = c.pos;
-      if (!c.words("all", "other")) return null;
-      const narrower = c.attempt(() => {
-        const poolStart = c.pos;
-        const nonland = c.words("nonland");
-        if (!c.words("permanents")) return null;
-        const controlStart = c.pos;
-        if (!c.words("they")) return null;
-        const controlledBy = c.mark({ player: "they" } as const, controlStart);
-        if (!c.words("control")) return null;
-        const filter: ObjectFilter = c.mark({ cls: "permanent", ...(nonland ? { nonTypes: ["land"] } : {}), controlledBy }, poolStart);
-        return c.mark({ ref: "each", filter }, poolStart) as ObjectRef;
-      });
-      if (!narrower) return null;
-      of = narrower;
-    } else return null;
+    if (!(c.punct(",") ? c.words("then", "sacrifices") : c.words("and", "sacrifices"))) return null;
+    const sacrificing = c.alias(who);
+    const of = c.alias(pool);
+    const whatStart = c.pos;
+    if (!c.words("the", "rest")) return null;
     const rest: ObjectRef = c.mark({ ref: "rest", of, exclude: "own-preceding-choices" }, whatStart);
     const sacrifice: Effect = c.mark({ effect: "sacrifice", who: sacrificing, what: rest }, restStart);
     if (!c.punct(".") || !c.done()) return null;
     return { steps: [choose, sacrifice] };
+  });
+}
+
+/** "Then each player sacrifices all other [nonland] permanents they control."
+ * after "For each player, you choose ...": the rest of each player's
+ * permanents, apart from those chosen from them (CR 608.2c, 701.21a). */
+export function parseRestSacrifice(c: Cursor, previous: Sentence): Sentence | null {
+  const [choose] = previous.steps;
+  if (previous.steps.length !== 1 || previous.condition || choose.effect !== "choose-object" || !choose.for) return null;
+  return c.attempt(c => {
+    const start = c.pos;
+    if (!c.words("then")) return null;
+    const playerStart = c.pos;
+    if (!c.words("each", "player")) return null;
+    const sacrificing = c.mark({ player: "each-player" } as const, playerStart);
+    if (c.word("sacrifices") === null) return null;
+    const whatStart = c.pos;
+    if (!c.words("all", "other")) return null;
+    const poolStart = c.pos;
+    const nonland = c.words("nonland");
+    if (!c.words("permanents")) return null;
+    const controlStart = c.pos;
+    if (!c.words("they")) return null;
+    const controlledBy = c.mark({ player: "they" } as const, controlStart);
+    if (!c.words("control")) return null;
+    const filter: ObjectFilter = c.mark({ cls: "permanent", ...(nonland ? { nonTypes: ["land"] } : {}), controlledBy }, poolStart);
+    const of: ObjectRef = c.mark({ ref: "each", filter }, poolStart);
+    const rest: ObjectRef = c.mark({ ref: "rest", of, exclude: "own-preceding-choices" }, whatStart);
+    const sacrifice: Effect = c.mark({ effect: "sacrifice", who: sacrificing, what: rest }, start);
+    if (!c.punct(".")) return null;
+    return { steps: [sacrifice] };
   });
 }
 
