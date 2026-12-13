@@ -151,6 +151,8 @@ interface BarFit {
   readonly r: number;
   /** The options did not fit: they open in a tray above the bar. */
   readonly tray: boolean;
+  /** L with C and R beside it did not fit: L takes a row above them. */
+  readonly stacked: boolean;
 }
 
 /** A decision in one bar of three zones that never move while it is open
@@ -163,7 +165,8 @@ interface BarFit {
  * disabling rather than removing. Options too wide for the room move, all
  * together, to a tray that opens upward at the bar's width; `trayed` sends
  * them there from open, as for more than three amounts. `find` stays in C
- * before them, so a long list filters in its tray. */
+ * before them, so a long list filters in its tray. A room too narrow for
+ * L beside C and R, as on a phone, puts L in a row above them. */
 export function TableDecisionBar({ label, layoutKey, name, progress, prompt, promptTitle, alert, find, options, trayed, commits, busy, trayLabel = 'Choices', className }: {
   label: string;
   layoutKey: string;
@@ -193,12 +196,26 @@ export function TableDecisionBar({ label, layoutKey, name, progress, prompt, pro
     const l = zone('l'), c = zone('c'), r = zone('r'), found = zone('find');
     const toggle = zone('toggle') + (found ? found + 8 : 0);
     const chrome = element.getBoundingClientRect().width - l - c - r;
-    // L takes 200–380 px; with no options it may take what R leaves.
-    const most = Math.max(200, room - chrome - r - (c ? Math.min(c, toggle) : 0));
-    const wl = Math.min(Math.max(l, 200), c ? Math.min(380, most) : most);
-    const tray = c > 0 && (!!trayed || chrome + wl + c + r > room);
-    const wc = tray ? toggle : c;
-    setFit({ key: layoutKey, room, width: Math.min(room, chrome + wl + wc + r), l: wl, c: wc, r, tray });
+    const gap = parseFloat(getComputedStyle(element).columnGap) || 0;
+    // L takes 200–380 px, in a tight room down to its own width (140 at
+    // least); with no options it may take what R leaves.
+    const low = Math.min(200, Math.max(l, 140));
+    const most = Math.max(low, room - chrome - r - (c ? Math.min(c, toggle) : 0));
+    const stacked = chrome + low + (c ? Math.min(c, toggle) : 0) + r > room;
+    if (stacked) {
+      // L spans the bar; C (or its toggle) and R share the row under it,
+      // R's buttons wrapping when even they are wider than the room.
+      const pad = chrome - 2 * gap;
+      const tray = c > 0 && (!!trayed || pad + c + gap + r > room);
+      const wc = tray ? toggle : c;
+      const wr = Math.min(r, room - pad - gap - wc);
+      setFit({ key: layoutKey, room, width: Math.min(room, pad + Math.max(l, wc + gap + r)), l, c: wc, r: wr, tray, stacked });
+    } else {
+      const wl = Math.min(Math.max(l, 200), c ? Math.min(380, most) : most);
+      const tray = c > 0 && (!!trayed || chrome + wl + c + r > room);
+      const wc = tray ? toggle : c;
+      setFit({ key: layoutKey, room, width: Math.min(room, chrome + wl + wc + r), l: wl, c: wc, r, tray, stacked });
+    }
     setOpen(layoutKey);
   });
   // A new room (a window resize, the stack panel) measures again.
@@ -213,7 +230,7 @@ export function TableDecisionBar({ label, layoutKey, name, progress, prompt, pro
   const tray = !probing && !!fit?.tray;
   const trayOpen = tray && open === layoutKey;
   return <section ref={bar} className={`${styles.bar} ${className ?? ''}`} aria-label={label} aria-busy={busy || undefined}
-    data-play-keep="" data-probe={probing || undefined} style={style}>
+    data-play-keep="" data-probe={probing || undefined} data-stacked={!probing && fit?.stacked || undefined} style={style}>
     <div className={styles.zl} data-zone="l">
       <span className={styles.name}>{name}</span>
       <span className={styles.progress} role="status" aria-live="polite">{progress}</span>
