@@ -15,22 +15,10 @@ const VELOCITY: &str = record!("2db4c197-982b-4c23-88e7-6ddf17378bb4");
 
 fn pick_mode_mask(g: &mut Game, mask: u8, want_masks: &[u8]) {
     let d = g.expect_decision(0, Reason::ChooseModes);
-    let masks: Vec<_> = d
-        .candidates
-        .iter()
-        .map(|c| match c {
-            Candidate::Modes { mask, .. } => *mask,
-            o => panic!("{o:?}"),
-        })
-        .collect();
-    assert_eq!(masks, want_masks);
+    let mut answers = crate::distinct_modes(&d);
+    assert!(answers.keys().copied().eq(want_masks.iter().copied()));
     assert_recoverable((&*g).into());
-    let chosen = d
-        .candidates
-        .iter()
-        .find(|c| matches!(c, Candidate::Modes { mask: m, .. } if *m == mask))
-        .unwrap();
-    g.reply(&d, d.pick_one(chosen).unwrap());
+    g.reply(&d, answers.remove(&mask).unwrap());
 }
 
 #[test]
@@ -47,14 +35,14 @@ fn entwine_escalate_overload_and_escape_scenarios() {
             "entwine all modes adds colored cost once",
             &[DOZEN_EYES],
             "any; 0H One Dozen Eyes; 0B Forest*9; libs Forest*4",
-            "cast 0; chk reason=0:ChooseModes; mode 0,1; pay 1..=9; chk paid=5+G,G,G,G; settle",
+            "cast 0; chk reason=0:ChooseModes; chk offer_slot 0=0..1; chk offer_slot 1=0..1; mode 0,1; pay 1..=9; chk paid=5+G,G,G,G; settle",
             "tok 0=6",
         ),
         (
             "escalate single mode charges no extra",
             &[RESISTANCE],
             "any; 0H Collective Resistance; 1B Sol Ring; 1B Glorious Anthem; 0B Grizzly Bears; 0B Forest*4; libs Forest*4",
-            "cast 0; chk offer_count=7; mode 0; t 1; pay 4,5; chk paid=1+G; settle",
+            "cast 0; chk offer_count=3; mode 0; t 1; pay 4,5; chk paid=1+G; settle",
             "zone 1=G1; zone 2=B",
         ),
         (

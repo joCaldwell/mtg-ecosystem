@@ -8,22 +8,12 @@ const GRIXIS_CHARM: &str = record!("387ae7be-1cb5-4ae8-bb63-edf4941945a9");
 const FAREWELL: &str = record!("4eb813fd-2d5a-4b02-8193-662681ef4e7d");
 const CLEANSING_NOVA: &str = record!("aff34f28-f707-4458-8af3-1bd5b13a6b10");
 
-fn offered(d: &Decision<Rules>) -> Vec<u8> {
-    d.candidates
-        .iter()
-        .map(|c| match c {
-            Candidate::Modes { mask, .. } => *mask,
-            o => panic!("{o:?}"),
-        })
-        .collect()
-}
-
 fn cast_modes(g: &mut Game, masks: &[u8], mask: u8) {
     exec(g, "cast 0");
     let d = g.expect_decision(0, Reason::ChooseModes);
-    assert!(matches!(d.shape, Shape::Pick { .. }) && offered(&d) == masks);
-    let index = masks.iter().position(|&m| m == mask).unwrap();
-    g.reply(&d, d.pick_one(&d.candidates[index]).unwrap());
+    let mut answers = crate::distinct_modes(&d);
+    assert!(answers.keys().copied().eq(masks.iter().copied()));
+    g.reply(&d, answers.remove(&mask).unwrap());
 }
 
 #[test]
@@ -66,7 +56,9 @@ fn fixed_count_target_filtered_farewell_and_x_modal_spells() {
     let mut g = setup(&[GRIXIS_CHARM], grixis);
     exec(&mut g, "cast 0");
     assert_eq!(
-        offered(&g.expect_decision(0, Reason::ChooseModes)),
+        crate::distinct_modes(&g.expect_decision(0, Reason::ChooseModes))
+            .into_keys()
+            .collect::<Vec<_>>(),
         [0b001, 0b100]
     );
 
@@ -115,7 +107,7 @@ fn repeated_modes() {
     let righteous = record!("ee28937b-7ead-45ad-8448-35c51a09fb32");
     let twincast = record!("8f878efc-850f-43d2-a6fe-5ea8d1dd5afb");
     let white = "any; 0H Righteous Confluence; 0B Plains*5";
-    let summon = "req; chk offer_count=4; mode 0,0,2; pay 1..=5";
+    let summon = "req; chk offer_slot 0=3..3; mode 0,0,2; pay 1..=5";
     let knights = "tok 0:Knight Token=2; life 0=45";
     let copy = format!("{white}; 1B Glorious Anthem*2; 0H Twincast; 0B Island*2");
     for (cards, board, play, modes, want) in [
@@ -133,7 +125,7 @@ fn repeated_modes() {
         (
             [righteous, twincast],
             &copy,
-            "req; chk offer_count=10; mode 1,1,2; t 6 | 6; pay 1..=5; cast 8; t s0; pay 9,10; pass 4; pick -; pickc 7",
+            "req; chk offer_count=3; mode 1,1,2; t 6 | 6; pay 1..=5; cast 8; t s0; pay 9,10; pass 4; pick -; pickc 7",
             [1, 1, 2],
             "zone 6=E; zone 7=E; life 0=45",
         ),
@@ -141,14 +133,24 @@ fn repeated_modes() {
         let mut g = setup(&cards, board);
         exec(&mut g, "cast 0");
         let choice = g.expect_decision(0, Reason::ChooseModes);
+        let labels = crate::checked_decision_labels(&g, &choice)
+            .decision_context
+            .unwrap()
+            .candidates;
+        assert_eq!(
+            choice.mode_answers()[modes.as_slice()],
+            Answer::Pick {
+                picks: vec![modes.map(u32::from).to_vec()]
+            }
+        );
         exec(&mut g, &format!("{play}; req; restore"));
         let view = g.observe_seat(1).view;
         let top = view.stack.last().unwrap();
         assert_eq!(top.chosen_modes.as_deref(), Some(modes.as_slice()));
-        assert!(choice.candidates.iter().any(
-            |c| matches!(c, Candidate::Modes { chosen_modes, labels, .. }
-            if chosen_modes == &modes && labels.len() == 3 && *labels == top.chosen_mode_labels)
-        ));
+        assert_eq!(
+            top.chosen_mode_labels,
+            modes.map(|i| labels[i as usize].text.clone())
+        );
         g.settle_and_recover();
         check(&g, want);
     }

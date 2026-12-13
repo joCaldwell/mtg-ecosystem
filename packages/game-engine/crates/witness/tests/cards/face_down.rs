@@ -539,7 +539,23 @@ fn fight_rigging_plays_its_hidden_land_from_a_combat_trigger() {
     exec(
         &mut g,
         "play 0 pay=1,2,3 prio; pass 4; pass 4; req; pickc 5; req; chk zone 5=E; chk face_down 5=y; restore; \
-         to_choice; t 4; pass 4; req; land 5; req; chk zone 5=B; chk ctr 4:+1=1; \
+         to_choice; t 4; pass 4",
+    );
+    let d = g.req();
+    let ctx = crate::checked_decision_labels(&g, &d)
+        .decision_context
+        .unwrap();
+    assert_eq!(ctx.prompt, "Play Forest?");
+    assert_eq!(
+        ctx.candidates
+            .iter()
+            .map(|l| l.text.as_str())
+            .collect::<Vec<_>>(),
+        ["Don't play", "Play Forest"]
+    );
+    exec(
+        &mut g,
+        "land 5; req; chk zone 5=B; chk ctr 4:+1=1; \
          to Main2; chk can_land 10=n",
     );
 }
@@ -552,11 +568,30 @@ fn mosswort_bridge_totals_creature_power_and_always_prompts() {
     let mut g = setup(
         &[MOSSWORT_BRIDGE],
         "0H Mosswort Bridge; 0B Forest*2; 0B Colossal Dreadmaw; 0B Grizzly Bears*2; 0H Forest; \
-         0L Island; 0L Grizzly Bears; 0L Island*2",
+         0L Forest; 0L Grizzly Bears; 0L Island*2",
     );
     exec(
         &mut g,
-        "land 0; pass 4; req; pickc 7; req; chk face_down 7=y; to_main 0; land 6; \
-         act 0; pay 1; pass 4; req; chk offer_count=1; flag decline; req; chk zone 7=E; restore",
+        "land 0; pass 4; req; pickc 7; req; chk face_down 7=y; to_main 0; land 6; act 0; pay 1; pass 4",
+    );
+    let d = g.req();
+    let ctx = crate::checked_decision_labels(&g, &d)
+        .decision_context
+        .unwrap();
+    assert_eq!(ctx.prompt, "Play Forest?");
+    assert_eq!(ctx.candidates[0].text, "Don't play");
+    let other = g.observe_seat(1);
+    assert!(other.decision_context.is_none() && other.decision.is_none());
+    assert!(
+        other
+            .view
+            .objects
+            .iter()
+            .filter(|o| o.zone == Zone::Exile)
+            .all(|o| o.oracle_id.is_empty() && o.characteristics.is_none())
+    );
+    exec(
+        &mut g,
+        "chk offer_count=1; flag decline; req; chk zone 7=E; restore",
     );
 }

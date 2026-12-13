@@ -1379,12 +1379,8 @@ impl Strategy<'_> {
                                 .iter()
                                 .copied()
                                 .filter(|i| {
-                                    // The permitted id is "<stack handle>/cost/<identity>".
                                     matches!(&d.candidates[*i as usize],
-                                        Candidate::AdditionalCost { id, .. }
-                                            if planned.as_ref().is_some_and(|p| {
-                                                id.rsplit_once("/cost/").map(|(_, cost)| cost) == Some(p.as_str())
-                                            }))
+                                        Candidate::AdditionalCost { id, .. } if planned.as_ref() == Some(id))
                                 })
                                 .take(1)
                                 .collect()
@@ -1435,33 +1431,20 @@ impl Strategy<'_> {
                     .ok_or("missing legal convoke allocation")?,
                 }
             }
-            // Funded spell plans quote an ordinary mode at CR 601.2f.
-            // Keep those plans on a free selection when choices have fees.
-            (Reason::ChooseModes, Shape::Pick { slots, .. })
-                if v.stack.last().is_some_and(|entry| entry.spell.is_some())
-                    && let Some((definition, _)) = self.top_program(v)
-                    && let Some(modal) = &definition.modal_spell
-                    && modal.mode_cost.is_some() =>
-            {
-                let pick = slots[0]
-                    .allowed
-                    .iter()
-                    .find(|index| {
-                        matches!(d.candidates[**index as usize],
-                                Candidate::Modes { mask, .. }
-                                    if modal.selected_cost_terms(mask, false).is_ok_and(|terms| terms.is_empty()))
-                    })
-                    .ok_or("no free legal mode selection")?;
-                Answer::Pick {
-                    picks: vec![vec![*pick]],
-                }
+            // CR 601.2f: the minimum legal count avoids optional
+            // per-extra-mode fees and the paid all-modes alternative.
+            (Reason::ChooseModes, Shape::Pick { .. }) => {
+                d.mode_answers()
+                    .into_iter()
+                    .min_by_key(|(modes, _)| modes.len())
+                    .ok_or("no legal mode selection")?
+                    .1
             }
             // CR 701.22a, 701.25a: keep every looked-at card on top.
             (
                 Reason::Discard
                 | Reason::ChosenObjectCost { .. }
                 | Reason::ResolveDiscard
-                | Reason::ChooseModes
                 | Reason::LibraryPartition { .. }
                 | Reason::ResolveEntityChoice,
                 Shape::Pick { slots, .. },

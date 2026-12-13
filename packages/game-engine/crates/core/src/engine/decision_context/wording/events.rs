@@ -20,7 +20,7 @@ pub(super) fn damage(
         let source = &hit.damage_source;
         let name = source.current.as_ref().map_or_else(
             || hit.last_known_name.clone().unwrap_or_else(|| "Card".into()),
-            |h| object_candidate_text(txn, viewer, h),
+            |h| object_candidate_text(txn, viewer, h, false),
         );
         let group = sources.entry(name.clone()).or_default();
         let handle = source.current.as_ref().unwrap_or(&source.announced);
@@ -39,7 +39,7 @@ pub(super) fn damage(
     let to = match recipient {
         PlayerTargetEntity::Player { player } if *player == viewer => "you".into(),
         PlayerTargetEntity::Player { player } => format!("Player {}", player.0 + 1),
-        PlayerTargetEntity::Object { object } => object_candidate_text(txn, viewer, object),
+        PlayerTargetEntity::Object { object } => object_candidate_text(txn, viewer, object, false),
     };
     for (label, (mut name, index)) in labels.iter_mut().zip(names) {
         let hit = label.hit.as_mut()?;
@@ -52,7 +52,7 @@ pub(super) fn damage(
                 .effect_source
                 .current
                 .as_ref()
-                .map(|h| object_candidate_text(txn, viewer, h))
+                .map(|h| object_candidate_text(txn, viewer, h, false))
                 .or_else(|| hit.label.clone())
                 .unwrap_or_else(|| label.text.clone());
             format!("{source} · ")
@@ -65,7 +65,10 @@ pub(super) fn damage(
             .as_ref()
             .and_then(|r| r.current.as_ref())
         {
-            destination.push_str(&format!(" → {}", object_candidate_text(txn, viewer, after)));
+            destination.push_str(&format!(
+                " → {}",
+                object_candidate_text(txn, viewer, after, false)
+            ));
         }
         label.text = format!(
             "{effect}{name} · {} → {} to {destination}",

@@ -21,23 +21,12 @@ fn choose_mode(g: &mut Game, mask: u8, commander: bool, restore: bool) {
     } else {
         g.validate_state().unwrap();
     }
-    let masks: Vec<u8> = d
-        .candidates
-        .iter()
-        .map(|c| match c {
-            Candidate::Modes { mask, .. } => *mask,
-            o => panic!("{o:?}"),
-        })
-        .collect();
-    assert_eq!(masks, if commander { &[1, 2, 3][..] } else { &[1, 2] });
-    let cand = d
-        .candidates
-        .iter()
-        .find(|c| matches!(c, Candidate::Modes { mask: m, .. } if *m == mask))
-        .unwrap()
-        .clone();
-    let ans = d.pick_one(&cand).unwrap();
-    g.reply(&d, ans);
+    let mut answers = crate::distinct_modes(&d);
+    assert_eq!(
+        answers.keys().copied().collect::<Vec<_>>(),
+        if commander { &[1, 2, 3][..] } else { &[1, 2] }
+    );
+    g.reply(&d, answers.remove(&mask).unwrap());
 }
 
 #[test]
