@@ -15,8 +15,10 @@ export interface PreconDeck {
   sha256: string;
 }
 export type SeatDeck = GameDeck | PreconDeck;
-/** A seat's deck choice; seat 0, the human's, is always one of the owner's decks. */
-export type SeatChoice = { deck_id: number; revision: number } | { precon: number };
+/** A seat's deck choice; seat 0, the human's, is always one of the owner's decks.
+ * `controller` must explicitly be `"bot"` for seats 1–3 to enable speculative
+ * pre-creation; missing or non-bot opponent seats fail closed. */
+export type SeatChoice = ({ deck_id: number; revision: number } | { precon: number }) & { controller?: "human" | "bot" };
 /** A precon a bot can play, as the launch page lists it. */
 export interface PreconSummary {
   id: number;
@@ -178,8 +180,13 @@ export interface NativeGameAdapter {
   ensure(game: GameRecord, signal: AbortSignal): Promise<void>;
   status(game: GameRecord, signal: AbortSignal): Promise<NativeGameStatus>;
   /** Ensure the match is running, read its status, and optionally bundle the
-   * human seat's opening reads in one host round trip. */
-  ensureWithStatus?(game: GameRecord, options: { opening: boolean }, signal: AbortSignal): Promise<{ status: NativeGameStatus; opening?: GameOpening }>;
+   * human seat's opening reads in one host round trip. `speculative` tracks the
+   * match in the host's bounded speculative slot (with a host safety TTL) so it
+   * never blocks updates or real games until claimed. */
+  ensureWithStatus?(game: GameRecord, options: { opening: boolean; speculative?: boolean }, signal: AbortSignal): Promise<{ status: NativeGameStatus; opening?: GameOpening }>;
+  /** Promote a speculative match into normal active ownership on the host and
+   * clear its speculative idle TTL. Returns false if the host already evicted it. */
+  claim?(id: string, signal: AbortSignal): Promise<boolean>;
   /** Fence in-flight ensure calls, pause host execution and join all consumers.
    * Must stop even after ensure timed out with unknown outcome. Abort cannot
    * permit a late operation to spawn unowned consumers. The bridge must also
@@ -246,5 +253,8 @@ export interface GameCoordinatorOptions {
   human_think_time_ms?: number;
   game_lifetime_ms?: number;
   supervision_interval_ms?: number;
+  /** Site-side TTL (ms) for an unclaimed speculative match; defaults to 90 s,
+   * strictly below the self-hosted bridge's 150 s safety TTL. */
+  speculative_ttl_ms?: number;
   now?: () => number;
 }

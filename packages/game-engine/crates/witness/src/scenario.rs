@@ -350,6 +350,8 @@ fn parse_counter(s: &str) -> CounterKind {
         "stun" => CounterKind::Stun,
         "lore" => CounterKind::Lore,
         "time" => CounterKind::Time,
+        "shield" => CounterKind::Shield,
+        "finality" => CounterKind::Finality,
         other => {
             if let Some(kw) = other.strip_prefix("kw:") {
                 CounterKind::Keyword {
@@ -624,8 +626,7 @@ fn run_cmd(g: &mut Game, raw: &str) {
                 },
             );
         }
-        // `face_up N` pays morph; `face_up_cost N` a manifested creature
-        // card's mana cost (CR 701.40b).
+        // `face_up N` pays morph; `face_up_cost N` a manifested card's mana cost (CR 701.40b).
         "face_up" | "face_up_cost" => Driver::action(
             g,
             Action::TurnFaceUp {

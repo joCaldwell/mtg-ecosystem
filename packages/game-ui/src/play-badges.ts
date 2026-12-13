@@ -77,10 +77,16 @@ export function facePair(faces: readonly PlayFace[], shown: number): Pick<PlayCa
 export const EXILED_FACE_DOWN: PlayFace = { name: 'Face-down card' };
 
 /** A card exiled face down (CR 406.3): its face is no one's to see but a
- * viewer who may look at it, and then only in the hover preview. */
+ * viewer who may look at it. */
 export function exiledFaceDown(card: PlayCard, look: boolean): PlayCard {
   return { ...card, face: EXILED_FACE_DOWN, otherFace: null, faceDown: true, hiddenFace: look ? card.face : null,
     manualStats: null, liveStats: null, stackKey: null };
+}
+
+/** The face of a card exiled face down that the viewer may look at
+ * (CR 406.3), shown face up and marked; null shows its back. */
+export function seenFaceDown(card: PlayCard): PlayFace | null {
+  return card.faceDown && card.face === EXILED_FACE_DOWN ? card.hiddenFace ?? null : null;
 }
 
 /** The foretold designation (CR 702.143c): a card foretold on `turn` may be

@@ -15,7 +15,7 @@ interface Connection {
   hello?: Hello;
   greeted?: boolean;
   adapter?: NativeGameAdapter;
-  pending: Map<number, { op: RelayOperation; resolve(value: unknown): void; reject(error: Error): void }>;
+  pending: Map<number, { op: RelayOperation; speculative?: boolean; resolve(value: unknown): void; reject(error: Error): void }>;
   next: number;
   heard: number;
   tokens: number;
@@ -79,7 +79,7 @@ export function createServerRelay(ports: ApplicationPorts, options: ServerRelayO
   function offer(connection: Connection, hello: Hello): SiteMessage {
     const required = !qualified(hello);
     const waiting_for_games = required && !!options.release && (options.updateBlocked(connection.server, connection.user)
-      || [...connection.pending.values()].some(({ op }) => op === "admit" || op === "ensure" || op === "stop"));
+      || [...connection.pending.values()].some(({ op, speculative }) => op === "admit" || op === "claim" || (op === "ensure" && !speculative) || op === "stop"));
     return { type: "update", required, waiting_for_games, release: required && !waiting_for_games ? options.release ?? null : null };
   }
   const heartbeat = setInterval(() => void (async () => {
@@ -110,7 +110,7 @@ export function createServerRelay(ports: ApplicationPorts, options: ServerRelayO
       };
       signal.addEventListener("abort", abort, { once: true });
       const settle = <T>(done: (value: T) => void) => (value: T) => { signal.removeEventListener("abort", abort); connection.pending.delete(id); done(value); };
-      connection.pending.set(id, { op, resolve: settle(resolve), reject: settle(reject) });
+      connection.pending.set(id, { op, ...(op === "ensure" && args.speculative === true ? { speculative: true } : {}), resolve: settle(resolve), reject: settle(reject) });
       if (!connection.peer.send(JSON.stringify({ type: "request", id, op, args }))) connection.pending.get(id)?.reject(failure());
     });
   }
@@ -124,9 +124,14 @@ export function createServerRelay(ports: ApplicationPorts, options: ServerRelayO
       ensure: async (game, signal) => { await call("ensure", { game }, signal); },
       status: async (game, signal) => await call("status", { game }, signal) as Awaited<ReturnType<NativeGameAdapter["status"]>>,
       ensureWithStatus: async (game, opts, signal) => {
-        const result = unpackJson(await call("ensure", { game, with_status: true, opening: opts.opening }, signal)) as { status?: NativeGameStatus; opening?: GameOpening };
+        const result = unpackJson(await call("ensure", { game, with_status: true, opening: opts.opening, ...(opts.speculative ? { speculative: true } : {}) }, signal)) as { status?: NativeGameStatus; opening?: GameOpening };
         if (!result || typeof result !== "object" || !result.status) throw failure();
         return { status: result.status, ...(result.opening ? { opening: result.opening } : {}) };
+      },
+      claim: async (id, signal) => {
+        const result = await call("claim", { id }, signal) as { claimed?: unknown } | null;
+        if (!result || typeof result !== "object" || typeof result.claimed !== "boolean") throw failure();
+        return result.claimed;
       },
       stop: async (game, reason, signal) => { await call("stop", { game: { id: game.id, identity: game.identity }, reason }, signal); },
       proxy: async (game, proxied, signal) => unpack(await call("proxy", { game, request: proxied }, signal)),

@@ -101,6 +101,26 @@ fn dead_creatures_return_to_hand_or_battlefield_and_read_lki() {
             "zone 1=G1; tok 1=0; ctr 0:+1=1",
         ),
         (
+            "one Spirit when the Bog exiles three cards together (CR 603.2c, 603.10a)",
+            &[
+                record!("28b64167-b7ea-4b4f-8434-061298050366"), // Quintorius, Field Historian
+                record!("04b7362d-0490-4cb0-b5d7-2a7732f659ce"), // Bojuka Bog
+            ],
+            "0B Quintorius, Field Historian; 0H Bojuka Bog; 0G Island*3; libs Island*6",
+            "land 1; t p0; pass 4; req; chk stack=1; restore; settle",
+            "zone 2=E; zone 3=E; zone 4=E; tok 0=1",
+        ),
+        (
+            "one Plant when two land cards are milled together (CR 603.2c, 701.17a)",
+            &[
+                record!("23d7d8ba-5237-4ffc-bd5f-b07ff9ec73af"), // Turntimber Sower
+                record!("83101ba8-a569-4827-8c53-9ca0dfcd59a7"), // Thought Scour
+            ],
+            "0B Turntimber Sower; 0H Thought Scour; 0B Island; libs Island*6",
+            "play 1 t=p0 pay=2 prio; pass 4; req; chk stack=1; restore; settle",
+            "gy 0=3; tok 0=1",
+        ),
+        (
             "milled creature cards each trigger the put-into-a-graveyard move",
             &[SYR_KONRAD],
             "0B Syr Konrad, the Grim; 0B Swamp*2; libs Grizzly Bears*6",

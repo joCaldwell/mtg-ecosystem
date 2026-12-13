@@ -281,6 +281,8 @@ pub enum MoveReplacementKey {
         stack: StackId,
     },
     ExileOnLeave,
+    /// CR 122.1h: a finality counter exiles it instead.
+    Finality,
     Commander,
 }
 
