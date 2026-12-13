@@ -1,0 +1,776 @@
+//! Immediate tasks for the deciding seat. Only the projected shape can authorize an answer.
+use super::*;
+use mtg_contracts::kir::{
+    Atom, ChoiceDomain, CounterKind, Destination, LibraryPartitionDestination, Node, Pred, SetExpr,
+    ValueKind, Verb,
+};
+mod offers;
+pub(super) use offers::{activation, cost_name};
+
+fn counted(verb: &str, n: u32, noun: &str) -> String {
+    let plural = if n == 1 { "" } else { "s" };
+    format!("{verb} {n} {noun}{plural}")
+}
+
+fn title(text: &str) -> String {
+    let mut chars = text.chars();
+    match chars.next() {
+        Some(c) => format!("{}{}", c.to_uppercase(), chars.as_str()),
+        None => String::new(),
+    }
+}
+
+fn kind_name(kind: &CardKind) -> &'static str {
+    match kind {
+        CardKind::Land => "land",
+        CardKind::Creature => "creature",
+        CardKind::Instant => "instant",
+        CardKind::Sorcery => "sorcery",
+        CardKind::Enchantment => "enchantment",
+        CardKind::Artifact => "artifact",
+        CardKind::Planeswalker => "planeswalker",
+        CardKind::Kindred => "kindred",
+    }
+}
+
+fn counter_name(counter: &CounterKind) -> String {
+    match counter {
+        CounterKind::Named { name } => name.clone(),
+        CounterKind::Keyword { keyword } => format!("{keyword:?}").to_lowercase(),
+        CounterKind::PlusOnePlusOne => "+1/+1".into(),
+        CounterKind::MinusOneMinusOne => "−1/−1".into(),
+        _ => format!("{counter:?}").to_lowercase(),
+    }
+}
+
+pub(super) fn colour(color: &Color) -> &'static str {
+    match color {
+        Color::W => "White",
+        Color::U => "Blue",
+        Color::B => "Black",
+        Color::R => "Red",
+        Color::G => "Green",
+        Color::C => "Colourless",
+    }
+}
+
+fn target_name(spec: &TargetSpec) -> String {
+    use TargetDomain::*;
+    let mut role = match &spec.domain {
+        OpponentPlayer => "Opponent",
+        AnyPlayer => "Player",
+        PlayerOrPlaneswalker => "Player or planeswalker",
+        AnyDamageTarget => "Any target",
+        StackOrBattlefield => "Spell or permanent",
+        PlayerGraveyardCards { .. } => "Cards in one graveyard",
+        OwnGraveyardCard => "Card in your graveyard",
+        OwnGraveyardCreatureCard => "Creature card in your graveyard",
+        GraveyardCard {
+            opponents_only: true,
+        } => "Card in an opponent's graveyard",
+        GraveyardCard { .. } => "Card in a graveyard",
+        Stack { classes, .. } if classes == &[StackTargetClass::Spell] => "Spell",
+        Stack { classes, .. } if classes.contains(&StackTargetClass::Spell) => "Spell or ability",
+        Stack { .. } => "Ability",
+        BattlefieldPermanent | ControlledBattlefieldPermanent => "Permanent",
+    }
+    .to_owned();
+    if let Some(filter) = &spec.filter {
+        if !filter.types.is_empty() {
+            role = title(
+                &filter
+                    .types
+                    .iter()
+                    .map(kind_name)
+                    .collect::<Vec<_>>()
+                    .join(" or "),
+            );
+        }
+        for excluded in filter
+            .non_types
+            .iter()
+            .map(kind_name)
+            .chain(filter.non_colors.iter().map(colour))
+        {
+            role = format!("Non{} {}", excluded.to_lowercase(), role.to_lowercase());
+        }
+        if filter.tapped {
+            role = format!("Tapped {}", role.to_lowercase());
+        }
+        if filter.opponent {
+            role.push_str(" an opponent controls");
+        }
+        if let Some(power) = &filter.power {
+            role.push_str(&match power {
+                CreaturePowerFilter::AtLeast { value } => format!(" with power ≥{value}"),
+                CreaturePowerFilter::AtMost { value } => format!(" with power ≤{value}"),
+            });
+        }
+    }
+    if spec.domain == ControlledBattlefieldPermanent {
+        role.push_str(" you control");
+    }
+    role
+}
+
+fn slot_labels(d: &Decision<Viewer>, slots: &[Slot], labels: &[CandidateLabel]) -> Vec<SlotLabel> {
+    let mut names = Vec::new();
+    for (i, slot) in slots.iter().enumerate() {
+        let subject = slot.subject.map(|index| &labels[index as usize].text);
+        let name = match slot.role {
+            SlotRole::Target { spec } => {
+                let role = match &d.reason {
+                    Reason::Targets { specs } => {
+                        specs.iter().find(|s| s.slot == spec).map(target_name)
+                    }
+                    _ => None,
+                }
+                .unwrap_or_else(|| format!("Target {}", i + 1));
+                match subject {
+                    Some(seat) => format!("{seat} · {role}"),
+                    None => role,
+                }
+            }
+            SlotRole::HybridSymbol { index } => format!("Symbol {}", index + 1),
+            SlotRole::AttackWith | SlotRole::BlockWith => subject.cloned().unwrap_or_default(),
+            SlotRole::Choice if matches!(d.reason, Reason::AdditionalCosts) => {
+                if slot.min > 0 { "Required" } else { "Optional" }.into()
+            }
+            SlotRole::Choice if matches!(d.reason, Reason::ChosenObjectCost { .. }) => {
+                subject.cloned().unwrap_or_else(|| "Generic".into())
+            }
+            SlotRole::Choice => format!("Choice {}", i + 1),
+        };
+        let empty = (slot.min == 0).then(|| {
+            match d.reason {
+                Reason::AdditionalCosts => "No extras",
+                Reason::Targets { .. } => "No target",
+                Reason::Attackers => "Stay back",
+                Reason::Blockers => "Don't block",
+                Reason::ChosenObjectCost { .. } => "Pay normally",
+                _ => "Choose none",
+            }
+            .into()
+        });
+        names.push(SlotLabel { name, empty });
+    }
+    names
+}
+
+fn source_name(txn: &RulesTxn, viewer: PlayerId, context: &DecisionContext) -> Option<String> {
+    let source = context.source.as_ref()?;
+    let handle = source.object.as_ref()?;
+    let id = txn.resolve_handle(viewer, handle).ok()?;
+    identified_candidate_object(txn, viewer, id)?;
+    Some(object_candidate_text(txn, viewer, handle))
+}
+
+// Group only unordered, permitted library choices. A group expands to the original indices.
+// Equal names elsewhere still need distinct badges, including combat recipients and triggers.
+fn distinguish(txn: &RulesTxn, d: &Decision<Viewer>, labels: &mut [CandidateLabel]) {
+    let mut ties = BTreeMap::new();
+    for (i, label) in labels.iter().enumerate() {
+        // Priority menus are local to each card.
+        let menu = match &d.candidates[i] {
+            Candidate::Action {
+                action: Action::ActivateAbility { object, .. },
+            } => Some(object),
+            _ if matches!(d.reason, Reason::Priority | Reason::Mana { .. }) => continue,
+            _ => None,
+        };
+        ties.entry((menu, label.text.clone()))
+            .or_insert_with(Vec::new)
+            .push(i);
+    }
+    for indices in ties.values().filter(|indices| indices.len() > 1) {
+        let identity = |i: usize| {
+            let Candidate::Object { object } = &d.candidates[i] else {
+                return None;
+            };
+            let id = txn.resolve_handle(d.player, object).ok()?;
+            let o = identified_candidate_object(txn, d.player, id)?;
+            (o.zone == Zone::Library { owner: d.player }
+                && !txn.state.rules.commanders.records.contains_key(&id.card))
+            .then(|| {
+                txn.state
+                    .rules
+                    .cards
+                    .get(&id.card)
+                    .map(|c| (&c.oracle_id, id.face))
+            })?
+        };
+        let grouped = matches!(d.reason, Reason::SearchLibrary)
+            && identity(indices[0])
+                .is_some_and(|first| indices.iter().all(|&i| identity(i) == Some(first)));
+        for (n, &i) in indices.iter().enumerate() {
+            labels[i].ordinal = Some(n as u32 + 1);
+            if grouped {
+                labels[i].group = Some(ChoiceGroup {
+                    first: indices[0] as u32,
+                    count: indices.len() as u32,
+                });
+            }
+        }
+    }
+}
+
+pub(super) fn describe(txn: &RulesTxn, d: &Decision<Viewer>, ctx: &mut DecisionContext) {
+    use Reason::*;
+    let viewer = d.player;
+    let frame = &txn.state.rules.frame;
+    let node = match frame {
+        Frame::Kernel { task } => txn.node_at(task).ok().map(|(n, _)| n),
+        Frame::ResolutionChoice { frame, .. } => txn.resolving_node(frame).ok().map(|(n, _)| n),
+        _ => None,
+    };
+    let slots: &[Slot] = match &d.shape {
+        Shape::Pick { slots, .. } => slots,
+        _ => &[],
+    };
+    let one = slots.first();
+    let (min, n) = match &d.shape {
+        Shape::Order { min, max, .. } => (*min, *max),
+        _ => one.map_or((0, 0), |s| (s.min, s.max)),
+    };
+    let subject = one
+        .and_then(|s| s.subject)
+        .filter(|_| slots.len() == 1 && matches!(one.map(|s| s.role), Some(SlotRole::Choice)));
+    let object = subject.and_then(|i| match &d.candidates[i as usize] {
+        Candidate::Object { object } => txn
+            .resolve_handle(viewer, object)
+            .ok()
+            .filter(|&id| identified_candidate_object(txn, viewer, id).is_some()),
+        _ => None,
+    });
+    let mut name = object
+        .and_then(|_| subject.map(|i| ctx.candidates[i as usize].text.clone()))
+        .or_else(|| source_name(txn, viewer, ctx));
+    let mut commit = None;
+    let mut empty = None;
+    let mut verb = None;
+    let mut direction = None;
+    let (heading, prompt) = match &d.reason {
+        Priority => ("Your priority", "Act or pass priority".into()),
+        OpeningHand {
+            bottom_if_mulligan, ..
+        } => {
+            // Setup finishes Bottom before the next Declare. This hand
+            // already excludes the cards put back for previous mulligans.
+            let count = txn.action_hand(viewer).len();
+            for (c, l) in d.candidates.iter().zip(&mut ctx.candidates) {
+                l.text = match c {
+                    Candidate::Flag { flag: Flag::Keep } => format!("Keep {count}"),
+                    _ if *bottom_if_mulligan == 0 => "Mulligan free".into(),
+                    _ => format!("Mulligan −{bottom_if_mulligan}"),
+                }
+            }
+            ctx.detail = Some(format!(
+                "After a mulligan, put {bottom_if_mulligan} on the bottom."
+            ));
+            ("Opening hand", "Keep this hand?".into())
+        }
+        BottomOpening => {
+            direction = Some(OrderDirection::BottomGroupTopFirst);
+            commit = Some("Bottom");
+            ("Opening hand", format!("Bottom {n} · first above the rest"))
+        }
+        OpeningHandAction => {
+            empty = Some("Finish actions");
+            for (c, l) in d.candidates.iter().zip(&mut ctx.candidates) {
+                if let Candidate::Object { object } = c
+                    && let Ok(id) = txn.resolve_handle(viewer, object)
+                    && let Ok(def) = txn.card_definition(id.card)
+                    && let Some(action) = &def.opening_hand_action
+                {
+                    l.verb = Some(
+                        match action {
+                            mtg_contracts::OpeningHandAction::Reveal { .. } => "Reveal",
+                            mtg_contracts::OpeningHandAction::BeginOnBattlefield => "Put into play",
+                        }
+                        .into(),
+                    );
+                }
+            }
+            ("Opening hand", "Use an opening hand action?".into())
+        }
+        CommanderReturn {
+            object,
+            destination,
+            ..
+        } => {
+            name = object
+                .as_ref()
+                .map(|o| object_candidate_text(txn, viewer, o));
+            for (c, l) in d.candidates.iter().zip(&mut ctx.candidates) {
+                if matches!(
+                    c,
+                    Candidate::Flag {
+                        flag: Flag::Destination
+                    }
+                ) {
+                    l.text = offers::zone(*destination).into();
+                }
+            }
+            ("Commander", "Where should your commander go?".into())
+        }
+        LegendRule { .. } => {
+            name = ctx.candidates.first().map(|l| l.text.clone());
+            verb = Some("Keep");
+            ("Legend rule", "Choose one to keep".into())
+        }
+        UntapStep { .. } => {
+            verb = Some("Untap");
+            if let Frame::UntapStep { choice } = frame
+                && choice.limits.len() > 1
+            {
+                ctx.detail = Some(
+                    choice
+                        .limits
+                        .iter()
+                        .map(|limit| {
+                            let names = limit
+                                .members
+                                .iter()
+                                .filter_map(|&id| {
+                                    let handle = txn.handle_for(viewer, id).ok()?;
+                                    Some(object_candidate_text(txn, viewer, &handle))
+                                })
+                                .collect::<Vec<_>>()
+                                .join(", ");
+                            format!("Up to {} among {names}", limit.maximum)
+                        })
+                        .collect::<Vec<_>>()
+                        .join(" · "),
+                );
+            }
+            let prompt = match frame {
+                Frame::UntapStep { choice } if choice.limits.len() == 1 => {
+                    format!("Untap up to {} permanents", choice.limits[0].maximum)
+                }
+                _ => "Choose the next untap".into(),
+            };
+            ("Untap step", prompt)
+        }
+        Attackers => {
+            commit = Some("Attack");
+            empty = Some("No attacks");
+            ("Combat", "Choose attackers and defenders".into())
+        }
+        Blockers => {
+            commit = Some("Block");
+            empty = Some("No blocks");
+            ("Combat", "Choose blockers and attackers".into())
+        }
+        AttackDestination => {
+            verb = Some("Attack");
+            (
+                "Entering attacker",
+                if object.is_some() {
+                    "Choose what it attacks"
+                } else {
+                    "Choose what the token attacks"
+                }
+                .into(),
+            )
+        }
+        CombatDamage { source, .. } => {
+            commit = Some("Assign");
+            let prompt = match &d.shape {
+                Shape::Distribute { total, gates, .. } => {
+                    name = Some(object_candidate_text(txn, viewer, source));
+                    let kind = if gates.is_empty() {
+                        "combat"
+                    } else {
+                        "trample"
+                    };
+                    format!("Assign {total} {kind} damage")
+                }
+                _ => "Assign combat damage by source".into(),
+            };
+            ("Combat", prompt)
+        }
+        Discard | ResolveDiscard => {
+            commit = Some("Discard");
+            if matches!(d.reason, Discard) {
+                let hand = txn.action_hand(viewer).len();
+                name = Some(format!(
+                    "Hand {hand} · Discard to {}",
+                    hand.saturating_sub(n as usize)
+                ));
+            }
+            ("Discard", counted("Discard", n, "card"))
+        }
+        OrderTriggers => {
+            commit = Some("Stack");
+            direction = Some(OrderDirection::ResolvesLastFirst);
+            ("Triggers", "Top trigger resolves first".into())
+        }
+        OrderCosts => {
+            direction = Some(OrderDirection::PaidFirst);
+            ("Costs", "Choose payment order".into())
+        }
+        OrderLibraryTop => {
+            direction = Some(OrderDirection::TopFirst);
+            commit = Some("Put back");
+            ("Library", format!("Put {n} back · first ends on top"))
+        }
+        OrderLibraryBottom => {
+            direction = Some(OrderDirection::BottomGroupTopFirst);
+            commit = Some("Set order");
+            ("Library", "Order bottom · first above the rest".into())
+        }
+        LibraryPartition { destination } => {
+            empty = Some("Keep all");
+            match destination {
+                LibraryPartitionDestination::Bottom => {
+                    commit = Some("Bottom");
+                    ("Library", "Pick cards to put on the bottom".into())
+                }
+                LibraryPartitionDestination::Graveyard => {
+                    commit = Some("To graveyard");
+                    ("Library", "Pick cards for the graveyard".into())
+                }
+            }
+        }
+        SearchLibrary => {
+            commit = Some("Find");
+            empty = Some("Find nothing");
+            let noun = if let Some(Verb::Search { search, .. }) = node.and_then(Node::verb) {
+                let to = offers::destination(&search.to);
+                ctx.detail = Some(
+                    offers::reveal_types(&search.filter)
+                        .map_or_else(|| to.into(), |types| format!("{types} · {to}")),
+                );
+                offers::noun(&search.filter, "card")
+            } else {
+                "card"
+            };
+            (
+                "Library",
+                if n == 0 {
+                    "No matching cards".into()
+                } else {
+                    counted(if min == n { "Find" } else { "Find up to" }, n, noun)
+                },
+            )
+        }
+        SearchSplitBattlefield => {
+            verb = Some("Put into play");
+            ctx.detail = Some("Put the other land into your hand.".into());
+            ("Library", "Which land enters tapped?".into())
+        }
+        Targets { specs } => {
+            empty = Some("No targets");
+            commit = Some("Set targets");
+            verb = Some("Target");
+            let prompt = if one.is_some_and(|s| s.subject.is_some()) {
+                if matches!(
+                    txn.program().ok().and_then(|p| p.per_player_targets()),
+                    Some(mtg_contracts::kir::PlayerExpr::OpponentsOf { .. })
+                ) {
+                    "Up to 1 per opponent"
+                } else {
+                    "Up to 1 per player"
+                }
+                .into()
+            } else if slots.len() > 1 {
+                "Choose targets".into()
+            } else if min != n {
+                counted("Choose up to", n, "target")
+            } else if n == 1
+                && specs
+                    .first()
+                    .is_some_and(|s| s.domain == TargetDomain::OpponentPlayer)
+            {
+                "Choose an opponent".into()
+            } else if n == 1 {
+                "Choose a target".into()
+            } else {
+                counted("Choose", n, "target")
+            };
+            ("Targets", prompt)
+        }
+        EntryAttachment => {
+            verb = Some("Attach to");
+            let spec = object
+                .and_then(|id| txn.copiable_definition(id).ok())
+                .and_then(|def| def.spell.as_ref())
+                .and_then(|s| s.targets.first());
+            let prompt = match spec {
+                Some(s) if s.domain == TargetDomain::AnyPlayer => "Attach to a player",
+                Some(s)
+                    if s.filter
+                        .as_ref()
+                        .is_some_and(PermanentFilter::requires_creature) =>
+                {
+                    "Attach to a creature"
+                }
+                _ => "Choose what to attach to",
+            };
+            ("Aura", prompt.into())
+        }
+        OptionalEffect | OptionalResolution { .. } => {
+            let prompt = offers::optional(txn, d, ctx, node, object);
+            ("Choice", prompt)
+        }
+        Sacrifice | ForcedSacrifice { .. } | SacrificeCost => {
+            let filter = match node {
+                Some(Node::Do(Verb::Sacrifice {
+                    what: SetExpr::Matching { filter, .. },
+                    ..
+                })) => Some(filter.clone()),
+                Some(Node::IfPays { payment, .. }) => {
+                    payment.chosen_object().map(|c| c.filter.clone())
+                }
+                _ if matches!(frame, Frame::SacrificeCost { .. }) => txn
+                    .top()
+                    .ok()
+                    .and_then(|e| txn.invocation_sacrifice(e))
+                    .map(|t| t.0),
+                _ => None,
+            };
+            commit = Some("Sacrifice");
+            (
+                "Sacrifice",
+                counted(
+                    "Sacrifice",
+                    n,
+                    filter
+                        .as_ref()
+                        .map_or("permanent", |p| offers::noun(p, "permanent")),
+                ),
+            )
+        }
+        ResolveEntityChoice if matches!(frame, Frame::ResolutionChoice { .. }) => {
+            commit = Some("Set targets");
+            verb = Some("Retarget");
+            empty = Some("Keep target");
+            let change = matches!(
+                node,
+                Some(Node::Do(Verb::RetargetStackObject {
+                    mode: mtg_contracts::kir::RetargetMode::ChangeAll,
+                    ..
+                }))
+            );
+            (
+                "Targets",
+                if change {
+                    "Change the target"
+                } else if slots.len() == 1 {
+                    "Choose a new target"
+                } else {
+                    "Choose new targets"
+                }
+                .into(),
+            )
+        }
+        ResolveObjectChoice | ResolveEntityChoice | ResolveCardChoice | ChooseInspected => {
+            let (prompt, action, none) =
+                offers::selection(node, matches!(d.reason, ChooseInspected), n);
+            commit = Some(action);
+            empty = Some(none);
+            ("Selection", prompt.into())
+        }
+        ChooseValue { kind } => {
+            if matches!(kind, ValueKind::Vote) {
+                for label in &mut ctx.candidates {
+                    label.text = title(&label.text);
+                }
+            }
+            let prompt = match kind {
+                ValueKind::CounterKind => "Choose a counter kind",
+                ValueKind::CreatureType => "Choose a creature type",
+                ValueKind::CardType => "Choose a card type",
+                ValueKind::Colors if n > 1 => {
+                    commit = Some("Set colours");
+                    "Choose colours"
+                }
+                ValueKind::Colors => "Choose a colour",
+                ValueKind::Instruction => "Choose an outcome",
+                ValueKind::Vote => "Vote for an outcome",
+            };
+            ("Choice", prompt.into())
+        }
+        Replacement { .. } => {
+            let (prompt, action) = offers::replacement(frame);
+            verb = Some(action);
+            empty = Some("Don't copy");
+            ("Replacement", prompt.into())
+        }
+        AdditionalCosts => {
+            let alternate = txn
+                .top()
+                .ok()
+                .and_then(|e| txn.offered_alternative_cost(e).ok()?)
+                .is_some();
+            commit = Some("Set costs");
+            empty = Some(if alternate {
+                "Cast normally"
+            } else {
+                "No extras"
+            });
+            (
+                "Costs",
+                if alternate {
+                    "How will you cast it?"
+                } else {
+                    "Choose additional costs"
+                }
+                .into(),
+            )
+        }
+        ChooseModes => {
+            let mut counts = d.candidates.iter().filter_map(|c| match c {
+                Candidate::Modes { chosen_modes, .. } => Some(chosen_modes.len() as u32),
+                _ => None,
+            });
+            let prompt = match counts.next() {
+                Some(n) if n > 0 && counts.all(|m| m == n) => counted("Choose", n, "mode"),
+                _ => "Choose modes".into(),
+            };
+            ("Modes", prompt)
+        }
+        Divide => {
+            commit = Some("Divide");
+            ("Targets", "Divide among targets".into())
+        }
+        AnnounceX => {
+            commit = Some("Set X");
+            ("Cost", "Choose X".into())
+        }
+        CounterRemovalCost { counter, .. } => {
+            commit = Some("Set amount");
+            ("Cost", format!("Remove {} counters", counter_name(counter)))
+        }
+        ChosenObjectCost { action } => {
+            verb = match action {
+                CostChoiceAction::Tap => Some("Tap"),
+                CostChoiceAction::Exile { .. } => Some("Exile"),
+                _ => None,
+            };
+            let (prompt, action, none) = offers::chosen(txn, action);
+            commit = Some(action);
+            empty = Some(none);
+            ("Cost", prompt)
+        }
+        ManaCostChoices => {
+            commit = Some("Set cost");
+            ("Cost", "Choose how to pay".into())
+        }
+        ManaAbility { .. } => {
+            offers::mana_abilities(txn, d, ctx);
+            ("Mana", "Choose a mana ability".into())
+        }
+        ManaColor { .. } => match &d.shape {
+            Shape::Distribute { total, .. } => {
+                commit = Some("Add mana");
+                ("Mana", format!("Split {total} mana"))
+            }
+            _ => ("Mana", "Choose mana to add".into()),
+        },
+        Mana { .. } => {
+            let prompt = match frame {
+                Frame::DeclarationPayment { .. } if txn.state.rules.active == Some(viewer) => {
+                    "Pay the attack cost"
+                }
+                Frame::DeclarationPayment { .. } => "Pay the block cost",
+                Frame::SpecialAction { .. } => "Fund this special action",
+                Frame::ResolutionPayment { .. } => "Pay the resolution cost",
+                Frame::Mana { cast } if cast.origin.is_spell() => "Produce mana for this spell",
+                _ => "Fund this ability",
+            };
+            ("Payment", prompt.into())
+        }
+        SpendMana { .. } => {
+            commit = Some("Pay");
+            ("Payment", "Choose mana to spend".into())
+        }
+    };
+
+    ctx.name = name.unwrap_or_else(|| heading.into());
+    ctx.prompt = if prompt.chars().count() <= 36 {
+        prompt
+    } else {
+        ctx.detail = Some(prompt);
+        match &d.reason {
+            CounterRemovalCost { .. } => "How many counters to remove?",
+            CombatDamage { .. } => "Assign combat damage",
+            UntapStep { .. } => "Choose the next untap",
+            ChosenObjectCost { .. } => "Choose what pays the cost",
+            OptionalEffect => "Choose whether to pay",
+            _ => "Choose cards",
+        }
+        .into()
+    };
+    debug_assert!(!ctx.prompt.is_empty() && ctx.prompt.chars().count() <= 36);
+    ctx.direction = direction;
+    if d.cancel {
+        let cast = txn
+            .underlying_mana_frame(frame)
+            .ok()
+            .and_then(Frame::announcement);
+        ctx.cancel = Some(
+            match cast {
+                Some(cast) if cast.origin.is_spell() => "Cancel cast",
+                Some(_) => "Cancel ability",
+                None => "Cancel mana",
+            }
+            .into(),
+        );
+    }
+    let empty_answer = match &d.shape {
+        Shape::Pick { .. } if empty.is_some() => Some(Answer::Pick {
+            picks: vec![vec![]; slots.len()],
+        }),
+        Shape::Order { min: 0, .. } => {
+            empty = Some("Keep order");
+            Some(Answer::Order { order: vec![] })
+        }
+        _ => None,
+    };
+    if empty_answer.is_some_and(|answer| d.check(&answer).is_ok()) {
+        ctx.empty = empty.map(String::from);
+    }
+    if let Some(action) = verb.or(commit) {
+        for (i, (c, label)) in d.candidates.iter().zip(&mut ctx.candidates).enumerate() {
+            if Some(i as u32) != subject
+                && matches!(
+                    c,
+                    Candidate::Object { .. } | Candidate::Player { .. } | Candidate::Stack { .. }
+                )
+            {
+                let role = slots
+                    .iter()
+                    .find(|s| s.subject == Some(i as u32))
+                    .map(|s| s.role);
+                label.verb = Some(
+                    match role {
+                        Some(SlotRole::AttackWith) => "Attack with",
+                        Some(SlotRole::BlockWith) => "Block with",
+                        _ => action,
+                    }
+                    .into(),
+                );
+            }
+        }
+    }
+    // One target per player and coloured convoke costs are pairings even
+    // when only one subject remains. A choice about a card is still direct.
+    let pairing = one.is_some_and(|s| s.subject.is_some())
+        && !subject.is_some_and(|i| matches!(d.candidates[i as usize], Candidate::Object { .. }));
+    if slots.len() != 1 || n > 1 || pairing {
+        ctx.submit = commit.map(String::from);
+    }
+    debug_assert!(ctx.candidates.iter().all(|c| !c.text.is_empty()));
+    distinguish(txn, d, &mut ctx.candidates);
+    if slots.len() > 1
+        || one.is_some_and(|s| {
+            matches!(
+                s.role,
+                SlotRole::Target { .. } | SlotRole::HybridSymbol { .. }
+            ) || s.subject.is_some() && matches!(d.reason, ChosenObjectCost { .. })
+        })
+    {
+        ctx.slots = slot_labels(d, slots, &ctx.candidates);
+    }
+}

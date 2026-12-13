@@ -27,6 +27,9 @@ function sameIdentity(binding: ReadBinding, value: SeatResume): void {
 function checkObservation(binding: ReadBinding, observation: Observation): void {
   if (observation.view.viewer !== binding.viewer
     || (observation.decision !== null && observation.decision.player !== binding.viewer)) throw new SessionFailure('incompatible');
+  const { decision, decision_context: context } = observation;
+  if (decision && (!context?.name || !context.prompt || (context.candidates?.length ?? 0) !== decision.candidates.length
+    || !!decision.cancel !== !!context.cancel)) throw new SessionFailure('unavailable');
 }
 
 /** A resume is installed atomically. Pending/lifecycle-only reads cannot erase a

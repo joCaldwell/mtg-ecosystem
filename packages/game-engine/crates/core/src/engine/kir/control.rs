@@ -338,6 +338,13 @@ where
 }
 
 impl Task {
+    pub(in crate::engine) fn scalar_payment(&self) -> Option<&Quantity> {
+        match &self.stage {
+            Stage::Ask(AskKind::ScalarPayment { amount, .. }) => Some(amount),
+            _ => None,
+        }
+    }
+
     fn participant(&self, txn: &RulesTxn) -> Result<ActionBinding, String> {
         let (
             Node::Perform {
@@ -782,6 +789,13 @@ fn instruction_option_label(txn: &RulesTxn, index: u8) -> Option<String> {
         ChoiceDomain::Words { words } => return words.get(usize::from(index)).cloned(),
         _ => return None,
     };
+    if let Some(Verb::Move { to, .. }) = options.get(usize::from(index))?.verb() {
+        match to {
+            mtg_contracts::kir::Destination::OwnerLibraryTop => return Some("Top".into()),
+            mtg_contracts::kir::Destination::OwnerLibraryBottom => return Some("Bottom".into()),
+            _ => {}
+        }
+    }
     let values = options
         .iter()
         .map(|option| serde_json::to_value(option.verb()?).ok())
