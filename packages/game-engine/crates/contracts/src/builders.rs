@@ -259,6 +259,7 @@ impl kir::Node {
             event,
             capture_from: None,
             capture_event_object: None,
+            capture_target: None,
             program: Box::new(body),
         }
     }
@@ -286,6 +287,7 @@ impl kir::Node {
             ),
             capture_from: None,
             capture_event_object: None,
+            capture_target: None,
             program: Box::new(body),
         }
     }

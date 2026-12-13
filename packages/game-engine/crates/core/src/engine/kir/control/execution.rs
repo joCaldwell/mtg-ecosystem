@@ -317,6 +317,7 @@ fn validate_kernel_task(txn: &RulesTxn, task: &Task, depth: usize) -> Result<(),
             Stage::Ask(AskKind::Optional { chooser }),
             Node::Optional {
                 chooser: named,
+                up_to: false,
                 node: child,
             },
         ) => {
@@ -378,11 +379,28 @@ fn validate_kernel_task(txn: &RulesTxn, task: &Task, depth: usize) -> Result<(),
             Stage::Ask(AskKind::OptionalDraws { remaining, choices }),
             Node::Optional {
                 chooser: named,
+                up_to,
                 node,
             },
-        ) if named.is_group()
+        ) if (named.is_group() || *up_to)
             && matches!(node.verb(), Some(Verb::Draw { player, .. }) if player == named) =>
         {
+            // CR 107.1c: a count from 0 to N, or all or none of the draw.
+            let most = txn.optional_draw_count(task)?;
+            if choices.iter().any(|(_, count)| {
+                count.is_negative()
+                    || *count > most
+                    || (!*up_to && *count != Quantity::zero() && *count != most)
+            }) {
+                return Err("invalid optional draw count".into());
+            }
+            if !named.is_group() {
+                return if remaining.len() == 1 && choices.is_empty() {
+                    Ok(())
+                } else {
+                    Err("invalid optional draw chooser".into())
+                };
+            }
             let controller = txn.entry(root.stack_id)?.controller;
             let mut ordered = choices
                 .iter()
@@ -1014,17 +1032,35 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
     }
     if let Some(player) = task.chooser() {
         let offered = txn.is_live(player) && txn.still_offered(&task)?;
+        // CR 107.1c: an "up to N" draw answers its count; every other ask
+        // accepts or declines.
+        let up_to = matches!(node, Node::Optional { up_to: true, .. });
+        let mut count = Quantity::zero();
         let perform = if offered {
             let input = txn
                 .rules_mut()
                 .pending
                 .take()
                 .ok_or("missing kernel decision")?;
-            input.flag(Flag::Accept)?
+            if up_to {
+                let Answer::Number { value } = &input.answer else {
+                    return Err("expected a draw count".into());
+                };
+                if value.is_negative() || *value > txn.optional_draw_count(&task)? {
+                    return Err("draw count out of range".into());
+                }
+                count = value.clone();
+                count > Quantity::zero()
+            } else {
+                input.flag(Flag::Accept)?
+            }
         } else {
             txn.rules_mut().pending = None;
             false
         };
+        if perform && !up_to {
+            count = txn.optional_draw_count(&task)?;
+        }
         match std::mem::take(&mut task.stage) {
             Stage::Ask(AskKind::Optional { .. }) => {
                 return txn.decide(task, &node, offered, perform);
@@ -1035,14 +1071,10 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
             }) => {
                 remaining.remove(0);
                 if offered {
-                    choices.push((player, perform));
+                    choices.push((player, count));
                 }
                 if remaining.is_empty() {
-                    let accepted = choices
-                        .into_iter()
-                        .filter_map(|(player, chose)| chose.then_some(player))
-                        .collect();
-                    return txn.perform_optional_draws(task.child(0), accepted);
+                    return txn.perform_optional_draws(task.child(0), choices, up_to);
                 }
                 task.stage = Stage::Ask(AskKind::OptionalDraws { remaining, choices });
                 txn.install_kernel(task);
@@ -1159,13 +1191,19 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
         }
         Node::Optional {
             chooser,
+            up_to,
             node: child,
         } => {
-            if chooser.is_group() {
+            if chooser.is_group() || *up_to {
                 if !txn.performable(&task, child)? {
                     return txn.return_kernel(task.resume);
                 }
-                let remaining = txn.control_players(&task, chooser)?;
+                let remaining = if chooser.is_group() {
+                    txn.control_players(&task, chooser)?
+                } else {
+                    // CR 800.4a: a departed chooser draws nothing.
+                    txn.chooser(&task, chooser)?.into_iter().collect()
+                };
                 if remaining.is_empty() {
                     return txn.return_kernel(task.resume);
                 }

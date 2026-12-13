@@ -2128,7 +2128,7 @@ impl Strategy<'_> {
         fn group_draw_amount(node: &kir::Node) -> Option<u32> {
             match node {
                 kir::Node::Seq(nodes) => nodes.iter().find_map(group_draw_amount),
-                kir::Node::Optional { chooser, node }
+                kir::Node::Optional { chooser, node, .. }
                     if matches!(chooser, kir::PlayerExpr::EachPlayer)
                         || chooser.is_opponents_of_you() =>
                 {

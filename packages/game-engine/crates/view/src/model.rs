@@ -321,9 +321,11 @@ pub enum Reason<S: Space> {
         previous: Vec<S::PreviousCommanderChoice>,
     },
     OptionalEffect,
-    /// CR 101.4b: public choices already made for this same instruction.
+    /// CR 101.4b: public choices already made for this same instruction,
+    /// as the number of cards each player chose to draw. An "up to N" draw
+    /// asks a number from 0 to N; any other asks Accept or Decline.
     OptionalResolution {
-        previous: Vec<(PlayerId, bool)>,
+        previous: Vec<(PlayerId, Quantity)>,
     },
     /// The destination of an attack. The shape identifies the legal players and permanents.
     AttackDestination,

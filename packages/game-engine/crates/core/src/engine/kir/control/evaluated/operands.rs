@@ -1982,6 +1982,7 @@ fn evaluate_step(txn: &mut RulesTxn, task: Task, verb: &Verb, block: u32) -> Res
                 }],
                 at: 0,
                 total,
+                chosen: Vec::new(),
                 settled_counts: vec![None],
                 result: StepResult {
                     amount: Some(Quantity::zero()),
@@ -2134,7 +2135,9 @@ fn evaluate_step(txn: &mut RulesTxn, task: Task, verb: &Verb, block: u32) -> Res
                 }],
             )
         }
-        Distribution::EachSequential => txn.begin_draw_sequence(task, players, amount, result),
+        Distribution::EachSequential => {
+            txn.begin_draw_sequence(task, players, amount, Vec::new(), result)
+        }
         Distribution::EachSimultaneous => {
             let changes = players
                 .into_iter()

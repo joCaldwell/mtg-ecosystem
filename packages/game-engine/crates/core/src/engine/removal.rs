@@ -180,15 +180,13 @@ impl RulesTxn {
 }
 
 fn tracks_stack_target_facts(domain: &TargetDomain) -> bool {
-    domain.stack_allows(mtg_contracts::StackTargetClass::Spell)
+    matches!(domain, TargetDomain::Stack { .. })
 }
 fn tracks_target_slot(domain: &TargetDomain) -> bool {
-    RulesTxn::tracks_stack_target_facts(domain)
+    domain.records_controller()
         || matches!(
             domain,
-            TargetDomain::BattlefieldPermanent
-                | TargetDomain::ControlledBattlefieldPermanent
-                | TargetDomain::GraveyardCard { .. }
+            TargetDomain::GraveyardCard { .. }
                 | TargetDomain::OwnGraveyardCard
                 | TargetDomain::OwnGraveyardCreatureCard
         )

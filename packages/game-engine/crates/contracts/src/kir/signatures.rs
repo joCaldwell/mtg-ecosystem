@@ -73,6 +73,7 @@ impl OperandClass {
             Ref::Source => Self::Source,
             Ref::Grantor => Self::Grantor,
             Ref::AttachedTo => Self::Attached,
+            // CR 603.7c: the delayed ability's capture, as `SetExpr::Captured`.
             Ref::Controller { .. } => Self::Controller,
             Ref::ActivePlayer | Ref::Recipient | Ref::PickPlayer => return None,
             Ref::Target { .. } => Self::Target,
@@ -1438,7 +1439,11 @@ pub fn move_result_zone(to: &Destination) -> Option<ResultZone> {
 pub fn performed_producer(node: &Node) -> Result<&Verb, PerformedRejection> {
     let verb = match node {
         Node::Do(verb) => verb,
-        Node::Optional { chooser, node } => {
+        Node::Optional {
+            chooser,
+            up_to: false,
+            node,
+        } => {
             let Node::Do(verb) = node.as_ref() else {
                 return Err(PerformedRejection::Producer);
             };

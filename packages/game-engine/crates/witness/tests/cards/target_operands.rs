@@ -216,3 +216,35 @@ fn independent_target_domains() {
         ),
     ]);
 }
+
+// CR 608.2h, 603.7c, 107.1c: a countered spell's controller, a delayed
+// destroy of the captured target, and each player's own "up to N" draw.
+#[test]
+fn departed_targets_and_chosen_counts() {
+    mtg_witness::run_cases(&[
+        (
+            "the countered enchantment's controller gets the Bird",
+            &[
+                record!("8ddfc283-c9b4-41a5-af88-cf0068e986cc"),
+                record!("88cf4c1a-5863-45fc-b76d-7ad33b175b2b"),
+            ],
+            "0H Burgeoning; 1H Swan Song; 0B Forest; 1B Island",
+            "cast 0; pay 2; pass; cast 1; t s0; pay 3; settle",
+            "zone 0=G0; zone 1=G1; tok 0=1; tok 1=0",
+        ),
+        (
+            "the captured creature is destroyed at the next end step",
+            &[record!("710a51e1-a305-49b5-a429-0ff1a10244fa")],
+            "0B Mogg Cannon; 0B Grizzly Bears",
+            "use 0 t=1; settle; chk pt 1=3/2; recover; to End; settle",
+            "zone 1=G0",
+        ),
+        (
+            "each other player draws the count they chose",
+            &[record!("8ccb3bca-73da-450d-a9d0-61d3e2bd05a5")],
+            "0H Indentured Djinn; 0B Island*3; libs Island*6",
+            "play 0 pay=1..=3; choice; chk reason=1:OptionalResolution; recover; num 3; num 0; num 1; settle",
+            "hand 1=3; hand 2=0; hand 3=1",
+        ),
+    ]);
+}

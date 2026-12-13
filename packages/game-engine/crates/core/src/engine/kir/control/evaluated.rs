@@ -146,6 +146,11 @@ pub(super) enum StepProgress {
         players: Vec<PlayerDrawAttempts>,
         at: usize,
         total: Quantity,
+        /// CR 107.1c: each player's own count of an "up to N" draw, in
+        /// `players` order, each from 1 to `total`; empty when each player
+        /// draws `total`.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        chosen: Vec<Quantity>,
         settled_counts: Vec<Option<DrawProgress>>,
         result: StepResult,
         last: Option<InstructionOutcome>,
