@@ -221,7 +221,23 @@ fn distinguish(txn: &RulesTxn, d: &Decision<Viewer>, labels: &mut [CandidateLabe
     }
 }
 
-pub(super) fn describe(txn: &RulesTxn, d: &Decision<Viewer>, ctx: &mut DecisionContext) {
+/// Direct picks and individual mana actions need no separate confirmation.
+fn needs_commit(shape: &Shape, pairing: bool) -> bool {
+    match shape {
+        Shape::Pick { slots, .. } => pairing || !matches!(slots.as_slice(), [s] if s.max <= 1),
+        Shape::Pay { step, .. } => matches!(step, PayStep::Spend { .. }),
+        Shape::Number { .. }
+        | Shape::Order { .. }
+        | Shape::Distribute { .. }
+        | Shape::CombatDistribute { .. } => true,
+    }
+}
+
+pub(super) fn describe(
+    txn: &RulesTxn,
+    d: &Decision<Viewer>,
+    ctx: &mut DecisionContext,
+) -> Result<(), QueryRejection> {
     use Reason::*;
     let viewer = d.player;
     let frame = &txn.state.rules.frame;
@@ -252,6 +268,7 @@ pub(super) fn describe(txn: &RulesTxn, d: &Decision<Viewer>, ctx: &mut DecisionC
     let mut name = object
         .and_then(|_| subject.map(|i| ctx.candidates[i as usize].text.clone()))
         .or_else(|| source_name(txn, viewer, ctx));
+    let optional_yes;
     let mut commit = None;
     let mut empty = None;
     let mut verb = None;
@@ -517,7 +534,11 @@ pub(super) fn describe(txn: &RulesTxn, d: &Decision<Viewer>, ctx: &mut DecisionC
             ("Aura", prompt.into())
         }
         OptionalEffect | OptionalResolution { .. } => {
-            let prompt = offers::optional(txn, d, ctx, node, object);
+            let (prompt, yes) = offers::optional(txn, d, ctx, node, object);
+            if matches!(d.shape, Shape::Number { .. }) {
+                optional_yes = yes;
+                commit = Some(optional_yes.as_str());
+            }
             ("Choice", prompt)
         }
         Sacrifice | ForcedSacrifice { .. } | SacrificeCost => {
@@ -782,8 +803,11 @@ pub(super) fn describe(txn: &RulesTxn, d: &Decision<Viewer>, ctx: &mut DecisionC
     // when only one subject remains. A choice about a card is still direct.
     let pairing = one.is_some_and(|s| s.subject.is_some())
         && !subject.is_some_and(|i| matches!(d.candidates[i as usize], Candidate::Object { .. }));
-    if slots.len() != 1 || n > 1 || pairing {
-        ctx.submit = commit.map(String::from);
+    if needs_commit(&d.shape, pairing) {
+        let label = commit
+            .filter(|word| !word.trim().is_empty())
+            .ok_or(QueryRejection::Invariant)?;
+        ctx.submit = Some(label.into());
     }
     debug_assert!(ctx.candidates.iter().all(|c| !c.text.is_empty()));
     distinguish(txn, d, &mut ctx.candidates);
@@ -801,4 +825,5 @@ pub(super) fn describe(txn: &RulesTxn, d: &Decision<Viewer>, ctx: &mut DecisionC
             events::originals(txn, d, slots, ctx);
         }
     }
+    Ok(())
 }
