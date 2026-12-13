@@ -1,7 +1,7 @@
 //! CR 118.3, 601.2f–h, 602.2b, 605.3: terms of a cost.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 
-use super::{Color, FunctioningZone, ManaCost, Quantity, RemoveCounterCost};
+use super::{FunctioningZone, ManaCost, Quantity, RemoveCounterCost};
 use crate::kir::{CounterKind, PlayerCounterKind, Pred, cost_characteristic_predicate};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -240,10 +240,7 @@ impl ActivationCost {
         let mut seen = [false; 9];
         for term in &self.0 {
             let (slot, valid) = match term {
-                CostTerm::Mana { cost } => (
-                    0,
-                    !cost.generic.is_negative() && !cost.colored.contains(&Color::C),
-                ),
+                CostTerm::Mana { cost } => (0, !cost.generic.is_negative()),
                 CostTerm::TapSource => (1, battlefield),
                 CostTerm::Object {
                     cost: ObjectCost::Source { action },
