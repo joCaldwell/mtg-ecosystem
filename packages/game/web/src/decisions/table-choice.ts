@@ -168,13 +168,9 @@ export interface CardOffer {
   readonly mana: boolean;
 }
 
-/** What a card's options say before it is clicked. `quiet` when, while
- * holding priority, every option on it activates a mana ability: core
- * offers those as their own `activate_mana` action (CR 605.1a, 605.3a),
- * apart from `activate_ability`, so a land that only taps for mana does
- * not glow, while one with any other action does. A click still activates
- * it. `offers` lists each distinct action candidate (a cast, a play, an
- * ability), mana abilities last; a target or other choice lists none. */
+/** During priority, a mana ability or a cast short on mana stays clickable
+ * without a glow. Any other action keeps the card lit. Mana abilities come
+ * last in the preview (CR 605.1a, 605.3a). */
 export function cardOffers(request: Decision, options: readonly TableOption[]): { quiet: boolean; offers: CardOffer[] } {
   const action = (option: TableOption) => {
     const c = request.candidates[option.index];
@@ -187,7 +183,9 @@ export function cardOffers(request: Decision, options: readonly TableOption[]): 
     seen.add(option.index);
     return [{ label: optionText(option), mana: kind === 'activate_mana' }];
   });
-  return { quiet: request.reason.reason === 'priority' && options.length > 0 && options.every((option) => action(option) === 'activate_mana'),
+  const short = request.mana_hint?.kind === 'short_casts' ? request.mana_hint.candidates : [];
+  return { quiet: request.reason.reason === 'priority' && options.length > 0 &&
+      options.every(option => action(option) === 'activate_mana' || short.includes(option.index)),
     offers: [...offers.filter((offer) => !offer.mana), ...offers.filter((offer) => offer.mana)] };
 }
 

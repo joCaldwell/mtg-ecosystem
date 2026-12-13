@@ -29159,6 +29159,17 @@
             },
             "type": "array"
           },
+          "mana_hint": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/ManaHint"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Presentation only. Never removes an announcement or changes a legal answer."
+          },
           "player": {
             "format": "uint8",
             "maximum": 255,
@@ -32643,6 +32654,85 @@
             },
             "required": [
               "effect"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "ManaHint": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "candidates": {
+                "items": {
+                  "format": "uint32",
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              "kind": {
+                "const": "short_casts",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "candidates"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "insufficient",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "convoke",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "improvise",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "delve",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
             ],
             "type": "object"
           }
@@ -49041,6 +49131,17 @@
             },
             "type": "array"
           },
+          "mana_hint": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/ManaHint"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Presentation only. Never removes an announcement or changes a legal answer."
+          },
           "player": {
             "format": "uint8",
             "maximum": 255,
@@ -52525,6 +52626,85 @@
             },
             "required": [
               "effect"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "ManaHint": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "candidates": {
+                "items": {
+                  "format": "uint32",
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              "kind": {
+                "const": "short_casts",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "candidates"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "insufficient",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "convoke",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "improvise",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "delve",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
             ],
             "type": "object"
           }

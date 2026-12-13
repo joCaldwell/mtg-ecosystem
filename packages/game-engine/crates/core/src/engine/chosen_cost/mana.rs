@@ -384,3 +384,60 @@ fn chosen_funding_options(
     }
     Ok(Some(options))
 }
+
+/// Optimistic totals for display only. Count each source once toward the
+/// total but give it every colour it could make. A priced chain or an
+/// interfering effect leaves the hint unknown, just like chosen funding.
+pub(in crate::engine) fn mana_ceiling(
+    txn: &RulesTxn,
+    player: PlayerId,
+) -> Option<(usize, [usize; 6])> {
+    if funding_has_interference(txn).ok()? {
+        return None;
+    }
+    let account = &txn.state.rules.players[player.0 as usize];
+    let mut total = 0usize;
+    let mut colors = [0usize; 6];
+    for (color, amount) in account.mana.iter().chain(
+        account
+            .restricted_mana
+            .iter()
+            .map(|u| (&u.color, &u.amount)),
+    ) {
+        total = total.checked_add(amount.to_usize()?)?;
+        colors[*color as usize] += amount.to_usize()?;
+    }
+    let mut priced = Vec::new();
+    for object in txn
+        .state
+        .rules
+        .objects
+        .values()
+        .filter(|o| o.present_on_battlefield() && o.controller == player)
+    {
+        let options = chosen_funding_options(txn, player, object.id, None, &mut priced).ok()??;
+        if !priced.is_empty() {
+            return None;
+        }
+        let mut best = 0;
+        let mut per_color = [0; 6];
+        for option in options {
+            let mut count = 0usize;
+            let mut units = [0; 6];
+            for (color, amount) in option.units {
+                let amount = amount.to_usize()?;
+                count = count.checked_add(amount)?;
+                units[color as usize] += amount;
+            }
+            best = best.max(count);
+            for (max, n) in per_color.iter_mut().zip(units) {
+                *max = n.max(*max);
+            }
+        }
+        total = total.checked_add(best)?;
+        for (available, n) in colors.iter_mut().zip(per_color) {
+            *available += n;
+        }
+    }
+    Some((total, colors))
+}
