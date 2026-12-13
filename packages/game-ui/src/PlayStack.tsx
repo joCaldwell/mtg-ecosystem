@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type 
 import { usePlay } from './play-context.ts';
 import { useDrop } from './play-drop.tsx';
 import { decodeHandles, type PlayCard, type PlayStackTarget, type PlayZone } from './play-model.ts';
-import { PlayCardView } from './PlayCard.tsx';
+import { ART_RETRY_MS, PlayCardView, PlayFaceView } from './PlayCard.tsx';
 import { PlayEffectArt } from './PlayEffects.tsx';
 import { FIT } from './play-fit.ts';
 import { chipSpan, grow, LANE, riseAt, RING, TAG_DROP, toBox, toSeat, toStackObject, type Box } from './play-arrows.ts';
@@ -89,9 +89,11 @@ export function PlayStack({ zone, order, action, dots, onPoint }: {
   const cards = [...zone.cards].reverse();
   const top = cards[0];
   const rows = foldRows(cards.slice(1), cards.length >= FOLD_AT);
-  // Art that fails to load gives the top back its card face.
+  // Art that fails to load, asked again, gives the top back its card face;
+  // so does choosing text cards.
+  const play = usePlay();
   const [broken, setBroken] = useState<ReadonlySet<string>>(() => new Set());
-  const art = top?.face.art && !broken.has(top.face.art) ? top.face.art : null;
+  const art = !play.settings.textCards && top?.face.art && !broken.has(top.face.art) ? top.face.art : null;
   // Names only once full rows would push the section past its share.
   const [room, setRoom] = useState(Infinity);
   useLayoutEffect(() => {
@@ -136,7 +138,8 @@ export function PlayStack({ zone, order, action, dots, onPoint }: {
       <span className={styles.edge} aria-hidden="true" />
       <span className={styles.topCard}>
         <PlayCardView card={top} zone={zone.id} size={art ? 'banner' : 'stack'}
-          body={art ? <Banner card={top} art={art} onError={() => setBroken((set) => new Set(set).add(art))} /> : undefined} />
+          body={art ? <Banner key={art} card={top} art={art} onError={() => setBroken((set) => new Set(set).add(art))} />
+            : top.onStack?.ability ? <PlayFaceView face={top.face} textOnly /> : undefined} />
         {top.onStack?.outcome && <span className={styles.tag} data-outcome={top.onStack.outcome} role="status">{OUTCOME_WORDS[top.onStack.outcome]}</span>}
       </span>
       <TopFacts card={top} banner={!!art} />
@@ -169,10 +172,25 @@ function TopFacts({ card, banner }: { card: PlayCard; banner: boolean }) {
   </div>;
 }
 
+/** An image's load attempt and its error handler: a refused image is asked
+ * for again after ART_RETRY_MS, then `onFail`. Key the image by `attempt`. */
+function useRetry(onFail: () => void) {
+  const [attempt, setAttempt] = useState(0);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const error = () => {
+    const delay = ART_RETRY_MS[attempt];
+    if (delay === undefined) onFail();
+    else timer.current = setTimeout(() => setAttempt((n) => n + 1), delay);
+  };
+  return { attempt, error };
+}
+
 /** The top object's art crop, its kind and name on a frosted band. */
 function Banner({ card, art, onError }: { card: PlayCard; art: string; onError: () => void }) {
+  const retry = useRetry(onError);
   return <span className={styles.banner}>
-    <img className={styles.bannerArt} src={art} alt="" decoding="async" draggable={false} onError={onError} />
+    <img key={retry.attempt} className={styles.bannerArt} src={art} alt="" decoding="async" draggable={false} onError={retry.error} />
     <span className={styles.band}>
       {card.face.typeLine && <span className={styles.bandKind}>{card.face.typeLine}</span>}
       <b className={styles.bandName}>{stackName(card)}</b>
@@ -182,13 +200,15 @@ function Banner({ card, art, onError }: { card: PlayCard; art: string; onError: 
 
 function RowBody({ card, count }: { card: PlayCard; count: number }) {
   const ability = card.onStack?.ability;
-  // A crop that fails to load gives the row back the face's image.
+  // A crop that fails to load, asked again, gives the row back the face's image.
+  const play = usePlay();
   const [failed, setFailed] = useState(false);
-  const art = failed ? null : card.face.art;
+  const retry = useRetry(() => setFailed(true));
+  const art = failed || play.settings.textCards ? null : card.face.art;
   const name = count > 1 ? `${stackName(card)} · ${card.onStack?.copy ? 'copy ' : ''}×${count}` : stackName(card);
   return <span className={styles.row} style={seatStyle(card.onStack?.tone)}>
     <span className={styles.edge} aria-hidden="true" />
-    <PlayEffectArt image={art ?? card.face.image} onError={art ? () => setFailed(true) : undefined}
+    <PlayEffectArt key={art ? retry.attempt : 'face'} image={art ?? card.face.image} onError={art ? retry.error : undefined}
       className={`${styles.thumb}${ability ? ` ${styles.round}` : ''}${art ? ` ${styles.crop}` : ''}`} />
     <span className={styles.rowText}>
       <span className={styles.rowName}>{name}</span>

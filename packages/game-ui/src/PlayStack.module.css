@@ -113,7 +113,10 @@
 .thumb { flex: none; inline-size: 2.5rem; block-size: 1.75rem; aspect-ratio: auto; border-radius: .25rem; }
 .thumb.round { inline-size: 1.75rem; margin-inline: .375rem; border-radius: 999px; }
 .thumb.crop img { object-fit: cover; }
-.rows[data-compact] .thumb { display: none; }
+/* Names only: an ability keeps a small round mark, so it never reads as
+   its source's spell. */
+.rows[data-compact] .thumb:not(.round) { display: none; }
+.rows[data-compact] .thumb.round { inline-size: 1.25rem; block-size: 1.25rem; margin-inline: .25rem; }
 .rowText { display: grid; min-inline-size: 0; line-height: 1.2; }
 .rowName, .rowSub { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .rowName { font-size: var(--game-text-body); font-weight: 600; }

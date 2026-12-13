@@ -46,6 +46,13 @@ function faceImage(card: TableCard, face: number): string | null {
   return card.image_normal ?? card.image_small ?? null;
 }
 
+/** A face's art crop, beside its image as faceImage reads it. */
+function faceArt(card: TableCard, face: number): string | null {
+  const crop = card.image_art_crop ?? null;
+  if (face === 0 || card.image_back === null) return crop;
+  return card.image_back && crop?.includes("/front/") ? crop.replace("/front/", "/back/") : null;
+}
+
 /** What every player sees of a face-down permanent: a 2/2 creature with no
  * name, text or mana cost (CR 708.2a). */
 export const FACE_DOWN: PlayFace = { name: "Face-down", image: null, typeLine: "Creature", stats: "2/2" };
@@ -258,8 +265,9 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
       // On the stack it wears its controller's colour; you are seat 0.
       ...(zone === "stack" ? { onStack: { tone: obj.controller, controller: seatName(view, obj.controller), ...(obj.ability ? { ability: true } : {}) } } : {}),
     };
-    // On the stack, a front face's art crop is its banner (only the front has one).
-    const art = zone === "stack" && obj.face === 0 && !obj.face_down ? tc.image_art_crop ?? null : null;
+    // On the stack, its face's art crop is its banner: a two-sided card's back
+    // has its own, other faces share the front's.
+    const art = zone === "stack" && !obj.face_down ? faceArt(tc, obj.face) : null;
     // An ability on the stack shows its source's art and name, as live does.
     if (obj.ability) {
       const source = playFace(tc, obj.face), activated = obj.ability.kind === "activated";

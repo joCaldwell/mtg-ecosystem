@@ -89,7 +89,7 @@ const PRIVATE_GRID = new RegExp(`^/api/card-images/private/grid/(?:front|back)/$
 const OWN_ORIGIN_ROUTE = /^(?:\/(?!\.{1,2}(?:\/|$))[A-Za-z0-9._~-]+)+$/;
 export const isOwnOriginRoute = (route: string): boolean => OWN_ORIGIN_ROUTE.test(route);
 /** A routed face's art crop: the image store keeps one beside every grid image. */
-const artOf = (image: string | null | undefined): string | null =>
+export const artOf = (image: string | null | undefined): string | null =>
   image && PRIVATE_GRID.test(image) ? image.replace('/private/grid/', '/private/art/') : null;
 /** Every zone, log, effect and stack source shares the private namespace.
  * Native artifacts carry source facts, product token printings are already routed. */

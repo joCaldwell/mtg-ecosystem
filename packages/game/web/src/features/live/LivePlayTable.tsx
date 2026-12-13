@@ -17,7 +17,7 @@ import type { CommandSnapshot, DecisionIntent } from '../../session/command.ts';
 import { liveDecisionBinding, originalDecisionIntent, type LiveDecisionDraft } from '../../session/live-decision.ts';
 import { effectsPanel, effectsPanelAfter } from './effects-panel.ts';
 import { voteProgress, type LiveLogPanel } from '../../presentation/live-log.ts';
-import { decisionImage, seatTones, stackAliases, type LiveTableModel, type PrintedSource, type View } from '../../presentation/live-play.ts';
+import { artOf, decisionImage, seatTones, stackAliases, type LiveTableModel, type PrintedSource, type View } from '../../presentation/live-play.ts';
 import type { BeatSpeed } from '../../presentation/live-beats.ts';
 import type { TrailStep } from '../../session/read-state.ts';
 import { useStackBeats } from './use-stack-beats.ts';
@@ -243,7 +243,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       const source = option.object ? cardAt(option.object) : undefined, from = option.oracle ? printed.get(option.oracle) : undefined;
       const text = option.detail || option.label;
       return { id: `order:${option.index}`, face: { name: option.label,
-        image: decisionImage(source, from), typeLine: 'Triggered ability', text },
+        image: decisionImage(source, from), art: artOf(decisionImage(source, from)), typeLine: 'Triggered ability', text },
         onStack: { ability: true, tone: 0, controller: model.player.name, source: option.object, lines: [text] } };
     })),
     onChange: (ids: readonly string[]) => setTriggerOrder({ identity, order: ids.map((id) => Number(id.slice('order:'.length))) }),
@@ -1374,9 +1374,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     : { open: effectsShown, id: effectsId, title: 'Effects', bare: true, fill: true, onClose: () => { setEffectsOpen(false); releaseStack(); setHot(null); },
     content: <PlayEffects effects={effects} empty={stackHeld ? 'No ongoing effects' : undefined} active={lit?.id} seats={shown.opponents} onHover={(effect) => setHot(effect?.id ?? null)}
       onShow={(effect: PlayEffect) => { const board = effectBoard(shown, effect); if (board !== undefined) setFocus(board); }} /> };
-  // The table waits on another seat: its chip says so. While the viewer
-  // holds priority, the top of the stack is what Pass answers: it is ringed.
-  const ringed = canYield && !move ? topId : null;
+  // The table waits on another seat: its chip says so.
   const table = useMemo(() => {
     const base = focus && model.seatPiles.has(focus) ? { ...shown, piles: model.seatPiles.get(focus)! } : shown;
     const waits = acting === null || !base.opponents ? base
@@ -1387,9 +1385,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       return owed ? { ...seat, life: typeof seat.life === 'number' ? seat.life - owed : String(BigInt(seat.life) - BigInt(owed)) } : seat;
     };
     const held = beat.owed.size ? { ...waits, player: before(waits.player), ...(waits.opponents ? { opponents: waits.opponents.map(before) } : {}) } : waits;
-    if (beat.stack && held.stack) return { ...held, stack: { ...held.stack, cards: beat.stack } };
-    return ringed && held.stack ? { ...held, stack: { ...held.stack, cards: held.stack.cards.map((card) => card.id === ringed ? { ...card, current: true } : card) } } : held;
-  }, [shown, acting, ringed, focus, model.seatPiles, beat.stack, beat.owed]);
+    return beat.stack && held.stack ? { ...held, stack: { ...held.stack, cards: beat.stack } } : held;
+  }, [shown, acting, focus, model.seatPiles, beat.stack, beat.owed]);
   // One overlay at a time: the attack count beside its seat, else a pile's cards beside it.
   // The panel takes most of the board's height, its cards readable.
   const libraryHeight = Math.round(Math.min(520, Math.max(320, (typeof innerHeight === 'number' ? innerHeight : 800) * .5)));
