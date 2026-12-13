@@ -269,8 +269,10 @@ fn is_entry_effect_move(instruction: &Instruction) -> bool {
     matches!(
         instruction.verb(),
         Some(kir::Verb::Move {
+            what: kir::SetExpr::One {
+                object: kir::Ref::Source
+            },
             to: kir::Destination::BattlefieldWithEffects { .. },
-            ..
         })
     )
 }

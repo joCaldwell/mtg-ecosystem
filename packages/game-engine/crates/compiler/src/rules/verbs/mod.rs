@@ -1586,7 +1586,11 @@ pub(crate) fn append_spell_effects(
                 return Err(unsupported("bindings", "unconsumed count binding"));
             }
             let result_from = cx.result_from;
-            if let Some(from) = result_from {
+            if let Some(from) = result_from
+                && matches!(s, ast::Effect::ModifyCharacteristics(m) if m.stated_as.is_some())
+            {
+                continuous::on_entry(program, from, instruction, context)?;
+            } else if let Some(from) = result_from {
                 card_result::join_instructions(program, from, instruction);
                 crate::references::joined(from);
                 if let Some(Instruction::Kernel {

@@ -21,9 +21,9 @@ impl RulesTxn {
     pub(super) fn facts(
         &self,
         events: &[&ProposedEvent],
-        entries: EntryOverrides<'_>,
+        authority: BatchAuthority<'_>,
     ) -> Result<PreEventFacts, String> {
-        facts(self, events, entries)
+        facts(self, events, authority)
     }
 
     // CR 700.1: grouping is explicit. Ordinary trigger matching consumes the
@@ -251,7 +251,7 @@ fn exile_without_controller(
         destination: Zone::Exile,
     };
     let before_event = txn.pre_event();
-    let mut before = txn.facts(&[&proposed], &[])?;
+    let mut before = txn.facts(&[&proposed], BatchAuthority::Ordinary)?;
     before.control = authority;
     let batch_id = txn.state.rules.next_batch_id;
     txn.rules_mut().next_batch_id = batch_id.checked_add(1).ok_or("batch ID resource limit")?;
@@ -285,17 +285,23 @@ fn exile_without_controller(
 fn facts(
     txn: &RulesTxn,
     events: &[&ProposedEvent],
-    entries: EntryOverrides<'_>,
+    authority: BatchAuthority<'_>,
 ) -> Result<PreEventFacts, String> {
-    let mut damage_sources = vec![];
-    let effects_event = events.iter().any(|e| {
-        matches!(
-            e,
-            ProposedEvent::CreateEffect { .. }
-                | ProposedEvent::Damage { .. }
-                | ProposedEvent::CleanupEffects
-        )
+    let entries = authority.entry_overrides();
+    let entry_effect = events.iter().any(|event| {
+        matches!(event, ProposedEvent::Move { object, .. }
+        if authority.entry_effects(*object).characteristic_block.is_some())
     });
+    let mut damage_sources = vec![];
+    let effects_event = entry_effect
+        || events.iter().any(|e| {
+            matches!(
+                e,
+                ProposedEvent::CreateEffect { .. }
+                    | ProposedEvent::Damage { .. }
+                    | ProposedEvent::CleanupEffects
+            )
+        });
     let effects = if effects_event {
         txn.state.rules.effects.to_vec()
     } else {
@@ -332,6 +338,18 @@ fn facts(
     let mut commander_damage = BTreeSet::new();
     let mut libraries = BTreeSet::new();
     let mut stack = BTreeSet::new();
+    // A Move creating a continuous effect has the same origin footprint
+    // as CreateEffect. Its pre-event object is the predecessor. The
+    // successor first exists in the actual effect's footprint_objects.
+    if entry_effect {
+        let entry = txn.entry(txn.kernel_root()?.stack_id)?;
+        let source = entry.source_id()?;
+        if txn.current(source).is_ok() {
+            objects.insert(source);
+        }
+        players.insert(entry.controller);
+        stack.insert(entry.id);
+    }
     let mut explicit_attachments = BTreeSet::new();
     for event in events {
         if let Some((object, target)) = attachment_event(event, entries) {
@@ -861,6 +879,68 @@ fn commit_ordered_payment_batch(
     txn.commit_batch_inner(cause, group, &[], None, BoundBatch::Payment(payment))
 }
 
+/// CR 400.7, 608.2b, 611.2e: only the Move for this exact card can
+/// affect its successor. An immediate step still has its Resolve frame.
+/// A saved entry choice resumes at the same instruction via Kernel.
+fn entry_effects(
+    txn: &RulesTxn,
+    cause: &BatchCause,
+    events: &[&ProposedEvent],
+) -> Result<Option<(ObjectId, battlefield_entry::EntryEffects)>, String> {
+    use mtg_contracts::kir::{Destination, Ref, SetExpr};
+    let Some(ProposedEvent::Move {
+        object,
+        destination: Zone::Battlefield,
+    }) = events.last()
+    else {
+        return Ok(None);
+    };
+    let frame = match &txn.state.rules.frame {
+        Frame::Resolve { frame } => frame,
+        Frame::Kernel { task } if task.path().is_empty() => txn.kernel_root()?,
+        _ => return Ok(None),
+    };
+    let entry = txn.entry(frame.stack_id)?;
+    let Some(
+        kernel!(Move {
+        what: SetExpr::One { object: subject },
+        to: Destination::BattlefieldWithEffects { haste, exile_on_leave, changes },
+    } @ block),
+    ) = txn
+        .program_for(entry)?
+        .instructions
+        .get(frame.cursor as usize)
+    else {
+        return Ok(None);
+    };
+    if *cause != txn.instruction_cause(frame, *block)? {
+        return Err("unbound entry effects".into());
+    }
+    let from = txn.current(*object)?.zone;
+    match subject {
+        Ref::Source
+            if events.len() == 1
+                && entry.source_id()? == *object
+                && from
+                    == (Zone::Graveyard {
+                        owner: entry.controller,
+                    }) => {}
+        Ref::Target { slot }
+            if txn.bound_object_target(entry, *slot as usize) == Some(object)
+                && frame.legal_targets.get(*slot as usize) == Some(&true)
+                && matches!(from, Zone::Graveyard { .. }) => {}
+        _ => return Err("entry effects require the resolving move's card".into()),
+    }
+    Ok(Some((
+        *object,
+        battlefield_entry::EntryEffects {
+            haste: *haste,
+            exile_on_leave: *exile_on_leave,
+            characteristic_block: (!changes.is_empty()).then_some(*block),
+        },
+    )))
+}
+
 fn commit_batch_inner(
     txn: &mut RulesTxn,
     cause: BatchCause,
@@ -968,50 +1048,7 @@ fn commit_batch_inner(
         }
         _ => None,
     };
-    // CR 400.7, 611.2c, 614.1a: only the move that creates the
-    // antecedent's successor may give that incarnation entry effects.
-    let entry_effects = if let (
-        Frame::Resolve { frame },
-        [
-            ProposedEvent::Move {
-                object,
-                destination: Zone::Battlefield,
-            },
-        ],
-    ) = (&txn.state.rules.frame, events.as_slice())
-    {
-        use mtg_contracts::kir::{Destination, Ref, SetExpr};
-        let entry = txn.entry(frame.stack_id)?;
-        match txn
-            .program_for(entry)?
-            .instructions
-            .get(frame.cursor as usize)
-        {
-            Some(
-                kernel!(Move {
-                    what: SetExpr::One { object: Ref::Source },
-                    to: Destination::BattlefieldWithEffects { haste, exile_on_leave },
-                } @ block),
-            ) if entry.source_id()? == *object
-                && cause == txn.instruction_cause(frame, *block)?
-                && txn.current(*object)?.zone
-                    == (Zone::Graveyard {
-                        owner: entry.controller,
-                    }) =>
-            {
-                Some((
-                    *object,
-                    battlefield_entry::EntryEffects {
-                        haste: *haste,
-                        exile_on_leave: *exile_on_leave,
-                    },
-                ))
-            }
-            _ => None,
-        }
-    } else {
-        None
-    };
+    let entry_effects = entry_effects(txn, &cause, &events)?;
     if payment
         .iter()
         .flatten()
@@ -1182,7 +1219,7 @@ fn commit_batch_inner(
         } else {
             BatchAuthority::Ordinary
         };
-    let before = txn.facts(&events, authority.entry_overrides())?;
+    let before = txn.facts(&events, authority)?;
     let batch_id = txn.state.rules.next_batch_id;
     let next_batch = batch_id.checked_add(1).ok_or("batch ID resource limit")?;
     if txn.in_rule_step {
@@ -1258,7 +1295,7 @@ fn apply_group(
             let offset = out.len();
             let before = match prepared {
                 Some(before) => before.clone(),
-                None => txn.facts(&[proposed], authority.entry_overrides())?,
+                None => txn.facts(&[proposed], authority)?,
             };
             txn.apply_leaf(
                 proposed,
@@ -1313,7 +1350,7 @@ fn apply_group(
                 Vec::new().into_iter()
             };
             for (index, event) in occurrences.iter().enumerate() {
-                let before = common.facts(&[event], authority.entry_overrides())?;
+                let before = common.facts(&[event], authority)?;
                 // CR 111.1, 608.2f: stage creations once below. Independent
                 // forks would reuse the first ID for every entry choice.
                 if matches!(event, ProposedEvent::CreateTokens { .. }) {

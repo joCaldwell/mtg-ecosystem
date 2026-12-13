@@ -803,6 +803,18 @@ pub struct TargetAnnouncement {
 }
 
 impl TargetSpec {
+    /// CR 109.2a, 608.2b: the slot must name a creature card in a graveyard.
+    pub fn graveyard_creature(&self) -> bool {
+        self.domain == TargetDomain::OwnGraveyardCreatureCard
+            || (matches!(
+                self.domain,
+                TargetDomain::GraveyardCard { .. } | TargetDomain::OwnGraveyardCard
+            ) && self
+                .filter
+                .as_ref()
+                .is_some_and(PermanentFilter::requires_creature))
+    }
+
     /// CR 702.5a, 303.4a/c/e: an Aura's enchant restriction. A player, or
     /// permanent criteria the game decides exactly from a permanent's
     /// current characteristics and controller each time it checks them,
