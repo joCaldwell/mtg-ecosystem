@@ -1046,6 +1046,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     const opening = openingTableDraft(asked);
     const untouched = state.picks.every((picks, i) => picks.length === (opening[i]?.length ?? 0));
     const back = focused?.length;
+    // Single picks send on click, even when the empty answer is also legal.
+    const confirmLabel = !pick.single && most > 0 ? explanation.submit : null;
     // Undo takes back the cost announcement behind these targets (CR 601.2b).
     const announced: RowAction[] = asked.back ? [{ id: 'undo', label: 'Undo', disabled: !current, onSelect: () => respond({ answer: 'back' }) }] : [];
     const commits: RowAction[] = back ? [{ id: 'back', label: 'Back', onSelect: () => { stepBack(); } }] : [
@@ -1054,7 +1056,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       // Offered only when nothing is a complete answer (a convoke tap needs some).
       ...(explanation.empty ? [{ id: 'none', label: explanation.empty, disabled: !current || !tableDraftComplete(asked, opening), onSelect: () => send(opening) }] : []),
       ...(passOption ? [{ id: 'pass', label: passOption.label, disabled: !current, onSelect: () => take([passOption]) }] : []),
-      ...(explanation.submit && most > 0 ? [{ id: 'confirm', label: explanation.submit, disabled: !current || !complete || (!!explanation.empty && empty), onSelect: () => send(state.picks) }] : []),
+      ...(confirmLabel ? [{ id: 'confirm', label: confirmLabel, disabled: !current || !complete || (!!explanation.empty && empty), onSelect: () => send(state.picks) }] : []),
     ];
     // A priority decision answered from the table and the bar needs no row.
     if (barPass && !options.length && !stepNote && !refusal) return null;
@@ -1063,7 +1065,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     // room kept from open for the most it takes, so the prompt never moves.
     const paid = tapSymbols(asked, state.picks);
     const taps = paid && { paid, room: Math.max(most, paid.length) };
-    const primary = back ? null : passOption ? 'pass' : explanation.submit && most > 0 ? 'confirm' : !pick.options.length ? 'none' : null;
+    const primary = back ? null : passOption ? 'pass' : confirmLabel ? 'confirm' : !pick.options.length ? 'none' : null;
     return { ...words, progress, taps,
       ...(choices ? { content: choices, trayed: true, trayLabel: asked.reason.reason === 'choose_modes' ? explanation.slots?.[0]?.name ?? 'Modes' : 'Costs' } : {}),
       ...(findable && !choices ? { find: { text: needle ? found.text : '', count: matching.length, onChange: (text: string) => setFound({ key: requestKey, text }) } } : {}),
