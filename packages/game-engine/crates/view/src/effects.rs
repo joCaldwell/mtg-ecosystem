@@ -125,6 +125,9 @@ pub struct VisibleDamageEffectCandidate {
     pub effect_source: VisibleTarget,
     pub effect_controller: PlayerId,
     pub damage_source: VisibleTarget,
+    /// Public last-known face of a departed source (CR 608.2h).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_known_name: Option<String>,
     /// One-based among distinct same-named sources in this offer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_ordinal: Option<u32>,

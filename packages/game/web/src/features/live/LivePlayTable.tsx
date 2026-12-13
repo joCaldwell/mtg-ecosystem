@@ -174,7 +174,22 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   // last one is still in flight. The bar names it and Space is held for it.
   const catching = !current && !!request && request.player === view.viewer && draft?.request.token !== request.token;
   const asked = draft?.request ?? null;
-  const explanation = draft?.explanation ?? null;
+  // Join the host's original-target wording to the displayed seat, just
+  // as for player candidates. The deciding seat already has a local label.
+  const explanation = useMemo(() => {
+    const context = draft?.explanation;
+    if (!context?.slots?.some(({ original }) => original?.player != null && !original.name)) return context ?? null;
+    let name = context.name;
+    const slots = context.slots.map((slot) => {
+      const old = slot.original;
+      if (old?.player == null || old.name) return slot;
+      const seat = chipNames.get(seatHandle(old.player));
+      if (!seat) return slot;
+      if (context.slots?.length === 1) name = `${name} · ${seat}`;
+      return { ...slot, name: `${slot.name} ${seat}` };
+    });
+    return { ...context, name, slots };
+  }, [draft?.explanation, chipNames]);
   // A candidate naming a spell's object (an additional cost's source) lights
   // the stack card that shows that spell.
   const pick = useMemo(() => {

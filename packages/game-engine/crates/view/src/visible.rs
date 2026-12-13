@@ -1251,7 +1251,9 @@ pub enum OrderDirection {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct OriginalTarget {
-    pub name: String,
+    /// Absent for another player. Use that seat's displayed name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     /// A keep choice only when this index is offered in this slot (CR 115.7).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub candidate: Option<u32>,

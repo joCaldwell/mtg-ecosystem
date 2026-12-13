@@ -19,7 +19,7 @@ pub(super) fn damage(
         several_hits |= hit.damage != first.damage;
         let source = &hit.damage_source;
         let name = source.current.as_ref().map_or_else(
-            || "Source".into(),
+            || hit.last_known_name.clone().unwrap_or_else(|| "Card".into()),
             |h| object_candidate_text(txn, viewer, h),
         );
         let group = sources.entry(name.clone()).or_default();
@@ -101,25 +101,37 @@ pub(super) fn originals(
             .iter()
             .copied()
             .find(|&i| d.candidates[i as usize] == old);
-        let mut name = txn.candidate_label(d.player, &old).text;
-        if let Some(i) = candidate
-            && let Some(n) = ctx.candidates[i as usize].ordinal
-        {
-            name.push_str(&format!(" · {n}"));
-        }
+        let name = match &old {
+            Candidate::Player { player } => (*player == d.player).then(|| "you".to_owned()),
+            _ => {
+                let mut name = txn.candidate_label(d.player, &old).text;
+                if let Some(i) = candidate
+                    && let Some(n) = ctx.candidates[i as usize].ordinal
+                {
+                    name.push_str(&format!(" · {n}"));
+                }
+                Some(name)
+            }
+        };
         let (object, player, stack) = match old {
             Candidate::Object { object } => (Some(object), None, None),
             Candidate::Player { player } => (None, Some(player), None),
             Candidate::Stack { stack } => (None, None, Some(stack)),
             _ => continue,
         };
-        if slots.len() == 1 {
-            let prompt = format!("{} · was {name}", ctx.prompt);
-            if prompt.chars().count() <= 36 {
-                ctx.prompt = prompt;
-            } else {
-                ctx.name = format!("Old target · {name}");
+        label.name.push_str(" · was");
+        if let Some(name) = &name {
+            label.name.push_str(&format!(" {name}"));
+            if slots.len() == 1 {
+                let prompt = format!("{} · was {name}", ctx.prompt);
+                if prompt.chars().count() <= 36 {
+                    ctx.prompt = prompt;
+                } else {
+                    ctx.name = format!("Old target · {name}");
+                }
             }
+        } else if slots.len() == 1 {
+            ctx.name = "Old target".into();
         }
         // An index shared with a different slot can mean a new target there.
         if let Some(i) = candidate
@@ -127,7 +139,6 @@ pub(super) fn originals(
         {
             ctx.candidates[i as usize].verb = Some("Keep target".into());
         }
-        label.name.push_str(&format!(" · was {name}"));
         label.original = Some(OriginalTarget {
             name,
             candidate,
