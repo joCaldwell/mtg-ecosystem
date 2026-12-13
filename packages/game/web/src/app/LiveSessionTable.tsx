@@ -9,7 +9,7 @@ import { LivePlayTable } from '../features/live/LivePlayTable.tsx';
 import { ConcedeDialog } from '../features/live/ConcedeDialog.tsx';
 import { useTokenPrintings } from './use-token-printings.ts';
 import { LiveBackControl, type LiveBack } from '../features/live/LiveBar.tsx';
-import { connectionLabel, waitingTitle } from '../session/status.ts';
+import { connectionLabel, waitingMessage } from '../session/status.ts';
 import type { LiveDecisionDraft } from '../session/live-decision.ts';
 import { CommandStatus, commandMessage } from '../features/opening/CommandStatus.tsx';
 import { loadRules, loadStops, saveRules, saveStops, type PassRules } from '../session/effects/priority-stops.ts';
@@ -129,7 +129,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   const over = outcome ? outcome.outcome === 'draw' ? 'Draw' : outcome.player === snapshot.binding?.viewer ? 'You win' : `Seat ${outcome.player + 1} wins`
     : stopped ?? null;
   // Before a table shows: still on the way to one, or stopped.
-  const busy = waitingTitle(snapshot).endsWith('…');
+  const waiting = waitingMessage(snapshot);
   // The row above the hand says what needs saying: a connection that is not
   // ready, the rules outcome and the choice status. The rest sits in ⋯.
   const notes = [
@@ -170,5 +170,10 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
     : diagnostics
       // The operator's harness keeps the session's own terms.
       ? <><SessionStatus diagnostics snapshot={snapshot} onStop={session.stop} /><section className={styles.page}><Heading>Live table</Heading><p>{snapshot.connection === 'pending' ? 'Waiting for the first committed observation.' : 'Import a single-seat file to open your permitted view.'}</p><CommandStatus command={snapshot.command} connected={connected} onRetry={onRetry} />{emptyActions}</section></>
-      : <>{back && <TableBar start={<LiveBackControl back={back} />} />}<section className={styles.waiting} role="status" aria-live="polite" data-busy={busy || undefined}><Heading>{waitingTitle(snapshot)}</Heading>{emptyActions}</section></>}</GameSurface>;
+      : <>{back && <TableBar start={<LiveBackControl back={back} />} />}<section className={styles.waiting} role="status" aria-live="polite" data-busy={waiting.busy || undefined}>
+          <Heading>{waiting.title}</Heading>
+          {waiting.detail && <p>{waiting.detail}</p>}
+          {waiting.httpStatus && <small>HTTP {waiting.httpStatus}</small>}
+          {waiting.canRetry && !stopped && emptyActions}
+        </section></>}</GameSurface>;
 }

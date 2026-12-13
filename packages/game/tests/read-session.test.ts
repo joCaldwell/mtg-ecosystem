@@ -189,6 +189,16 @@ test('account-scoped transport, bootstrap binding and SDK 429 Retry-After cooldo
     assert.equal(requests, 0);
   } finally { restoreMismatch(); }
 
+  const restoreDenied = install(async input => String(input).endsWith('/client-config.json')
+    ? Response.json({ client_config_version: 1, server_origin: origin })
+    : new Response(null, { status: 403 }));
+  const denied = browserCommandSession('4'.repeat(64), { endpoint: `/api/games/${identity.match_id}/native` });
+  try {
+    await denied.join(file());
+    assert.equal(denied.getSnapshot().connection, 'unauthorized');
+    assert.equal(denied.getSnapshot().httpStatus, 403);
+  } finally { denied.stop(); restoreDenied(); }
+
   // 429 Retry-After cooldown via real SDK
   const delays: number[] = [], seen: string[] = [];
   const origTimeout = globalThis.setTimeout;
