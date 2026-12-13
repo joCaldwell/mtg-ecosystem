@@ -693,11 +693,41 @@ pub(super) fn describe(txn: &RulesTxn, d: &Decision<Viewer>, ctx: &mut DecisionC
             _ => ("Mana", "Choose mana to add".into()),
         },
         Mana { .. } => {
-            let prompt = match frame {
-                Frame::DeclarationPayment { .. } if txn.state.rules.active == Some(viewer) => {
-                    "Pay the attack cost"
+            if let Shape::Pay {
+                step:
+                    PayStep::Produce {
+                        tap_payers, tapped, ..
+                    },
+                ..
+            } = &d.shape
+                && (!tap_payers.is_empty() || !tapped.is_empty())
+            {
+                verb = Some(offers::tap_payment(txn).1);
+                if txn.quote_finish_spell_mana(viewer).unwrap_or(false) {
+                    commit = verb;
                 }
-                Frame::DeclarationPayment { .. } => "Pay the block cost",
+            } else if d.mana_hint == Some(ManaHint::Delve) {
+                commit = Some("Delve");
+            }
+            let prompt = match frame {
+                Frame::DeclarationPayment { payment } => {
+                    // Only the committed pool and life count for Finish, never
+                    // the client's staged activation (CR 508.1i–j, 509.1e–f).
+                    ctx.production =
+                        payment
+                            .payable(txn)
+                            .ok()
+                            .map(|funded| DeclarationProduction {
+                                activate: "Activate".into(),
+                                finish: if funded { "Choose spend" } else { "Redeclare" }.into(),
+                                exit: !funded,
+                            });
+                    if txn.state.rules.active == Some(viewer) {
+                        "Pay the attack cost"
+                    } else {
+                        "Pay the block cost"
+                    }
+                }
                 Frame::SpecialAction { .. } => "Fund this special action",
                 Frame::ResolutionPayment { .. } => "Pay the resolution cost",
                 Frame::Mana { cast } if cast.origin.is_spell() => "Produce mana for this spell",
