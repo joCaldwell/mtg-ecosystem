@@ -203,9 +203,9 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     : { identity, placement: library.mode === 'arrange' ? library.start : {}, chosen: [], hidden: false } : null;
   const shelfDraft = library && shelved ? library.mode === 'arrange' ? library.draft(shelved.placement) : library.draft(shelved.chosen) : null;
   // A partition's arrangement answers core's follow-up orders of its top
-  // and bottom groups when their cards are exactly those groups.
-  const kept = useRef<StagedLibrary | null>(null);
-  const carried = current && asked ? stagedOrder(asked, kept.current) : null;
+  // and bottom groups when their cards are exactly those groups: each group
+  // once, and a refused attempt (`tried`) leaves that order to the player.
+  const kept = useRef<{ staged: StagedLibrary; tried: string } | null>(null);
   // The viewer's simultaneous triggers (CR 603.3b) order in the stack
   // section, the top row resolving first, from core's listed order; the
   // answer reads bottom to top, so it is the shown order reversed.
@@ -264,6 +264,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   // The decision the last answer went to (a refusal shows only there).
   const answeredFor = useRef('');
   const requestKey = request ? `${request.player}:${request.token}` : '';
+  const carried = current && asked && kept.current && kept.current.tried !== requestKey ? stagedOrder(asked, kept.current.staged) : null;
   // The stack replays each view's events (design E); the rest follows the latest view.
   const tones = useMemo(() => seatTones(view), [view]);
   const beat = useStackBeats({ scope, trail: beats?.trail ?? NO_TRAIL, stackAt: beats?.stackAt ?? (() => null), view, tones,
@@ -855,25 +856,18 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   // off-table plays (flashback, escape) stay in the row.
   useEffect(() => {
     if (!current || !asked) return;
-    if (carried) { if (answeredFor.current !== requestKey) respond(carried); }
-    else if (asked.reason.reason !== 'library_partition') kept.current = null;
+    if (carried) {
+      const group = asked.reason.reason === 'order_library_top' ? 'top' : 'bottom';
+      kept.current = { staged: { ...kept.current!.staged, [group]: [] }, tried: requestKey };
+      respond(carried);
+    } else if (asked.reason.reason !== 'library_partition' && kept.current?.tried !== requestKey) kept.current = null;
   });
   function libraryDone() {
     if (!library || !shelved || !shelfDraft) return;
-    kept.current = library.mode === 'arrange' ? library.staged(shelved.placement) : null;
+    const staged = library.mode === 'arrange' ? library.staged(shelved.placement) : null;
+    kept.current = staged && { staged, tried: '' };
     if (!send(shelfDraft)) kept.current = null;
   }
-  // The panel set aside comes back on Tab, as it went.
-  useEffect(() => {
-    if (!shelved?.hidden) return;
-    const key = (e: KeyboardEvent) => {
-      if (e.key !== 'Tab' || e.shiftKey || e.defaultPrevented || (e.target as Element)?.closest?.('input, textarea, [contenteditable], dialog')) return;
-      e.preventDefault();
-      setShelf({ ...shelved, hidden: false });
-    };
-    window.addEventListener('keydown', key);
-    return () => window.removeEventListener('keydown', key);
-  });
   const gridIds = pick && asked && asked.reason.reason !== 'priority' && !passing && !forcing && !pairing && !sources && !running
     ? [...new Set(promptTableOptions(pick, (handle) => reachable.has(handle)).flatMap((option) => option.handle && cardAt(option.handle) ? [option.handle] : []))] : [];
   const gridCards = gridIds.length >= GRID_FROM ? gridIds.map((id) => cardAt(id)!) : NO_CARDS;
@@ -898,7 +892,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       const done = tableDraftComplete(asked, shelfDraft);
       return { name: source ?? '', progress: library.mode === 'arrange' ? library.progress(shelved.placement) : library.progress(shelved.chosen),
         prompt: instruction ?? title, about: instruction ?? title, busy: !current || !!carried, primary: 'done',
-        options: shelved.hidden ? [{ id: 'show', label: 'Show cards', disabled: !current, onSelect: () => setShelf({ ...shelved, hidden: false }) }] : [],
+        // Always present, so the bar keeps its measured zones; live only while the panel is set aside.
+        options: [{ id: 'show', label: 'Show cards', disabled: !current || !shelved.hidden, onSelect: () => setShelf({ ...shelved, hidden: false }) }],
         commits: [{ id: 'done', label: 'Done', disabled: !current || !done || !!carried, onSelect: libraryDone }] };
     }
     if (asked.shape.shape === 'pay') return payRow(title, instruction);

@@ -47,7 +47,7 @@ export function LibraryView(props: {
   readonly busy?: boolean | undefined;
   /** The host's controls, after the rows. */
   readonly actions?: ReactNode;
-  /** Shows the table under the panel (the eye button and Tab). */
+  /** Shows the table under the panel (the eye button). */
   readonly onHide?: (() => void) | undefined;
   readonly onEscape: () => void;
 } & (Arrange | Choose)) {
@@ -125,7 +125,6 @@ export function LibraryView(props: {
   }
   function keys(e: KeyboardEvent<HTMLElement>) {
     if (e.defaultPrevented || !e.currentTarget.contains(e.target as Node)) return;
-    if (e.key === 'Tab' && onHide && !e.shiftKey && (e.target as Element).closest('[data-library-card]')) { e.preventDefault(); onHide(); return; }
     if (e.key !== 'Escape') return;
     e.preventDefault();
     e.stopPropagation();
@@ -247,7 +246,7 @@ export function LibraryView(props: {
         </span>
       </>}
       <span className={styles.spacer} />
-      {onHide && <button type="button" className={styles.hide} aria-label="Show the table" title="Show the table (Tab)" onClick={onHide}><PlayIcon name="eye" /></button>}
+      {onHide && <button type="button" className={styles.hide} aria-label="Show the table" title="Show the table" onClick={onHide}><PlayIcon name="eye" /></button>}
     </header>
     {arrange ? <div className={styles.strip}>{arrange.rows.filter((r) => !r.pile).map(rowView)}
       {arrange.rows.some((r) => r.pile) && <div className={styles.piles}>{arrange.rows.filter((r) => r.pile).map(rowView)}</div>}
