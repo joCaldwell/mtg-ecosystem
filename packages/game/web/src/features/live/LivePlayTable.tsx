@@ -185,8 +185,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const pairing = useMemo(() => asked && !pick ? tablePairing(asked, labels, explanation) : null, [asked, pick, labels, explanation]);
   // No current request (or a new one) drops the draft, pairs included.
   const identity = binding && asked && request ? JSON.stringify([bindingKey(binding), asked.candidates, asked.shape]) : '';
-  const fresh = (): LocalDraft => ({ identity, picks: asked ? emptyTableDraft(asked) : [], focus: null, armed: null, past: [] });
-  const [local, setLocal] = useState<LocalDraft>(fresh);
+  const fresh = (): DraftState => ({ identity, picks: asked ? emptyTableDraft(asked) : [], focus: null, armed: null, past: [] });
+  const [local, setLocal] = useState<DraftState>(fresh);
   // A new decision or binding drops the draft while rendering, so a stale
   // pick can never be confirmed for one frame. A moment with no decision
   // keeps the unsent draft in memory: the identical binding brings it back.
@@ -1452,7 +1452,7 @@ const PAIR_WORDS = {
 type LocalState = { readonly picks: TableDraft; readonly armed: number | null };
 /** The draft at one step: the picks, a card whose several choices are open, a subject armed to pair. */
 type DraftStep = { readonly picks: TableDraft; readonly focus: string | null; readonly armed: number | null };
-type LocalDraft = DraftStep & { readonly identity: string; readonly past: readonly DraftStep[] };
+type DraftState = DraftStep & { readonly identity: string; readonly past: readonly DraftStep[] };
 
 /** What a card or seat offers while pairing: with a creature armed, what it
  * may pair with; otherwise the creatures. */
