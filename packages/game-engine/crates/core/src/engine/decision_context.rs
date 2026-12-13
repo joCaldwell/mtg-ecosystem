@@ -778,63 +778,46 @@ fn candidate_label(
                     |d| format!("{verb} {}", d.name),
                 )
             }
-            Action::ActivateAbility {
-                ability: ActivatedAbilityIdentity::Granted { grant },
-                ..
-            } => {
-                let key = grant
+            Action::ActivateAbility { object, ability } => {
+                let id = txn
+                    .resolve_handle(viewer, object)
+                    .ok()
+                    .filter(|&id| identified_candidate_object(txn, viewer, id).is_some());
+                let key = ability
                     .clone()
                     .try_map_handles(
                         |grantor| txn.resolve_handle(viewer, &grantor),
                         |effect| txn.resolve_effect_handle(viewer, &effect),
                     )
                     .ok();
-                source = key.and_then(|key| {
-                    Some(DecisionSource {
+                source = id.zip(key).and_then(|(id, key)| match key {
+                    ActivatedAbilityIdentity::Granted { grant } => Some(DecisionSource {
                         kind: DecisionSourceKind::Activated,
-                        oracle_id: grant_oracle_id(txn, key, None)?,
-                        object: grant.grantor().cloned(),
+                        oracle_id: grant_oracle_id(txn, grant, None)?,
+                        object: grant
+                            .grantor()
+                            .and_then(|g| txn.handle_for(viewer, *g).ok()),
                         ability: None,
-                        text: txn.granted_line(key, None)?,
-                    })
+                        text: txn.granted_line(grant, None)?,
+                    }),
+                    // CR 707.9a: describe gained abilities from their printed face.
+                    _ => {
+                        let (face, printed) = txn.activated_origin(id, key).ok()?;
+                        txn.described_face_source(
+                            viewer,
+                            id,
+                            Some(txn.face_definition(face).ok()?),
+                            DecisionSourceKind::Activated,
+                            printed.printed_index(),
+                        )
+                    }
                 });
-                key.and_then(|key| live_grant_definition(txn, key))
+                id.zip(key)
+                    .and_then(|(id, key)| txn.object_activated(id, key).ok())
                     .map_or_else(
-                        || "Activate granted ability".into(),
-                        |d| format!("Activate ability granted by {}", d.name),
+                        || "Activate ability".into(),
+                        |ability| wording::activation(ability, source.as_ref()),
                     )
-            }
-            // CR 707.9a: a gained ability is described from the face it is
-            // printed on.
-            Action::ActivateAbility {
-                object,
-                ability: ActivatedAbilityIdentity::Gained { index },
-            } => {
-                source = txn.resolve_handle(viewer, object).ok().and_then(|id| {
-                    identified_candidate_object(txn, viewer, id)?;
-                    let (key, printed) = txn
-                        .activated_origin(id, ActivatedAbilityIdentity::Gained { index: *index })
-                        .ok()?;
-                    txn.described_face_source(
-                        viewer,
-                        id,
-                        Some(txn.face_definition(key).ok()?),
-                        DecisionSourceKind::Activated,
-                        printed.printed_index(),
-                    )
-                });
-                format!("Activate gained ability {}", index + 1)
-            }
-            Action::ActivateAbility { object, ability } => {
-                source = describe(
-                    object,
-                    DecisionSourceKind::Activated,
-                    ability.printed_index(),
-                );
-                ability.printed_index().map_or_else(
-                    || "Activate ability".into(),
-                    |index| format!("Activate ability {}", index + 1),
-                )
             }
             // CR 708.5: the controller may look at the card it casts or
             // turns face up; the label shows only its own viewer.
@@ -905,14 +888,9 @@ fn candidate_label(
                 })
             {
                 let mut label = txn.trigger_option_label(viewer, row);
-                label.text = label
-                    .source
-                    .as_ref()
-                    .and_then(|s| s.object.as_ref())
-                    .map_or_else(
-                        || "Triggered ability".into(),
-                        |handle| object_candidate_text(txn, viewer, handle),
-                    );
+                if let Some(handle) = label.source.as_ref().and_then(|s| s.object.as_ref()) {
+                    label.text = object_candidate_text(txn, viewer, handle);
+                }
                 return label;
             }
             "Triggered ability".into()
@@ -938,7 +916,9 @@ fn candidate_label(
                     DamageEffectKind::ProtectionFromEverything => "Protection from everything",
                     DamageEffectKind::ProtectionFromColor => "Protection from a color",
                 };
-                fallback.into()
+                // Resolved shields can outlast their source. Keep the projected
+                // effect line even when no object remains to inspect.
+                row.label.unwrap_or_else(|| fallback.into())
             } else {
                 "Damage replacement effect".into()
             }
@@ -1029,10 +1009,7 @@ fn candidate_label(
                 }
             });
         }
-        Candidate::Modes { chosen_modes, .. } if chosen_modes.is_empty() => "No modes".into(),
-        Candidate::Modes {
-            mask, chosen_modes, ..
-        } => wording::modes(txn, *mask, chosen_modes),
+        Candidate::Modes { labels, .. } => labels.join(" + "),
         Candidate::HybridPayment { payment } => match payment {
             HybridPayment::Mana(color) => format!("{{{color:?}}}"),
             HybridPayment::PayTwoLife => "Pay 2 life".into(),

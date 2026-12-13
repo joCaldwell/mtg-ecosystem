@@ -96,7 +96,7 @@ export function tablePick(request: Decision, labels: readonly Label[], context: 
     && (request.candidates[option.index] as Extract<Candidate, { candidate: 'action' }>).action.action === 'pass');
   const subject = about == null ? null
     : { label: candidateOption(request, labels, context, about).label, handle: candidateHandle(request.candidates[about], context, about) };
-  return { options, subject, single: !ordered && only !== null && only.max === 1 && (only.min === 1 || !!context?.empty), ordered, pass: pass?.index ?? null };
+  return { options, subject, single: !ordered && only?.max === 1, ordered, pass: pass?.index ?? null };
 }
 
 /** The pass a priority decision offers, read from the decision itself: a

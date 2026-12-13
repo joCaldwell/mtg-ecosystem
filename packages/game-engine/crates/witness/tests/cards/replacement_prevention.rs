@@ -141,6 +141,7 @@ fn prevention_shields_and_affected_player_replacement_ordering() {
                     )
                     .unwrap();
                 assert!(p.effect_source.current.is_none());
+                assert_eq!(p.label.as_deref(), Some(lbl.text.as_str()));
                 assert!(lbl.source.is_none_or(|source| source.object.is_none()));
             }
             let tx = g.pending_damage().unwrap();

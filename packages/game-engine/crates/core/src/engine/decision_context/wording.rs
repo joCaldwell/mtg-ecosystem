@@ -5,7 +5,7 @@ use mtg_contracts::kir::{
     ValueKind, Verb,
 };
 mod offers;
-pub(super) use offers::{cost_name, modes};
+pub(super) use offers::{activation, cost_name};
 
 fn counted(verb: &str, n: u32, noun: &str) -> String {
     let plural = if n == 1 { "" } else { "s" };
@@ -168,12 +168,19 @@ fn source_name(txn: &RulesTxn, viewer: PlayerId, context: &DecisionContext) -> O
 // Group only unordered, permitted library choices. A group expands to the original indices.
 // Equal names elsewhere still need distinct badges, including combat recipients and triggers.
 fn distinguish(txn: &RulesTxn, d: &Decision<Viewer>, labels: &mut [CandidateLabel]) {
-    if matches!(d.reason, Reason::Priority | Reason::Mana { .. }) {
-        return;
-    }
-    let mut ties = BTreeMap::<String, Vec<usize>>::new();
+    let mut ties = BTreeMap::new();
     for (i, label) in labels.iter().enumerate() {
-        ties.entry(label.text.clone()).or_default().push(i);
+        // Priority menus are local to each card.
+        let menu = match &d.candidates[i] {
+            Candidate::Action {
+                action: Action::ActivateAbility { object, .. },
+            } => Some(object),
+            _ if matches!(d.reason, Reason::Priority | Reason::Mana { .. }) => continue,
+            _ => None,
+        };
+        ties.entry((menu, label.text.clone()))
+            .or_insert_with(Vec::new)
+            .push(i);
     }
     for indices in ties.values().filter(|indices| indices.len() > 1) {
         let identity = |i: usize| {
@@ -245,9 +252,13 @@ pub(super) fn describe(txn: &RulesTxn, d: &Decision<Viewer>, ctx: &mut DecisionC
     let (heading, prompt) = match &d.reason {
         Priority => ("Your priority", "Act or pass priority".into()),
         OpeningHand {
-            bottom_if_mulligan, ..
+            bottom_if_mulligan,
+            mulligans_taken,
         } => {
-            let count = txn.action_hand(viewer).len();
+            let count = txn
+                .action_hand(viewer)
+                .len()
+                .saturating_sub(usize::from(mulligans_taken.saturating_sub(1)));
             for (c, l) in d.candidates.iter().zip(&mut ctx.candidates) {
                 l.text = match c {
                     Candidate::Flag { flag: Flag::Keep } => format!("Keep {count}"),
@@ -745,7 +756,11 @@ pub(super) fn describe(txn: &RulesTxn, d: &Decision<Viewer>, ctx: &mut DecisionC
             }
         }
     }
-    if slots.len() != 1 || n > 1 || matches!(d.reason, Attackers | Blockers) {
+    // One target per player and coloured convoke costs are pairings even
+    // when only one subject remains. A choice about a card is still direct.
+    let pairing = one.is_some_and(|s| s.subject.is_some())
+        && !subject.is_some_and(|i| matches!(d.candidates[i as usize], Candidate::Object { .. }));
+    if slots.len() != 1 || n > 1 || pairing {
         ctx.submit = commit.map(String::from);
     }
     debug_assert!(ctx.candidates.iter().all(|c| !c.text.is_empty()));

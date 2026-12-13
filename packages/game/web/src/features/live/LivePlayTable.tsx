@@ -843,14 +843,15 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     if (pick && openingAction) return openingActionRow(pick);
     if (orderShown) return { ...words, options: [], busy: !current, primary: 'confirm',
       commits: [{ id: 'confirm', label: explanation.submit!, disabled: !current, onSelect: () => send([[...orderShown].reverse()]) }] };
-    if (!pick) return { ...words, options: [], commits: [], busy: !current,
+    if (!pick) return { ...words, options: [], busy: !current,
+      commits: explanation.empty ? [{ id: 'none', label: explanation.empty, onSelect: () => send(emptyTableDraft(asked)) }] : [],
       form: <LiveDecision checkDraft={checkDraft} draft={draft} request={request} labels={labels} enabled={enabled} media={media} onIntent={sendIntent} /> };
     const focusId = state.focus;
     const focused = focusId ? offered(focusId) : null;
     const picked = (option: TableOption) => state.picks[option.slot]?.includes(option.index) ?? false;
     const button = (option: TableOption): RowAction => {
       const at = pick.ordered ? state.picks[0]?.indexOf(option.index) ?? -1 : -1;
-      return { id: String(option.index), label: option.label, title: option.detail !== option.object ? option.detail || undefined : undefined, disabled: !current, media: media(option),
+      return { id: String(option.index), label: option.label, title: option.detail && option.detail !== option.object ? option.detail : option.label, disabled: !current, media: media(option),
         ...(pick.single ? {} : { pressed: picked(option) }), ...(pick.ordered ? { badge: at < 0 ? null : at + 1 } : {}), onSelect: () => take([option]) };
     };
     const complete = tableDraftComplete(asked, state.picks);
@@ -872,6 +873,11 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       groups.set(set.first, members);
       return set.first === option.index;
     });
+    const decline = visible.findIndex(({ index }) => {
+      const c = asked.candidates[index];
+      return c?.candidate === 'flag' && c.flag === 'decline';
+    });
+    if (pick.single && decline > 0) visible.unshift(...visible.splice(decline, 1));
     const findable = !focused?.length && visible.length >= FIND_FROM;
     const needle = findable && found.key === requestKey ? found.text.trim().toLocaleLowerCase() : '';
     const matching = needle ? visible.filter((option) => option.label.toLocaleLowerCase().includes(needle)) : visible;
@@ -937,7 +943,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     if (!setup) return null;
     const mine = setup.players.find((p) => p.player === view.viewer);
     const choosing = setup.players.filter((p) => p.player !== view.viewer && !p.kept).map((p) => seatName(p.player));
-    const kept = mine?.kept ? `You kept ${ordered.hand.cards.length}` : null;
+    const kept = mine?.kept ? 'Hand kept' : null;
     const wait = choosing.length ? `Waiting for ${listNames(choosing)}` : 'Starting the game';
     return { name: 'Opening hands', prompt: [kept, wait].filter(Boolean).join(', '), aside: mine && !mine.kept ? mine.mulligans_taken : 0, options: [], commits: [], busy: false };
   }
@@ -967,16 +973,17 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       pressed: state.picks[armed.slot]?.includes(end.index) ?? false,
       onSelect: () => set(pairTablePick(asked, state.picks, armed.slot, end.index), armed.slot),
     })));
+    const most = tableMost(asked);
     const decline = () => { if (!none) send(emptyTableDraft(asked)); };
     const commits: RowAction[] = [
-      ...(pairing.slots.length >= 3 ? [{ id: 'clear', label: 'Clear', disabled: !current || empty, onSelect: () => setLocal({ ...state, picks: emptyTableDraft(asked), armed: null }) }] : []),
+      ...(most >= 3 ? [{ id: 'clear', label: 'Clear', disabled: !current || empty, onSelect: () => setLocal({ ...state, picks: emptyTableDraft(asked), armed: null }) }] : []),
       ...(explanation.empty ? [{ id: 'none', label: explanation.empty, disabled: none, onSelect: decline }] : []),
-      { id: 'confirm', label: explanation.submit!, disabled: declare && !declaration.retry,
+      ...(most && explanation.submit ? [{ id: 'confirm', label: explanation.submit, disabled: declare && !declaration.retry,
         title: declaration.pending && !empty ? 'Checking declaration…' : undefined,
-        onSelect: () => { if (declaration.retry) declaration.retry(); else if (!declare) send(state.picks); } },
+        onSelect: () => { if (declaration.retry) declaration.retry(); else if (!declare) send(state.picks); } }] : []),
     ];
     return { ...words, progress: `${pairs.length} ${pairs.length === 1 ? gesture.one : gesture.many}`,
-      alert: declaration.retry ? 'Could not check this declaration' : null, options, commits, primary: 'confirm', busy: !current,
+      alert: declaration.retry ? 'Could not check this declaration' : null, options, commits, primary: most ? 'confirm' : 'none', busy: !current,
       layout: armed?.allowed.some(unreachable) ? `armed:${armed.slot}` : '' };
   }
   /** Spending from the pool after production. */

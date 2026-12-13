@@ -30,7 +30,9 @@ export function DecisionPanel({ binding, request, labels, context, onComplete, l
   }
   const draft: LocalDraft = identity === state.identity ? state.draft : start;
   const bound = binding.token === request.token && binding.seat === request.player;
-  const split = live && bound && request.reason.reason === 'combat_damage' ? completeDecision(request, labels, draft, context) : null;
+  const answer = live && bound ? completeDecision(request, labels, draft, context) : null;
+  const empty = answer?.answer === 'pick' && !!context?.empty && answer.picks.every(picks => !picks.length);
+  const split = request.reason.reason === 'combat_damage' ? answer : null;
   const check = useDraftCheck(checkDraft, binding, split?.answer === 'distribute' ? split : null);
   const control = surface.status === 'supported' ? surface.control : null;
   const shape = request.shape;
@@ -49,8 +51,8 @@ export function DecisionPanel({ binding, request, labels, context, onComplete, l
   return <section className={`${styles.panel} ${live ? styles.livePanel : ''}`} aria-label="Local decision draft">
     <p className={styles.announcement} role="status">{state.announcement}</p>
     {!bound ? <><h2>Decision binding unavailable</h2><p>No draft can be completed for this seat or token.</p></>
-      : surface.status === 'supported' ? <LocalControls blocked={check.blocked}
-        feedback={feedback} showHandles={!live} media={media} sharedHeading={live && request.reason.reason === 'opening_hand'} quiet={live} validationKey={`${identity}:${fingerprint}`} control={surface.control} draft={draft} onChange={next => setState({ ...state, draft: next })}
+      : surface.status === 'supported' ? <LocalControls blocked={check.blocked || (live && (!answer || empty))}
+        feedback={feedback} showHandles={!live} media={media} sharedHeading={live} quiet={live} validationKey={`${identity}:${fingerprint}`} control={surface.control} draft={draft} onChange={next => setState({ ...state, draft: next })}
         confirmLabel={live ? context?.submit ?? '' : 'Confirm local draft'}
         readyText={live ? 'Ready to confirm. The table will check your choice.' : 'Draft shape complete. Core validation is still required.'}
         onComplete={() => { const response = completeDecision(request, labels, draft, context); if (response) onComplete({ binding: { ...binding }, response }); }} />

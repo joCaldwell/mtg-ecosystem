@@ -619,45 +619,41 @@ pub(super) fn mana_abilities(txn: &RulesTxn, d: &Decision<Viewer>, ctx: &mut Dec
     }
 }
 
-/// A mode candidate is one complete route. Use only instructions bound to that route.
-pub(in crate::engine::decision_context) fn modes(
-    txn: &RulesTxn,
-    mask: u8,
-    chosen: &[u8],
+/// Use a complete short printed activation when available. Longer lines stay
+/// in Details and the menu names the compiled effect, including loyalty costs.
+pub(in crate::engine::decision_context) fn activation(
+    ability: &mtg_contracts::ActivatedAbility,
+    source: Option<&DecisionSource>,
 ) -> String {
-    let program = txn
-        .top()
-        .ok()
-        .and_then(|entry| txn.modal_declaration(entry).ok()?)
-        .and_then(|modal| modal.selections.get(&mask));
-    let mut parts = Vec::new();
-    if let Some(program) = program {
-        for Instruction::Kernel { node, .. } in &program.instructions {
-            let step = first_step(node);
-            if step.verb().is_none() {
-                parts.clear();
-                break;
+    if let Some(text) = source.map(|s| s.text.trim_end_matches('.'))
+        && !text.is_empty()
+        && text.chars().count() <= 36
+    {
+        return text.into();
+    }
+    let effect = if ability.modal.is_some() {
+        "Choose modes"
+    } else if let Some(Instruction::Kernel { node, .. }) = ability.program.instructions.first() {
+        let step = first_step(node);
+        match step.verb() {
+            Some(Verb::Draw { amount, .. }) if amount.as_fixed() == Some(&Quantity::from(1i64)) => {
+                "Draw a card"
             }
-            let (_, label, _) = action_words(step);
-            if let Some(Verb::CreateTokens { parts: tokens, .. }) = step.verb()
-                && let [token] = tokens.as_slice()
-                && let Some(n) = token.count.as_fixed()
-            {
-                parts.push(if n == &Quantity::from(1i64) {
-                    "Create 1 token".into()
-                } else {
-                    format!("Create {n} tokens")
-                });
-                continue;
-            }
-            parts.push(label.to_owned());
+            Some(Verb::AddMana { .. }) => "Add mana",
+            Some(Verb::Fight { .. }) => "Fight",
+            Some(Verb::RemoveCounters { .. }) => "Remove counters",
+            Some(Verb::CreateEmblem { .. }) => "Create emblem",
+            Some(Verb::ExileLibraryTop { .. }) => "Exile from library",
+            Some(Verb::PhaseOut { .. }) => "Phase out",
+            Some(Verb::Continuous { .. }) => "Apply continuous effect",
+            _ => action_words(step).1,
         }
+    } else {
+        "Activate ability"
+    };
+    match ability.cost.0.as_slice() {
+        [CostTerm::Loyalty { change }] => format!("{change}: {effect}"),
+        [CostTerm::TapSource] => format!("{{T}}: {effect}"),
+        _ => effect.into(),
     }
-    if parts.len() != chosen.len() {
-        parts = chosen
-            .iter()
-            .map(|index| format!("Mode {}", index + 1))
-            .collect();
-    }
-    parts.join(" + ")
 }
