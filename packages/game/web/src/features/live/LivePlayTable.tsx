@@ -1,6 +1,6 @@
 import { coinPromptInterrupts, type QueuedCoin } from '../../presentation/coin-feed.ts';
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
-import { CountPrompt, effectBoard, HotkeySheet, panelNames, PlayEffects, PlayLog, PlayManaChooser, type PlayManaChoice, PlayManaSymbol, PlayManaText, PlayTable, PlayZoneView, TableAction, TableActionFind, TableActionSplit, TableDecisionBar, TableActionNote, TableActions, TableKeep, TableMenu, TableMulligan, TableSetAside, useSpaceAction, useStackHold, type PlayAdapter, type PlayAmount, type PlayBadge, type PlayCard, type PlayEffect, type PlayMenuItem, type PlayPlace, type PlayMenuTarget, type PlayRows, type PlaySettings, type PlayTableModel, type TableMenuItem } from '@multiverse/game-ui';
+import { CountPrompt, effectBoard, HotkeySheet, panelNames, PlayEffects, PlayLog, PlayManaChooser, type PlayManaChoice, PlayManaSymbol, PlayManaText, PlayTable, PlayZoneView, TableAction, TableActionFind, TableDecisionBar, TableActionNote, TableActions, TableKeep, TableMenu, TableMulligan, TableSetAside, useSpaceAction, useStackHold, type PlayAdapter, type PlayAmount, type PlayBadge, type PlayCard, type PlayEffect, type PlayMenuItem, type PlayPlace, type PlayMenuTarget, type PlayRows, type PlaySettings, type PlayTableModel, type TableMenuItem } from '@multiverse/game-ui';
 import type { CheckDraft } from '../../session/controller.ts';
 import { useDraftCheck } from '../decisions/useDraftCheck.ts';
 import { commandMessage } from '../opening/CommandStatus.tsx';
@@ -11,7 +11,7 @@ import { addYield, autoPassStep, DECLARE_LABELS, dropRule, hostPassStops, hostYi
 import { passLabel } from '../../presentation/your-move.ts';
 import { decisionTitle } from '../../decisions/titles.ts';
 import { useCtrlHeld, useMoveTitle, useMoveTone } from './your-move.ts';
-import { admitsTablePick, cardOffers, chooseTablePick, emptyTableDraft, hybridSlots, offeredPass, onTableHandles, optionText, playOffers, promptTableOptions, seatHandle, tableAnswer, tableDraftComplete, tableMost, tableProgress, tablePick, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
+import { admitsTablePick, cardOffers, chooseTablePick, emptyTableDraft, offeredPass, onTableHandles, optionText, playOffers, promptTableOptions, seatHandle, tableAnswer, tableDraftComplete, tableMost, tableProgress, tablePick, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
 import { draftedPairs, dropTablePairs, pairTablePick, subjectSlots, tablePairing, type PairEnd, type PairSlot, type TablePairing } from '../../decisions/table-pairing.ts';
 import type { CommandSnapshot, DecisionIntent } from '../../session/command.ts';
 import { liveDecisionBinding, originalDecisionIntent, type LiveDecisionDraft } from '../../session/live-decision.ts';
@@ -537,7 +537,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const hint = asked?.mana_hint?.kind;
   const alternative = hint === 'convoke' ? 'Convoke' : hint === 'improvise' ? 'Improvise' : hint === 'delve' ? 'Delve' : null;
   const insufficient = hint === 'insufficient' && !paid?.covered && !suggested.length;
-  const undo = manual.length ? () => stage(manual.slice(0, -1)) : null;
+  // With nothing staged, Undo takes back the cost announcement (CR 601.2b).
+  const undo = manual.length ? () => stage(manual.slice(0, -1)) : asked?.back ? () => respond({ answer: 'back' }) : null;
   const cancel = () => {
     if (asked?.cancel) respond({ answer: 'cancel' });
     else stage([]);
@@ -811,8 +812,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     },
   }), [own, current, pick, pairing, declaring, asked, state, draft, binding, sources, running, advised, payment, edited, follow, view, canYield, rules, onRulesChange, handIds.join(' '), pileCards]);
 
-  const media = (option: Option | TableOption) => option.symbol || option.color
-    ? <PlayManaSymbol symbol={option.symbol ?? option.color!} /> : thumb(option.object, option.oracle);
+  const media = (option: Option | TableOption) => option.color
+    ? <PlayManaSymbol symbol={option.color} /> : thumb(option.object, option.oracle);
   const stepNote = step === 'player' ? 'Auto-pass not accepted' : null;
   // A refused answer says so in the bar's prompt slot; a stale one closes it.
   // Only a refusal of an answer to this decision; a later decision starts clean.
@@ -850,16 +851,15 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     const focusId = state.focus;
     const focused = focusId ? offered(focusId) : null;
     const picked = (option: TableOption) => state.picks[option.slot]?.includes(option.index) ?? false;
+    // Outcomes core proves unpayable stay in place, greyed (CR 601.2b).
+    const short = asked.mana_hint?.kind === 'cost_outcomes' ? asked.mana_hint.short : [];
     const button = (option: TableOption): RowAction => {
       const at = pick.ordered ? state.picks[0]?.indexOf(option.index) ?? -1 : -1;
-      return { id: String(option.index), label: optionText(option), disabled: !current, media: media(option),
+      return { id: String(option.index), label: optionText(option), disabled: !current || short.includes(option.index), media: media(option),
         ...(pick.single ? {} : { pressed: picked(option) }), ...(pick.ordered ? { badge: at < 0 ? null : at + 1 } : {}), onSelect: () => take([option]) };
     };
     const complete = tableDraftComplete(asked, state.picks);
     const most = tableMost(asked);
-    // Each printed hybrid symbol is one split control (CR 107.4e): the
-    // chosen half lit, a click on the other half replaces it.
-    const hybrid = pick.single ? null : hybridSlots(asked, pick);
     // The bar's Pass answers a priority decision; the row keeps the rest.
     const barPass = passIndex !== null && pick.pass === passIndex;
     const listed = promptTableOptions(pick, (handle) => reachable.has(handle))
@@ -868,18 +868,17 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     const needle = findable && found.key === requestKey ? found.text.trim().toLocaleLowerCase() : '';
     const matching = needle ? listed.filter((option) => optionText(option).toLocaleLowerCase().includes(needle)) : listed;
     const passOption = pick.pass !== null && !barPass ? pick.options.find((option) => option.index === pick.pass) : undefined;
-    const options: RowOption[] = focused?.length ? focused.map(button)
-      : hybrid ? hybrid.map(({ slot, index, options: parts }): RowSplit => ({ id: `symbol:${slot}`, split: true, label: `Symbol ${index + 1}`,
-        parts: parts.map((option) => ({ id: String(option.index), label: optionText(option), media: media(option), pressed: picked(option),
-          onSelect: () => setLocal({ ...state, picks: state.picks.map((picks, i) => i === slot ? [option.index] : picks) }) })) }))
+    const options: RowAction[] = focused?.length ? focused.map(button)
       : [
         ...(gridCards.length ? [{ id: 'grid', label: `${gridCards.length} cards`, pressed: gridOpen, onSelect: () => setGridShut(gridOpen ? requestKey : null) }] : []),
         ...matching.map(button),
       ];
+    // Undo takes back the cost announcement behind these targets (CR 601.2b).
+    const announced: RowAction[] = asked.back ? [{ id: 'undo', label: 'Undo', disabled: !current, onSelect: () => respond({ answer: 'back' }) }] : [];
     const commits: RowAction[] = focused?.length ? [{ id: 'back', label: 'Back', onSelect: () => setLocal({ ...state, focus: null }) }]
-      : pick.single ? passOption ? [{ id: 'pass', label: optionText(passOption), disabled: !current, onSelect: () => take([passOption]) }] : []
-      : [
-        ...(!hybrid && most >= 3 ? [{ id: 'clear', label: 'Clear', disabled: !current || state.picks.every((slot) => !slot.length), onSelect: () => setLocal({ ...state, picks: emptyTableDraft(asked) }) }] : []),
+      : pick.single ? [...announced, ...passOption ? [{ id: 'pass', label: optionText(passOption), disabled: !current, onSelect: () => take([passOption]) }] : []]
+      : [...announced,
+        ...(most >= 3 ? [{ id: 'clear', label: 'Clear', disabled: !current || state.picks.every((slot) => !slot.length), onSelect: () => setLocal({ ...state, picks: emptyTableDraft(asked) }) }] : []),
         { id: 'confirm', label: 'Confirm', disabled: !current || !complete, onSelect: () => send(state.picks) },
       ];
     // A priority decision answered from the table and the bar needs no row.
@@ -1063,9 +1062,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const rowOptions = row && (row.aside || row.find || row.options.length) ? <>
     {!!row.aside && <TableSetAside count={row.aside} />}
     {row.find && <TableActionFind label={`Find: ${row.name}`} value={row.find.text} count={row.find.count} onChange={row.find.onChange} />}
-    {row.options.map((option) => 'split' in option
-      ? <TableActionSplit key={option.id} label={option.label} parts={option.parts} disabled={row.busy} />
-      : rowButton(option, false))}
+    {row.options.map((option) => rowButton(option, false))}
   </> : null;
   const prompt = produce && shape && !equivalent ? <PaymentStrip name={payingFor ? nameOf(payingFor) : 'Pay mana'}
     shape={shape} paid={paid} committed={committed} projected={projected} plan={plan} pool={model.player.pool}
@@ -1303,14 +1300,6 @@ interface RowAction {
   readonly free?: boolean;
   readonly onSelect: () => void;
 }
-/** One printed symbol's choices as one split control (TableActionSplit). */
-interface RowSplit {
-  readonly id: string;
-  readonly split: true;
-  readonly label: string;
-  readonly parts: readonly { readonly id: string; readonly label: string; readonly media: ReactNode; readonly pressed: boolean; readonly onSelect: () => void }[];
-}
-type RowOption = RowAction | RowSplit;
 /** What the decision bar asks now (TableDecisionBar): L the source's
  * `name`, the `progress` slot and core's `prompt` (`about` in full on
  * hover); C the `options`; R the `commits`, `primary` last on Space.
@@ -1322,7 +1311,7 @@ interface Row {
   readonly prompt?: string | null;
   readonly about?: string | null | undefined;
   readonly alert?: string | null;
-  readonly options: readonly RowOption[];
+  readonly options: readonly RowAction[];
   readonly commits: readonly RowAction[];
   readonly primary?: string | null;
   readonly busy: boolean;
@@ -1572,6 +1561,7 @@ function passEntry(pass: PilotPass, index: number, names: PassNames): PassEntry 
     return { ...base, name, sub: yieldLabel(held).replace(/^Passing until/, 'Until') };
   }
   if (why.kind === 'own') return { ...base, name, sub: 'Yours' };
+  if (why.kind === 'announce') return { ...base, name, sub: 'Only payable cost' };
   const sub = why.kind === 'step' ? 'No stop' : why.kind === 'idle' ? 'Nothing to play' : 'No attack on you';
   return { ...base, name, sub, ...(why.kind === 'step' ? { stop: { side: pass.own ? 'own' : 'others', step: pass.step as StopStep } } : {}) };
 }

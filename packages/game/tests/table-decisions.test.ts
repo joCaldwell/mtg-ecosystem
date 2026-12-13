@@ -4,7 +4,7 @@ import type { Decision, Observation } from '@multiverse/game-server-sdk';
 import { adviceAt, autoPayState, costText, loadAdvice, paymentSources, paymentStack, poolText, startAutoPay, type AdviceRead, type PaymentAdviceResponse } from '../web/src/decisions/payment.ts';
 import { DEFAULT_STOPS, STOP_PRESETS, addYield, autoPassStep, dropRule, hostPassStops, migrateStops, parseRules, parseStops, presetName, putRule, stopPreset, toggleStop, type PassRule } from '../web/src/decisions/priority-stops.ts';
 import { markTitle, moveTitle, passLabel, unmarkTitle } from '../web/src/presentation/your-move.ts';
-import { admitsTablePick, cardOffers, chooseTablePick, emptyTableDraft, hybridSlots, offeredPass, onTableHandles, optionText, playOffers, promptTableOptions, seatHandle, tableAnswer, tableDraftComplete, tablePick, tableProgress, type TableDraft } from '../web/src/decisions/table-choice.ts';
+import { admitsTablePick, cardOffers, chooseTablePick, emptyTableDraft, offeredPass, onTableHandles, optionText, playOffers, promptTableOptions, seatHandle, tableAnswer, tableDraftComplete, tablePick, tableProgress, type TableDraft } from '../web/src/decisions/table-choice.ts';
 import { draftedPairs, dropTablePairs, pairTablePick, subjectSlots, tablePairing } from '../web/src/decisions/table-pairing.ts';
 import { seatHandle as tableSeat } from '../web/src/presentation/live-play.ts';
 import { loadRules, loadStops, rulesKey, saveRules, saveStops, stopsKey } from '../web/src/session/effects/priority-stops.ts';
@@ -343,13 +343,4 @@ test('auto-pay starts only from advice for the open decision and ends when the h
   assert.equal(paymentStack(first, view(true)), 'stack-1');
   assert.equal(costText(cost), '{3}{G}');
   assert.equal(poolText({ unrestricted: { G: '9007199254740993', U: '0' } }), '9007199254740993 G');
-});
-
-test('hybrid cost symbols group by the supplied index, each a split of its candidates', () => {
-  const request = { reason: { reason: 'mana_cost_choices' }, player: 0, token: 'h',
-    candidates: [{ candidate: 'hybrid_payment', payment: 'G' }, { candidate: 'hybrid_payment', payment: 'W' }],
-    shape: { shape: 'pick', slots: [0, 1].map(index => ({ role: { role: 'hybrid_symbol', index }, subject: null, allowed: [0, 1], min: 1, max: 1, repeat: false })), rules: [] } } as unknown as Decision;
-  const split = hybridSlots(request, tablePick(request, labels, null)!)!;
-  assert.deepEqual(split.map(s => [s.index, s.options.map(o => o.symbol)]), [[0, ['G', 'W']], [1, ['G', 'W']]]);
-  assert.equal(tableProgress(request, [[1], []]), '1 of 2');
 });

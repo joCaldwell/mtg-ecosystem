@@ -72,19 +72,6 @@ export function TableAction({ tone = 'quiet', keys, badge, className, children, 
   </button>;
 }
 
-/** One printed symbol's choices as one split control, such as a hybrid
- * {G/W}: the chosen part lit, a click on the other replaces it. */
-export function TableActionSplit({ label, parts, disabled }: {
-  label: string;
-  parts: readonly { readonly id: string; readonly label: string; readonly media: ReactNode; readonly pressed: boolean; readonly onSelect: () => void }[];
-  disabled?: boolean | undefined;
-}) {
-  return <span className={styles.split} role="group" aria-label={label}>
-    {parts.map((part) => <button key={part.id} type="button" aria-label={part.label} title={part.label} aria-pressed={part.pressed}
-      disabled={disabled} onClick={part.onSelect}>{part.media}</button>)}
-  </span>;
-}
-
 /** The box a decision bar may fill: the table's prompt row, else its parent. */
 function roomOf(bar: HTMLElement): HTMLElement | null {
   return bar.closest<HTMLElement>('[data-play-prompt]') ?? bar.parentElement;
