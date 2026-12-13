@@ -527,6 +527,9 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const projected = !running && suggested.length ? staging?.projected ?? null : null;
   // While core's own fill auto-pays, its projection is what's committed.
   const committed = staging && (running && !manual.length ? staging.projected ?? staging.paid : staging.paid);
+  const hint = asked?.mana_hint?.kind;
+  const alternative = hint === 'convoke' ? 'Convoke' : hint === 'improvise' ? 'Improvise' : hint === 'delve' ? 'Delve' : null;
+  const insufficient = hint === 'insufficient' && !paid?.covered && !suggested.length;
   const undo = manual.length ? () => stage(manual.slice(0, -1)) : null;
   const cancel = () => {
     if (asked?.cancel) respond({ answer: 'cancel' });
@@ -568,7 +571,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     return () => clearTimeout(timer);
   }, [waitingOn, answered, readNow]);
   const chooseSource = (id: string, inspect = false) => {
-    if (!ready || !shape) return;
+    if (!ready || !shape || insufficient) return;
     if (manual.some(p => p.plan.source === id)) { stage(manual.filter(p => p.plan.source !== id)); return; }
     if (!available.get(id)?.length) return;
     if (inspect) openChooser(id);
@@ -608,8 +611,10 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   };
   // Keep the secondary route to an output prompt or an alternative
   // cost (such as convoke) separate from paying a fully funded plan.
-  const proceed = !paid?.covered && !paid?.funding && !chooser && (!plan.length || answered) &&
-    (!payStack || !pilot || offeredAdvice?.advice.kind === 'none' || adviceNow === 'failed' || plan.some(p => !p.mana.length));
+  const manualRoute = !payStack || !pilot || !advise || readNow === 'failed' || !asked?.cancel;
+  const proceed = !insufficient && !paid?.covered && !paid?.funding && !chooser &&
+    (plan.length ? (answered || !advise) && (manualRoute || offeredAdvice?.advice.kind === 'none' || plan.some(p => !p.mana.length))
+      : alternative || manualRoute);
   // Pay, Auto and Space wait for core's answer on the staged plan.
   const payable = answered && !!paid?.covered && !chooser;
   const paySpace = ready && produce && payable ? pay : null;
@@ -691,7 +696,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       // does: the playtester's card menu, limited to the legal choices.
       if (!declaring) {
         if (running) return [];
-        if (sources) return current && available.has(id) ? [{ id: 'mana', label: 'Choose mana', onSelect: () => chooseSource(id, true) }] : [];
+        if (sources) return current && !insufficient && available.has(id) ? [{ id: 'mana', label: 'Choose mana', onSelect: () => chooseSource(id, true) }] : [];
         if (!current || !pick || !asked) return [];
         const here = [...new Map(offered(id).map((option) => [option.index, option])).values()];
         return here.map((option): PlayMenuItem => {
@@ -753,9 +758,11 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     },
     openPile: (id) => { if (pileCards.has(id)) setViewing((open) => open === id ? null : id); },
     candidate: (id) => {
+      // The hand's Play offer must not split the preview out of its land stack.
+      if (move?.to === 'lands' && move.id === id) return null;
       if (current && pairing && asked) return pairCandidate(pairing, asked, state, id);
       if (sources) {
-        if (!available.has(id)) return null;
+        if (insufficient || !available.has(id)) return null;
         const committed = staged.find(p => p.plan.source === id);
         if (committed) return { label: `Undo ${nameOf(id)} ${committed.mana.join(' ')}`, grouped: true, quiet: true, output: committed.mana, locked: !!committed.effect };
         const suggested = fill.find(p => p.plan.source === id);
@@ -866,7 +873,9 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     // A priority decision answered from the table and the bar needs no row.
     if (barPass && !actions.length && !stepNote) return null;
     const primary = focused?.length ? null : pick.single ? (pick.pass !== null && !barPass ? String(pick.pass) : null) : error === null ? 'confirm' : null;
-    return { title, note: progress ?? instruction, about: instruction && progress ? instruction : null,
+    // A choice about one card names it, with core's question as the note.
+    const asks = pick.subject ? instruction ?? explanation?.source?.text ?? title : instruction;
+    return { title: pick.subject?.label ?? title, note: progress ?? asks, wide: !!pick.subject && !progress, about: asks && progress ? asks : null,
       ...(findable ? { find: { text: needle ? found.text : '', count: matching.length, onChange: (text: string) => setFound({ key: requestKey, text }) } } : {}),
       // Targets show their progress; other picks say why Confirm waits.
       alert: stepNote ?? (chosen > 0 && !targets && !bottom ? error : null), chips: focused?.length ? [] : chips, actions, primary, busy: !current };
@@ -1025,10 +1034,13 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     spell={spell} base={spell && view.objects.find(o => o.handle === spell.spell)?.characteristics}
     tax={spell ? origin.tax : 0n} printed={spell?.spell ? cardAt(spell.spell)?.face.manaCost : null}
     pay={payable ? pay : null} auto={answered && suggested.length ? () => stage(fill) : null}
-    undo={undo} cancel={cancel} busy={!ready} alert={attention} retry={readNow === 'failed' ? () => { setAdviceRead(null); setRetries(n => n + 1); } : null}
-    proceed={proceed ? plan.length ? pay : () => respond(finishAnswer(true)) : null} /> : row ? <TableActions className={`${styles.row} ${gridOpen ? styles.inGrid : ''}`} label={row.title} busy={row.busy}>
+    undo={undo} cancel={cancel} busy={!ready} alert={attention} retry={!insufficient && readNow === 'failed' ? () => { setAdviceRead(null); setRetries(n => n + 1); } : null}
+    insufficient={insufficient} proceed={proceed ? {
+      label: plan.length ? 'Continue' : alternative ?? 'Continue',
+      onSelect: plan.length ? pay : () => respond(finishAnswer(true)),
+    } : null} /> : row ? <TableActions className={`${styles.row} ${gridOpen ? styles.inGrid : ''}`} label={row.title} busy={row.busy}>
     <TableActionNote className={styles.say} divided={!row.aside && (row.actions.length > 0 || !!row.chips?.length)}>
-      <b title={row.about ?? undefined}>{row.title}</b>{row.note && <span className={styles.line} title={row.note} role="status">{row.note}</span>}
+      <b title={row.about ?? undefined}>{row.title}</b>{row.note && <span className={styles.line} data-wide={row.wide || undefined} title={row.note} role="status">{row.note}</span>}
     </TableActionNote>
     {!!row.aside && <TableSetAside count={row.aside} />}
     {row.alert && <TableActionNote alert><b role="status">{row.alert}</b></TableActionNote>}
@@ -1057,6 +1069,10 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     [current, fronted, pairing, asked, state.picks, bottoming, pick, tapKey, move, payment]);
   function placed(): PlayTableModel {
     if (current && pairing && asked) return withPairs(fronted, pairing, asked, state.picks);
+    // The card a choice is about, such as a land entering, rings as what the
+    // viewer is answering; it is not a pick.
+    const about = current ? pick?.subject?.handle : null;
+    if (about) return withCurrent(fronted, about);
     // Cards chosen for the bottom sit lower and dimmer, as in the playtester.
     const bottom = current && bottoming && pick ? new Set(state.picks.flat().flatMap((index) => pick.options.filter((o) => o.index === index).map((o) => o.handle))) : null;
     return bottom?.size ? { ...fronted, hand: { ...fronted.hand, cards: fronted.hand.cards.map((card) => bottom.has(card.id) ? { ...card, setAside: true } : card) } } : fronted;
@@ -1277,6 +1293,8 @@ interface RowChip {
 interface Row {
   readonly title: string;
   readonly note?: string | null;
+  /** The note is core's whole question, read in full where the row has room. */
+  readonly wide?: boolean;
   readonly about?: string | null;
   readonly alert?: string | null;
   readonly chips?: readonly RowChip[];
@@ -1405,8 +1423,8 @@ interface Payment {
 type Move = { readonly token: string; readonly to: 'lands' | 'stack' | 'pass'; readonly id: string };
 const MOVES: Partial<Record<string, Move['to']>> = { play_land: 'lands', cast: 'stack', cast_granted: 'stack', pass: 'pass' };
 
-/** The table as a move from the hand leaves it: a land at the end of the
- * lands row, a spell on top of the stack. Display only. */
+/** The table as a move from the hand leaves it: a land in its matching
+ * stack or a new slot, a spell on top of the stack. Display only. */
 function withMove(model: PlayTableModel, move: Move | null): PlayTableModel {
   const card = move && move.to !== 'pass' ? model.hand.cards.find((c) => c.id === move.id) : undefined;
   if (!move || !card) return model;
@@ -1414,6 +1432,14 @@ function withMove(model: PlayTableModel, move: Move | null): PlayTableModel {
   if (move.to === 'stack') return { ...model, hand, stack: { id: 'stack', label: 'Stack', ...model.stack, cards: [...model.stack?.cards ?? [], card] } };
   const land = { ...card, tapped: false };
   return { ...model, hand, battlefield: model.battlefield.map((row) => row.map((lane) => lane.id === 'lands' ? { ...lane, cards: [...lane.cards, land] } : lane)) };
+}
+
+/** The table with card `id`, in hand or on the battlefield, shown as what
+ * the viewer is answering. Display only. */
+function withCurrent(model: PlayTableModel, id: string): PlayTableModel {
+  const card = (c: PlayCard): PlayCard => c.id === id ? { ...c, current: true } : c;
+  return { ...model, hand: { ...model.hand, cards: model.hand.cards.map(card) },
+    battlefield: model.battlefield.map((row) => row.map((lane) => ({ ...lane, cards: lane.cards.map(card) }))) };
 }
 
 /** The table with these permanents shown tapped. While a cost is paid

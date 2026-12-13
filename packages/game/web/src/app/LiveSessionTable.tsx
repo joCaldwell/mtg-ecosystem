@@ -59,7 +59,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   const [log, setLog] = useState<LiveLog | null>(null);
   useEffect(() => { if (coinScope) setLog((was) => observeLog(was, coinScope, snapshot.trail)); }, [snapshot.trail, coinScope]);
   const view = observation?.view;
-  const tokens = useTokenPrintings(tokenPrintings, view, requestFetch);
+  const tokens = useTokenPrintings(tokenPrintings, snapshot.trail, requestFetch);
   const logPanel = useMemo(() => view ? liveLogPanel(log?.scope === coinScope ? log : null, view, snapshot.metadata, images, tokens) : null,
     [log, coinScope, view, snapshot.metadata, images, tokens]);
   function dismissCoin(id: number) {

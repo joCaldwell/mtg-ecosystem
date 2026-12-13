@@ -122,14 +122,15 @@ button.slot:hover, button.slot:focus-visible { background: rgb(255 255 255 / .08
   min-inline-size: var(--game-mana-size);
   block-size: var(--game-mana-size);
   border-radius: 999px;
-  box-shadow: inset 0 0 0 1.5px var(--game-muted);
-  color: var(--game-text);
+  background: #cbc7c2;
+  color: #17131c;
   font: 650 .8125rem/1 var(--game-sans);
 }
-.pip[data-suggested] { outline: 2px dotted var(--game-accent); outline-offset: -2px; box-shadow: none; }
+.pip[data-unpaid] { opacity: .58; }
+.pip[data-suggested] { opacity: .88; outline: 1px dashed var(--game-accent); outline-offset: 2px; }
 .fill { position: absolute; inset: 0; display: flex; }
 .fill > i { background: var(--game-mana); }
-.pip > span:last-child { position: relative; flex: 1; display: grid; place-items: center; padding-inline: .3125rem; }
+.number { position: relative; flex: 1; display: grid; place-items: center; padding-inline: .3125rem; }
 .fill + span { color: #17131c; text-shadow: 0 0 3px white, 0 0 2px white; }
 .fill:has(i:only-child[data-color='B']) + span { color: white; text-shadow: none; }
 .chooser {

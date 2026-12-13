@@ -499,6 +499,19 @@ fn delve_convoke_and_improvise_payments() {
     }
     assert!(saw);
 
+    // A cast can be announced even when neither mana nor convoke can cover it.
+    let mut short = setup(&[HOUR], "0H Hour of Reckoning; 0B Forest; libs Island*2");
+    short.req();
+    assert!(matches!(
+        short.observe_seat(0).decision.unwrap().mana_hint,
+        Some(ManaHint::ShortCasts { .. })
+    ));
+    exec(&mut short, "cast 0; req");
+    assert_eq!(
+        short.observe_seat(0).decision.unwrap().mana_hint,
+        Some(ManaHint::Insufficient)
+    );
+
     // Convoke: Hour of Reckoning white+generic slots; Elf tapped for Springleaf Drum excluded.
     let mut g = setup(
         &[HOUR, DRUM],
@@ -512,7 +525,11 @@ fn delve_convoke_and_improvise_payments() {
     let mut strat = Strategy::new(&prep.catalog, Policy::Develop, [0; 4]);
     exec(&mut g, "cast 0; req");
     crate::payment_advice::assert_no_advice(&g, PlayerId(0));
-    exec(&mut g, "mana 10; pickc 2; col G");
+    exec(&mut g, "mana 10; pickc 2; col G; req");
+    assert_eq!(
+        g.observe_seat(0).decision.unwrap().mana_hint,
+        Some(ManaHint::Convoke)
+    );
     for _ in 0..3 {
         let d = g.req();
         if let Shape::Pick { slots, .. } = &d.shape {

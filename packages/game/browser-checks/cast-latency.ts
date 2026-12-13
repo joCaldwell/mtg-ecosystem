@@ -310,7 +310,7 @@ try {
     // Our priority decision is current: the bar's Pass/Resolve is enabled.
     pass: `[...document.querySelectorAll("button")].some(b => /^(Pass|Resolve)/.test(b.textContent.trim()) && !b.disabled) && !document.body.textContent.includes("Auto-paying")`,
     // The payment strip is open; its Pay waits for core's answer on the staged plan.
-    strip: `[...document.querySelectorAll("button")].some(b => /^Pay( ·|$)/.test(b.getAttribute("aria-label") ?? ""))`,
+    strip: `!!document.querySelector('[aria-label="Pay mana"]')`,
     payEnabled: `[...document.querySelectorAll("button")].some(b => /^Pay( ·|$)/.test(b.getAttribute("aria-label") ?? "") && !b.disabled)`,
   };
   // The strip's cost label, which takes core's answer on the staged plan.

@@ -24,12 +24,17 @@ export interface TableOption {
 }
 
 /** A pick the table answers by clicking: every slot is a plain choice or
- * target list without a subject. Subject pairings such as attackers and
- * their defenders, and other shapes, use the compact form. Legality is
- * core's: the table offers exactly the supplied candidates and follows only
- * the supplied slot counts, repeat policy and joint rules. */
+ * target list without a subject, or one choice of at most one candidate
+ * about a subject, such as what an entering land's controller reveals or
+ * pays (CR 614.12). Subject pairings such as attackers and their defenders,
+ * and other shapes, use the compact form. Legality is core's: the table
+ * offers exactly the supplied candidates and follows only the supplied slot
+ * counts, repeat policy and joint rules. */
 export interface TablePick {
   readonly options: readonly TableOption[];
+  /** The card a one-slot choice is about, never itself a pick: its name
+   * and the handle it lights on the table. */
+  readonly subject: { readonly label: string; readonly handle: string | null } | null;
   /** One click completes the answer: one slot, exactly one pick. */
   readonly single: boolean;
   /** An `order` decision: clicks append to the order, confirmed as a whole. */
@@ -98,7 +103,11 @@ function verbFor(c: Candidate, target: boolean, actionLabel?: string): string {
 export function tablePick(request: Decision, labels: readonly Label[], context: DecisionContext | null | undefined): TablePick | null {
   const shape = tableShape(request);
   const ordered = request.shape.shape === 'order';
-  if (!shape || shape.slots.length === 0 || shape.slots.some((slot) => slot.subject != null)) return null;
+  if (!shape || shape.slots.length === 0) return null;
+  // Only a card is a subject here; a colour subject (a convoke tap) stays a pairing.
+  const only = shape.slots.length === 1 ? shape.slots[0]! : null;
+  const about = only?.role.role === 'choice' && only.max === 1 && only.subject != null && request.candidates[only.subject]?.candidate === 'object' ? only.subject : null;
+  if (about == null && shape.slots.some((slot) => slot.subject != null)) return null;
   const targets = shape.slots.filter((slot) => slot.role.role === 'target').length;
   const drafted = shape.slots.flatMap((slot, i) => slot.allowed.map((index) => {
     const c = request.candidates[index];
@@ -129,10 +138,11 @@ export function tablePick(request: Decision, labels: readonly Label[], context: 
   const options: TableOption[] = drafted.map(({ source, ability, ...o }) =>
     (ability || first.has(JSON.stringify([o.handle, o.label]))) && source ? { ...o, label: `${o.label}: ${source}` } : o);
   if (clash(options).size) return null;
-  const only = shape.slots.length === 1 ? shape.slots[0]! : null;
   const pass = options.find((option) => request.candidates[option.index]?.candidate === 'action'
     && (request.candidates[option.index] as Extract<Candidate, { candidate: 'action' }>).action.action === 'pass');
-  return { options, single: !ordered && only !== null && only.min === 1 && only.max === 1, ordered, pass: pass?.index ?? null };
+  const subject = about == null ? null
+    : { label: candidateOption(request, labels, context, about).label, handle: candidateHandle(request.candidates[about], context, about) };
+  return { options, subject, single: !ordered && only !== null && only.min === 1 && only.max === 1, ordered, pass: pass?.index ?? null };
 }
 
 /** The pass a priority decision offers, read from the decision itself: a
@@ -152,7 +162,8 @@ export function offeredPass(request: Decision): number | null {
 /** The pick with each option's handle mapped to the card the table shows
  * for it: a spell's object handle to its stack entry's card. */
 export function onTableHandles(pick: TablePick, aliases: ReadonlyMap<string, string>): TablePick {
-  return { ...pick, options: pick.options.map((o) => o.handle && aliases.has(o.handle) ? { ...o, handle: aliases.get(o.handle)! } : o) };
+  const at = (handle: string | null) => handle && aliases.has(handle) ? aliases.get(handle)! : handle;
+  return { ...pick, options: pick.options.map((o) => ({ ...o, handle: at(o.handle) })), subject: pick.subject && { ...pick.subject, handle: at(pick.subject.handle) } };
 }
 
 /** An option's text in the row above the hand and in a card's hover list:
@@ -168,13 +179,9 @@ export interface CardOffer {
   readonly mana: boolean;
 }
 
-/** What a card's options say before it is clicked. `quiet` when, while
- * holding priority, every option on it activates a mana ability: core
- * offers those as their own `activate_mana` action (CR 605.1a, 605.3a),
- * apart from `activate_ability`, so a land that only taps for mana does
- * not glow, while one with any other action does. A click still activates
- * it. `offers` lists each distinct action candidate (a cast, a play, an
- * ability), mana abilities last; a target or other choice lists none. */
+/** During priority, a mana ability or a cast short on mana stays clickable
+ * without a glow. Any other action keeps the card lit. Mana abilities come
+ * last in the preview (CR 605.1a, 605.3a). */
 export function cardOffers(request: Decision, options: readonly TableOption[]): { quiet: boolean; offers: CardOffer[] } {
   const action = (option: TableOption) => {
     const c = request.candidates[option.index];
@@ -187,7 +194,9 @@ export function cardOffers(request: Decision, options: readonly TableOption[]): 
     seen.add(option.index);
     return [{ label: optionText(option), mana: kind === 'activate_mana' }];
   });
-  return { quiet: request.reason.reason === 'priority' && options.length > 0 && options.every((option) => action(option) === 'activate_mana'),
+  const short = request.mana_hint?.kind === 'short_casts' ? request.mana_hint.candidates : [];
+  return { quiet: request.reason.reason === 'priority' && options.length > 0 &&
+      options.every(option => action(option) === 'activate_mana' || short.includes(option.index)),
     offers: [...offers.filter((offer) => !offer.mana), ...offers.filter((offer) => offer.mana)] };
 }
 
