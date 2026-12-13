@@ -17,6 +17,7 @@ const YOUNG_WOLF: &str = record!("8b492764-10b6-4506-be11-22daa9220a91");
 const SYR_KONRAD: &str = record!("14c3ff84-1e82-4606-a433-869fc52cc382");
 const REANIMATE: &str = record!("a044474a-cd72-4e9d-bd8d-a08f2de9cdc0");
 const SCAVENGING_OOZE: &str = record!("1ff25f67-36a7-4cfa-a2b1-2135b5b6fb67");
+const ANGELIC_DESTINY: &str = record!("8ba36878-0816-44c7-b543-8ebfc28c2ecd");
 
 #[test]
 fn dead_creatures_return_to_hand_or_battlefield_and_read_lki() {
@@ -49,6 +50,30 @@ fn dead_creatures_return_to_hand_or_battlefield_and_read_lki() {
             "0B Michelangelo, On the Scene; 0H Demonic Vigor; 0H Murder; 0B Swamp*4; libs Island*6",
             "play 1 t=0 pay=3 check; play 2 t=0 pay=4,5,6 prio; choice; chk reason=0:OrderTriggers; chk offer_count=2; order 0,1; req; chk stack=2; restore; settle",
             "zone 0=H0; hand 0=1",
+        ),
+        (
+            "Aura put into the graveyard by 704.5m returns itself, across restore (CR 400.7f, 603.6e)",
+            &[ANGELIC_DESTINY],
+            "0H Angelic Destiny; 0B Grizzly Bears; 0H Murder; 0B Plains*4; 0B Swamp*3; libs Island*6",
+            "play 0 t=1 pay=3,4,5,6 check; play 2 t=1 pay=7,8,9 prio; pass 4; req; chk stack=1; restore; settle",
+            "zone 0=H0; zone 1=G0",
+        ),
+        (
+            "Aura destroyed by a later step of the spell that killed its host stays (CR 400.7f)",
+            &[
+                ANGELIC_DESTINY,
+                record!("a97e760a-99c8-47ea-a875-451aca913ee7"),
+            ],
+            "0H Angelic Destiny; 0B Grizzly Bears; 0H Collective Effort; 0B Llanowar Elves; 0B Plains*7; libs Island*6",
+            "play 0 t=1 pay=4,5,6,7 check; cast 2; mode 0,1; t 1 | 0; mana 8; mana 9; mana 10; finish_undo; req; chk reason=0:ChosenObjectCost; pickc 3; settle",
+            "zone 0=G0; zone 1=G0",
+        ),
+        (
+            "Aura returns from your graveyard enchanting another creature (CR 303.4f, 400.7f)",
+            &[record!("a3b3b9ae-1e48-481d-80a5-7e2a26cf2f50")],
+            "0H Screams from Within; 1B Grizzly Bears; 1B Colossal Dreadmaw; 0H Lightning Bolt; 0B Swamp*3; 0B Mountain; libs Island*6",
+            "play 0 t=1 pay=4,5,6 check; play 3 t=1 pay=7 prio; to_choice; chk reason=0:EntryAttachment; pickc 2; settle",
+            "zone 0=B; attach 0=2; zone 1=G1; pt 2=5/5",
         ),
         (
             "Fungal Fortitude returns stolen Bears under owner tapped",

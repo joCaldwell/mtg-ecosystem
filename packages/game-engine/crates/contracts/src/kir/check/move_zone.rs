@@ -358,6 +358,25 @@ impl Walk<'_, '_> {
                 },
                 Destination::OwnerHand | Destination::OwnerLibraryTop | Destination::Exile { .. },
             ) => Ok(Tiers::EXECUTES),
+            // CR 400.7f, 603.6e, 704.5m: the card an Aura became in its
+            // owner's graveyard to that owner's hand, or onto the battlefield
+            // under its controller, who must own it (the resolver checks).
+            (
+                SetExpr::One {
+                    object: Ref::SourceSuccessor,
+                },
+                Destination::OwnerHand,
+            ) => Ok(Tiers::EXECUTES),
+            (
+                SetExpr::One {
+                    object: Ref::SourceSuccessor,
+                },
+                Destination::Battlefield {
+                    controller,
+                    counters,
+                    ..
+                },
+            ) if controller.is_you() && counters.is_empty() => Ok(Tiers::EXECUTES),
             // CR 608.2n, 701.24c: the resolving spell exiles itself or
             // shuffles itself into its owner's library as it leaves the stack.
             (

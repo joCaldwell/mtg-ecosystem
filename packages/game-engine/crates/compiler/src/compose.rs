@@ -773,6 +773,14 @@ fn activation(
 
 /// CR 113.6m: an ability whose effect moves its own card "from your
 /// graveyard" functions from that graveyard.
+/// CR 113.6m: a triggered ability moving its own card "from your
+/// graveyard" functions there, except an Aura's host-departure trigger,
+/// which functions on the battlefield and finds the card the Aura became
+/// (CR 400.7f, 603.6e).
+pub(crate) fn graveyard_source(pattern: &kir::EventPattern, effects: &[ast::Sentence]) -> bool {
+    moves_own_card_from_graveyard(effects) && !pattern.host_departs()
+}
+
 pub(crate) fn moves_own_card_from_graveyard(effects: &[ast::Sentence]) -> bool {
     effects
         .iter()
@@ -966,6 +974,8 @@ fn trigger_event(
             "alternatives differ in functioning zone",
         )
     })?;
+    // CR 113.6m: an effect moving this card "from your graveyard".
+    let graveyard = graveyard_source(condition.pattern(), effects);
     let mut ability = TriggeredAbility {
         chapter: None,
         modal: None,
@@ -973,8 +983,7 @@ fn trigger_event(
         condition,
         program,
     };
-    // CR 113.6m: an effect moving this card "from your graveyard".
-    if moves_own_card_from_graveyard(effects) {
+    if graveyard {
         ability.functioning_zone = FunctioningZone::Graveyard;
         if !ability.moves_own_graveyard_card() {
             return Err(unsupported("compose.effects", "graveyard ability shape"));
@@ -1060,6 +1069,8 @@ fn control_env<'a>(
         in_combat: true,
         linked_costs: &[],
         linked_type: true,
+        // Definition admission decides it, as for X.
+        aura: true,
         context,
         source_zone,
         targets,

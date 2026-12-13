@@ -369,6 +369,7 @@ fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
                 .map_or(&[], |p| &p.optional_additional_costs),
             in_combat,
             linked_type,
+            aura: d.characteristics.subtypes.iter().any(|s| s == "Aura"),
             context,
             source_zone,
             targets: &p.targets,

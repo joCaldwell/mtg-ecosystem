@@ -1664,6 +1664,7 @@ fn reduce_history<'a>(
                     completed_cast,
                     completing_spell,
                     exiling_instruction: None,
+                    state_based: false,
                 },
             );
         }
@@ -1677,6 +1678,7 @@ fn reduce_history<'a>(
                     completed_cast: None,
                     completing_spell: None,
                     exiling_instruction: exiling_instruction(txn, actual),
+                    state_based: actual.origin.root == Root::StateBased,
                 },
             );
         }

@@ -31,6 +31,7 @@ fn spell(targets: &[TargetSpec]) -> Env<'_> {
         in_combat: false,
         linked_costs: &[],
         linked_type: false,
+        aura: false,
         granted: false,
         context: Context::Spell,
         source_zone: FZ::Stack,

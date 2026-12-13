@@ -503,6 +503,12 @@ impl EventPattern {
         })
     }
 
+    /// CR 603.6e, 603.10a: the source's host dies or leaves the battlefield.
+    pub fn host_departs(&self) -> bool {
+        matches!(self, Self::Dies { object } | Self::LeavesBattlefield { object, .. }
+            if object.0.contains(&Atom::Is { object: Ref::AttachedTo }))
+    }
+
     pub fn casts_source(&self) -> bool {
         match self {
             Self::AnyOf { first, second } => first.casts_source() && second.casts_source(),

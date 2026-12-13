@@ -395,16 +395,17 @@ pub(super) fn own_graveyard_card(
     to: Destination,
     verb: &'static str,
 ) -> Result<Instruction, Failure> {
-    if !cx.graveyard_source
-        || !crate::compose::costs::your_graveyard(from)
-        || !crate::references::names_source(what)
-    {
+    if !crate::compose::costs::your_graveyard(from) {
         return Err(step(verb, "from"));
     }
-    let node = kir::Node::Do(Verb::Move {
-        what: SetExpr::source(),
-        to,
-    });
+    // CR 400.7f, 603.6e: an Aura's host-departure trigger moves the card
+    // the Aura became in its owner's graveyard.
+    let what = match referent::successor(cx, what, &to)? {
+        Some(object @ Ref::SourceSuccessor) => SetExpr::One { object },
+        _ if cx.graveyard_source && crate::references::names_source(what) => SetExpr::source(),
+        _ => return Err(step(verb, "from")),
+    };
+    let node = kir::Node::Do(Verb::Move { what, to });
     let node = if optional {
         kir::Node::Optional {
             chooser: PlayerExpr::you(cx.context),

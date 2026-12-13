@@ -77,7 +77,9 @@ impl OperandClass {
             Ref::ActivePlayer | Ref::Recipient | Ref::PickPlayer => return None,
             Ref::Target { .. } => Self::Target,
             Ref::EventPlayer { .. } => Self::EventPlayer,
-            Ref::EventObject { .. } => Self::EventObject,
+            // CR 400.7f: the source's successor is found through the
+            // triggering event, like an event object.
+            Ref::EventObject { .. } | Ref::SourceSuccessor => Self::EventObject,
             Ref::EventStackObject => Self::EventStackObject,
             Ref::EventAmount => Self::EventAmount,
             Ref::BoundVar { .. } => Self::Bound,
