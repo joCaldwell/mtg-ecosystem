@@ -2,13 +2,16 @@
 //! CR 111.1, 115.1d, 122.1d, 122.6, 400.7j, 608.2b-c, 608.2f, 614.1.
 use mtg_contracts::kir::CounterKind;
 use mtg_core::testkit::*;
-use mtg_witness::{check, exec, record, run, setup};
+use mtg_witness::{check, exec, record, run, run_cases, setup};
 
 const FRACTAL_SUMMONING: &str = record!("ce690421-db1d-4177-a2db-338f29aab623");
 const INVOLUNTARY_COOLDOWN: &str = record!("4640ce0e-f82f-4bfd-93fc-2d865863fc2e");
 const BURST_OF_ENERGY: &str = record!("b795ecfd-31ac-4a2a-9679-97b088932d93");
 const SMILE_AT_DEATH: &str = record!("9228f04c-506f-4453-a335-e66876b8ce8d");
 const DOUBLING_SEASON: &str = record!("01546b7d-a233-4176-8843-d732074dc5b6");
+const FELIDAR_RETREAT: &str = record!("16629f59-bae8-4c19-bf50-443eb0ed6856");
+const FRACTAL_HARNESS: &str = record!("09342fd7-3dad-431e-8b87-de8a9287e757");
+const PHYREXIAN_REBIRTH: &str = record!("6ef3c75d-6af2-4ea0-b98d-96c5d7d3af58");
 
 /// CR 111.1, 122.6, 608.2c, 614.1: "it" counters every Fractal created by Doubling Season;
 /// "them" counters an already-tapped noncreature artifact; "those creatures" counters returned Bears.
@@ -58,4 +61,32 @@ fn step_result_pronouns_name_created_targeted_and_returned_objects() {
     exec(&mut g, "t 1,2; settle");
     check(&g, "zone 1=B; zone 2=B; zone 3=G0; ctr 1:+1=1; ctr 2:+1=1");
     g.checked_recoverable();
+}
+
+/// CR 608.2c, 608.2h: a later step acts on the set an earlier step acted on, or reads its size as X.
+#[test]
+fn later_steps_act_on_an_earlier_steps_result() {
+    run_cases(&[
+        (
+            "felidar retreat gives vigilance to exactly the creatures it countered",
+            &[FELIDAR_RETREAT],
+            "any; 0B Felidar Retreat; 0H Forest; 0B Grizzly Bears*2; 1B Grizzly Bears; libs Island*4",
+            "land 1; mode 1; settle",
+            "ctr 2:+1=1; ctr 3:+1=1; has_kw 2=vigilance; has_kw 3=vigilance; ctr 4:+1=0; no_kw 4=vigilance",
+        ),
+        (
+            "fractal harness counters and equips the token it created",
+            &[FRACTAL_HARNESS],
+            "any; 0H Fractal Harness; 0B Forest*5; libs Island*4",
+            "cast 0; x 2; pay 1..=5; settle",
+            "tok 0=1; ctr T0:+1=2; attach 0=T0",
+        ),
+        (
+            "phyrexian rebirth makes an X/X for the creatures destroyed",
+            &[PHYREXIAN_REBIRTH],
+            "any; 0H Phyrexian Rebirth; 0B Plains*6; 0B Grizzly Bears; 1B Grizzly Bears*2; libs Island*4",
+            "cast 0; pay 1..=6; settle",
+            "zone 7=G0; zone 8=G1; zone 9=G1; tok 0=1; pt T0=3/3",
+        ),
+    ]);
 }

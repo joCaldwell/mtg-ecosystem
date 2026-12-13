@@ -1132,9 +1132,26 @@ pub(crate) fn append_spell_effects(
                 choice: None,
             },
             sentence,
-        )?;
+        );
+        // CR 608.2c, 608.2h: an X that counts an earlier step's result
+        // ("where X is the number of creatures destroyed this way") is
+        // read by its one later step, which joins that step.
+        let (bound, result_x) = match bound {
+            Ok(bound) => (bound, None),
+            Err(failure) => match (
+                sentence.bindings.as_deref(),
+                x_readers.iter().rposition(|r| *r),
+            ) {
+                (Some([binding]), Some(at))
+                    if at > 0 && x_readers.iter().filter(|r| **r).count() == 1 =>
+                {
+                    (None, Some((&*binding.value, failure)))
+                }
+                _ => return Err(failure),
+            },
+        };
         // CR 107.3a, 602.2b: a "Remove X counters" cost fixes X as it is paid.
-        let fixed_x = bound.is_none() && scope.counter_x;
+        let fixed_x = bound.is_none() && result_x.is_none() && scope.counter_x;
         let bound = bound.or_else(|| {
             fixed_x.then_some(Amount::Var {
                 of: Ref::CostResult {
@@ -1145,7 +1162,7 @@ pub(crate) fn append_spell_effects(
         // CR 107.3f: an X only this sentence's optional payment prints is
         // the X its payer chooses, which the payment's `IfPays` binds.
         let bound = match bound {
-            None if x_readers.contains(&true) => {
+            None if result_x.is_none() && x_readers.contains(&true) => {
                 crate::references::bind_payment_x(sentence, || vars.bind().hold()).map(|id| {
                     Amount::Var {
                         of: Ref::BoundVar { id },
@@ -1164,7 +1181,7 @@ pub(crate) fn append_spell_effects(
             stable_rereads(&sentence.steps, &x_readers, x)?;
         }
         let reads = |range| {
-            bound.is_some()
+            (bound.is_some() || result_x.is_some())
                 && x_readers
                     .get(range)
                     .is_some_and(|r: &[bool]| r.contains(&true))
@@ -1392,7 +1409,16 @@ pub(crate) fn append_spell_effects(
                 continue;
             }
             if reads(at..at + 1) {
-                cx.x = bound.clone();
+                cx.x = match &result_x {
+                    Some((value, original)) => {
+                        let amount = pilot_amount(&mut cx, value)?;
+                        if cx.result_from.is_none() {
+                            return Err(original.clone());
+                        }
+                        Some(amount)
+                    }
+                    None => bound.clone(),
+                };
             }
             if let ast::Effect::SetPt(setter) = s
                 && let Some(next @ ast::Effect::ModifyCharacteristics(modify)) =
