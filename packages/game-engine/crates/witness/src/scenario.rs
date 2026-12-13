@@ -31,7 +31,7 @@
 //!   `can_face_up <c>=<y|n>`, `can_exile_hand <c>=<y|n>`, `can_land <c>=<y|n>`, `can_act <c>[.<i>]=<y|n>`, `can_mana <c>=<y|n>`,
 //!   `live <s>=<y|n>`, `step=<Step>`, `turn=<N>`, `face_down <c>=<y|n>`, `transforms <c>=<N>`,
 //!   `cost=<G>[+<C,C>]`, `paid=<G>[+<C,C>|-]`, `reason=[<s>:]<Reason>`, `offer_objs=<c1,c2|->`,
-//!   `offer_count=<N>`, `offer_cost=<id>[=<G>[+<C,C>]]`, `offer_slot <i>=<min>..<max>`,
+//!   `offer_count=<N>`, `offer_modes=<N>`, `offer_cost=<id>[=<G>[+<C,C>]]`, `offer_slot <i>=<min>..<max>`,
 //!   `has_offer=<cand>`, `no_offer=<cand>`, `private <s>=<N>`, `shuffles <s>=<N>`
 use mtg_contracts::{CardFace, Color, HybridPayment, KeywordAbility, Quantity, kir::CounterKind};
 use mtg_core::testkit::*;
@@ -838,20 +838,11 @@ fn run_cmd(g: &mut Game, raw: &str) {
         "mode" => {
             let d = next_checked(g);
             let want: Vec<u8> = parse_u32_list(rest).into_iter().map(|v| v as u8).collect();
-            let idx = d
-                .candidates
-                .iter()
-                .position(
-                    |c| matches!(c, Candidate::Modes { chosen_modes, .. } if *chosen_modes == want),
-                )
-                .or_else(|| (want.len() == 1).then_some(usize::from(want[0])))
+            let answer = d
+                .mode_answers()
+                .remove(&want)
                 .unwrap_or_else(|| panic!("mode {want:?} not offered in {d:?}"));
-            g.reply(
-                &d,
-                Answer::Pick {
-                    picks: vec![vec![idx as u32]],
-                },
-            );
+            g.reply(&d, answer);
         }
         "order" => {
             let d = next_checked(g);
@@ -881,27 +872,27 @@ fn run_cmd(g: &mut Game, raw: &str) {
         }
         "add_cost" => {
             let d = next_checked(g);
-            let picks = if rest == "-" {
-                Vec::new()
-            } else if rest
-                .bytes()
-                .all(|b| b.is_ascii_digit() || b == b',' || b == b' ')
-            {
-                parse_u32_list(rest)
-            } else {
-                items(rest)
-                    .map(|want| {
-                        d.candidates
-                            .iter()
-                            .position(
-                                |c| matches!(c, Candidate::AdditionalCost { id, .. } if id == want),
-                            )
-                            .unwrap_or_else(|| panic!("additional cost {want:?} not in {d:?}"))
-                            as u32
-                    })
-                    .collect()
+            let Shape::Pick { slots, .. } = &d.shape else {
+                panic!("expected cost pick")
             };
-            g.reply(&d, Answer::Pick { picks: vec![picks] });
+            let mut picks = vec![vec![]; slots.len()];
+            for want in items(rest).filter(|&s| s != "-") {
+                let index = want.parse().unwrap_or_else(|_| {
+                    d.candidates
+                        .iter()
+                        .position(
+                            |c| matches!(c, Candidate::AdditionalCost { id, .. } if id == want),
+                        )
+                        .unwrap_or_else(|| panic!("additional cost {want:?} not in {d:?}"))
+                        as u32
+                });
+                let slot = slots
+                    .iter()
+                    .position(|s| s.allowed.contains(&index))
+                    .unwrap();
+                picks[slot].push(index);
+            }
+            g.reply(&d, Answer::Pick { picks });
         }
         "pass" => (0..rest.parse().unwrap_or(1)).for_each(|_| Driver::pass(g)),
         "req" => _ = g.req(),
@@ -1497,24 +1488,31 @@ fn check_one(g: &Game, raw: &str) {
                 .collect();
             assert_eq!(d.objects_offered(), want, "{raw}");
         }
+        "offer_modes" => {
+            let d = g.next_test_decision();
+            assert_eq!(d.mode_answers().len(), parse_u32(rhs) as usize, "{raw}");
+        }
         "offer_count" => {
             let d = g.next_test_decision();
             assert_eq!(d.candidates.len(), parse_u32(rhs) as usize, "{raw}");
         }
         "offer_cost" => {
-            let d = g.next_test_decision();
+            let mut next = g.fork();
+            let d = next.req();
             let (want_id, want_mana) = match rhs.split_once('=') {
                 Some((id, m)) => (id.trim(), Some(parse_mana_cost(m))),
                 None => (rhs, None),
             };
+            let seen = next.observe_seat(d.player.0);
+            let offered = seen.decision.unwrap().candidates;
             assert!(
-                matches!(
-                    d.candidates.as_slice(),
-                    [Candidate::AdditionalCost { id, mana }]
-                        if id == want_id && want_mana.as_ref().is_none_or(|w| mana == w)
-                ),
-                "{raw}: got {:?}",
-                d.candidates
+                matches!(offered.as_slice(), [Candidate::AdditionalCost { id, mana }]
+                if id == want_id && want_mana.as_ref().is_none_or(|w| mana == w)),
+                "{raw}: got {offered:?}"
+            );
+            let label = &seen.decision_context.unwrap().candidates[0];
+            assert!(
+                label.source.is_none() && want_mana.is_none_or(|m| label.mana.as_ref() == Some(&m))
             );
         }
         "offer_slot" => {

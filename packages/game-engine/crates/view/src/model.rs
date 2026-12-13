@@ -156,9 +156,6 @@ pub enum Candidate<S: Space> {
         mana: ManaCost,
     },
     Modes {
-        /// Selection key within the modal declaration.
-        mask: u8,
-        labels: Vec<String>,
         /// Zero-based printed mode indices, with repeats.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         chosen_modes: Vec<u8>,
@@ -510,6 +507,66 @@ impl<S: Space> Decision<S> {
             .get(index as usize)
             .ok_or_else(|| "index outside decision candidates".into())
     }
+    /// Read an indexed announcement in printed order, including repeats
+    /// across all filled slots (CR 700.2d).
+    pub fn selected_modes(&self, answer: &Answer) -> Result<Vec<u8>, String> {
+        let (Reason::ChooseModes, Answer::Pick { picks }) = (&self.reason, answer) else {
+            return Err("expected a mode selection".into());
+        };
+        self.shape.check(answer)?;
+        let mut modes = vec![];
+        for &index in picks.iter().flatten() {
+            let Candidate::Modes { chosen_modes } = self.candidate(index)? else {
+                return Err("expected a mode row".into());
+            };
+            modes.extend_from_slice(chosen_modes);
+        }
+        modes.sort_unstable();
+        Ok(modes)
+    }
+
+    /// Canonical answers to a bounded mode pick, keyed by printed indices
+    /// in resolution order (CR 700.2d). Repeated modes keep their multiplicity.
+    pub fn mode_answers(&self) -> BTreeMap<Vec<u8>, Answer> {
+        let mut answers = BTreeMap::new();
+        let (Reason::ChooseModes, Shape::Pick { slots, .. }) = (&self.reason, &self.shape) else {
+            return answers;
+        };
+        // One bounded ordinary slot (or complete vectors), plus an optional
+        // all-modes slot. Enumerate independently of the legal program keys.
+        if !(1..=2).contains(&slots.len())
+            || slots.iter().any(|slot| {
+                slot.max as usize > ModalSpell::MAX_MODES
+                    || (slot.max > 1 && slot.allowed.len() > ModalSpell::MAX_MODES)
+            })
+        {
+            return answers;
+        }
+        let mut drafts = vec![(0, vec![vec![]; slots.len()])];
+        while let Some((slot, picks)) = drafts.pop() {
+            for i in slot..slots.len() {
+                if picks[i].len() >= slots[i].max as usize {
+                    continue;
+                }
+                for &index in &slots[i].allowed {
+                    if picks[i]
+                        .last()
+                        .is_none_or(|&last| last < index || (slots[i].repeat && last == index))
+                    {
+                        let mut next = picks.clone();
+                        next[i].push(index);
+                        drafts.push((i, next));
+                    }
+                }
+            }
+            let answer = Answer::Pick { picks };
+            if let Ok(modes) = self.selected_modes(&answer) {
+                answers.insert(modes, answer);
+            }
+        }
+        answers
+    }
+
     pub fn pick_one(&self, candidate: &Candidate<S>) -> Result<Answer, String> {
         let index = self.index(candidate).ok_or("candidate not offered")?;
         let answer = Answer::Pick {

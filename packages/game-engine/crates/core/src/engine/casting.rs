@@ -1438,14 +1438,26 @@ fn spell_announcement_frame(txn: &mut RulesTxn, cast: Casting) -> Result<Frame, 
     if !txn.optional_cost_declarations(stack)?.is_empty()
         && stack.selected_additional_costs.is_none()
     {
-        if !txn.publicly_offered_optional_costs(stack)?.is_empty() {
-            return Ok(Frame::AdditionalCosts { cast });
-        }
+        // A private restriction on an optional term must not disclose
+        // hand eligibility through the presence of a question.
+        let public = txn.publicly_offered_optional_costs(stack)?;
+        let selected = match public.as_slice() {
+            [] => vec![],
+            [cost]
+                if txn.required_alternative_cost(stack)? == Some(cost.identity.as_str())
+                    && txn.offered_optional_costs(stack)? == public =>
+            {
+                let selected = vec![cost.identity.clone()];
+                txn.validate_additional_cost_selection(stack.controller, &selected)?;
+                selected
+            }
+            _ => return Ok(Frame::AdditionalCosts { cast }),
+        };
         txn.rules_mut()
             .stack
             .last_mut()
             .ok_or("missing spell")?
-            .selected_additional_costs = Some(Vec::new());
+            .selected_additional_costs = Some(selected);
         return txn.spell_announcement_frame(cast);
     }
     if modes_pending {

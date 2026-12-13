@@ -26574,25 +26574,10 @@
                   "type": "integer"
                 },
                 "type": "array"
-              },
-              "labels": {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
-              },
-              "mask": {
-                "description": "Selection key within the modal declaration.",
-                "format": "uint8",
-                "maximum": 255,
-                "minimum": 0,
-                "type": "integer"
               }
             },
             "required": [
-              "candidate",
-              "mask",
-              "labels"
+              "candidate"
             ],
             "type": "object"
           },
@@ -47021,25 +47006,10 @@
                   "type": "integer"
                 },
                 "type": "array"
-              },
-              "labels": {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
-              },
-              "mask": {
-                "description": "Selection key within the modal declaration.",
-                "format": "uint8",
-                "maximum": 255,
-                "minimum": 0,
-                "type": "integer"
               }
             },
             "required": [
-              "candidate",
-              "mask",
-              "labels"
+              "candidate"
             ],
             "type": "object"
           },
