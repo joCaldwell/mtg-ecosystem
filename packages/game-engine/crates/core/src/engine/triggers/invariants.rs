@@ -2423,23 +2423,18 @@ fn bind_trigger_object_targets(
     if top.id != stack_id {
         return Err("wrong targeted creature trigger".into());
     }
-    let StackKind::Triggered { trigger_id, .. } = top.kind else {
-        return Err("wrong creature trigger kind".into());
-    };
     top.targets = objects;
     top.target_players = pick_players;
     top.announced_targets = announced;
-    top.paid = Some(top.total_cost.clone());
-    let player = top.controller;
-    txn.record_event(Event::TriggerPlaced {
-        trigger_id,
-        stack_id,
-        player,
-    })?;
-    txn.stage_target_triggers()?;
-    txn.finish_target_triggers(stack_id)?;
-    txn.rules_mut().frame = Frame::TriggerOrder { placement };
-    Ok(())
+    // CR 603.3d, 601.2d: the division follows the targets.
+    if txn.begin_division(stack_id)? {
+        txn.rules_mut().frame = Frame::TriggerDivide {
+            placement,
+            stack_id,
+        };
+        return Ok(());
+    }
+    place_entity_trigger(txn, placement, stack_id)
 }
 
 /// CR 113.7a: a trigger's ability, read from the values it triggered

@@ -1,8 +1,7 @@
 //! CR 601.2c-d, 603.3d and 608.2b: announced target counts and divisions.
-//! The selected objects fix the unique division of two counters: two on one
-//! creature, or one each on two distinct creatures. A program's divided
-//! amount is announced after its targets, at least one to each, and saved
-//! on the invocation; a share announced for no target is zero.
+//! A program's divided amount is announced after its object or any-target
+//! slots, at least one to each, and saved on the invocation; a share
+//! announced for no target is zero.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
@@ -88,6 +87,17 @@ fn store_division(
     Ok(false)
 }
 
+/// CR 601.2d: the target bound to a divided slot, on its object or entity
+/// route.
+fn divided_target(txn: &RulesTxn, entry: &StackInstance, slot: usize) -> Option<TargetEntity> {
+    match txn.bound_damage_target(entry, slot) {
+        Some(entity) => Some(*entity),
+        None => txn
+            .bound_object_target(entry, slot)
+            .map(|object| TargetEntity::Object { object: *object }),
+    }
+}
+
 /// CR 601.2d: each bound target receives at least one; the first takes
 /// what the others leave by default.
 fn division_decision(txn: &RulesTxn) -> Result<Decision<Rules>, String> {
@@ -95,9 +105,9 @@ fn division_decision(txn: &RulesTxn) -> Result<Decision<Rules>, String> {
     let (total, count) =
         division(txn, txn.program_for(entry)?, entry)?.ok_or("missing division")?;
     let candidates = (0..count)
-        .map(|slot| match txn.bound_damage_target(entry, slot) {
-            Some(TargetEntity::Player { player }) => Ok(Candidate::Player { player: *player }),
-            Some(TargetEntity::Object { object }) => Ok(Candidate::Object { object: *object }),
+        .map(|slot| match divided_target(txn, entry, slot) {
+            Some(TargetEntity::Player { player }) => Ok(Candidate::Player { player }),
+            Some(TargetEntity::Object { object }) => Ok(Candidate::Object { object }),
             None => Err("missing divided target".to_string()),
         })
         .collect::<Result<Vec<_>, _>>()?;
@@ -143,7 +153,7 @@ fn bind_division(txn: &mut RulesTxn, stack_id: StackId) -> Result<(), String> {
             _ => return Err("divided candidate is not a target".into()),
         };
         let slot = (0..count)
-            .find(|&slot| txn.bound_damage_target(entry, slot) == Some(&entity))
+            .find(|&slot| divided_target(txn, entry, slot) == Some(entity))
             .ok_or("divided candidate is not bound")?;
         shares[slot] = Some(amount);
     }

@@ -587,6 +587,16 @@ pub(super) fn lower(
         if cx.program.division.is_some() {
             return Err(operand("target", "divided:shared"));
         }
+        // The division is announced for object and any-target slots only.
+        if !matches!(
+            cx.program
+                .targets
+                .last()
+                .and_then(mtg_contracts::TargetSpec::route),
+            Some(kir::TargetRoute::Entity | kir::TargetRoute::Object)
+        ) {
+            return Err(operand("target", "divided:route"));
+        }
         cx.program.division = Some(kir::Division {
             total: kir::Amount::fixed(i64::from(total)),
         });

@@ -205,11 +205,11 @@ fn step_frame(txn: &mut RulesTxn, frame: Frame) -> Result<(), RuleError> {
                 }
             }
             txn.stage_target_triggers()?;
-            if cast.origin.is_spell() {
-                txn.rules_mut().frame = txn.announcement_mana_frame(cast)?;
+            // CR 601.2d: the division follows the targets.
+            if txn.begin_division(cast.stack_id)? {
+                txn.rules_mut().frame = Frame::Divide { cast };
             } else {
-                // The activation cost determines its next payment stage.
-                txn.continue_activation_after_targets(cast)?;
+                txn.after_entity_targets(cast)?;
             }
         }
         Frame::Mana { mut cast } => {

@@ -276,8 +276,9 @@ fn is_entry_effect_move(instruction: &Instruction) -> bool {
 }
 
 /// CR 601.2d: a fixed total of at least one divided among the sole target
-/// occurrence, its slots at most the total (each target receives at least
-/// one), each slot's share dealt by exactly one damage hit to that slot.
+/// occurrence of objects or any targets, its slots at most the total (each
+/// target receives at least one), each slot's share dealt by exactly one
+/// damage hit to that slot.
 fn validate_division(p: &SpellProgram, division: &kir::Division) -> Result<(), String> {
     let total = match &division.total {
         kir::Amount::Fixed { value } => value.to_u32().filter(|total| *total >= 1),
@@ -294,6 +295,9 @@ fn validate_division(p: &SpellProgram, division: &kir::Division) -> Result<(), S
         || p.minimum_target_count() > slots
     {
         return cell("division", "occurrence");
+    }
+    if !matches!(p.targets[0].route(), Some(Route::Entity | Route::Object)) {
+        return cell("division", "route");
     }
     let mut read = vec![0u32; slots];
     for Instruction::Kernel { node, .. } in &p.instructions {

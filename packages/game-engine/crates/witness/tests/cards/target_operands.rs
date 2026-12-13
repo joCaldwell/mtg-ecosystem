@@ -201,6 +201,13 @@ fn independent_target_domains() {
             "zone 2=G1; life 2=39; hand 0=1",
         ),
         (
+            "a spell divides among target creatures",
+            &[record!("66107cfd-4bdb-4266-a650-940743555ea4")],
+            "0H Forked Lightning; 1B Grizzly Bears*2; 0B Mountain*4",
+            "cast 0; t 1,2; div 1,1,2,2; pay 3..=6; settle",
+            "zone 1=G1; zone 2=G1",
+        ),
+        (
             "the trigger divides among two of its three targets",
             &[record!("0ce47c8b-1e1f-463f-94f0-35ca00be89e6")],
             "0H Inferno Titan; 1B Grizzly Bears; 0B Mountain*6",
