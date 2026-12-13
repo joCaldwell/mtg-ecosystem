@@ -67,13 +67,15 @@ export function tableAnswer(request: Decision, draft: TableDraft): Answer {
 
 /** The handle a candidate lights on the table, if it names one there: the
  * object, seat or stack item it is, else the permitted source object core
- * attaches (two triggers from two copies of one card light their own copy). */
+ * attaches (two triggers from two copies of one card light their own copy).
+ * A cost choice (overload, an alternative or additional cost) names its
+ * spell, never a card to click: it stays a button in the bar. */
 export function candidateHandle(c: Candidate | undefined, context?: DecisionContext | null, index?: number): string | null {
   if (!c) return null;
   if (c.candidate === 'player') return seatHandle(c.player);
   if (c.candidate === 'stack') return c.stack;
   const own = candidateObject(c);
-  if (own || c.candidate === 'action' || index === undefined) return own;
+  if (own || c.candidate === 'action' || c.candidate === 'additional_cost' || index === undefined) return own;
   return context?.candidates?.[index]?.source?.object ?? null;
 }
 
@@ -266,10 +268,19 @@ export function tableSlotOrder(request: Decision, draft: TableDraft): number[] {
  * in the earliest slot of `tableSlotOrder` that can take another pick does,
  * so a candidate core lets repeat fills the next open slot. Otherwise a held
  * one gives up its latest pick. Null when neither applies. */
-export function chooseTablePick(request: Decision, draft: TableDraft, options: readonly Pick<TableOption, 'index' | 'slot'>[]): TableDraft | null {
+export function chooseTablePick(request: Decision, draft: TableDraft, options: readonly Pick<TableOption, 'index' | 'slot'>[], prefer?: number | null): TableDraft | null {
   const shape = tableShape(request);
   if (!shape) return null;
   const all = lists(shape, draft);
+  // A slot the player made active takes the click first, or gives it back.
+  const there = prefer == null ? undefined : options.find((option) => option.slot === prefer);
+  if (there && all[prefer!]?.includes(there.index)) return removeTablePick(all, prefer!, all[prefer!]!.lastIndexOf(there.index));
+  if (there && admitsTablePick(request, all, there)) return all.map((picks, i) => i === prefer ? [...picks, there.index] : picks);
+  // A full active slot takes the new pick in place of its last.
+  if (there) {
+    const freed = all.map((picks, i) => i === prefer ? picks.slice(0, -1) : picks);
+    return admitsTablePick(request, freed, there) ? freed.map((picks, i) => i === prefer ? [...picks, there.index] : picks) : null;
+  }
   const order = tableSlotOrder(request, all);
   const add = order.flatMap((slot) => options.filter((option) => option.slot === slot)).find((option) => admitsTablePick(request, all, option));
   if (add) return all.map((picks, i) => i === add.slot ? [...picks, add.index] : picks);
@@ -326,6 +337,13 @@ export function hybridSlots(request: Decision, pick: TablePick): { slot: number;
   if (!shape?.slots.length || !shape.slots.every((slot) => slot.role.role === 'hybrid_symbol' && slot.min === 1 && slot.max === 1)) return null;
   return shape.slots.map((slot, i) => ({ slot: i, index: slot.role.role === 'hybrid_symbol' ? slot.role.index : i,
     options: pick.options.filter((option) => option.slot === i) }));
+}
+
+/** Each target slot of a pick with several (CR 601.2c), named as its spec
+ * reads, for the bar's slot buttons; null for fewer than two. */
+export function targetSlots(request: Decision): { slot: number; name: string }[] | null {
+  const slots = tableShape(request)?.slots.flatMap((slot, i) => slot.role.role === 'target' ? [{ slot: i, name: targetName(request, slot.role.spec) }] : []) ?? [];
+  return slots.length > 1 ? slots : null;
 }
 
 /** A target slot's name: what its spec takes ("Creature you control"),
