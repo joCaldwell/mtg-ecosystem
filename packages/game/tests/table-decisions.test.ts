@@ -150,7 +150,7 @@ test('targets draft into slots, honor distinct/repeat/picked_at_most, and prompt
   assert.deepEqual(click(repeat, many, picks, 'h-a'), [[0]]);
 });
 
-test('trigger order, additional costs on stack aliases, and attack/block combat pairing', () => {
+test('trigger order, additional costs as bar options, and attack/block combat pairing', () => {
   const source = (object: string) => ({ kind: 'triggered' as const, oracle_id: 'synthetic', object, text: 'Synthetic trigger text' });
   const orderReq: Decision = {
     reason: { reason: 'order_triggers' }, player: 0, token: 't-order',
@@ -166,7 +166,7 @@ test('trigger order, additional costs on stack aliases, and attack/block combat 
   assert.deepEqual(tableAnswer(orderReq, draft), { answer: 'order', order: [1, 0] });
   assert.equal(tablePick(orderReq, labels, { candidates: orderCtx.candidates.map(({ text }) => ({ text })) }), null);
 
-  // Additional costs routed through stack alias map
+  // Cost choices name their spell for its art but are bar buttons, never the stack card.
   const spellSrc = { kind: 'spell' as const, oracle_id: 'synthetic', object: 'spell-1', text: 'Synthetic spell text' };
   const costReq: Decision = {
     reason: { reason: 'additional_costs' }, player: 0, token: 't-costs',
@@ -174,7 +174,7 @@ test('trigger order, additional costs on stack aliases, and attack/block combat 
     shape: { shape: 'pick', slots: [{ role: { role: 'choice' }, subject: null, allowed: [0, 1], min: 0, max: 2, repeat: false }], rules: [] },
   };
   const costPick = onTableHandles(tablePick(costReq, [...labels, { handle: 'spell-1', name: 'Card A' }], { candidates: [{ text: 'Cost 1', source: spellSrc }, { text: 'Cost 2', source: spellSrc }] })!, new Map([['spell-1', 'entry-1']]));
-  assert.deepEqual(costPick.options.map(o => [o.handle, o.object]), [['entry-1', 'spell-1'], ['entry-1', 'spell-1']]);
+  assert.deepEqual(costPick.options.map(o => [o.handle, o.object]), [[null, 'spell-1'], [null, 'spell-1']]);
   let cDraft = chooseTablePick(costReq, emptyTableDraft(costReq), [costPick.options[1]!])!;
   cDraft = chooseTablePick(costReq, cDraft, [costPick.options[0]!])!;
   assert.deepEqual(tableAnswer(costReq, cDraft), { answer: 'pick', picks: [[1, 0]] });
