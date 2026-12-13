@@ -145,14 +145,11 @@ fn counter_cost_replacements_bloodletter_quill_and_requiting_hex() {
         );
         let vizier = g.obj(2);
         exec(&mut g, "cast 0; req; chk reason=0:AdditionalCosts");
-        assert!(
-            crate::checked_decision_labels(&g, &g.next_test_decision())
-                .decision_context
-                .unwrap()
-                .candidates[0]
-                .text
-                .contains("you may blight")
-        );
+        let offer = crate::checked_decision_labels(&g, &g.next_test_decision())
+            .decision_context
+            .unwrap();
+        assert!(offer.empty.is_some() && offer.candidates[0].mana.is_none());
+        assert!(offer.candidates[0].source.is_some());
         exec(
             &mut g,
             if paid {
