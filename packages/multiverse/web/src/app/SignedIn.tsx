@@ -4,7 +4,7 @@ import { ButtonLink, EmptyState, Page } from "../ui/index.ts";
 import { AppShell } from "./AppShell.tsx";
 import { useIsPhone } from "./breakpoints.ts";
 import { clearDeckImageCache } from "./deck-image-cache.ts";
-import { clearPendingOpenings, loadedLiveGamePage, markLiveGamePage, registerLiveGameLoader } from "./game-host.ts";
+import { cancelStartingLaunch, clearSessionGameState, loadedLiveGameModule, markLiveGameModule, registerLiveGameLoader, useStartingLaunch } from "./game-host.ts";
 import { useSession } from "./Session.tsx";
 import { href, parseRoute, type Route } from "./routes.ts";
 
@@ -54,7 +54,8 @@ const PlaygroupPage = lazy(() => chunks.playgroups().then(m => ({ default: m.Pla
 const PublicDeckPage = lazy(() => chunks.shared().then(m => ({ default: m.PublicDeckPage })));
 const PublicProfilePage = lazy(() => chunks.profile().then(m => ({ default: m.PublicProfilePage })));
 registerLiveGameLoader(chunks.live_game);
-const LazyLiveGamePage = lazy(() => chunks.live_game().then(m => { markLiveGamePage(m.LiveGamePage); return { default: m.LiveGamePage }; }));
+const LazyLiveGamePage = lazy(() => chunks.live_game().then(m => { markLiveGameModule(m); return { default: m.LiveGamePage }; }));
+const LazyLiveGameStarting = lazy(() => chunks.live_game().then(m => { markLiveGameModule(m); return { default: m.LiveGameStarting }; }));
 
 // App.tsx loads this module while the session is checked; start the first
 // screen's code with it rather than after the shell renders.
@@ -75,7 +76,7 @@ function screen(route: Route): ReactNode {
     case "home": return <HomePage />;
     case "play": return <PlayPage deckId={route.deckId} server={route.server} />;
     case "live-game": {
-      const Loaded = loadedLiveGamePage();
+      const Loaded = loadedLiveGameModule()?.LiveGamePage;
       return Loaded ? <Loaded gameId={route.gameId} key={route.gameId} /> : <LazyLiveGamePage gameId={route.gameId} key={route.gameId} />;
     }
     case "server-connect": return <ConnectServerPage />;
@@ -122,11 +123,18 @@ function screen(route: Route): ReactNode {
 export function SignedIn({ route }: { route: Route }) {
   const { session } = useSession();
   const phone = useIsPhone();
-  useEffect(() => () => { clearPendingOpenings(); clearDeckImageCache(); }, [session.user?.id]);
+  const starting = useStartingLaunch();
+  useEffect(() => () => { clearSessionGameState(); clearDeckImageCache(); }, [session.user?.id]);
+  useEffect(() => { if (route.page !== "play" || phone) cancelStartingLaunch(); }, [route.page, phone]);
   if (route.page === "login" || route.page === "signup") route = { page: "home" };
   // Connecting a server is a standalone step, like sign-in, on any screen.
   if (route.page === "server-connect") return screen(route);
-  const shell = phone ? <PhoneApp route={route} /> : <AppShell route={route}>{screen(route)}</AppShell>;
+  const showStarting = !phone && route.page === "play" && starting !== null;
+  const LoadedStarting = showStarting ? loadedLiveGameModule()?.LiveGameStarting : undefined;
+  const content = showStarting
+    ? LoadedStarting ? <LoadedStarting launch={starting} /> : <LazyLiveGameStarting launch={starting} />
+    : screen(route);
+  const shell = phone ? <PhoneApp route={route} /> : <AppShell route={route} startingGame={showStarting}>{content}</AppShell>;
   return route.page === "play" || route.page === "servers" ? <PlaySetup>{shell}</PlaySetup> : shell;
 }
 

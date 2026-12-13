@@ -163,12 +163,26 @@ impl PublicManifest {
         catalog: mtg_contracts::Catalog,
         config: &mtg_core::MatchConfig,
     ) -> Result<Self, String> {
+        let catalog_sha256 = mtg_contracts::digest(&catalog)?;
+        Self::with_catalog_sha256(match_id, catalog, catalog_sha256, config)
+    }
+    /// Build a manifest when the caller already verified `catalog_sha256`
+    /// against the canonical digest of `catalog` (e.g. `MatchRegistry::open`).
+    pub(crate) fn with_catalog_sha256(
+        match_id: String,
+        catalog: mtg_contracts::Catalog,
+        catalog_sha256: String,
+        config: &mtg_core::MatchConfig,
+    ) -> Result<Self, String> {
+        if !crate::delivery::is_hash(&catalog_sha256) {
+            return Err("manifest catalog digest invalid".into());
+        }
         Ok(Self {
             protocol_version: PROTOCOL_VERSION,
             match_id,
             engine_build_id: crate::ENGINE_BUILD.id.into(),
             server_build_id: crate::SERVER_BUILD_ID.to_string(),
-            catalog_sha256: mtg_contracts::digest(&catalog)?,
+            catalog_sha256,
             profile: config.profile.clone(),
             decks: config.decks.clone(),
             starting_player: config.starting_player,

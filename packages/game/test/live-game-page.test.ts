@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import ts from "typescript";
 
-import { admissionMessage, refusalMessage } from "../web/src/hosted/admission.ts";
+import { admissionMessage, refusalMessage, resumeMessage } from "../web/src/hosted/admission.ts";
 import { openGame } from "../shared/open-game.ts";
 
 // Execute the actual component/effect with deterministic hooks and deferred API
@@ -84,10 +84,10 @@ function rig(boot = true) {
     require(name: string) {
       if (name === "react") return hooks;
       if (name === "./LiveGamePage.module.css" || name === "./GameLaunch.module.css") return { default: {} };
-      if (name === "./admission.ts") return { admissionMessage, refusalMessage };
+      if (name === "./admission.ts") return { admissionMessage, refusalMessage, resumeMessage };
       if (name === "../../../shared/open-game.ts") return { openGame };
       if (name === "react/jsx-runtime") return { jsx, jsxs: jsx };
-      if (name === "../app/session.ts") return { GameSession: "GameSession" };
+      if (name === "../app/session.ts") return { GameSession: "GameSession", LiveTableShell: "LiveTableShell" };
       if (name === "../../api/client.ts") return { ApiError, api: {
         getGame() { const d = deferred(); reads.push(d); return d.promise; },
         humanGameSeat() { const d = deferred(); grants.push(d); return d.promise; },
@@ -173,4 +173,46 @@ test("GameLaunch removes manual check, debounces and fences stale admission, and
     calls[2]!.d.resolve({ admission: { state: "supported", launch_ready: true, identity: {} } }); await flush();
     assert.equal(elements(render("srv-b", 3)).find(n => n.type === "Button")!.props.disabled, false);
   } finally { r.stop(); }
+});
+
+test("LiveGameStarting renders immediate table shell, preserves requestId on uncertain retry, and hands off fresh game without immediate status reread", async () => {
+  const r = rig(false), retries: Array<{ reqId: string }> = [], navs: Array<{ id: string; hasGame: boolean }> = [];
+  const d1 = deferred(), d2 = deferred();
+  const host = {
+    account: "42", backHref: "/play", ApiError: r.ApiError,
+    api: { getGame() { const d = deferred(); r.reads.push(d); return d.promise; }, humanGameSeat() { const d = deferred(); r.grants.push(d); return d.promise; }, listGames: async () => ({ games: [] }) },
+    beginLaunch(_s: unknown, reqId: string) { retries.push({ reqId }); return true; },
+    navigateGame(id: string, _opening: unknown, game: unknown) { navs.push({ id, hasGame: Boolean(game) }); },
+    takeLaunch: () => ({ game: r.status("active").game, opening: { bootstrap_file: "{}", client_config: "{}", resume: "{}", presentation_descriptor: null, presentation_body: null } }),
+    ui: Object.fromEntries(["Button", "ButtonLink", "ErrorLine", "ErrorPanel", "Loading"].map(key => [key, key])),
+  };
+  new vm.Script(code).runInContext(r.context);
+  const renderStarting = (launch: unknown) => { r.resetCursor(); const v = r.exported.LiveGameStarting({ launch, host, onBack: () => {}, onConflict: () => {} }); r.flushEffects(); return v; };
+  try {
+    const l1 = { id: 1, seats: [{ deck_id: 1, revision: 1 }], requestId: "req-1", promise: d1.promise };
+    assert.equal(elements(renderStarting(l1)).find(n => n.type === "LiveTableShell")?.props.busy, true);
+    d1.reject(new Error("network")); await flush();
+    const errShell = elements(renderStarting(l1)).find(n => n.type === "LiveTableShell")!;
+    assert.equal(errShell.props.busy, false);
+    elements(errShell.props.body).find(n => n.type === "ErrorPanel")!.props.onRetry();
+    assert.deepEqual(retries, [{ reqId: "req-1" }], "uncertain failure retry keeps exact requestId");
+    const l2 = { id: 2, seats: l1.seats, requestId: "req-1", promise: d2.promise };
+    renderStarting(l2);
+    d2.resolve({ admission: { state: "supported", launch_ready: true }, game: r.status("active").game, opening: { bootstrap_file: "{}" } }); await flush();
+    assert.deepEqual(navs, [{ id: gameId, hasGame: true }]);
+  } finally { r.stop(); }
+  const p = rig(false);
+  new vm.Script(code).runInContext(p.context);
+  try {
+    const pageHost = {
+      ...host, ApiError: p.ApiError,
+      api: { ...host.api, getGame() { const d = deferred(); p.reads.push(d); return d.promise; } },
+      takeLaunch: () => ({ game: p.status("active").game, opening: { bootstrap_file: "{}", client_config: "{}", resume: "{}", presentation_descriptor: null, presentation_body: null } }),
+    };
+    const renderPage = () => { p.resetCursor(); const v = p.exported.LiveGamePage({ gameId, host: pageHost }); p.flushEffects(); return v; };
+    renderPage();
+    assert.equal(p.reads.length, 0, "fresh stashed game skips redundant immediate GET /api/games/:id");
+    assert.equal(elements(renderPage()).some(n => n.type === "GameSession"), true);
+    assert.equal(p.timers.size, 1, "5s background status poll stays scheduled");
+  } finally { p.stop(); }
 });

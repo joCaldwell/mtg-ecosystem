@@ -565,7 +565,7 @@ impl Worker {
             match_id: match_id.into(),
             engine_build_id: crate::ENGINE_BUILD.id.into(),
             server_build_id: crate::SERVER_BUILD_ID.to_string(),
-            catalog_sha256: digest(&catalog)?,
+            catalog_sha256: identity.catalog_sha256.clone(),
             rules_sha256: catalog.rules_sha256.clone(),
             commander_policy_sha256: mtg_core::policy_digest(&config.profile)?,
             config,
@@ -626,7 +626,6 @@ impl Worker {
             || bootstrap.match_id != match_id
             || bootstrap.engine_build_id != crate::ENGINE_BUILD.id
             || bootstrap.server_build_id != *crate::SERVER_BUILD_ID
-            || bootstrap.catalog_sha256 != digest(&catalog)?
             || bootstrap.rules_sha256 != catalog.rules_sha256
             || bootstrap.commander_policy_sha256
                 != mtg_core::policy_digest(&bootstrap.config.profile)?
@@ -638,6 +637,9 @@ impl Worker {
         let kept = std::sync::Arc::new(catalog.clone());
         let prepared = Prepared::admit_pod(catalog, bootstrap.config.clone())
             .map_err(|e| format!("match admission: {e:?}"))?;
+        if bootstrap.catalog_sha256 != prepared.catalog_digest() {
+            return Err("worker bootstrap identity mismatch".into());
+        }
         let identity = WorkerIdentity::from_prepared(&prepared, &bootstrap.match_id);
         let store = MatchStore::open(
             directory,
