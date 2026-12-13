@@ -71,10 +71,11 @@ export function GameLaunch({ seats, server, host, onLaunching, onConflict }: {
 
   async function start() {
     if (launchInFlight.current) return;
+    requestId.current ??= crypto.randomUUID();
+    if (host.beginLaunch?.(seats, requestId.current, server)) return;
     launchInFlight.current = true;
     setLaunchBusy(true);
     try {
-      requestId.current ??= crypto.randomUUID();
       launchingRef.current = true;
       setLaunching(true);
       const result: { admission: GameAdmission; game?: GameRecord; opening?: GameOpening } = await api.launchGame(seats, requestId.current, server);
@@ -85,7 +86,7 @@ export function GameLaunch({ seats, server, host, onLaunching, onConflict }: {
       setLaunching(false);
       if (result.game) {
         setGame(result.game);
-        if (result.admission.state === "supported" && result.admission.launch_ready && result.game.state === "active") host.navigateGame(result.game.id, result.opening);
+        if (result.admission.state === "supported" && result.admission.launch_ready && result.game.state === "active") host.navigateGame(result.game.id, result.opening, result.game);
         else onConflict?.();
       } else {
         requestId.current = null;
