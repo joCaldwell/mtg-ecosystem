@@ -175,7 +175,22 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   // last one is still in flight. The bar names it and Space is held for it.
   const catching = !current && !!request && request.player === view.viewer && draft?.request.token !== request.token;
   const asked = draft?.request ?? null;
-  const explanation = draft?.explanation ?? null;
+  // Join the host's original-target wording to the displayed seat, just
+  // as for player candidates. The deciding seat already has a local label.
+  const explanation = useMemo(() => {
+    const context = draft?.explanation;
+    if (!context?.slots?.some(({ original }) => original?.player != null && !original.name)) return context ?? null;
+    let name = context.name;
+    const slots = context.slots.map((slot) => {
+      const old = slot.original;
+      if (old?.player == null || old.name) return slot;
+      const seat = chipNames.get(seatHandle(old.player));
+      if (!seat) return slot;
+      if (context.slots?.length === 1) name = `${name} · ${seat}`;
+      return { ...slot, name: `${slot.name} ${seat}` };
+    });
+    return { ...context, name, slots };
+  }, [draft?.explanation, chipNames]);
   // A candidate naming a spell's object (an additional cost's source) lights
   // the stack card that shows that spell.
   // Library decisions (scry, surveil, ordering, searching, looking at the
@@ -258,8 +273,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   // Stops, rules and yields are the player's settings; the host's autopilot
   // alone decides every automatic pass and empty declaration by them. It
   // answers inside the host, so the client meets only the decisions it
-  // stopped at, held back (Ctrl, floating mana, stops changed while open)
-  // or could not answer; its status names those and what it passed.
+  // stopped at, held back (Ctrl, floating mana) or could not answer; its
+  // status names those and what it passed.
   const [yields, setYields] = useState<readonly PriorityYield[]>([]);
   const ruleList = useMemo(() => [...rules.game, ...rules.every], [rules]);
   // Full control: Ctrl held, or chosen for this turn. A decision met under
@@ -283,6 +298,12 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     speed: beats?.speed ?? 'instant', yours: request?.player === view.viewer ? requestKey : '', objects: model.objects });
   const latched = useRef(new Set<string>());
   if (full && requestKey) latched.current.add(requestKey);
+  // Stops changed while a decision is open govern later steps only: that
+  // decision stays the player's until they answer it.
+  const stopsText = JSON.stringify(stops);
+  const stopsAt = useRef({ key: requestKey, stops: stopsText });
+  if (stopsAt.current.stops !== stopsText && stopsAt.current.key === requestKey && requestKey) latched.current.add(requestKey);
+  stopsAt.current = { key: requestKey, stops: stopsText };
   // One exchange with the host at a time, in order; a newer one aborts a
   // status read still pending, as its own result carries the status too.
   const [pilotNow, setPilotNow] = useState<{ readonly seq: number; readonly status: PilotStatus } | null>(null);
@@ -333,9 +354,11 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const askState = asking?.key === requestKey ? asking.to : null;
   const passIndex = current && asked ? offeredPass(asked) : null;
   const sent = useRef(new Set<string>());
-  // A Space pressed while catching up, for that decision's key.
+  // A Space pressed while catching up, for that decision's key; `unseen`
+  // when its bar had not shown yet.
   const [spaceHeld, setSpaceHeld] = useState<string | null>(null);
-  const hold = () => setSpaceHeld(requestKey);
+  const unseen = useRef(false);
+  const hold = () => { unseen.current = catching; setSpaceHeld(requestKey); };
   const passKey = asked ? `${asked.player}:${asked.token}` : '';
   const declaration = useDraftCheck(checkDraft, binding,
     current && (pairing?.role === 'attack' || pairing?.role === 'block')
@@ -895,7 +918,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const gridCards = gridIds.length >= GRID_FROM ? gridIds.map((id) => cardAt(id)!) : NO_CARDS;
   const gridOpen = gridCards.length > 0 && gridShut !== requestKey;
   // Whether core admits declaring nothing, read while the draft was empty:
-  // "No attacks" is offered from open, enabled once core says it may be.
+  // "No attacks" is enabled from open and disabled only once core says no.
   const [noneOk, setNoneOk] = useState<{ identity: string; ok: boolean } | null>(null);
   if (declaring && state.picks.every((slot) => !slot.length) && !declaration.pending && declaration.result
     && (noneOk?.identity !== identity || noneOk.ok !== declaration.result.admissible)) setNoneOk({ identity, ok: declaration.result.admissible });
@@ -1060,7 +1083,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     const gesture = PAIR_WORDS[pairing.role];
     const declare = !current || !tableDraftComplete(asked, state.picks) || (!!explanation.empty && empty)
       || (pairing.role !== 'pair' && declaration.blocked);
-    const none = !current || (pairing.role !== 'pair' && (empty ? declaration.blocked : noneOk?.identity !== identity || !noneOk.ok));
+    const none = !current || (pairing.role !== 'pair' && (empty ? !declaration.pending && declaration.result?.admissible === false
+      : noneOk?.identity === identity && !noneOk.ok));
     const set = (next: TableDraft | null, armedSlot: number | null) => { if (next) draftStep({ picks: next, armed: armedSlot }); };
     const unreachable = (end: PairEnd) => end.handle === null || !reachable.has(end.handle);
     // Every subject off the table keeps its button; armed, its partners follow it.
@@ -1084,6 +1108,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     ];
     return { ...words, progress: `${pairs.length} ${pairs.length === 1 ? gesture.one : gesture.many}`,
       alert: declaration.retry ? 'Could not check this declaration' : null, options, commits, primary: most ? 'confirm' : 'none', busy: !current,
+      // With nothing declared, Space declares nothing.
+      ...(most && explanation.empty ? { keyed: ['none'], space: empty && !none ? 'none' : null } : {}),
       layout: armed?.allowed.some(unreachable) ? `armed:${armed.slot}` : '' };
   }
   /** Spending from the pool after production. */
@@ -1165,20 +1191,22 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       // While what led here plays, a click shows it to its end first.
       onPass: beat.hurried ? beat.skip : () => passNow(), offers }
     : { kind: 'status', busy: !current, text: 'Your move', move: requestKey };
-  const rowPrimary = row?.primary ? row.commits.find((action) => action.id === row.primary && !action.disabled) : undefined;
+  const spaceId = row?.space ?? row?.primary;
+  const rowPrimary = spaceId ? row!.commits.find((action) => action.id === spaceId && !action.disabled) : undefined;
   const press = (action: RowAction, main: boolean) => () => { pressed.current = main ? requestKey : ''; action.onSelect(); };
   // A card with several choices open in the row leaves Space to pass, as
   // its choices take a click. Space with Ctrl held counts too, so holding
   // Ctrl steps through stops.
   const spacePass = primary.kind === 'pass' && !primary.disabled ? primary.onPass : null;
-  const space = choices.length || warn ? null : state.focus !== null ? spacePass : paySpace ?? (row && !row.busy && rowPrimary ? press(rowPrimary, true) : spacePass);
+  const space = choices.length || warn ? null : state.focus !== null ? spacePass : paySpace ?? (row && !row.busy && rowPrimary ? press(rowPrimary, rowPrimary.id === row.primary) : spacePass);
   useSpaceAction(scope, catching || beat.hurried ? hold : space, { ctrl: true });
   // A held Space runs once its decision is current, as one press there; a
-  // decision the game moves past drops it.
+  // decision the game moves past drops it. Pressed before its bar showed,
+  // it never declines (No attacks) a decision the player has not seen.
   useEffect(() => {
     if (spaceHeld === null || ((catching || beat.hurried) && spaceHeld === requestKey)) return;
     setSpaceHeld(null);
-    if (spaceHeld === requestKey && current) space?.();
+    if (spaceHeld === requestKey && current && !(unseen.current && rowPrimary && rowPrimary.id !== row?.primary)) space?.();
   });
   // A yield the bar does not show, as another decision is open: its Cancel stays in reach.
   const yieldNote = yieldPrimary && !holding && <TableActionNote key="yield">{yieldLabel(yieldPrimary.held)}
@@ -1195,7 +1223,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const rowButton = (action: RowAction, main: boolean) => {
     const disabled = action.id === 'cancel' ? action.disabled : row!.busy || action.disabled;
     const busy = main && answering;
-    return <TableAction key={action.id} tone={main ? 'go' : 'quiet'} keys={main ? ['Space'] : undefined} badge={action.badge} disabled={disabled} busy={busy}
+    const keyed = main || !!row!.keyed?.includes(action.id);
+    return <TableAction key={action.id} tone={main ? 'go' : 'quiet'} keys={keyed ? ['Space'] : undefined} keysIdle={keyed && action.id !== spaceId} badge={action.badge} disabled={disabled} busy={busy}
       title={action.title} aria-pressed={action.pressed} aria-current={action.current || undefined} onClick={press(action, main)}>{action.media}<PlayManaText text={action.label} /></TableAction>;
   };
   const rowOptions = row && (row.content || row.options.length) ? <>
@@ -1236,19 +1265,44 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const costTaps = current && pick && asked?.reason.reason === 'chosen_object_cost' && asked.reason.action === 'tap'
     ? pick.options.flatMap((option) => option.handle && state.picks[option.slot]?.includes(option.index) ? [option.handle] : []) : [];
   const shown = useMemo(() => withTapped(withMove(withSlotMarks(placed()), move), new Set([...staged.map(p => p.plan.source), ...costTaps]), payment?.tapped ?? null),
-    [current, fronted, pairing, asked, state.picks, bottoming, pick, tapKey, move, payment]);
-  /** Each card picked for one of several targets shows its slot's number. */
+    [current, fronted, pairing, asked, state.picks, bottoming, pick, tapKey, move, payment, aliases, explanation]);
+  /** Keep the announced target visible when the draft changes. A hit marks
+   * its damaging object, never the source of the replacement effect. */
   function withSlotMarks(table: PlayTableModel): PlayTableModel {
-    const slots = current && pick && asked ? targetSlots(asked, explanation) : null;
-    if (!slots || !pick) return table;
-    const marks = new Map<string, PlayBadge>();
-    slots.forEach(({ slot, name }, i) => {
+    if (!current || !pick || !asked || !explanation) return table;
+    const marks = new Map<string, PlayBadge[]>();
+    const mark = (id: string, badge: PlayBadge) => {
+      const handle = aliases.get(id) ?? id;
+      const list = marks.get(handle) ?? [];
+      if (!list.some((item) => item.key === badge.key)) list.push(badge);
+      marks.set(handle, list);
+    };
+    for (const { hit, text } of explanation.candidates ?? []) {
+      const id = hit?.damage_source.current;
+      if (id && hit?.source_ordinal) mark(id, { key: 'hit', short: String(hit.source_ordinal), label: text, tone: 'accent' });
+    }
+    explanation.slots?.forEach(({ original, name }, i) => {
+      if (!original) return;
+      const offered = pick.options.find((option) => option.slot === i && option.index === original.candidate);
+      const id = offered?.handle ?? original.object ?? original.stack;
+      if (id) mark(id, { key: `original-${i}`, short: `↩${i + 1}`, label: name, tone: 'neutral' });
+    });
+    targetSlots(asked, explanation)?.forEach(({ slot, name }, i) => {
       for (const index of state.picks[slot] ?? []) {
         const handle = pick.options.find((option) => option.index === index && option.slot === slot)?.handle;
-        if (handle) marks.set(handle, { key: 'slot', short: String(i + 1), label: name, tone: 'accent' });
+        if (handle) mark(handle, { key: `slot-${slot}`, short: String(i + 1), label: name, tone: 'accent' });
       }
     });
-    return marks.size ? mapCards(table, (card) => marks.has(card.id) ? { ...card, marks: [marks.get(card.id)!, ...(card.marks ?? [])] } : card) : table;
+    if (!marks.size) return table;
+    const marked = (card: PlayCard) => {
+      const rows = marks.get(card.id);
+      if (!rows) return card;
+      // Identical sources need separate badges even when normally piled.
+      const split = rows.some((row) => row.key.startsWith('original-') || row.key === 'hit');
+      return { ...card, ...(split ? { stackKey: null } : {}), marks: [...rows, ...(card.marks ?? [])] };
+    };
+    const next = mapCards(table, marked);
+    return table.stack ? { ...next, stack: { ...table.stack, cards: table.stack.cards.map(marked) } } : next;
   }
   function placed(): PlayTableModel {
     if (current && pairing && asked) return withPairs(fronted, pairing, asked, state.picks);
@@ -1507,6 +1561,10 @@ interface Row {
   readonly options: readonly RowOption[];
   readonly commits: readonly RowAction[];
   readonly primary?: string | null;
+  /** Other commits Space may press: they keep its hint's room from open. */
+  readonly keyed?: readonly string[];
+  /** The commit Space presses now, when not the primary. */
+  readonly space?: string | null;
   readonly busy: boolean;
   /** A form's steppers or sections in C, before any options. */
   readonly content?: ReactNode;

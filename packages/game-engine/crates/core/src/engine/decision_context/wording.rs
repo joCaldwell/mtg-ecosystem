@@ -4,6 +4,7 @@ use mtg_contracts::kir::{
     Atom, ChoiceDomain, CounterKind, Destination, LibraryPartitionDestination, Node, Pred, SetExpr,
     ValueKind, Verb,
 };
+mod events;
 mod offers;
 pub(super) use offers::{activation, cost_name};
 
@@ -151,7 +152,11 @@ fn slot_labels(d: &Decision<Viewer>, slots: &[Slot], labels: &[CandidateLabel]) 
             }
             .into()
         });
-        names.push(SlotLabel { name, empty });
+        names.push(SlotLabel {
+            name,
+            empty,
+            original: None,
+        });
     }
     names
 }
@@ -590,8 +595,13 @@ pub(super) fn describe(txn: &RulesTxn, d: &Decision<Viewer>, ctx: &mut DecisionC
             };
             ("Choice", prompt.into())
         }
-        Replacement { .. } => {
-            let (prompt, action) = offers::replacement(frame);
+        Replacement { affected } => {
+            let (mut prompt, action) = offers::replacement(frame);
+            if let Some(recipient) = affected
+                && let Some(hit) = events::damage(txn, viewer, recipient, &mut ctx.candidates)
+            {
+                prompt = hit;
+            }
             verb = Some(action);
             empty = Some("Don't copy");
             ("Replacement", prompt.into())
@@ -762,12 +772,18 @@ pub(super) fn describe(txn: &RulesTxn, d: &Decision<Viewer>, ctx: &mut DecisionC
     }
     debug_assert!(ctx.candidates.iter().all(|c| !c.text.is_empty()));
     distinguish(txn, d, &mut ctx.candidates);
-    if slots.len() > 1
+    let retarget =
+        matches!(d.reason, ResolveEntityChoice) && matches!(frame, Frame::ResolutionChoice { .. });
+    if retarget
+        || slots.len() > 1
         || one.is_some_and(|s| {
             matches!(s.role, SlotRole::Target { .. })
                 || s.subject.is_some() && matches!(d.reason, ChosenObjectCost { .. })
         })
     {
         ctx.slots = slot_labels(d, slots, &ctx.candidates);
+        if retarget {
+            events::originals(txn, d, slots, ctx);
+        }
     }
 }

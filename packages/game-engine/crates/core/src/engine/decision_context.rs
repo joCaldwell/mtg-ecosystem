@@ -743,6 +743,7 @@ fn candidate_label(
         txn.described_source(viewer, id, kind, ability)
     };
     let mut source = None;
+    let mut hit = None;
     let text = match candidate {
         Candidate::CostTerm { order } => txn
             .payment_order_label(order)
@@ -916,9 +917,8 @@ fn candidate_label(
                     DamageEffectKind::ProtectionFromEverything => "Protection from everything",
                     DamageEffectKind::ProtectionFromColor => "Protection from a color",
                 };
-                // Resolved shields can outlast their source. Keep the projected
-                // effect line even when no object remains to inspect.
-                row.label.unwrap_or_else(|| fallback.into())
+                hit = Some(Box::new(row));
+                fallback.into()
             } else {
                 "Damage replacement effect".into()
             }
@@ -1028,6 +1028,7 @@ fn candidate_label(
     CandidateLabel {
         text,
         source,
+        hit,
         ..CandidateLabel::default()
     }
 }

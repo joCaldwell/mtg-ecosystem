@@ -1218,6 +1218,9 @@ pub struct ChoiceGroup {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CandidateLabel {
+    /// The exact offered effect and damage occurrence, in the deciding seat's space.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hit: Option<Box<VisibleDamageEffectCandidate>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verb: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1247,7 +1250,26 @@ pub enum OrderDirection {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub struct OriginalTarget {
+    /// Absent for another player. Use that seat's displayed name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// A keep choice only when this index is offered in this slot (CR 115.7).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub candidate: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub object: Option<ObjectHandle>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub player: Option<PlayerId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stack: Option<StackHandle>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct SlotLabel {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub original: Option<OriginalTarget>,
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub empty: Option<String>,

@@ -89,6 +89,7 @@
 @media (prefers-reduced-motion: reduce) { .action[data-busy]::after { animation-duration: 2s; } }
 /* The key that performs it, after the label. */
 .keys { display: inline-flex; gap: 3px; margin-inline-start: 2px; }
+.keysIdle { visibility: hidden; }
 .keys kbd {
   display: inline-grid;
   place-items: center;
