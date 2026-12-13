@@ -138,7 +138,7 @@ export function LiveGamePage({ gameId, host }: { gameId: string; host: GameBrows
     {record?.error && (!denied || current?.file || inactive) && <div className={styles.notice}>
       <ErrorPanel title={denied ? "This game is no longer available" : "Lost touch with this game"}>{denied ? "It may have been removed from your account." : "Trying again every few seconds."}</ErrorPanel>
     </div>}
-    {current?.file ? <div className={styles.workspace}><GameSession gameId={gameId} bootstrapFile={current.file} {...(current.opening ? { opening: current.opening } : {})} headingLevel={2} stopped={denied ? "Unavailable" : inactive ? stoppedLabel(game) : undefined}
+    {current?.file ? <div className={styles.workspace}><GameSession retryAction={<Button onClick={retry}>Try again</Button>} gameId={gameId} bootstrapFile={current.file} {...(current.opening ? { opening: current.opening } : {})} headingLevel={2} stopped={denied ? "Unavailable" : inactive ? stoppedLabel(game) : undefined}
       {...(host.requestFetch ? { requestFetch: host.requestFetch } : {})} {...(host.cardImages ? { cardImages: host.cardImages } : {})} {...(host.tokenPrintings ? { tokenPrintings: host.tokenPrintings } : {})} {...(host.account ? { account: host.account } : {})} back={back} /></div>
       : inactive ? null
       : <div className={styles.notice}>
