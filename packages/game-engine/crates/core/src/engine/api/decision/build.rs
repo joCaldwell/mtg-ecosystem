@@ -366,22 +366,33 @@ fn public_candidate_order(
             step:
                 PayStep::Produce {
                     mut sources,
+                    mut tap_payers,
+                    mut tapped,
                     equivalent,
                 },
-        } => Shape::Pay {
-            cost,
-            pool,
-            step: PayStep::Produce {
-                sources: {
-                    for source in &mut sources {
-                        source.candidate = m(&source.candidate);
-                    }
-                    sources.sort_unstable_by_key(|source| source.candidate);
-                    sources
+        } => {
+            for source in &mut sources {
+                source.candidate = m(&source.candidate);
+            }
+            sources.sort_unstable_by_key(|s| s.candidate);
+            for payer in &mut tap_payers {
+                payer.candidate = m(&payer.candidate);
+            }
+            tap_payers.sort_unstable_by_key(|p| p.candidate);
+            for pick in &mut tapped {
+                pick.candidate = m(&pick.candidate);
+            }
+            Shape::Pay {
+                cost,
+                pool,
+                step: PayStep::Produce {
+                    sources,
+                    tap_payers,
+                    tapped,
+                    equivalent,
                 },
-                equivalent,
-            },
-        },
+            }
+        }
         shape @ (Shape::Number { .. } | Shape::Pay { .. }) => shape,
     };
     (reordered, shape)
@@ -618,7 +629,7 @@ fn payment_decision(
 ) -> Result<Decision<Rules>, String> {
     let pool = txn.mana_payment_pool(player, use_on.clone())?;
     let (reason, step, candidates) = if produce {
-        let candidates = txn.beginning_candidates(player, false)?;
+        let mut candidates = txn.beginning_candidates(player, false)?;
         let mut plain = true;
         let mut sources = Vec::with_capacity(candidates.len());
         for (candidate, row) in (0..candidates.len() as u32).zip(&candidates) {
@@ -636,18 +647,53 @@ fn payment_decision(
         // CR 702.51a, 702.66a, 702.126a: tapping or exiling for the cost
         // is another way to pay. Tapping anything but a plain land may
         // matter beyond its mana.
-        let alternatives = !plain
-            || match &txn.state.rules.frame {
-                Frame::Mana { cast } => {
-                    txn.delve_decision(cast)?.is_some() || txn.tap_payment_decision(cast)?.is_some()
-                }
-                _ => false,
+        let mut tap_payers = vec![];
+        let mut tapped = vec![];
+        let mut alternatives = !plain;
+        if let Frame::Mana { cast } = &txn.state.rules.frame
+            && cast.origin.is_spell()
+        {
+            let staged = cast.tap_payment.as_deref().unwrap_or_default();
+            let mut push = |object| {
+                let index = candidates.len() as u32;
+                candidates.push(Candidate::Object { object });
+                index
             };
+            for &(object, color) in staged {
+                tapped.push(TapPick {
+                    candidate: push(object),
+                    symbol: color.map_or(TapSymbol::Generic, TapSymbol::Color),
+                });
+            }
+            for (object, colors) in txn.tap_payment_candidates(txn.top()?)? {
+                if staged.iter().any(|&(id, _)| id == object) {
+                    continue;
+                }
+                let mut pays: Vec<_> = colors
+                    .into_iter()
+                    .filter(|c| *c != Color::C && cost.colored.contains(c))
+                    .map(TapSymbol::Color)
+                    .collect();
+                if cost.generic > Quantity::zero() {
+                    pays.push(TapSymbol::Generic);
+                }
+                if !pays.is_empty() {
+                    tap_payers.push(TapPayer {
+                        candidate: push(object),
+                        pays,
+                    });
+                }
+            }
+            alternatives |=
+                !tap_payers.is_empty() || !tapped.is_empty() || txn.delve_decision(cast)?.is_some();
+        }
         (
             Reason::Mana { source },
             PayStep::Produce {
                 equivalent: mtg_view::equivalent_payments(&cost, &pool, &sources, alternatives),
                 sources,
+                tap_payers,
+                tapped,
             },
             candidates,
         )

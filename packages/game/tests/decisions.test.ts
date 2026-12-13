@@ -136,11 +136,15 @@ test('distribute and payment preserve exact quantities, bounds and finish polici
 
   const cost = { generic: '9007199254740993', colored: ['U' as const] };
   const pool = { unrestricted: { U: '2', C: '9007199254740994' } };
-  const pay: Decision = { ...structuredBase, reason: { reason: 'mana', source: null }, shape: { shape: 'pay', cost, pool, step: { step: 'produce', sources: [{ candidate: 1, options: [] }], equivalent: false } } };
+  const pay: Decision = { ...structuredBase, reason: { reason: 'mana', source: null }, shape: { shape: 'pay', cost, pool, step: { step: 'produce', tap_payers: [], tapped: [], sources: [{ candidate: 1, options: [] }], equivalent: false } } };
   for (const [id, expected] of [['1', { step: 'activate', source: 1 }], ['finish', { step: 'finish', undo_on_failure: false }], ['finish-undo', { step: 'finish', undo_on_failure: true }]] as const) {
     assert.deepEqual(completeDecision(pay, [], { ...emptyDraft, selected: [id] }), { answer: 'pay', pay: expected });
   }
   assert.equal(completeDecision(pay, [], { ...emptyDraft, selected: ['2'] }), null);
+  const declaration = { ...words, production: { activate: 'Activate', finish: 'Redeclare', exit: true } };
+  assert.equal(completeDecision(pay, [], { ...emptyDraft, selected: ['finish'] }, declaration), null);
+  assert.deepEqual(completeDecision(pay, [], { ...emptyDraft, selected: ['finish-undo'] }, declaration),
+    { answer: 'pay', pay: { step: 'finish', undo_on_failure: true } });
   const spend: Decision = { ...pay, shape: { shape: 'pay', cost, pool, step: { step: 'spend' } } };
   assert.deepEqual(completeValues(spend, [['U', '1'], ['C', '9007199254740993']]), { answer: 'pay', pay: { step: 'spend', unrestricted: { U: '1', C: '9007199254740993' } } });
   assert.equal(completeValues(spend, [['U', '0'], ['C', '9007199254740994']]), null);
