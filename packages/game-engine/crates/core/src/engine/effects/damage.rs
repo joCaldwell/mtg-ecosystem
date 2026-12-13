@@ -397,6 +397,9 @@ fn intrinsic_protection_keys(
     if txn.printed_protection_from_everything(object)? {
         keys.push(EffectKey::IntrinsicProtectionFromEverything { source: object });
     }
+    if txn.current(object)?.counter_count(&CounterKind::Shield) > Quantity::zero() {
+        keys.push(EffectKey::ShieldCounter { object });
+    }
     Ok(keys)
 }
 
@@ -474,6 +477,27 @@ fn damage_application(
                 }
 
                 _ => return Err("resolved effect not applicable".into()),
+            }
+        }
+        EffectKey::ShieldCounter { object } => {
+            if d.recipient != (DamageRecipient::Permanent { object: *object })
+                || !txn
+                    .current(*object)
+                    .is_ok_and(|o| o.present_on_battlefield())
+                || txn.current(*object)?.counter_count(&CounterKind::Shield) <= Quantity::zero()
+            {
+                return Err("wrong shield counter recipient".into());
+            }
+            qualification = Some(Box::new(DamageReplacementQualification {
+                effect_source: txn.object_before(*object)?,
+                damage_source: txn.damage_source_appearance(d)?,
+            }));
+            // CR 615.12: unpreventable damage still applies the effect,
+            // which prevents nothing but still removes its counter.
+            if txn.damage_unpreventable(tx.kind, d)? {
+                (d.amount.clone(), Quantity::zero())
+            } else {
+                (Quantity::zero(), d.amount.clone())
             }
         }
         EffectKey::StaticAbility { source, ability } => {

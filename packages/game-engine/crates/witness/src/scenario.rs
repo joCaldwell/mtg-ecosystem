@@ -349,6 +349,8 @@ fn parse_counter(s: &str) -> CounterKind {
         "stun" => CounterKind::Stun,
         "lore" => CounterKind::Lore,
         "time" => CounterKind::Time,
+        "shield" => CounterKind::Shield,
+        "finality" => CounterKind::Finality,
         other => {
             if let Some(kw) = other.strip_prefix("kw:") {
                 CounterKind::Keyword {

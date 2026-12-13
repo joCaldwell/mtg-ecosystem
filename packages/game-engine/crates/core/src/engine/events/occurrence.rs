@@ -677,8 +677,24 @@ fn apply_occurrence_leaf(
                     ..Default::default()
                 });
             }
-            if let Some(shield) = _txn.settle_destruction(*object, regeneration, before)? {
-                return _txn.apply_regeneration(*object, shield);
+            let replacement = _txn.destroy_replacement(*object, regeneration, before);
+            match _txn.defer_replacement(replacement)? {
+                Some(EffectKey::Resolved { id }) => return _txn.apply_regeneration(*object, id),
+                // CR 122.1c: remove a shield counter instead.
+                Some(EffectKey::ShieldCounter { .. }) => {
+                    _txn.rules_mut()
+                        .objects
+                        .get_mut(&object.card)
+                        .ok_or("missing shielded object")?
+                        .remove_counters(&mtg_contracts::kir::CounterKind::Shield, &Quantity::from(1));
+                    return Ok(EventFacts {
+                        object: Some(*object),
+                        prevented: true,
+                        ..Default::default()
+                    });
+                }
+                Some(_) => return Err("destruction replaced by a foreign effect".into()),
+                None => {}
             }
             _txn.apply_occurrence_leaf(
                 &ProposedEvent::Move {

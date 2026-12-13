@@ -1,4 +1,4 @@
-//! CR 608.2b, 701.6, 701.19, 702.34a, 704.5f-h: counterspells, uncounterable, regeneration shields, Halfling mana.
+//! CR 608.2b, 701.6, 701.19, 702.34a, 704.5f-h, 122.1c, 122.1h: counterspells, uncounterable, regeneration shields, shield and finality counters, Halfling mana.
 use mtg_core::testkit::*;
 use mtg_witness::{check, exec, record, reject_forged, run_cases, setup};
 use std::collections::BTreeMap;
@@ -13,6 +13,8 @@ const MENDING_TOUCH: &str = record!("e3172ac0-213c-4da4-8b7a-8f84bc237cde");
 const TERROR: &str = record!("b81f041d-98db-4408-9472-c483e4a502bc");
 const DECREE: &str = record!("932668fa-d6e3-41c0-ad0c-8e0a00e68d11");
 const REIVER: &str = record!("7dcb95a9-c114-4333-8b45-4380f92d9695");
+const PROTECTION_MAGIC: &str = record!("1380f0cc-e875-46ec-a802-c6684bf3965c");
+const SOULCOIL_VIPER: &str = record!("24c3c505-ddaa-4adb-983e-7c78d9933cc7");
 const DELIGHTED_HALFLING: &str = record!("f9d3b046-0b95-4103-a630-4b3fb88bb60b");
 
 #[test]
@@ -73,6 +75,27 @@ fn counterspell_mana_leak_stifle_and_shield_bypass_scenarios() {
             "any; profile=r4-counter-regeneration; 0B Grizzly Bears; 0H Mending Touch; 0H Disfigure; 0B Forest; 0B Swamp*2; libs Forest*4",
             "play 1 t=0 pay=3; play 2 t=0 pay=4",
             "zone 0=G0",
+        ),
+        (
+            "a shield counter replaces Decree's destruction though it can't be regenerated",
+            &[PROTECTION_MAGIC, DECREE],
+            "0H Protection Magic; 0H Decree of Pain; 0B Grizzly Bears; 1B Grizzly Bears; 0B Plains*2; 0B Swamp*8; libs Forest*4",
+            "play 0 t=2 pay=4,5; play 1 pay=6..=13",
+            "zone 2=B; ctr 2:shield=0; zone 3=G1",
+        ),
+        (
+            "one shield counter prevents both blockers' damage",
+            &[PROTECTION_MAGIC],
+            "0H Protection Magic*2; 0B Grizzly Bears; 0B Plains*4; 1B Grizzly Bears*2; libs Forest*4",
+            "play 0 t=2 pay=3,4; play 1 t=2 pay=5,6; atk 2->1; blk 7->2,8->2; to_choice; dmg_dist 7=2,8=0; req",
+            "zone 2=B; dmg 2=0; ctr 2:shield=1; zone 7=G1",
+        ),
+        (
+            "a finality counter exiles the returned creature as it dies",
+            &[SOULCOIL_VIPER],
+            "0B Soulcoil Viper; 0G Grizzly Bears; 0H Disfigure; 0B Swamp*2; libs Forest*4",
+            "use 0 t=1 pay=3; play 2 t=1 pay=4",
+            "zone 0=G0; zone 1=E",
         ),
     ]);
 }

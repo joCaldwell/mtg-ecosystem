@@ -246,6 +246,13 @@ pub enum CounterKind {
     /// CR 702.62a, 701.56a: suspend and time travel read and change them.
     #[serde(deserialize_with = "no_operands")]
     Time,
+    /// CR 122.1c: a destroy by an effect removes one instead, and damage
+    /// to the permanent is prevented and removes one.
+    #[serde(deserialize_with = "no_operands")]
+    Shield,
+    /// CR 122.1h: the permanent goes to exile instead of a graveyard.
+    #[serde(deserialize_with = "no_operands")]
+    Finality,
     Named {
         name: String,
     },
@@ -332,7 +339,9 @@ impl CounterKind {
             | Self::MinusOneMinusOne
             | Self::Stun
             | Self::Lore
-            | Self::Time => true,
+            | Self::Time
+            | Self::Shield
+            | Self::Finality => true,
             Self::Keyword { keyword } => crate::supported_keyword_counter(*keyword),
             // CR 306.5b: intrinsic loyalty and additional loyalty on
             // entering planeswalkers (entry_counter_kind) are entry-only.

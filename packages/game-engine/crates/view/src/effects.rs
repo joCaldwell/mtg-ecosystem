@@ -113,6 +113,8 @@ pub enum DamageEffectKind {
     ProtectionFromEachColor,
     ProtectionFromEverything,
     ProtectionFromColor,
+    /// CR 122.1c: a shield counter's prevention effect.
+    ShieldCounter,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]

@@ -147,6 +147,21 @@ fn refresh_effect_handles(txn: &mut RulesTxn) -> Result<Vec<EffectKey>, String> 
             }
         }
     }
+    // CR 122.1c: a pending destruction choice names the shield counter's
+    // effect, which has no resolved row, to the affected controller.
+    if let Frame::ReplacementOrder { order } = &txn.state.rules.frame
+        && let Some(request) = &order.request
+        && let replacement::ReplacementChoice::Destroy { offered } = &request.choice
+    {
+        let handles = intrinsic
+            .get_mut(request.chooser.0 as usize)
+            .ok_or("invalid destruction chooser")?;
+        for key in offered {
+            if matches!(key, EffectKey::ShieldCounter { .. }) && !handles.contains(key) {
+                handles.push(*key);
+            }
+        }
+    }
     let damages = txn
         .pending_damage()
         .ok()
@@ -237,6 +252,7 @@ fn effect_origin_view<O: for<'a> From<&'a publish::StoredObjectHandle>>(
     let (source, controller, announced) = match key {
         EffectKey::IntrinsicProtectionFromEverything { source }
         | EffectKey::IntrinsicProtectionFromColor { source, .. }
+        | EffectKey::ShieldCounter { object: source }
         | EffectKey::StaticAbility { source, .. } => (
             *source,
             txn.current(*source)?.controller,
@@ -634,6 +650,7 @@ fn visible_damage_effect_candidate(
             DamageEffectKind::ProtectionFromEverything
         }
         EffectKey::IntrinsicProtectionFromColor { .. } => DamageEffectKind::ProtectionFromColor,
+        EffectKey::ShieldCounter { .. } => DamageEffectKind::ShieldCounter,
         EffectKey::StaticAbility { source, ability } => match txn
             .live_damage_rule(source, ability)?
             .ok_or("missing static damage rule")?
@@ -685,6 +702,7 @@ fn visible_damage_effect_candidate(
         EffectKey::IntrinsicProtectionFromColor { color, .. } => {
             fixed_color_protection::color_name(color).map(|name| format!("Protection from {name}"))
         }
+        EffectKey::ShieldCounter { .. } => Some("Shield counter".into()),
         _ => txn
             .effect_decision_context(viewer, &pair.effect)
             .and_then(|c| c.instruction.map(|i| i.text)),
