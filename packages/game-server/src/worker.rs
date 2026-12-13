@@ -282,6 +282,7 @@ pub struct Worker {
     /// oversized sequence until the next publication. Never recovered.
     pending_events: Option<TableEvents>,
     identity: WorkerIdentity,
+    profile: String,
     decoder: crate::protocol::CommandDecoder,
     game: Game,
     store: MatchStore,
@@ -558,6 +559,7 @@ impl Worker {
         if checkpoint.len() as u64 > INITIAL_CHECKPOINT_BYTES {
             return Err("initial checkpoint exceeds bound".into());
         }
+        let profile = config.profile.clone();
         let bootstrap = Bootstrap {
             worker_version: VERSION,
             match_id: match_id.into(),
@@ -586,6 +588,7 @@ impl Worker {
         Ok(Self {
             decoder: crate::protocol::CommandDecoder::new()?,
             identity,
+            profile,
             game,
             store,
             head,
@@ -631,6 +634,7 @@ impl Worker {
         {
             return Err("worker bootstrap identity mismatch".into());
         }
+        let profile = bootstrap.config.profile.clone();
         let kept = std::sync::Arc::new(catalog.clone());
         let prepared = Prepared::admit_pod(catalog, bootstrap.config.clone())
             .map_err(|e| format!("match admission: {e:?}"))?;
@@ -792,6 +796,7 @@ impl Worker {
         Ok(Self {
             decoder,
             identity,
+            profile,
             game: cursor.game,
             store,
             head: cursor.expected_head,
@@ -811,6 +816,9 @@ impl Worker {
     /// Pure worker-owned query. No durable writes, publication or action-clock charge.
     pub fn identity(&self) -> &WorkerIdentity {
         &self.identity
+    }
+    pub fn profile(&self) -> &str {
+        &self.profile
     }
     pub fn head(&self) -> &Head {
         &self.head
@@ -837,6 +845,7 @@ impl Worker {
     pub fn resume(&self, seat: u8) -> Result<crate::protocol::SeatResume, String> {
         crate::resume_reader::assemble_resume(
             &self.identity,
+            &self.profile,
             seat,
             self.store.resume_publications(seat)?,
         )

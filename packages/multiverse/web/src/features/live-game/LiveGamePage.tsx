@@ -1,11 +1,12 @@
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
 import { LiveGamePage as GameLiveGamePage } from "@multiverse/game/live-page";
 import { beginGameRequestBudget, productFetch, waitForGameRequestCooldown } from "../../api/request-budget.ts";
-import { gameBrowserHost } from "../../app/game-host.ts";
+import { clearPendingOpenings, gameBrowserHost } from "../../app/game-host.ts";
 import { useSession } from "../../app/Session.tsx";
 
 export function LiveGamePage({ gameId }: { gameId: string }) {
   const { session } = useSession();
+  useEffect(() => () => clearPendingOpenings(), [session.user?.id]);
   const policy = session.mode === "hosted" && session.user ? session.ui_request_budget : undefined;
   const count = policy?.count;
   const windowMs = policy?.window_ms;

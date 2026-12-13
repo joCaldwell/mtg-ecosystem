@@ -1,5 +1,6 @@
 import type { ComponentType, ReactNode } from "react";
-import type { GameAdmission, GameLaunchResult, GameRecord, SeatChoice } from "../../../shared/contracts.ts";
+import type { GameAdmission, GameLaunchResult, GameOpening, GameRecord, HumanSeatResult, SeatChoice } from "../../../shared/contracts.ts";
+export type { GameOpening };
 /** Product navigation, HTTP and visual primitives; no product-private imports. */
 export interface GameBrowserHost {
   /** Share the hosted game proxy's requests with the product transport. */
@@ -19,7 +20,7 @@ export interface GameBrowserHost {
     resumeGame(id: string): Promise<GameLaunchResult>;
     listGames(): Promise<{ games: GameRecord[] }>;
     getGame(id: string, signal: AbortSignal): Promise<{ game: GameRecord }>;
-    humanGameSeat(id: string, signal: AbortSignal): Promise<{ bootstrap_file: string }>;
+    humanGameSeat(id: string, signal: AbortSignal): Promise<HumanSeatResult>;
     /** The owner ends the game with no result. */
     endGame(id: string): Promise<{ game: GameRecord }>;
     /** The owner removes an ended game, its host's copy included. */
@@ -27,7 +28,10 @@ export interface GameBrowserHost {
   };
   ApiError: new (status: number, message: string) => Error & { status: number };
   gameHref(id: string): string;
-  navigateGame(id: string): void;
+  /** Navigate to the game; optional one-shot opening stays in memory only. */
+  navigateGame(id: string, opening?: GameOpening): void;
+  /** Consume and immediately delete any in-memory opening stashed for `id`. */
+  takeOpening?(id: string): GameOpening | undefined;
   backHref: string;
   /** Go to `backHref` in place; without it the page loads it. */
   navigateBack?(): void;
