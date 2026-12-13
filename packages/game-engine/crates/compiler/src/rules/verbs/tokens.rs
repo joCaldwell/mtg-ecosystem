@@ -30,8 +30,7 @@ pub(super) fn lower(
     };
     Ok(cx.act(Verb::CreateTokens {
         controller,
-        count,
-        token,
+        parts: vec![kir::TokenPart { count, token }],
         tapped,
         attacking,
     }))
@@ -84,11 +83,13 @@ fn copy_of(
     let original = copied_permanent(cx, copy_of, "token", true)?;
     Ok(cx.act(Verb::CreateTokens {
         controller: PlayerExpr::you(cx.context),
-        count,
-        token: kir::TokenSpec::Copy {
-            original,
-            exceptions,
-        },
+        parts: vec![kir::TokenPart {
+            count,
+            token: kir::TokenSpec::Copy {
+                original,
+                exceptions,
+            },
+        }],
         tapped: *tapped == Some(true),
         attacking: None,
     }))

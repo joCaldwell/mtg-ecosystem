@@ -17674,6 +17674,23 @@
         ],
         "type": "string"
       },
+      "TokenPart": {
+        "additionalProperties": false,
+        "description": "CR 111.1, 111.4: one quantity and its own token characteristics.",
+        "properties": {
+          "count": {
+            "$ref": "#/definitions/Amount"
+          },
+          "token": {
+            "$ref": "#/definitions/TokenSpec"
+          }
+        },
+        "required": [
+          "count",
+          "token"
+        ],
+        "type": "object"
+      },
       "TokenSpec": {
         "oneOf": [
           {
@@ -18761,7 +18778,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 111.",
+            "description": "CR 111.1, 701.7a: one simultaneous creation, in printed order.",
             "properties": {
               "attacking": {
                 "anyOf": [
@@ -18777,15 +18794,15 @@
               "controller": {
                 "$ref": "#/definitions/PlayerExpr"
               },
-              "count": {
-                "$ref": "#/definitions/Amount"
+              "parts": {
+                "items": {
+                  "$ref": "#/definitions/TokenPart"
+                },
+                "type": "array"
               },
               "tapped": {
                 "description": "CR 111.1, 614.1c: the tokens enter tapped.",
                 "type": "boolean"
-              },
-              "token": {
-                "$ref": "#/definitions/TokenSpec"
               },
               "verb": {
                 "const": "create_tokens",
@@ -18795,8 +18812,7 @@
             "required": [
               "verb",
               "controller",
-              "count",
-              "token"
+              "parts"
             ],
             "type": "object"
           },
@@ -39405,6 +39421,23 @@
         ],
         "type": "string"
       },
+      "TokenPart": {
+        "additionalProperties": false,
+        "description": "CR 111.1, 111.4: one quantity and its own token characteristics.",
+        "properties": {
+          "count": {
+            "$ref": "#/definitions/Amount"
+          },
+          "token": {
+            "$ref": "#/definitions/TokenSpec"
+          }
+        },
+        "required": [
+          "count",
+          "token"
+        ],
+        "type": "object"
+      },
       "TokenSpec": {
         "oneOf": [
           {
@@ -40700,7 +40733,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 111.",
+            "description": "CR 111.1, 701.7a: one simultaneous creation, in printed order.",
             "properties": {
               "attacking": {
                 "anyOf": [
@@ -40716,15 +40749,15 @@
               "controller": {
                 "$ref": "#/definitions/PlayerExpr"
               },
-              "count": {
-                "$ref": "#/definitions/Amount"
+              "parts": {
+                "items": {
+                  "$ref": "#/definitions/TokenPart"
+                },
+                "type": "array"
               },
               "tapped": {
                 "description": "CR 111.1, 614.1c: the tokens enter tapped.",
                 "type": "boolean"
-              },
-              "token": {
-                "$ref": "#/definitions/TokenSpec"
               },
               "verb": {
                 "const": "create_tokens",
@@ -40734,8 +40767,7 @@
             "required": [
               "verb",
               "controller",
-              "count",
-              "token"
+              "parts"
             ],
             "type": "object"
           },
@@ -59447,6 +59479,23 @@
         ],
         "type": "string"
       },
+      "TokenPart": {
+        "additionalProperties": false,
+        "description": "CR 111.1, 111.4: one quantity and its own token characteristics.",
+        "properties": {
+          "count": {
+            "$ref": "#/definitions/Amount"
+          },
+          "token": {
+            "$ref": "#/definitions/TokenSpec"
+          }
+        },
+        "required": [
+          "count",
+          "token"
+        ],
+        "type": "object"
+      },
       "TokenSpec": {
         "oneOf": [
           {
@@ -60742,7 +60791,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 111.",
+            "description": "CR 111.1, 701.7a: one simultaneous creation, in printed order.",
             "properties": {
               "attacking": {
                 "anyOf": [
@@ -60758,15 +60807,15 @@
               "controller": {
                 "$ref": "#/definitions/PlayerExpr"
               },
-              "count": {
-                "$ref": "#/definitions/Amount"
+              "parts": {
+                "items": {
+                  "$ref": "#/definitions/TokenPart"
+                },
+                "type": "array"
               },
               "tapped": {
                 "description": "CR 111.1, 614.1c: the tokens enter tapped.",
                 "type": "boolean"
-              },
-              "token": {
-                "$ref": "#/definitions/TokenSpec"
               },
               "verb": {
                 "const": "create_tokens",
@@ -60776,8 +60825,7 @@
             "required": [
               "verb",
               "controller",
-              "count",
-              "token"
+              "parts"
             ],
             "type": "object"
           },
