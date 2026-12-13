@@ -1,0 +1,33 @@
+/* The seat band's lower edge: in the band's grid area, its foot astride the
+   band's bottom and out to the table's sides (.layout's padding). It adds no
+   height, so nothing below it moves. */
+.horizon {
+  grid-area: seats;
+  align-self: end;
+  position: relative;
+  z-index: 1;
+  block-size: .875rem;
+  margin: 0 -.75rem -.4375rem;
+  pointer-events: none;
+}
+.rim, .hot { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; overflow: visible; }
+.wave { fill: none; vector-effect: non-scaling-stroke; }
+/* Black down to the wave, so the band ends on the edge itself. */
+.shade { fill: #0e0d09; }
+/* The turn's pulse: brightens and dims on the shared horizon period; still
+   under reduced motion, paused off screen. Only opacity moves. */
+.hot, .line {
+  filter: drop-shadow(0 1px 4px #ff8422);
+  animation: glow var(--game-horizon-pulse) ease-in-out infinite;
+  will-change: opacity;
+}
+.line {
+  position: absolute;
+  block-size: 2px;
+  background: linear-gradient(90deg, transparent, #ffb351, transparent);
+}
+:is(.hot, .line)[data-still] { animation-play-state: paused; }
+@keyframes glow { 50% { opacity: .55; } }
+@media (prefers-reduced-motion: reduce) {
+  .hot, .line { animation: none; opacity: .8; will-change: auto; }
+}

@@ -11,18 +11,18 @@ import { PlayManaChips, poolHeld } from './PlayMana.tsx';
 import { PlayMenu } from './PlayMenu.tsx';
 import styles from './PlaySeat.module.css';
 
-/** Life the ring measures against (Commander's starting total): full at or
- * above it. At or below `low` the total reads as low, whatever the seat. */
-export const SEAT_LIFE = { start: 40, low: 10 } as const;
+/** At or below `low` a life total reads as low, whatever the seat. */
+export const SEAT_LIFE = { low: 10 } as const;
 
-/** A player's chip in the band: life first, between its −/+ steps, in a
- * ring that drains from SEAT_LIFE.start; then the name over counters,
+/** A player's chip in the band: life first, between its −/+ steps; then
+ * the name over counters,
  * commander damage and designations, and the seat's menu. The whole seat is
  * a drop target, `{ zone: seat.id }`, taking a dragged stack whole; what a
  * drop means (an attack) is the host's. A seat that left the game is a
  * narrower faded chip that opens its final totals. With `onShow`, the chip
- * shows the seat's board at full size, and only that chip takes the seat's
- * colour; while it is not shown, the host's candidates on it are counted on
+ * shows the seat's board at full size, and only that chip carries a line of
+ * the seat's colour; the player whose turn it is reads amber (`aria-current`),
+ * independently of which board shows. While it is not shown, the host's candidates on it are counted on
  * the chip. `self` is the viewer's own chip: counters and designations step
  * and toggle in place. */
 export function PlaySeatView({ seat, width, lit = false, self = false, shown: showing = false, onShow, readOnly = false, handle = self ? undefined : seat.id }: {
@@ -60,7 +60,7 @@ export function PlaySeatView({ seat, width, lit = false, self = false, shown: sh
   if (seat.out) return <section className={styles.seat} style={tone} aria-label={seat.out.label} data-play-seat={seat.id} data-out="" data-lit={lit || undefined}>
     <button ref={opened} type="button" className={styles.final} title={seat.out.label} aria-label={`${seat.out.label}: final totals`}
       aria-haspopup="dialog" aria-expanded={panel !== null} onClick={(e) => setPanel(panel ? null : e.currentTarget)}>
-      <LifeRing life={seat.life} out><span className={styles.lifeValue}>{seat.life}</span></LifeRing>
+      <LifeTotal life={seat.life} out><span className={styles.lifeValue}>{seat.life}</span></LifeTotal>
       <span className={styles.name}>{seat.out.short}</span>
     </button>
     {panel && <PlayCounterPanel title={seat.out.label} keywords={keywordList} anchor={panel} readOnly
@@ -116,7 +116,7 @@ export function PlaySeatView({ seat, width, lit = false, self = false, shown: sh
       openMenu(e.currentTarget, e.clientX, e.clientY);
     }}>
     {step(-1)}
-    <LifeRing life={seat.life}>
+    <LifeTotal life={seat.life}>
       {editing && setLife ? <input className={styles.lifeInput} aria-label={`${seat.name} life total`} type="number" inputMode="numeric" defaultValue={seat.life}
         ref={(el) => { el?.focus(); el?.select(); }}
         onBlur={(e) => { const n = Number(e.currentTarget.value); if (Number.isInteger(n) && n !== seat.life) setLife(n, handle); setEditing(false); }}
@@ -130,7 +130,7 @@ export function PlaySeatView({ seat, width, lit = false, self = false, shown: sh
           onClick={() => setEditing(true)}>{seat.life}</button>}
       {effects.length > 0 && <span className={styles.lifeMarks}><PlayEffectMarks effects={effects} place="seat"
         onTip={(group, element) => tip(group ? { seat: seat.id, group } : null, element)} /></span>}
-    </LifeRing>
+    </LifeTotal>
     {step(1)}
     <div className={styles.id} data-keywords={keywords.length ? '' : undefined}>
       <div className={styles.top}>
@@ -183,20 +183,12 @@ export function PlaySeatView({ seat, width, lit = false, self = false, shown: sh
   </section>;
 }
 
-/** The life total in a ring that drains as life falls from SEAT_LIFE.start:
- * full at or above it, red numerals at or below SEAT_LIFE.low, dashed once
- * the player is out. A string that is not a whole number draws the track alone. */
-function LifeRing({ life, out = false, children }: { life: PlaySeat['life']; out?: boolean; children: ReactNode }) {
-  const size = 44, stroke = 3, radius = (size - stroke) / 2, around = 2 * Math.PI * radius;
-  // An exact string total (the engine's) is shown as given; one that is a
-  // whole number also drains the ring and reads low.
+/** The life total in a fixed box (any total holds still): red numerals at
+ * or below SEAT_LIFE.low, faded once the player is out. A string that is not
+ * a whole number is shown as given. Effect marks sit around the box. */
+function LifeTotal({ life, out = false, children }: { life: PlaySeat['life']; out?: boolean; children: ReactNode }) {
   const total = typeof life === 'number' ? life : /^-?\d+$/.test(life) ? Number(life) : NaN;
-  const share = out || !Number.isFinite(total) ? 0 : Math.max(0, Math.min(total, SEAT_LIFE.start)) / SEAT_LIFE.start;
-  return <span className={styles.ring} data-low={(!out && Number.isFinite(total) && total <= SEAT_LIFE.low) || undefined} data-out={out || undefined}>
-    <svg viewBox={`0 0 ${size} ${size}`} aria-hidden="true">
-      <circle className={styles.track} cx={size / 2} cy={size / 2} r={radius} />
-      {share > 0 && <circle className={styles.arc} cx={size / 2} cy={size / 2} r={radius} strokeDasharray={`${share * around} ${around}`} />}
-    </svg>
+  return <span className={styles.life} data-low={(!out && Number.isFinite(total) && total <= SEAT_LIFE.low) || undefined} data-out={out || undefined}>
     {children}
   </span>;
 }
