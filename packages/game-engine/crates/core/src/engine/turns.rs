@@ -57,10 +57,10 @@ impl RulesTxn {
     pub(in crate::engine) fn resolution_land_face(
         &self,
         player: PlayerId,
-        (object, face): (ObjectId, CardFace),
+        land: (ObjectId, CardFace),
         frame: &Frame,
     ) -> Result<bool, String> {
-        resolution_land_face(self, player, (object, face), frame)
+        resolution_land_face(self, player, land, frame)
     }
 
     /// The land-play timing of a land entering in `frame` (CR 305.3).
