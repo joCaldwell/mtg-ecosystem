@@ -73,7 +73,7 @@ impl Site {
             }
         }
         if let Some(items) = &change.subtypes {
-            if items.is_empty() || (resolving && items.len() != 1) {
+            if resolving && items.len() != 1 {
                 return Err(self.gap("type_family"));
             }
             for item in items {
