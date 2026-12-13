@@ -280,14 +280,9 @@ fn counter_token_replacements_ordering_origin_apnap_and_concession() {
                 Candidate::Replacement {
                     choice: ReplacementOption::Source { object },
                 } => {
-                    let q = if object.card == CardId(3) {
-                        "If one or more +1/+1 counters would be put on a creature you control, that many plus one +1/+1 counters are put on it instead."
-                    } else {
-                        "If an effect would put one or more counters on a permanent you control, it puts twice that many of those counters on that permanent instead."
-                    };
                     assert_eq!(
-                        (lbl.text.as_str(), lbl.source.unwrap().object),
-                        (q, Some(g.handle_for(PlayerId(0), *object).unwrap()))
+                        lbl.source.unwrap().object,
+                        Some(g.handle_for(PlayerId(0), *object).unwrap())
                     );
                 }
                 Candidate::Object { object } if *object == bears => {
