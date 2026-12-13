@@ -1449,9 +1449,8 @@ pub fn object_result(verb: &Verb) -> Option<ObjectResult> {
             ObjectResult::Several
         }
     };
-    let fixed_one = |amount: Option<&Amount>| {
-        amount.and_then(Amount::as_fixed) == Some(&Quantity::from(1))
-    };
+    let fixed_one =
+        |amount: Option<&Amount>| amount.and_then(Amount::as_fixed) == Some(&Quantity::from(1));
     Some(match verb {
         Verb::Move { what, to } => match to {
             Destination::Exile { .. }

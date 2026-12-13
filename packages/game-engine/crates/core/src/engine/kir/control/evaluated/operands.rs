@@ -923,7 +923,9 @@ fn measured_object(
                 _ => return Err("expected one measured step object".into()),
             };
             if member.destination == Some(Zone::Battlefield) {
-                let successor = member.successor.ok_or("battlefield result without successor")?;
+                let successor = member
+                    .successor
+                    .ok_or("battlefield result without successor")?;
                 if txn.current(successor)?.zone != Zone::Battlefield {
                     return Err("measured battlefield result left before the read".into());
                 }

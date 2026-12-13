@@ -502,7 +502,10 @@ pub(super) fn measured_result(
     let Some(result) = account_step_result(object) else {
         return Ok(None);
     };
-    if !matches!(result.role, StepResultRole::Objects | StepResultRole::Selection) {
+    if !matches!(
+        result.role,
+        StepResultRole::Objects | StepResultRole::Selection
+    ) {
         return Ok(None);
     }
     if result.step.starts_with("/costs/") {
