@@ -45,6 +45,9 @@ export interface PlayFace {
   readonly name: string;
   /** A permitted image of this face. Absent or failed images show the text face. */
   readonly image?: string | null;
+  /** A permitted crop of this face's art alone: the stack's top object shows
+   * it as a banner. Absent, the stack shows the face as a card. */
+  readonly art?: string | null;
   readonly manaCost?: string | null;
   readonly typeLine?: string | null;
   readonly text?: string | null;
@@ -111,6 +114,9 @@ export interface PlayStackInfo {
   /** The controller's seat colour (0 the viewer, 1–5 as PlaySeat.tone) and name. */
   readonly tone: number;
   readonly controller: string;
+  /** What the stack section names it, when not the face's name: an
+   * ability's source, its kind being the face's type line. */
+  readonly name?: string;
   /** What it targets, in the host's order. */
   readonly targets?: readonly PlayStackTarget[];
   /** Modes, X and costs: beside the top object and in a row's sub-line. */

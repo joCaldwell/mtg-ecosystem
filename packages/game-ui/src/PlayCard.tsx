@@ -147,14 +147,15 @@ export function cardLabel(card: PlayCard, selected: boolean, count = 1, attacks:
   ].filter(Boolean).join(', ');
 }
 
-/** `stack` is the top of the stack section, `row` one of its rows. */
+/** `banner` is the top of the stack section as its art, `stack` that top as
+ * a card when it has no art, `row` one of its rows. */
 /** Marks a face-down card shown face up to a viewer who may look at it: a
  * folded corner of its back. */
 export function FaceDownMark() {
   return <span className={styles.downMark} title="Face down: only you can see it" aria-hidden="true" />;
 }
 
-export type PlayCardSize = 'field' | 'hand' | 'mini' | 'grid' | 'tucked' | 'stack' | 'row';
+export type PlayCardSize = 'field' | 'hand' | 'mini' | 'grid' | 'tucked' | 'banner' | 'stack' | 'row';
 
 /** An interactive card: gestures go to the host's adapter through PlayTable. */
 export function PlayCardView({ card, zone, size = 'field', group, attacks, lifted = false, spent = 0, style, body, children }: {

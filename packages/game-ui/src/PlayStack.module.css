@@ -27,9 +27,29 @@
 .pass[data-hosted][data-passed] { animation: hosted 700ms ease-out; }
 @keyframes hosted { from { box-shadow: inset 0 0 0 1.5px var(--game-seat), 0 0 0 5px rgb(255 255 255 / .55); } }
 
-/* The top object: a card in its controller's colour, its facts beside it. */
-.top { display: flex; align-items: flex-start; gap: .75rem; padding: .375rem .5rem .25rem; }
+/* The top object, its controller's colour the edge along it: a banner of
+   its art with its facts below, else its card with its facts beside it. */
+.top { position: relative; display: flex; align-items: flex-start; gap: .75rem; padding: .125rem .25rem .25rem .6875rem; }
+.top[data-banner] { flex-direction: column; align-items: stretch; gap: .375rem; }
+.top > .edge { inset-block: 0; border-radius: 2px; }
 .topCard { position: relative; flex: none; }
+
+/* The banner: the art crop under a frosted band with its kind and name. */
+.banner { position: absolute; inset: 0; overflow: hidden; border-radius: inherit; }
+.bannerArt { display: block; inline-size: 100%; block-size: 100%; object-fit: cover; }
+.band {
+  position: absolute;
+  inset-inline: 0;
+  inset-block-end: 0;
+  display: grid;
+  padding: .4375rem .625rem .5rem;
+  background: rgb(14 14 14 / .4);
+  backdrop-filter: blur(10px) saturate(1.15);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / .12);
+  text-align: start;
+}
+.bandKind { overflow: hidden; color: rgb(255 255 255 / .78); font-size: var(--game-text-small); font-weight: 600; white-space: nowrap; text-overflow: ellipsis; }
+.bandName { color: #fff; font-size: var(--game-text-md); font-weight: 600; line-height: 1.25; text-shadow: 0 1px 2px rgb(0 0 0 / .35); overflow-wrap: anywhere; }
 
 /* A departing object's exception, stamped on its card while it goes:
    "Countered" in the bad colour, "Fizzled" muted and dashed. */
@@ -54,34 +74,26 @@
 .tag[data-outcome='countered'] { color: var(--game-bad); }
 .tag[data-outcome='fizzled'] { color: var(--game-soft); box-shadow: 0 .25rem .75rem rgb(0 0 0 / .6); outline: 2px dashed currentColor; }
 @keyframes stamp { from { opacity: 0; transform: rotate(-8deg) scale(1.4); } }
-.facts { display: grid; gap: .125rem; min-inline-size: 0; padding-block-start: .25rem; font-size: var(--game-text-body); line-height: 1.35; }
-.name { font-size: var(--game-text-md); font-weight: 600; overflow-wrap: anywhere; }
-.controller { display: flex; align-items: center; gap: .375rem; color: var(--game-soft); }
-.dot { inline-size: .5rem; block-size: .5rem; border-radius: 999px; background: var(--game-seat); }
+.facts { display: grid; gap: .1875rem; min-inline-size: 0; padding-block-start: .25rem; font-size: var(--game-text-body); line-height: 1.35; }
+.top[data-banner] .facts { padding-block-start: 0; }
+.top[data-banner] .facts:empty { display: none; }
+/* Rules text, clamped; the preview has it whole. */
+.text {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--game-soft);
+  line-height: 1.4;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 6;
+  line-clamp: 6;
+}
 .target { color: var(--game-text); overflow-wrap: anywhere; }
 .target[data-gone], .target[data-illegal] { color: var(--game-muted); }
 .target[data-gone] .targetName { text-decoration: line-through; }
 .line { color: var(--game-muted); overflow-wrap: anywhere; }
 .hidden { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-
-/* An ability's frame: its name, its source's art, its text. */
-.frame {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  flex-direction: column;
-  gap: .3125rem;
-  padding: .375rem;
-  border-radius: inherit;
-  background: var(--game-raised);
-  overflow: hidden;
-  font-size: .6875rem;
-  line-height: 1.3;
-  text-align: start;
-}
-.frameName { font-size: .6875rem; font-weight: 600; overflow-wrap: anywhere; }
-.frameArt { flex: none; inline-size: 100%; border-radius: .25rem; }
-.frameText { overflow: hidden; color: var(--game-soft); overflow-wrap: anywhere; mask-image: linear-gradient(black 75%, transparent); }
 
 /* Rows, newest first: a seat-colour edge, art, name and a sub-line. Past
    the section's share they shrink to names only. */
@@ -99,7 +111,8 @@
 .row { position: absolute; inset: 0; display: flex; align-items: center; gap: .5rem; padding-inline: .625rem .5rem; border-radius: inherit; text-align: start; }
 .edge { position: absolute; inset-block: .25rem; inset-inline-start: 0; inline-size: 3px; border-radius: 0 2px 2px 0; background: var(--game-seat); }
 .thumb { flex: none; inline-size: 2.5rem; block-size: 1.75rem; aspect-ratio: auto; border-radius: .25rem; }
-.thumb.round { inline-size: 1.75rem; }
+.thumb.round { inline-size: 1.75rem; margin-inline: .375rem; border-radius: 999px; }
+.thumb.crop img { object-fit: cover; }
 .rows[data-compact] .thumb { display: none; }
 .rowText { display: grid; min-inline-size: 0; line-height: 1.2; }
 .rowName, .rowSub { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }

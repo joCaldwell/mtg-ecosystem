@@ -258,12 +258,16 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
       // On the stack it wears its controller's colour; you are seat 0.
       ...(zone === "stack" ? { onStack: { tone: obj.controller, controller: seatName(view, obj.controller), ...(obj.ability ? { ability: true } : {}) } } : {}),
     };
+    // On the stack, a front face's art crop is its banner (only the front has one).
+    const art = zone === "stack" && obj.face === 0 && !obj.face_down ? tc.image_art_crop ?? null : null;
     // An ability on the stack shows its source's art and name, as live does.
     if (obj.ability) {
       const source = playFace(tc, obj.face), activated = obj.ability.kind === "activated";
-      return { ...shown, face: { name: `${source.name}: ${activated ? "ability" : "trigger"}`, image: source.image, manaCost: null,
-        typeLine: activated ? "Activated ability" : "Triggered ability", text: obj.ability.text, stats: null }, otherFace: null, facts: [] };
+      return { ...shown, face: { name: `${source.name}: ${activated ? "ability" : "trigger"}`, image: source.image, art, manaCost: null,
+        typeLine: activated ? "Activated ability" : "Triggered ability", text: obj.ability.text, stats: null }, otherFace: null, facts: [],
+        ...(shown.onStack ? { onStack: { ...shown.onStack, name: source.name } } : {}) };
     }
+    if (art) return { ...shown, face: { ...shown.face, art } };
     // Exiled face down, it has no characteristics; its owner may look at it.
     return zone === "exile" && obj.face_down ? exiledFaceDown(shown, true) : shown;
   }

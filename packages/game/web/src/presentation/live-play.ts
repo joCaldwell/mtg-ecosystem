@@ -88,6 +88,9 @@ const PRIVATE_GRID = new RegExp(`^/api/card-images/private/grid/(?:front|back)/$
 // queries, fragments and dot segments are refused.
 const OWN_ORIGIN_ROUTE = /^(?:\/(?!\.{1,2}(?:\/|$))[A-Za-z0-9._~-]+)+$/;
 export const isOwnOriginRoute = (route: string): boolean => OWN_ORIGIN_ROUTE.test(route);
+/** A routed face's art crop: the image store keeps one beside every grid image. */
+const artOf = (image: string | null | undefined): string | null =>
+  image && PRIVATE_GRID.test(image) ? image.replace('/private/grid/', '/private/art/') : null;
 /** Every zone, log, effect and stack source shares the private namespace.
  * Native artifacts carry source facts, product token printings are already routed. */
 export function ownOriginImages(route: string): CardImages {
@@ -673,18 +676,21 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
     ? JSON.stringify([entry.controller, face.name, face.text ?? null, targetNames, lines]) : null;
   if (object) {
     const shown = card(object);
-    return { ...shown, id, facts: [...facts, ...(shown.facts ?? [])], onStack: { ...info, lines, run: run(shown.face) } };
+    return { ...shown, id, face: { ...shown.face, art: artOf(shown.face.image) },
+      facts: [...facts, ...(shown.facts ?? [])], onStack: { ...info, lines, run: run(shown.face) } };
   }
   const source = sourceFace(entry, byHandle, printed, images);
   const rule = triggerLabel(entry);
   const face: PlayFace = {
     name: rule ?? (source ? `${source.name}: ${entry.ability ? 'ability' : 'trigger'}` : entry.ability ? 'Ability' : 'Trigger'),
     image: source?.image ?? null,
+    art: artOf(source?.image),
     typeLine: entry.ability ? 'Activated ability' : 'Triggered ability',
     // Core's line for the ability as it was put on the stack; else its source's text.
     text: entry.ability?.text ?? entry.triggered?.text ?? source?.text ?? null,
   };
-  return { id, seat: seatHandle(entry.controller), face, ...(facts.length ? { facts } : {}), onStack: { ...info, lines, run: run(face) } };
+  return { id, seat: seatHandle(entry.controller), face, ...(facts.length ? { facts } : {}),
+    onStack: { ...info, ...(source && !rule ? { name: source.name } : {}), lines, run: run(face) } };
 }
 
 /** The face of an ability's source, with art as the stack shows it: the
