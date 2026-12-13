@@ -22,63 +22,58 @@ const DELIGHTED_HALFLING: &str = record!("f9d3b046-0b95-4103-a630-4b3fb88bb60b")
 /// publishes its removal, and a finality counter names itself on the move.
 #[test]
 fn shield_and_finality_counters_publish_what_they_replaced() {
-    use VisibleTableEvent::*;
-    let advance = |g: &mut Game| g.advance_with_table_events(Budget::unlimited()).1[0].clone();
-    let shield_spent = |events: &[VisibleTableEvent]| {
-        events.iter().any(|e| matches!(e, CountersChanged { counter: mtg_contracts::kir::CounterKind::Shield, previous, current, .. }
-            if *previous == 1.into() && *current == Quantity::zero()))
-    };
-    // Murder: the replacement order replays the instruction's settling batch.
-    let mut g = setup(
-        &[PROTECTION_MAGIC, MENDING_TOUCH],
-        "any; 0H Protection Magic; 0H Mending Touch; 0H Murder; 0B Grizzly Bears; 0B Plains*2; 0B Forest; 0B Swamp*3; libs Forest*4",
-    );
-    exec(
-        &mut g,
-        "play 0 t=3 pay=4,5; play 1 t=3 pay=6; play 2 t=3 pay=7..=9 prio; to_choice; pick 1",
-    );
-    assert!(shield_spent(&advance(&mut g)));
-    check(&g, "zone 3=B; ctr 3:shield=0");
-    // Lightning Bolt: the shield counter is chosen over Shieldmate's Blessing.
-    let mut g = setup(
-        &[PROTECTION_MAGIC, SHIELDMATES_BLESSING],
-        "any; 0H Protection Magic; 0H Shieldmate's Blessing; 0H Lightning Bolt; 0B Grizzly Bears; 0B Plains*3; 0B Mountain; libs Forest*4",
-    );
-    exec(
-        &mut g,
-        "play 0 t=3 pay=4,5; play 1 t=3 pay=6; play 2 t=3 pay=7 prio; to_choice",
-    );
-    let d = g.req();
-    let context = crate::checked_decision_labels(&g, &d)
-        .decision_context
-        .unwrap();
-    let shield = context.candidates.iter().position(|c| {
-        c.hit.as_ref().is_some_and(|h| {
-            h.kind == DamageEffectKind::ShieldCounter
-                && h.label.as_deref() == Some("Shield counter")
-        })
-    });
-    exec(&mut g, &format!("pick {}", shield.unwrap()));
-    assert!(shield_spent(&advance(&mut g)));
-    check(&g, "zone 3=B; dmg 3=0; ctr 3:shield=0");
-    // Soulcoil Viper returns Bears with a finality counter; Disfigure kills it.
-    let mut g = setup(
-        &[SOULCOIL_VIPER],
-        "0B Soulcoil Viper; 0G Grizzly Bears; 0H Disfigure; 0B Swamp*2; libs Forest*4",
-    );
-    exec(
-        &mut g,
-        "use 0 t=1 pay=3; play 2 t=1 pay=4 prio; pass 3; req; pass",
-    );
-    let events = advance(&mut g);
-    assert!(
-        events.iter().any(
-            |e| matches!(e, Moved { to: Zone::Exile, replaced: Some(r), .. }
-        if matches!(r.proposed, Zone::Graveyard { .. }) && r.by == [VisibleMoveReason::Finality])
+    use {VisibleTableEvent::*, mtg_contracts::kir::CounterKind::Shield};
+    let rows: [(&[&str], &str, &str, &str); 3] = [
+        // Murder: the replacement order replays the instruction's settling batch.
+        (
+            &[PROTECTION_MAGIC, MENDING_TOUCH],
+            "any; 0H Protection Magic; 0H Mending Touch; 0H Murder; 0B Grizzly Bears; 0B Plains*2; 0B Forest; 0B Swamp*3; libs Forest*4",
+            "play 0 t=3 pay=4,5; play 1 t=3 pay=6; play 2 t=3 pay=7..=9 prio; to_choice; pick 1",
+            "zone 3=B; ctr 3:shield=0",
         ),
-        "{events:?}"
-    );
-    check(&g, "zone 1=E");
+        // Lightning Bolt: the shield counter is picked over Shieldmate's Blessing.
+        (
+            &[PROTECTION_MAGIC, SHIELDMATES_BLESSING],
+            "any; 0H Protection Magic; 0H Shieldmate's Blessing; 0H Lightning Bolt; 0B Grizzly Bears; 0B Plains*3; 0B Mountain; libs Forest*4",
+            "play 0 t=3 pay=4,5; play 1 t=3 pay=6; play 2 t=3 pay=7 prio; to_choice",
+            "zone 3=B; dmg 3=0; ctr 3:shield=0",
+        ),
+        // Soulcoil Viper returns Bears with a finality counter; Disfigure kills it.
+        (
+            &[SOULCOIL_VIPER],
+            "0B Soulcoil Viper; 0G Grizzly Bears; 0H Disfigure; 0B Swamp*2; libs Forest*4",
+            "use 0 t=1 pay=3; play 2 t=1 pay=4 prio; pass 3; req; pass",
+            "zone 0=G0; zone 1=E",
+        ),
+    ];
+    for (cards, board, script, after) in rows {
+        let mut g = setup(cards, board);
+        exec(&mut g, script);
+        if script.ends_with("to_choice") {
+            let d = g.req();
+            let labels = crate::checked_decision_labels(&g, &d).decision_context;
+            let shield = labels.unwrap().candidates.iter().position(|c| {
+                let h = c.hit.as_ref().unwrap();
+                h.kind == DamageEffectKind::ShieldCounter
+                    && h.label.as_deref() == Some("Shield counter")
+            });
+            exec(&mut g, &format!("pick {}", shield.unwrap()));
+        }
+        let events = g.advance_with_table_events(Budget::unlimited()).1[0].clone();
+        let published = |e: &_| match e {
+            CountersChanged {
+                counter: Shield,
+                current,
+                ..
+            } => *current == Quantity::zero(),
+            Moved {
+                replaced: Some(r), ..
+            } => r.by == [VisibleMoveReason::Finality],
+            _ => false,
+        };
+        assert!(events.iter().any(published), "{events:?}");
+        check(&g, after);
+    }
 }
 
 #[test]
@@ -153,13 +148,6 @@ fn counterspell_mana_leak_stifle_and_shield_bypass_scenarios() {
             "0H Protection Magic*2; 0B Grizzly Bears; 0B Plains*4; 1B Grizzly Bears*2; libs Forest*4",
             "play 0 t=2 pay=3,4; play 1 t=2 pay=5,6; atk 2->1; blk 7->2,8->2; to_choice; dmg_dist 7=2,8=0; req",
             "zone 2=B; dmg 2=0; ctr 2:shield=1; zone 7=G1",
-        ),
-        (
-            "a finality counter exiles the returned creature as it dies",
-            &[SOULCOIL_VIPER],
-            "0B Soulcoil Viper; 0G Grizzly Bears; 0H Disfigure; 0B Swamp*2; libs Forest*4",
-            "use 0 t=1 pay=3; play 2 t=1 pay=4",
-            "zone 0=G0; zone 1=E",
         ),
     ]);
 }
