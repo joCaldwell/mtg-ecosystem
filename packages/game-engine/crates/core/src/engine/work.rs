@@ -434,7 +434,10 @@ fn observe_committed(_txn: &RulesTxn, viewer: PlayerId, budget: Budget) -> Query
     {
         let observation = Observation {
             observation_version: crate::formats::OBSERVATION_VERSION,
-            decision_context: _txn.permitted_decision_context(viewer, decision.as_ref()),
+            decision_context: match _txn.permitted_decision_context(viewer, decision.as_ref()) {
+                Ok(context) => context,
+                Err(error) => return QueryResult::Rejected(error),
+            },
             view: row.to_public(),
             decision,
         };
@@ -661,7 +664,7 @@ fn query_unit(
             Ok(Some(QueryValue::Observation(Observation {
                 observation_version: crate::formats::OBSERVATION_VERSION,
                 decision_context: txn
-                    .permitted_decision_context(builder.view.viewer, builder.decision.as_ref()),
+                    .permitted_decision_context(builder.view.viewer, builder.decision.as_ref())?,
                 view: builder.view,
                 decision: builder.decision,
             })))
@@ -706,7 +709,7 @@ fn query_unit(
                         decision_context: txn.permitted_decision_context(
                             builder.view.viewer,
                             builder.decision.as_ref(),
-                        ),
+                        )?,
                         view: builder.view.clone(),
                         decision: builder.decision.clone(),
                     }));
