@@ -54,9 +54,6 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   // Only a change the table cannot show yet holds controls back: every
   // other change shows at once and queues in order behind the last.
   const busy = c.behind > 0;
-  // Keep spins in place while its save is on the way, as the live table's primary does.
-  const [keepSent, setKeepSent] = useState(false);
-  useEffect(() => { if (!busy) setKeepSent(false); }, [busy]);
   const rollButton = useRef<HTMLButtonElement>(null);
   const [throwState, setThrowState] = useState<"rolling" | "landed" | null>(null);
   const [dialog, setDialog] = useState<Dialogs>(null),
@@ -379,8 +376,8 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
       </TableActionNote>
       <TableMulligan disabled={busy} onClick={() => act({ type: "mulligan", ...mine })}
         label={mode === "practice" ? "Redraw seven" : "Mulligan"} />
-      <TableKeep disabled={busy} busy={busy && keepSent} count={handSize - opening.bottom.length}
-        aria-describedby={bottomNote} onClick={() => { setKeepSent(true); act({ type: "keep", ...mine }); }} />
+      <TableKeep disabled={busy} count={handSize - opening.bottom.length}
+        aria-describedby={bottomNote} onClick={() => act({ type: "keep", ...mine })} />
     </TableActions>
   );
 

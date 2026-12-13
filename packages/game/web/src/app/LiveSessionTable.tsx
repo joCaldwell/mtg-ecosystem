@@ -68,8 +68,16 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   }
   const [captured, setCaptured] = useState<LiveDecisionDraft | null>(null);
   // Concede… asks first, then concedes at the latest read.
-  const [conceding, setConceding] = useState(false);
+  // An open concession: the command state it was sent from, and the host's
+  // refusal. It stays open until the host answers, so no refusal is silent.
+  const [conceding, setConceding] = useState<{ readonly from: ReadSnapshot['command'] | null; readonly refused: string | null } | null>(null);
   const concedable = interactive && session.concedeAt() !== null;
+  const sent = conceding?.from ? snapshot.command !== conceding.from && snapshot.command.phase === 'ready' ? snapshot.command : null : undefined;
+  useEffect(() => {
+    if (!sent) return;
+    setConceding(sent.disposition !== 'rejected' ? null : { from: null, refused: sent.rejection === 'stale_revision' ? 'The game moved on first. Try again.'
+      : sent.rejection === 'resource_paused' ? 'The game is paused.' : sent.rejection === 'already_finished' ? 'The game is already over.' : 'The host refused it.' });
+  }, [sent]);
   const [stops, setStops] = useState(() => loadStops(account));
   const [effectsAuto, setEffectsAuto] = useState(() => loadEffectsPanel(account));
   const [effectMarks, setEffectMarks] = useState(() => loadEffectMarks(account));
@@ -152,11 +160,13 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
         checkDraft={session.checkDraft} advise={interactive ? session.paymentAdvice : undefined} pilot={interactive ? session.autopilot : undefined} back={back} menuNote={menuNote} over={over}
         beats={beats}
         menu={snapshot.connection === 'idle' ? [] : [
-          ...(concedable ? [{ kind: 'action', id: 'concede', label: 'Concede…', onSelect: () => setConceding(true) } as const, { kind: 'separator', id: 'concede-rule' } as const] : []),
+          ...(concedable ? [{ kind: 'action', id: 'concede', label: 'Concede…', onSelect: () => setConceding({ from: null, refused: null }) } as const, { kind: 'separator', id: 'concede-rule' } as const] : []),
           { kind: 'action', id: 'release', label: 'Release seat and clear view', onSelect: session.stop },
         ]} />
-        {conceding && <ConcedeDialog onClose={() => setConceding(false)}
-          onConcede={() => { const at = session.concedeAt(); if (at !== null) void session.concede(at); }} />}</div>
+        {conceding && <ConcedeDialog busy={sent === null} refused={conceding.refused} onClose={() => setConceding(null)}
+          onConcede={() => { const at = session.concedeAt();
+            if (at === null) { setConceding({ from: null, refused: 'A move is on its way. Try again.' }); return; }
+            setConceding({ from: snapshot.command, refused: null }); void session.concede(at); }} />}</div>
     : diagnostics
       // The operator's harness keeps the session's own terms.
       ? <><SessionStatus diagnostics snapshot={snapshot} onStop={session.stop} /><section className={styles.page}><Heading>Live table</Heading><p>{snapshot.connection === 'pending' ? 'Waiting for the first committed observation.' : 'Import a single-seat file to open your permitted view.'}</p><CommandStatus command={snapshot.command} connected={connected} onRetry={onRetry} />{emptyActions}</section></>

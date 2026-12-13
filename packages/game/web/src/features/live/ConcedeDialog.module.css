@@ -20,4 +20,6 @@
 }
 .cancel { background: var(--game-control-bg); color: var(--game-text); }
 .concede { background: var(--game-bad); color: #210a09; }
+.concede:disabled { cursor: default; opacity: .7; }
+.refused { margin: .625rem 0 0; color: var(--game-bad); font: 500 var(--game-text-body)/1.45 var(--game-sans); }
 .dialog :focus-visible { outline: 2px solid var(--game-text); outline-offset: 2px; }

@@ -259,6 +259,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const hostSent = useRef('');
   // The decision the last answer went to (a refusal shows only there).
   const answeredFor = useRef('');
+  // The request whose primary was pressed: only that press spins it.
+  const pressed = useRef('');
   const requestKey = request ? `${request.player}:${request.token}` : '';
   // The stack replays each view's events (design E); the rest follows the latest view.
   const tones = useMemo(() => seatTones(view), [view]);
@@ -663,9 +665,10 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     if (!current || running || choices.length) return;
     const key = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.repeat || e.altKey || document.querySelector('dialog[open], [popover]:popover-open, [data-play-overlay]')) return;
-      if (e.key === 'Escape') { if (produce ? undo && (undo(), true) : stepBack()) e.preventDefault(); }
+      const typing = (e.target as Element | null)?.closest?.('input, textarea, [contenteditable]');
+      if (e.key === 'Escape') { if (!typing && (produce ? undo && (undo(), true) : stepBack())) e.preventDefault(); }
       else if (produce && undo && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' &&
-        !(e.target as Element)?.closest('input, textarea, [contenteditable]')) { e.preventDefault(); undo(); }
+        !typing) { e.preventDefault(); undo(); }
     };
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
@@ -1106,11 +1109,12 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       onPass: beat.hurried ? beat.skip : () => passNow(), offers }
     : { kind: 'status', busy: !current, text: 'Your move', move: requestKey };
   const rowPrimary = row?.primary ? row.commits.find((action) => action.id === row.primary && !action.disabled) : undefined;
+  const press = (action: RowAction, main: boolean) => () => { pressed.current = main ? requestKey : ''; action.onSelect(); };
   // A card with several choices open in the row leaves Space to pass, as
   // its choices take a click. Space with Ctrl held counts too, so holding
   // Ctrl steps through stops.
   const spacePass = primary.kind === 'pass' && !primary.disabled ? primary.onPass : null;
-  const space = choices.length || warn ? null : state.focus !== null ? spacePass : paySpace ?? (row && !row.busy && rowPrimary ? rowPrimary.onSelect : spacePass);
+  const space = choices.length || warn ? null : state.focus !== null ? spacePass : paySpace ?? (row && !row.busy && rowPrimary ? press(rowPrimary, true) : spacePass);
   useSpaceAction(scope, catching || beat.hurried ? hold : space, { ctrl: true });
   // A held Space runs once its decision is current, as one press there; a
   // decision the game moves past drops it.
@@ -1131,14 +1135,14 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     ...(asked?.cancel ? [{ id: 'cancel', label: 'Cancel', disabled: !ready, onSelect: cancel }] : []),
     ...row.commits.filter((action) => action.id === row.primary)] : [];
   // This decision's answer is on its way: the primary spins in place.
-  const answering = inFlight && answeredFor.current === requestKey;
+  const answering = inFlight && answeredFor.current === requestKey && pressed.current === requestKey;
   const rowButton = (action: RowAction, main: boolean) => {
     const disabled = action.id === 'cancel' ? action.disabled : row!.busy || action.disabled;
     const busy = main && answering;
-    if (action.kind === 'keep') return <TableKeep key={action.id} count={action.count ?? 0} keys={main ? ['Space'] : undefined} disabled={disabled} busy={busy} onClick={action.onSelect} />;
-    if (action.kind === 'mulligan') return <TableMulligan key={action.id} free={action.free} disabled={disabled} onClick={action.onSelect} />;
+    if (action.kind === 'keep') return <TableKeep key={action.id} count={action.count ?? 0} keys={main ? ['Space'] : undefined} disabled={disabled} busy={busy} onClick={press(action, main)} />;
+    if (action.kind === 'mulligan') return <TableMulligan key={action.id} free={action.free} disabled={disabled} onClick={press(action, main)} />;
     return <TableAction key={action.id} tone={main ? 'go' : 'quiet'} keys={main ? ['Space'] : undefined} badge={action.badge} disabled={disabled} busy={busy}
-      title={action.title} aria-pressed={action.pressed} aria-current={action.current || undefined} onClick={action.onSelect}>{action.media}<PlayManaText text={action.label} /></TableAction>;
+      title={action.title} aria-pressed={action.pressed} aria-current={action.current || undefined} onClick={press(action, main)}>{action.media}<PlayManaText text={action.label} /></TableAction>;
   };
   const rowOptions = row && (row.aside || row.content || row.options.length) ? <>
     {!!row.aside && <TableSetAside count={row.aside} />}
