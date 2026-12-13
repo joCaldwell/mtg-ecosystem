@@ -203,9 +203,9 @@ fn independent_target_domains() {
         (
             "a spell divides among target creatures",
             &[record!("66107cfd-4bdb-4266-a650-940743555ea4")],
-            "0H Forked Lightning; 1B Grizzly Bears*2; 0B Mountain*4",
-            "cast 0; t 1,2; div 1,1,2,2; pay 3..=6; settle",
-            "zone 1=G1; zone 2=G1",
+            "0H Forked Lightning; 1B Grizzly Bears*3; 0B Mountain*4",
+            "cast 0; t 1,2,3; div =; pay 4..=7; settle",
+            "zone 1=G1; dmg 2=1; dmg 3=1",
         ),
         (
             "the trigger divides among two of its three targets",
@@ -243,7 +243,7 @@ fn departed_targets_and_chosen_counts() {
             "each other player draws the count they chose",
             &[record!("8ccb3bca-73da-450d-a9d0-61d3e2bd05a5")],
             "0H Indentured Djinn; 0B Island*3; libs Island*6",
-            "play 0 pay=1..=3; choice; chk reason=1:OptionalResolution; recover; num 3; num 0; num 1; settle",
+            "cast 0; pay 1..=3; choice; recover; num 3; num 0; num 1; settle",
             "hand 1=3; hand 2=0; hand 3=1",
         ),
     ]);

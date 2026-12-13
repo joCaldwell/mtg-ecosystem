@@ -1,8 +1,8 @@
 export const LIVE_HOTKEYS = [
   { title: 'Turn', keys: [['Space', 'Pass priority, or the highlighted choice'], ['Hold Ctrl', 'Full control: stop at every priority']] },
-  { title: 'Payment', keys: [['W U B R G C', 'Choose mana'], ['Ctrl+Z', 'Undo a source'], ['Esc', 'Close choices or cancel payment']] },
+  { title: 'Payment', keys: [['W U B R G C', 'Choose mana'], ['Ctrl+Z', 'Undo a source'], ['Esc', 'Take back the last source']] },
   { title: 'Stack', keys: [['S', 'Focus the stack'], ['↑ ↓', 'Walk the stack, or move a trigger being ordered'], ['Enter', "The object's choices"]] },
   { title: 'Table', keys: [['0', 'Show your board'], ['1–5', "Show that seat's board"], ['Shift', 'Show the other face'], ['Esc', 'Close a menu or viewer']] },
-  { title: 'Cards', keys: [['Click', 'Choose what core offers'], ['Right-click', "The card's choices"], ['Drag', 'Attack a seat, block an attacker, play from hand']] },
+  { title: 'Cards', keys: [['Click', 'Choose what core offers'], ['Right-click', "The card's choices"], ['Drag', 'Attack a seat, block an attacker, play from hand'], ['Esc', 'Take back the last pick']] },
   { title: 'Help', keys: [['?', 'This list']] },
 ] as const;

@@ -136,8 +136,8 @@ fn static_change_vocabulary(txn: &RulesTxn) -> impl Iterator<Item = &Change> {
 fn resolved_change_vocabulary(txn: &RulesTxn) -> impl Iterator<Item = &Change> {
     txn.catalog_verbs()
         .filter_map(|verb| match verb {
-            Verb::Continuous { changes, .. } => Some(changes),
-            _ => None,
+            Verb::Continuous { changes, .. } => Some(changes.as_slice()),
+            _ => verb.entry_changes(),
         })
         .flatten()
 }
@@ -185,8 +185,16 @@ fn historical_granted_keyword(txn: &RulesTxn, keyword: KeywordAbility) -> bool {
     // including a grant on a player action's creation result.
     let grants = |change: &Change| matches!(change, Change::AddKeywords { keywords } if keywords.contains(&keyword));
     txn.static_change_vocabulary().any(grants)
-        || catalog_programs(txn).flat_map(|p| &p.instructions).any(|Instruction::Kernel { node, .. }|
-            node.any_verb(&mut |verb| matches!(verb, Verb::Continuous { changes, .. } if changes.iter().any(grants))))
+        || catalog_programs(txn).flat_map(|p| &p.instructions).any(
+            |Instruction::Kernel { node, .. }| {
+                node.any_verb(&mut |verb| match verb {
+                    Verb::Continuous { changes, .. } => changes.iter().any(grants),
+                    _ => verb
+                        .entry_changes()
+                        .is_some_and(|changes| changes.iter().any(grants)),
+                })
+            },
+        )
 }
 
 fn validate_fact_counters(fact: &ObjectBefore) -> Result<(), String> {
@@ -447,7 +455,6 @@ fn frozen_damage_source_matches(
         attached_to: frozen.attached_to,
         attachment_timestamp: frozen.attachment_timestamp,
         phased_out: frozen.phased_out,
-        hideaway: frozen.hideaway.clone(),
         exiled_face_down: frozen.exiled_face_down,
         exile_permission: frozen.exile_permission,
         ..current
@@ -487,7 +494,6 @@ fn validate_source_appearance(
             attached_to: fact.attached_to,
             attachment_timestamp: fact.attachment_timestamp,
             phased_out: fact.phased_out,
-            hideaway: fact.hideaway.clone(),
             exiled_face_down: fact.exiled_face_down,
             exile_permission: fact.exile_permission,
             ..damage.source.clone()

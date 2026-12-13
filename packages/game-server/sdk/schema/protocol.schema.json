@@ -10384,7 +10384,11 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 607.2a: exile linked to the invocation's source, read by its other\nlinked abilities. CR 406.3: `face_down` exiles it face down; only\nthe players allowed to look at it (an inspection's viewers and a\n[`super::StaticRule::LinkedExileLook`] grant) may look at it.",
             "properties": {
+              "face_down": {
+                "type": "boolean"
+              },
               "to": {
                 "const": "exile_linked_to_source",
                 "type": "string"
@@ -10536,6 +10540,13 @@
             "additionalProperties": false,
             "description": "CR 400.7, 611.2c, 614.1a: effects on the entrant's incarnation.",
             "properties": {
+              "changes": {
+                "description": "CR 611.2e: fixed changes applied with entry to this incarnation.",
+                "items": {
+                  "$ref": "#/definitions/Change"
+                },
+                "type": "array"
+              },
               "exile_on_leave": {
                 "type": "boolean"
               },
@@ -16992,6 +17003,20 @@
             "properties": {
               "rule": {
                 "const": "reveal_as_drawn",
+                "type": "string"
+              }
+            },
+            "required": [
+              "rule"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 406.3, 607.2a: this permanent's controller may look at the cards\nexiled face down with it (\"You may look at cards exiled with ~\";\nhideaway's grant, CR 702.75a). A player allowed once keeps looking\nwhile the card stays in exile.",
+            "properties": {
+              "rule": {
+                "const": "linked_exile_look",
                 "type": "string"
               }
             },
@@ -26498,6 +26523,35 @@
             },
             "type": "array"
           },
+          "group": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/ChoiceGroup"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "mana": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/ManaCost"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ordinal": {
+            "format": "uint32",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "source": {
             "anyOf": [
               {
@@ -26513,6 +26567,12 @@
           },
           "trigger_source": {
             "$ref": "#/definitions/TriggerSourceRef"
+          },
+          "verb": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -27208,6 +27268,29 @@
           }
         ]
       },
+      "ChoiceGroup": {
+        "additionalProperties": false,
+        "properties": {
+          "count": {
+            "format": "uint32",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "first": {
+            "description": "Candidate index of the first copy, never a substitute for a member's answer.",
+            "format": "uint32",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "first",
+          "count"
+        ],
+        "type": "object"
+      },
       "Chooser": {
         "enum": [
           "controller"
@@ -27436,7 +27519,7 @@
                 "type": "string"
               },
               "target": {
-                "$ref": "#/definitions/VisibleTarget"
+                "$ref": "#/definitions/SetExpr"
               }
             },
             "required": [
@@ -27475,7 +27558,7 @@
                 "type": "string"
               },
               "target": {
-                "$ref": "#/definitions/SetExpr"
+                "$ref": "#/definitions/VisibleTarget"
               }
             },
             "required": [
@@ -27525,10 +27608,7 @@
                 "additionalProperties": false,
                 "properties": {
                   "player": {
-                    "format": "uint8",
-                    "maximum": 255,
-                    "minimum": 0,
-                    "type": "integer"
+                    "$ref": "#/definitions/Ref"
                   }
                 },
                 "required": [
@@ -27599,7 +27679,10 @@
                 "additionalProperties": false,
                 "properties": {
                   "player": {
-                    "$ref": "#/definitions/Ref"
+                    "format": "uint8",
+                    "maximum": 255,
+                    "minimum": 0,
+                    "type": "integer"
                   }
                 },
                 "required": [
@@ -28445,7 +28528,7 @@
             "description": "CR 601.2b,f: the printed base, before announcements and cost changes.",
             "properties": {
               "cost": {
-                "$ref": "#/definitions/ManaRequirement"
+                "$ref": "#/definitions/ManaCost"
               },
               "term": {
                 "const": "mana",
@@ -28494,7 +28577,7 @@
             "description": "CR 119.4: a life payment, settled as loss of life.",
             "properties": {
               "amount": {
-                "$ref": "#/definitions/Amount"
+                "$ref": "#/definitions/CostQuantity"
               },
               "term": {
                 "const": "pay_life",
@@ -28600,7 +28683,7 @@
             "description": "CR 601.2b,f: the printed base, before announcements and cost changes.",
             "properties": {
               "cost": {
-                "$ref": "#/definitions/ManaCost"
+                "$ref": "#/definitions/ManaRequirement"
               },
               "term": {
                 "const": "mana",
@@ -28649,7 +28732,7 @@
             "description": "CR 119.4: a life payment, settled as loss of life.",
             "properties": {
               "amount": {
-                "$ref": "#/definitions/CostQuantity"
+                "$ref": "#/definitions/Amount"
               },
               "term": {
                 "const": "pay_life",
@@ -29298,11 +29381,40 @@
       "DecisionContext": {
         "additionalProperties": false,
         "properties": {
+          "cancel": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "candidates": {
             "items": {
               "$ref": "#/definitions/CandidateLabel"
             },
             "type": "array"
+          },
+          "detail": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "direction": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/OrderDirection"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "empty": {
+            "description": "Label of the checked answer with every selection empty, distinct from Decline.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "instruction": {
             "anyOf": [
@@ -29314,6 +29426,18 @@
               }
             ]
           },
+          "name": {
+            "type": "string"
+          },
+          "prompt": {
+            "type": "string"
+          },
+          "slots": {
+            "items": {
+              "$ref": "#/definitions/SlotLabel"
+            },
+            "type": "array"
+          },
           "source": {
             "anyOf": [
               {
@@ -29323,8 +29447,18 @@
                 "type": "null"
               }
             ]
+          },
+          "submit": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
+        "required": [
+          "name",
+          "prompt"
+        ],
         "type": "object"
       },
       "DecisionInstruction": {
@@ -29457,7 +29591,11 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 607.2a: exile linked to the invocation's source, read by its other\nlinked abilities. CR 406.3: `face_down` exiles it face down; only\nthe players allowed to look at it (an inspection's viewers and a\n[`super::StaticRule::LinkedExileLook`] grant) may look at it.",
             "properties": {
+              "face_down": {
+                "type": "boolean"
+              },
               "to": {
                 "const": "exile_linked_to_source",
                 "type": "string"
@@ -29609,6 +29747,13 @@
             "additionalProperties": false,
             "description": "CR 400.7, 611.2c, 614.1a: effects on the entrant's incarnation.",
             "properties": {
+              "changes": {
+                "description": "CR 611.2e: fixed changes applied with entry to this incarnation.",
+                "items": {
+                  "$ref": "#/definitions/Change"
+                },
+                "type": "array"
+              },
               "exile_on_leave": {
                 "type": "boolean"
               },
@@ -34025,7 +34170,7 @@
                     "$ref": "#/definitions/PlayerExpr"
                   },
                   "payment": {
-                    "$ref": "#/definitions/CostTerm2"
+                    "$ref": "#/definitions/CostTerm3"
                   }
                 },
                 "required": [
@@ -34055,7 +34200,7 @@
                     "$ref": "#/definitions/PlayerExpr"
                   },
                   "payment": {
-                    "$ref": "#/definitions/CostTerm2"
+                    "$ref": "#/definitions/CostTerm3"
                   },
                   "required": {
                     "description": "A player who can pay must start payment.",
@@ -34418,6 +34563,16 @@
           "terms"
         ],
         "type": "object"
+      },
+      "OrderDirection": {
+        "description": "Orientation of the submitted order, including complete cost permutations.",
+        "enum": [
+          "top_first",
+          "bottom_group_top_first",
+          "resolves_last_first",
+          "paid_first"
+        ],
+        "type": "string"
       },
       "PayAnswer": {
         "oneOf": [
@@ -37988,6 +38143,24 @@
         ],
         "type": "object"
       },
+      "SlotLabel": {
+        "additionalProperties": false,
+        "properties": {
+          "empty": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
       "SlotRole": {
         "oneOf": [
           {
@@ -38127,7 +38300,7 @@
           "additional_costs": {
             "description": "CR 601.2f–h: required printed additional costs on every cast.",
             "items": {
-              "$ref": "#/definitions/CostTerm3"
+              "$ref": "#/definitions/CostTerm2"
             },
             "type": "array"
           },
@@ -38621,7 +38794,7 @@
                 "$ref": "#/definitions/Scope"
               },
               "requirement": {
-                "$ref": "#/definitions/CombatRequirement2"
+                "$ref": "#/definitions/CombatRequirement"
               },
               "rule": {
                 "const": "combat",
@@ -38812,6 +38985,20 @@
             "properties": {
               "rule": {
                 "const": "reveal_as_drawn",
+                "type": "string"
+              }
+            },
+            "required": [
+              "rule"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 406.3, 607.2a: this permanent's controller may look at the cards\nexiled face down with it (\"You may look at cards exiled with ~\";\nhideaway's grant, CR 702.75a). A player allowed once keeps looking\nwhile the card stays in exile.",
+            "properties": {
+              "rule": {
+                "const": "linked_exile_look",
                 "type": "string"
               }
             },
@@ -41280,10 +41467,10 @@
             "description": "CR 508.1c, 509.1b: a combat declaration restriction. A named scope\nis one object (`One`) or every legal member of a variable occurrence\n(`Targets{[0]}`), one stored restriction per member (CR 608.2b).",
             "properties": {
               "affects": {
-                "$ref": "#/definitions/CombatProhibitionScope2"
+                "$ref": "#/definitions/CombatProhibitionScope"
               },
               "restriction": {
-                "$ref": "#/definitions/CombatRequirement2"
+                "$ref": "#/definitions/CombatRequirement"
               },
               "until": {
                 "$ref": "#/definitions/Until"
@@ -42127,7 +42314,7 @@
             "additionalProperties": false,
             "properties": {
               "affects": {
-                "$ref": "#/definitions/CombatProhibitionScope"
+                "$ref": "#/definitions/CombatProhibitionScope2"
               },
               "duration": {
                 "$ref": "#/definitions/VisibleDuration"
@@ -42143,7 +42330,7 @@
                 "$ref": "#/definitions/VisibleEffectSource"
               },
               "restriction": {
-                "$ref": "#/definitions/CombatRequirement"
+                "$ref": "#/definitions/CombatRequirement2"
               }
             },
             "required": [
@@ -42862,7 +43049,7 @@
             "$ref": "#/definitions/ExactQuantity"
           },
           "names": {
-            "description": "CR 201.2: the object's names, published with its identity. Empty for\na face-down object or a card exiled face down by hideaway, which\nhave no name (CR 708.2a, 406.3a); absent when unpublished.",
+            "description": "CR 201.2: the object's names, published with its identity. Empty for\na face-down object or a card exiled face down, which\nhave no name (CR 708.2a, 406.3a); absent when unpublished.",
             "items": {
               "type": "string"
             },
@@ -43987,6 +44174,9 @@
           }
         ]
       },
+      "profile": {
+        "type": "string"
+      },
       "protocol_version": {
         "format": "uint32",
         "maximum": 2,
@@ -44013,6 +44203,7 @@
       "engine_build_id",
       "server_build_id",
       "catalog_sha256",
+      "profile",
       "next",
       "state",
       "lifecycle",
@@ -46551,6 +46742,35 @@
             },
             "type": "array"
           },
+          "group": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/ChoiceGroup"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "mana": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/ManaCost"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ordinal": {
+            "format": "uint32",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "source": {
             "anyOf": [
               {
@@ -46566,6 +46786,12 @@
           },
           "trigger_source": {
             "$ref": "#/definitions/TriggerSourceRef"
+          },
+          "verb": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -47261,6 +47487,29 @@
           }
         ]
       },
+      "ChoiceGroup": {
+        "additionalProperties": false,
+        "properties": {
+          "count": {
+            "format": "uint32",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "first": {
+            "description": "Candidate index of the first copy, never a substitute for a member's answer.",
+            "format": "uint32",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "first",
+          "count"
+        ],
+        "type": "object"
+      },
       "Chooser": {
         "enum": [
           "controller"
@@ -47489,7 +47738,7 @@
                 "type": "string"
               },
               "target": {
-                "$ref": "#/definitions/VisibleTarget"
+                "$ref": "#/definitions/SetExpr"
               }
             },
             "required": [
@@ -47528,7 +47777,7 @@
                 "type": "string"
               },
               "target": {
-                "$ref": "#/definitions/SetExpr"
+                "$ref": "#/definitions/VisibleTarget"
               }
             },
             "required": [
@@ -47578,10 +47827,7 @@
                 "additionalProperties": false,
                 "properties": {
                   "player": {
-                    "format": "uint8",
-                    "maximum": 255,
-                    "minimum": 0,
-                    "type": "integer"
+                    "$ref": "#/definitions/Ref"
                   }
                 },
                 "required": [
@@ -47652,7 +47898,10 @@
                 "additionalProperties": false,
                 "properties": {
                   "player": {
-                    "$ref": "#/definitions/Ref"
+                    "format": "uint8",
+                    "maximum": 255,
+                    "minimum": 0,
+                    "type": "integer"
                   }
                 },
                 "required": [
@@ -48498,7 +48747,7 @@
             "description": "CR 601.2b,f: the printed base, before announcements and cost changes.",
             "properties": {
               "cost": {
-                "$ref": "#/definitions/ManaRequirement"
+                "$ref": "#/definitions/ManaCost"
               },
               "term": {
                 "const": "mana",
@@ -48547,7 +48796,7 @@
             "description": "CR 119.4: a life payment, settled as loss of life.",
             "properties": {
               "amount": {
-                "$ref": "#/definitions/Amount"
+                "$ref": "#/definitions/CostQuantity"
               },
               "term": {
                 "const": "pay_life",
@@ -48653,7 +48902,7 @@
             "description": "CR 601.2b,f: the printed base, before announcements and cost changes.",
             "properties": {
               "cost": {
-                "$ref": "#/definitions/ManaCost"
+                "$ref": "#/definitions/ManaRequirement"
               },
               "term": {
                 "const": "mana",
@@ -48702,7 +48951,7 @@
             "description": "CR 119.4: a life payment, settled as loss of life.",
             "properties": {
               "amount": {
-                "$ref": "#/definitions/CostQuantity"
+                "$ref": "#/definitions/Amount"
               },
               "term": {
                 "const": "pay_life",
@@ -49351,11 +49600,40 @@
       "DecisionContext": {
         "additionalProperties": false,
         "properties": {
+          "cancel": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "candidates": {
             "items": {
               "$ref": "#/definitions/CandidateLabel"
             },
             "type": "array"
+          },
+          "detail": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "direction": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/OrderDirection"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "empty": {
+            "description": "Label of the checked answer with every selection empty, distinct from Decline.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "instruction": {
             "anyOf": [
@@ -49367,6 +49645,18 @@
               }
             ]
           },
+          "name": {
+            "type": "string"
+          },
+          "prompt": {
+            "type": "string"
+          },
+          "slots": {
+            "items": {
+              "$ref": "#/definitions/SlotLabel"
+            },
+            "type": "array"
+          },
           "source": {
             "anyOf": [
               {
@@ -49376,8 +49666,18 @@
                 "type": "null"
               }
             ]
+          },
+          "submit": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
+        "required": [
+          "name",
+          "prompt"
+        ],
         "type": "object"
       },
       "DecisionInstruction": {
@@ -49510,7 +49810,11 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 607.2a: exile linked to the invocation's source, read by its other\nlinked abilities. CR 406.3: `face_down` exiles it face down; only\nthe players allowed to look at it (an inspection's viewers and a\n[`super::StaticRule::LinkedExileLook`] grant) may look at it.",
             "properties": {
+              "face_down": {
+                "type": "boolean"
+              },
               "to": {
                 "const": "exile_linked_to_source",
                 "type": "string"
@@ -49662,6 +49966,13 @@
             "additionalProperties": false,
             "description": "CR 400.7, 611.2c, 614.1a: effects on the entrant's incarnation.",
             "properties": {
+              "changes": {
+                "description": "CR 611.2e: fixed changes applied with entry to this incarnation.",
+                "items": {
+                  "$ref": "#/definitions/Change"
+                },
+                "type": "array"
+              },
               "exile_on_leave": {
                 "type": "boolean"
               },
@@ -54078,7 +54389,7 @@
                     "$ref": "#/definitions/PlayerExpr"
                   },
                   "payment": {
-                    "$ref": "#/definitions/CostTerm2"
+                    "$ref": "#/definitions/CostTerm3"
                   }
                 },
                 "required": [
@@ -54108,7 +54419,7 @@
                     "$ref": "#/definitions/PlayerExpr"
                   },
                   "payment": {
-                    "$ref": "#/definitions/CostTerm2"
+                    "$ref": "#/definitions/CostTerm3"
                   },
                   "required": {
                     "description": "A player who can pay must start payment.",
@@ -54471,6 +54782,16 @@
           "terms"
         ],
         "type": "object"
+      },
+      "OrderDirection": {
+        "description": "Orientation of the submitted order, including complete cost permutations.",
+        "enum": [
+          "top_first",
+          "bottom_group_top_first",
+          "resolves_last_first",
+          "paid_first"
+        ],
+        "type": "string"
       },
       "PayAnswer": {
         "oneOf": [
@@ -58095,6 +58416,24 @@
         ],
         "type": "object"
       },
+      "SlotLabel": {
+        "additionalProperties": false,
+        "properties": {
+          "empty": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
       "SlotRole": {
         "oneOf": [
           {
@@ -58234,7 +58573,7 @@
           "additional_costs": {
             "description": "CR 601.2f–h: required printed additional costs on every cast.",
             "items": {
-              "$ref": "#/definitions/CostTerm3"
+              "$ref": "#/definitions/CostTerm2"
             },
             "type": "array"
           },
@@ -58728,7 +59067,7 @@
                 "$ref": "#/definitions/Scope"
               },
               "requirement": {
-                "$ref": "#/definitions/CombatRequirement2"
+                "$ref": "#/definitions/CombatRequirement"
               },
               "rule": {
                 "const": "combat",
@@ -58919,6 +59258,20 @@
             "properties": {
               "rule": {
                 "const": "reveal_as_drawn",
+                "type": "string"
+              }
+            },
+            "required": [
+              "rule"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 406.3, 607.2a: this permanent's controller may look at the cards\nexiled face down with it (\"You may look at cards exiled with ~\";\nhideaway's grant, CR 702.75a). A player allowed once keeps looking\nwhile the card stays in exile.",
+            "properties": {
+              "rule": {
+                "const": "linked_exile_look",
                 "type": "string"
               }
             },
@@ -61403,10 +61756,10 @@
             "description": "CR 508.1c, 509.1b: a combat declaration restriction. A named scope\nis one object (`One`) or every legal member of a variable occurrence\n(`Targets{[0]}`), one stored restriction per member (CR 608.2b).",
             "properties": {
               "affects": {
-                "$ref": "#/definitions/CombatProhibitionScope2"
+                "$ref": "#/definitions/CombatProhibitionScope"
               },
               "restriction": {
-                "$ref": "#/definitions/CombatRequirement2"
+                "$ref": "#/definitions/CombatRequirement"
               },
               "until": {
                 "$ref": "#/definitions/Until"
@@ -62521,7 +62874,7 @@
             "additionalProperties": false,
             "properties": {
               "affects": {
-                "$ref": "#/definitions/CombatProhibitionScope"
+                "$ref": "#/definitions/CombatProhibitionScope2"
               },
               "duration": {
                 "$ref": "#/definitions/VisibleDuration"
@@ -62537,7 +62890,7 @@
                 "$ref": "#/definitions/VisibleEffectSource"
               },
               "restriction": {
-                "$ref": "#/definitions/CombatRequirement"
+                "$ref": "#/definitions/CombatRequirement2"
               }
             },
             "required": [
@@ -63256,7 +63609,7 @@
             "$ref": "#/definitions/ExactQuantity"
           },
           "names": {
-            "description": "CR 201.2: the object's names, published with its identity. Empty for\na face-down object or a card exiled face down by hideaway, which\nhave no name (CR 708.2a, 406.3a); absent when unpublished.",
+            "description": "CR 201.2: the object's names, published with its identity. Empty for\na face-down object or a card exiled face down, which\nhave no name (CR 708.2a, 406.3a); absent when unpublished.",
             "items": {
               "type": "string"
             },

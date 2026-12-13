@@ -3,9 +3,10 @@
 //! card at a time from a set read once; each cast follows 601.2a-i, its X
 //! is 0, and the resolution then continues.
 //! Supported sets: a characteristic match in your hand or graveyard, an
-//! announced target in your graveyard, and the cards an earlier local step
-//! exiled. Other owners' graveyards, other holders, paid costs, timing and
-//! cost riders, conditions and plays of lands reject by name.
+//! announced target in your graveyard, the cards an earlier local step
+//! exiled and the source's linked exile. "Play" also offers lands (CR
+//! 305.2a). Other owners' graveyards, other holders, paid costs, timing and
+//! cost riders reject by name; a condition is peeled as an "if" sentence.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
@@ -88,10 +89,10 @@ pub(super) fn lower(
         Some(other) => return Err(operand("play_card_cost", variant(other))),
         None => return Err(operand("play_card_cost", "mana_cost")),
     }
-    // CR 305.2a: playing a land during a resolution is not represented.
+    // CR 305.2a: "play" also offers a land, played during the resolution.
     let action = match action {
         ast::CardPlayInstructionAction::Cast => kir::PlayAction::Cast,
-        ast::CardPlayInstructionAction::Play => return Err(operand("play_card", "play_land")),
+        ast::CardPlayInstructionAction::Play => kir::PlayAction::Play,
     };
     let (what, any_number) = match (&**what, from.as_deref(), from_among.as_deref()) {
         // "a spell ... from your hand/graveyard"
@@ -159,6 +160,15 @@ pub(super) fn lower(
                 },
                 false,
             )
+        }
+        // CR 607.2a: "the exiled card" a linked ability reads.
+        (exiled, None, None) if crate::compose::linked_exile::read(exiled) => {
+            if !matches!(exiled, ast::ObjectRef::Related(related)
+                if related.number == ast::ObjectRefCopyResultNumber::Singular)
+            {
+                return Err(operand("play_card_subject", "linked_exile_cards"));
+            }
+            (SetExpr::LinkedExile {}, false)
         }
         // CR 707.12a: "the copy" / "the copies" an earlier step made.
         (copies @ ast::ObjectRef::CopyResult(mention), None, None) => {

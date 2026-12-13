@@ -37,3 +37,16 @@
   .compact, .scrollTail { display: none; }
   .workspace { height: auto; }
 }
+
+.starterLinks {
+  flex-basis: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--s-3) var(--s-5);
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+
+.starterLinks a { text-decoration: underline; text-underline-offset: 0.2em; }
+.starterLinks a:hover { color: var(--text); }

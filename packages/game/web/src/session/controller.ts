@@ -1,9 +1,9 @@
 import type { AdviceRequest, AutopilotAsk } from '../decisions/payment.ts';
-import type { AutopilotResult, DraftCheckRequest, DraftCheckResponse, Observation, PaymentAdviceResponse, PublicManifest, SeatResume, ResolvedPage } from '@multiverse/game-server-sdk';
+import type { AutopilotResult, DraftCheckRequest, DraftCheckResponse, Observation, PaymentAdviceResponse, SeatResume, ResolvedPage } from '@multiverse/game-server-sdk';
 import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
 import type { ExternalStore } from './contracts.ts';
-import { CommandLifecycle, disabledCommand, journalBinding, type CommandContext, type CommandEffects, type CommandSnapshot, type DecisionIntent } from './command.ts';
-import { checkManifest, extendTrail, immutable, resumeRead, streamRead, SessionFailure, type FailureKind, type ReadBinding, type TrailStep } from './read-state.ts';
+import { CommandLifecycle, disabledCommand, journalBinding, type CommandContext, type CommandEffects, type CommandSnapshot, type ConcedeIntent, type DecisionIntent } from './command.ts';
+import { extendTrail, immutable, resumeRead, streamRead, SessionFailure, type FailureKind, type ReadBinding, type TrailStep } from './read-state.ts';
 import { MAX_READ_RETRY_MS } from './retry.ts';
 
 export type { DraftCheckResponse };
@@ -14,13 +14,15 @@ export interface ReadTransport {
   checkDraft?: CheckDraft;
   /** Remaining server-requested read cooldown, confined to this authorization. */
   retryAfter?(): number;
-  manifest(signal: AbortSignal): Promise<PublicManifest>;
   resume(signal: AbortSignal): Promise<SeatResume>;
   /** Entries with changes applied to `base`; null when they do not reach the
    *  host's digest, so the caller reads a full view. */
   poll(after: string, signal: AbortSignal, base: Observation | null): Promise<ResolvedPage | null>;
   /** Null means an explicit missing metadata response, never failed validation. */
   presentation(signal: AbortSignal): Promise<PresentationArtifact | null>;
+  /** Optional browser effect called right after validated opening reads arrive,
+   * before durable journal recovery and React commit. */
+  onOpening?(read: SeatResume, metadata: PresentationArtifact | null): void;
   /** Core's read-only preview of the seat's current payment and its staged
    * plan, bound to the decision token and the revision it was offered at. */
   paymentAdvice?(request: AdviceRequest, signal: AbortSignal): Promise<PaymentAdviceResponse>;
@@ -34,6 +36,7 @@ export interface SessionEffects<Input> {
   cancellation(): { readonly signal: AbortSignal; abort(): void };
   acquire(binding: ReadBinding, signal: AbortSignal): Promise<null | (() => void)>;
   wait(milliseconds: number, signal: AbortSignal): Promise<void>;
+  httpStatus?(error: unknown): number | undefined;
   classify(error: unknown): FailureKind;
 }
 export type Connection = 'idle' | 'importing' | 'owning' | 'blocked' | 'authenticating' | 'pending' | 'ready' | 'retrying' | 'ended' | FailureKind;
@@ -47,12 +50,13 @@ export interface ReadSnapshot {
   readonly metadata: PresentationArtifact | null;
   readonly metadataMissing: boolean;
   readonly retry: number;
+  readonly httpStatus?: number | undefined;
   readonly failure: FailureKind | null;
 }
 const empty = (): ReadSnapshot => immutable({ command: disabledCommand(), connection: 'idle', binding: null, read: null, trail: [], metadata: null, metadataMissing: false, retry: 0, failure: null });
 let nextIncarnation = 0;
 const position = (read: SeatResume) => ({ revision: read.next, token: read.state.status === 'available' ? read.state.observation.decision?.token ?? null : null });
-interface VerifiedReads { readonly manifest: PublicManifest; readonly metadata: PresentationArtifact | null }
+interface VerifiedReads { readonly metadata: PresentationArtifact | null }
 interface Run {
   readonly cancel: ReturnType<SessionEffects<unknown>['cancellation']>;
   pollCancel: ReturnType<SessionEffects<unknown>['cancellation']> | null;
@@ -114,6 +118,18 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
     return run.transport.autopilot(request, signal ? AbortSignal.any([signal, run.cancel.signal]) : run.cancel.signal);
   };
   submitIntent = async (intent: DecisionIntent): Promise<void> => { await this.#run?.commands?.submitIntent(intent); };
+  /** The read a concession would answer, while the seat may concede: a live
+   * game with no command on its way; null otherwise. */
+  concedeAt = (): string | null => {
+    const run = this.#run, snapshot = this.#snapshot;
+    return run && this.#current(run) && run.commands && snapshot.command.phase === 'ready' && snapshot.connection === 'ready'
+      && snapshot.read && !snapshot.read.outcome ? snapshot.read.next : null;
+  };
+  /** Concedes the game at `revision` (CR 104.3a), on the player's confirmation only. */
+  concede = async (revision: string): Promise<void> => {
+    const intent: ConcedeIntent = { kind: 'concede', source: 'human', revision };
+    await this.#run?.commands?.submitIntent(intent);
+  };
   retryCommand = async (): Promise<void> => { await this.#run?.commands?.reconcile(true); };
   cancelQueuedCommand = async (): Promise<void> => { await this.#run?.commands?.cancelQueued(); };
   stop = (): void => { this.#joinIntent++; if (this.#run) this.#finish(this.#run); this.#publish(empty()); };
@@ -139,7 +155,7 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
       let initialized = false;
       // Keep completed stages of the current verification across a hinted 429.
       // A sliding window may allow only one request after each cooldown.
-      let verification: { manifest: PublicManifest; reads?: VerifiedReads } | null = null;
+      let verification: VerifiedReads | null = null;
       let consecutiveFailures = 0;
       // A successful empty poll does not reset a collision/rate-limit budget.
       let rateLimitFailures = 0;
@@ -151,27 +167,20 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
           if (!initialized) {
             this.#update({ connection: 'authenticating' });
             // The opening reads run at once (each is a relay round trip); the
-            // resume is checked only after the manifest and presentation are.
+            // resume is checked once presentation identity is verified.
             const resuming = transport.resume(signal);
             resuming.catch(() => {});
-            let assets: VerifiedReads | undefined = verification?.reads;
+            let assets = verification;
             if (!assets) {
-              const presenting = transport.presentation(signal);
-              presenting.catch(() => {});
-              if (!verification) {
-                const manifest = await transport.manifest(signal);
-                if (!this.#current(run)) return;
-                checkManifest(binding, manifest);
-                verification = { manifest: immutable(manifest) };
-              }
-              const metadata = await presenting;
+              const metadata = await transport.presentation(signal);
               if (!this.#current(run)) return;
               if (metadata && metadata.catalog_sha256 !== binding.catalog_sha256) throw new SessionFailure('incompatible');
-              assets = verification.reads = immutable({ manifest: verification.manifest, metadata });
+              assets = verification = immutable({ metadata });
             }
             const read = resumeRead(binding, this.#snapshot.read, await resuming);
             if (!this.#current(run)) return;
             const { metadata } = assets;
+            transport.onOpening?.(read, metadata);
             this.#update({ read, trail: extendTrail(this.#snapshot.trail, read), metadata, metadataMissing: metadata === null });
             if (commands && !run.commands) {
               run.commandsBinding = journalBinding(binding, commands.protocol);
@@ -223,11 +232,11 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
         } catch (error) {
           if (!this.#current(run)) return;
           const kind = error instanceof SessionFailure ? error.kind : this.#effects.classify(error);
-          if (!['rate-limited', 'unavailable', 'disconnected'].includes(kind)) throw new SessionFailure(kind);
+          if (!['rate-limited', 'unavailable', 'disconnected'].includes(kind)) throw error;
           consecutiveFailures += 1;
           if (kind === 'rate-limited') rateLimitFailures += 1;
           const attempt = Math.max(consecutiveFailures, kind === 'rate-limited' ? rateLimitFailures : 0);
-          if (attempt > 4) throw new SessionFailure(kind);
+          if (attempt > 4) throw error;
           this.#update({ connection: 'retrying', retry: attempt, failure: kind });
           const hint = kind === 'rate-limited' ? transport.retryAfter?.() ?? 0 : 0;
           const cooldown = Number.isFinite(hint) ? Math.min(MAX_READ_RETRY_MS, Math.max(0, hint)) : 0;
@@ -244,7 +253,7 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
       if (this.#current(run)) {
         const kind = error instanceof SessionFailure ? error.kind : this.#effects.classify(error);
         const clear = ['unauthorized', 'incompatible', 'invalid-file'].includes(kind);
-        this.#update({ connection: kind, failure: kind, ...(clear ? { read: null, trail: [], metadata: null } : {}) });
+        this.#update({ connection: kind, failure: kind, httpStatus: this.#effects.httpStatus?.(error), ...(clear ? { read: null, trail: [], metadata: null } : {}) });
       }
     } finally { this.#finish(run); }
   };

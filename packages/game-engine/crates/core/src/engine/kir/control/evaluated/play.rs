@@ -1,5 +1,5 @@
-//! CR 608.2g, 601.2a-i: an instruction lets its controller cast cards while
-//! it resolves. The cards are read once as the step starts; each offer names
+//! CR 608.2g, 601.2a-i, 305.2a: an instruction lets its controller cast
+//! cards, or play lands, while it resolves. The cards are read once as the step starts; each offer names
 //! only a card that is still that object and can be cast now (CR 400.7,
 //! 601.2c). The chosen spell becomes the topmost object, no player receives
 //! priority, and the resolution continues, which may cast another.
@@ -22,6 +22,14 @@ pub(in crate::engine::kir::control) struct PlayProgress {
 impl Task {
     pub(in crate::engine) fn has_play_choice(&self) -> bool {
         matches!(self.stage, Stage::Step(StepProgress::Plays { .. }))
+    }
+
+    /// The player this resolution play step lets play a land (CR 305.2a).
+    pub(in crate::engine) fn play_chooser(&self) -> Option<PlayerId> {
+        match &self.stage {
+            Stage::Step(StepProgress::Plays { play }) => Some(play.chooser),
+            _ => None,
+        }
     }
 
     fn remove_departed_casts(&mut self, lost_stack: &[StackId]) {
@@ -52,15 +60,18 @@ impl RulesTxn {
         play_spell(self, task)
     }
 
-    /// The cards and faces the chooser may cast now, in a stable order
-    /// (CR 709.3, 712.8b, 716.3).
+    /// The cards and faces the chooser may cast or play now, in a stable
+    /// order (CR 709.3, 712.8b, 716.3).
     #[inline]
-    fn play_offers(
-        &self,
-        task: &Task,
-        play: &PlayProgress,
-    ) -> Result<Vec<(ObjectId, CardFace)>, String> {
+    fn play_offers(&self, task: &Task, play: &PlayProgress) -> Result<Vec<Action<Rules>>, String> {
         play_offers(self, task, play)
+    }
+
+    /// CR 406.3: while a face-down card is offered, its chooser is always
+    /// asked, so whether a choice appears reveals nothing about the card.
+    #[inline]
+    fn play_prompted(&self, task: &Task, play: &PlayProgress) -> Result<bool, String> {
+        play_prompted(self, task, play)
     }
 
     #[inline]
@@ -188,15 +199,29 @@ fn play_spell(txn: &RulesTxn, task: &Task) -> Result<Resolved<Pred>, String> {
         _ => Ok(Resolved::Present(Pred::default())),
     }
 }
+fn play_open(txn: &RulesTxn, task: &Task, play: &PlayProgress) -> Result<bool, String> {
+    let (_, _, any_number, _) = txn.play_operands(task)?;
+    Ok(!play.casting && txn.is_live(play.chooser) && (any_number || play.cast.is_empty()))
+}
+fn play_prompted(txn: &RulesTxn, task: &Task, play: &PlayProgress) -> Result<bool, String> {
+    Ok(play_open(txn, task, play)?
+        && (play.remaining.iter().any(|object| {
+            txn.current(*object)
+                .is_ok_and(|o| o.exiled_face_down.is_some())
+        }) || !txn.play_offers(task, play)?.is_empty()))
+}
 fn play_offers(
     txn: &RulesTxn,
     task: &Task,
     play: &PlayProgress,
-) -> Result<Vec<(ObjectId, CardFace)>, String> {
-    let (_, _, any_number, _) = txn.play_operands(task)?;
-    if play.casting || !txn.is_live(play.chooser) || (!any_number && !play.cast.is_empty()) {
+) -> Result<Vec<Action<Rules>>, String> {
+    if !play_open(txn, task, play)? {
         return Ok(vec![]);
     }
+    let (action, ..) = txn.play_operands(task)?;
+    let frame = Frame::Kernel {
+        task: Box::new(task.clone()),
+    };
     let owner = txn.kernel_root()?.stack_id;
     let Resolved::Present(spell) = txn.play_spell(task)? else {
         return Ok(vec![]);
@@ -205,7 +230,14 @@ fn play_offers(
     let mut offers = vec![];
     for &object in &play.remaining {
         for face in [CardFace::Front, CardFace::Back] {
-            if txn
+            if action == PlayAction::Play
+                && txn.resolution_land_face(play.chooser, (object, face), &frame)?
+            {
+                offers.push(match face {
+                    CardFace::Front => Action::PlayLand { object },
+                    CardFace::Back => Action::PlayLandBackFace { object },
+                });
+            } else if txn
                 .resolution_spell_announcement(
                     play.chooser,
                     (object, face),
@@ -215,7 +247,10 @@ fn play_offers(
                 )?
                 .is_some()
             {
-                offers.push((object, face));
+                offers.push(match face {
+                    CardFace::Front => Action::Cast { card: object },
+                    CardFace::Back => Action::CastBackFace { card: object },
+                });
             }
         }
     }
@@ -225,10 +260,10 @@ fn play_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>>, 
     let Stage::Step(StepProgress::Plays { play }) = &task.stage else {
         return Ok(None);
     };
-    let offers = txn.play_offers(task, play)?;
-    if offers.is_empty() {
+    if !txn.play_prompted(task, play)? {
         return Ok(None);
     }
+    let offers = txn.play_offers(task, play)?;
     Ok(Some(
         txn.pick(
             play.chooser,
@@ -236,12 +271,11 @@ fn play_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>>, 
             std::iter::once(Candidate::Flag {
                 flag: Flag::Decline,
             })
-            .chain(offers.into_iter().map(|(card, face)| Candidate::Action {
-                action: match face {
-                    CardFace::Front => Action::Cast { card },
-                    CardFace::Back => Action::CastBackFace { card },
-                },
-            }))
+            .chain(
+                offers
+                    .into_iter()
+                    .map(|action| Candidate::Action { action }),
+            )
             .collect(),
             1,
             1,
@@ -253,28 +287,30 @@ fn step_plays(txn: &mut RulesTxn, task: Task) -> Result<(), String> {
         return Err("missing resolution play progress".into());
     };
     let offers = txn.play_offers(&task, &play)?;
+    let prompted = txn.play_prompted(&task, &play)?;
     let input = txn.rules_mut().pending.take();
-    if offers.is_empty() {
+    if !prompted {
         return txn.finish_plays(&task);
     }
     let input = input.ok_or("missing resolution play decision")?;
     if input.player != play.chooser {
         return Err("resolution play chooser invariant".into());
     }
-    let chosen = match input.one()? {
+    let (chosen, land) = match input.one()? {
         Candidate::Flag {
             flag: Flag::Decline,
         } => return txn.finish_plays(&task),
-        Candidate::Action {
-            action: Action::Cast { card },
-        } => (*card, CardFace::Front),
-        Candidate::Action {
-            action: Action::CastBackFace { card },
-        } => (*card, CardFace::Back),
+        Candidate::Action { action } if offers.contains(action) => match *action {
+            Action::Cast { card } => ((card, CardFace::Front), false),
+            Action::CastBackFace { card } => ((card, CardFace::Back), false),
+            Action::PlayLand { object } => ((object, CardFace::Front), true),
+            Action::PlayLandBackFace { object } => ((object, CardFace::Back), true),
+            _ => return Err("ineligible resolution play".into()),
+        },
         _ => return Err("ineligible resolution play".into()),
     };
-    if !offers.contains(&chosen) {
-        return Err("ineligible resolution play".into());
+    if land {
+        return play_resolution_land(txn, task, play, chosen, input.decision_id);
     }
     let object = chosen.0;
     let spell = match txn.play_spell(&task)? {
@@ -304,6 +340,39 @@ fn step_plays(txn: &mut RulesTxn, task: Task) -> Result<(), String> {
             cost,
             graveyard_exile,
         },
+    )
+}
+/// CR 305.2a, 305.4, 608.2g: the chosen land is played. A land entry
+/// choice suspends this step, which resumes once the land has entered; the
+/// permission is then used up unless any number may be played.
+fn play_resolution_land(
+    txn: &mut RulesTxn,
+    task: Task,
+    mut play: PlayProgress,
+    (object, face): (ObjectId, CardFace),
+    decision_id: u64,
+) -> Result<(), String> {
+    let (.., any_number, _) = txn.play_operands(&task)?;
+    if any_number {
+        play.remaining.retain(|candidate| *candidate != object);
+    } else {
+        play.remaining.clear();
+    }
+    let player = play.chooser;
+    let mut resume = task;
+    resume.stage = Stage::Step(StepProgress::Plays { play });
+    txn.begin_battlefield_entry(
+        object,
+        BatchCause::LandPlay {
+            player,
+            decision_id,
+            source: object,
+            face,
+        },
+        Frame::Kernel {
+            task: Box::new(resume),
+        },
+        false,
     )
 }
 /// CR 400.7h: a later part of the effect finds the spells the cast cards
@@ -387,6 +456,13 @@ fn validate_plays(
     depth: usize,
 ) -> Result<(), String> {
     let owner = txn.entry(txn.kernel_root()?.stack_id)?;
+    // CR 305.2a: a land this step plays may wait on its entry choice.
+    let land_entry = matches!(
+        &txn.state.rules.frame,
+        Frame::BattlefieldEntry { entry }
+            if entry.resume == FrameLink(depth)
+                && entry.land_player() == Some(play.chooser)
+    );
     let mut remaining = play.remaining.clone();
     remaining.sort();
     remaining.dedup();
@@ -396,7 +472,7 @@ fn validate_plays(
             .cast
             .iter()
             .all(|child| owner.cast_children.contains(child))
-        || play.casting != (depth < txn.state.rules.frames.len())
+        || play.casting != (depth < txn.state.rules.frames.len() && !land_entry)
     {
         return Err("snapshot resolution play invariant".into());
     }

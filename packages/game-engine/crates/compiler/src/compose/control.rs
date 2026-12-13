@@ -244,6 +244,21 @@ pub(super) fn peel_at<'e>(effects: &'e [ast::Sentence], root: &str) -> Result<Pe
     // inside it (`rules::verbs::vote`), keeping its own condition.
     let mut voted = false;
     while let Some((index, sentence)) = printed.next() {
+        // CR 611.2e: peeling a test on the entrant off its characteristic
+        // statement would make that change unconditional on the Move.
+        if matches!(
+            sentence.condition.as_deref(),
+            Some(ast::Condition::IsFilter(_))
+        ) && sentence
+            .steps
+            .iter()
+            .any(|s| matches!(s, ast::Effect::ModifyCharacteristics(m) if m.stated_as.is_some()))
+            && effects[..index].iter().flat_map(|s| &s.steps).any(
+                |s| matches!(s, ast::Effect::MoveZone(m) if m.to.zone == ast::Zone::Battlefield),
+            )
+        {
+            return reject("conditional_entry_characteristics");
+        }
         if let Some((step, unless, named)) =
             paid_sentence(sentence, printed.peek().map(|(_, next)| *next))
         {
@@ -756,6 +771,24 @@ fn peel_step<'e>(
         _ if prefix_choice(step, prefixes) => steps.push((step.clone(), step)),
         _ => {
             let mut core = step.clone();
+            // CR 608.2c: "you may play [it] ... if [condition]" is checked
+            // as the instruction is performed, as a printed "if" sentence is.
+            if let (ast::Effect::PlayCard(play), ast::Effect::PlayCard(printed)) = (&mut core, step)
+                && let Some(condition) = printed.instruction.condition.as_deref()
+            {
+                play.instruction.condition = None;
+                wraps.push(Wrap {
+                    sentence,
+                    start,
+                    end: start + 1,
+                    depth: 2,
+                    kind: Kind::Condition {
+                        path: format!("{path}/instruction/condition"),
+                        condition,
+                        unless: false,
+                    },
+                });
+            }
             if let Some(who) = peel_may(&mut core, path) {
                 wraps.push(Wrap {
                     sentence,

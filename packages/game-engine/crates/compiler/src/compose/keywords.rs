@@ -83,9 +83,33 @@ pub(super) fn affinity(
     }))
 }
 
+/// CR 607.2a: the triggered keyword's own exile is linked to its source
+/// ([`triggered`] lowers it so), the one exile "the exiled card" reads.
+pub(super) fn exiles_linked(keyword: &ast::KeywordInstance) -> bool {
+    keyword.keyword == "hideaway"
+}
+
+/// The static ability a triggered keyword defines beside its [`triggered`]
+/// row: ravenous's entry counters, hideaway's look grant.
+pub(super) fn triggered_static(keyword: &ast::KeywordInstance) -> Option<StaticAbility> {
+    match keyword.keyword.as_str() {
+        "ravenous" => Some(ravenous()),
+        // CR 702.75a: "The player who controls the permanent that exiled
+        // this card may look at this card in the exile zone."
+        "hideaway" => Some(StaticAbility {
+            functioning_zone: FunctioningZone::Battlefield,
+            effect: kir::StaticEffect::Rule {
+                rule: kir::StaticRule::LinkedExileLook,
+                condition: None,
+            },
+        }),
+        _ => None,
+    }
+}
+
 /// CR 702.156a: ravenous's "enters with X +1/+1 counters"; its draw
 /// trigger is a [`triggered`] row.
-pub(super) fn ravenous() -> StaticAbility {
+fn ravenous() -> StaticAbility {
     StaticAbility {
         functioning_zone: FunctioningZone::Battlefield,
         effect: kir::StaticEffect::EntersWithAnnouncedXCounters {
@@ -410,6 +434,7 @@ const NAMED: &[&str] = &[
     "annihilator",
     "mentor",
     "ravenous",
+    "hideaway",
 ];
 
 /// CR 702.124a: the partner abilities, by the parser's names. They modify
@@ -529,9 +554,8 @@ pub(super) fn admit(keyword: &mut ast::KeywordInstance) -> Result<(), Failure> {
         "protection" => &["from"],
         "partner with" => &["pairedWith"],
         "suspend" => &["amount", "cost"],
-        "crew" | "bushido" | "afterlife" | "soulshift" | "afflict" | "rampage" | "annihilator" => {
-            &["amount"]
-        }
+        "crew" | "bushido" | "afterlife" | "soulshift" | "afflict" | "rampage" | "annihilator"
+        | "hideaway" => &["amount"],
         _ => &[],
     };
     let present = parameters(keyword);
@@ -2103,6 +2127,7 @@ const TRIGGERED: &[(&str, bool)] = &[
     ("annihilator", true),
     ("mentor", false),
     ("ravenous", false),
+    ("hideaway", true),
 ];
 
 pub(super) fn is_triggered(keyword: &ast::KeywordInstance) -> bool {
@@ -3147,6 +3172,53 @@ pub(super) fn triggered(
             EventPattern::Dies {
                 object: Pred::source(),
             }
+        }
+        // CR 702.75a, 406.3, 607.2a: "When this permanent enters, look at the
+        // top N cards of your library. Exile one of them face down and put
+        // the rest on the bottom of your library in a random order." The
+        // exile is linked to this permanent; its look grant is
+        // [`triggered_static`].
+        "hideaway" if permanent => {
+            let you = PlayerExpr::you(Context::Triggered);
+            let (looked, chosen) = (0, 1);
+            let revealed = |var, except| SetExpr::Revealed {
+                var,
+                filter: Pred::default(),
+                except,
+            };
+            program.instructions.push(kernel(
+                Node::Inspect {
+                    var: looked,
+                    viewer: you.clone(),
+                    source: kir::InspectSource::LibraryTop {
+                        player: you.clone(),
+                        count: n,
+                        until: None,
+                    },
+                    visibility: kir::InspectVisibility::Private,
+                    body: Box::new(Node::Choose {
+                        var: chosen,
+                        chooser: kir::ChoiceBy::decision(you),
+                        domain: kir::ChoiceDomain::Objects {
+                            set: revealed(looked, None),
+                            minimum: Amount::fixed(1),
+                            maximum: Amount::fixed(1),
+                        },
+                        body: Box::new(Node::Seq(vec![
+                            Node::Do(Verb::Move {
+                                what: revealed(chosen, None),
+                                to: kir::Destination::ExileLinkedToSource { face_down: true },
+                            }),
+                            Node::Do(Verb::Move {
+                                what: revealed(looked, Some(chosen)),
+                                to: kir::Destination::OwnerLibraryBottomRandom,
+                            }),
+                        ])),
+                    }),
+                },
+                block,
+            ));
+            EventPattern::self_enters()
         }
         // CR 702.156a, 107.3m, 603.4: "When this permanent enters, if X is
         // 5 or more, draw a card", X being the X of the spell that became

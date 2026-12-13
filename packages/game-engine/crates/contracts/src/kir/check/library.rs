@@ -320,7 +320,7 @@ impl Walk<'_, '_> {
             (SelectionZone::Graveyard, Destination::OwnerHand) => Ok(()),
             // CR 607.2a: an ability exiles a chosen card from its
             // controller's hand, linked to its source.
-            (SelectionZone::Hand, Destination::ExileLinkedToSource)
+            (SelectionZone::Hand, Destination::ExileLinkedToSource { face_down: false })
                 if matches!(self.env.context, Context::Triggered | Context::Activated) =>
             {
                 Ok(())

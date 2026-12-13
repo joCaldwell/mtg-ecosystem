@@ -4,7 +4,7 @@ import { ProtocolError } from '../src/client.ts';
 import { resume, stream } from '../src/validation.ts';
 
 const fixture = () => ({ protocol_version: 2, match_id: 'abc', viewer: 0, engine_build_id: 'e'.repeat(64), server_build_id: 'f'.repeat(64),
-  catalog_sha256: 'd'.repeat(64), next: '18446744073709551615', state: { status: 'pending' }, lifecycle: null, outcome: null });
+  catalog_sha256: 'd'.repeat(64), profile: 'commander-foundations-v1', next: '18446744073709551615', state: { status: 'pending' }, lifecycle: null, outcome: null });
 
 test('resume keeps the permitted view through lifecycle changes and rejects inconsistent viewer/state shapes', () => {
   // Minimal structural fixture, with no card facts or claimed rules legality.

@@ -236,26 +236,24 @@ fn payment_order_label<'a>(
 ) -> Option<String> {
     let action_label = |action, source| match (action, source) {
         (ChosenCostAction::Discard, true) => "Discard this card",
-        (ChosenCostAction::Discard, false) => "Discard the chosen cards",
+        (ChosenCostAction::Discard, false) => "Discard",
         (ChosenCostAction::Exile { .. }, true) => "Exile this card",
-        (ChosenCostAction::Exile { .. }, false) => "Exile the chosen cards",
+        (ChosenCostAction::Exile { .. }, false) => "Exile",
         (ChosenCostAction::Reveal, true) => "Reveal this card",
-        (ChosenCostAction::Reveal, false) => "Reveal the chosen cards",
-        (ChosenCostAction::ReturnToHand, _) => "Return the chosen permanents",
+        (ChosenCostAction::Reveal, false) => "Reveal",
+        (ChosenCostAction::ReturnToHand, _) => "Return",
         (ChosenCostAction::Sacrifice, true) => "Sacrifice this permanent",
-        (ChosenCostAction::Sacrifice, false) => "Sacrifice the chosen permanents",
-        (ChosenCostAction::Tap, _) => "Tap the chosen permanents",
+        (ChosenCostAction::Sacrifice, false) => "Sacrifice",
+        (ChosenCostAction::Tap, _) => "Tap chosen",
     };
     let labels = terms
         .filter_map(|term| {
             Some(match term {
                 CostTerm::Mana { .. } => return None,
-                CostTerm::TapSource => "Tap this permanent".into(),
+                CostTerm::TapSource => "Tap".into(),
                 CostTerm::RemovePlayerCounters { amount, .. } => format!("Pay {amount} energy"),
                 CostTerm::PayLife { amount } => format!("Pay {amount} life"),
-                CostTerm::RemoveSourceCounters { .. } => {
-                    "Remove counters from this permanent".into()
-                }
+                CostTerm::RemoveSourceCounters { .. } => "Remove counters".into(),
                 CostTerm::Loyalty { .. } => "Pay loyalty".into(),
                 CostTerm::PlaceCounters { amount, .. } => format!("Put {amount} counters"),
                 CostTerm::Object {
@@ -272,7 +270,7 @@ fn payment_order_label<'a>(
             .iter()
             .map(|&i| labels.get(i as usize).map(String::as_str))
             .collect::<Option<Vec<_>>>()?
-            .join(", then "),
+            .join(" → "),
     )
 }
 

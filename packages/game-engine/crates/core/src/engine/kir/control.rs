@@ -339,6 +339,13 @@ where
 }
 
 impl Task {
+    pub(in crate::engine) fn scalar_payment(&self) -> Option<&Quantity> {
+        match &self.stage {
+            Stage::Ask(AskKind::ScalarPayment { amount, .. }) => Some(amount),
+            _ => None,
+        }
+    }
+
     fn participant(&self, txn: &RulesTxn) -> Result<ActionBinding, String> {
         let (
             Node::Perform {
@@ -609,6 +616,23 @@ impl Task {
                 if *shown_to == shown && cards.contains(&object))
         })
     }
+    /// CR 406.3, 701.20a, 701.20e: the players an inspection whose body is
+    /// being performed shows `object` to.
+    pub(in crate::engine) fn inspection_lookers(&self, object: ObjectId) -> FaceDownExile {
+        let mut lookers = FaceDownExile::default();
+        for binding in self.bindings.values() {
+            match binding {
+                Binding::Inspected { cards, shown_to } if cards.contains(&object) => match shown_to
+                {
+                    Shown::All => lookers = FaceDownExile::everyone(),
+                    Shown::Only(player) => lookers.allow(*player),
+                    Shown::Nobody => {}
+                },
+                _ => {}
+            }
+        }
+        lookers
+    }
     /// CR 701.20a, 701.20e: whether some cards are revealed, or looked at
     /// by `viewer` alone, while the inspection's body is performed.
     pub(in crate::engine) fn inspected_by(&self, viewer: PlayerId) -> bool {
@@ -766,6 +790,13 @@ fn instruction_option_label(txn: &RulesTxn, index: u8) -> Option<String> {
         ChoiceDomain::Words { words } => return words.get(usize::from(index)).cloned(),
         _ => return None,
     };
+    if let Some(Verb::Move { to, .. }) = options.get(usize::from(index))?.verb() {
+        match to {
+            mtg_contracts::kir::Destination::OwnerLibraryTop => return Some("Top".into()),
+            mtg_contracts::kir::Destination::OwnerLibraryBottom => return Some("Bottom".into()),
+            _ => {}
+        }
+    }
     let values = options
         .iter()
         .map(|option| serde_json::to_value(option.verb()?).ok())

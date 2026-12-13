@@ -1,8 +1,9 @@
 import { PlaySetup } from "./PlaySetup.tsx";
-import { lazy, type ReactNode } from "react";
+import { lazy, useEffect, type ReactNode } from "react";
 import { ButtonLink, EmptyState, Page } from "../ui/index.ts";
 import { AppShell } from "./AppShell.tsx";
 import { useIsPhone } from "./breakpoints.ts";
+import { clearPendingOpenings, loadedLiveGamePage, markLiveGamePage, registerLiveGameLoader } from "./game-host.ts";
 import { href, parseRoute, type Route } from "./routes.ts";
 
 import { useMediaQuery, PANEL_QUERY, PHONE_QUERY } from "./breakpoints.ts";
@@ -50,7 +51,8 @@ const PlaygroupsPage = lazy(() => chunks.playgroups().then(m => ({ default: m.Pl
 const PlaygroupPage = lazy(() => chunks.playgroups().then(m => ({ default: m.PlaygroupPage })));
 const PublicDeckPage = lazy(() => chunks.shared().then(m => ({ default: m.PublicDeckPage })));
 const PublicProfilePage = lazy(() => chunks.profile().then(m => ({ default: m.PublicProfilePage })));
-const LiveGamePage = lazy(() => chunks.live_game().then(m => ({ default: m.LiveGamePage })));
+registerLiveGameLoader(chunks.live_game);
+const LazyLiveGamePage = lazy(() => chunks.live_game().then(m => { markLiveGamePage(m.LiveGamePage); return { default: m.LiveGamePage }; }));
 
 // App.tsx loads this module while the session is checked; start the first
 // screen's code with it rather than after the shell renders.
@@ -70,7 +72,10 @@ function screen(route: Route): ReactNode {
   switch (route.page) {
     case "home": return <HomePage />;
     case "play": return <PlayPage deckId={route.deckId} server={route.server} />;
-    case "live-game": return <LiveGamePage gameId={route.gameId} key={route.gameId} />;
+    case "live-game": {
+      const Loaded = loadedLiveGamePage();
+      return Loaded ? <Loaded gameId={route.gameId} key={route.gameId} /> : <LazyLiveGamePage gameId={route.gameId} key={route.gameId} />;
+    }
     case "server-connect": return <ConnectServerPage />;
     case "servers": return <ServersPage deckId={route.deckId} server={route.server} />;
     case "playtest":
@@ -114,6 +119,7 @@ function screen(route: Route): ReactNode {
 /** Below 720 px the signed-in app is the read-and-rule phone view. */
 export function SignedIn({ route }: { route: Route }) {
   const phone = useIsPhone();
+  useEffect(() => () => clearPendingOpenings(), []);
   if (route.page === "login" || route.page === "signup") route = { page: "home" };
   // Connecting a server is a standalone step, like sign-in, on any screen.
   if (route.page === "server-connect") return screen(route);
