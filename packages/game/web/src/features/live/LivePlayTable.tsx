@@ -866,7 +866,9 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     // A priority decision answered from the table and the bar needs no row.
     if (barPass && !actions.length && !stepNote) return null;
     const primary = focused?.length ? null : pick.single ? (pick.pass !== null && !barPass ? String(pick.pass) : null) : error === null ? 'confirm' : null;
-    return { title, note: progress ?? instruction, about: instruction && progress ? instruction : null,
+    // A choice about one card names it, with core's question as the note.
+    const asks = pick.subject ? instruction ?? explanation?.source?.text ?? title : instruction;
+    return { title: pick.subject?.label ?? title, note: progress ?? asks, wide: !!pick.subject && !progress, about: asks && progress ? asks : null,
       ...(findable ? { find: { text: needle ? found.text : '', count: matching.length, onChange: (text: string) => setFound({ key: requestKey, text }) } } : {}),
       // Targets show their progress; other picks say why Confirm waits.
       alert: stepNote ?? (chosen > 0 && !targets && !bottom ? error : null), chips: focused?.length ? [] : chips, actions, primary, busy: !current };
@@ -1028,7 +1030,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     undo={undo} cancel={cancel} busy={!ready} alert={attention} retry={readNow === 'failed' ? () => { setAdviceRead(null); setRetries(n => n + 1); } : null}
     proceed={proceed ? plan.length ? pay : () => respond(finishAnswer(true)) : null} /> : row ? <TableActions className={`${styles.row} ${gridOpen ? styles.inGrid : ''}`} label={row.title} busy={row.busy}>
     <TableActionNote className={styles.say} divided={!row.aside && (row.actions.length > 0 || !!row.chips?.length)}>
-      <b title={row.about ?? undefined}>{row.title}</b>{row.note && <span className={styles.line} title={row.note} role="status">{row.note}</span>}
+      <b title={row.about ?? undefined}>{row.title}</b>{row.note && <span className={styles.line} data-wide={row.wide || undefined} title={row.note} role="status">{row.note}</span>}
     </TableActionNote>
     {!!row.aside && <TableSetAside count={row.aside} />}
     {row.alert && <TableActionNote alert><b role="status">{row.alert}</b></TableActionNote>}
@@ -1057,6 +1059,10 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     [current, fronted, pairing, asked, state.picks, bottoming, pick, tapKey, move, payment]);
   function placed(): PlayTableModel {
     if (current && pairing && asked) return withPairs(fronted, pairing, asked, state.picks);
+    // The card a choice is about, such as a land entering, rings as what the
+    // viewer is answering; it is not a pick.
+    const about = current ? pick?.subject?.handle : null;
+    if (about) return withCurrent(fronted, about);
     // Cards chosen for the bottom sit lower and dimmer, as in the playtester.
     const bottom = current && bottoming && pick ? new Set(state.picks.flat().flatMap((index) => pick.options.filter((o) => o.index === index).map((o) => o.handle))) : null;
     return bottom?.size ? { ...fronted, hand: { ...fronted.hand, cards: fronted.hand.cards.map((card) => bottom.has(card.id) ? { ...card, setAside: true } : card) } } : fronted;
@@ -1277,6 +1283,8 @@ interface RowChip {
 interface Row {
   readonly title: string;
   readonly note?: string | null;
+  /** The note is core's whole question, read in full where the row has room. */
+  readonly wide?: boolean;
   readonly about?: string | null;
   readonly alert?: string | null;
   readonly chips?: readonly RowChip[];
@@ -1414,6 +1422,14 @@ function withMove(model: PlayTableModel, move: Move | null): PlayTableModel {
   if (move.to === 'stack') return { ...model, hand, stack: { id: 'stack', label: 'Stack', ...model.stack, cards: [...model.stack?.cards ?? [], card] } };
   const land = { ...card, tapped: false };
   return { ...model, hand, battlefield: model.battlefield.map((row) => row.map((lane) => lane.id === 'lands' ? { ...lane, cards: [...lane.cards, land] } : lane)) };
+}
+
+/** The table with card `id`, in hand or on the battlefield, shown as what
+ * the viewer is answering. Display only. */
+function withCurrent(model: PlayTableModel, id: string): PlayTableModel {
+  const card = (c: PlayCard): PlayCard => c.id === id ? { ...c, current: true } : c;
+  return { ...model, hand: { ...model.hand, cards: model.hand.cards.map(card) },
+    battlefield: model.battlefield.map((row) => row.map((lane) => ({ ...lane, cards: lane.cards.map(card) }))) };
 }
 
 /** The table with these permanents shown tapped. While a cost is paid
