@@ -47,6 +47,8 @@ Forge prompts/yields/dev mode, MTGO multiplayer layout.
   until anything but tapping differs (tapped copies lie across the untapped);
   attachments tuck under hosts. Log, observations and tags
   live in a default-closed drawer.
+- **Width (Josh, 2026-12-13).** No phones: both tables need 48rem (768 px, a
+  medium iPad). Below it `TableMinWidth` shows one shared message instead.
 
 ## Phases
 
