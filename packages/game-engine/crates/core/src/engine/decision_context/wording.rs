@@ -222,9 +222,24 @@ fn distinguish(txn: &RulesTxn, d: &Decision<Viewer>, labels: &mut [CandidateLabe
 }
 
 /// Direct picks and individual mana actions need no separate confirmation.
-fn needs_commit(shape: &Shape, pairing: bool) -> bool {
-    match shape {
-        Shape::Pick { slots, .. } => pairing || !matches!(slots.as_slice(), [s] if s.max <= 1),
+fn needs_commit(d: &Decision<Viewer>, pairing: bool) -> bool {
+    match &d.shape {
+        Shape::Pick { slots, .. } => match slots.as_slice() {
+            // Library choices are staged even when only one card can be picked.
+            [slot] => {
+                pairing
+                    || slot.max > 1
+                    || (slot.max == 1
+                        && matches!(
+                            d.reason,
+                            Reason::SearchLibrary
+                                | Reason::SearchSplitBattlefield
+                                | Reason::ChooseInspected
+                                | Reason::LibraryPartition { .. }
+                        ))
+            }
+            _ => true,
+        },
         Shape::Pay { step, .. } => matches!(step, PayStep::Spend { .. }),
         Shape::Number { .. }
         | Shape::Order { .. }
@@ -479,7 +494,7 @@ pub(super) fn describe(
             )
         }
         SearchSplitBattlefield => {
-            verb = Some("Put into play");
+            commit = Some("Put into play");
             ctx.detail = Some("Put the other land into your hand.".into());
             ("Library", "Which land enters tapped?".into())
         }
@@ -803,7 +818,7 @@ pub(super) fn describe(
     // when only one subject remains. A choice about a card is still direct.
     let pairing = one.is_some_and(|s| s.subject.is_some())
         && !subject.is_some_and(|i| matches!(d.candidates[i as usize], Candidate::Object { .. }));
-    if needs_commit(&d.shape, pairing) {
+    if needs_commit(d, pairing) {
         let label = commit
             .filter(|word| !word.trim().is_empty())
             .ok_or(QueryRejection::Invariant)?;

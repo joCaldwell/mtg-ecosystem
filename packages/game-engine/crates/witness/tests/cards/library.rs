@@ -215,7 +215,7 @@ fn library_search_scry_surveil_and_shuffle_scenarios() {
             "demonic tutor commander return to command zone",
             &[DEMONIC_TUTOR],
             "profile=r4-library-witness; unstarted; empty; 0H Demonic Tutor; 0B Swamp*2; 0L! Isamaru, Hound of Konda; 0L Grizzly Bears; 1L Forest",
-            "cast 0; pay 1,2; choice; chk reason=0:SearchLibrary; pickc 3; choice; chk reason=0:CommanderReturn; recover; flag cmd; settle",
+            "cast 0; pay 1,2; choice; chk reason=0:SearchLibrary; chk offer_submit=yes; pickc 3; choice; chk reason=0:CommanderReturn; recover; flag cmd; settle",
             "zone 3=C0; lib_order 0=4; shuffles 0=1",
         ),
         (
