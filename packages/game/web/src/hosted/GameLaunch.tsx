@@ -1,4 +1,4 @@
-import type { GameAdmission, GameRecord, SeatChoice } from "../../../shared/contracts.ts";
+import type { GameAdmission, GameOpening, GameRecord, SeatChoice } from "../../../shared/contracts.ts";
 import type { GameBrowserHost } from "./host.ts";
 import { useEffect, useRef, useState } from "react";
 import styles from "./GameLaunch.module.css";
@@ -35,12 +35,12 @@ export function GameLaunch({ seats, server, host, onLaunching, onConflict }: {
     if (!launch) setAdmission({ state: "checking" });
     try {
       if (launch) { requestId.current ??= crypto.randomUUID(); setLaunching(true); }
-      const result: { admission: GameAdmission; game?: GameRecord } = launch ? await api.launchGame(seats, requestId.current!, server) : await api.gameAdmission(seats, server);
+      const result: { admission: GameAdmission; game?: GameRecord; opening?: GameOpening } = launch ? await api.launchGame(seats, requestId.current!, server) : await api.gameAdmission(seats, server);
       if (!mounted.current) return;
       setAdmission(result.admission); setLaunching(false);
       if ("game" in result && result.game) {
         setGame(result.game);
-        if (result.admission.state === "supported" && result.admission.launch_ready && result.game.state === "active") host.navigateGame(result.game.id);
+        if (result.admission.state === "supported" && result.admission.launch_ready && result.game.state === "active") host.navigateGame(result.game.id, result.opening);
         else if (launch) onConflict?.();
       }
     } catch (failure) {

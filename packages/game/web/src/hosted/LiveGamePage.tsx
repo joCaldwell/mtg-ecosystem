@@ -1,11 +1,11 @@
 import { GameSession } from "../app/session.ts";
-import type { GameRecord } from "../../../shared/contracts.ts";
+import type { GameOpening, GameOpeningReads, GameRecord } from "../../../shared/contracts.ts";
 import type { GameBrowserHost } from "./host.ts";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { admissionMessage, refusalMessage } from "./admission.ts";
 import styles from "./LiveGamePage.module.css";
 
-type Grant = { gameId: string; attempt: number; file?: File; error?: string };
+type Grant = { gameId: string; attempt: number; file?: File; opening?: GameOpeningReads; error?: string };
 type Saved = { gameId: string; attempt: number; game?: GameRecord; error?: string; denied?: boolean };
 function savedStatus(game: GameRecord): string {
   if (game.state === "completed") return game.outcome?.kind === "draw" ? "The game ended in a draw."
@@ -33,7 +33,9 @@ export function LiveGamePage({ gameId, host }: { gameId: string; host: GameBrows
   const [resuming, setResuming] = useState<{ busy: boolean; error?: string } | null>(null);
   const [grant, setGrant] = useState<Grant | null>(null);
   const [saved, setSaved] = useState<Saved | null>(null);
+  const resumedOpening = useRef<GameOpening | null>(null);
   useEffect(() => host.startRequestBudget?.(), [gameId, host.startRequestBudget]);
+  useEffect(() => () => { resumedOpening.current = null; }, []);
   useEffect(() => {
     let current = true, grantAllowed = true, revoked = false;
     let statusRequest: AbortController | undefined;
@@ -65,20 +67,29 @@ export function LiveGamePage({ gameId, host }: { gameId: string; host: GameBrows
       if (current && again) nextStatus = setTimeout(() => { void refreshStatus(); }, again);
     }
     void refreshStatus();
-    void api.humanGameSeat(gameId, controller.signal).then(result => {
-      if (!current || controller.signal.aborted || revoked) return;
-      if (!grantAllowed) {
-        setGrant({ gameId, attempt, error: "It changed while it was opening." });
-        return;
-      }
-      if (typeof result.bootstrap_file !== "string" || new TextEncoder().encode(result.bootstrap_file).length > 4096 || !result.bootstrap_file.length) throw new Error("Invalid human grant");
-      // No blob URL, storage, broadcast or download: the public session performs
-      // generated-schema and logical-origin/match/build checks on this File.
-      const file = new File([result.bootstrap_file], "human-seat.json", { type: "application/json" });
-      setGrant({ gameId, attempt, file });
-    }).catch(() => {
-      if (current && !revoked) setGrant({ gameId, attempt, error: "Check your connection and try again." });
-    }).finally(() => clearTimeout(timer));
+    const stashed = resumedOpening.current ?? (attempt === 0 ? host.takeOpening?.(gameId) : undefined);
+    resumedOpening.current = null;
+    if (stashed && typeof stashed.bootstrap_file === "string" && new TextEncoder().encode(stashed.bootstrap_file).length <= 4096 && stashed.bootstrap_file.length > 0) {
+      clearTimeout(timer);
+      const file = new File([stashed.bootstrap_file], "human-seat.json", { type: "application/json" });
+      const opening: GameOpeningReads = { client_config: stashed.client_config, resume: stashed.resume, presentation_descriptor: stashed.presentation_descriptor, presentation_body: stashed.presentation_body };
+      setGrant({ gameId, attempt, file, opening });
+    } else {
+      void api.humanGameSeat(gameId, controller.signal).then(result => {
+        if (!current || controller.signal.aborted || revoked) return;
+        if (!grantAllowed) {
+          setGrant({ gameId, attempt, error: "It changed while it was opening." });
+          return;
+        }
+        if (typeof result.bootstrap_file !== "string" || new TextEncoder().encode(result.bootstrap_file).length > 4096 || !result.bootstrap_file.length) throw new Error("Invalid human grant");
+        // No blob URL, storage, broadcast or download: the public session performs
+        // generated-schema and logical-origin/match/build checks on this File.
+        const file = new File([result.bootstrap_file], "human-seat.json", { type: "application/json" });
+        setGrant({ gameId, attempt, file, ...(result.opening ? { opening: result.opening } : {}) });
+      }).catch(() => {
+        if (current && !revoked) setGrant({ gameId, attempt, error: "Check your connection and try again." });
+      }).finally(() => clearTimeout(timer));
+    }
     return () => {
       current = false;
       clearTimeout(timer); clearTimeout(nextStatus);
@@ -97,7 +108,10 @@ export function LiveGamePage({ gameId, host }: { gameId: string; host: GameBrows
     setResuming({ busy: true });
     try {
       const result = await api.resumeGame(gameId);
-      if (result.admission.state === "supported" && result.admission.launch_ready && result.game?.state === "active") { setResuming(null); retry(); return; }
+      if (result.admission.state === "supported" && result.admission.launch_ready && result.game?.state === "active") {
+        resumedOpening.current = result.opening ?? null;
+        setResuming(null); retry(); return;
+      }
       if (result.game) setSaved({ gameId, attempt, game: result.game });
       setResuming({ busy: false, error: admissionMessage(result.admission) });
     } catch (error) { setResuming({ busy: false, error: refusalMessage(error) ?? "Couldn't reach your game. Check your connection and try again." }); }
@@ -124,7 +138,7 @@ export function LiveGamePage({ gameId, host }: { gameId: string; host: GameBrows
     {record?.error && (!denied || current?.file || inactive) && <div className={styles.notice}>
       <ErrorPanel title={denied ? "This game is no longer available" : "Lost touch with this game"}>{denied ? "It may have been removed from your account." : "Trying again every few seconds."}</ErrorPanel>
     </div>}
-    {current?.file ? <div className={styles.workspace}><GameSession gameId={gameId} bootstrapFile={current.file} headingLevel={2} stopped={denied ? "Unavailable" : inactive ? stoppedLabel(game) : undefined}
+    {current?.file ? <div className={styles.workspace}><GameSession gameId={gameId} bootstrapFile={current.file} {...(current.opening ? { opening: current.opening } : {})} headingLevel={2} stopped={denied ? "Unavailable" : inactive ? stoppedLabel(game) : undefined}
       {...(host.requestFetch ? { requestFetch: host.requestFetch } : {})} {...(host.cardImages ? { cardImages: host.cardImages } : {})} {...(host.tokenPrintings ? { tokenPrintings: host.tokenPrintings } : {})} {...(host.account ? { account: host.account } : {})} back={back} /></div>
       : inactive ? null
       : <div className={styles.notice}>

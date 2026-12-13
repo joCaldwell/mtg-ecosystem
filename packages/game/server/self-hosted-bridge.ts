@@ -4,7 +4,7 @@
 // ending it, so the site can resume it exactly after reconnecting.
 import { gzipSync } from "node:zlib";
 import type { GameRecord, GameStopTarget, NativeGameAdapter, NativeGameProxyRequest } from "../shared/contracts.ts";
-import { CLOSE, OPERATIONS, parseRelease, RELAY_LIMITS, RELAY_VERSION, type RelayOperation, type ServerRelease } from "./relay-protocol.ts";
+import { CLOSE, collectOpening, OPERATIONS, parseRelease, RELAY_LIMITS, RELAY_VERSION, type RelayOperation, type ServerRelease } from "./relay-protocol.ts";
 
 export interface BridgeOptions {
   /** wss://… (or ws://127.0.0.1… for a local site) relay URL. */
@@ -112,14 +112,28 @@ function session(options: BridgeOptions, games: Map<string, GameStopTarget>, sig
   });
 }
 
+/** Gzip large structured relay payloads (server-relay.ts unpacks). */
+function packJson(value: unknown): unknown {
+  const encoded = JSON.stringify(value);
+  return encoded.length < 1024 ? value : { gzip: gzipSync(encoded, { level: 3 }).toString("base64") };
+}
+
 async function perform(adapter: NativeGameAdapter, games: Map<string, GameStopTarget>, op: RelayOperation, args: Record<string, unknown>, signal: AbortSignal): Promise<unknown> {
   if (op === "admit") return adapter.admit(args.decks as Parameters<NativeGameAdapter["admit"]>[0], signal);
   if (!gameId(args.game)) throw new Error("Invalid game");
   const game = args.game as GameRecord;
   switch (op) {
-    case "ensure":
+    case "ensure": {
       games.set(game.id, { id: game.id, identity: game.identity });
-      return adapter.ensure(game, signal);
+      await adapter.ensure(game, signal);
+      if (args.with_status !== true) return null;
+      const status = await adapter.status(game, signal);
+      if (args.opening === true && status.outcome === null && !status.human_clock_expired && status.consumers.every(c => c === "running")) {
+        const collected = await collectOpening(adapter, { ...game, catalog_sha256: status.catalog_sha256 }, signal).catch(() => undefined);
+        if (collected?.opening) return packJson({ status, opening: { bootstrap_file: collected.bootstrap_file, ...collected.opening } });
+      }
+      return { status };
+    }
     case "status": return adapter.status(game, signal);
     case "stop": {
       if (!STOP_REASONS.has(String(args.reason))) throw new Error("Invalid stop");
@@ -135,5 +149,6 @@ async function perform(adapter: NativeGameAdapter, games: Map<string, GameStopTa
       return reply.body.length < 1024 ? reply : { status: reply.status, gzip: gzipSync(reply.body, { level: 3 }).toString("base64") };
     }
     case "bootstrap": return adapter.humanBootstrap(game, signal);
+    case "open": return packJson(await collectOpening(adapter, game, signal));
   }
 }

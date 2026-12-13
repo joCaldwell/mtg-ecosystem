@@ -101,11 +101,17 @@ fn answered(request: AdmissionRequest, seats: Vec<SeatAnswer>) -> AdmissionRespo
     }
 }
 pub fn admit(request: AdmissionRequest) -> AdmissionResponse {
+    admit_with_artifact(request, None)
+}
+pub fn admit_with_artifact(
+    request: AdmissionRequest,
+    preloaded: Option<&mtg_contracts::bulk_catalog::BulkArtifact>,
+) -> AdmissionResponse {
     if request.version != 1 || request.operation != "admit" {
         return rejected("identity", "unsupported admission protocol");
     }
     if request.profile == HOSTED_DYNAMIC_PROFILE {
-        return admit_dynamic(request);
+        return admit_dynamic(request, preloaded);
     }
     let Some(profile) = match_profile(&request.profile) else {
         return rejected("profile", "unknown profile");
@@ -156,7 +162,10 @@ pub fn admit(request: AdmissionRequest) -> AdmissionResponse {
 }
 /// Any Commander deck whose every card executes, checked against the bulk
 /// catalog shipped with this server; a rejection lists every failing card.
-fn admit_dynamic(request: AdmissionRequest) -> AdmissionResponse {
+fn admit_dynamic(
+    request: AdmissionRequest,
+    preloaded: Option<&mtg_contracts::bulk_catalog::BulkArtifact>,
+) -> AdmissionResponse {
     // An operational failure is `unavailable`, never a verdict on a deck.
     let Ok(directory) = crate::bulk::directory() else {
         return rejected("unavailable", "bulk catalog unavailable");
@@ -170,8 +179,17 @@ fn admit_dynamic(request: AdmissionRequest) -> AdmissionResponse {
     {
         return rejected("identity", "producer or catalog identity differs");
     }
-    let Ok(artifact) = crate::bulk::load(&directory, Some(&catalog_sha256)) else {
-        return rejected("unavailable", "bulk catalog is invalid or changed");
+    let loaded;
+    let artifact = match preloaded {
+        Some(artifact) if artifact.manifest_sha256() == catalog_sha256 => artifact,
+        Some(_) => return rejected("unavailable", "bulk catalog is invalid or changed"),
+        None => {
+            let Ok(a) = crate::bulk::load(&directory, Some(&catalog_sha256)) else {
+                return rejected("unavailable", "bulk catalog is invalid or changed");
+            };
+            loaded = a;
+            &loaded
+        }
     };
     let mut seats = Vec::new();
     for seat in &request.decks {
@@ -185,13 +203,13 @@ fn admit_dynamic(request: AdmissionRequest) -> AdmissionResponse {
             ));
             continue;
         }
-        if seat.fill && crate::bulk::fill(&artifact, &mut deck).is_err() {
+        if seat.fill && crate::bulk::fill(artifact, &mut deck).is_err() {
             return rejected(
                 "unavailable",
                 "Commander ban policy or basic lands unavailable",
             );
         }
-        let Ok(inspection) = inspect_dynamic_deck(&artifact, &crate::bulk::rows(&deck)) else {
+        let Ok(inspection) = inspect_dynamic_deck(artifact, &crate::bulk::rows(&deck)) else {
             return rejected("unavailable", "Commander ban policy is invalid");
         };
         seats.push(if inspection.admissible() {
