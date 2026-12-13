@@ -89,7 +89,9 @@ export function tablePick(request: Decision, labels: readonly Label[], context: 
   const options: TableOption[] = shape.slots.flatMap((slot, i) => slot.allowed.map((index) => {
     const option = candidateOption(request, labels, context, index);
     const label = context?.candidates?.[index];
-    const role = slot.role.role === 'target' && shape.slots.length > 1 ? context?.slots?.[i]?.name : null;
+    const slotLabel = context?.slots?.[i];
+    // The tray names the prior target. Seat chips use the shorter action.
+    const role = slot.role.role === 'target' && shape.slots.length > 1 && !slotLabel?.original ? slotLabel?.name : null;
     const verb = role ?? label?.verb;
     return { index, slot: i, verb: verb && label?.ordinal ? `${verb} · ${label.ordinal}` : verb ?? option.label, label: option.label,
       handle: candidateHandle(request.candidates[index], context, index), detail: option.detail,

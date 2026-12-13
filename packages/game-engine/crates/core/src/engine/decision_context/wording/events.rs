@@ -120,9 +120,12 @@ pub(super) fn originals(
             } else {
                 ctx.name = format!("Old target · {name}");
             }
-            if let Some(i) = candidate {
-                ctx.candidates[i as usize].verb = Some("Keep target".into());
-            }
+        }
+        // An index shared with a different slot can mean a new target there.
+        if let Some(i) = candidate
+            && slots.iter().filter(|s| s.allowed.contains(&i)).count() == 1
+        {
+            ctx.candidates[i as usize].verb = Some("Keep target".into());
         }
         label.name.push_str(&format!(" · was {name}"));
         label.original = Some(OriginalTarget {
