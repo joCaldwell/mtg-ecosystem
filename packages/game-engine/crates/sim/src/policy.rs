@@ -542,6 +542,23 @@ impl Strategy<'_> {
             {
                 flag(d, Flag::Decline)?
             }
+            // CR 107.1c: an "up to N" draw takes all or none.
+            (Reason::OptionalResolution { .. }, Shape::Number { min, max }) => Answer::Number {
+                value: match max {
+                    Some(max)
+                        if self.optional_effect(
+                            v,
+                            o.decision_context
+                                .as_ref()
+                                .and_then(|c| c.instruction.as_ref())
+                                .map(|i| i.source_block),
+                        ) =>
+                    {
+                        max.clone()
+                    }
+                    _ => min.clone(),
+                },
+            },
             (Reason::OptionalEffect | Reason::OptionalResolution { .. }, _) => flag(
                 d,
                 if self.optional_effect(

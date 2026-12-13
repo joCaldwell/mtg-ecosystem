@@ -683,7 +683,11 @@ fn batch_group_node(node: &kir::Node, count: usize) -> bool {
             then,
             otherwise: None,
         } if kir::target_free_condition(condition) => batch_group_node(then, count),
-        kir::Node::Optional { chooser, node } if chooser.is_you() => {
+        kir::Node::Optional {
+            chooser,
+            up_to: false,
+            node,
+        } if chooser.is_you() => {
             matches!(node.as_ref(), kir::Node::Do(verb @ kir::Verb::Destroy { .. }) if verb.batches_targets(count))
         }
         kir::Node::Seq(nodes) => {

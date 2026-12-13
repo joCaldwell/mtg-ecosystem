@@ -14024,6 +14024,10 @@
                   },
                   "node": {
                     "$ref": "#/definitions/Node"
+                  },
+                  "up_to": {
+                    "description": "CR 107.1c, 608.2d: \"may draw up to N\": `chooser` names any\ncount from 0 to the draw's fixed N instead of all or none.",
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -14239,6 +14243,15 @@
                   },
                   "capture_from": {
                     "description": "Index of the preceding instruction whose actual result supplies\nthe captured incarnations: the source its entry move returned, or\neach token its creation made (CR 111.1, 400.7, 603.7c).",
+                    "format": "uint32",
+                    "minimum": 0,
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "capture_target": {
+                    "description": "CR 603.7c: the creator's announced target in this slot, as its\nbattlefield incarnation at registration, which the body reads as\n`SetExpr::Captured`. A death watch names its watched slot here.",
                     "format": "uint32",
                     "minimum": 0,
                     "type": [
@@ -34169,6 +34182,10 @@
                   },
                   "node": {
                     "$ref": "#/definitions/Node"
+                  },
+                  "up_to": {
+                    "description": "CR 107.1c, 608.2d: \"may draw up to N\": `chooser` names any\ncount from 0 to the draw's fixed N instead of all or none.",
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -34388,6 +34405,16 @@
                   },
                   "capture_from": {
                     "description": "Index of the preceding instruction whose actual result supplies\nthe captured incarnations: the source its entry move returned, or\neach token its creation made (CR 111.1, 400.7, 603.7c).",
+                    "format": "uint32",
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "capture_target": {
+                    "description": "CR 603.7c: the creator's announced target in this slot, as its\nbattlefield incarnation at registration, which the body reads as\n`SetExpr::Captured`. A death watch names its watched slot here.",
                     "format": "uint32",
                     "maximum": 9007199254740991,
                     "minimum": 0,
@@ -36348,7 +36375,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 101.4b: public choices already made for this same instruction.",
+            "description": "CR 101.4b: public choices already made for this same instruction,\nas the number of cards each player chose to draw. An \"up to N\" draw\nasks a number from 0 to N; any other asks Accept or Decline.",
             "properties": {
               "previous": {
                 "items": {
@@ -36360,7 +36387,7 @@
                       "type": "integer"
                     },
                     {
-                      "type": "boolean"
+                      "$ref": "#/definitions/ExactQuantity"
                     }
                   ],
                   "maxItems": 2,
@@ -54580,6 +54607,10 @@
                   },
                   "node": {
                     "$ref": "#/definitions/Node"
+                  },
+                  "up_to": {
+                    "description": "CR 107.1c, 608.2d: \"may draw up to N\": `chooser` names any\ncount from 0 to the draw's fixed N instead of all or none.",
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -54799,6 +54830,16 @@
                   },
                   "capture_from": {
                     "description": "Index of the preceding instruction whose actual result supplies\nthe captured incarnations: the source its entry move returned, or\neach token its creation made (CR 111.1, 400.7, 603.7c).",
+                    "format": "uint32",
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "capture_target": {
+                    "description": "CR 603.7c: the creator's announced target in this slot, as its\nbattlefield incarnation at registration, which the body reads as\n`SetExpr::Captured`. A death watch names its watched slot here.",
                     "format": "uint32",
                     "maximum": 9007199254740991,
                     "minimum": 0,
@@ -56847,7 +56888,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 101.4b: public choices already made for this same instruction.",
+            "description": "CR 101.4b: public choices already made for this same instruction,\nas the number of cards each player chose to draw. An \"up to N\" draw\nasks a number from 0 to N; any other asks Accept or Decline.",
             "properties": {
               "previous": {
                 "items": {
@@ -56859,7 +56900,7 @@
                       "type": "integer"
                     },
                     {
-                      "type": "boolean"
+                      "$ref": "#/definitions/ExactQuantity"
                     }
                   ],
                   "maxItems": 2,
