@@ -182,6 +182,9 @@ pub enum Destination {
     },
     /// CR 400.7, 611.2c, 614.1a: effects on the entrant's incarnation.
     BattlefieldWithEffects {
+        /// CR 611.2e: fixed changes applied with entry to this incarnation.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        changes: Vec<Change>,
         haste: bool,
         exile_on_leave: bool,
     },

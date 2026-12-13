@@ -150,9 +150,8 @@ fn move_zone(txn: &RulesTxn, object: ObjectId, to: &Destination) -> Result<Zone,
         | Destination::OwnerLibraryBottomRandom
         | Destination::OwnerLibraryShuffled => Zone::Library { owner },
         Destination::OwnerGraveyard => Zone::Graveyard { owner },
-        Destination::Battlefield { .. } => Zone::Battlefield,
-        Destination::BattlefieldWithEffects { .. } => {
-            return Err("entry effects require a direct instruction".into());
+        Destination::Battlefield { .. } | Destination::BattlefieldWithEffects { .. } => {
+            Zone::Battlefield
         }
         Destination::OneTappedRestOwnerHand => {
             return Err("search destination outside a search".into());
@@ -529,6 +528,22 @@ fn present_entrants(txn: &RulesTxn, objects: &[ObjectId]) -> Vec<ObjectId> {
         .filter(|o| txn.current(*o).is_ok() && txn.is_live(txn.state.rules.cards[&o.card].owner))
         .collect()
 }
+/// CR 110.2a: a return with entry effects is under the resolving
+/// controller. Other entries can designate a different player.
+fn move_controller(
+    txn: &RulesTxn,
+    task: &Task,
+    to: &Destination,
+) -> Result<Option<Resolved<PlayerId>>, String> {
+    Ok(match to {
+        Destination::Battlefield { controller, .. } => Some(txn.measured_player(task, controller)?),
+        Destination::BattlefieldWithEffects { .. } => Some(Resolved::Present(
+            txn.entry(txn.kernel_root()?.stack_id)?.controller,
+        )),
+        _ => None,
+    })
+}
+
 fn begin_move(
     txn: &mut RulesTxn,
     mut task: Task,
@@ -559,10 +574,10 @@ fn begin_move(
             return txn.complete_evaluated(&task, None, [outcome]);
         }
     };
-    let controller = if let Destination::Battlefield { controller, .. } = to {
+    let controller = if let Some(controller) = move_controller(txn, &task, to)? {
         // CR 110.2a, 800.4a: the mover is the invocation's controller;
         // printed text can designate another player (CR 110.2).
-        let Resolved::Present(player) = txn.measured_player(&task, controller)? else {
+        let Resolved::Present(player) = controller else {
             return txn.complete_evaluated(
                 &task,
                 None,
@@ -839,19 +854,18 @@ fn commit_moves(
                 .collect();
             txn.commit_entry_batch(cause, EventGroup::Simultaneous { occurrences }, &entries)
                 .map(Some)
-        } else if let Destination::Battlefield {
-            tapped,
-            controller,
-            counters,
-            attacking,
-            face_down: false,
-        } = &to
-        {
-            let attacking = txn.evaluated_entry_attack(task, attacking.as_ref())?;
-            let Resolved::Present(player) = txn.measured_player(task, controller)? else {
+        } else if let Some(controller) = move_controller(txn, task, &to)? {
+            let (tapped, attacking) = match &to {
+                Destination::Battlefield {
+                    tapped, attacking, ..
+                } => (*tapped, attacking.as_ref()),
+                _ => (false, None),
+            };
+            let attacking = txn.evaluated_entry_attack(task, attacking)?;
+            let Resolved::Present(player) = controller else {
                 return Err("battlefield move lost its controller".into());
             };
-            // CR 122.6: the counters the effect gives each entrant.
+            let counters = to.entry_counters();
             let counters = counters
                 .iter()
                 .map(|entry| match txn.evaluated_amount(task, &entry.amount)? {
@@ -867,7 +881,7 @@ fn commit_moves(
                     cause,
                     Some(player),
                     &entering,
-                    (*tapped, attacking),
+                    (tapped, attacking),
                     &counters,
                     Some(player),
                     paid,
@@ -1251,22 +1265,23 @@ fn move_performable(
     let Resolved::Present(objects) = txn.move_members(task, what)? else {
         return Ok(false);
     };
-    let Destination::Battlefield {
-        controller,
-        face_down,
-        ..
-    } = to
-    else {
+    let Some(controller) = move_controller(txn, task, to)? else {
         return Ok(!objects.is_empty());
     };
-    let Resolved::Present(player) = txn.measured_player(task, controller)? else {
+    let Resolved::Present(player) = controller else {
         return Ok(false);
     };
     if !txn.is_live(player) {
         return Ok(false);
     }
     // CR 701.40a: any card can be manifested.
-    if *face_down {
+    if matches!(
+        to,
+        Destination::Battlefield {
+            face_down: true,
+            ..
+        }
+    ) {
         return Ok(!objects.is_empty());
     }
     for object in objects {
@@ -1374,15 +1389,9 @@ fn validate_moves(txn: &RulesTxn, task: &Task, progress: &StepProgress) -> Resul
     {
         return Err("invalid move progress".into());
     }
-    match (to, controller) {
-        (
-            Destination::Battlefield {
-                controller: intended,
-                ..
-            },
-            Some(controller),
-        ) if orders.is_empty() => {
-            if txn.measured_player(task, intended)? != Resolved::Present(*controller) {
+    match (move_controller(txn, task, to)?, controller) {
+        (Some(intended), Some(controller)) if orders.is_empty() => {
+            if intended != Resolved::Present(*controller) {
                 return Err("invalid move controller".into());
             }
             if txn.is_live(*controller) {
@@ -1397,7 +1406,7 @@ fn validate_moves(txn: &RulesTxn, task: &Task, progress: &StepProgress) -> Resul
                 )?;
             }
         }
-        (Destination::Battlefield { .. }, None) => {
+        (Some(_), None) => {
             return Err("missing entry controller".into());
         }
         (_, None) if !hosts.is_empty() || !paid.is_empty() || !revealed.is_empty() => {

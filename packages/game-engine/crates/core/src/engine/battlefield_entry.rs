@@ -62,6 +62,8 @@ pub(super) struct EntryModifiers<'a> {
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct EntryEffects {
+    /// Source block of a checked CR 611.2e Move on the current task.
+    pub(super) characteristic_block: Option<u32>,
     pub(super) haste: bool,
     pub(super) exile_on_leave: bool,
 }
