@@ -12,11 +12,11 @@ import styles from "./AppShell.module.css";
  *  crossing a breakpoint (an iPad rotating) re-styles the frame instead of
  *  remounting the page: drafts, selection, a review and open dialogs stay,
  *  and nothing refetches. Only the drawer's menu bar comes and goes. */
-export function AppShell({ route, children }: { route: Route; children: ReactNode }) {
+export function AppShell({ route, startingGame = false, children }: { route: Route; startingGame?: boolean; children: ReactNode }) {
   const { sidebarCollapsed, sidebarBusy, setSidebarCollapsed, loaded } = usePreferences();
   const tablet = useMediaQuery(PANEL_QUERY);
   const collapsed = !tablet && sidebarCollapsed;
-  const gameTable = route.page === "live-game";
+  const gameTable = route.page === "live-game" || startingGame;
   const focused = !tablet && (gameTable || route.page === "playtest");
   return (
     <div className={tablet ? `${styles.tablet} ${gameTable ? styles.tabletGame : ""}` : `${styles.shell} ${collapsed ? styles.collapsed : ""} ${focused ? styles.focused : ""}`}>

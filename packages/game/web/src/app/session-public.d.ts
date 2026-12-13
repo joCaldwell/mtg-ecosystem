@@ -1,4 +1,4 @@
-import type { ReactElement } from 'react';
+import type { ReactElement, ReactNode } from 'react';
 
 export interface GameSessionProps {
   readonly gameId: string;
@@ -26,3 +26,11 @@ export interface GameSessionProps {
 /** Real session through the host-selected authenticated game endpoint. Requires
  * the coordinator's human-only bootstrap; authorization stays in memory. */
 export declare function GameSession(props: GameSessionProps): ReactElement;
+/** Fixed-layout top bar and felt surface shown immediately while starting or opening a game. */
+export declare function LiveTableShell(props: {
+  readonly account?: string | undefined;
+  readonly back?: { readonly label: string; readonly href?: string | undefined; readonly go: () => void } | undefined;
+  readonly status?: ReactNode;
+  readonly busy?: boolean | undefined;
+  readonly body?: ReactNode;
+}): ReactElement;

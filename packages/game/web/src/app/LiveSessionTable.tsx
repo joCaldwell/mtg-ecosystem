@@ -4,11 +4,11 @@ import type { TrailStep } from '../session/read-state.ts';
 import type { ReadSession, ReadSnapshot } from '../session/controller.ts';
 import { livePlayModel, printedSources, textOnlyImages, type CardImages } from '../presentation/live-play.ts';
 import { SessionStatus } from '../features/table/SessionStatus.tsx';
-import { GameSurface, TableActionNote, TableBar } from '@multiverse/game-ui';
+import { GameSurface, TableActionNote } from '@multiverse/game-ui';
 import { LivePlayTable } from '../features/live/LivePlayTable.tsx';
 import { ConcedeDialog } from '../features/live/ConcedeDialog.tsx';
 import { useTokenPrintings } from './use-token-printings.ts';
-import { LiveBackControl, type LiveBack } from '../features/live/LiveBar.tsx';
+import { LiveStartingBar, type LiveBack } from '../features/live/LiveBar.tsx';
 import { connectionLabel, waitingMessage } from '../session/status.ts';
 import type { LiveDecisionDraft } from '../session/live-decision.ts';
 import { CommandStatus, commandMessage } from '../features/opening/CommandStatus.tsx';
@@ -20,6 +20,22 @@ import { liveLogPanel, observeLog, type LiveLog } from '../presentation/live-log
 /** Connection states worth a line on a table that is already showing. */
 const TROUBLE = new Set(['retrying', 'rate-limited', 'unavailable', 'disconnected', 'unauthorized', 'incompatible', 'blocked', 'locks-unavailable']);
 import styles from './LiveSessionTable.module.css';
+
+/** Fixed-layout felt surface and top bar shown immediately on Start click and
+ * while opening a live game before the first observation arrives. */
+export function LiveTableShell({ account, back, status = 'Starting game', busy = true, body }: {
+  readonly account?: string | undefined;
+  readonly back?: LiveBack | undefined;
+  readonly status?: ReactNode;
+  readonly busy?: boolean | undefined;
+  readonly body?: ReactNode;
+}) {
+  const [stops] = useState(() => loadStops(account));
+  return <GameSurface className={styles.liveSurface}>
+    <LiveStartingBar stops={stops} status={status} busy={busy} back={back} />
+    <section className={styles.waiting} role="status" aria-live="polite" data-busy={busy || undefined}>{body}</section>
+  </GameSurface>;
+}
 
 /** Shared standalone/product composition. Host owns routing; one session owns
  * all authorization, reads, discovery, journal and command effects. */
@@ -170,8 +186,8 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
     : diagnostics
       // The operator's harness keeps the session's own terms.
       ? <><SessionStatus diagnostics snapshot={snapshot} onStop={session.stop} /><section className={styles.page}><Heading>Live table</Heading><p>{snapshot.connection === 'pending' ? 'Waiting for the first committed observation.' : 'Import a single-seat file to open your permitted view.'}</p><CommandStatus command={snapshot.command} connected={connected} onRetry={onRetry} />{emptyActions}</section></>
-      : <>{back && <TableBar start={<LiveBackControl back={back} />} />}<section className={styles.waiting} role="status" aria-live="polite" data-busy={waiting.busy || undefined}>
-          <Heading>{waiting.title}</Heading>
+      : <><LiveStartingBar stops={stops} status={waiting.title.replace(/…$/, '')} busy={waiting.busy} back={back} /><section className={styles.waiting} role="status" aria-live="polite" data-busy={waiting.busy || undefined}>
+          {!waiting.busy && <Heading>{waiting.title}</Heading>}
           {waiting.detail && <p>{waiting.detail}</p>}
           {waiting.httpStatus && <small>HTTP {waiting.httpStatus}</small>}
           {waiting.canRetry && !stopped && emptyActions}

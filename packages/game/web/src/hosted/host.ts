@@ -1,6 +1,20 @@
 import type { ComponentType, ReactNode } from "react";
 import type { GameAdmission, GameLaunchResult, GameOpening, GameRecord, HumanSeatResult, SeatChoice } from "../../../shared/contracts.ts";
 export type { GameOpening };
+/** One-shot in-memory launch/resume handoff: fresh game record + opening reads. */
+export interface StashedLaunch {
+  readonly game?: GameRecord | undefined;
+  readonly opening?: GameOpening | undefined;
+}
+/** An in-flight game launch shown inside the immediate table shell before the
+ * server has minted a game id. Memory only; never stored in URL or storage. */
+export interface StartingLaunch {
+  readonly id: number;
+  readonly seats: SeatChoice[];
+  readonly server?: string | undefined;
+  readonly requestId: string;
+  readonly promise: Promise<GameLaunchResult>;
+}
 /** Product navigation, HTTP and visual primitives; no product-private imports. */
 export interface GameBrowserHost {
   /** Share the hosted game proxy's requests with the product transport. */
@@ -28,10 +42,13 @@ export interface GameBrowserHost {
   };
   ApiError: new (status: number, message: string) => Error & { status: number };
   gameHref(id: string): string;
-  /** Navigate to the game; optional one-shot opening stays in memory only. */
-  navigateGame(id: string, opening?: GameOpening): void;
-  /** Consume and immediately delete any in-memory opening stashed for `id`. */
-  takeOpening?(id: string): GameOpening | undefined;
+  /** Start launching inside an immediate full-screen table shell; returns true
+   * when the host took over the launch and navigation, false to stay inline. */
+  beginLaunch?(seats: SeatChoice[], requestId: string, server?: string): boolean;
+  /** Navigate to the game; optional one-shot launch handoff stays in memory only. */
+  navigateGame(id: string, opening?: GameOpening, game?: GameRecord): void;
+  /** Consume and immediately delete any in-memory launch handoff stashed for `id`. */
+  takeLaunch?(id: string): StashedLaunch | undefined;
   backHref: string;
   /** Go to `backHref` in place; without it the page loads it. */
   navigateBack?(): void;
