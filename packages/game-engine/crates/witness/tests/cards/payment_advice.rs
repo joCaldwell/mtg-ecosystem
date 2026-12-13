@@ -5,7 +5,7 @@ use mtg_core::mana_advice::{
 };
 use mtg_core::testkit::*;
 use mtg_core::{PlannedMana, staged_payment};
-use mtg_witness::{exec, record, setup};
+use mtg_witness::{check, exec, record, setup};
 
 const BIOMASS_MUTATION: &str = record!("2dbe8aaa-2e34-4552-8da7-cf8ecbbaa7b6");
 const BLOOD_MOON: &str = record!("94fac5fe-97d5-4c12-a80c-8efff9d853ae");
@@ -97,6 +97,18 @@ fn current_quote<'a>(
             | (Reason::SpendMana { source: None }, PayStep::Spend { .. })
     )
     .then_some((cost, pool))
+}
+
+/// Activates the named offered sources in order and reads the next view.
+fn produce(g: &mut Game, mut view: Observation, names: &[&str]) -> Observation {
+    for name in names {
+        let src = source_named(&view, name);
+        let source = source_index(view.decision.as_ref().unwrap(), &src).unwrap();
+        let pay = PayAnswer::activate(source);
+        answer(g, &view, Answer::Pay { pay });
+        view = read(g, view.view.viewer.0);
+    }
+    view
 }
 
 fn activate(g: &mut Game, view: Observation, step: &ActivationAdvice) -> Observation {
@@ -232,18 +244,7 @@ fn payment_advice_plans_blood_moon_restricted_and_privacy() {
     let mut view = read(&mut g, 0);
     source_named(&view, "Lapis Orb of Dragonkind");
     assert_eq!(advice(&g, &view), None);
-    for name in ["Lapis Orb of Dragonkind", "Mountain"] {
-        let src = source_named(&view, name);
-        let source = source_index(view.decision.as_ref().unwrap(), &src).unwrap();
-        answer(
-            &mut g,
-            &view,
-            Answer::Pay {
-                pay: PayAnswer::activate(source),
-            },
-        );
-        view = read(&mut g, 0);
-    }
+    view = produce(&mut g, view, &["Lapis Orb of Dragonkind", "Mountain"]);
     let Some(PaymentAdvice::Answer { answer: fin, .. }) = advice(&g, &view) else {
         panic!()
     };
@@ -270,6 +271,35 @@ fn payment_advice_plans_blood_moon_restricted_and_privacy() {
             .cast_complete
     );
     exec(&mut g, "recover");
+
+    // Auto-pay over floating G (game-server `autopilot::pay`): the run's
+    // Lapis U and Mountain R cover the cost, so it finishes then and spends
+    // them, keeping G; the Lapis scry triggers (CR 106.6).
+    let mut g = setup(
+        &[DRAGON_HATCHLING, LAPIS_ORB],
+        "any; 0H Dragon Hatchling; 0B Lapis Orb of Dragonkind; 0B Mountain; 0B Forest; libs Island*4",
+    );
+    exec(&mut g, "mana 3; cast 0");
+    let pool = |view: &Observation| match &view.decision.as_ref().unwrap().shape {
+        Shape::Pay { cost, pool, .. } => (cost.clone(), pool.clone()),
+        _ => panic!("payment"),
+    };
+    let view = read(&mut g, 0);
+    let (_, kept) = pool(&view);
+    let view = produce(&mut g, view, &["Lapis Orb of Dragonkind", "Mountain"]);
+    let (cost, now) = pool(&view);
+    assert!(now.since(&kept).spend(&cost).is_some());
+    let finish = PayAnswer::Finish {
+        undo_on_failure: true,
+    };
+    answer(&mut g, &view, Answer::Pay { pay: finish });
+    let view = read(&mut g, 0);
+    let (cost, now) = pool(&view);
+    let pay = now.spend_keeping(&cost, &kept).unwrap();
+    answer(&mut g, &view, Answer::Pay { pay });
+    g.req();
+    check(&g, "mana 0=G:1");
+    assert_eq!(super::mana_spent::triggers_from(&g, g.obj(1)), 1);
 
     // Staged Ancient Ziggurat mana pays a creature's pip but nothing of an
     // instant (CR 106.6), and a click on it commits only where it can pay.

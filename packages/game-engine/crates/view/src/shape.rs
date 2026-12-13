@@ -178,16 +178,105 @@ impl ManaPool {
             }
         }
         remaining.retain(|_, amount| *amount > Quantity::zero());
-        Some(if restricted.is_empty() {
-            PayAnswer::Spend {
-                unrestricted: remaining,
+        Some(spend_answer(remaining, restricted))
+    }
+
+    /// The mana in this pool that `before` did not hold, unit by unit.
+    pub fn since(&self, before: &ManaPool) -> ManaPool {
+        let less = |amount: &Quantity, held: Option<&Quantity>| {
+            let mut left = amount.clone();
+            left.subtract(&held.cloned().unwrap_or_default().min(amount.clone()));
+            (left > Quantity::zero()).then_some(left)
+        };
+        ManaPool {
+            unrestricted: (self.unrestricted.iter())
+                .filter_map(|(color, amount)| {
+                    Some((*color, less(amount, before.unrestricted.get(color))?))
+                })
+                .collect(),
+            restricted: (self.restricted.iter())
+                .filter_map(|bucket| {
+                    let held = before.restricted.iter().find(|b| b.key() == bucket.key());
+                    Some(RestrictedMana {
+                        amount: less(&bucket.amount, held.map(|b| &b.amount))?,
+                        ..bucket.clone()
+                    })
+                })
+                .collect(),
+        }
+    }
+
+    /// [`Self::spend`] for a payment that began with `kept` in the pool: the
+    /// mana it produced since pays first, restricted units before the rest,
+    /// so a plan's on-spend mana pays (CR 106.6) and floating mana stays.
+    pub fn spend_keeping(&self, cost: &ManaCost, kept: &ManaPool) -> Option<PayAnswer> {
+        let produced = self.since(kept);
+        let mut units = vec![];
+        for tier in [&produced, &self.since(&produced)] {
+            for bucket in &tier.restricted {
+                let index = self
+                    .restricted
+                    .iter()
+                    .position(|b| b.key() == bucket.key())?;
+                units.push((Some(index), bucket.color, bucket.amount.clone()));
             }
-        } else {
-            PayAnswer::SpendRestricted {
-                unrestricted: remaining,
-                restricted,
+            for color in mtg_contracts::mana_spend::PAYMENT_ORDER {
+                if let Some(amount) = tier.unrestricted.get(&color) {
+                    units.push((None, color, amount.clone()));
+                }
             }
-        })
+        }
+        let mut used = vec![Quantity::zero(); units.len()];
+        let mut take = |color: Option<Color>, need: &mut Quantity| {
+            for ((_, unit, left), used) in units.iter_mut().zip(&mut used) {
+                if color.is_none_or(|color| color == *unit) {
+                    let amount = left.clone().min(need.clone());
+                    left.subtract(&amount);
+                    used.add(&amount);
+                    need.subtract(&amount);
+                }
+            }
+            *need == Quantity::zero()
+        };
+        for color in &cost.colored {
+            if !take(Some(*color), &mut Quantity::from(1)) {
+                return None;
+            }
+        }
+        if !take(None, &mut cost.generic.clone()) {
+            return None;
+        }
+        let mut unrestricted = BTreeMap::<Color, Quantity>::new();
+        let mut restricted = vec![Quantity::zero(); self.restricted.len()];
+        for ((index, color, _), used) in units.iter().zip(used) {
+            match index {
+                Some(index) => restricted[*index].add(&used),
+                None => unrestricted.entry(*color).or_default().add(&used),
+            }
+        }
+        unrestricted.retain(|_, amount| *amount > Quantity::zero());
+        let restricted = (self.restricted.iter().zip(restricted))
+            .filter(|(_, amount)| *amount > Quantity::zero())
+            .map(|(bucket, amount)| RestrictedMana {
+                amount,
+                ..bucket.clone()
+            })
+            .collect();
+        Some(spend_answer(unrestricted, restricted))
+    }
+}
+
+fn spend_answer(
+    unrestricted: BTreeMap<Color, Quantity>,
+    restricted: Vec<RestrictedMana>,
+) -> PayAnswer {
+    if restricted.is_empty() {
+        PayAnswer::Spend { unrestricted }
+    } else {
+        PayAnswer::SpendRestricted {
+            unrestricted,
+            restricted,
+        }
     }
 }
 
