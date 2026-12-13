@@ -614,6 +614,8 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
             && (matches!(
                 txn.underlying_mana_frame(&s.rules.frame)?,
                 Frame::TriggerTargets { .. }
+                    | Frame::TriggerDivide { .. }
+                    | Frame::Divide { .. }
                     | Frame::ChooseModes { .. }
                     | Frame::AdditionalCosts { .. }
                     | Frame::HybridCost { .. }
@@ -639,6 +641,9 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
             && !txn.announced_target_count_valid(program, stack)?
         {
             return Err("snapshot announced target invariant".into());
+        }
+        if !txn.division_valid(program, stack)? {
+            return Err("snapshot division invariant".into());
         }
         if !incomplete_top && !txn.stack_entry_complete(stack) {
             return Err("snapshot completed lower/top cast invariant".into());
@@ -684,6 +689,7 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
         | Frame::AnnounceX { cast }
         | Frame::AnnounceCounterRemoval { cast }
         | Frame::EntityTargets { cast }
+        | Frame::Divide { cast }
         | Frame::Targets { cast }
         | Frame::StackTargets { cast }
         | Frame::PlayerTargets { cast }
@@ -750,6 +756,7 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
                         | Frame::AnnounceX { .. }
                         | Frame::AnnounceCounterRemoval { .. }
                         | Frame::EntityTargets { .. }
+                        | Frame::Divide { .. }
                         | Frame::Targets { .. }
                         | Frame::PlayerTargets { .. }
                         | Frame::StackTargets { .. }

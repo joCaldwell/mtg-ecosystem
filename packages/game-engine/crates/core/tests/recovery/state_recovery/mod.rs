@@ -215,6 +215,7 @@ pub(super) fn kir_check(
         targets,
         event,
         announced_x,
+        divided: false,
         single_cost_object,
         exiles_graveyard_source: false,
         chosen_counter_removal,

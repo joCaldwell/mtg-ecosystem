@@ -7,6 +7,23 @@ use mtg_witness::{check, exec, record, run, setup};
 mod copies;
 mod predefined;
 
+/// CR 111.4, 603.6a, 614.5: both recipes double and the four same-named
+/// entrants trigger Swarmkeeper once, retaining their separate abilities.
+#[test]
+fn simultaneous_token_recipes() {
+    run(
+        &[
+            record!("d1a60f44-7696-49ee-91fb-cab5b3102962"), // Wurmcoil Engine
+            record!("ef08d371-9d6c-4a2d-a444-d475fbf1b633"), // Bestial Menace
+            record!("84dc94b2-95fb-4d53-aaa2-191cb645639f"), // Parallel Lives
+            record!("61f09fcc-11cd-4999-a43a-54488b19861d"), // Cloakwood Swarmkeeper
+        ],
+        "any; 0B Wurmcoil Engine; 0B Parallel Lives; 0B Cloakwood Swarmkeeper; 0H Murder; 0B Swamp*3",
+        "play 3 t=0 pay=4,5,6 prio; pass 8; chk triggers=1; restore; settle",
+        "tok 0:Phyrexian Wurm Token=4; kw T0=deathtouch; kw T1=deathtouch; kw T2=lifelink; kw T3=lifelink; pt T0=3/3; pt T2=3/3; ctr 2:+1=1",
+    );
+}
+
 const RAPACIOUS_DRAGON: &str = record!("0944ec2e-1dd9-459f-8f1d-667242cf52fe");
 const GOBLIN_PIKER: &str = record!("50608184-90d3-43d2-a221-deb186c78323");
 const KRENKO_MOB_BOSS: &str = record!("68418069-f615-40ef-ae0d-764192acae00");
@@ -44,10 +61,7 @@ fn token_creation_treasures_counts_tapped_and_x() {
             g.copiable_definition(g.obj(1)).unwrap(),
             |v| matches!(
                 v,
-                Verb::CreateTokens {
-                    count: Amount::Count { .. },
-                    ..
-                }
+                Verb::CreateTokens { parts, .. } if parts.iter().any(|p| matches!(p.count, Amount::Count { .. }))
             )
         ));
         exec(

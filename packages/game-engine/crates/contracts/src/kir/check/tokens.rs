@@ -28,37 +28,53 @@ impl VerbDesc for Tokens {
             }
             Verb::CreateTokens {
                 controller,
-                count,
-                token,
+                parts,
                 attacking,
                 ..
             } => {
                 walk.attack_entry(attacking.as_ref())?;
-                match token {
-                    TokenSpec::Recipe(recipe) => {
-                        recipe.validate().map_err(KirError::Type)?;
-                        for stat in recipe.power.iter().chain(&recipe.toughness) {
-                            // CR 107.2: an unavailable stat can be zero
-                            // without preventing creation of the token.
-                            walk.partial_operand(|part| part.amount(stat))?;
-                            walk.amount(stat)?;
+                if parts.is_empty()
+                    || (parts.len() > 1
+                        && parts
+                            .iter()
+                            .any(|part| matches!(part.token, TokenSpec::Copy { .. })))
+                {
+                    return Err(KirError::Type(
+                        "token creation needs recipes or a sole copy".into(),
+                    ));
+                }
+                walk.player(controller)?;
+                for TokenPart { count, token } in parts {
+                    walk.amount(count)?;
+                    match token {
+                        TokenSpec::Recipe(recipe) => {
+                            recipe.validate().map_err(KirError::Type)?;
+                            for stat in recipe.power.iter().chain(&recipe.toughness) {
+                                // CR 107.2: an unavailable stat can be zero
+                                // without preventing creation of the token.
+                                walk.partial_operand(|part| part.amount(stat))?;
+                                walk.amount(stat)?;
+                            }
                         }
-                    }
-                    TokenSpec::Copy {
-                        original,
-                        exceptions,
-                    } => {
-                        walk.expect(original, &[RefKind::Object, RefKind::Pool], "copy original")?;
-                        // CR 707.9b: each exception changes a characteristic
-                        // the token keeps; "this ability" (CR 707.9a) is a
-                        // resolving copy's alone.
-                        if !exceptions.iter().all(CopyException::valid_change) {
-                            return Err(KirError::Type("token copy exception".into()));
+                        TokenSpec::Copy {
+                            original,
+                            exceptions,
+                        } => {
+                            walk.expect(
+                                original,
+                                &[RefKind::Object, RefKind::Pool],
+                                "copy original",
+                            )?;
+                            // CR 707.9b: each exception changes a characteristic
+                            // the token keeps; "this ability" (CR 707.9a) is a
+                            // resolving copy's alone.
+                            if !exceptions.iter().all(CopyException::valid_change) {
+                                return Err(KirError::Type("token copy exception".into()));
+                            }
                         }
                     }
                 }
-                walk.player(controller)?;
-                walk.amount(count)
+                Ok(())
             }
             _ => foreign(verb),
         }
@@ -76,13 +92,20 @@ impl VerbDesc for Tokens {
         match operands {
             Evaluated::Tokens {
                 controller,
-                count,
-                token,
+                parts,
                 attacking,
                 ..
             } => {
                 walk.audit_attack_entry(attacking)?;
-                walk.audit_evaluated_tokens(controller, count, token, attacking.is_none())
+                parts.iter().try_fold(Tiers::ALL, |tiers, part| {
+                    walk.audit_quantity(&part.count)?;
+                    Ok(tiers.meet(walk.audit_evaluated_tokens(
+                        controller,
+                        &part.count,
+                        &part.token,
+                        attacking.is_none(),
+                    )?))
+                })
             }
             // CR 707.12: the cards an earlier exile of this instruction
             // moved, or the source's linked exile, a fixed number of times.
@@ -107,10 +130,7 @@ impl VerbDesc for Tokens {
             // durable provenance is the `Copy` recipe in the source's
             // program (core `validate_tokens_state`), wherever the step is
             // nested.
-            Verb::CreateTokens {
-                token: TokenSpec::Copy { .. },
-                ..
-            } => Ok(()),
+            Verb::CreateTokens { parts, .. } if TokenPart::sole_copy(parts).is_some() => Ok(()),
             Verb::CreateTokens { .. } => walk.nested_durable(verb, false),
             _ => nested_default(verb),
         }
@@ -118,7 +138,11 @@ impl VerbDesc for Tokens {
 
     fn capabilities(&self, verb: &Verb, out: &mut BTreeSet<Capability>) {
         match verb {
-            Verb::CreateTokens { token, .. } => capabilities(token, out),
+            Verb::CreateTokens { parts, .. } => {
+                for part in parts {
+                    capabilities(&part.token, out);
+                }
+            }
             Verb::CopyCard { .. } => {}
             _ => foreign(verb),
         }
@@ -187,10 +211,10 @@ impl Walk<'_, '_> {
     /// an announced player target (CR 111.2: its owner and controller; an
     /// illegal target creates nothing, CR 608.2b), or the current or
     /// last-known controller of an announced permanent target or of the
-    /// event's object (CR 608.2h) creates tokens of one exact recipe.
+    /// event's object (CR 608.2h) creates this part's tokens.
     /// CR 107.3, 608.2h: the count is a positive fixed number or a quantity
     /// the shared evaluator reads once as the step is performed
-    /// (`audit_evaluated` has checked it); zero creates nothing. A computed
+    /// and zero creates nothing. A computed
     /// power or toughness audits as the same kind of quantity.
     /// CR 111.3, 602.2, 603.1, 605.3: a recipe's mana, activated and
     /// triggered abilities check as the same abilities printed on a
@@ -397,11 +421,10 @@ pub(crate) fn copy_capabilities(
     out: &mut BTreeSet<Capability>,
 ) {
     visit_verbs(node, &mut |verb| {
-        let Verb::CreateTokens {
-            token: TokenSpec::Copy { original, .. },
-            ..
-        } = verb
-        else {
+        let Verb::CreateTokens { parts, .. } = verb else {
+            return;
+        };
+        let Some(TokenSpec::Copy { original, .. }) = TokenPart::sole_copy(parts) else {
             return;
         };
         let domain = match original {

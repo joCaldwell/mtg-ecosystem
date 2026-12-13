@@ -150,8 +150,10 @@ pub(super) fn once(cx: &mut StepCx<'_>, action: ast::EffectVariant52Action) -> k
     match action {
         Action::Investigate => kir::Node::Do(Verb::CreateTokens {
             controller: player,
-            count: Amount::fixed(1),
-            token: kir::TokenSpec::Recipe(PredefinedToken::Clue.recipe().clone()),
+            parts: vec![kir::TokenPart {
+                count: Amount::fixed(1),
+                token: kir::TokenSpec::Recipe(PredefinedToken::Clue.recipe().clone()),
+            }],
             tapped: false,
             attacking: None,
         }),
@@ -177,11 +179,13 @@ pub(super) fn once(cx: &mut StepCx<'_>, action: ast::EffectVariant52Action) -> k
                 },
                 body: Box::new(kir::Node::Do(Verb::CreateTokens {
                     controller: player,
-                    count: Amount::fixed(1),
-                    token: kir::TokenSpec::Copy {
-                        original: kir::Ref::BoundVar { id: chosen.id() },
-                        exceptions: vec![],
-                    },
+                    parts: vec![kir::TokenPart {
+                        count: Amount::fixed(1),
+                        token: kir::TokenSpec::Copy {
+                            original: kir::Ref::BoundVar { id: chosen.id() },
+                            exceptions: vec![],
+                        },
+                    }],
                     tapped: false,
                     attacking: None,
                 })),

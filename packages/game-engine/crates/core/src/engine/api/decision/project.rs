@@ -72,6 +72,7 @@ fn viewer_reason(
     };
     Ok(match reason {
         Reason::Priority => Reason::Priority,
+        Reason::Divide => Reason::Divide,
         Reason::Targets { specs } => Reason::Targets { specs },
         Reason::Mana { source } => Reason::Mana {
             source: current(source)?,

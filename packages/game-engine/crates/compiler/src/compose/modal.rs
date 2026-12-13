@@ -297,31 +297,34 @@ fn declaration(
     };
     for (mask, indexes) in modal.announced_choices() {
         let chosen = || indexes.iter().map(|&index| &modes[index]);
-        let selection =
-            if declared.repeat || chosen().filter(|mode| !mode.targets.is_empty()).count() > 1 {
-                if chosen().any(|mode| {
-                    mode.has_optional_targets()
-                        || mode.target_group().is_some()
-                        || mode.variable_target_count().is_some()
-                }) {
-                    return Err(unsupported_modal("mixed_target_groups"));
+        let selection = if declared.repeat
+            || chosen().filter(|mode| !mode.targets.is_empty()).count() > 1
+        {
+            if chosen().any(|mode| {
+                mode.has_optional_targets()
+                    || mode.target_group().is_some()
+                    || mode.variable_target_count().is_some()
+            }) {
+                return Err(unsupported_modal("mixed_target_groups"));
+            }
+            combine(&indexes, &declared)?
+        } else {
+            let mut selection = SpellProgram::instructions(timing);
+            for mode in chosen() {
+                // CR 601.2c: a per-player occurrence is not combined with modes.
+                if mode.per_player_targets().is_some() {
+                    return Err(unsupported_modal("per_player_targets"));
                 }
-                combine(&indexes, &declared)?
-            } else {
-                let mut selection = SpellProgram::instructions(timing);
-                for mode in chosen() {
-                    // CR 601.2c: a per-player occurrence is not combined with modes.
-                    if mode.per_player_targets().is_some() {
-                        return Err(unsupported_modal("per_player_targets"));
-                    }
-                    selection.targets.extend_from_slice(&mode.targets);
-                    selection.instructions.extend_from_slice(&mode.instructions);
-                    selection.variable_target_count = selection
-                        .variable_target_count
-                        .or_else(|| mode.variable_target_count.clone());
-                }
-                selection
-            };
+                selection.targets.extend_from_slice(&mode.targets);
+                selection.instructions.extend_from_slice(&mode.instructions);
+                selection.variable_target_count = selection
+                    .variable_target_count
+                    .or_else(|| mode.variable_target_count.clone());
+                // CR 601.2d: the one targeted mode keeps its division.
+                selection.division = selection.division.take().or_else(|| mode.division.clone());
+            }
+            selection
+        };
         modal.selections.insert(mask, selection);
     }
     Ok(modal)

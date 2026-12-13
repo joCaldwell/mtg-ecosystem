@@ -74,6 +74,7 @@ impl Driver {
                 resolution: SpellResolution::Instructions,
                 functioning_zone: FunctioningZone::Stack,
                 variable_target_count: None,
+                division: None,
                 targets: vec![TargetSpec {
                     slot: 0,
                     selection_id: "line:0:1".into(),

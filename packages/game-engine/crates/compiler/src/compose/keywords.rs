@@ -949,13 +949,15 @@ pub(super) fn token_equipment(
         Node::Seq(vec![
             Node::Do(Verb::CreateTokens {
                 controller: PlayerExpr::you(Context::Triggered),
-                count: kir::Amount::fixed(1),
-                token: kir::TokenSpec::Recipe(TokenRecipe::creature(
-                    colors,
-                    subtypes.into_iter().map(str::to_owned).collect(),
-                    Quantity::from(size),
-                    Quantity::from(size),
-                )),
+                parts: vec![kir::TokenPart {
+                    count: kir::Amount::fixed(1),
+                    token: kir::TokenSpec::Recipe(TokenRecipe::creature(
+                        colors,
+                        subtypes.into_iter().map(str::to_owned).collect(),
+                        Quantity::from(size),
+                        Quantity::from(size),
+                    )),
+                }],
                 tapped: false,
                 attacking: None,
             }),
@@ -2780,11 +2782,13 @@ fn source_copy(
 ) -> kir::Node {
     kir::Node::Do(Verb::CreateTokens {
         controller: PlayerExpr::you(context),
-        count,
-        token: kir::TokenSpec::Copy {
-            original: Ref::Source,
-            exceptions: vec![],
-        },
+        parts: vec![kir::TokenPart {
+            count,
+            token: kir::TokenSpec::Copy {
+                original: Ref::Source,
+                exceptions: vec![],
+            },
+        }],
         tapped,
         attacking,
     })
@@ -3118,19 +3122,21 @@ pub(super) fn triggered(
             program.instructions.push(kernel(
                 Node::Do(Verb::CreateTokens {
                     controller: PlayerExpr::you(Context::Triggered),
-                    count: kir::Amount::fixed(i64::from(n)),
-                    token: kir::TokenSpec::Recipe(TokenRecipe {
-                        abilities: PrintedAbilities {
-                            keywords: vec![KeywordAbility::Flying],
-                            ..PrintedAbilities::default()
-                        },
-                        ..TokenRecipe::creature(
-                            vec![Color::W, Color::B],
-                            vec!["Spirit".into()],
-                            Quantity::from(1),
-                            Quantity::from(1),
-                        )
-                    }),
+                    parts: vec![kir::TokenPart {
+                        count: kir::Amount::fixed(i64::from(n)),
+                        token: kir::TokenSpec::Recipe(TokenRecipe {
+                            abilities: PrintedAbilities {
+                                keywords: vec![KeywordAbility::Flying],
+                                ..PrintedAbilities::default()
+                            },
+                            ..TokenRecipe::creature(
+                                vec![Color::W, Color::B],
+                                vec!["Spirit".into()],
+                                Quantity::from(1),
+                                Quantity::from(1),
+                            )
+                        }),
+                    }],
                     tapped: false,
                     attacking: None,
                 }),
