@@ -156,7 +156,7 @@
   display: flex;
   align-items: center;
   gap: .5rem;
-  inline-size: 14rem;
+  inline-size: 11rem;
   block-size: 28px;
   padding-inline: .625rem;
   border-radius: 7px;
@@ -167,8 +167,11 @@
 .find input { flex: 1; min-inline-size: 0; padding: 0; border: 0; background: none; color: var(--game-text); font: inherit; outline: none; }
 .find input::placeholder { color: var(--game-faint); }
 .find input::-webkit-search-cancel-button { display: none; }
-.chips { display: flex; gap: .25rem; overflow: hidden; }
+/* Whole chips scroll sideways when the header is narrow; none is cut through. */
+.chips { display: flex; flex: 0 1 auto; gap: .25rem; min-inline-size: 0; overflow-x: auto; scrollbar-width: none; }
 .chip {
+  flex: none;
+  white-space: nowrap;
   display: inline-flex;
   align-items: center;
   gap: .375rem;
