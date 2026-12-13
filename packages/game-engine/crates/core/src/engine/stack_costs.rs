@@ -736,10 +736,11 @@ fn activated_announcement(txn: &mut RulesTxn, cast: Casting) -> Result<(), Strin
     let entry = txn.top()?;
     txn.rules_mut().frame = if activated.modal.is_some() && entry.mode_mask.is_none() {
         Frame::ChooseModes { cast }
+    } else if activated.x_mana > 0 && entry.x.is_none() {
+        // CR 601.2b, 602.2b: X before the hybrid symbols' payments.
+        Frame::AnnounceX { cast }
     } else if !activated.hybrid_mana.is_empty() && entry.hybrid_colors.is_empty() {
         Frame::HybridCost { cast }
-    } else if activated.x_mana > 0 && entry.x.is_none() {
-        Frame::AnnounceX { cast }
     } else if activated.cost.chosen_counter_removal().is_some() && entry.counter_removal.is_none() {
         Frame::AnnounceCounterRemoval { cast }
     } else if !txn.program_for(entry)?.targets.is_empty() {

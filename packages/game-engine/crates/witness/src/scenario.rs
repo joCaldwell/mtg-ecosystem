@@ -32,7 +32,7 @@
 //!   `cost=<G>[+<C,C>]`, `paid=<G>[+<C,C>|-]`, `reason=[<s>:]<Reason>`, `offer_objs=<c1,c2|->`,
 //!   `offer_count=<N>`, `offer_cost=<id>[=<G>[+<C,C>]]`, `offer_slot <i>=<min>..<max>`,
 //!   `has_offer=<cand>`, `no_offer=<cand>`, `private <s>=<N>`, `shuffles <s>=<N>`
-use mtg_contracts::{CardFace, Color, HybridPayment, KeywordAbility, Quantity, kir::CounterKind};
+use mtg_contracts::{CardFace, Color, HybridOutcome, HybridPayment, KeywordAbility, Quantity, kir::CounterKind};
 use mtg_core::testkit::*;
 use std::collections::BTreeMap;
 
@@ -143,6 +143,15 @@ pub fn setup(cards: &[&str], board: &str) -> Game {
 
 /// Execute a `;`-separated command script against `g`.
 #[track_caller]
+/// The cost-outcome candidate announcing one choice per hybrid symbol totals.
+pub fn outcome<S: Space>(payments: &[HybridPayment]) -> Candidate<S> {
+    let o = HybridOutcome::of(payments.to_vec());
+    Candidate::CostOutcome {
+        cost: o.cost,
+        life: o.life,
+    }
+}
+
 pub fn exec(g: &mut Game, script: &str) {
     for raw in parts(script) {
         run_cmd(g, raw);
@@ -748,17 +757,19 @@ fn run_cmd(g: &mut Game, raw: &str) {
         }
         "hyb" => {
             let d = next_checked(g);
-            let picks: Vec<Vec<u32>> = items(rest)
-                .map(|tok| {
-                    let payment = match tok {
+            let outcome = HybridOutcome::of(
+                items(rest)
+                    .map(|tok| match tok {
                         "life" | "P" => HybridPayment::PayTwoLife,
                         "2" => HybridPayment::PayTwoGeneric,
                         c => HybridPayment::Mana(parse_color(c)),
-                    };
-                    vec![d.index(&Candidate::HybridPayment { payment }).unwrap()]
-                })
-                .collect();
-            g.reply(&d, Answer::Pick { picks });
+                    })
+                    .collect(),
+            );
+            let pick = d.candidates.iter().position(|c| {
+                matches!(c, Candidate::CostOutcome { cost, life } if outcome.announces(cost, life))
+            });
+            g.reply(&d, Answer::Pick { picks: vec![vec![pick.unwrap() as u32]] });
         }
         // `div T,T,..` divides among targets (CR 601.2d).
         "col" | "cols" | "div" => {

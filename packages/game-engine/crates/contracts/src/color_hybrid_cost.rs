@@ -58,6 +58,89 @@ pub struct ColorHybridSymbol {
     pub colors: [HybridPayment; 2],
 }
 
+/// CR 601.2b: one announcement of a cost's hybrid and Phyrexian symbols:
+/// the mana and life it adds, and a per-symbol choice that announces it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HybridOutcome {
+    pub payments: Vec<HybridPayment>,
+    pub cost: ManaCost,
+    pub life: Quantity,
+}
+
+impl HybridOutcome {
+    /// The total that announcing `payments`, one per symbol, adds.
+    pub fn of(payments: Vec<HybridPayment>) -> Self {
+        let mut cost = ManaCost {
+            generic: Quantity::zero(),
+            colored: vec![],
+        };
+        for payment in &payments {
+            payment.add_to(&mut cost);
+        }
+        let lives = payments.iter().filter(|p| **p == HybridPayment::PayTwoLife);
+        let life = Quantity::from(2 * lives.count() as i64);
+        Self {
+            payments,
+            cost,
+            life,
+        }
+    }
+
+    /// Whether this is the announcement of `cost` and `life`, in any pip order.
+    pub fn announces(&self, cost: &ManaCost, life: &Quantity) -> bool {
+        let sorted = |c: &ManaCost| {
+            let mut pips = c.colored.clone();
+            pips.sort_unstable();
+            pips
+        };
+        &self.life == life && self.cost.generic == cost.generic && sorted(&self.cost) == sorted(cost)
+    }
+}
+
+impl ColorHybridSymbol {
+    /// The most distinct announcements one cost may offer (printed costs
+    /// reach 32).
+    pub const MAX_OUTCOMES: usize = 64;
+}
+
+/// CR 601.2b, 107.4e-f: the distinct nonhybrid-equivalent announcements of
+/// `symbols`, each printed symbol's first half first. A player announces
+/// only the total, so copies of one symbol give counts, not orders, and
+/// within a copy group the earlier symbols take the earlier half.
+pub fn hybrid_outcomes(symbols: &[ColorHybridSymbol]) -> Result<Vec<HybridOutcome>, String> {
+    let mut groups: Vec<(ColorHybridSymbol, Vec<usize>)> = vec![];
+    for (index, symbol) in symbols.iter().enumerate() {
+        match groups.iter_mut().find(|(s, _)| s == symbol) {
+            Some((_, members)) => members.push(index),
+            None => groups.push((*symbol, vec![index])),
+        }
+    }
+    let mut counts = vec![0usize; groups.len()];
+    let mut outcomes: Vec<HybridOutcome> = vec![];
+    loop {
+        let mut payments = vec![HybridPayment::PayTwoLife; symbols.len()];
+        for ((symbol, members), first) in groups.iter().zip(&counts) {
+            for (at, index) in members.iter().enumerate() {
+                // `first` counts the symbols taking the second half.
+                payments[*index] = symbol.colors[usize::from(at >= members.len() - first)];
+            }
+        }
+        let outcome = HybridOutcome::of(payments);
+        if outcomes.iter().all(|o| !o.announces(&outcome.cost, &outcome.life)) {
+            outcomes.push(outcome);
+        }
+        if outcomes.len() > ColorHybridSymbol::MAX_OUTCOMES {
+            return Err("too many hybrid announcements".into());
+        }
+        // The next count vector, last group fastest.
+        let Some(group) = (0..groups.len()).rev().find(|g| counts[*g] < groups[*g].1.len()) else {
+            return Ok(outcomes);
+        };
+        counts[group] += 1;
+        counts[group + 1..].fill(0);
+    }
+}
+
 pub fn color_hybrid_cost(text: &str) -> Option<(ManaCost, Vec<ColorHybridSymbol>)> {
     ordinary_cost(text).filter(|(_, hybrid)| !hybrid.is_empty())
 }

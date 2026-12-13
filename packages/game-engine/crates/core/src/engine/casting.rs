@@ -1447,9 +1447,7 @@ fn spell_announcement_frame(txn: &mut RulesTxn, cast: Casting) -> Result<Frame, 
     if modes_pending {
         return Ok(Frame::ChooseModes { cast });
     }
-    if !definition.characteristics.hybrid_mana.is_empty() && stack.hybrid_colors.is_empty() {
-        return Ok(Frame::HybridCost { cast });
-    }
+    // CR 601.2b: X is announced before the hybrid symbols' payments.
     if definition.cost_announces_x() && stack.x.is_none() {
         if stack.play_cost.is_printed() || !definition.announces_x() {
             return Ok(Frame::AnnounceX { cast });
@@ -1462,6 +1460,9 @@ fn spell_announcement_frame(txn: &mut RulesTxn, cast: Casting) -> Result<Frame, 
             .ok_or("missing announced spell")?
             .x = Some(Quantity::zero());
         return txn.spell_announcement_frame(cast);
+    }
+    if !definition.characteristics.hybrid_mana.is_empty() && stack.hybrid_colors.is_empty() {
+        return Ok(Frame::HybridCost { cast });
     }
     let program = txn.program_for(stack)?;
     if program.targets.is_empty() {

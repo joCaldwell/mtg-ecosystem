@@ -287,14 +287,7 @@ fn x_hybrid_and_sacrifice_cost_invariants() {
     exec(&mut g, "cast 0");
     assert_eq!(
         g.expect_decision(0, Reason::ManaCostChoices).candidates,
-        vec![
-            Candidate::HybridPayment {
-                payment: HybridPayment::Mana(Color::R)
-            },
-            Candidate::HybridPayment {
-                payment: HybridPayment::Mana(Color::W)
-            },
-        ]
+        [Color::R, Color::W].map(|c| mtg_witness::outcome(&[HybridPayment::Mana(c)]))
     );
     exec(&mut g, "hyb W; pay 1; settle");
     check(&g, "zone 0=B");

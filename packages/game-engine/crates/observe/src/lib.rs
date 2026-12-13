@@ -6,7 +6,7 @@
 pub mod action;
 pub mod catalog;
 mod funding;
-use mtg_contracts::{Catalog, Color, HybridPayment, Quantity};
+use mtg_contracts::{Catalog, Color, Quantity};
 use mtg_view::*;
 use std::collections::HashMap;
 
@@ -473,16 +473,13 @@ pub fn encode(
             Candidate::AdditionalCost { mana, .. } => {
                 (6, -1, -1, int(&mana.generic), mana.colored.len() as i32)
             }
-            Candidate::HybridPayment { payment } => (
+            // Colored pips as base-8 counts by color; generic and life packed.
+            Candidate::CostOutcome { cost, life } => (
                 7,
                 -1,
                 -1,
-                match payment {
-                    HybridPayment::Mana(c) => color(*c) as i32,
-                    HybridPayment::PayTwoLife => 6,
-                    HybridPayment::PayTwoGeneric => 7,
-                },
-                0,
+                cost.colored.iter().map(|c| 8_i32.pow(color(*c) as u32)).sum(),
+                int(&cost.generic) + 16 * int(life),
             ),
             Candidate::Flag { flag } => (8, -1, -1, *flag as i32, 0),
             Candidate::Modes { chosen_modes, .. } => (14, -1, -1, packed_modes(chosen_modes), 0),

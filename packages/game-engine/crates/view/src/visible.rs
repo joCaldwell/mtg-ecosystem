@@ -839,7 +839,7 @@ pub struct Observation {
     pub decision: Option<Decision<Viewer>>,
 }
 
-fn quantity_is_zero(value: &Quantity) -> bool {
+pub(crate) fn quantity_is_zero(value: &Quantity) -> bool {
     *value == Quantity::zero()
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]

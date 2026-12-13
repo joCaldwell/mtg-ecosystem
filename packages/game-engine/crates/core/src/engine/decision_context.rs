@@ -997,12 +997,7 @@ fn candidate_label(
             source = additional_cost_source(txn, viewer, candidate);
             source.as_ref().map_or_else(
                 || {
-                    let generic =
-                        (mana.generic != Quantity::zero()).then(|| format!("{{{}}}", mana.generic));
-                    let symbols: String = generic
-                        .into_iter()
-                        .chain(mana.colored.iter().map(|color| format!("{{{color:?}}}")))
-                        .collect();
+                    let symbols = mana_symbols(mana);
                     format!(
                         "Pay an additional {}",
                         if symbols.is_empty() { "{0}" } else { &symbols }
@@ -1012,11 +1007,14 @@ fn candidate_label(
             )
         }
         Candidate::Modes { labels, .. } => labels.join(" / "),
-        Candidate::HybridPayment { payment } => match payment {
-            HybridPayment::Mana(color) => format!("{{{color:?}}}"),
-            HybridPayment::PayTwoLife => "Pay 2 life".into(),
-            HybridPayment::PayTwoGeneric => "{2}".into(),
-        },
+        Candidate::CostOutcome { cost, life } => {
+            let symbols = mana_symbols(cost);
+            match (symbols.is_empty(), *life == Quantity::zero()) {
+                (_, true) => symbols,
+                (true, false) => format!("Pay {life} life"),
+                (false, false) => format!("{symbols}, pay {life} life"),
+            }
+        }
         Candidate::Flag { flag } => match flag {
             Flag::Accept => "Accept",
             Flag::Decline => "Decline",
@@ -1242,4 +1240,13 @@ fn effect_decision_context(
         instruction: Some(DecisionInstruction { source_block, text }),
         candidates: vec![],
     })
+}
+
+/// Printed symbol text for a mana cost, generic first; empty for no mana.
+fn mana_symbols(mana: &ManaCost) -> String {
+    let generic = (mana.generic != Quantity::zero()).then(|| format!("{{{}}}", mana.generic));
+    generic
+        .into_iter()
+        .chain(mana.colored.iter().map(|color| format!("{{{color:?}}}")))
+        .collect()
 }

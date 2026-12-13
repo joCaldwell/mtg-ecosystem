@@ -1,7 +1,7 @@
 //! The same ordered decision in rules identity space and in one seat's
 //! permitted identity space. Only the latter is exported to the host schema.
 use super::*;
-use mtg_contracts::{CardFace, Color, HybridPayment, ManaCost, Quantity, TargetSpec};
+use mtg_contracts::{CardFace, Color, ManaCost, Quantity, TargetSpec};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::fmt::Debug;
@@ -52,6 +52,10 @@ pub struct Decision<S: Space> {
     /// stack, or a mana ability activated, and can still be reversed (CR 734.1).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub cancel: bool,
+    /// `Answer::Back` is legal: the spell or ability's hybrid announcement
+    /// may be made again; nothing has been chosen or paid since (CR 601.2b).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub back: bool,
     /// Presentation only. Never removes an announcement or changes a legal answer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mana_hint: Option<ManaHint>,
@@ -61,6 +65,14 @@ pub struct Decision<S: Space> {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ManaHint {
     ShortCasts { candidates: Vec<u32> },
+    /// A cost announcement's outcomes by candidate index: `short` provably
+    /// can't be paid; `only`, the one outcome left, pays no life and may be
+    /// announced by the host, after which `Answer::Back` is offered.
+    CostOutcomes {
+        short: Vec<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        only: Option<u32>,
+    },
     Insufficient,
     Convoke,
     Improvise,
@@ -68,11 +80,14 @@ pub enum ManaHint {
 }
 
 impl<S: Space> Decision<S> {
-    /// The shape's structural check, plus `Answer::Cancel` where offered.
+    /// The shape's structural check, plus `Answer::Cancel` and
+    /// `Answer::Back` where offered.
     pub fn check(&self, answer: &Answer) -> Result<(), String> {
         match answer {
             Answer::Cancel if self.cancel => Ok(()),
             Answer::Cancel => Err("cancel not offered".into()),
+            Answer::Back if self.back => Ok(()),
+            Answer::Back => Err("back not offered".into()),
             _ => self.shape.check(answer),
         }
     }
@@ -146,8 +161,12 @@ pub enum Candidate<S: Space> {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         chosen_modes: Vec<u8>,
     },
-    HybridPayment {
-        payment: HybridPayment,
+    /// CR 601.2b, 107.4e-f: one announcement of the hybrid and Phyrexian
+    /// symbols: the mana they add and the life they pay.
+    CostOutcome {
+        cost: ManaCost,
+        #[serde(default, skip_serializing_if = "crate::visible::quantity_is_zero")]
+        life: Quantity,
     },
     Flag {
         flag: Flag,

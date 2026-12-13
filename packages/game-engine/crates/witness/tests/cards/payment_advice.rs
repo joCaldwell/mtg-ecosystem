@@ -159,7 +159,7 @@ fn payment_advice_plans_blood_moon_restricted_and_privacy() {
     );
     let prio = read(&mut g, 0);
     assert_eq!(advice(&g, &prio), None);
-    exec(&mut g, "cast 0; hyb G,U; x 4");
+    exec(&mut g, "cast 0; x 4; hyb G,U");
     let mut view = read(&mut g, 0);
     let Some(PaymentAdvice::Plan { stack, activations }) = advice(&g, &view) else {
         panic!("expected plan")
@@ -228,7 +228,7 @@ fn payment_advice_plans_blood_moon_restricted_and_privacy() {
         &[BIOMASS_MUTATION, BLOOD_MOON],
         "any; empty; 0H Biomass Mutation; 0B Crumbling Necropolis; 0B Forest; 0B Island; 1B Blood Moon",
     );
-    exec(&mut g, "cast 0; hyb G,U; x 1");
+    exec(&mut g, "cast 0; x 1; hyb G,U");
     let view = read(&mut g, 0);
     source_named(&view, "Crumbling Necropolis");
     assert_eq!(advice(&g, &view), None);
@@ -359,7 +359,7 @@ fn payment_advice_plans_blood_moon_restricted_and_privacy() {
                 if hand { "Sol Ring" } else { "Swamp" },
             ),
         );
-        exec(&mut g, "cast_down 0; pay 2,3,4; settle_stack; pass; cast 5; hyb G,U; x 0");
+        exec(&mut g, "cast_down 0; pay 2,3,4; settle_stack; pass; cast 5; x 0; hyb G,U");
         let view = read(&mut g, 1);
         let before = g.snapshot().unwrap();
         let Some(PaymentAdvice::Plan { stack, activations }) = advice(&g, &view) else { panic!() };

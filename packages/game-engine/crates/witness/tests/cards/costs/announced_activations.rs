@@ -1,32 +1,17 @@
 //! CR 107.3a, 107.4e–f, 119.4, 601.2b/f–h, 602.2b: activated abilities announcing hybrid, Phyrexian, and X mana.
 use mtg_contracts::ColorHybridSymbol;
 use mtg_core::testkit::*;
-use mtg_witness::{exec, record, setup};
+use mtg_witness::{exec, outcome, record, setup};
 
 const AZORIUS_LOCKET: &str = record!("ca13dda2-fbb0-4b6b-9126-3c8df04dee2b");
 const KESSIG_WOLF_RUN: &str = record!("c6911265-54ef-4c16-bcf2-1ffb24b7d426");
 const INSATIABLE_SOULEATER: &str = record!("f81c0ddc-cd3c-42c0-a7d9-0057b69a5df1");
 const SILKLASH_SPIDER: &str = record!("2d0c73da-ed8c-44fc-abd9-7c344b1f890d");
 
-fn hybrid(p: HybridPayment) -> Candidate<Rules> {
-    Candidate::HybridPayment { payment: p }
-}
-
-fn announce(g: &mut Game, want_cands: &[HybridPayment], picks: &[HybridPayment]) {
+fn announce(g: &mut Game, outcomes: usize, picks: &[HybridPayment]) {
     let d = g.expect_decision(0, Reason::ManaCostChoices);
-    assert_eq!(
-        d.candidates,
-        want_cands.iter().map(|&p| hybrid(p)).collect::<Vec<_>>()
-    );
-    let Shape::Pick { slots, .. } = &d.shape else {
-        panic!("pick")
-    };
-    assert_eq!(slots.len(), picks.len());
-    let picks = picks
-        .iter()
-        .map(|&p| vec![d.index(&hybrid(p)).unwrap()])
-        .collect();
-    g.reply(&d, Answer::Pick { picks });
+    assert_eq!(d.candidates.len(), outcomes);
+    g.reply(&d, d.pick_one(&outcome(picks)).unwrap());
 }
 
 fn develop(g: &mut Game) -> (Vec<Candidate<Rules>>, Option<Quantity>) {
@@ -72,7 +57,7 @@ fn hybrid_x_and_phyrexian_activated_announcements() {
     exec(&mut g, "act 0; req; chk cost=0");
     announce(
         &mut g,
-        &[Mana(Color::W), Mana(Color::U)],
+        5,
         &[
             Mana(Color::W),
             Mana(Color::U),
@@ -117,7 +102,7 @@ fn hybrid_x_and_phyrexian_activated_announcements() {
             ),
         );
         exec(&mut g, "act 0");
-        announce(&mut g, &[Mana(Color::G), PayTwoLife], &[pay]);
+        announce(&mut g, 2, &[pay]);
         if pay != PayTwoLife {
             exec(&mut g, "pay 1");
         }
@@ -169,6 +154,6 @@ fn simulator_develop_announces_x_and_hybrid_phyrexian_activations() {
         .libraries("Island", 4)
         .game(TraceMode::Detailed);
     let (hyb, x) = develop(&mut g);
-    assert!(x == Some(2.into()) && hyb == [hybrid(HybridPayment::PayTwoLife)]);
+    assert!(x == Some(2.into()) && hyb == [outcome(&[HybridPayment::PayTwoLife])]);
     exec(&mut g, "chk life 0=38; settle; recover; chk zone 3=G1");
 }

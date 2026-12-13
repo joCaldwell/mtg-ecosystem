@@ -282,6 +282,17 @@ impl RulesTxn {
         construct_spell_cost(self, source, from, x, choices, hybrid, lock)
     }
 
+    /// CR 601.2b, 601.2f: the total `entry` would lock at with `hybrid`
+    /// announced and no targets yet, and whether its targets could lower it.
+    #[inline]
+    pub(in crate::engine) fn hybrid_quote(
+        &self,
+        entry: &StackInstance,
+        hybrid: &[HybridPayment],
+    ) -> Result<(ManaCost, bool), String> {
+        hybrid_quote(self, entry, hybrid)
+    }
+
     #[inline]
     pub(super) fn lock_spell_cost(&mut self) -> Result<(), String> {
         lock_spell_cost(self)
@@ -605,6 +616,22 @@ fn construct_spell_cost(
     apply_static_cost_changes(&mut cost, &lock.static_changes)?;
     Ok(cost)
 }
+fn hybrid_quote(
+    txn: &RulesTxn,
+    entry: &StackInstance,
+    hybrid: &[HybridPayment],
+) -> Result<(ManaCost, bool), String> {
+    if !entry.kind.is_spell() {
+        let cost = txn
+            .entry_activated(entry)?
+            .announced_cost(hybrid, entry.x.as_ref());
+        return Ok((locked_activation_total(cost, entry.cost_lock.as_ref())?, false));
+    }
+    let mut quoted = entry.clone();
+    quoted.hybrid_colors = hybrid.to_vec();
+    let reducible = txn.cost_reduced_by_targets(entry.source_id()?, entry.controller)?;
+    Ok((spell_lock_at(txn, &quoted, 0)?.1, reducible))
+}
 fn lock_spell_cost(txn: &mut RulesTxn) -> Result<(), String> {
     let entry = txn.top()?;
     if !entry.kind.is_spell() {
@@ -706,9 +733,9 @@ fn validate_cost_lock(txn: &RulesTxn, entry: &StackInstance) -> Result<(), Strin
     let needs_choice = !symbols.is_empty();
     let frame = txn.underlying_mana_frame(&txn.state.rules.frame)?;
     let choosing = matches!(frame, Frame::HybridCost {cast} if cast.stack_id==entry.id);
-    // CR 601.2b: optional additional costs are declared before hybrid
-    // symbols, so the symbols stay unchosen through that stage.
-    let declaring = matches!(frame, Frame::ChooseModes {cast} | Frame::AdditionalCosts {cast} if cast.stack_id==entry.id);
+    // CR 601.2b: modes, optional additional costs and X are announced
+    // before hybrid symbols, so the symbols stay unchosen through them.
+    let declaring = matches!(frame, Frame::ChooseModes {cast} | Frame::AdditionalCosts {cast} | Frame::AnnounceX {cast} if cast.stack_id==entry.id);
     // A game can end (CR 104.2a) while a spell is still being announced;
     // its unpaid entry then keeps whatever it had announced.
     let unfinished =
