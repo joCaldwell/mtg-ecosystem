@@ -1454,7 +1454,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 .map(drop),
             PlayerExpr::ControllerOf {
                 object: Ref::Captured,
-            } if self.captured_facts.is_some() => Ok(()),
+            } if self.captured_facts == Some(true) => Ok(()),
             PlayerExpr::ControllerOf { object } => self
                 .expect(
                     object,
