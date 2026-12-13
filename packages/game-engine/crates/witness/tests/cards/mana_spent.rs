@@ -42,7 +42,8 @@ fn spend_restricted(g: &mut Game, unrestricted: BTreeMap<Color, Quantity>, limit
     g.req();
 }
 
-fn triggers_from(g: &Game, src: ObjectId) -> usize {
+/// Triggered abilities from `src` on the stack or waiting to be put there.
+pub(super) fn triggers_from(g: &Game, src: ObjectId) -> usize {
     let r = &g.state.rules;
     r.stack
         .iter()
