@@ -276,6 +276,11 @@ export function chooseTablePick(request: Decision, draft: TableDraft, options: r
   const there = prefer == null ? undefined : options.find((option) => option.slot === prefer);
   if (there && all[prefer!]?.includes(there.index)) return removeTablePick(all, prefer!, all[prefer!]!.lastIndexOf(there.index));
   if (there && admitsTablePick(request, all, there)) return all.map((picks, i) => i === prefer ? [...picks, there.index] : picks);
+  // A full active slot takes the new pick in place of its last.
+  if (there) {
+    const freed = all.map((picks, i) => i === prefer ? picks.slice(0, -1) : picks);
+    return admitsTablePick(request, freed, there) ? freed.map((picks, i) => i === prefer ? [...picks, there.index] : picks) : null;
+  }
   const order = tableSlotOrder(request, all);
   const add = order.flatMap((slot) => options.filter((option) => option.slot === slot)).find((option) => admitsTablePick(request, all, option));
   if (add) return all.map((picks, i) => i === add.slot ? [...picks, add.index] : picks);

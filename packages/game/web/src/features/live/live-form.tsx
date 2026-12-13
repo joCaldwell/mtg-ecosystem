@@ -28,9 +28,14 @@ export function liveControl(request: DecisionRequest, labels: readonly Label[], 
   return surface.status === 'supported' ? surface.control : null;
 }
 
-/** The draft a form opens with: core's default amounts, or X at its least. */
+/** The draft a form opens with: core's default amounts, or X at its least;
+ * an amount core gives no default starts at the 0 its stepper shows. */
 export function formStart(control: LocalControl): LocalDraft {
-  return control.kind === 'quantity' && control.shape.shape === 'number' ? { ...emptyDraft, quantity: control.shape.min } : initialDraft(control);
+  if (control.kind === 'quantity' && control.shape.shape === 'number') return { ...emptyDraft, quantity: control.shape.min };
+  const start = initialDraft(control);
+  return control.kind === 'quantities'
+    ? { ...start, values: control.fields.map((field) => [field.id, draftValue(start, field.id) || '0'] as const) }
+    : start;
 }
 
 export function liveForm({ request, labels, context, control, draft, onDraft, onSend, media, owner, cost, disabled }: {

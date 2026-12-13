@@ -117,8 +117,8 @@ export function TableActionStepper({ label, media, value, min, max, up = true, d
         setText(typed);
         if (!typed) return;
         const n = BigInt(typed);
-        if (n >= low) onChange(clamp(n));
-        if (high !== null && n > high) setText(String(high));
+        // In range, the field shows the value its owner kept, which may cap it lower.
+        if (n >= low) { onChange(clamp(n)); setText(null); }
       }}
       onBlur={() => setText(null)}
       onKeyDown={(e) => {

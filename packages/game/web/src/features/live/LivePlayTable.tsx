@@ -884,7 +884,10 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     const seated = asked.reason.reason === 'priority' ? null : opponentCards;
     const boardOf = (option: TableOption) => option.handle ? seated?.get(option.handle) ?? null : null;
     const seatOrder = (option: TableOption) => { const board = boardOf(option); return board ? 1 + (model.opponents ?? []).findIndex((seat) => seat.id === board) : 0; };
+    // One button per card or seat, taking a click as the table does: the
+    // active slot first, else the next open one.
     const listed = promptTableOptions(pick, (handle) => reachable.has(handle) && !seated?.has(handle))
+      .filter((option, i, all) => !option.handle || all.findIndex((other) => other.handle === option.handle) === i)
       .filter((option) => option.index !== pick.pass && !(gridCards.length && option.handle && gridIds.includes(option.handle)))
       .sort((a, b) => seatOrder(a) - seatOrder(b));
     // Several targets: a button per slot, named by its spec; the active one
@@ -899,7 +902,9 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     const passOption = pick.pass !== null && !barPass ? pick.options.find((option) => option.index === pick.pass) : undefined;
     const headed = (list: readonly TableOption[]): RowOption[] => list.flatMap((option, i) => {
       const seat = boardOf(option), before = i > 0 ? boardOf(list[i - 1]!) : null;
-      return [...(seat && seat !== before ? [{ id: `seat:${seat}`, heading: chipNames.get(seat) ?? 'Opponent' } as const] : []), button(option)];
+      const group = option.handle ? offered(option.handle) : [option];
+      const card: RowAction = group.length > 1 ? { ...button(option), id: option.handle!, pressed: group.some(picked), onSelect: () => take(group) } : button(option);
+      return [...(seat && seat !== before ? [{ id: `seat:${seat}`, heading: chipNames.get(seat) ?? 'Opponent' } as const] : []), card];
     });
     const options: RowOption[] = focused?.length ? focused.map(button)
       : hybrid ? hybrid.map(({ slot, index, options: parts }): RowSplit => ({ id: `symbol:${slot}`, split: true, label: `Symbol ${index + 1}`,
