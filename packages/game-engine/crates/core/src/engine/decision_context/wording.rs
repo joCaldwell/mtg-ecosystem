@@ -710,10 +710,24 @@ pub(super) fn describe(txn: &RulesTxn, d: &Decision<Viewer>, ctx: &mut DecisionC
                 commit = Some("Delve");
             }
             let prompt = match frame {
-                Frame::DeclarationPayment { .. } if txn.state.rules.active == Some(viewer) => {
-                    "Pay the attack cost"
+                Frame::DeclarationPayment { payment } => {
+                    // Only the committed pool and life count for Finish, never
+                    // the client's staged activation (CR 508.1i–j, 509.1e–f).
+                    ctx.production =
+                        payment
+                            .payable(txn)
+                            .ok()
+                            .map(|funded| DeclarationProduction {
+                                activate: "Activate".into(),
+                                finish: if funded { "Choose spend" } else { "Redeclare" }.into(),
+                                exit: !funded,
+                            });
+                    if txn.state.rules.active == Some(viewer) {
+                        "Pay the attack cost"
+                    } else {
+                        "Pay the block cost"
+                    }
                 }
-                Frame::DeclarationPayment { .. } => "Pay the block cost",
                 Frame::SpecialAction { .. } => "Fund this special action",
                 Frame::ResolutionPayment { .. } => "Pay the resolution cost",
                 Frame::Mana { cast } if cast.origin.is_spell() => "Produce mana for this spell",

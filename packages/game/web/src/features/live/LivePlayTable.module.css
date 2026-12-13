@@ -46,6 +46,8 @@
 .row.over { position: absolute; inset-block-end: calc(100% + .5rem); inset-inline-start: 50%; translate: -50% 0; block-size: 2.5rem; }
 /* The decision bar inside an open card grid's footer, under its cards. */
 .inGrid { background: none; box-shadow: none; }
+/* Reserve the longer finish label and key throughout declaration payment. */
+.declarationFinish { min-inline-size: 12rem; justify-content: center; }
 /* The opening hand's buttons share one width, so "Mulligan free" and
    "Mulligan −1" leave Keep where it was from one hand to the next. */
 .opening [data-zone="r"] > button { min-inline-size: 7.5rem; justify-content: center; }
@@ -67,3 +69,7 @@
 .taps { display: inline-flex; gap: 2px; margin-inline-end: 6px; vertical-align: -3px; }
 .room { display: contents; }
 .room > * { visibility: hidden; }
+/* A commit whose label switches: both share one cell, so it keeps the wider's room. */
+.labels { display: inline-grid; justify-items: center; }
+.labels > * { grid-area: 1 / 1; }
+.labels > [aria-hidden] { visibility: hidden; }
