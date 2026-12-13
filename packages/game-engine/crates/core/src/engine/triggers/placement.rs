@@ -746,6 +746,7 @@ fn trigger_step(txn: &mut RulesTxn, frame: Frame) -> Result<(), String> {
                     selected_additional_costs: None,
 
                     x: None,
+                    divided: vec![],
                     counter_removal: None,
                     death_controller: trigger.death_controller,
                     chosen_payment: vec![],
@@ -910,6 +911,13 @@ fn trigger_step(txn: &mut RulesTxn, frame: Frame) -> Result<(), String> {
                 player: controller,
             })?;
             txn.rules_mut().frame = Frame::TriggerOrder { placement };
+        }
+        Frame::TriggerDivide {
+            placement,
+            stack_id,
+        } => {
+            txn.bind_division(stack_id)?;
+            txn.place_entity_trigger(placement, stack_id)?;
         }
         _ => return Err("trigger placement frame invariant".into()),
     }

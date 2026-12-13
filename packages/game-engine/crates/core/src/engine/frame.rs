@@ -81,6 +81,7 @@ macro_rules! frame_walk {
                 | Frame::SacrificeCost { cast: _ }
                 | Frame::ChosenObjectCost { cast: _, selected: _ }
                 | Frame::EntityTargets { cast: _ }
+                | Frame::Divide { cast: _ }
                 | Frame::StackTargets { cast: _ }
                 | Frame::PlayerTargets { cast: _ }
                 | Frame::SpendMana { cast: _ }
@@ -94,6 +95,10 @@ macro_rules! frame_walk {
                 Frame::CounterPlacement { transaction } => visit($Held::Invocation(transaction.frame.stack_id)),
                 Frame::TriggerOrder { placement: _ } => {}
                 Frame::TriggerTargets {
+                    placement: _,
+                    stack_id: _,
+                }
+                | Frame::TriggerDivide {
                     placement: _,
                     stack_id: _,
                 } => {},
@@ -191,7 +196,9 @@ macro_rules! frame_parent {
                     | CommanderContinuation::StateBasedBatch { resume, .. },
                 ..
             } => Some(resume),
-            Self::TriggerOrder { placement } | Self::TriggerTargets { placement, .. } => {
+            Self::TriggerOrder { placement }
+            | Self::TriggerTargets { placement, .. }
+            | Self::TriggerDivide { placement, .. } => {
                 Some(&$($mutable)? placement.resume)
             }
             Self::CounterPlacement { transaction } => match &$($mutable)? transaction.kernel {
@@ -207,6 +214,7 @@ macro_rules! frame_parent {
             | Self::SacrificeCost { cast }
             | Self::ChosenObjectCost { cast, .. }
             | Self::EntityTargets { cast }
+            | Self::Divide { cast }
             | Self::StackTargets { cast }
             | Self::PlayerTargets { cast }
             | Self::SpendMana { cast }
@@ -286,6 +294,7 @@ impl Frame {
             | Frame::SacrificeCost { cast }
             | Frame::ChosenObjectCost { cast, .. }
             | Frame::EntityTargets { cast }
+            | Frame::Divide { cast }
             | Frame::StackTargets { cast }
             | Frame::PlayerTargets { cast }
             | Frame::SpendMana { cast }
@@ -325,6 +334,10 @@ impl Frame {
             | Frame::CounterPlacement { transaction: _ }
             | Frame::TriggerOrder { placement: _ }
             | Frame::TriggerTargets {
+                placement: _,
+                stack_id: _,
+            }
+            | Frame::TriggerDivide {
                 placement: _,
                 stack_id: _,
             }

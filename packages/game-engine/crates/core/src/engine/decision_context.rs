@@ -1172,6 +1172,7 @@ fn provenance(
             | Reason::ManaCostChoices
             | Reason::ChooseModes
             | Reason::AnnounceX
+            | Reason::Divide
             | Reason::CounterRemovalCost { .. }
             | Reason::Targets { .. }
             | Reason::Mana { .. }

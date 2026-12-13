@@ -140,6 +140,7 @@ fn ring(player: PlayerExpr, block: u32) -> Verb {
         resolution: SpellResolution::Instructions,
         functioning_zone: FunctioningZone::Stack,
         variable_target_count: None,
+        division: None,
         targets: vec![],
         instructions: nodes
             .into_iter()

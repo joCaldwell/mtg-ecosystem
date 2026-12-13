@@ -612,6 +612,10 @@ pub(super) fn describe(txn: &RulesTxn, d: &Decision<Viewer>, ctx: &mut DecisionC
             };
             ("Modes", prompt)
         }
+        Divide => {
+            commit = Some("Divide");
+            ("Targets", "Divide among targets".into())
+        }
         AnnounceX => {
             commit = Some("Set X");
             ("Cost", "Choose X".into())

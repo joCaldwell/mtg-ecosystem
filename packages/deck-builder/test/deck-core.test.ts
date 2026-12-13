@@ -214,7 +214,7 @@ test("a review applies kept and skipped changes across proposals in one act, and
 
 test("token printings name each creator's tokens as facts only, for a capped list of Oracle IDs", () => {
   const db = testDb(), creator = "0b5d2a6e-1c3f-4e8a-9d7b-2f6c8e1a4b3d", token = { oracle_id: "t-1", name: "Goblin", kind: "token", type_line: "Token Creature — Goblin",
-    oracle_text: "", power: "1", toughness: "1", colors: "R", image_small: null, image_normal: "n.jpg", image_art_crop: null, artist: "A" };
+    oracle_text: "", power: "1", toughness: "1", colors: "R", keywords: [], image_small: null, image_normal: "n.jpg", image_art_crop: null, artist: "A" };
   ingestCards(db, [...FIXTURES, { ...FIXTURES[0]!, oracle_id: creator, name: "Goblin Maker" }]);
   db.prepare("INSERT INTO token_catalog VALUES (?, ?)").run("t-1", JSON.stringify(token));
   db.prepare("INSERT INTO card_token_links VALUES (?, ?)").run(creator, "t-1");

@@ -91,7 +91,12 @@ impl Frame {
                     placement: _,
                     stack_id: _,
                 }
+                | Frame::TriggerDivide {
+                    placement: _,
+                    stack_id: _,
+                }
                 | Frame::EntityTargets { cast: _ }
+                | Frame::Divide { cast: _ }
                 | Frame::StackTargets { cast: _ }
                 | Frame::PlayerTargets { cast: _ }
                 | Frame::SpendMana { cast: _ }

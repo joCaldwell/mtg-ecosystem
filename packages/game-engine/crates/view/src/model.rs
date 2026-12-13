@@ -346,6 +346,9 @@ pub enum Reason<S: Space> {
         previous: Vec<(PlayerId, S::Object)>,
     },
     AnnounceX,
+    /// CR 601.2d, 603.3d: divide an amount among the announced targets,
+    /// at least one to each.
+    Divide,
     /// CR 601.2b, 602.2b: announce how many counters to remove as a cost.
     CounterRemovalCost {
         source: S::Object,
@@ -465,6 +468,7 @@ impl<S: Space> Reason<S> {
             Self::CounterRemovalCost { .. } => 46,
             Self::OpeningHandAction => 47,
             Self::UntapStep { .. } => 48,
+            Self::Divide => 49,
         }
     }
 }
