@@ -20,6 +20,63 @@
 use super::*;
 use kir::EventGroupBy;
 
+/// CR 603.6c, 603.10a, 400.7e: use the observer's view of a departure
+/// in the graveyard before the move, or of an arrival there afterwards.
+/// Keep the same card evidence for individual and grouped matches.
+pub(super) fn move_witness(
+    observers: &RulesTxn,
+    pattern: &EventPattern,
+    witness: &TriggerEventWitness,
+    you: PlayerId,
+    identity: &impl Fn(&Ref) -> Option<ObjectId>,
+) -> Result<Option<TriggerEventWitness>, String> {
+    let (
+        EventPattern::Moves {
+            object,
+            from,
+            not_from,
+            to,
+        },
+        TriggerEventWitness::ZoneChange { member, change, .. },
+    ) = (pattern, witness)
+    else {
+        return Ok(None);
+    };
+    if !cast_zone_holds(*from, *not_from, change.from, you)
+        || to.is_some_and(|zone| !history_query::zone_matches(zone, Some(change.destination), you))
+    {
+        return Ok(None);
+    }
+    let moved = if pattern.looks_back() {
+        change.previous
+    } else {
+        change.successor
+    };
+    let card = if object.reads_characteristics() {
+        if !observers.current(moved).is_ok_and(|c| {
+            holds(
+                object,
+                Some(&observers.object_facts(c)),
+                you,
+                moved,
+                identity,
+            )
+        }) {
+            return Ok(None);
+        }
+        Some(Box::new(observers.object_before(moved)?))
+    } else if identity_holds(object, moved, identity) {
+        None
+    } else {
+        return Ok(None);
+    };
+    Ok(Some(TriggerEventWitness::ZoneChange {
+        member: member.clone(),
+        change: change.clone(),
+        card,
+    }))
+}
+
 pub(super) fn damage_holds(
     pattern: &EventPattern,
     kind: DamageKind,
@@ -271,6 +328,12 @@ fn grouped_primitive(
     identity: &impl Fn(&Ref) -> Option<ObjectId>,
 ) -> Result<Option<TriggerEventWitness>, String> {
     match pattern {
+        EventPattern::Moves { .. } => {
+            let Some(witness) = RulesTxn::actual_witness(member) else {
+                return Ok(None);
+            };
+            move_witness(txn, pattern, &witness, controller, identity)
+        }
         EventPattern::Enters { object: pred } => {
             let Some(subject) = member.entrant() else {
                 return Ok(None);
