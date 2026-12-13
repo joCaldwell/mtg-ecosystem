@@ -936,9 +936,9 @@ fn measured_object(
             }
             // CR 608.2h: an object moved from a public zone to a hidden
             // one is read from its last-known information. Only a card
-            // that was hidden in its origin and is still unrevealed has
-            // neither, and CR 701.9c makes its characteristics undefined,
-            // so nothing is read.
+            // hidden in its origin and destination and never revealed has
+            // no public information, so nothing is read (cf. CR 701.9c).
+            // A public-origin member without it stays an error.
             if let Some(known) = member
                 .last_known
                 .as_deref()
