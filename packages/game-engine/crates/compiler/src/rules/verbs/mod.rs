@@ -398,11 +398,11 @@ fn pilot_object(cx: &mut StepCx<'_>, object: &ast::ObjectRef) -> Result<Ref, Fai
     }
 }
 
-/// The object an amount measures (CR 608.2h): the one permanent an
-/// immediately preceding sacrifice took, or any object operand.
+/// The object an amount measures (CR 608.2h): the one object an earlier
+/// step or the cost left in a public zone, or any object operand.
 fn measured_object(cx: &mut StepCx<'_>, object: &ast::ObjectRef) -> Result<Ref, Failure> {
-    match card_result::departed_result(cx, object)? {
-        Some(sacrificed) => Ok(sacrificed),
+    match card_result::measured_result(cx, object)? {
+        Some(measured) => Ok(measured),
         None => pilot_object(cx, object),
     }
 }

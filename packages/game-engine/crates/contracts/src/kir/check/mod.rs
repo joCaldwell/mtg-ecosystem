@@ -771,10 +771,9 @@ struct StepProducer {
     signature: Option<&'static VerbSignature>,
     result_zone: Option<ResultZone>,
     singleton_move: bool,
-    /// The step takes at most one permanent off the battlefield, one
-    /// player's sacrifice of one (CR 701.21a), so a later read of it is of
-    /// an object that left the zone it was expected in (CR 608.2h).
-    single_departure: bool,
+    /// A later read of the step finds at most one object, in a public zone
+    /// (CR 400.7j, [`signatures::object_result`]).
+    single_object: bool,
     /// Even an empty mandatory discard or sacrifice round settles its
     /// player projection. A guarded leaf can skip the round altogether.
     settled_group_movement: bool,
@@ -791,7 +790,7 @@ impl StepProducer {
                 signature: None,
                 result_zone: None,
                 singleton_move: false,
-                single_departure: false,
+                single_object: false,
                 settled_group_movement: false,
                 performed: Err(signatures::PerformedRejection::Producer),
             });
@@ -801,14 +800,13 @@ impl StepProducer {
         let StepFacts {
             result_zone,
             singleton_move,
-            single_departure,
         } = verb_desc(verb).step(verb);
         Some(Self {
             battlefield_producer: battlefield_producer(verb, earlier),
             signature: Some(signature),
             result_zone,
             singleton_move,
-            single_departure,
+            single_object: signatures::object_result(verb) == Some(signatures::ObjectResult::One),
             settled_group_movement: node.verb().and_then(group_movement_player).is_some(),
             performed: signatures::performed_producer(node)
                 .map(|verb| matches!(verb, Verb::Move { .. })),
@@ -821,7 +819,6 @@ impl StepProducer {
 struct StepFacts {
     result_zone: Option<ResultZone>,
     singleton_move: bool,
-    single_departure: bool,
 }
 
 /// One verb family's checker descriptor: everything the walk asks of a verb
@@ -2042,10 +2039,8 @@ impl<'a, 'e> Walk<'a, 'e> {
                 }
                 self.set(set)
             }
-            // CR 608.2h, 701.21a: the one permanent an earlier step of the
-            // sequence sacrificed is measured from its current information
-            // while it is where it was expected, else its last-known
-            // information.
+            // CR 400.7j, 608.2h: the one object an earlier step of the
+            // sequence acted on and left in a public zone.
             Amount::StatOf {
                 object:
                     pool @ Ref::StepResult {
@@ -2060,9 +2055,9 @@ impl<'a, 'e> Walk<'a, 'e> {
                         .steps
                         .get(*step as usize)
                         .and_then(Option::as_ref)
-                        .is_some_and(|producer| producer.single_departure)
+                        .is_some_and(|producer| producer.single_object)
                 {
-                    return scope(format!("step {step} records no single departed object"));
+                    return scope(format!("step {step} records no single public object"));
                 }
                 Ok(())
             }

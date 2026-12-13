@@ -901,9 +901,14 @@ fn measured_object(
         // public zone it was expected to be in; if it's no longer in that
         // zone, or if the effect has moved it from a public zone to a
         // hidden zone, the effect uses the object's last known
-        // information." The one object an earlier step acted on is read
-        // as it is now while that incarnation exists; once the step
-        // moved it, from its facts just before the move.
+        // information." CR 400.7j: the effect finds the one object an
+        // earlier step of it left in a public zone. A permanent the step
+        // put onto the battlefield is read as it is there now; the
+        // compiler admits no step between that could move it. Any other
+        // object is read as it is now while that incarnation exists (a
+        // created token); once the step moved it, from its facts just
+        // before the move, or for a card that left a hidden zone, as it
+        // was revealed in its destination.
         Ref::StepResult {
             step,
             role: StepRole::Objects,
@@ -917,12 +922,20 @@ fn measured_object(
                 [member] => member,
                 _ => return Err("expected one measured step object".into()),
             };
+            if member.destination == Some(Zone::Battlefield) {
+                let successor = member.successor.ok_or("battlefield result without successor")?;
+                if txn.current(successor)?.zone != Zone::Battlefield {
+                    return Err("measured battlefield result left before the read".into());
+                }
+                return txn.object_before(successor).map(Some);
+            }
             if txn.current(member.prior).is_ok() {
                 return txn.object_before(member.prior).map(Some);
             }
             member
                 .last_known
                 .as_deref()
+                .or(member.public_card.as_deref())
                 .cloned()
                 .map(Some)
                 .ok_or_else(|| "missing last-known step object".into())
