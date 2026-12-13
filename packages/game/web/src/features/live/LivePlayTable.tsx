@@ -1,6 +1,6 @@
 import { coinPromptInterrupts, type QueuedCoin } from '../../presentation/coin-feed.ts';
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
-import { CountPrompt, effectBoard, HotkeySheet, panelNames, PlayEffects, PlayLog, PlayManaChooser, type PlayManaChoice, PlayManaSymbol, PlayManaText, PlayTable, PlayZoneView, TableAction, TableActionFind, TableActionSplit, TableDecisionBar, TableActionNote, TableActions, TableMenu, TableSetAside, useSpaceAction, useStackHold, type PlayAdapter, type PlayAmount, type PlayBadge, type PlayCard, type PlayEffect, type PlayMenuItem, type PlayPlace, type PlayMenuTarget, type PlayRows, type PlaySettings, type PlayTableModel, type TableMenuItem } from '@multiverse/game-ui';
+import { CountPrompt, effectBoard, HotkeySheet, panelNames, PlayEffects, PlayLog, PlayManaChooser, type PlayManaChoice, PlayManaSymbol, PlayManaText, PlayTable, PlayZoneView, TableAction, TableActionFind, TableActionSplit, TableDecisionBar, TableActionNote, TableActions, TableMenu, TableSetAside, useSpaceAction, useStackHold, useTableMenu, type PlayAdapter, type PlayAmount, type PlayBadge, type PlayCard, type PlayEffect, type PlayMenuItem, type PlayPlace, type PlayMenuTarget, type PlayRows, type PlaySettings, type PlayTableModel, type TableMenuItem } from '@multiverse/game-ui';
 import type { CheckDraft } from '../../session/controller.ts';
 import { useDraftCheck } from '../decisions/useDraftCheck.ts';
 import { commandMessage } from '../opening/CommandStatus.tsx';
@@ -828,7 +828,6 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const [noneOk, setNoneOk] = useState<{ identity: string; ok: boolean } | null>(null);
   if (declaring && state.picks.every((slot) => !slot.length) && !declaration.pending && declaration.result
     && (noneOk?.identity !== identity || noneOk.ok !== declaration.result.admissible)) setNoneOk({ identity, ok: declaration.result.admissible });
-  const [expanded, setExpanded] = useState<{ identity: string; first: number } | null>(null);
   const words = explanation && { name: explanation.name, prompt: explanation.prompt,
     about: explanation.detail ?? explanation.instruction?.text ?? explanation.source?.text ?? null };
   const row: Row | null = (() => {
@@ -864,32 +863,36 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     const listed = (asked.reason.reason === 'additional_costs' ? pick.options : promptTableOptions(pick, (handle) => reachable.has(handle)))
       .filter((option) => option.index !== pick.pass && !(gridCards.length && option.handle && gridIds.includes(option.handle)));
     const group = (option: TableOption) => explanation.candidates?.[option.index]?.group;
-    const members = expanded?.identity === identity ? listed.filter((option) => group(option)?.first === expanded.first) : [];
-    const findable = !focused?.length && !members.length && listed.length >= FIND_FROM;
+    const groups = new Map<number, TableOption[]>();
+    const visible = listed.filter((option) => {
+      const set = group(option);
+      if (!set) return true;
+      const members = groups.get(set.first) ?? [];
+      members.push(option);
+      groups.set(set.first, members);
+      return set.first === option.index;
+    });
+    const findable = !focused?.length && visible.length >= FIND_FROM;
     const needle = findable && found.key === requestKey ? found.text.trim().toLocaleLowerCase() : '';
-    const matching = needle ? listed.filter((option) => option.label.toLocaleLowerCase().includes(needle)) : listed;
+    const matching = needle ? visible.filter((option) => option.label.toLocaleLowerCase().includes(needle)) : visible;
     const passOption = pick.pass !== null && !barPass ? pick.options.find((option) => option.index === pick.pass) : undefined;
     const options: RowOption[] = focused?.length ? focused.map(button)
-      : members.length ? members.map(button)
       : hybrid ? hybrid.map(({ slot, options: parts }): RowSplit => ({ id: `symbol:${slot}`, split: true, label: explanation.slots![slot]!.name,
         parts: parts.map((option) => ({ id: String(option.index), label: option.label, media: media(option), pressed: picked(option),
           onSelect: () => setLocal({ ...state, picks: state.picks.map((picks, i) => i === slot ? [option.index] : picks) }) })) }))
       : [
         ...(gridCards.length ? [{ id: 'grid', label: `${gridCards.length} cards`, pressed: gridOpen, onSelect: () => setGridShut(gridOpen ? requestKey : null) }] : []),
-        ...matching.flatMap((option): RowAction[] => {
+        ...matching.map((option): RowOption => {
           const set = group(option);
-          if (!set) return [button(option)];
-          if (set.first !== option.index) return [];
-          return [{ id: `group:${set.first}`, label: `${explanation.candidates![set.first]!.text} ×${set.count}`,
-            media: media(option), onSelect: () => setExpanded({ identity, first: set.first }) }];
+          if (!set) return button(option);
+          const members = groups.get(set.first)!;
+          return { id: `group:${set.first}`, label: `${explanation.candidates![set.first]!.text} ×${set.count}`,
+            media: media(option), members: members.map(button) };
         }),
       ];
     const empty = state.picks.every((slot) => !slot.length);
-    const back = focused?.length || members.length;
-    const commits: RowAction[] = back ? [{ id: 'back', label: 'Back', onSelect: () => {
-      setExpanded(null);
-      setLocal({ ...state, focus: null });
-    } }] : [
+    const back = focused?.length;
+    const commits: RowAction[] = back ? [{ id: 'back', label: 'Back', onSelect: () => setLocal({ ...state, focus: null }) }] : [
       ...(!hybrid && most >= 3 ? [{ id: 'clear', label: 'Clear', disabled: !current || empty, onSelect: () => setLocal({ ...state, picks: emptyTableDraft(asked) }) }] : []),
       ...(explanation.empty ? [{ id: 'none', label: explanation.empty, disabled: !current, onSelect: () => send(emptyTableDraft(asked)) }] : []),
       ...(passOption ? [{ id: 'pass', label: passOption.label, disabled: !current, onSelect: () => take([passOption]) }] : []),
@@ -1062,6 +1065,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     {row.find && <TableActionFind label={`Find: ${row.name}`} value={row.find.text} count={row.find.count} onChange={row.find.onChange} />}
     {row.options.map((option) => 'split' in option
       ? <TableActionSplit key={option.id} label={option.label} parts={option.parts} disabled={row.busy} />
+      : 'members' in option ? <GroupedChoice key={identity + option.id} group={option} busy={row.busy} />
       : rowButton(option, false))}
   </> : null;
   const prompt = produce && shape && explanation && !equivalent ? <PaymentStrip name={explanation.name} prompt={explanation.prompt} cancelLabel={explanation.cancel}
@@ -1301,7 +1305,27 @@ interface RowSplit {
   readonly label: string;
   readonly parts: readonly { readonly id: string; readonly label: string; readonly media: ReactNode; readonly pressed: boolean; readonly onSelect: () => void }[];
 }
-type RowOption = RowAction | RowSplit;
+interface RowGroup {
+  readonly id: string;
+  readonly label: string;
+  readonly media: ReactNode;
+  readonly members: readonly RowAction[];
+}
+type RowOption = RowAction | RowSplit | RowGroup;
+
+/** Keep the counted button and commits still while the chooser inspects individual copies. */
+function GroupedChoice({ group, busy }: { group: RowGroup; busy: boolean }) {
+  const { trigger, menu } = useTableMenu();
+  return <>
+    <TableAction {...trigger} disabled={busy} aria-pressed={group.members.some(member => member.pressed)}>
+      {group.media}{group.label}
+    </TableAction>
+    <TableMenu {...menu} label={group.label} placement="above" items={group.members.map(member => ({
+      kind: 'action', id: member.id, label: member.label, media: member.media,
+      detail: member.pressed ? 'Chosen' : null, disabled: busy || !!member.disabled, onSelect: member.onSelect,
+    }))} />
+  </>;
+}
 /** What the decision bar asks now (TableDecisionBar): L the source's
  * `name`, the `progress` slot and core's `prompt` (`about` in full on
  * hover); C the `options`; R the `commits`, `primary` last on Space.

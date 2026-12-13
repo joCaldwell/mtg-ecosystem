@@ -86,7 +86,8 @@ export function tablePick(request: Decision, labels: readonly Label[], context: 
     const option = candidateOption(request, labels, context, index);
     const label = context?.candidates?.[index];
     const role = slot.role.role === 'target' && shape.slots.length > 1 ? context?.slots?.[i]?.name : null;
-    return { index, slot: i, verb: role ?? label?.verb ?? option.label, label: option.label,
+    const verb = role ?? label?.verb;
+    return { index, slot: i, verb: verb && label?.ordinal ? `${verb} · ${label.ordinal}` : verb ?? option.label, label: option.label,
       handle: candidateHandle(request.candidates[index], context, index), detail: option.detail,
       object: option.object ?? null, oracle: option.oracle ?? null,
       ...(option.color ? { color: option.color } : {}), ...(option.symbol ? { symbol: option.symbol } : {}) };
