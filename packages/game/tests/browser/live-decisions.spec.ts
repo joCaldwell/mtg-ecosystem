@@ -254,7 +254,8 @@ test('paying from stacked lands, a dual and a Talisman holds every land in place
   const plains = page.getByRole('button', { name: /^Choosable: Activate mana ability, 4 × .*Plains$/ });
   // The table's entrance has finished; from here nothing may move, mid-animation included.
   await expect(plains).toBeVisible();
-  await page.evaluate(() => Promise.all(document.getAnimations().map(animation => animation.finished)));
+  // A retargeted transition (Firefox, as the entrance fit settles) cancels its predecessor, so wait until none runs.
+  await page.evaluate(async () => { while (document.getAnimations().some(a => a.playState === 'running')) await Promise.allSettled(document.getAnimations().map(a => a.finished)); });
   const before = await boxes();
   await plains.click({ position: { x: 10, y: 20 } });
   // The tapped Plains stays in its stack, counted off.
@@ -442,8 +443,9 @@ test('a library search submits the card chosen in the library panel', async ({ p
   await expect(bar.getByText('Find up to 2 cards', { exact: true })).toBeVisible();
   const cards = page.getByRole('list', { name: 'Your library', exact: true }).getByRole('listitem');
   await expect(cards).toHaveCount(6);
+  await expect(bar.getByRole('button', { name: 'Find nothing', exact: true })).toBeEnabled();
   await cards.nth(1).click();
-  await bar.getByRole('button', { name: 'Done', exact: true }).click();
+  await bar.getByRole('button', { name: 'Find', exact: true }).click();
   await expect.poll(() => proof.commands).toEqual([{ answer: 'pick', picks: [[1]] }]);
 });
 

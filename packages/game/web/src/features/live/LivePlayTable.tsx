@@ -943,7 +943,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
         busy: !current || !!carried, primary: 'done',
         // Always present, so the bar keeps its measured zones; live only while the panel is set aside.
         options: [{ id: 'show', label: 'Show cards', disabled: !current || !shelved.hidden, onSelect: () => setShelf({ ...shelved, hidden: false }) }],
-        commits: [{ id: 'done', label: 'Done', disabled: !current || !done || !!carried, onSelect: libraryDone }] };
+        commits: [{ id: 'done', ...libraryLabel(explanation, shelfDraft.every((slot) => !slot.length)), disabled: !current || !done || !!carried, onSelect: libraryDone }] };
     }
     if (asked.shape.shape === 'pay') return payRow();
     if (pick && asked.reason.reason === 'opening_hand') return openingRow(asked.reason, pick);
@@ -1250,7 +1250,9 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     const keyed = main || !!row!.keyed?.includes(action.id);
     return <TableAction key={action.id} tone={main ? 'go' : 'quiet'} keys={keyed ? ['Space'] : undefined} keysIdle={keyed && action.id !== spaceId} badge={action.badge} disabled={disabled} busy={busy}
       className={production && action.id === 'finish' ? styles.declarationFinish : undefined}
-      title={action.title} aria-pressed={action.pressed} aria-current={action.current || undefined} onClick={press(action, main)}>{action.media}<PlayManaText text={action.label} /></TableAction>;
+      title={action.title} aria-pressed={action.pressed} aria-current={action.current || undefined} onClick={press(action, main)}>{action.media}{action.room
+        ? <span className={styles.labels}><span><PlayManaText text={action.label} /></span><span aria-hidden="true"><PlayManaText text={action.room} /></span></span>
+        : <PlayManaText text={action.label} />}</TableAction>;
   };
   const rowOptions = row && (row.content || row.options.length) ? <>
     {row.content}
@@ -1526,6 +1528,15 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   </div>;
 }
 
+/** The library panel's commit: core's empty answer label while nothing is
+ * picked ("Find nothing"), else its commit ("Find"), Done when it has none;
+ * the other label keeps its room. */
+function libraryLabel(words: { readonly submit?: string | null; readonly empty?: string | null }, none: boolean): { label: string; room?: string } {
+  const go = words.submit ?? 'Done';
+  if (!words.empty) return { label: go };
+  return none ? { label: words.empty, room: go } : { label: go, room: words.empty };
+}
+
 /** One button of the decision bar. */
 interface RowAction {
   readonly id: string;
@@ -1541,6 +1552,8 @@ interface RowAction {
   readonly badge?: number | null;
   /** The slot the next click fills, such as the second of two targets. */
   readonly current?: boolean;
+  /** The other label it shows under this decision: the button keeps the wider one's room. */
+  readonly room?: string | undefined;
   readonly onSelect: () => void;
 }
 interface RowGroup {
