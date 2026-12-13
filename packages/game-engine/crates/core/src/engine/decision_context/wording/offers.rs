@@ -649,13 +649,8 @@ pub(in crate::engine::decision_context) fn activation(
                 use mtg_contracts::kir::Change;
                 match changes.first() {
                     Some(Change::PowerToughness { power, toughness }) => {
-                        let signed = |amount: &mtg_contracts::kir::Amount| {
-                            let (negative, magnitude) = amount.sign_split();
-                            let sign = if negative { "−" } else { "+" };
-                            magnitude.as_fixed().map(|n| format!("{sign}{n}"))
-                        };
-                        if let (Some(p), Some(t)) = (signed(power), signed(toughness)) {
-                            let label = format!("Give {p}/{t}");
+                        if let (Some(p), Some(t)) = (power.as_fixed(), toughness.as_fixed()) {
+                            let label = format!("Give {p:+}/{t:+}");
                             if label.chars().count() <= 36 {
                                 return label;
                             }
