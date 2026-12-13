@@ -5,21 +5,6 @@ use super::*;
 pub(super) struct Destroy;
 
 impl VerbDesc for Destroy {
-    fn step(&self, verb: &Verb) -> StepFacts {
-        StepFacts {
-            single_departure: match verb {
-                Verb::Sacrifice { player, count, .. } => {
-                    !player.is_group()
-                        && count
-                            .as_ref()
-                            .is_some_and(|count| count.as_fixed() == Some(&Quantity::from(1)))
-                }
-                _ => false,
-            },
-            ..StepFacts::default()
-        }
-    }
-
     fn operands(&self, walk: &mut Walk<'_, '_>, verb: &Verb) -> Result<(), KirError> {
         match verb {
             Verb::Destroy { what, .. } => walk.set(what),

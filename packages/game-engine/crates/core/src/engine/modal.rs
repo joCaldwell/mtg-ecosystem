@@ -63,10 +63,9 @@ impl RulesTxn {
         announced_modes(self, entry)
     }
 
-    /// Binds the answered selection to the top occurrence and returns the
-    /// answer's decision ID.
+    /// Binds the answered or uniquely legal selection to the top occurrence.
     #[inline]
-    fn bind_mode_answer(&mut self, stack_id: StackId) -> Result<u64, String> {
+    fn bind_mode_answer(&mut self, stack_id: StackId) -> Result<(), String> {
         bind_mode_answer(self, stack_id)
     }
 
@@ -401,12 +400,16 @@ fn modal_declaration<'txn>(
 fn unbound_modes(txn: &RulesTxn, entry: &StackInstance) -> Result<bool, String> {
     Ok(entry.mode_mask.is_none() && txn.modal_declaration(entry)?.is_some())
 }
-fn mode_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
-    let entry = txn.top()?;
-    let definition = txn.stack_definition(entry)?;
-    let modal = txn
-        .modal_declaration(entry)?
-        .ok_or("missing modal declaration")?;
+struct ModeOffer {
+    evidence: Option<ConditionEvidence>,
+    legal: BTreeMap<Vec<u8>, u8>,
+}
+
+fn mode_offer(
+    txn: &RulesTxn,
+    entry: &StackInstance,
+    modal: &ModalSpell,
+) -> Result<ModeOffer, String> {
     let source = txn.targeting_characteristics(entry)?;
     let choices = modal.announced_choices();
     let evidence = mode_condition(
@@ -415,7 +418,8 @@ fn mode_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
         entry.controller,
         entry.selected_additional_costs.as_deref().unwrap_or(&[]),
     )?;
-    let legal = legal_selections(
+    let mut legal = BTreeMap::new();
+    for key in legal_selections(
         txn,
         modal,
         evidence.as_ref(),
@@ -424,38 +428,104 @@ fn mode_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
         Some(entry.source_id()?),
         Some(entry),
         entry.kind.event_binding().ok(),
-    )
-    .collect::<Result<Vec<_>, _>>()?;
-    let candidates: Vec<_> = legal
-        .into_iter()
-        .map(|mask| Candidate::Modes {
-            mask,
-            chosen_modes: choices[&mask].iter().map(|&index| index as u8).collect(),
-            labels: if mask == 0 {
-                vec!["No modes".into()]
-            } else {
-                choices[&mask]
-                    .iter()
-                    .map(|&index| mode_label(modal, definition, index))
-                    .collect()
-            },
-        })
-        .collect();
-    // Proposal and placement admit a modal occurrence only with an
-    // offerable selection, so an empty decision is an invariant fault.
-    if candidates.is_empty() {
+    ) {
+        let key = key?;
+        let indices = choices[&key].iter().map(|&i| i as u8).collect();
+        if legal.insert(indices, key).is_some() {
+            return Err("ambiguous mode declaration".into());
+        }
+    }
+    if legal.is_empty() {
         return Err("no offerable mode selection at the mode decision".into());
     }
-    Ok(Some(txn.pick(
-        entry.controller,
+    Ok(ModeOffer { evidence, legal })
+}
+
+// CR 700.2a: per-index availability and a funded upper bound can
+// overstate coupled choices. Compare the entire shape to the legal set.
+fn exact_mode_pick(
+    txn: &RulesTxn,
+    player: PlayerId,
+    modal: &ModalSpell,
+    offer: &ModeOffer,
+) -> Option<Decision<Rules>> {
+    let count = modal.labels.len() as u32;
+    let all: Vec<_> = (0..count as u8).collect();
+    let entwine = matches!(modal.mode_cost, Some(mtg_contracts::ModeCost::All { .. }))
+        && offer.legal.contains_key(&all);
+    let ordinary = || offer.legal.keys().filter(|m| !entwine || **m != all);
+    let allowed: BTreeSet<_> = ordinary().flatten().map(|&i| u32::from(i)).collect();
+    let min = modal
+        .conditional_count
+        .as_ref()
+        .filter(|_| offer.evidence.as_ref().is_some_and(|e| e.passed))
+        .map_or(modal.min, |range| range.min);
+    let mut slots = vec![Slot {
+        role: SlotRole::Choice,
+        subject: None,
+        allowed: allowed.into_iter().collect(),
+        min: if entwine { 0 } else { min },
+        max: ordinary().map(|m| m.len() as u32).max()?,
+        repeat: modal.repeat,
+    }];
+    let mut candidates: Vec<_> = all
+        .iter()
+        .map(|&i| Candidate::Modes {
+            chosen_modes: vec![i],
+        })
+        .collect();
+    let mut rules = vec![];
+    if entwine {
+        candidates.push(Candidate::Modes { chosen_modes: all });
+        slots.push(Slot {
+            role: SlotRole::Choice,
+            subject: None,
+            allowed: vec![count],
+            min: 0,
+            max: 1,
+            repeat: false,
+        });
+        rules.push(JointRule::Filled {
+            slots: vec![0, 1],
+            min: 1,
+            max: 1,
+        });
+    }
+    let decision = txn.decision(
+        player,
         Reason::ChooseModes,
         candidates,
-        1,
-        1,
-    )))
+        Shape::Pick { slots, rules },
+    );
+    decision
+        .mode_answers()
+        .keys()
+        .eq(offer.legal.keys())
+        .then_some(decision)
+}
+
+fn mode_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
+    let entry = txn.top()?;
+    let modal = txn
+        .modal_declaration(entry)?
+        .ok_or("missing modal declaration")?;
+    let offer = mode_offer(txn, entry, modal)?;
+    if offer.legal.len() == 1 {
+        return Ok(None);
+    }
+    Ok(Some(
+        exact_mode_pick(txn, entry.controller, modal, &offer).unwrap_or_else(|| {
+            let candidates = offer
+                .legal
+                .into_keys()
+                .map(|chosen_modes| Candidate::Modes { chosen_modes })
+                .collect();
+            txn.pick(entry.controller, Reason::ChooseModes, candidates, 1, 1)
+        }),
+    ))
 }
 /// CR 700.2: a mode's printed line, the card named where it says `~`.
-fn mode_label(modal: &ModalSpell, definition: &Definition, index: usize) -> String {
+pub(super) fn mode_label(modal: &ModalSpell, definition: &Definition, index: usize) -> String {
     modal.labels[index].replace('~', &definition.name)
 }
 fn announced_modes(
@@ -482,44 +552,22 @@ fn announced_modes(
         labels,
     )))
 }
-fn bind_mode_answer(txn: &mut RulesTxn, stack_id: StackId) -> Result<u64, String> {
-    let input = txn
-        .rules_mut()
-        .pending
-        .take()
-        .ok_or("missing mode answer")?;
-    let Candidate::Modes { mask, .. } = input.one()? else {
-        return Err("expected a mode selection".into());
-    };
-    let mask = *mask;
+fn bind_mode_answer(txn: &mut RulesTxn, stack_id: StackId) -> Result<(), String> {
+    let input = txn.rules_mut().pending.take();
     let entry = txn.top()?;
     let modal = txn
         .modal_declaration(entry)?
         .ok_or("missing modal declaration")?;
-    let evidence = mode_condition(
-        txn,
-        modal,
-        entry.controller,
-        entry.selected_additional_costs.as_deref().unwrap_or(&[]),
-    )?;
-    let source = txn.targeting_characteristics(entry)?;
-    if entry.id != stack_id
-        || entry.mode_mask.is_some()
-        || entry.mode_condition.is_some()
-        || !legal_selections(
-            txn,
-            modal,
-            evidence.as_ref(),
-            entry.controller,
-            &source,
-            Some(entry.source_id()?),
-            Some(entry),
-            entry.kind.event_binding().ok(),
-        )
-        .try_fold(false, |found, key| -> Result<_, String> {
-            Ok((key? == mask) || found)
-        })?
-    {
+    let ModeOffer { evidence, legal } = mode_offer(txn, entry, modal)?;
+    let mask = if let Some(input) = input {
+        let indices = input.decision.selected_modes(&input.answer)?;
+        *legal.get(&indices).ok_or("illegal mode selection")?
+    } else if legal.len() == 1 {
+        *legal.values().next().ok_or("missing mode selection")?
+    } else {
+        return Err("missing mode answer".into());
+    };
+    if entry.id != stack_id || entry.mode_mask.is_some() || entry.mode_condition.is_some() {
         return Err("modal announcement binding invariant".into());
     }
     let entry = txn
@@ -529,7 +577,7 @@ fn bind_mode_answer(txn: &mut RulesTxn, stack_id: StackId) -> Result<u64, String
         .ok_or("missing modal occurrence")?;
     entry.mode_mask = Some(mask);
     entry.mode_condition = evidence;
-    Ok(input.decision_id)
+    Ok(())
 }
 fn bind_modes(txn: &mut RulesTxn, cast: Casting) -> Result<(), String> {
     txn.bind_mode_answer(cast.stack_id)?;

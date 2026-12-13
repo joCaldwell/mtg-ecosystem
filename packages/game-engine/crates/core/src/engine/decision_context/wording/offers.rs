@@ -310,6 +310,71 @@ pub(in crate::engine::decision_context) fn cost_name(cost: &OptionalCostDeclarat
     .into()
 }
 
+pub(in crate::engine::decision_context) fn mode(txn: &RulesTxn, indices: &[u8]) -> CandidateLabel {
+    let label = |text| CandidateLabel {
+        text,
+        ..Default::default()
+    };
+    let Ok(entry) = txn.top() else {
+        return label("Mode".into());
+    };
+    let (Ok(Some(declaration)), Ok(definition)) =
+        (txn.modal_declaration(entry), txn.stack_definition(entry))
+    else {
+        return label("Mode".into());
+    };
+    if indices.is_empty() {
+        return label("No modes".into());
+    }
+    if indices.len() == declaration.labels.len()
+        && let Some(mtg_contracts::ModeCost::All { terms }) = &declaration.mode_cost
+    {
+        let mut row = label("Entwine".into());
+        match terms.as_slice() {
+            [CostTerm::Mana { cost }] => row.mana = Some(cost.clone()),
+            [term] if let Some(cost) = term.chosen_object() => {
+                let (verb, _, item) = object_terms(cost);
+                row.text = format!("Entwine — {}", counted(verb, cost.count, item));
+            }
+            _ => {}
+        }
+        return row;
+    }
+    label(
+        indices
+            .iter()
+            .map(|&i| modal::mode_label(declaration, definition, i as usize))
+            .collect::<Vec<_>>()
+            .join(" + "),
+    )
+}
+
+pub(super) fn escalate(txn: &RulesTxn) -> Option<String> {
+    let modal = txn.modal_declaration(txn.top().ok()?).ok()??;
+    let mtg_contracts::ModeCost::EachBeyondFirst { terms } = modal.mode_cost.as_ref()? else {
+        return None;
+    };
+    let fee = match terms.as_slice() {
+        [CostTerm::Mana { cost }] => {
+            let mut symbols = String::new();
+            if cost.generic != Quantity::zero() || cost.colored.is_empty() {
+                symbols.push_str(&format!("{{{}}}", cost.generic));
+            }
+            for symbol in &cost.colored {
+                symbols.push_str(&format!("{{{symbol:?}}}"));
+            }
+            format!("Pay {symbols}")
+        }
+        [term] => {
+            let cost = term.chosen_object()?;
+            let (verb, _, item) = object_terms(cost);
+            counted(verb, cost.count, item)
+        }
+        _ => return None,
+    };
+    Some(format!("Escalate — {fee} for each mode beyond the first."))
+}
+
 fn object_terms(cost: &mtg_contracts::ChosenObjectCost) -> Selection {
     let (verb, skip) = match cost.action {
         mtg_contracts::ChosenCostAction::Discard => ("Discard", "Skip discard"),
@@ -427,6 +492,52 @@ fn action_words(step: &Node) -> Selection {
     }
 }
 
+fn play_offer(
+    txn: &RulesTxn,
+    task: &kir::Task,
+    d: &Decision<Viewer>,
+    labels: &[CandidateLabel],
+    any_number: bool,
+) -> Offer {
+    // CR 305.1: a mixed offer is a choice of plays. Only a nonempty
+    // offer of spells alone is a choice of casts.
+    let actions: Vec<_> = d
+        .candidates
+        .iter()
+        .zip(labels)
+        .filter_map(|(row, label)| {
+            let Candidate::Action { action } = row else {
+                return None;
+            };
+            Some((action, &label.text))
+        })
+        .collect();
+    let cast = !actions.is_empty()
+        && actions
+            .iter()
+            .all(|(action, _)| matches!(action, Action::Cast { .. } | Action::CastBackFace { .. }));
+    let (verb, decline) = match (cast, any_number) {
+        (false, true) => ("Play", "Stop playing"),
+        (false, false) => ("Play", "Don't play"),
+        (true, true) => ("Cast", "Stop casting"),
+        (true, false) => ("Cast", "Don't cast"),
+    };
+    let prompt = match actions.as_slice() {
+        [(_, text)] => format!("{text}?"),
+        [] if let Some(handle) = task
+            .sole_play_card()
+            .and_then(|id| txn.handle_for(d.player, id).ok()) =>
+        {
+            format!(
+                "Play {}?",
+                object_candidate_text(txn, d.player, &handle, false)
+            )
+        }
+        _ => format!("{verb} a card?"),
+    };
+    offer(&prompt, verb, decline)
+}
+
 fn optional_node(task: &kir::Task, node: &Node) -> Offer {
     if task.candidate(node).is_some() {
         return offer("Include this permanent?", "Include", "Leave out");
@@ -463,15 +574,6 @@ fn optional_node(task: &kir::Task, node: &Node) -> Offer {
             let (prompt, yes, no) = action_words(first_step(node));
             offer(prompt, yes, no)
         }
-        Node::Do(Verb::Play { any_number, .. }) => offer(
-            "Cast this spell?",
-            "Cast",
-            if *any_number {
-                "Stop casting"
-            } else {
-                "Skip cast"
-            },
-        ),
         _ => offer("Use this effect?", "Use effect", "Skip effect"),
     }
 }
@@ -530,13 +632,16 @@ pub(super) fn optional(
             }
             Frame::Kernel { task } if let Some(node) = node => {
                 if let Some(Verb::Play {
-                    cost: PlayCost::Alternative { mana: cost },
-                    ..
+                    cost, any_number, ..
                 }) = node.verb()
                 {
-                    mana = Some(cost.clone());
+                    if let PlayCost::Alternative { mana: cost } = cost {
+                        mana = Some(cost.clone());
+                    }
+                    play_offer(txn, task, d, &ctx.candidates, *any_number)
+                } else {
+                    optional_node(task, node)
                 }
-                optional_node(task, node)
             }
             _ => match request(frame) {
                 Some(ReplacementChoice::EntryQuestion {

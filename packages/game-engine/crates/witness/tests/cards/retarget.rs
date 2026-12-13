@@ -22,17 +22,6 @@ fn resolving(g: &mut Game) -> Decision<Rules> {
     })
 }
 
-fn pick_mode_mask(g: &mut Game, mask: u8) {
-    let d = g.req();
-    let m = d
-        .candidates
-        .iter()
-        .find(|c| matches!(c, Candidate::Modes { mask: x, .. } if *x == mask))
-        .unwrap()
-        .clone();
-    g.reply(&d, d.pick_one(&m).unwrap());
-}
-
 /// CR 115.7-8, 702.21a, 707.10: Redirect on modal Primal Command & repeated-target spell, Wild
 /// Ricochet + Shunt copy, Ward attribution on retarget, and Unsubstantiate stack->creature switch.
 #[test]
@@ -42,7 +31,7 @@ fn spell_retargeting_modal_repeated_copy_ward_and_branch_switch() {
         "any; 0H Primal Command; 1H Redirect; 0B Sol Ring; 1B Sol Ring; 1B Grizzly Bears; 0B Forest*5; 1B Island*2; libs Forest*8",
     );
     exec(&mut g, "cast 0");
-    pick_mode_mask(&mut g, 3);
+    exec(&mut g, "mode 0,1");
     exec(&mut g, "t p0,2; pay 5,6,7,8,9");
     let (aff, mask) = (g.top().unwrap().id, g.top().unwrap().mode_mask);
     exec(&mut g, "pass; cast 1; t s0; pay 10,11");
@@ -240,7 +229,7 @@ fn ability_retargeting_and_willbender_trigger() {
         assert!(!g.top().unwrap().kind.is_spell());
         exec(&mut g, &format!("pass; cast {card}"));
         if card == 8 {
-            pick_mode_mask(&mut g, 2);
+            exec(&mut g, "mode 1");
         }
         exec(
             &mut g,

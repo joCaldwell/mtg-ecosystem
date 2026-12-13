@@ -4,6 +4,7 @@ use mtg_witness::{record, run_cases};
 const FLING: &str = record!("24227761-b50e-4b9e-93a2-e82d053b3e3d");
 const AETHER_MUTATION: &str = record!("6697fe5b-90ac-4321-aa2f-cdc6ec283cb4");
 const TWINCAST: &str = record!("8f878efc-850f-43d2-a6fe-5ea8d1dd5afb");
+const SISTER_HOSPITALLER: &str = record!("06c39c1c-0e34-4ef0-bd06-23245cb9cc59");
 
 /// CR 601.2h, 608.2h, 707.10: Fling reads sacrificed creature's last-known power (under Anthem),
 /// Twincast's copy reads the original's sacrificed LKI (CR 707.10), and Aether Mutation reads a bounced
@@ -31,6 +32,20 @@ fn moved_object_lki_reads_and_copied_sacrifice_fact() {
             "any; seed=11; empty; 0H Fling; 1H Twincast; 0B Grizzly Bears; 0B Glorious Anthem; 0B Mountain*2; 1B Island*2",
             "cast 0; t p1; pay 4,5; pickc 2; req; recover; pass; cast 1; t s0; pay 6,7; choice; pickp 0; req; recover; settle",
             "life 0=37; life 1=37",
+        ),
+        (
+            "Sister Hospitaller gains the returned Dreadmaw's mana value",
+            &[SISTER_HOSPITALLER],
+            "any; seed=11; 0H Sister Hospitaller; 0G Colossal Dreadmaw; 0B Plains*4; 0B Swamp*2; libs Island*10",
+            "play 0 pay=2,3,4,5,6,7 prio; to_choice; t 1; settle",
+            "zone 1=B; life 0=46",
+        ),
+        (
+            "Sister Hospitaller reads a returned Clone as the Dreadmaw it copies",
+            &[SISTER_HOSPITALLER, super::permanent_copies::CLONE],
+            "any; seed=11; 0H Sister Hospitaller; 0G Clone; 0B Colossal Dreadmaw; 0B Plains*4; 0B Swamp*2; libs Island*10",
+            "play 0 pay=3,4,5,6,7,8 prio; to_choice; t 1; to_choice; pickc 2; settle",
+            "zone 1=B; life 0=46",
         ),
     ]);
 }
