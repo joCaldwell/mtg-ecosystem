@@ -4,6 +4,7 @@ import { api, ApiError, type GameRecord, type SeatChoice } from "../api/client.t
 import { useQuery } from "../api/useQuery.ts";
 import { PHONE_QUERY } from "./breakpoints.ts";
 import { href, navigate } from "./routes.ts";
+import { cancelDeckImagePrefetch, pauseDeckImagePrefetch } from "./deck-image-cache.ts";
 import { Button, ButtonLink, ConfirmDialog, ErrorLine, ErrorPanel, Loading, useToast } from "../ui/index.ts";
 
 /** Ephemeral in-memory handoff for one launch/resume bundle (never URL,
@@ -85,7 +86,10 @@ export function registerLiveGameLoader(loader: () => Promise<LiveGameModule>): v
 }
 export function loadedLiveGameModule(): LiveGameModule | null { return liveGameModule; }
 export function markLiveGameModule(mod: LiveGameModule): void { liveGameModule = mod; }
-function preloadLiveGameModule(): Promise<LiveGameModule | null> {
+/** Fetch and resolve the lazy live-game chunk ahead of navigation (e.g. while
+ * the start screen is idle) so clicking Start never waits for chunk download or
+ * evaluation, nor trips React Suspense's fallback throttle. */
+export function preloadLiveGameModule(): Promise<LiveGameModule | null> {
   if (liveGameModule) return Promise.resolve(liveGameModule);
   if (!liveGameLoader) return Promise.resolve(null);
   if (!liveGamePreload) {
@@ -97,6 +101,17 @@ function preloadLiveGameModule(): Promise<LiveGameModule | null> {
   return liveGamePreload;
 }
 
+async function launchGameWithPause(seats: SeatChoice[], requestId: string, server?: string) {
+  const release = pauseDeckImagePrefetch();
+  try {
+    const result = await api.launchGame(seats, requestId, server);
+    if (result.admission.state === "supported" && result.admission.launch_ready && result.game?.state === "active") cancelDeckImagePrefetch();
+    return result;
+  } finally {
+    release();
+  }
+}
+
 function beginLaunch(seats: SeatChoice[], requestId: string, server?: string): boolean {
   if (typeof matchMedia === "function" && matchMedia(PHONE_QUERY).matches) return false;
   markStartingCancelled?.();
@@ -105,7 +120,7 @@ function beginLaunch(seats: SeatChoice[], requestId: string, server?: string): b
   let cancelled = false;
   markStartingCancelled = () => { cancelled = true; };
   void preloadLiveGameModule();
-  const promise = api.launchGame(seats, requestId, server);
+  const promise = launchGameWithPause(seats, requestId, server);
   // If the user leaves the starting shell before launch completes, refresh
   // Saved games once the server settles so any created open game surfaces.
   void promise.then(
@@ -124,7 +139,21 @@ function useErrorToast(durationMs?: number) {
 }
 
 export const gameBrowserHost: GameBrowserHost = {
-  api, ApiError, backHref: href({ page: "play" }),
+  api: {
+    ...api,
+    launchGame: launchGameWithPause,
+    resumeGame: async id => {
+      const release = pauseDeckImagePrefetch();
+      try {
+        const result = await api.resumeGame(id);
+        if (result.admission.state === "supported" && result.admission.launch_ready && result.game?.state === "active") cancelDeckImagePrefetch();
+        return result;
+      } finally {
+        release();
+      }
+    },
+  },
+  ApiError, backHref: href({ page: "play" }),
   // Deck-builder serves exact Scryfall card art from this origin.
   cardImages: "/api/card-images",
   // Signed-in token art by creator (deck-builder `deck/tokens.ts`).
@@ -132,6 +161,7 @@ export const gameBrowserHost: GameBrowserHost = {
   gameHref: gameId => href({ page: "live-game", gameId }),
   beginLaunch,
   navigateGame: (gameId: string, opening?: GameOpening, game?: GameRecord) => {
+    cancelDeckImagePrefetch();
     if (opening || game) stashLaunch(gameId, { ...(opening ? { opening } : {}), ...(game ? { game } : {}) });
     else clearPendingLaunches();
     markStartingCancelled = null;
