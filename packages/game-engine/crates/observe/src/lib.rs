@@ -478,7 +478,10 @@ pub fn encode(
                 7,
                 -1,
                 -1,
-                cost.colored.iter().map(|c| 8_i32.pow(color(*c) as u32)).sum(),
+                cost.colored
+                    .iter()
+                    .map(|c| 8_i32.pow(color(*c) as u32))
+                    .sum(),
                 int(&cost.generic) + 16 * int(life),
             ),
             Candidate::Flag { flag } => (8, -1, -1, *flag as i32, 0),

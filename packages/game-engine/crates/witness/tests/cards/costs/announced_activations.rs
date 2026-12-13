@@ -60,14 +60,14 @@ fn hybrid_x_and_phyrexian_activated_announcements() {
         5,
         &[
             Mana(Color::W),
-            Mana(Color::U),
             Mana(Color::W),
+            Mana(Color::U),
             Mana(Color::U),
         ],
     );
     exec(
         &mut g,
-        "req; chk reason=Pay; chk cost=0+W,U,W,U; restore; pay 1..=4; settle; chk zone 0=G0; chk hand 0=2",
+        "req; chk reason=Pay; chk cost=0+W,W,U,U; restore; pay 1..=4; settle; chk zone 0=G0; chk hand 0=2",
     );
 
     // Kessig Wolf Run: X announced before target, adds generic + pumps power & grants trample.

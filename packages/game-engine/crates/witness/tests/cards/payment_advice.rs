@@ -17,6 +17,7 @@ const DRAGON_HATCHLING: &str = record!("3f48f6a7-906d-4287-8440-06bfabc93b89");
 const DRUDGE_SKELETONS: &str = record!("c180ed02-07f4-4538-9bea-8c249234a8e2");
 const THINK_TWICE: &str = record!("fa85c5a2-8e83-4624-a35a-a0bbf17ecbb4");
 const MANA_LEAK: &str = record!("c61fe162-2202-4e56-9ba0-393547f9875f");
+const VAULT_SKIRGE: &str = record!("64cf5d59-7bcd-4b0b-a160-c8468d4c0f60");
 
 fn read(g: &mut Game, seat: u8) -> Observation {
     g.req();
@@ -418,4 +419,36 @@ fn payment_advice_prefers_harmless_options_and_funds_signets() {
         .map(equivalent),
         [true, false, false]
     );
+}
+
+/// CR 601.2b, 119.4: cost outcomes grey only the totals the bound proves
+/// short and name the lone life-free one; Back returns to them with X kept.
+#[test]
+fn cost_outcomes_short_only_and_back() {
+    let hint = |g: &mut Game| read(g, 0).decision.unwrap().mana_hint;
+    let mut g = setup(
+        &[BIOMASS_MUTATION],
+        "any; empty; 0H Biomass Mutation; 0B Forest; 0B Island; 0B Mountain",
+    );
+    exec(&mut g, "cast 0; x 1");
+    let only = ManaHint::CostOutcomes {
+        short: vec![0, 2],
+        only: Some(1),
+    };
+    assert_eq!(hint(&mut g), Some(only));
+    exec(&mut g, "hyb G,U");
+    let d = g.req();
+    assert!(d.back);
+    g.reply(&d, Answer::Back);
+    g.expect_decision(0, Reason::ManaCostChoices);
+    assert_eq!(g.top().unwrap().x, Some(1.into()));
+    exec(&mut g, "hyb G,U; pay 1,2,3; settle; chk zone 0=G0");
+
+    let mut g = setup(&[VAULT_SKIRGE], "any; empty; 0H Vault Skirge; 0B Mountain");
+    exec(&mut g, "cast 0");
+    let life = ManaHint::CostOutcomes {
+        short: vec![0],
+        only: None,
+    };
+    assert_eq!(hint(&mut g), Some(life));
 }

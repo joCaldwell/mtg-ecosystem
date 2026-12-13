@@ -1301,11 +1301,11 @@ fn validate_stack_bindings(txn: &RulesTxn, entry: &StackInstance) -> Result<(), 
     };
     let announcing_x =
         matches!(&txn.state.rules.frame, Frame::AnnounceX { cast } if cast.stack_id == entry.id);
-    // CR 601.2b: optional additional costs and hybrid symbols are
-    // announced before X, so X stays unbound through those stages.
+    // CR 601.2b: modes and optional additional costs are announced before
+    // X, so X stays unbound through those stages.
     let before_x = announcing_x
         || matches!(&txn.state.rules.frame,
-                Frame::ChooseModes { cast } | Frame::AdditionalCosts { cast } | Frame::HybridCost { cast } if cast.stack_id == entry.id);
+                Frame::ChooseModes { cast } | Frame::AdditionalCosts { cast } if cast.stack_id == entry.id);
     let x_bound = x_spell && !before_x;
     // A game can end (CR 104.2a) while a spell is still being announced;
     // its unpaid entry then keeps whatever it had announced.

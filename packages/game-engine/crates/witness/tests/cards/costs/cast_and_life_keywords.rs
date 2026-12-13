@@ -146,8 +146,7 @@ fn extort_spectacle_and_copied_double_faced_permanent_spell() {
         let d = g.next_test_decision();
         let off = HybridPayment::Mana(Color::U);
         assert!(
-            d.pick_one(&mtg_witness::outcome(&[off]))
-                .is_err()
+            d.pick_one(&mtg_witness::outcome(&[off])).is_err()
                 && g.quote_resolution_hybrid_payment(d.player, off).is_err()
         );
         let ok = d

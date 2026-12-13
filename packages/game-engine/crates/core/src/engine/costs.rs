@@ -625,7 +625,10 @@ fn hybrid_quote(
         let cost = txn
             .entry_activated(entry)?
             .announced_cost(hybrid, entry.x.as_ref());
-        return Ok((locked_activation_total(cost, entry.cost_lock.as_ref())?, false));
+        return Ok((
+            locked_activation_total(cost, entry.cost_lock.as_ref())?,
+            false,
+        ));
     }
     let mut quoted = entry.clone();
     quoted.hybrid_colors = hybrid.to_vec();
@@ -751,8 +754,11 @@ fn validate_cost_lock(txn: &RulesTxn, entry: &StackInstance) -> Result<(), Strin
         stack_costs::validate_hybrid_choice(symbols, &entry.hybrid_colors)?;
     }
     if !entry.kind.is_spell() {
-        // CR 602.2b: an activation's hybrid symbols precede its X.
-        if entry.x.is_some() && needs_choice && entry.hybrid_colors.is_empty() {
+        // CR 601.2b, 602.2b: an activation's X precedes its hybrid symbols.
+        if !entry.hybrid_colors.is_empty()
+            && entry.x.is_none()
+            && txn.entry_activated(entry)?.x_mana > 0
+        {
             return Err("activation announcement order invariant".into());
         }
         // CR 601.2f, 602.2b: an activation's total locks after its targets.
@@ -770,7 +776,7 @@ fn validate_cost_lock(txn: &RulesTxn, entry: &StackInstance) -> Result<(), Strin
             _ => Err("activation cost lock invariant".into()),
         };
     }
-    // CR 601.2b: optional additional costs, then hybrid symbols, then X are
+    // CR 601.2b: optional additional costs, then X, then hybrid symbols are
     // announced in order, and the cost locks (CR 601.2f) only after all of
     // them. A game that ends mid-announcement keeps that prefix.
     let definition = txn.stack_definition(entry)?;
@@ -779,7 +785,8 @@ fn validate_cost_lock(txn: &RulesTxn, entry: &StackInstance) -> Result<(), Strin
     let hybrid_pending = needs_choice && entry.hybrid_colors.is_empty();
     let x_pending = definition.cost_announces_x() && entry.x.is_none();
     if (!entry.hybrid_colors.is_empty() && additional_pending)
-        || (entry.x.is_some() && (additional_pending || hybrid_pending))
+        || (entry.x.is_some() && additional_pending)
+        || (!entry.hybrid_colors.is_empty() && x_pending)
         || (entry.cost_lock.is_some() && (additional_pending || hybrid_pending || x_pending))
     {
         return Err("spell announcement order invariant".into());

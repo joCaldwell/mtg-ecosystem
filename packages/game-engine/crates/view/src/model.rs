@@ -64,7 +64,9 @@ pub struct Decision<S: Space> {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ManaHint {
-    ShortCasts { candidates: Vec<u32> },
+    ShortCasts {
+        candidates: Vec<u32>,
+    },
     /// A cost announcement's outcomes by candidate index: `short` provably
     /// can't be paid; `only`, the one outcome left, pays no life and may be
     /// announced by the host, after which `Answer::Back` is offered.

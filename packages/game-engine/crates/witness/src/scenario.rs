@@ -32,7 +32,9 @@
 //!   `cost=<G>[+<C,C>]`, `paid=<G>[+<C,C>|-]`, `reason=[<s>:]<Reason>`, `offer_objs=<c1,c2|->`,
 //!   `offer_count=<N>`, `offer_cost=<id>[=<G>[+<C,C>]]`, `offer_slot <i>=<min>..<max>`,
 //!   `has_offer=<cand>`, `no_offer=<cand>`, `private <s>=<N>`, `shuffles <s>=<N>`
-use mtg_contracts::{CardFace, Color, HybridOutcome, HybridPayment, KeywordAbility, Quantity, kir::CounterKind};
+use mtg_contracts::{
+    CardFace, Color, HybridOutcome, HybridPayment, KeywordAbility, Quantity, kir::CounterKind,
+};
 use mtg_core::testkit::*;
 use std::collections::BTreeMap;
 
@@ -769,7 +771,12 @@ fn run_cmd(g: &mut Game, raw: &str) {
             let pick = d.candidates.iter().position(|c| {
                 matches!(c, Candidate::CostOutcome { cost, life } if outcome.announces(cost, life))
             });
-            g.reply(&d, Answer::Pick { picks: vec![vec![pick.unwrap() as u32]] });
+            g.reply(
+                &d,
+                Answer::Pick {
+                    picks: vec![vec![pick.unwrap() as u32]],
+                },
+            );
         }
         // `div T,T,..` divides among targets (CR 601.2d).
         "col" | "cols" | "div" => {

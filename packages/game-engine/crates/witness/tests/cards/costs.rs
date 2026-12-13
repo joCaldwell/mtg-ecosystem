@@ -392,16 +392,16 @@ fn cycling_flashback_and_concession_during_announcement() {
     exec(&mut g, "play 0 pay=3,4,5 check");
     check(&g, "zone 0=E; hand 0=1; life 1=38; can_cast 0=n");
 
-    // Corrosive Gale: concession during hybrid or X finishes validly; forged X-before-hybrid rejected.
-    for at_x in [false, true] {
+    // Corrosive Gale: concession during X or hybrid finishes validly; forged hybrid-before-X rejected.
+    for at_hybrid in [false, true] {
         let mut g = setup(&[CORROSIVE_GALE], "empty; 0H Corrosive Gale; 0B Forest*2");
-        exec(&mut g, if at_x { "cast 0; hyb G" } else { "cast 0" });
+        exec(&mut g, if at_hybrid { "cast 0; x 1" } else { "cast 0" });
         g.expect_decision(
             0,
-            if at_x {
-                Reason::AnnounceX
-            } else {
+            if at_hybrid {
                 Reason::ManaCostChoices
+            } else {
+                Reason::AnnounceX
             },
         );
         exec(&mut g, "concede 1; concede 2; concede 3");
@@ -418,11 +418,14 @@ fn cycling_flashback_and_concession_during_announcement() {
         g.checked_recoverable();
         let entry = g.state.rules.stack.last().unwrap();
         assert!(
-            entry.paid.is_none() && entry.x.is_none() && entry.hybrid_colors.is_empty() == !at_x
+            entry.paid.is_none()
+                && entry.x.is_some() == at_hybrid
+                && entry.hybrid_colors.is_empty()
         );
-        if !at_x {
+        if !at_hybrid {
             let mut forged = g.fork();
-            forged.state.rules.stack.last_mut().unwrap().x = Some(1.into());
+            forged.state.rules.stack.last_mut().unwrap().hybrid_colors =
+                vec![HybridPayment::Mana(Color::G)];
             assert!(
                 forged
                     .validate_state()

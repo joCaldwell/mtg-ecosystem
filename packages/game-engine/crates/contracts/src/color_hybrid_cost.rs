@@ -93,7 +93,9 @@ impl HybridOutcome {
             pips.sort_unstable();
             pips
         };
-        &self.life == life && self.cost.generic == cost.generic && sorted(&self.cost) == sorted(cost)
+        &self.life == life
+            && self.cost.generic == cost.generic
+            && sorted(&self.cost) == sorted(cost)
     }
 }
 
@@ -126,14 +128,20 @@ pub fn hybrid_outcomes(symbols: &[ColorHybridSymbol]) -> Result<Vec<HybridOutcom
             }
         }
         let outcome = HybridOutcome::of(payments);
-        if outcomes.iter().all(|o| !o.announces(&outcome.cost, &outcome.life)) {
+        if outcomes
+            .iter()
+            .all(|o| !o.announces(&outcome.cost, &outcome.life))
+        {
             outcomes.push(outcome);
         }
         if outcomes.len() > ColorHybridSymbol::MAX_OUTCOMES {
             return Err("too many hybrid announcements".into());
         }
         // The next count vector, last group fastest.
-        let Some(group) = (0..groups.len()).rev().find(|g| counts[*g] < groups[*g].1.len()) else {
+        let Some(group) = (0..groups.len())
+            .rev()
+            .find(|g| counts[*g] < groups[*g].1.len())
+        else {
             return Ok(outcomes);
         };
         counts[group] += 1;

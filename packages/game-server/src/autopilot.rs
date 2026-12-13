@@ -15,9 +15,9 @@ use crate::protocol::{
 use mtg_contracts::Color;
 use mtg_core::mana_advice::{PaymentAdvice, payment_advice};
 use mtg_core::{
-    Action, Answer, Candidate, Decision, DecisionToken, GrantedAbilityId, ManaPool, ObjectHandle,
-    Observation, PayAnswer, PayStep, PermittedView, PlayerId, Reason, Shape, StackHandle, TurnStep,
-    Viewer, VisibleEntityTarget, VisibleStackEntry, VisibleTriggerAbility,
+    Action, Answer, Candidate, Decision, DecisionToken, GrantedAbilityId, ManaHint, ManaPool,
+    ObjectHandle, Observation, PayAnswer, PayStep, PermittedView, PlayerId, Reason, Shape,
+    StackHandle, TurnStep, Viewer, VisibleEntityTarget, VisibleStackEntry, VisibleTriggerAbility,
 };
 use std::collections::VecDeque;
 
@@ -119,6 +119,9 @@ impl Autopilot {
                 Some(answer) => return Some((answer, None)),
                 None => self.pay = None,
             }
+        }
+        if let Some(answer) = announce(self.stops.as_ref()?, decision) {
+            return Some((answer, Some(logged(observation, PilotWhy::Announce))));
         }
         let why = match self.judge(observation, decision)? {
             Verdict::Pass { why, floating } if asked || !floating => why,
@@ -577,6 +580,17 @@ fn only_pass_offered(decision: &Decision<Viewer>) -> bool {
     })
 }
 
+/// CR 601.2b: outside Full control, announce the one cost outcome core
+/// leaves payable; it pays no life and the next decision offers Back.
+fn announce(stops: &PassStops, decision: &Decision<Viewer>) -> Option<Answer> {
+    let Some(ManaHint::CostOutcomes { only: Some(i), .. }) = &decision.mana_hint else {
+        return None;
+    };
+    (!stops.full && matches!(decision.reason, Reason::ManaCostChoices)).then(|| Answer::Pick {
+        picks: vec![vec![*i]],
+    })
+}
+
 /// An empty attack or block declaration, only where declaring none is
 /// legal (core's feasibility check: requirements, CR 508.1d): nothing can be
 /// declared; or, for attackers outside Full control, a turn-long yield or no
@@ -858,5 +872,39 @@ mod tests {
                 assert_eq!(passed[0].times, 1, "{name}");
             }
         }
+    }
+
+    /// The host announces the one payable cost outcome outside Full control.
+    #[test]
+    fn host_announces_the_only_cost_outcome() {
+        let opening: Value = serde_json::from_str(include_str!(
+            "../../game/fixtures/foundations-opening/opening-seat0.json"
+        ))
+        .unwrap();
+        let moments: Value =
+            serde_json::from_str(include_str!("../tests/pass-moments.json")).unwrap();
+        let mut observation: Observation =
+            serde_json::from_value(opening["resume"]["state"]["observation"].clone()).unwrap();
+        let decision = observation.decision.as_mut().unwrap();
+        decision.reason = Reason::ManaCostChoices;
+        decision.mana_hint = Some(ManaHint::CostOutcomes {
+            short: vec![0],
+            only: Some(1),
+        });
+        let stops: PassStops = serde_json::from_value(moments["stops"].clone()).unwrap();
+        let mut pilot = Autopilot {
+            stops: Some(stops),
+            ..Autopilot::default()
+        };
+        let (answer, logged) = pilot.answer(&observation).unwrap();
+        assert_eq!(
+            answer,
+            Answer::Pick {
+                picks: vec![vec![1]]
+            }
+        );
+        assert_eq!(logged.unwrap().why, PilotWhy::Announce);
+        pilot.stops.as_mut().unwrap().full = true;
+        assert_eq!(pilot.answer(&observation), None);
     }
 }
