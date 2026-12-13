@@ -628,7 +628,7 @@ fn delayed_capture_without_an_event_selector_rejects_a_rehashed_event_capture() 
     for (g, exp) in [c0, c1] {
         let forged = rehash_snap(&g.snapshot().unwrap(), |f| {
             let mut rows = json!(&f.state.rules.resolution_triggers);
-            let row = rows.as_object_mut().unwrap().values_mut().next().unwrap();
+            let row = &mut rows.as_object_mut().unwrap().values_mut().next().unwrap()[0];
             row["capture"] = json!({"event_object": g.obj(1)});
             f.state.rules.resolution_triggers = jval(rows);
         });
@@ -1836,7 +1836,7 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
 
     let mut sc = snap(mov_cap);
     let rt = sc["state"]["resolution_triggers"].as_object_mut().unwrap();
-    rt.values_mut().next().unwrap()["creator_program"] =
+    rt.values_mut().next().unwrap()[0]["creator_program"] =
         json!({"kind": "spell", "mode": null, "alternate": true});
     out.push(canonical(&sc).unwrap());
 

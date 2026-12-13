@@ -900,9 +900,14 @@ fn reveal_opening_hand_card(
     Ok(())
 }
 fn opening_hand_revealed(txn: &RulesTxn, object: ObjectId) -> bool {
-    txn.state.rules.resolution_triggers.values().flatten().any(|row| {
-        row.creator_program == CreatorProgram::OpeningHand && row.source() == Some(object)
-    })
+    txn.state
+        .rules
+        .resolution_triggers
+        .values()
+        .flatten()
+        .any(|row| {
+            row.creator_program == CreatorProgram::OpeningHand && row.source() == Some(object)
+        })
 }
 fn stamp_opening_hand_turn_owner(txn: &mut RulesTxn, owner: PlayerId) {
     for row in txn.rules_mut().resolution_triggers.values_mut().flatten() {
@@ -1303,12 +1308,7 @@ fn collect_reflexive_performed(
     let key = txn.register_resolution_trigger(&frame, None)?;
     let witness = TriggerEventWitness::ResolutionPerformed { movement };
     let binding = txn.followup_event_binding(&witness)?;
-    txn.fire_resolution_trigger(
-        key,
-        TriggerOccurrenceId::Batch(event),
-        witness,
-        binding,
-    )
+    txn.fire_resolution_trigger(key, TriggerOccurrenceId::Batch(event), witness, binding)
 }
 fn collect_delayed_triggers(
     txn: &mut RulesTxn,

@@ -258,9 +258,11 @@ pub(in crate::engine) fn ability_program<'a>(
     match kind {
         StackKind::Spell => Err("a spell is not an ability".to_string().into()),
         StackKind::Triggered { ability, .. } => match ability {
-            EffectiveTriggerAbility::Followup { creator, cursor } => {
-                Ok(txn.resolution_trigger_program(ResolutionTriggerKey { creator: *creator, cursor: *cursor })?)
-            }
+            EffectiveTriggerAbility::Followup { creator, cursor } => Ok(txn
+                .resolution_trigger_program(ResolutionTriggerKey {
+                    creator: *creator,
+                    cursor: *cursor,
+                })?),
             EffectiveTriggerAbility::Intrinsic { index } => {
                 let ability = txn
                     .face_definition(source)?

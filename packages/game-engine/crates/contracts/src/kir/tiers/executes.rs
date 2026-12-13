@@ -519,24 +519,25 @@ fn validate_program(
         // CR 603.7a: several delayed triggers, each from its own printed
         // block, end the program; none captures a move or an event object.
         let first = p.instructions.len() - followups.len();
-        let admitted = followups
-            .iter()
-            .enumerate()
-            .all(|(index, (offset, node, body, source_block))| {
-                *offset == first + index
-                    && matches!(
-                        node,
-                        kir::Node::Delayed {
-                            capture_from: None,
-                            capture_event_object: None,
-                            ..
-                        }
-                    )
-                    && body
-                        .instructions
-                        .iter()
-                        .all(|i| i.source_block() == *source_block)
-            });
+        let admitted =
+            followups
+                .iter()
+                .enumerate()
+                .all(|(index, (offset, node, body, source_block))| {
+                    *offset == first + index
+                        && matches!(
+                            node,
+                            kir::Node::Delayed {
+                                capture_from: None,
+                                capture_event_object: None,
+                                ..
+                            }
+                        )
+                        && body
+                            .instructions
+                            .iter()
+                            .all(|i| i.source_block() == *source_block)
+                });
         if !admitted {
             return cell("program", "multiple_resolution_triggers");
         }

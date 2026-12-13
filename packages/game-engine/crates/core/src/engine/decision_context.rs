@@ -145,7 +145,10 @@ fn trigger_source_label(
                 .first()?
                 .source_block();
             return txn
-                .face_definition(txn.resolution_trigger_key(ResolutionTriggerKey { creator, cursor }).ok()?)
+                .face_definition(
+                    txn.resolution_trigger_key(ResolutionTriggerKey { creator, cursor })
+                        .ok()?,
+                )
                 .ok()?
                 .source_labels
                 .as_ref()?

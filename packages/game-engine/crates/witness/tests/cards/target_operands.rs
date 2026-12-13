@@ -253,5 +253,15 @@ fn departed_targets_and_chosen_counts() {
             "cast 0; pay 1..=3; choice; recover; num 3; num 0; num 1; settle",
             "hand 1=3; hand 2=0; hand 3=1",
         ),
+        (
+            "the countered spell's controller and the caster draw at the next upkeep",
+            &[
+                record!("88cf4c1a-5863-45fc-b76d-7ad33b175b2b"),
+                record!("ab1cc360-b9de-48d9-9983-4dfe4a7d2a37"),
+            ],
+            "0H Burgeoning; 1H Arcane Denial; 0B Forest; 1B Island*2; libs Island*6",
+            "cast 0; pay 2; pass; cast 1; t s0; pay 3..=4; settle; to_choice; recover; num 2; settle",
+            "zone 0=G0; hand 0=2; hand 1=1",
+        ),
     ]);
 }

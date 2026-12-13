@@ -170,7 +170,9 @@ enum Captured {
     Objects,
     /// [`Ref::Captured`]: a departed target's facts, which name its
     /// controller when its domain records one (CR 608.2h).
-    Facts { records_controller: bool },
+    Facts {
+        records_controller: bool,
+    },
 }
 
 /// `nested` is `Some(capture)` for a delayed or reflexive program's body.
@@ -4142,13 +4144,12 @@ impl<'a, 'e> Walk<'a, 'e> {
                     // CR 603.7c, 400.7: only the captured permanent, while it
                     // is still the incarnation the creator targeted.
                     if !matches!(
-                            child,
-                            Node::Do(Verb::Destroy {
-                                what: SetExpr::Captured {},
-                                ..
-                            })
-                        )
-                    {
+                        child,
+                        Node::Do(Verb::Destroy {
+                            what: SetExpr::Captured {},
+                            ..
+                        })
+                    ) {
                         return unaudited("delayed target capture body");
                     }
                     self.resolution_trigger_child(program, child, Captured::Objects)?;
@@ -4297,7 +4298,12 @@ impl<'a, 'e> Walk<'a, 'e> {
                         ),
                     ) if *player == PlayerExpr::you(Context::Triggered) && !event.this_turn => {
                         let step = TriggerCondition::on(event.pattern.clone());
-                        self.resolution_trigger_children(program, &[child], Captured::Nothing, Some(&step))?;
+                        self.resolution_trigger_children(
+                            program,
+                            &[child],
+                            Captured::Nothing,
+                            Some(&step),
+                        )?;
                     }
                     (None, Node::Do(Verb::Damage { .. })) if condition.is_some() => {
                         self.resolution_trigger_children(

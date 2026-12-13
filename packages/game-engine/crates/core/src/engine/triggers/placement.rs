@@ -710,9 +710,10 @@ fn trigger_step(txn: &mut RulesTxn, frame: Frame) -> Result<(), String> {
                         let ability = txn.effective_trigger(trigger.source_key, trigger.ability)?;
                         !ability.program.targets.is_empty() || ability.modal.is_some()
                     }
-                    EffectiveTriggerAbility::Followup { creator, cursor } => {
-                        !txn.resolution_trigger_program(ResolutionTriggerKey { creator, cursor })?.targets.is_empty()
-                    }
+                    EffectiveTriggerAbility::Followup { creator, cursor } => !txn
+                        .resolution_trigger_program(ResolutionTriggerKey { creator, cursor })?
+                        .targets
+                        .is_empty(),
                     EffectiveTriggerAbility::Rule { .. } => false,
                 };
                 let zero = ManaCost {
