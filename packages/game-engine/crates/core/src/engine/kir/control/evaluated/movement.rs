@@ -143,7 +143,7 @@ fn move_zone(txn: &RulesTxn, object: ObjectId, to: &Destination) -> Result<Zone,
     Ok(match to {
         Destination::Exile { .. }
         | Destination::ExileUntilSourceLeaves
-        | Destination::ExileLinkedToSource => Zone::Exile,
+        | Destination::ExileLinkedToSource { .. } => Zone::Exile,
         Destination::OwnerHand => Zone::Hand { owner },
         Destination::OwnerLibraryTop
         | Destination::OwnerLibraryBottom
@@ -750,7 +750,7 @@ fn commit_moves(
     };
     let linked_source = if matches!(
         to,
-        Destination::ExileUntilSourceLeaves | Destination::ExileLinkedToSource
+        Destination::ExileUntilSourceLeaves | Destination::ExileLinkedToSource { .. }
     ) {
         let frame = rules_txn.kernel_root()?;
         let source = rules_txn.entry(frame.stack_id)?.source_id()?;
@@ -816,6 +816,16 @@ fn commit_moves(
         .iter()
         .map(|o| Ok((*o, rules_txn.move_zone(*o, &to)?)))
         .collect::<Result<_, String>>()?;
+    // CR 406.3: a card exiled face down may be looked at only by the players
+    // an enclosing inspection showed it to; a linked look grant adds its
+    // source's controller once it is linked (`grant_linked_looks`).
+    let face_down: BTreeMap<ObjectId, FaceDownExile> = match to {
+        Destination::ExileLinkedToSource { face_down: true } => live
+            .iter()
+            .map(|object| (*object, task.inspection_lookers(*object)))
+            .collect(),
+        _ => BTreeMap::new(),
+    };
     let (batch, journal) = rules_txn.with_actual_journal(|txn| {
         if let Destination::Battlefield {
             controller,
@@ -954,8 +964,18 @@ fn commit_moves(
             }
             group
                 .map(|group| match &to {
-                    Destination::Exile { counters } => {
-                        crate::engine::kir::commit_exile_moves(txn, cause, group, &live, counters)
+                    Destination::Exile { counters } => crate::engine::kir::commit_exile_moves(
+                        txn, cause, group, &live, counters, &face_down,
+                    ),
+                    Destination::ExileLinkedToSource { face_down: true } => {
+                        crate::engine::kir::commit_exile_moves(
+                            txn,
+                            cause,
+                            group,
+                            &live,
+                            &[],
+                            &face_down,
+                        )
                     }
                     _ => txn.commit_batch(cause, group),
                 })
@@ -1010,7 +1030,7 @@ fn commit_moves(
                 source,
                 movement.successor,
                 actual.id.occurrence.clone(),
-                to == Destination::ExileLinkedToSource,
+                matches!(to, Destination::ExileLinkedToSource { .. }),
             );
         }
         if !result.events.contains(&actual.id.occurrence) {

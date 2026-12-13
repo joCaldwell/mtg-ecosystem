@@ -40,7 +40,7 @@ export interface GameIdentity {
  * codes (`code` or `code:reason_code`), at least one per card. */
 export interface UnplayableCard { oracle_id: string; name?: string; reasons: string[] }
 export type GameAdmission =
-  | { state: "not_checked" | "checking" }
+  | { state: "checking" }
   | { state: "stale_revision"; current_revision: number }
   | { state: "unavailable"; reason: "native_unconfigured" | "native_unavailable" | "identity_mismatch" | "session_incomplete" }
   | { state: "unsupported"; code: "deck" | "companion" | "catalog"; seat: 0 | 1 | 2 | 3; unplayable?: UnplayableCard[]; deck_issues?: string[] }

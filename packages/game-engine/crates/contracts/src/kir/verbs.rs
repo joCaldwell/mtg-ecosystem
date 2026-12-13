@@ -141,7 +141,14 @@ pub enum Destination {
     /// source incarnation leaves. Then return the exiled incarnation.
     #[serde(deserialize_with = "no_operands")]
     ExileUntilSourceLeaves,
-    ExileLinkedToSource,
+    /// CR 607.2a: exile linked to the invocation's source, read by its other
+    /// linked abilities. CR 406.3: `face_down` exiles it face down; only
+    /// the players allowed to look at it (an inspection's viewers and a
+    /// [`super::StaticRule::LinkedExileLook`] grant) may look at it.
+    ExileLinkedToSource {
+        #[serde(default, skip_serializing_if = "is_false")]
+        face_down: bool,
+    },
     /// CR 400.3: an object goes to its owner's hand, library or graveyard.
     #[serde(deserialize_with = "no_operands")]
     OwnerHand,
@@ -759,7 +766,7 @@ impl Verb {
                 what,
                 to:
                     Destination::Exile { .. }
-                    | Destination::ExileLinkedToSource
+                    | Destination::ExileLinkedToSource { .. }
                     | Destination::ExileUntilSourceLeaves
                     | Destination::OwnerHand
                     | Destination::OwnerLibraryShuffled

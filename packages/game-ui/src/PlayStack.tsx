@@ -56,7 +56,7 @@ function seatStyle(tone: number | undefined): CSSProperties {
 }
 
 function targetText(targets: readonly PlayStackTarget[] | undefined): string | null {
-  return targets?.length ? `→ ${targets.map((t) => t.label).join(', ')}` : null;
+  return targets?.length ? `→ ${targets.map((t) => t.share ? `${t.label} (${t.share})` : t.label).join(', ')}` : null;
 }
 
 /** A row's second line: targets, then modes, X and costs; else its type. */
@@ -151,6 +151,7 @@ function TopFacts({ card }: { card: PlayCard }) {
     {info && <span className={styles.controller}><span className={styles.dot} aria-hidden="true" />{info.controller}</span>}
     {info?.targets?.map((target, i) => <span key={i} className={styles.target} data-gone={target.gone || undefined} data-illegal={target.legal === false || undefined}>
       {target.gone || target.legal === false ? <span aria-hidden="true">⊘ </span> : '→ '}<span className={styles.targetName}>{target.label}</span>
+      {target.share && <b className={styles.share} title={`${target.share} to ${target.label}`}>{target.share}</b>}
       {target.gone && <span className={styles.hidden}> (gone)</span>}
     </span>)}
     {info?.lines?.map((line) => <span key={line} className={styles.line}>{line}</span>)}
@@ -373,6 +374,8 @@ export function PlayStackArrows({ table, cards, pointed }: {
     </svg>
     {marks.flatMap((mark) => mark.tag ? [<span key={mark.key} className={`${styles.cardTag} ${styles.settle}`} style={{ ...seatStyle(mark.tone), left: mark.tag.x, top: mark.tag.y }}
       data-illegal={mark.tag.illegal || undefined}><span>{mark.tag.label}</span></span>] : [])}
+    {marks.flatMap((mark) => mark.share ? [<span key={`${mark.key}:share`} className={`${styles.share} ${styles.onRing} ${styles.settle}`}
+      style={{ ...seatStyle(mark.tone), left: mark.share.x, top: mark.share.y }}>{mark.share.text}</span>] : [])}
   </div>;
 }
 
@@ -386,6 +389,8 @@ interface Mark {
   /** A card on a board not shown: its name, right edge at x, centred on y;
    * dashed when any target it names is illegal. */
   readonly tag?: { readonly x: number; readonly y: number; readonly label: string; readonly illegal: boolean } | undefined;
+  /** A divided amount's share, on the ring's corner. */
+  readonly share?: { readonly x: number; readonly y: number; readonly text: string } | undefined;
   readonly gone?: boolean | undefined;
   /** Present but no longer legal: dashed, its ring dashed too. */
   readonly illegal?: boolean | undefined;
@@ -415,6 +420,7 @@ function arrowMarks(root: HTMLElement, cards: readonly PlayCard[]): Mark[] {
     const tone = card.onStack?.tone ?? 0;
     for (const [i, target] of (card.onStack?.targets ?? []).entries()) {
       const base = { key: `${card.id}>${i}`, tone, gone: target.gone, illegal: target.legal === false };
+      const share = (ring: Box) => target.share ? { share: { x: ring.x + ring.width, y: ring.y, text: target.share } } : {};
       const onStack = target.stack ? find(stack, target.stack) : null;
       if (onStack) {
         marks.push({ ...base, ...toStackObject(start, local(onStack)) });
@@ -423,7 +429,7 @@ function arrowMarks(root: HTMLElement, cards: readonly PlayCard[]): Mark[] {
       const onBoard = target.card ? boardBox(layout, target.card) : null;
       if (onBoard) {
         const ring = grow(local(onBoard), RING);
-        marks.push({ ...base, ...toBox(start, ring), ring: target.gone ? undefined : ring });
+        marks.push({ ...base, ...toBox(start, ring), ring: target.gone ? undefined : ring, ...share(ring) });
         continue;
       }
       const element = target.seat ? root.querySelector<HTMLElement>(`[data-play-seat="${CSS.escape(target.seat)}"]`) : null;
@@ -434,7 +440,7 @@ function arrowMarks(root: HTMLElement, cards: readonly PlayCard[]): Mark[] {
       const below = chips.filter((c) => c.y >= chip.y + chip.height);
       if (!target.card) {
         const route = toSeat(start, chip, lane, riseAt(chip, below));
-        if (route) marks.push({ ...base, ...route, ring: target.gone ? undefined : grow(chip, RING) });
+        if (route) marks.push({ ...base, ...route, ring: target.gone ? undefined : grow(chip, RING), ...share(grow(chip, RING)) });
         continue;
       }
       // A card on a board not shown: a tag with its name hung under the lane,
@@ -444,7 +450,8 @@ function arrowMarks(root: HTMLElement, cards: readonly PlayCard[]): Mark[] {
       const x = shared?.drop ?? chip.x + Math.min(chip.width, 1.25 * FIT.seatFloor) - 22;
       const route = toSeat(start, chip, lane, x, true);
       if (!route) continue;
-      const label = below.length ? `${element!.getAttribute('aria-label')} · ${target.label}` : target.label;
+      const named = target.share ? `${target.label} (${target.share})` : target.label;
+      const label = below.length ? `${element!.getAttribute('aria-label')} · ${named}` : named;
       if (shared) {
         if (!shared.label.split(', ').includes(label)) shared.label += `, ${label}`;
         shared.illegal ||= base.illegal;

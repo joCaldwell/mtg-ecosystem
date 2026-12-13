@@ -1183,6 +1183,10 @@ fn resolution_spell_announcement(
     if !castable
         || txn.validate_cast_permission(player).is_err()
         || current.face_down.is_some()
+        // CR 406.3b: a face-down card only by a player who may look at it.
+        || current
+            .exiled_face_down
+            .is_some_and(|face_down| !face_down.may_look(player))
         || !txn.play_permission_matches(&permission, player, current, face, false)?
     {
         return Ok(None);

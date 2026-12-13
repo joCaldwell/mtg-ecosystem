@@ -163,6 +163,20 @@
 .cardTag::before { content: ''; flex: none; inline-size: 7px; block-size: 10px; border: 1.5px solid var(--game-seat); border-radius: 2px; }
 .cardTag > span { overflow: hidden; text-overflow: ellipsis; }
 .cardTag[data-illegal] { border-style: dashed; }
+/* A target's share of a divided amount: beside its name, and on its ring. */
+.share {
+  display: inline-grid;
+  place-items: center;
+  min-inline-size: 1.25rem;
+  block-size: 1.25rem;
+  margin-inline-start: .375rem;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--game-seat, var(--game-text));
+  color: #0d0d0d;
+  font: 750 .75rem/1 var(--game-sans); font-variant-numeric: tabular-nums;
+}
+.onRing { position: absolute; margin: 0; transform: translate(-50%, -50%); box-shadow: 0 0 0 2px rgb(0 0 0 / .55); }
 @media (prefers-reduced-motion: reduce) {
   .draw[pathLength], .settle, .tag, .pass[data-holding], .pass[data-hosted][data-passed] { animation: none; }
   .pass::after { transition: none; }

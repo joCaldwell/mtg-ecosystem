@@ -298,11 +298,10 @@ try {
   });
   const page = await context.newPage();
 
-  // New game: the picker offers the connected server; Check compatibility admits the deck.
+  // New game: the picker offers the connected server; automatic admission enables Start game.
   await page.goto(`${site}/play?deck=${deck}`);
   const picker = page.getByRole("combobox", { name: "Server" });
   await until(async () => (await picker.textContent())?.includes("witness-box"), "picker chooses the connected server");
-  await page.getByRole("button", { name: "Check compatibility" }).click();
   const start = page.getByRole("button", { name: "Start game" });
   await until(() => start.isEnabled(), "admitted on the server", 150_000);
   check(!seen.lazy, "session_not_loaded_during_setup");

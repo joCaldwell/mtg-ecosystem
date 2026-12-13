@@ -1306,27 +1306,16 @@ impl Walk<'_, '_, '_> {
             Amount::Devotion { player, colors } if matches!(self.ctx, CondCtx::Rule { .. }) => {
                 txn.devotion(self.one_player(player)?, colors)?
             }
-            // CR 208.1, 208.3: total power of the matching creatures. Admission
-            // requires a filter that admits only creatures (`kir/condition.rs`),
-            // so every member has power; a missing one is an invariant break.
+            // CR 208.1, 208.3: total power or toughness of the matching
+            // permanents.
             Amount::Total {
                 set:
                     SetExpr::Matching {
                         zone: ZoneExpr::Battlefield,
                         filter,
                     },
-                stat: Stat::Power,
-            } => {
-                let mut total = Quantity::zero();
-                for object in self.board(filter)? {
-                    total.add(
-                        &txn.characteristics(object)?
-                            .power
-                            .ok_or("missing battlefield creature power")?,
-                    );
-                }
-                total
-            }
+                stat: stat @ (Stat::Power | Stat::Toughness),
+            } => txn.total_stat(self.board(filter)?, *stat)?,
             // CR 202.3: the greatest mana value among the matching
             // permanents; zero when none match.
             greatest @ Amount::Greatest { .. }

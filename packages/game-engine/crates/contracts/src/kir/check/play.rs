@@ -109,7 +109,8 @@ impl VerbDesc for Play {
             }
             // CR 608.2g, 400.7: the cards are the live exiled results of an
             // earlier step, an announced target, the controller's own hand or
-            // graveyard, or a linked pool; each is read as it is offered.
+            // graveyard, a linked pool or the source's linked exile; each is
+            // read as it is offered.
             // A cast paying its own mana cost is not executed yet; free and
             // alternative-cost casts are (CR 118.9).
             Evaluated::Play {
@@ -128,10 +129,14 @@ impl VerbDesc for Play {
                         filter,
                     } => of.is_you() && Walk::audited_filter(&ZoneExpr::Graveyards, filter).is_ok(),
                     SetExpr::Pool { .. } | SetExpr::One { .. } => true,
+                    // CR 607.2a, 406.3a-b: a linked ability plays the cards
+                    // its pair exiled, face up or face down.
+                    SetExpr::LinkedExile {} => {
+                        matches!(walk.env.context, Context::Triggered | Context::Activated)
+                    }
                     SetExpr::Matching { .. }
                     | SetExpr::Revealed { .. }
                     | SetExpr::Captured {}
-                    | SetExpr::LinkedExile {}
                     | SetExpr::EventMembers { .. }
                     | SetExpr::Result { .. }
                     | SetExpr::Union { .. } => false,
