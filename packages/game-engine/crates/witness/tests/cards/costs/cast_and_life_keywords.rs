@@ -39,6 +39,24 @@ fn counted_spell_copies() {
             "play 0 x=2 t=3 pay=6..=9 prio; chk stack=2; cast 1; t s0; pay 10,11; choice; t 4; req; cast 2; t s0; pay 12,13; pass 4; req; chk zone 0=G0; restore; choice; pick -; choice; pickc 5; settle",
             "dmg 3=0; dmg 4=1; dmg 5=1",
         ),
+        (
+            "own cast trigger reads half X",
+            &[record!("6bd872b2-5c40-4e11-9a7f-0136a51b0642")],
+            "any; 0H Hydroid Krasis; 0B Forest*3; 0B Island*3; libs Island*5",
+            "cast 0; x 4; pay 1..=6; settle",
+            "life 0=42; hand 0=2; ctr 0:+1=4",
+        ),
+        (
+            "cast trigger reads a countered X spell's X",
+            &[
+                record!("a9946ea0-bf0e-4c9c-a3c6-21337a5029ab"),
+                record!("3428287b-cfd5-45bc-b5f9-1e3f5a425a68"),
+                COUNTER,
+            ],
+            "any; 0B Zaxara, the Exemplary; 0H Mind Spring; 1H Counterspell; 0B Island*5; 1B Island*2; libs Island*5",
+            "cast 1; x 3; pay 3..=7; pass; cast 2; t s0; pay 8,9; settle",
+            "zone 1=G0; hand 0=0; tok 0=1; ctr T0:+1=3",
+        ),
     ]);
 }
 

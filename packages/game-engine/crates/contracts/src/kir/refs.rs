@@ -185,7 +185,8 @@ pub enum Ref {
     BoundVar {
         id: u32,
     },
-    /// CR 107.3, 601.2b: the value announced for X.
+    /// CR 107.3, 601.2b: the value announced for X. In a cast trigger,
+    /// the X announced for the cast spell (CR 107.3e).
     #[serde(deserialize_with = "no_operands")]
     AnnouncedX,
     /// CR 601.2d, 608.2d: the share of the program's divided amount

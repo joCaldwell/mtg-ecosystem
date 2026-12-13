@@ -503,6 +503,14 @@ impl EventPattern {
         })
     }
 
+    /// CR 107.3e: every alternative is a cast of a spell whose mana cost
+    /// contains `{X}`, so the cast it names announced an X.
+    pub fn casts_x_spell(&self) -> bool {
+        self.alternatives().all(|event| {
+            matches!(event, Self::Cast { spell, .. } if spell.0.contains(&Atom::ManaCostX {}))
+        })
+    }
+
     pub fn casts_source(&self) -> bool {
         match self {
             Self::AnyOf { first, second } => first.casts_source() && second.casts_source(),
