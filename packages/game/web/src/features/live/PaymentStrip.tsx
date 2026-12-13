@@ -41,7 +41,8 @@ function Cost({ shape, paid, committed, projected, spell, base, printed, tax }: 
   const choices = spell?.hybrid_colors ?? [];
   const life = choices.filter(c => c === 'pay_two_life').length * 2;
   const hybrid = choices.reduce((sum, c) => sum + (c === 'pay_two_life' ? 0n : c === 'pay_two_generic' ? 2n : 1n), 0n);
-  const before = base && !spell?.selected_additional_costs?.length && !spell?.flashback
+  const hasChosenCosts = !!spell?.selected_additional_costs?.length;
+  const before = base && !hasChosenCosts && !spell?.flashback
     ? BigInt(base.mana_cost.generic) + BigInt(base.mana_cost.colored.length) + hybrid + BigInt(base.mana_cost_x ?? 0) * BigInt(spell?.x ?? 0) : null;
   const reduction = before === null ? 0n : before + tax - total - BigInt(shape.cost.colored.length);
   const symbols = printed?.match(/[^{}]+(?=})/g) ?? (base ? [
@@ -50,7 +51,7 @@ function Cost({ shape, paid, committed, projected, spell, base, printed, tax }: 
     ...base.mana_cost.colored, ...(base.hybrid_mana ?? []).map(h => h.colors.map(c =>
       c === 'pay_two_life' ? 'P' : c === 'pay_two_generic' ? '2' : c).join('/')),
   ] : []);
-  const showPrinted = symbols.length > 0 && (choices.length > 0 || !!base?.mana_cost_x || reduction > 0n || !!spell?.flashback || !!spell?.selected_additional_costs?.length);
+  const showPrinted = symbols.length > 0 && (choices.length > 0 || !!base?.mana_cost_x || reduction > 0n || !!spell?.flashback || hasChosenCosts);
   const remaining = paid && [due(paid) > 0n && `${due(paid)} generic`, ...paid.remaining.colored, paid.funding && costText(paid.funding)].filter(Boolean).join(', ');
   const description = [showPrinted && symbols.map(s => `{${s}}`).join(''), costText(shape.cost), tax > 0n && `includes ${tax} tax`,
     life && `${life} life`, !paid ? 'checking' : paid.covered ? !committed?.covered ? 'covered by advice' : 'covered' : `${remaining} remaining`].filter(Boolean).join(', ');

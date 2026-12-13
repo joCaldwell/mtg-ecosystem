@@ -42412,6 +42412,33 @@
           }
         ]
       },
+      "VisibleChosenCost": {
+        "additionalProperties": false,
+        "description": "CR 601.2b: one announced choice, with the same label and mana as the offer.",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "mana": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/ManaCost"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "text"
+        ],
+        "type": "object"
+      },
       "VisibleCommander": {
         "additionalProperties": false,
         "properties": {
@@ -44076,7 +44103,7 @@
           },
           "selected_additional_costs": {
             "items": {
-              "type": "string"
+              "$ref": "#/definitions/VisibleChosenCost"
             },
             "type": [
               "array",
@@ -63275,6 +63302,33 @@
           }
         ]
       },
+      "VisibleChosenCost": {
+        "additionalProperties": false,
+        "description": "CR 601.2b: one announced choice, with the same label and mana as the offer.",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "mana": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/ManaCost"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "text"
+        ],
+        "type": "object"
+      },
       "VisibleCommander": {
         "additionalProperties": false,
         "properties": {
@@ -64939,7 +64993,7 @@
           },
           "selected_additional_costs": {
             "items": {
-              "type": "string"
+              "$ref": "#/definitions/VisibleChosenCost"
             },
             "type": [
               "array",

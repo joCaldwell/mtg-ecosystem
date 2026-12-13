@@ -695,6 +695,57 @@ fn stack_candidate_label(
     }
 }
 
+fn cost_label(cost: &OptionalCostDeclaration) -> Option<VisibleChosenCost> {
+    Some(VisibleChosenCost {
+        id: cost.identity.clone(),
+        text: wording::cost_name(cost)?,
+        mana: cost.mana_term().cloned(),
+    })
+}
+
+/// CR 601.2b, 707.10: retain announcement order and repetitions, including on copies.
+pub(super) fn announced_costs(
+    txn: &RulesTxn,
+    entry: &StackInstance,
+) -> Result<Option<Vec<VisibleChosenCost>>, String> {
+    let Some(selected) = &entry.selected_additional_costs else {
+        return Ok(None);
+    };
+    if txn.is_face_down(entry.source_id()?) {
+        return Ok(None);
+    }
+    if selected.is_empty() {
+        return Ok(Some(vec![]));
+    }
+    let declarations = txn.optional_cost_declarations(entry)?;
+    // The offer reads the base program; choosing an alternative can switch programs.
+    #[cfg(debug_assertions)]
+    {
+        let definition = txn.stack_definition(entry)?;
+        if let (Some(base), Some(alternative)) = (&definition.spell, &definition.alternative_spell)
+        {
+            debug_assert!(
+                base.optional_additional_costs
+                    .iter()
+                    .map(cost_label)
+                    .eq(alternative.optional_additional_costs.iter().map(cost_label))
+            );
+        }
+    }
+    selected
+        .iter()
+        .map(|id| {
+            declarations
+                .iter()
+                .copied()
+                .find(|cost| cost.identity == *id)
+                .and_then(cost_label)
+                .ok_or_else(|| "missing announced cost label".to_string())
+        })
+        .collect::<Result<Vec<_>, _>>()
+        .map(Some)
+}
+
 fn additional_cost_label(txn: &RulesTxn, viewer: PlayerId, id: &str) -> Option<CandidateLabel> {
     let Frame::AdditionalCosts { cast } = &txn.state.rules.frame else {
         return None;
@@ -707,9 +758,10 @@ fn additional_cost_label(txn: &RulesTxn, viewer: PlayerId, id: &str) -> Option<C
         .ok()?
         .into_iter()
         .find(|cost| cost.identity == id)?;
+    let label = cost_label(cost)?;
     Some(CandidateLabel {
-        text: wording::cost_name(cost),
-        mana: cost.mana_term().cloned(),
+        text: label.text,
+        mana: label.mana,
         ..Default::default()
     })
 }
@@ -1001,7 +1053,7 @@ fn candidate_label(
         },
         Candidate::AdditionalCost { id, .. } => {
             return additional_cost_label(txn, viewer, id).unwrap_or_else(|| CandidateLabel {
-                text: "Pay".into(),
+                text: "Cast cost".into(),
                 ..Default::default()
             });
         }
