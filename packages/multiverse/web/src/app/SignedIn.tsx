@@ -1,8 +1,9 @@
 import { PlaySetup } from "./PlaySetup.tsx";
-import { lazy, type ReactNode } from "react";
+import { lazy, useEffect, type ReactNode } from "react";
 import { ButtonLink, EmptyState, Page } from "../ui/index.ts";
 import { AppShell } from "./AppShell.tsx";
 import { useIsPhone } from "./breakpoints.ts";
+import { clearPendingOpenings } from "./game-host.ts";
 import { href, parseRoute, type Route } from "./routes.ts";
 
 import { useMediaQuery, PANEL_QUERY, PHONE_QUERY } from "./breakpoints.ts";
@@ -114,6 +115,7 @@ function screen(route: Route): ReactNode {
 /** Below 720 px the signed-in app is the read-and-rule phone view. */
 export function SignedIn({ route }: { route: Route }) {
   const phone = useIsPhone();
+  useEffect(() => () => clearPendingOpenings(), []);
   if (route.page === "login" || route.page === "signup") route = { page: "home" };
   // Connecting a server is a standalone step, like sign-in, on any screen.
   if (route.page === "server-connect") return screen(route);

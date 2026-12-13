@@ -1,4 +1,4 @@
-import type { GameAdmission, GameLaunchResult, GameRecord, GameServersView, GameServerView, GameServerStatus, PreconSummary, SeatChoice } from "@multiverse/game/contracts";
+import type { GameAdmission, GameLaunchResult, GameRecord, GameServersView, GameServerView, GameServerStatus, HumanSeatResult, PreconSummary, SeatChoice } from "@multiverse/game/contracts";
 import type {
   CommandMeta,
   Focus as ServerFocus, FocusReport,
@@ -182,7 +182,7 @@ export const api = {
   listGames: () => request<{ games: GameRecord[] }>("GET", "/api/games"),
   getGame: (id: string, signal?: AbortSignal) => request<{ game: GameRecord }>("GET", `/api/games/${id}`, undefined, signal),
   resumeGame: (id: string) => request<GameLaunchResult>("POST", `/api/games/${id}/resume`, {}),
-  humanGameSeat: (id: string, signal?: AbortSignal) => request<{ bootstrap_file: string }>("POST", `/api/games/${id}/seat`, {}, signal),
+  humanGameSeat: (id: string, signal?: AbortSignal) => request<HumanSeatResult>("POST", `/api/games/${id}/seat`, {}, signal),
   endGame: (id: string) => request<{ game: GameRecord }>("POST", `/api/games/${id}/end`, {}),
   removeGame: (id: string) => request<{ removed: true }>("DELETE", `/api/games/${id}`),
   gameServers: () => request<GameServersView>("GET", "/api/games/servers"),
