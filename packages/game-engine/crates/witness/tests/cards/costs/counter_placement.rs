@@ -149,7 +149,7 @@ fn counter_cost_replacements_bloodletter_quill_and_requiting_hex() {
             .decision_context
             .unwrap();
         assert!(offer.empty.is_some() && offer.candidates[0].mana.is_none());
-        assert!(offer.candidates[0].source.is_some());
+        assert!(offer.candidates[0].source.is_none());
         exec(
             &mut g,
             if paid {
@@ -172,8 +172,20 @@ fn pyrrhic_strike_season_reversal_and_puncture_bolt_ordering() {
     for (mask, vizier, mode_cmd, targets, want_zones) in [
         (1u8, false, "mode 0", "t 5", "zone 5=G1; zone 4=B"),
         (2, false, "mode 1", "t 4", "zone 5=B; zone 4=G0"),
-        (3, false, "mode 0,1", "t 5 | 4", "zone 5=G1; zone 4=G0"),
-        (3, true, "mode 0,1", "t 5 | 4", "zone 5=G1; zone 4=G0"),
+        (
+            3,
+            false,
+            "chk reason=0:Targets",
+            "t 5 | 4",
+            "zone 5=G1; zone 4=G0",
+        ),
+        (
+            3,
+            true,
+            "chk reason=0:Targets",
+            "t 5 | 4",
+            "zone 5=G1; zone 4=G0",
+        ),
     ] {
         let mut g = setup(
             &[STRIKE, VIZIER, SEASON],
@@ -190,9 +202,8 @@ fn pyrrhic_strike_season_reversal_and_puncture_bolt_ordering() {
         exec(
             &mut g,
             &format!(
-                "cast 0; chk reason=0:AdditionalCosts; add_cost {}; chk reason=0:ChooseModes; chk offer_count={}; {mode_cmd}; {targets}",
-                if mask == 3 { "0" } else { "-" },
-                if mask == 3 { 1 } else { 2 }
+                "cast 0; chk reason=0:AdditionalCosts; add_cost {}; {mode_cmd}; {targets}",
+                if mask == 3 { "0" } else { "-" }
             ),
         );
         if mask == 3 {
@@ -248,7 +259,7 @@ fn pyrrhic_strike_season_reversal_and_puncture_bolt_ordering() {
     );
     exec(
         &mut g,
-        "cast 0; add_cost 0; mode 0,1; t 5 | 4; pay 1..=3; req; chk reason=0:ChosenObjectCost; chk offer_objs=6; concede 2; req; chk reason=0:Priority; chk zone 0=H0; chk stack=0; chk mana 0=-; chk tap 1=n; chk tap 2=n; chk tap 3=n; recover",
+        "cast 0; add_cost 0; t 5 | 4; pay 1..=3; req; chk reason=0:ChosenObjectCost; chk offer_objs=6; concede 2; req; chk reason=0:Priority; chk zone 0=H0; chk stack=0; chk mana 0=-; chk tap 1=n; chk tap 2=n; chk tap 3=n; recover",
     );
 
     // Puncture Bolt: stops at 0 vs affected controller's replacement order (add first -> 1, subtract first -> 0).

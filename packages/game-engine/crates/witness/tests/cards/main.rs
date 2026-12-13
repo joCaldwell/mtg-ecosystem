@@ -102,6 +102,16 @@ mod verb_operands;
 mod votes;
 mod ward;
 
+/// Index distinct-mode answers by the mask published on the stack.
+fn distinct_modes(
+    d: &mtg_core::testkit::Decision<mtg_core::testkit::Rules>,
+) -> std::collections::BTreeMap<u8, mtg_core::testkit::Answer> {
+    d.mode_answers()
+        .into_iter()
+        .map(|(modes, answer)| (modes.into_iter().fold(0, |mask, i| mask | (1 << i)), answer))
+        .collect()
+}
+
 fn checked_decision_labels(
     game: &mtg_core::testkit::Game,
     choice: &mtg_core::testkit::Decision<mtg_core::testkit::Rules>,
