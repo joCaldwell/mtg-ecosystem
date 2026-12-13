@@ -25,7 +25,7 @@ export const SEAT_LIFE = { low: 10 } as const;
  * independently of which board shows. While it is not shown, the host's candidates on it are counted on
  * the chip. `self` is the viewer's own chip: counters and designations step
  * and toggle in place. */
-export function PlaySeatView({ seat, width, cells, lit = false, self = false, shown: showing = false, onShow, readOnly = false, handle = self ? undefined : seat.id }: {
+export function PlaySeatView({ seat, width, cells, rowStart, lit = false, self = false, shown: showing = false, onShow, readOnly = false, handle = self ? undefined : seat.id }: {
   seat: PlaySeat;
   /** The viewer's own chip. */
   self?: boolean;
@@ -41,6 +41,8 @@ export function PlaySeatView({ seat, width, cells, lit = false, self = false, sh
   width?: number | undefined;
   /** The band holds compact cells (FitResult.seatCells): see seatForm. */
   cells?: boolean | undefined;
+  /** It opens a band row after the first (FitResult.seatBreaks). */
+  rowStart?: boolean | undefined;
   /** A card attacking this seat is pointed at or focused. */
   lit?: boolean;
 }) {
@@ -61,7 +63,7 @@ export function PlaySeatView({ seat, width, cells, lit = false, self = false, sh
   const tone = { '--game-seat': `var(--game-seat-${self ? seat.tone ?? 0 : seat.tone ?? 1})`, ...(width ? { inlineSize: `${width}px`, flex: 'none' } : {}) } as CSSProperties;
   const keywords = seat.keywords ?? [];
   const keywordList = keywords.map((badge) => badge.label).join(', ');
-  if (seat.out) return <section className={styles.seat} style={tone} aria-label={seat.out.label} data-play-seat={seat.id} data-out="" data-form={form} data-lit={lit || undefined}>
+  if (seat.out) return <section className={styles.seat} style={tone} aria-label={seat.out.label} data-play-seat={seat.id} data-out="" data-form={form} data-break={rowStart || undefined} data-lit={lit || undefined}>
     <button ref={opened} type="button" className={styles.final} title={seat.out.label} aria-label={`${seat.out.label}: final totals`}
       aria-haspopup="dialog" aria-expanded={panel !== null} onClick={(e) => setPanel(panel ? null : e.currentTarget)}>
       <LifeTotal life={seat.life} out><span className={styles.lifeValue}>{seat.life}</span></LifeTotal>
@@ -108,7 +110,7 @@ export function PlaySeatView({ seat, width, cells, lit = false, self = false, sh
   const named = <>{seat.name}{seat.acting && <span className={styles.acting}>Acting</span>}{seat.commander && <span className={styles.commander} data-play-commander="">{seat.commander}</span>}</>;
   return <section ref={drop.ref} className={styles.seat} style={tone} aria-label={seat.name} data-play-seat={seat.id} data-play-keep=""
     data-lit={lit || undefined} data-attacked={attackers > 0 || undefined} data-show={onShow ? '' : undefined}
-    data-shown={showing || undefined} data-self={self || undefined} data-candidate={candidate ? '' : undefined} data-choices={choices > 0 || undefined} data-acting={seat.acting || undefined} data-tight={tight || undefined} data-form={form} aria-current={seat.active || undefined} {...drop.state} {...drop.handlers}
+    data-shown={showing || undefined} data-self={self || undefined} data-candidate={candidate ? '' : undefined} data-choices={choices > 0 || undefined} data-acting={seat.acting || undefined} data-tight={tight || undefined} data-form={form} data-break={rowStart || undefined} aria-current={seat.active || undefined} {...drop.state} {...drop.handlers}
     onClick={(e) => {
       // Only the chip's own surface shows the board: not its controls, nor a
       // panel or menu whose events bubble here through React.

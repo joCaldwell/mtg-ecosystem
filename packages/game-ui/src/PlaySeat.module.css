@@ -27,6 +27,7 @@
   inline-size: 1px;
   background: rgb(255 255 255 / .08);
 }
+.seat[data-break]::before,
 .seat:is([data-target], [data-lit], :hover)::before,
 .seat:is([data-target], [data-lit], :hover) + .seat::before { opacity: 0; }
 /* The turn's player: a soft amber glow rising from the band's edge. */

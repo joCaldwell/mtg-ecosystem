@@ -39,7 +39,9 @@ Forge prompts/yields/dev mode, MTGO multiplayer layout.
   opponents in turn order; chips don't move and count waiting choices. The turn
   player's name, dot and life are amber over an amber pulse on the edge (static under
   reduced motion, paused while unseen); the shown board's chip has a thin seat-colour
-  line above it. The two cues are independent. Rail holds command zone (commander + tax badge) and library/graveyard/exile
+  line above it. The two cues are independent. When full chips would crowd the board,
+  chips become compact cells (life over name over hand) that wrap into rows, never
+  scroll. Rail holds command zone (commander + tax badge) and library/graveyard/exile
   piles of the shown board (live totals are engine-owned, read-only; a click opens
   a public pile's viewer). Creatures attacking you show as a front row on your
   board; blockers drop on them. Centred reorderable battlefield

@@ -62,6 +62,8 @@ export interface FitResult {
   /** The seats are compact cells (FIT.seatCell floors), no life steps;
    * see seatForm. */
   readonly seatCells: boolean;
+  /** Per seat: it opens a band row after the first, so it draws no divider. */
+  readonly seatBreaks: readonly boolean[];
   /** How many rows the battlefield shows: `rows` joined to this count with
    * `joinRows`, which `gaps` follows. */
   readonly rows: number;
@@ -95,7 +97,7 @@ export const FIT = {
   seatPillMin: 112, // its narrowest, its label cut short, before a live seat wraps
   seatFloor: 208, // a live seat's narrowest: its life steps and total, a name and its menu
   seatSteps: 320, // below this, a seat holding a choice drops its life steps for the choice and its count
-  seatSide: 152, // a compact cell this wide keeps total, name and menu side by side; narrower, they stack
+  seatSide: 190, // a compact cell this wide keeps total, name and menu side by side (a full chip's name room); narrower, they stack
   seatCell: 70, // a compact cell's narrowest: total over name over marks, four across a phone's band
   // Life controls, total, padding and menu take 172px before the keyword row.
   seatOneKeyword: 232,
@@ -288,7 +290,8 @@ export function fitCards(input: FitInput): FitResult {
   const full = holds(wrapped) && wrapped.rows.length <= cells.rows.length;
   const frame = full ? wrapped : cells.scroll ? seatFrame(seats, seatRoom, false, true) : cells;
   const band = bandHeight(seats, frame);
-  const seatResult = { seatWidths: frame.widths, seatScroll: frame.scroll, seatCells: frame.cells };
+  const seatResult = { seatWidths: frame.widths, seatScroll: frame.scroll, seatCells: frame.cells,
+    seatBreaks: seats.map((_, i) => frame.rows.some((row, r) => r > 0 && row[0] === i)) };
   // The opening hand sits under the band.
   let hand = handLayout(input, input.opening ? band : 0);
   // Auto shows two rows when three empty ones would hold cards narrower
