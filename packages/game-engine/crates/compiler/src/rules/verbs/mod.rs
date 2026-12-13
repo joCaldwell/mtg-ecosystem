@@ -94,7 +94,7 @@ pub(crate) struct StepCx<'a> {
     /// names; such a filter reads [`Ref::PickPlayer`] instead.
     pub pick_player: Option<u32>,
     /// Lexical binding for a permanent operand chosen during this step.
-    choice: Option<(u32, kir::ChoiceDomain)>,
+    choice: Option<(u32, PlayerExpr, kir::ChoiceDomain)>,
 }
 
 impl StepCx<'_> {
@@ -162,7 +162,7 @@ fn printed_set(
 ) -> Result<SetExpr, Failure> {
     match what {
         ast::ObjectRef::Filter(selection) => Ok(SetExpr::Pool {
-            pool: choose_permanents(cx, selection)?,
+            pool: choose_permanents(cx, selection, PlayerExpr::you(cx.context))?,
         }),
         _ => printed_target(cx, what, requirement).map(SetExpr::target),
     }
@@ -173,6 +173,7 @@ fn printed_set(
 fn choose_permanents(
     cx: &mut StepCx<'_>,
     selection: &ast::ObjectRefFilter,
+    chooser: PlayerExpr,
 ) -> Result<Ref, Failure> {
     let ast::ObjectRefFilter {
         filter,
@@ -192,12 +193,16 @@ fn choose_permanents(
         .map(i64::from)
         .ok_or_else(|| operand("permanent_choice", "count"))?;
     let domain = kir::ChoiceDomain::Objects {
-        set: SetExpr::battlefield(board_filter(filter, cx.context, false)?),
+        set: SetExpr::battlefield(if chooser.is_you() {
+            board_filter(filter, cx.context, false)?
+        } else {
+            named_board_filter(cx, filter)?
+        }),
         minimum: Amount::fixed(if *up_to == Some(true) { 0 } else { n }),
         maximum: Amount::fixed(n),
     };
     let id = cx.vars.bind().hold();
-    cx.choice = Some((id, domain));
+    cx.choice = Some((id, chooser, domain));
     Ok(Ref::BoundVar { id })
 }
 
@@ -547,12 +552,13 @@ fn graveyard_set(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Option<Se
         ast::ObjectRef::Each(set) => &set.filter,
         _ => return Ok(None),
     };
-    graveyard_filter(cx, filter)
+    graveyard_filter(cx, filter, None)
 }
 
 fn graveyard_filter(
     cx: &mut StepCx<'_>,
     filter: &ast::ObjectFilter,
+    mover: Option<PlayerExpr>,
 ) -> Result<Option<SetExpr>, Failure> {
     use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
     let Some(zone) = filter
@@ -566,6 +572,9 @@ fn graveyard_filter(
         return Err(operand("set", "graveyard_position"));
     }
     let zone = match zone.owner.as_deref() {
+        Some(Owner::Their | Owner::ThatPlayer) if let Some(of) = mover => {
+            kir::ZoneExpr::Graveyard { of }
+        }
         Some(Owner::Your) => kir::ZoneExpr::Graveyard {
             of: PlayerExpr::you(cx.context),
         },
@@ -1641,7 +1650,7 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
     let scope = cx.vars.scope();
     let outer = cx.choice.take();
     let instruction = lower_action(cx, s);
-    let Some((var, domain)) = std::mem::replace(&mut cx.choice, outer) else {
+    let Some((var, chooser, domain)) = std::mem::replace(&mut cx.choice, outer) else {
         // Inspections intentionally hold their bindings for later steps.
         scope.hold();
         return instruction;
@@ -1649,7 +1658,7 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
     let Instruction::Kernel { node, source_block } = instruction?;
     let choose = |body| kir::Node::Choose {
         var,
-        chooser: kir::ChoiceBy::decision(PlayerExpr::you(cx.context)),
+        chooser: kir::ChoiceBy::decision(chooser),
         domain,
         body,
     };
