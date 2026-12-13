@@ -1886,9 +1886,18 @@ fn apply_occurrence_leaf(
                     }),
                 _ => None,
             };
+            // CR 611.2e: ETB observers see the effect and the successful
+            // entry together. A redirect has no battlefield recipient.
+            let effect = authority
+                .entry_effects(*object)
+                .characteristic_block
+                .filter(|_| movement.destination == Zone::Battlefield)
+                .map(|block| effects::entry_effect(_txn, movement.successor, block))
+                .transpose()?;
             EventFacts {
                 attachment,
                 defender,
+                effect,
                 ..EventFacts::moved(movement)
             }
         }

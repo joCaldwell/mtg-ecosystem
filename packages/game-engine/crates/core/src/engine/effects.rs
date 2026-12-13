@@ -9,6 +9,7 @@
 use super::*;
 mod characteristics;
 pub(crate) use characteristics::distinct_values;
+pub(super) use characteristics::entry_effect;
 mod damage;
 mod damage_invariants;
 mod effect_invariants;
@@ -252,6 +253,7 @@ impl ResolvedEffectKind {
     /// effect; the sites that pair a step with its effect check the rest.
     pub(super) fn produced_by(&self, verb: &Verb) -> bool {
         match self {
+            Self::Continuous { .. } if verb.entry_changes().is_some() => true,
             Self::Continuous { .. } | Self::Copy { .. } => matches!(verb, Verb::Continuous { .. }),
             Self::RegenerationShield { .. }
             | Self::MoveReplacement { .. }
@@ -515,6 +517,10 @@ fn instruction_until(instruction: &Instruction) -> Until {
                 ),
             ..
         } => until.clone(),
+        Instruction::Kernel {
+            node: Node::Do(verb),
+            ..
+        } if verb.entry_changes().is_some() => Until::Indefinite,
         _ => Until::EndOfTurn,
     }
 }

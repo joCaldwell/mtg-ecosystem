@@ -898,8 +898,10 @@ fn validate_resolving_children(
         if matches!(
             instruction.verb(),
             Some(mtg_contracts::kir::Verb::Move {
+                what: mtg_contracts::kir::SetExpr::One {
+                    object: mtg_contracts::kir::Ref::Source
+                },
                 to: mtg_contracts::kir::Destination::BattlefieldWithEffects { .. },
-                ..
             })
         ) {
             RulesTxn::entry_move_outcome(entry, outcome)?;

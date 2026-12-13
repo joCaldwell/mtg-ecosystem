@@ -241,6 +241,10 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                             }
                     }
                     (
+                        Node::Do(verb @ Verb::Move { .. }),
+                        ResolvedEffectKind::Continuous { targets, .. },
+                    ) => path.is_empty() && valid_entry_effect(txn, e, verb, targets),
+                    (
                         Node::Do(Verb::Continuous {
                             what,
                             changes,
@@ -1087,6 +1091,46 @@ fn battlefield_capture(
             targets,
         );
     }
+    confirmed_arrival(txn, effect, producer, targets)
+}
+
+/// CR 611.2e, 400.7: the change belongs only to the successor.
+/// An older incarnation's retired handles are authenticated by replay.
+fn valid_entry_effect(
+    txn: &RulesTxn,
+    effect: &ResolvedEffect,
+    verb: &Verb,
+    targets: &[ObjectId],
+) -> bool {
+    let ([id], Some(changes)) = (targets, verb.entry_changes()) else {
+        return false;
+    };
+    effect.duration.until == Until::Indefinite
+        && txn.valid_set_effect_targets(effect, targets)
+        && confirmed_arrival(txn, effect, verb, targets)
+        && characteristics::entry_kind(changes, *id).as_ref() == Ok(&effect.kind)
+        && txn.state.rules.objects.get(&id.card).map_or_else(
+            || !txn.is_live(txn.state.rules.cards[&id.card].owner),
+            |o| {
+                o.id.incarnation > id.incarnation
+                    || (o.id == *id
+                        && o.zone == Zone::Battlefield
+                        && (0..4).all(|v| {
+                            txn.object_handle_id(PlayerId(v), *id)
+                                == Ok(&effect.target_handles[v as usize])
+                        }))
+            },
+        )
+}
+
+/// CR 400.7: check the exact arrival whether the Move itself or a
+/// following instruction applies the effect.
+fn confirmed_arrival(
+    txn: &RulesTxn,
+    effect: &ResolvedEffect,
+    producer: &Verb,
+    targets: &[ObjectId],
+) -> bool {
     let [successor] = targets else { return false };
     if successor.incarnation == 0 {
         return false;

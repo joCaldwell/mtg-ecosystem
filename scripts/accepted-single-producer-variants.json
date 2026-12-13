@@ -1,4 +1,5 @@
 [
+ {"variant": "Destination::BattlefieldWithEffects", "item": "CAP-159"},
  {"variant": "QuantityModification::Skip", "item": "CAP-130"},
  {"variant": "QuantityModification::Subtract", "item": "CAP-28"},
  {"variant": "StaticRule::ActivationCost", "item": "CAP-66"},
