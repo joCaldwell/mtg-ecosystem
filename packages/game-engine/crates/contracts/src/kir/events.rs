@@ -318,16 +318,16 @@ pub enum EventPattern {
         subject: ActionSubject,
         action: KeywordAction,
     },
-    /// CR 603.6c, 603.2: a card moves between zones other than the
-    /// battlefield: "a card leaves your graveyard", "a card is put into a
-    /// graveyard from anywhere other than the battlefield". Each moved card
-    /// is one occurrence (CR 603.2c). A move from a graveyard looks back
-    /// (CR 603.10a) and `object` is matched on the card in that graveyard;
-    /// otherwise on the card in its public destination (CR 400.7e). Both read
-    /// printed characteristics only (CR 109.4). (D) The battlefield is never
-    /// `from` or `to`, and without `from`, `not_from` is the battlefield:
-    /// [`Self::Enters`], [`Self::Dies`] and [`Self::LeavesBattlefield`] own
-    /// battlefield moves. Without `from` a graveyard, `to` is a graveyard.
+    /// CR 603.2c, 603.6c, 603.10a: one occurrence per card. A card
+    /// leaving a graveyard is matched there before the move. A card put
+    /// into a graveyard "from anywhere" is matched there after the move
+    /// (CR 400.7e), even when it came from the battlefield.
+    /// (D) Match printed characteristics, card identity and ownership
+    /// (CR 108.2, 400.3). A graveyard is the origin or destination.
+    /// [`Self::Dies`] and [`Self::LeavesBattlefield`] own explicit
+    /// battlefield origins.
+    /// Without an origin, `not_from` may exclude the battlefield. With
+    /// neither restriction, `object` must exclude tokens (CR 111.6–7).
     Moves {
         #[serde(default, skip_serializing_if = "Pred::is_empty")]
         object: Pred,
@@ -1118,6 +1118,9 @@ fn event_atom(atom: &Atom, depth: usize, reads: ObjectReads) -> Result<(), KirEr
             crate::cast_subtype::subtype_spelling(subtype)
         }
         Atom::ControlledBy { player } => event_players(player),
+        Atom::OwnedBy { player } => {
+            reads.graveyard_owner && *player == PlayerExpr::opponents(Context::Triggered)
+        }
         Atom::Power { value, .. }
         | Atom::Toughness { value, .. }
         | Atom::ManaValue { value, .. } => value.as_fixed().is_some(),
@@ -1143,7 +1146,6 @@ fn event_atom(atom: &Atom, depth: usize, reads: ObjectReads) -> Result<(), KirEr
         // information, which no name reader supplies.
         Atom::Named { .. }
         | Atom::NotNamed { .. }
-        | Atom::OwnedBy { .. }
         | Atom::SharesValue { .. }
         | Atom::Attacking { .. }
         | Atom::Unblocked
@@ -1190,6 +1192,8 @@ struct ObjectReads {
     commander: bool,
     /// CR 607.2d: the source's linked creature-type choice.
     linked_type: bool,
+    /// CR 400.3: a graveyard destination identifies the card's owner.
+    graveyard_owner: bool,
 }
 
 fn event_pred(pred: &Pred, depth: usize, reads: ObjectReads) -> Result<(), KirError> {
@@ -1354,12 +1358,16 @@ fn check_event_branches(
         } => {
             return Err(KirError::Scope("competing cast-origin zones".into()));
         }
-        // Battlefield moves are Enters, Dies and LeavesBattlefield; a move
-        // seen in a hidden destination would leak the card (CR 400.2).
+        // CR 400.2, 603.6c: read a public graveyard. Without any origin
+        // restriction even a dying token could reach it (CR 111.7).
         EventPattern::Moves {
-            from, not_from, to, ..
+            object,
+            from,
+            not_from,
+            to,
         } if *from == Some(HistoryZone::Battlefield)
-            || (from.is_none() && *not_from != Some(HistoryZone::Battlefield))
+            || not_from.is_some_and(|zone| zone != HistoryZone::Battlefield)
+            || (from.is_none() && not_from.is_none() && !object.0.contains(&Atom::NotToken))
             || !from.is_some_and(HistoryZone::is_graveyard)
                 && !to.is_some_and(HistoryZone::is_graveyard)
             || to.is_some_and(|to| !to.is_graveyard()) =>
@@ -1532,7 +1540,7 @@ fn check_event_branches(
             0,
             ObjectReads {
                 commander: attachment,
-                linked_type: false,
+                ..ObjectReads::default()
             },
         )?;
     }
@@ -1611,6 +1619,13 @@ fn check_event_branches(
             ObjectReads {
                 commander,
                 linked_type,
+                graveyard_owner: matches!(
+                    pattern,
+                    EventPattern::Moves {
+                        to: Some(HistoryZone::Graveyard),
+                        ..
+                    }
+                ),
             },
         )?;
         // CR 601.2i: a spell is never this permanent or its host.
@@ -1649,8 +1664,9 @@ fn check_event_branches(
             return Err(KirError::Unaudited("event status atom".into()));
         }
         // CR 701.9a, 109.1: a discarded card in a graveyard or exile has
-        // printed characteristics only: no controller, status or token
-        // facts. It is this object only for "when you discard this card",
+        // printed characteristics only. Moves also check card identity
+        // and graveyard ownership. The source is the discarded card only
+        // for "when you discard this card",
         // which functions from the graveyard (CR 702.29c); otherwise only
         // "another" names the source.
         if (matches!(pattern, EventPattern::Discards { .. }) && *object != Pred::source()
@@ -1659,6 +1675,11 @@ fn check_event_branches(
                 EventPattern::Moves { .. } | EventPattern::Mills { .. }
             ))
             && any_atom(object, &|a| {
+                if matches!(pattern, EventPattern::Moves { .. })
+                    && matches!(a, Atom::NotToken | Atom::OwnedBy { .. })
+                {
+                    return false;
+                }
                 !matches!(
                     a,
                     Atom::Type { .. }
