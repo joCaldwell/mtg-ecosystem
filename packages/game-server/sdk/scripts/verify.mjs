@@ -39,7 +39,7 @@ walk(sdk); sources.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0
 const generationBytes = fs.readFileSync(path.join(output, 'generation.json'));
 const generation = JSON.parse(generationBytes);
 const schemas = JSON.parse(fs.readFileSync(path.join(output, 'protocol.schema.json')));
-const expectedAnswers = ['cancel', 'distribute', 'number', 'order', 'pay', 'pick'];
+const expectedAnswers = ['back', 'cancel', 'distribute', 'number', 'order', 'pay', 'pick'];
 const actualAnswers = schemas.command.definitions.Answer.oneOf.map(row => row.properties.answer.const).sort();
 if (JSON.stringify(actualAnswers) !== JSON.stringify(expectedAnswers)) throw new Error('Review exhaustive hosted answer variants');
 const executionVariants = schemas.execution.definitions.CommandExecutionStatus.oneOf.length;
