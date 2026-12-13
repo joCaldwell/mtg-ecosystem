@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { chromium, firefox, type Page, type BrowserContext, type Request } from "playwright-core";
 import type { GameRecord } from "../shared/contracts.ts";
 import type { Action, Observation, Answer, SeatBootstrap, RulesResult } from "@multiverse/game-server-sdk";
-import { check, completeResponse, fileHash, repository, verifyInputs, type Inputs } from "./lib/product-session-fixture.ts";
+import { check, completeResponse, fileHash, isLazyLiveGameSplit, repository, verifyInputs, type Inputs } from "./lib/product-session-fixture.ts";
 import { ObserverAudit, SubmissionAudit, finishOwnedChild, waitForUiRead, readCooldownPending, boundedRetryAfter } from "./lib/product-session-safety.ts";
 
 const option = (name: string) => { const i = process.argv.indexOf(`--${name}`); return i < 0 ? undefined : process.argv[i + 1]; };
@@ -374,7 +374,7 @@ async function run(name: "chromium" | "firefox", output: string, dist: string, i
     }
     const start = page.getByRole("button", { name: "Start game", exact: true });
     await until(async () => admission && !audit.protocolFailed && await start.isEnabled(), "supported_admission");
-    check(!lazyLoaded, "session_not_loaded_during_setup");
+    check(isLazyLiveGameSplit(dist), "session_lazy_chunk_split");
     await start.click();
     await until(() => launched && gameId && new URL(page!.url()).pathname === `/play/games/${gameId}`, "active_route", 170_000);
     await until(connected, "lazy_session_connected");

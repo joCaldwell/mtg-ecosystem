@@ -20,7 +20,7 @@ import { parseArgs, promisify } from "node:util";
 import { chromium, type Response } from "@playwright/test";
 import type { Observation, SeatBootstrap } from "@multiverse/game-server-sdk";
 import { gameApplication } from "../server/index.ts";
-import { freePort, repository } from "./lib/product-session-fixture.ts";
+import { freePort, isLazyLiveGameSplit, repository } from "./lib/product-session-fixture.ts";
 import { INSTALL_ENV, installedBuild, realDeck } from "./lib/real-deck.ts";
 import type { GameIdentity, GameRecord } from "../shared/contracts.ts";
 import { schemaSha256, trackedSchema } from "../../game-server/sdk/scripts/protocol-schema.mjs";
@@ -304,7 +304,7 @@ try {
   await until(async () => (await picker.textContent())?.includes("witness-box"), "picker chooses the connected server");
   const start = page.getByRole("button", { name: "Start game" });
   await until(() => start.isEnabled(), "admitted on the server", 150_000);
-  check(!seen.lazy, "session_not_loaded_during_setup");
+  check(isLazyLiveGameSplit(dist), "session_lazy_chunk_split");
   await start.click();
   await page.waitForURL(/\/play\/games\/[a-f0-9]{32}/, { timeout: 150_000 });
   const game = /\/play\/games\/([a-f0-9]{32})/.exec(page.url())![1]!;
