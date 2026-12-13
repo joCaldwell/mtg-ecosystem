@@ -21,6 +21,21 @@ export function check(value: unknown, name: string): asserts value {
 export function completeResponse(actual: unknown, expected: unknown) {
   check(isDeepStrictEqual(actual, expected), "complete_response");
 }
+/** Verify `live-game` stays a dynamic chunk outside `index.html`'s transitive initial imports. */
+export function isLazyLiveGameSplit(dist: string): boolean {
+  const manifest = JSON.parse(readFileSync(join(dist, ".vite/manifest.json"), "utf8")) as Record<string, { isDynamicEntry?: boolean; imports?: string[] }>;
+  const entry = "src/features/live-game/index.ts";
+  if (manifest[entry]?.isDynamicEntry !== true) return false;
+  const seen = new Set<string>(), queue = [...(manifest["index.html"]?.imports ?? [])];
+  while (queue.length) {
+    const next = queue.pop()!;
+    if (next === entry) return false;
+    if (seen.has(next)) continue;
+    seen.add(next);
+    for (const dep of manifest[next]?.imports ?? []) queue.push(dep);
+  }
+  return true;
+}
 export interface Inputs {
   nativeRoot: string; sdkRoot: string; qualification: string; records: string; recordsHash: string;
 }

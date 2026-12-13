@@ -1,0 +1,90 @@
+import type { Answer, Decision } from '@multiverse/game-server-sdk';
+import { tableAnswer, tableProgress, type TableDraft } from './table-choice.ts';
+
+/** A panel row and each row's cards, as game-ui's LibraryView takes them. */
+export interface LibraryRow {
+  readonly id: string; readonly label: string; readonly short: string; readonly key: string;
+  readonly ordered: boolean; readonly first?: string; readonly last?: string; readonly max?: number;
+}
+export type LibraryPlacement = Readonly<Record<string, readonly string[]>>;
+
+/** A decision over library cards (or cards going onto the library) as the
+ * shared library panel shows it. Arrange: labelled rows, every card starting
+ * where core's empty or given answer leaves it. Choose: the eligible cards,
+ * none chosen. `draft` turns the panel's state into the decision's own
+ * answer draft, so completeness and the answer are the shape's alone. */
+export type LibraryLayout = ({
+  readonly mode: 'arrange';
+  readonly rows: readonly LibraryRow[];
+  readonly start: LibraryPlacement;
+  readonly draft: (placement: LibraryPlacement) => TableDraft;
+  readonly progress: (placement: LibraryPlacement) => string | null;
+  /** A partition's arrangement kept for core's follow-up order decisions. */
+  readonly staged: (placement: LibraryPlacement) => StagedLibrary | null;
+} | {
+  readonly mode: 'choose';
+  readonly ids: readonly string[];
+  readonly max: number;
+  readonly draft: (chosen: readonly string[]) => TableDraft;
+  readonly progress: (chosen: readonly string[]) => string;
+}) & { readonly label: string };
+
+/** The rows a partition left, each in the player's order: top first, and
+ * the bottom group from its top down. */
+export interface StagedLibrary { readonly top: readonly string[]; readonly bottom: readonly string[] }
+
+const TOP: LibraryRow = { id: 'top', label: 'Top of library', short: 'Top', key: 't', ordered: true, first: 'Next draw' };
+const BOTTOM: LibraryRow = { id: 'bottom', label: 'Bottom of library', short: 'Bottom', key: 'b', ordered: true, last: 'Deepest' };
+const GRAVEYARD: LibraryRow = { id: 'graveyard', label: 'Graveyard', short: 'Graveyard', key: 'g', ordered: false };
+
+/** The panel layout for a library decision, or null when the decision is
+ * not one or a candidate is not a card the client can show. */
+export function libraryLayout(request: Decision, shown: (handle: string) => boolean, inHand: (handle: string) => boolean): LibraryLayout | null {
+  const handles = request.candidates.map((c) => c.candidate === 'object' && shown(c.object) ? c.object : null);
+  if (!handles.length || handles.some((h) => h === null)) return null;
+  const ids = handles as string[];
+  const index = (id: string) => ids.indexOf(id);
+  const { reason } = request.reason, shape = request.shape;
+  if (reason === 'library_partition' && shape.shape === 'pick' && shape.slots.length === 1) {
+    // Core's empty answer leaves every looked-at card on top, in looked order.
+    const slot = shape.slots[0]!;
+    const dest = request.reason.destination === 'bottom' ? BOTTOM : GRAVEYARD;
+    const allowed = slot.allowed.map((i) => ids[i]!);
+    const rest = ids.filter((id) => !allowed.includes(id));
+    return { mode: 'arrange', label: `Top ${ids.length} of your library`, rows: [TOP, { ...dest, max: slot.max }], start: { top: [...rest, ...allowed], [dest.id]: [] },
+      draft: (p) => [(p[dest.id] ?? []).map(index).sort((a, b) => a - b)],
+      progress: (p) => `${p.top?.length ?? 0} top · ${p[dest.id]?.length ?? 0} ${dest.short.toLowerCase()}`,
+      staged: (p) => ({ top: [...p.top ?? []], bottom: dest.id === 'bottom' ? [...p.bottom ?? []] : [] }) };
+  }
+  if ((reason === 'order_library_top' || reason === 'order_library_bottom') && shape.shape === 'order') {
+    const items = shape.items.map((i) => ids[i]!);
+    const row = reason === 'order_library_top' ? TOP : BOTTOM;
+    const draft = (p: LibraryPlacement): TableDraft => [(p[row.id] ?? []).map(index)];
+    // Every card goes there: one row in core's order. Fewer (Brainstorm's
+    // two of a hand): the rest wait in a row of their own.
+    const label = `${row.short} of your library`;
+    if (shape.min === items.length) return { mode: 'arrange', label, rows: [row], start: { [row.id]: items }, draft, progress: () => null, staged: () => null };
+    const from: LibraryRow = { id: 'from', label: items.every(inHand) ? 'Hand' : 'Cards', short: items.every(inHand) ? 'Hand' : 'Back', key: 'h', ordered: false };
+    return { mode: 'arrange', label, rows: [{ ...row, max: shape.max }, from], start: { [row.id]: [], from: items }, draft,
+      progress: (p) => tableProgress(request, draft(p)), staged: () => null };
+  }
+  if ((reason === 'search_library' || reason === 'choose_inspected' || reason === 'search_split_battlefield') && shape.shape === 'pick' && shape.slots.length === 1) {
+    const slot = shape.slots[0]!;
+    const draft = (chosen: readonly string[]): TableDraft => [chosen.map(index)];
+    const label = reason === 'search_library' ? 'Your library' : reason === 'choose_inspected' ? 'Cards you looked at' : 'Cards you found';
+    return { mode: 'choose', label, ids: slot.allowed.map((i) => ids[i]!), max: slot.max, draft, progress: (chosen) => tableProgress(request, draft(chosen)) };
+  }
+  return null;
+}
+
+/** Core's follow-up order of a partition's top or bottom group, answered
+ * from the staged arrangement only when its cards are exactly that group. */
+export function stagedOrder(request: Decision, staged: StagedLibrary | null): Answer | null {
+  const { reason } = request.reason, shape = request.shape;
+  if (!staged || shape.shape !== 'order' || (reason !== 'order_library_top' && reason !== 'order_library_bottom')) return null;
+  const group = reason === 'order_library_top' ? staged.top : staged.bottom;
+  const items = shape.items.map((i) => request.candidates[i]);
+  const handles = items.map((c) => c?.candidate === 'object' ? c.object : null);
+  if (shape.min !== items.length || group.length !== handles.length || !handles.every((h) => h !== null && group.includes(h))) return null;
+  return tableAnswer(request, [group.map((h) => request.candidates.findIndex((c) => c.candidate === 'object' && c.object === h))]);
+}

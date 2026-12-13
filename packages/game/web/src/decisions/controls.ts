@@ -189,16 +189,16 @@ export function candidateOption(
   const label = context?.candidates?.[index];
   const nameOf = (handle: string) => labels.find((l) => l.handle === handle)?.name ?? null;
   const source = label?.source;
-  const object = c?.candidate === 'stack' ? c.stack : candidateObject(c) ?? source?.object;
+  const object = label?.hit ? label.hit.damage_source.current : c?.candidate === 'stack' ? c.stack : candidateObject(c) ?? source?.object;
   const seat = c?.candidate === 'player' ? nameOf(seatHandle(c.player)) : null;
   const name = seat || label?.text || '';
   const ordinal = label?.ordinal ? ` · ${label.ordinal}` : '';
   const mana = label?.mana ? ` ${costText(label.mana)}` : '';
   const bearer = label?.trigger_source ? nameOf(label.trigger_source.object) : null;
-  const detail = [bearer && bearer !== name ? `on ${bearer}` : null, triggerSaw(label, nameOf), source?.text].filter(Boolean).join(' ');
+  const detail = [bearer && bearer !== name ? `on ${bearer}` : null, triggerSaw(label, nameOf), label?.hit?.label ?? source?.text].filter(Boolean).join(' ');
   return {
     id: String(index), label: name + ordinal + mana, detail: detail || (c?.candidate === 'object' ? c.object : ''),
-    ...(object ? { object } : {}), ...(source ? { oracle: source.oracle_id } : {}),
+    ...(object ? { object } : {}), ...(source && !label?.hit ? { oracle: source.oracle_id } : {}),
     ...(c?.candidate === 'color' ? { color: c.color } : {}),
     ...(c?.candidate === 'hybrid_payment' ? { symbol: c.payment === 'pay_two_life' ? 'P' : c.payment === 'pay_two_generic' ? '2' : c.payment } : {}),
   };
