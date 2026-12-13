@@ -34610,7 +34610,11 @@
             ]
           },
           "name": {
-            "type": "string"
+            "description": "Absent for another player. Use that seat's displayed name.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "object": {
             "type": [
@@ -34634,9 +34638,6 @@
             ]
           }
         },
-        "required": [
-          "name"
-        ],
         "type": "object"
       },
       "PayAnswer": {
@@ -42080,6 +42081,13 @@
             "$ref": "#/definitions/DamageEffectKind"
           },
           "label": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_known_name": {
+            "description": "Public last-known face of a departed source (CR 608.2h).",
             "type": [
               "string",
               "null"
@@ -54973,7 +54981,11 @@
             ]
           },
           "name": {
-            "type": "string"
+            "description": "Absent for another player. Use that seat's displayed name.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "object": {
             "type": [
@@ -54997,9 +55009,6 @@
             ]
           }
         },
-        "required": [
-          "name"
-        ],
         "type": "object"
       },
       "PayAnswer": {
@@ -62784,6 +62793,13 @@
             "$ref": "#/definitions/DamageEffectKind"
           },
           "label": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_known_name": {
+            "description": "Public last-known face of a departed source (CR 608.2h).",
             "type": [
               "string",
               "null"
