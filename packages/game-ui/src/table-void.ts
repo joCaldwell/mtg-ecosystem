@@ -270,6 +270,7 @@ export class TableVoidEngine {
   private ghost: { el: HTMLElement; fade: Animation } | null = null;
   private frame = 0;
   private last = 0;
+  private dead = false;
 
   constructor(root: HTMLElement) {
     this.root = root;
@@ -277,10 +278,10 @@ export class TableVoidEngine {
     const view = root.ownerDocument.defaultView;
     this.reduce = view?.matchMedia('(prefers-reduced-motion: reduce)');
     this.resize = new ResizeObserver(() => this.measure());
-    this.seen = new IntersectionObserver(([entry]) => { this.onScreen = !!entry?.isIntersecting; this.sync(); });
+    this.seen = new IntersectionObserver((entries) => { this.onScreen = !!entries.at(-1)?.isIntersecting; this.sync(); });
     this.seen.observe(root);
     root.ownerDocument.addEventListener('visibilitychange', this.sync);
-    this.reduce?.addEventListener('change', this.sync);
+    this.reduce?.addEventListener('change', this.restyle);
   }
 
   /** A bar shows: open (or stay open) behind it. Returns its detach. */
@@ -297,6 +298,8 @@ export class TableVoidEngine {
     this.measure();
     if (!this.open) this.show(true);
     return () => {
+      // A parent's cleanup can dispose the engine before its bar detaches.
+      if (this.dead) return;
       this.resize.unobserve(target);
       this.targets.splice(this.targets.indexOf(target), 1);
       if (this.targets.length) { this.measure(); return; }
@@ -330,14 +333,17 @@ export class TableVoidEngine {
   }
 
   dispose() {
+    this.dead = true;
     clearTimeout(this.closing);
     this.drop();
     cancelAnimationFrame(this.frame);
+    this.frame = 0;
     this.motion?.cancel();
+    this.motion = null;
     this.resize.disconnect();
     this.seen.disconnect();
     this.root.ownerDocument.removeEventListener('visibilitychange', this.sync);
-    this.reduce?.removeEventListener('change', this.sync);
+    this.reduce?.removeEventListener('change', this.restyle);
   }
 
   private get still() { return !!this.reduce?.matches || typeof this.root.animate !== 'function'; }
@@ -421,6 +427,9 @@ export class TableVoidEngine {
     this.motion = motion;
     this.sync();
   }
+
+  /** Reduced motion turned on or off: repaint (a still frame when on), then run or stop. */
+  private readonly restyle = () => { this.paint(); this.sync(); };
 
   /** Runs the drift, the pulse and the threads' shimmer only while the void
    * is open, shown and on screen. */
