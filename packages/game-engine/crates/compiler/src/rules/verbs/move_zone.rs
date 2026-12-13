@@ -10,8 +10,8 @@ pub(super) fn lower(
 ) -> Result<Instruction, Failure> {
     // CR 608.2d, 402.3: a printed "may" the sentence control doesn't peel
     // (a mode, a for-each body) applies the shared rule to the move lowered
-    // without it: your choice of hand or graveyard cards, or one announced
-    // card or the source. Every other move keeps its refusal.
+    // without it: your choice of hand or graveyard cards. Every other move
+    // keeps its refusal.
     if movement.optional.is_none() || movement.from.is_some() {
         return lower_move(cx, movement);
     }
@@ -20,20 +20,9 @@ pub(super) fn lower(
     }
     let Instruction::Kernel { node, source_block } = lower_move(cx, movement)?;
     let you = PlayerExpr::you(cx.context);
-    let single = match &node {
-        kir::Node::Do(Verb::Search { player, search }) => {
-            *player == you && search.from != kir::SelectionZone::Library
-        }
-        kir::Node::Do(Verb::Move {
-            what:
-                SetExpr::One {
-                    object: Ref::Target { .. } | Ref::Source,
-                },
-            ..
-        }) => true,
-        _ => false,
-    };
-    if !single {
+    let yours = matches!(&node, kir::Node::Do(Verb::Search { player, search })
+        if *player == you && search.from != kir::SelectionZone::Library);
+    if !yours {
         return Err(step("move-zone", "optional"));
     }
     Ok(Instruction::Kernel {
