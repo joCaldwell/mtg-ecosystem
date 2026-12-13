@@ -96,6 +96,7 @@ function makeBrowserSession(protocolSchemaHash?: string, endpoint?: string, requ
   const effects: SessionEffects<File> = {
     cancellation() { const abort = new AbortController(); return { signal: abort.signal, abort: () => abort.abort() }; },
     acquire: acquireSeat, wait, classify,
+    httpStatus: error => error instanceof HttpError ? error.status : undefined,
     async authorize(file, signal) {
       // Never retain a File, filename, serialized bootstrap or capability in a
       // snapshot. File I/O and SDK construction belong exclusively to this adapter.

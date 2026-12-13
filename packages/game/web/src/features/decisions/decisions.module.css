@@ -9,7 +9,6 @@
 .section > h2 { font-size: var(--game-text-title); margin: 0 0 var(--game-space-3); }
 .source { color: var(--game-muted); font-size: var(--game-text-small); overflow-wrap: anywhere; }.source summary { padding-block: var(--game-space-2); }
 .panel { background: var(--game-surface); padding: var(--game-space-4); border-left: 2px solid var(--game-accent); min-width: 0; }
-.livePanel { background: transparent; padding: 0; border: 0; }
 .announcement { color: var(--game-accent); font-size: var(--game-text-small); margin: 0; }.announcement:not(:empty) { margin-bottom: var(--game-space-3); }
 .control fieldset { padding: 0; margin: 0; border: 0; min-width: 0; }
 .control legend { font-size: 0.9375rem; font-weight: 650; padding: 0; }
@@ -34,7 +33,7 @@
 .labs { display: grid; gap: var(--game-space-4); }
 .hand { padding: var(--game-space-2) 0 var(--game-space-4); font-size: var(--game-text-body); }.hand summary { color: var(--game-accent); padding: var(--game-space-2) 0; }.hand ul { display: flex; flex-wrap: nowrap; gap: var(--game-space-2); overflow-x: auto; list-style: none; padding: 3px 3px 10px; }.hand li { flex: 0 0 160px; min-width: 0; }.hand li > button { width: 100%; }.hand li > small { margin-top: var(--game-space-2); overflow-wrap: anywhere; }.hand small { display: block; color: var(--game-muted); font-family: var(--game-mono); }
 @media (max-width: 959px) { .galleryLayout { grid-template-columns: minmax(0, 1fr); }.gallerySide { position: static; max-height: none; border-left: 0; border-top: 1px solid var(--game-line); } }
-@media (max-width: 719px) { .gallery { padding: var(--game-space-5) var(--game-space-4); }.panel { padding: var(--game-space-3); }.livePanel { padding: 0; }.option { min-height: 44px; }.complete { min-height: 44px; } }
+@media (max-width: 719px) { .gallery { padding: var(--game-space-5) var(--game-space-4); }.panel { padding: var(--game-space-3); }.option { min-height: 44px; }.complete { min-height: 44px; } }
 
 /* Text entry stays readable without iOS focus zoom; labels keep the native inputs. */
 .quantity input { font-size: max(1rem, 1em); min-block-size: 2.75rem; }
@@ -56,6 +55,3 @@
 @media (pointer: coarse) { .gallery nav a { min-block-size: 2.75rem; } }
 .srOnly { position: absolute; inline-size: 1px; block-size: 1px; padding: 0; overflow: clip; clip-path: inset(50%); white-space: nowrap; }
 .hint:empty, .announcement:empty { margin: 0; }
-.livePanel .option { border: 1px solid transparent; border-radius: var(--game-radius); }
-.livePanel .options { gap: var(--game-space-2); }
-.livePanel .complete { inline-size: 100%; }

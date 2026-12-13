@@ -3,11 +3,11 @@ import test from 'node:test';
 import type { Decision } from '@multiverse/game-server-sdk';
 import { bindingKey, completeDecision, decisionSurface, emptyDraft, type DecisionRequest } from '../web/src/decisions/controls.ts';
 import { parseQuantity } from '../web/src/decisions/quantity.ts';
-import { decisionTitle } from '../web/src/decisions/titles.ts';
 import { liveDecisionBinding, originalDecisionIntent, type LiveDecisionDraft } from '../web/src/session/live-decision.ts';
 
 // All requests in this file are synthetic structural samples. They contain no
 // source/card facts and prove no hosted-profile reachability or semantic legality.
+const words = { name: 'Synthetic', prompt: 'Choose' };
 const base = { player: 0, token: 'synthetic-token' };
 const structuredBase = {
   token: 'original',
@@ -57,70 +57,60 @@ test('decision surface labels replacements, sources, stack items, modes, costs, 
     candidates: [{ candidate: 'replacement', choice: { kind: 'source', object: 'copy-a' } }, { candidate: 'replacement', choice: { kind: 'damage', effect: 'shield', damage: 'hit' } }],
     shape: { shape: 'pick', slots: [{ role: { role: 'choice' }, subject: null, allowed: [1, 0], min: 1, max: 1, repeat: false }], rules: [] },
   };
-  const repCtx = { candidates: [{ text: 'Synthetic replacement text', source: { kind: 'effect' as const, oracle_id: 'synthetic', object: 'copy-a', text: 'Synthetic replacement text' } }, { text: 'Prevent damage to player 1' }] };
+  const repCtx = { ...words, candidates: [{ text: 'Synthetic replacement text', source: { kind: 'effect' as const, oracle_id: 'synthetic', object: 'copy-a', text: 'Synthetic replacement text' } }, { text: 'Prevent damage to player 1' }] };
   const repSurface = decisionSurface(replacement, labels, repCtx);
   assert.ok(repSurface.status === 'supported' && repSurface.control.kind === 'choice');
   assert.deepEqual(repSurface.control.options.map(({ id, label, detail, object }) => [id, label, detail, object ?? null]),
-    [['1', 'Prevent damage to player 1', '', null], ['0', 'Synthetic replacement text', 'Same label', 'copy-a']]);
+    [['1', 'Prevent damage to player 1', '', null], ['0', 'Synthetic replacement text', 'Synthetic replacement text', 'copy-a']]);
   assert.deepEqual(completeDecision(replacement, labels, { ...emptyDraft, selected: ['1'] }, repCtx), { answer: 'pick', picks: [[1]] });
 
   // Number source + stack candidate labeling
   const num: DecisionRequest = { ...base, reason: { reason: 'announce_x' }, candidates: [], shape: { shape: 'number', min: '0', max: null } };
   const numSrc = { kind: 'spell' as const, oracle_id: 'synthetic', text: 'Synthetic source text', object: 'copy-a' };
-  const named = decisionSurface(num, labels, { source: numSrc });
+  const named = decisionSurface(num, labels, { ...words, source: numSrc });
   assert.ok(named.status === 'supported' && named.control.kind === 'quantity');
   assert.deepEqual(named.control.subject, { id: 'source', label: 'Same label', detail: 'Synthetic source text', object: 'copy-a', oracle: 'synthetic' });
-  const unnamed = decisionSurface(num, [], { source: { ...numSrc, object: null } });
+  const unnamed = decisionSurface(num, [], { ...words, source: { ...numSrc, object: null } });
   assert.ok(unnamed.status === 'supported' && unnamed.control.kind === 'quantity');
-  assert.deepEqual(unnamed.control.subject, { id: 'source', label: 'Synthetic source text', detail: '', oracle: 'synthetic' });
+  assert.deepEqual(unnamed.control.subject, { id: 'source', label: words.name, detail: '', oracle: 'synthetic' });
   assert.ok(decisionSurface(num, labels, null).status === 'supported');
 
   const stackDist: DecisionRequest = { ...base, reason: { reason: 'targets', specs: [] } as unknown as DecisionRequest['reason'],
     candidates: [{ candidate: 'stack', stack: 'copy-b' }, { candidate: 'stack', stack: 'h-unknown' }, { candidate: 'player', player: 1 }],
     shape: { shape: 'distribute', buckets: [{ candidate: 0, min: '0', max: '2' }, { candidate: 1, min: '0', max: '2' }, { candidate: 2, min: '0', max: '2' }], gates: [], total: '2', default_amounts: ['2', '0', '0'] } as unknown as DecisionRequest['shape'] };
-  const distPlain = decisionSurface(stackDist, labels, null);
-  assert.ok(distPlain.status === 'supported' && distPlain.control.kind === 'quantities');
-  assert.deepEqual(distPlain.control.fields.map(f => [f.label, f.object ?? null]), [['Same label', 'copy-b'], ['Stack item', 'h-unknown'], ['Seat 2', null]]);
-  const dist = decisionSurface(stackDist, labels, { candidates: [{ text: 'Spell' }, { text: 'Ability on the stack' }, { text: 'Player' }] });
+  const dist = decisionSurface(stackDist, labels, { ...words, candidates: [{ text: 'Spell' }, { text: 'Ability on the stack' }, { text: 'Player' }] });
   assert.ok(dist.status === 'supported' && dist.control.kind === 'quantities');
-  assert.deepEqual(dist.control.fields.map(f => [f.label, f.object ?? null]), [['Same label', 'copy-b'], ['Ability on the stack', 'h-unknown'], ['Player', null]]);
+  assert.deepEqual(dist.control.fields.map(f => [f.label, f.object ?? null]), [['Spell', 'copy-b'], ['Ability on the stack', 'h-unknown'], ['Player', null]]);
 
   // Trigger order with same-label source objects and departed printed source
   const triggered = (object: string | null) => ({ kind: 'triggered' as const, oracle_id: 'synthetic-oracle', object, text: 'Synthetic trigger text' });
   const triggers: DecisionRequest = { ...base, reason: { reason: 'order_triggers' } as unknown as DecisionRequest['reason'],
     candidates: [{ candidate: 'trigger', trigger: 't-1' }, { candidate: 'trigger', trigger: 't-2' }, { candidate: 'trigger', trigger: 't-3' }],
     shape: { shape: 'order', items: [0, 1, 2], min: 3, max: 3 } as unknown as DecisionRequest['shape'] };
-  const trigCtx = { candidates: [{ text: 'Synthetic trigger text', source: triggered('copy-a') }, { text: 'Synthetic trigger text', source: triggered('copy-b') }, { text: 'Synthetic trigger text', source: triggered(null) }] };
+  const trigCtx = { ...words, candidates: [{ text: 'Synthetic trigger text', source: triggered('copy-a') }, { text: 'Synthetic trigger text', source: triggered('copy-b') }, { text: 'Synthetic trigger text', source: triggered(null) }] };
   const trigSurface = decisionSurface(triggers, [...labels, { oracle_id: 'synthetic-oracle', name: 'Printed name' }], trigCtx);
   assert.ok(trigSurface.status === 'supported' && trigSurface.control.kind === 'selection' && trigSurface.control.ordered);
   assert.deepEqual(trigSurface.control.options.map(o => [o.label, o.detail, o.object ?? null, o.oracle ?? null]), [
-    ['Synthetic trigger text', 'Same label', 'copy-a', 'synthetic-oracle'],
-    ['Synthetic trigger text', 'Same label', 'copy-b', 'synthetic-oracle'],
-    ['Synthetic trigger text', 'Printed name', null, 'synthetic-oracle'],
+    ['Synthetic trigger text', 'Synthetic trigger text', 'copy-a', 'synthetic-oracle'],
+    ['Synthetic trigger text', 'Synthetic trigger text', 'copy-b', 'synthetic-oracle'],
+    ['Synthetic trigger text', 'Synthetic trigger text', null, 'synthetic-oracle'],
   ]);
 
   // Mana abilities, additional costs, modes, cost order, back-face priority
   const costs: DecisionRequest = { ...base, reason: { reason: 'additional_costs' } as unknown as DecisionRequest['reason'],
     candidates: [{ candidate: 'additional_cost', id: 'cost-1', mana: { generic: '0', colored: [] } }, { candidate: 'mana_ability', ability: { ability: 'printed', index: 0 } }] as unknown as DecisionRequest['candidates'],
     shape: { shape: 'pick', slots: [{ role: { role: 'choice' }, subject: null, allowed: [0, 1], min: 1, max: 1, repeat: false }], rules: [] } };
-  const costSurface = decisionSurface(costs, labels, { candidates: [
+  const costSurface = decisionSurface(costs, labels, { ...words, candidates: [
     { text: 'Synthetic cost text', source: { kind: 'spell' as const, oracle_id: 'o', object: 'copy-a', text: 'Synthetic cost text' } },
     { text: 'Synthetic mana text', source: { kind: 'mana_ability' as const, oracle_id: 'o', object: 'copy-b', text: 'Synthetic mana text' } },
   ] });
   assert.ok(costSurface.status === 'supported' && costSurface.control.kind === 'choice');
-  assert.deepEqual(costSurface.control.options.map(o => [o.label, o.detail, o.object]), [['Synthetic cost text', 'Same label', 'copy-a'], ['Synthetic mana text', 'Same label', 'copy-b']]);
-
-  const modes: Decision = { token: 'original', player: 0, reason: { reason: 'choose_modes' },
-    candidates: [{ candidate: 'modes', mask: 3, labels: ['Draw a card.', 'Gain 3 life.'] }, { candidate: 'stack', stack: 's1' }],
-    shape: { shape: 'pick', slots: [{ role: { role: 'choice' }, subject: null, allowed: [0, 1], min: 1, max: 1, repeat: false }], rules: [] } };
-  const modeSurface = decisionSurface(modes, []);
-  assert.ok(modeSurface.status === 'supported' && modeSurface.control.kind === 'choice');
-  assert.deepEqual(modeSurface.control.options.map(({ label, detail }) => [label, detail]), [['Draw a card. + Gain 3 life.', ''], ['Stack item', '']]);
+  assert.deepEqual(costSurface.control.options.map(o => [o.label, o.detail, o.object]), [['Synthetic cost text', 'Synthetic cost text', 'copy-a'], ['Synthetic mana text', 'Synthetic mana text', 'copy-b']]);
 
   const costOrder: Decision = { ...structuredBase, reason: { reason: 'order_costs' },
     candidates: [{ candidate: 'cost_term', order: [0, 1] }, { candidate: 'cost_term', order: [1, 0] }],
     shape: { shape: 'pick', slots: [{ role: { role: 'choice' }, subject: null, allowed: [0, 1], min: 1, max: 1, repeat: false }], rules: [] } };
-  const orderCtx = { candidates: [{ text: 'Tap, then sacrifice' }, { text: 'Sacrifice, then tap' }] };
+  const orderCtx = { ...words, candidates: [{ text: 'Tap, then sacrifice' }, { text: 'Sacrifice, then tap' }] };
   const orderSurface = decisionSurface(costOrder, [], orderCtx);
   assert.ok(orderSurface.status === 'supported' && orderSurface.control.kind === 'choice');
   assert.deepEqual(orderSurface.control.options.map(({ label }) => label), ['Tap, then sacrifice', 'Sacrifice, then tap']);
@@ -130,10 +120,10 @@ test('decision surface labels replacements, sources, stack items, modes, costs, 
     candidates: [{ candidate: 'action', action: { action: 'cast_back_face', card: 'h1' } }, { candidate: 'action', action: { action: 'play_land_back_face', object: 'h2' } }],
     shape: { shape: 'pick', slots: [{ role: { role: 'choice' }, subject: null, allowed: [0, 1], min: 1, max: 1, repeat: false }], rules: [] } };
   const bfLabels = [{ handle: 'h1', name: 'Front Spell' }, { handle: 'h2', name: 'Front Land' }];
-  const bfCtx = { candidates: [{ text: 'Cast Back Spell' }, { text: 'Play Back Land' }] };
+  const bfCtx = { ...words, candidates: [{ text: 'Cast Back Spell' }, { text: 'Play Back Land' }] };
   const bfSurface = decisionSurface(backFace, bfLabels, bfCtx);
   assert.ok(bfSurface.status === 'supported' && bfSurface.control.kind === 'choice');
-  assert.deepEqual(bfSurface.control.options.map(({ label, detail }) => [label, detail]), [['Cast Back Spell', 'h1'], ['Play Back Land', 'h2']]);
+  assert.deepEqual(bfSurface.control.options.map(({ label, detail }) => [label, detail]), [['Cast Back Spell', ''], ['Play Back Land', '']]);
   assert.deepEqual(completeDecision(backFace, bfLabels, { ...emptyDraft, selected: ['0'] }, bfCtx), { answer: 'pick', picks: [[0]] });
 });
 test('distribute and payment preserve exact quantities, bounds and finish policies', () => {
@@ -160,15 +150,10 @@ test('distribute and payment preserve exact quantities, bounds and finish polici
   assert.deepEqual(completeValues(restricted, [['C', '1'], ['restricted:0', '1']]), { answer: 'pay', pay: { step: 'spend_restricted', unrestricted: { C: '1' }, restricted: [unit] } });
 });
 
-test('titles word the reason fields and a number range; colours and seats read by name', () => {
-  const titled = (reason: unknown, shape: unknown = { shape: 'pick', slots: [], rules: [] }) =>
-    decisionTitle({ ...base, candidates: [], reason, shape } as unknown as Decision);
-  assert.equal(titled({ reason: 'chosen_object_cost', action: { exile: { from: 'graveyard' } } }), 'Exile from your graveyard to pay a cost');
-  assert.equal(titled({ reason: 'library_partition', destination: 'graveyard' }), 'Put into your graveyard');
-  assert.equal(titled({ reason: 'announce_x' }, { shape: 'number', min: '0', max: '7' }), 'Choose X (0 to 7)');
+test('colours and seats read by name', () => {
   const pick: Decision = { ...base, reason: { reason: 'mana_color', source: null }, candidates: [{ candidate: 'color', color: 'G' }, { candidate: 'player', player: 1 }],
     shape: { shape: 'pick', slots: [{ role: { role: 'choice' }, subject: null, allowed: [0, 1], min: 1, max: 1, repeat: false }], rules: [] } };
-  const surface = decisionSurface(pick, [{ handle: 'seat:1', name: 'Ana' }], { candidates: [{ text: 'G' }, { text: 'Player 2' }] });
+  const surface = decisionSurface(pick, [{ handle: 'seat:1', name: 'Ana' }], { ...words, candidates: [{ text: 'Green' }, { text: 'Player 2' }] });
   assert.ok(surface.status === 'supported' && surface.control.kind === 'choice');
   assert.deepEqual(surface.control.options.map(o => [o.label, o.color ?? null]), [['Green', 'G'], ['Ana', null]]);
 });

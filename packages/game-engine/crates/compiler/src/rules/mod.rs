@@ -6,6 +6,7 @@ mod activations;
 mod procedures;
 mod statics;
 mod triggers;
+mod type_changes;
 mod verbs;
 pub(crate) use activations::*;
 pub(crate) use procedures::*;

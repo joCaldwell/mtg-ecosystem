@@ -38,16 +38,27 @@ export function connectionDetail(snapshot: ReadSnapshot): string {
   }
 }
 
-/** The product's word for a session that shows no table yet. */
-export function waitingTitle(snapshot: ReadSnapshot): string {
-  switch (snapshot.connection) {
-    case 'idle': return 'Not connected';
-    case 'retrying': return 'Reconnecting…';
-    case 'blocked': return 'This game is open in another tab';
-    case 'locks-unavailable': return 'This browser can’t open the game';
-    case 'invalid-file': case 'incompatible': case 'unauthorized': return 'This game can’t be opened';
-    case 'rate-limited': case 'unavailable': case 'disconnected': return 'Can’t reach the game';
-    case 'ended': return 'This game has ended';
-    default: return 'Connecting to the game…';
+/** Hosted games obtain their own seat. Never show raw responses or seat credentials. */
+export function waitingMessage({ connection, httpStatus, retry }: ReadSnapshot): {
+  title: string; detail?: string; busy: boolean; canRetry?: boolean; httpStatus?: number | undefined;
+} {
+  const failure = (title: string, detail: string, canRetry = true) => ({
+    title, detail, canRetry, busy: false, httpStatus,
+  });
+  switch (connection) {
+    case 'blocked': return failure('This game is open in another tab', 'Close the other tab, then try again here.');
+    case 'locks-unavailable': return failure('This browser can’t reserve your seat', 'Open the game in a browser that supports Web Locks over HTTPS.', false);
+    case 'invalid-file': return failure('Your seat details couldn’t be verified', 'Try again to request a fresh seat for this game.');
+    case 'unauthorized': return failure('The server refused access to your seat', 'Check that you’re signed in to the account that started this game, then try again.');
+    case 'incompatible':
+      if (httpStatus === 404 || httpStatus === 410) return failure('The server couldn’t find this game', 'Go back to Play and check whether the game is still listed under Saved games.');
+      if (httpStatus) return failure('The server couldn’t open the table', 'Try again. If this keeps happening, check the game server’s status on Play.');
+      return failure('The game data doesn’t match this session', 'Refresh the page to load the latest client. If this continues, check that the game server is up to date.');
+    case 'rate-limited': return failure('Too many requests to the game server', 'Wait a minute, then try again.');
+    case 'unavailable': return failure('The game server is unavailable', 'Check that the server is online, then try again.');
+    case 'disconnected': return failure('Lost connection to the game', 'Check your internet connection and the game server, then try again.');
+    case 'ended': return { title: 'This game has ended', busy: false };
+    case 'retrying': return { title: 'Reconnecting…', detail: `Attempt ${retry} of 4`, busy: true };
+    default: return { title: 'Connecting to the game…', busy: true };
   }
 }

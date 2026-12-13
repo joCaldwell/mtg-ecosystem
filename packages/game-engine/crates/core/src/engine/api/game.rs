@@ -118,7 +118,6 @@ impl RulesTxn {
                     Object {
                         entry_selection: None,
                         completion_costs: None,
-                        hideaway: None,
                         exiled_face_down: None,
                         phased_out: None,
                         attached_to: None,

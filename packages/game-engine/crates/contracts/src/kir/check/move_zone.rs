@@ -73,7 +73,12 @@ impl VerbDesc for MoveZone {
                 .map(drop),
             Verb::Move { what, to } => {
                 walk.set(what)?;
-                walk.destination(to)
+                match to {
+                    Destination::BattlefieldWithEffects { changes, .. } => {
+                        walk.entry_changes(what, changes)
+                    }
+                    _ => walk.destination(to),
+                }
             }
             _ => foreign(verb),
         }
@@ -179,15 +184,17 @@ impl Walk<'_, '_> {
                 .iter()
                 .try_for_each(|entry| self.amount(&entry.amount)),
             Destination::ExileUntilSourceLeaves
-            | Destination::ExileLinkedToSource
+            | Destination::ExileLinkedToSource { .. }
             | Destination::OwnerHand
             | Destination::OwnerLibraryTop
             | Destination::OwnerLibraryBottom
             | Destination::OwnerLibraryBottomRandom
             | Destination::OwnerLibraryShuffled
             | Destination::OneTappedRestOwnerHand
-            | Destination::OwnerGraveyard
-            | Destination::BattlefieldWithEffects { .. } => Ok(()),
+            | Destination::OwnerGraveyard => Ok(()),
+            Destination::BattlefieldWithEffects { .. } => {
+                unaudited("entry effects require a direct move")
+            }
         }
     }
 
@@ -290,8 +297,11 @@ impl Walk<'_, '_> {
                 Destination::BattlefieldWithEffects {
                     haste: true,
                     exile_on_leave: true,
+                    changes,
                 },
-            ) if self.env.context == Context::Activated => Ok(Tiers::EXECUTES),
+            ) if self.env.context == Context::Activated && changes.is_empty() => {
+                Ok(Tiers::EXECUTES)
+            }
             // CR 113.6m, 400.7, 110.2a: an ability functioning from its
             // card's graveyard moves that card, as the same object, to its
             // owner's hand or onto the battlefield under its controller;
@@ -439,7 +449,7 @@ impl Walk<'_, '_> {
             // would be.
             (
                 SetExpr::Targets { slots },
-                Destination::ExileLinkedToSource | Destination::ExileUntilSourceLeaves,
+                Destination::ExileLinkedToSource { .. } | Destination::ExileUntilSourceLeaves,
             ) => {
                 self.battlefield_target_set(slots)?;
                 slots.iter().try_fold(Tiers::EXECUTES, |tiers, slot| {
@@ -557,6 +567,13 @@ impl Walk<'_, '_> {
                 },
                 Destination::OwnerLibraryBottomRandom,
             ) => Ok(Tiers::EXECUTES),
+            // CR 607.2a, 406.3: an ability exiles cards an enclosing
+            // inspection shows, linked to its source, face up or face down.
+            (SetExpr::Revealed { .. }, Destination::ExileLinkedToSource { .. })
+                if matches!(self.env.context, Context::Triggered | Context::Activated) =>
+            {
+                Ok(Tiers::EXECUTES)
+            }
             // CR 607.2a, 400.3: the cards linked to the source go to their
             // owners' hands or onto the battlefield under its controller.
             (SetExpr::LinkedExile {}, Destination::OwnerHand) => Ok(Tiers::EXECUTES),
@@ -729,11 +746,11 @@ impl Walk<'_, '_> {
             // CR 607.2a: an activated ability's exile is linked to its source;
             // an until-leaves exile stays trigger-only (CR 610.3a-b).
             (
-                Destination::ExileLinkedToSource,
+                Destination::ExileLinkedToSource { .. },
                 TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent,
             ) if self.env.context == Context::Activated => Ok(Tiers::EXECUTES),
             (
-                Destination::ExileUntilSourceLeaves | Destination::ExileLinkedToSource,
+                Destination::ExileUntilSourceLeaves | Destination::ExileLinkedToSource { .. },
                 TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent,
             ) if self.env.context == Context::Triggered
                 && self
@@ -752,6 +769,19 @@ impl Walk<'_, '_> {
                 | Destination::Exile { .. },
                 _,
             ) if graveyard => Ok(Tiers::EXECUTES),
+            // CR 611.2e: one card, put onto the battlefield under your
+            // control. The printed creature restriction is checked at both
+            // target boundaries. The changes apply only to its successor.
+            (
+                Destination::BattlefieldWithEffects {
+                    haste: false,
+                    exile_on_leave: false,
+                    changes,
+                },
+                _,
+            ) if !changes.is_empty() && self.env.targets[slot as usize].graveyard_creature() => {
+                Ok(Tiers::EXECUTES)
+            }
             // CR 110.2a, 400.3, 404.1: a card from any graveyard enters
             // under the control of the player the effect names; no rule
             // reads its card type, so the printed target filter alone
@@ -822,18 +852,22 @@ fn capabilities(what: &SetExpr, to: &Destination, out: &mut BTreeSet<Capability>
             out.insert(Capability::LinkedZoneReturnV1);
         }
         SetExpr::One { .. } => {
-            if matches!(to, Destination::BattlefieldWithEffects { .. }) {
+            if *what == SetExpr::source()
+                && matches!(to, Destination::BattlefieldWithEffects { .. })
+            {
                 return;
             }
             out.insert(match to {
-                Destination::ExileUntilSourceLeaves | Destination::ExileLinkedToSource => {
+                Destination::ExileUntilSourceLeaves | Destination::ExileLinkedToSource { .. } => {
                     Capability::LinkedZoneReturnV1
                 }
                 Destination::OwnerHand => Capability::OwnerHandMoveV1,
                 Destination::OwnerLibraryTop => Capability::OwnerLibraryTopMoveV1,
                 Destination::OwnerLibraryBottom => Capability::OwnerLibraryBottomMoveV1,
                 Destination::OwnerLibraryShuffled => Capability::OwnerLibraryShuffleMoveV1,
-                Destination::Battlefield { .. } => Capability::GraveyardRecursionV1,
+                Destination::Battlefield { .. } | Destination::BattlefieldWithEffects { .. } => {
+                    Capability::GraveyardRecursionV1
+                }
                 _ => Capability::PermanentRemovalV1,
             });
         }
@@ -848,7 +882,7 @@ fn capabilities(what: &SetExpr, to: &Destination, out: &mut BTreeSet<Capability>
         SetExpr::Targets { .. }
             if matches!(
                 to,
-                Destination::ExileLinkedToSource | Destination::ExileUntilSourceLeaves
+                Destination::ExileLinkedToSource { .. } | Destination::ExileUntilSourceLeaves
             ) =>
         {
             out.insert(Capability::LinkedZoneReturnV1);

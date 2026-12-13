@@ -140,6 +140,8 @@ export interface PlayStackTarget {
   readonly legal?: boolean;
   /** Gone from where it was chosen: struck through, its arrow dashed. */
   readonly gone?: boolean;
+  /** Its announced share of a divided amount, such as "2" of 3 damage. */
+  readonly share?: string;
 }
 
 export interface PlayAttack {

@@ -46,27 +46,11 @@
 .row.over { position: absolute; inset-block-end: calc(100% + .5rem); inset-inline-start: 50%; translate: -50% 0; block-size: 2.5rem; }
 /* The decision bar inside an open card grid's footer, under its cards. */
 .inGrid { background: none; box-shadow: none; }
-/* A shape the table cannot answer by clicking: its compact form opens over
-   the board above the band (never in the band's flow), scrolling if long. */
-.form {
-  position: absolute;
-  inset-block-end: calc(100% + .5rem);
-  inset-inline-start: 50%;
-  translate: -50% 0;
-  inline-size: max-content;
-  min-inline-size: min(18rem, calc(100vw - 2rem));
-  max-inline-size: min(48rem, calc(100vw - 2rem));
-  max-block-size: 40vh;
-  overflow: auto;
-  padding: var(--game-space-3);
-  border-radius: .875rem;
-  border: 1px solid transparent;
-  background: var(--game-dialog);
-  box-shadow: 0 8px 24px rgb(0 0 0 / .5);
-}
-.form button { white-space: nowrap; }
+/* The opening hand's buttons share one width, so "Mulligan free" and
+   "Mulligan −1" leave Keep where it was from one hand to the next. */
+.opening [data-zone="r"] > button { min-inline-size: 7.5rem; justify-content: center; }
 /* A card in a bar button: one fixed width, so art never changes a button's width. */
-.band > section button > .thumb, .inGrid button > .thumb { inline-size: calc(1.75rem * 488 / 680); block-size: 1.75rem; margin: 0 2px 0 -6px; }
+.band > section :is(button, [role="group"]) > .thumb, .inGrid :is(button, [role="group"]) > .thumb { inline-size: calc(1.75rem * 488 / 680); block-size: 1.75rem; margin: 0 2px 0 -6px; }
 
 .warning {
   padding: 1.25rem;
