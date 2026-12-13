@@ -206,6 +206,18 @@
   color: var(--game-text);
 }
 /* Too narrow for L beside C and R: L spans a row above them. */
+/* With the void behind it (TableVoid) a bar has no plate of its own, and
+   its buttons' radius (the radius less the inset) follows the void's caps.
+   Tripled to beat a host's own plate, such as the payment strip's. */
+.bar[data-void][data-void], .row[data-void][data-void] {
+  --game-bar-radius: 1.8125rem;
+  --game-bar-inset: .5625rem;
+  border-radius: var(--game-bar-radius);
+  background: none;
+  box-shadow: none;
+}
+/* One line fills the band (3.5rem); the rim, not the box, is its edge. */
+.bar[data-void][data-void] { min-block-size: 3.5rem; padding-block: .5rem; }
 .bar[data-stacked] {
   grid-template-columns: minmax(0, 1fr) minmax(var(--game-bar-r), max-content);
   row-gap: 6px;
@@ -253,6 +265,19 @@
   border-radius: var(--game-bar-radius);
   background: var(--game-dialog);
   box-shadow: inset 0 0 0 1px rgb(255 255 255 / .07), 0 8px 24px rgb(0 0 0 / .5);
+}
+/* Over the void's rim, the tray is a sliver of the same dark. */
+/* Over a void, the content waits for the rim to open, then fades in once
+   (TableVoid sets data-void-shown). Hidden content takes no pointer; the
+   bar itself still does, so nothing under it catches a click meant for it. */
+.bar[data-void]:not([data-void-shown]) > *, .row[data-void]:not([data-void-shown]) > * { opacity: 0; pointer-events: none; }
+.bar[data-void-shown="fade"] > *, .row[data-void-shown="fade"] > * { transition: opacity 140ms ease-out; }
+@media (prefers-reduced-motion: reduce) {
+  .bar[data-void-shown] > *, .row[data-void-shown] > * { transition: none; }
+}
+.bar[data-void] > .tray {
+  background: rgb(0 0 0 / .92);
+  box-shadow: inset 0 0 0 1px rgb(255 159 64 / .3), 0 0 18px rgb(255 120 30 / .14), 0 8px 24px rgb(0 0 0 / .6);
 }
 .tray > * { flex: none; max-inline-size: 100%; }
 /* A long option, such as a whole Confluence bundle, wraps in the tray. */
