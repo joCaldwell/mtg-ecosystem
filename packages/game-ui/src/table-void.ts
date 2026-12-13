@@ -119,17 +119,18 @@ function along(g: Geo, s: number, u: number, out: number) {
 }
 
 /** The geometry for a content box (x, y, w, h relative to a host `room`
- * px wide): the glow stops short of the host's sides, never cut by them. */
-function geometry(x: number, y: number, w: number, h: number, room: number): Geo {
+ * px wide) whose bar corner is `radius` px (its `--game-bar-radius`, the
+ * rim's least half-height): the glow stops short of the host's sides. */
+function geometry(x: number, y: number, w: number, h: number, room: number, radius: number): Geo {
   const e = ENDS[ENDS_USED];
   // A tall (stacked) bar gets more room above and below, and enough reach that
   // the content's corners clear the curving ends; no end crosses the host's sides.
-  const v = Math.max(29, h / 2 + (h > 64 ? 10 : 3)), mid = x + w / 2;
+  const v = Math.max(radius, h / 2 + (h > 64 ? 10 : 3)), mid = x + w / 2;
   const r = Math.max(w / 2 + 6, Math.min(w / 2 + e.reach(w / 2, w < 522, h / 2 / v), mid - 6, room - mid - 6)), a = Math.min(r, e.cap(r));
   const pad = Math.max(64, r * .16);
   const left = Math.round(mid - r - Math.max(12, Math.min(pad, mid - r))), right = Math.round(mid + r + Math.max(12, Math.min(pad, room - mid - r)));
   const ch = Math.ceil(2 * (v + PAD_Y));
-  return { key: `${Math.round(x)} ${Math.round(y)} ${Math.round(w)} ${Math.round(h)} ${Math.round(room)}`,
+  return { key: `${Math.round(x)} ${Math.round(y)} ${Math.round(w)} ${Math.round(h)} ${Math.round(room)} ${radius}`,
     left, top: Math.round(y + h / 2 - ch / 2), w: right - left, h: ch, cx: mid - left, r, v, a };
 }
 /** The layers, bottom up, as TableVoid renders their canvases: the shadow
@@ -348,7 +349,7 @@ export class TableVoidEngine {
     const px = (k: 'paddingLeft' | 'paddingRight' | 'paddingTop' | 'paddingBottom') => parseFloat(css[k]) || 0;
     const w = box.width - px('paddingLeft') - px('paddingRight'), h = box.height - px('paddingTop') - px('paddingBottom');
     if (w <= 0 || h <= 0) return;
-    const g = geometry(box.left + px('paddingLeft') - at.left, box.top + px('paddingTop') - at.top, w, h, at.width);
+    const g = geometry(box.left + px('paddingLeft') - at.left, box.top + px('paddingTop') - at.top, w, h, at.width, parseFloat(css.borderTopLeftRadius) || 0);
     const dpr = Math.min(2, this.root.ownerDocument.defaultView?.devicePixelRatio ?? 1);
     if (g.key === this.geo?.key && dpr === this.dpr) return;
     this.geo = g; this.dpr = dpr;

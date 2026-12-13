@@ -33,6 +33,7 @@
 .band:has(> section:not(.row)) { justify-content: flex-end; }
 .band > section { flex: none; }
 .band > section:not(.row) { margin-block-end: calc((3.5rem - 3.25rem) / 2); }
+.band > section:not(.row)[data-void] { margin-block-end: 0; }
 /* A status pill in it when no decision is open (connection, a yield);
    with a decision open it sits above the decision bar and rises with it. */
 .row {

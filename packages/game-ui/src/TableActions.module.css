@@ -209,12 +209,15 @@
 /* With the void behind it (TableVoid) a bar has no plate of its own, and
    its buttons' radius (the radius less the inset) follows the void's caps.
    Tripled to beat a host's own plate, such as the payment strip's. */
-.bar[data-void], .row[data-void][data-void] {
+.bar[data-void][data-void], .row[data-void][data-void] {
   --game-bar-radius: 1.8125rem;
   --game-bar-inset: .5625rem;
+  border-radius: var(--game-bar-radius);
   background: none;
   box-shadow: none;
 }
+/* One line fills the band (3.5rem); the rim, not the box, is its edge. */
+.bar[data-void][data-void] { min-block-size: 3.5rem; padding-block: .5rem; }
 .bar[data-stacked] {
   grid-template-columns: minmax(0, 1fr) minmax(var(--game-bar-r), max-content);
   row-gap: 6px;
