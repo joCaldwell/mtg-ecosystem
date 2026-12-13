@@ -467,12 +467,19 @@ fn source_text(source: &Option<DecisionSource>, fallback: &str) -> String {
         .map_or_else(|| fallback.to_owned(), |s| s.text.clone())
 }
 
-fn object_candidate_text(txn: &RulesTxn, viewer: PlayerId, handle: &ObjectHandle) -> String {
+fn object_candidate_text(
+    txn: &RulesTxn,
+    viewer: PlayerId,
+    handle: &ObjectHandle,
+    back: bool,
+) -> String {
     let Ok(id) = txn.resolve_handle(viewer, handle) else {
         return "Card".into();
     };
     let definition = identified_candidate_object(txn, viewer, id).and_then(|object| {
-        if object.face_down.is_some() || object.exiled_face_down.is_some() {
+        if back {
+            txn.card_definition(id.card).ok()?.face(CardFace::Back)
+        } else if object.face_down.is_some() || object.exiled_face_down.is_some() {
             txn.physical_definition(id.card)
                 .ok()
                 .and_then(|card| card.face(object.face()))
@@ -486,6 +493,7 @@ fn object_candidate_text(txn: &RulesTxn, viewer: PlayerId, handle: &ObjectHandle
     match txn.current(id).ok().map(|object| object.zone) {
         Some(Zone::Battlefield) => "Face-down permanent",
         Some(Zone::Stack) => "Face-down spell",
+        Some(Zone::Exile) => "the face-down card",
         _ => "Card",
     }
     .into()
@@ -530,7 +538,8 @@ fn effect_candidate_source(
             }
         }
         EffectKey::IntrinsicProtectionFromEverything { .. }
-        | EffectKey::IntrinsicProtectionFromColor { .. } => return None,
+        | EffectKey::IntrinsicProtectionFromColor { .. }
+        | EffectKey::ShieldCounter { .. } => return None,
     };
     identified_candidate_object(txn, viewer, object)?;
     Some(DecisionSource {
@@ -671,7 +680,12 @@ fn stack_candidate_label(
         }
         _ => source.as_ref().and_then(|s| s.object.as_ref()).map_or_else(
             || "Ability on the stack".into(),
-            |handle| format!("{} · ability", object_candidate_text(txn, viewer, handle)),
+            |handle| {
+                format!(
+                    "{} · ability",
+                    object_candidate_text(txn, viewer, handle, false)
+                )
+            },
         ),
     };
     CandidateLabel {
@@ -681,11 +695,7 @@ fn stack_candidate_label(
     }
 }
 
-fn additional_cost_label(
-    txn: &RulesTxn,
-    viewer: PlayerId,
-    candidate: &Candidate<Viewer>,
-) -> Option<CandidateLabel> {
+fn additional_cost_label(txn: &RulesTxn, viewer: PlayerId, id: &str) -> Option<CandidateLabel> {
     let Frame::AdditionalCosts { cast } = &txn.state.rules.frame else {
         return None;
     };
@@ -696,38 +706,10 @@ fn additional_cost_label(
         .optional_cost_declarations(entry)
         .ok()?
         .into_iter()
-        .find(|cost| {
-            txn.viewer_candidate(
-                viewer,
-                Candidate::AdditionalCost {
-                    id: cost.identity.clone(),
-                    mana: cost.mana_term().cloned().unwrap_or_else(zero_mana_cost),
-                },
-            )
-            .as_ref()
-                == Ok(candidate)
-        })?;
-    let source = (|| {
-        let text = txn
-            .stack_definition(entry)
-            .ok()?
-            .source_labels
-            .as_ref()?
-            .blocks
-            .get(cost.source_block as usize)?
-            .clone();
-        Some(DecisionSource {
-            kind: DecisionSourceKind::Spell,
-            oracle_id: txn.visible_ability_oracle_id(object).ok()?.into(),
-            object: Some(txn.handle_for(viewer, object).ok()?),
-            ability: None,
-            text,
-        })
-    })();
+        .find(|cost| cost.identity == id)?;
     Some(CandidateLabel {
         text: wording::cost_name(cost),
         mana: cost.mana_term().cloned(),
-        source,
         ..Default::default()
     })
 }
@@ -743,23 +725,27 @@ fn candidate_label(
         txn.described_source(viewer, id, kind, ability)
     };
     let mut source = None;
+    let mut hit = None;
     let text = match candidate {
         Candidate::CostTerm { order } => txn
             .payment_order_label(order)
             .unwrap_or_else(|| "Choose payment order".into()),
         Candidate::Action { action } => match action {
             Action::Pass => "Pass".into(),
-            Action::PlayLand { .. } => "Play land".into(),
+            Action::PlayLand { object } => {
+                format!("Play {}", object_candidate_text(txn, viewer, object, false))
+            }
             Action::CastGranted { .. } => "Cast from graveyard".into(),
             Action::Cast { card } => {
                 source = describe(card, DecisionSourceKind::Spell, None);
-                format!("Cast {}", object_candidate_text(txn, viewer, card))
+                format!("Cast {}", object_candidate_text(txn, viewer, card, false))
             }
             Action::PlayLandBackFace { object } | Action::CastBackFace { card: object } => {
                 let cast = matches!(action, Action::CastBackFace { .. });
                 let definition = txn
                     .resolve_handle(viewer, object)
                     .ok()
+                    .filter(|&id| identified_candidate_object(txn, viewer, id).is_some())
                     .and_then(|id| txn.card_definition(id.card).ok()?.face(CardFace::Back));
                 if cast {
                     source = definition.and_then(|d| {
@@ -773,9 +759,9 @@ fn candidate_label(
                     });
                 }
                 let verb = if cast { "Cast" } else { "Play" };
-                definition.map_or_else(
-                    || format!("{verb} back face"),
-                    |d| format!("{verb} {}", d.name),
+                format!(
+                    "{verb} {}",
+                    object_candidate_text(txn, viewer, object, true)
                 )
             }
             Action::ActivateAbility { object, ability } => {
@@ -855,12 +841,12 @@ fn candidate_label(
                 "Add mana".into()
             }
         },
-        Candidate::Object { object } => object_candidate_text(txn, viewer, object),
+        Candidate::Object { object } => object_candidate_text(txn, viewer, object, false),
         Candidate::Replacement {
             choice: ReplacementOption::Source { object },
         } => {
             source = replacement_candidate_source(txn, viewer, object);
-            object_candidate_text(txn, viewer, object)
+            object_candidate_text(txn, viewer, object, false)
         }
         Candidate::Stack { stack } => {
             if let Some(entry) = txn
@@ -889,7 +875,7 @@ fn candidate_label(
             {
                 let mut label = txn.trigger_option_label(viewer, row);
                 if let Some(handle) = label.source.as_ref().and_then(|s| s.object.as_ref()) {
-                    label.text = object_candidate_text(txn, viewer, handle);
+                    label.text = object_candidate_text(txn, viewer, handle, false);
                 }
                 return label;
             }
@@ -915,14 +901,27 @@ fn candidate_label(
                     DamageEffectKind::ProtectionFromEachColor => "Protection from each color",
                     DamageEffectKind::ProtectionFromEverything => "Protection from everything",
                     DamageEffectKind::ProtectionFromColor => "Protection from a color",
+                    DamageEffectKind::ShieldCounter => "Shield counter",
                 };
-                // Resolved shields can outlast their source. Keep the projected
-                // effect line even when no object remains to inspect.
-                row.label.unwrap_or_else(|| fallback.into())
+                hit = Some(Box::new(row));
+                fallback.into()
             } else {
                 "Damage replacement effect".into()
             }
         }
+        Candidate::Replacement {
+            choice: ReplacementOption::Destroy { effect },
+        } => match txn.resolve_effect_handle(viewer, effect) {
+            Ok(effect @ EffectKey::ShieldCounter { .. }) => {
+                source = effect_candidate_source(txn, viewer, &effect);
+                "Remove a shield counter".into()
+            }
+            Ok(effect) => {
+                source = effect_candidate_source(txn, viewer, &effect);
+                source_text(&source, "Regenerate")
+            }
+            Err(_) => "Destruction replacement effect".into(),
+        },
         Candidate::Replacement {
             choice:
                 ReplacementOption::Move {
@@ -1000,16 +999,13 @@ fn candidate_label(
                     )
             }
         },
-        Candidate::AdditionalCost { mana, .. } => {
-            return additional_cost_label(txn, viewer, candidate).unwrap_or_else(|| {
-                CandidateLabel {
-                    text: "Pay".into(),
-                    mana: Some(mana.clone()),
-                    ..Default::default()
-                }
+        Candidate::AdditionalCost { id, .. } => {
+            return additional_cost_label(txn, viewer, id).unwrap_or_else(|| CandidateLabel {
+                text: "Pay".into(),
+                ..Default::default()
             });
         }
-        Candidate::Modes { labels, .. } => labels.join(" + "),
+        Candidate::Modes { chosen_modes } => return wording::mode(txn, chosen_modes),
         Candidate::HybridPayment { payment } => match payment {
             HybridPayment::Mana(color) => format!("{{{color:?}}}"),
             HybridPayment::PayTwoLife => "Pay 2 life".into(),
@@ -1025,6 +1021,7 @@ fn candidate_label(
     CandidateLabel {
         text,
         source,
+        hit,
         ..CandidateLabel::default()
     }
 }
@@ -1214,6 +1211,7 @@ fn effect_decision_context(
         // mapping for intrinsic keywords. The candidate names its source.
         EffectKey::IntrinsicProtectionFromEverything { .. }
         | EffectKey::IntrinsicProtectionFromColor { .. }
+        | EffectKey::ShieldCounter { .. }
         | EffectKey::StaticAbility { .. } => return None,
         EffectKey::Resolved { id } => {
             let effect = txn.state.rules.effects.iter().find(|e| e.id == *id)?;

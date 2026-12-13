@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import {
   TableBar, TableBarBack, TableBarButton, TableBarChip, TableBarLabel, TableBarPrimary, TableBarPrimaryMore, TableBarRule, TableBarStatus,
-  TableMenu, TableSteps, useTableMenu, type PlayRows, type TableMenuItem, type TableStep,
+  TableMenu, TableSteps, useTableMenu, type PlayRows, type TableMenuItem, type TableStep, type TableStepMenu,
 } from '@multiverse/game-ui';
 import {
   COMBAT_STEPS, CONDITION_LABELS, STOP_STEPS, presetName, stepName, stopConditionOf, toggleStop, yieldLabel,
@@ -64,6 +64,79 @@ const LABELS: Record<StopStep, string> = {
   declare_blockers: 'Block', first_strike_damage: 'First strike', combat_damage: 'Damage', end_combat: 'End',
   postcombat_main: 'Main 2', end: 'End',
 };
+
+const NOOP_COMBAT_MENU: TableStepMenu = {
+  label: 'Combat stops: your turn',
+  ref: undefined,
+  'aria-haspopup': 'menu',
+  'aria-expanded': false,
+  onClick: () => {},
+  onKeyDown: () => {},
+};
+
+function buildTurnSteps(stops: PriorityStops, own: boolean, options: {
+  at: number; combat: boolean; combatLabel: string; combatMenu: TableStepMenu;
+  firstStrike: boolean; combatToCome: boolean; disabled?: boolean;
+}): TableStep[] {
+  const side = own ? 'own' as const : 'others' as const;
+  const dot = (on: boolean) => on ? <span className={styles.dot} /> : null;
+  const item = (s: StopStep): TableStep => {
+    const on = stops[side].includes(s);
+    return { id: s, label: LABELS[s], name: stepName(s), current: TURN.indexOf(s) === options.at, passed: TURN.indexOf(s) < options.at,
+      disabled: options.disabled, marker: dot(on), pressed: on,
+      title: `${stepName(s)}: ${on ? 'stop here' : 'pass with an empty stack'} on ${own ? 'your turn' : "others' turns"}. Click to change.` };
+  };
+  const combatSome = COMBAT_STEPS.some((s) => stops[side].includes(s));
+  return [
+    ...STOP_STEPS.filter((s) => TURN.indexOf(s) < TURN.indexOf('beginning_combat')).map(item),
+    // Combat keeps the room of its widest label and of all its steps, so
+    // opening it moves no step. First strike always shows, struck through
+    // once this combat passes it without one (CR 510.4).
+    { id: 'combat', label: options.combatLabel, room: 'Combat 2', disabled: options.disabled, menu: options.combatMenu, partsRoom: COMBAT_STEPS.map(item),
+      ...options.combat
+        ? { partsLabel: options.combatLabel, parts: COMBAT_STEPS.map((s) => s === 'first_strike_damage' && !options.firstStrike && options.at > TURN.indexOf(s)
+          ? { ...item(s), skipped: true } : item(s)) }
+        : { passed: options.at > TURN.indexOf('end_combat') && !options.combatToCome, marker: dot(combatSome) } },
+    ...STOP_STEPS.filter((s) => TURN.indexOf(s) > TURN.indexOf('end_combat')).map(item),
+  ];
+}
+
+/** Fixed-layout top bar for the starting/opening shell before the first
+ * observation lands: identical midline step geometry and end tools to
+ * `LiveBar`, so nothing shifts when cards arrive. Only a fresh launch
+ * (`starting`) shows "Turn 1 / Opening hands"; open/resume/waiting shells keep
+ * the same reserved lead width without asserting a turn number. */
+export function LiveStartingBar({ stops, status, busy = true, starting = false, back }: {
+  readonly stops: PriorityStops;
+  readonly status: ReactNode;
+  readonly busy?: boolean | undefined;
+  readonly starting?: boolean | undefined;
+  readonly back?: LiveBack | undefined;
+}) {
+  const steps = buildTurnSteps(stops, true, {
+    at: -1, combat: false, combatLabel: 'Combat', combatMenu: NOOP_COMBAT_MENU, firstStrike: false, combatToCome: true, disabled: true,
+  });
+  return <TableBar
+    start={back && <LiveBackControl back={back} />}
+    lead={<TableBarLabel><span className={styles.turn} title={starting ? 'Opening hands' : undefined} aria-hidden={starting ? undefined : true}>
+      {starting ? <><span>Turn <b>1</b></span><small>Opening hands</small></> : null}
+    </span></TableBarLabel>}
+    center={<TableSteps label="Steps of your turn: dots are your stops" steps={steps} onStep={() => {}} />}
+    trail={<>
+      <TableBarRule />
+      <div className={styles.act}>
+        <span className={styles.primary}><TableBarStatus busy={busy}>{status}</TableBarStatus></span>
+        <span className={styles.notes} />
+      </div>
+    </>}
+    end={<>
+      <TableBarButton icon="log" label="Log" disabled />
+      <TableBarButton icon="sparkle" label="Effects: 0" title="Effects" disabled />
+      <TableBarRule />
+      <TableBarButton icon="gear" label="Settings" disabled />
+      <TableBarButton icon="more" label="Game" disabled />
+    </>} />;
+}
 
 /** The live table's one top bar, built like the playtester's: the way back;
  * the turn with its steps, where a dot marks a stop for this side of the
@@ -139,28 +212,10 @@ export function LiveBar({ turn, round = null, owner, step, own, setup, firstStri
   const at = setup ? -1 : TURN.indexOf(step);
   const combat = !setup && (COMBAT_STEPS as readonly string[]).includes(step);
   const [editing, setEditing] = useState(false);
-  const dot = (on: boolean) => on ? <span className={styles.dot} /> : null;
-  const item = (s: StopStep): TableStep => {
-    const on = stops[side].includes(s);
-    return { id: s, label: LABELS[s], name: stepName(s), current: TURN.indexOf(s) === at, passed: TURN.indexOf(s) < at, marker: dot(on), pressed: on,
-      title: `${stepName(s)}: ${on ? 'stop here' : 'pass with an empty stack'} on ${own ? 'your turn' : "others' turns"}. Click to change.` };
-  };
   const combatStops = useTableMenu();
   const combatMenu = { label: `Combat stops: ${own ? 'your turn' : "others' turns"}`, ...combatStops.trigger };
-  const combatSome = COMBAT_STEPS.some((s) => stops[side].includes(s));
   const combatLabel = combats > 1 ? `Combat ${combats}` : 'Combat';
-  const steps: TableStep[] = [
-    ...STOP_STEPS.filter((s) => TURN.indexOf(s) < TURN.indexOf('beginning_combat')).map(item),
-    // Combat keeps the room of its widest label and of all its steps, so
-    // opening it moves no step. First strike always shows, struck through
-    // once this combat passes it without one (CR 510.4).
-    { id: 'combat', label: combatLabel, room: 'Combat 2', menu: combatMenu, partsRoom: COMBAT_STEPS.map(item),
-      ...combat
-        ? { partsLabel: combatLabel, parts: COMBAT_STEPS.map((s) => s === 'first_strike_damage' && !firstStrike && at > TURN.indexOf(s)
-          ? { ...item(s), skipped: true } : item(s)) }
-        : { passed: at > TURN.indexOf('end_combat') && !combatToCome, marker: dot(combatSome) } },
-    ...STOP_STEPS.filter((s) => TURN.indexOf(s) > TURN.indexOf('end_combat')).map(item),
-  ];
+  const steps = buildTurnSteps(stops, own, { at, combat, combatLabel, combatMenu, firstStrike, combatToCome });
   const onStep = (id: string) => { if (id !== 'combat') onStopsChange(toggleStop(stops, side, id as StopStep)); };
   const settings = useTableMenu();
   const more = useTableMenu();

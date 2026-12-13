@@ -566,6 +566,7 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
             || (applications > existing_limit && tx.applications.iter().filter(|a|
                 !matches!(a.effect, EffectKey::IntrinsicProtectionFromEverything { .. }
                     | EffectKey::IntrinsicProtectionFromColor { .. }
+                    | EffectKey::ShieldCounter { .. }
                     | EffectKey::StaticAbility { .. })
             ).count() > existing_limit)
 
@@ -762,6 +763,29 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
                     return Err("invalid fixed-color prevention prefix".into());
                 }
                 (Quantity::zero(), a.before.clone())
+            }
+            EffectKey::ShieldCounter { object } => {
+                let qualification = a
+                    .qualification
+                    .as_deref()
+                    .ok_or("missing consumed shield counter facts")?;
+                let shielded = &qualification.effect_source;
+                txn.validate_fact_identity(shielded)?;
+                txn.validate_source_appearance(&d, &qualification.damage_source)?;
+                if !kept_protector(txn, &d, *object, shielded)
+                    || !shielded.counters.iter().any(|stack| {
+                        stack.kind == mtg_contracts::kir::CounterKind::Shield
+                            && stack.count > Quantity::zero()
+                    })
+                {
+                    return Err("invalid shield counter prefix".into());
+                }
+                // CR 615.12: unpreventable damage passes through whole.
+                if a.prevented == Quantity::zero() {
+                    (a.before.clone(), Quantity::zero())
+                } else {
+                    (Quantity::zero(), a.before.clone())
+                }
             }
             EffectKey::Resolved { id } => {
                 if a.qualification.is_some() {

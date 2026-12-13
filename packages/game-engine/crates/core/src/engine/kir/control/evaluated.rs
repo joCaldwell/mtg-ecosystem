@@ -10,7 +10,7 @@ use mtg_contracts::kir::{
 };
 pub(in crate::engine::kir) use operands::denoted_players_in_frame;
 mod hidden;
-use hidden::departed_facts;
+use hidden::{departed_facts, hidden_zone};
 mod movement;
 mod partition;
 use partition::CapturedPartition;

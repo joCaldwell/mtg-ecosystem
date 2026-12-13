@@ -95,18 +95,14 @@ fn spell_targets_counters_and_ability_copies_on_the_stack() {
         exec(&mut g, cmd);
         if !modes.is_empty() {
             let d = g.req();
-            let got: Vec<u8> = d
-                .candidates
-                .iter()
-                .map(|c| match c {
-                    Candidate::Modes { mask, .. } => *mask,
-                    _ => panic!(),
-                })
-                .collect();
-            assert!(d.reason == Reason::ChooseModes && got == modes, "{label}");
-            if modes[0] != 1 {
+            if let [only] = modes {
+                assert_eq!(g.top().unwrap().mode_mask, Some(*only));
                 continue;
             }
+            assert!(
+                d.reason == Reason::ChooseModes && crate::distinct_modes(&d).keys().eq(modes),
+                "{label}"
+            );
             exec(&mut g, "mode 0");
         }
         assert_stack_targets(&g, targets, label);

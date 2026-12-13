@@ -9,13 +9,7 @@ const FEROCIFICATION: &str = record!("814e06c0-9b61-4a64-8c67-73a8eb00a768");
 const GLAMERMITE: &str = record!("a7b0d897-38c0-4f90-81e8-3c5b8d31a607");
 
 fn masks(d: &Decision<Rules>) -> Vec<u8> {
-    d.candidates
-        .iter()
-        .map(|c| match c {
-            Candidate::Modes { mask, .. } => *mask,
-            o => panic!("{o:?}"),
-        })
-        .collect()
+    crate::distinct_modes(d).into_keys().collect()
 }
 
 #[test]
@@ -68,12 +62,7 @@ fn modal_triggered_and_activated_abilities_selection_validation_and_removal() {
         &[COLISEUM_BEHEMOTH],
         "0H Coliseum Behemoth; 0B Forest*7; libs Island*4",
     );
-    exec(
-        &mut g,
-        "cast 0; pay 1..=7; choice; chk reason=0:ChooseModes",
-    );
-    assert_eq!(masks(&g.next_test_decision()), [0b10]);
-    exec(&mut g, "mode 1; settle");
+    exec(&mut g, "cast 0; pay 1..=7; settle");
 
     let mut g = setup(
         &[COLISEUM_BEHEMOTH],

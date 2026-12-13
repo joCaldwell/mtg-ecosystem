@@ -1316,7 +1316,13 @@ fn check_event_branches(
                 && pattern
                     .alternatives()
                     .all(|leaf| matches!(leaf, EventPattern::Enters { .. }));
-            return if damage || entry {
+            // CR 603.2c, 603.10a: one card filter and one observer view.
+            // The leaf audit above proves the specified zone is a graveyard.
+            let moved = *by == EventGroupBy::Event
+                && matches!(pattern.as_ref(), EventPattern::Moves {
+                    object, from, not_from: None, to,
+                } if from.is_some() != to.is_some() && object.0.contains(&Atom::NotToken));
+            return if damage || entry || moved {
                 Ok(())
             } else {
                 Err(KirError::Scope(

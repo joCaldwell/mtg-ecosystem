@@ -32,6 +32,18 @@ impl Task {
         }
     }
 
+    /// The sole play subject, including a face-down card offered only for
+    /// decline (CR 406.3). Its identity still requires viewer permission.
+    pub(in crate::engine) fn sole_play_card(&self) -> Option<ObjectId> {
+        let Stage::Step(StepProgress::Plays { play }) = &self.stage else {
+            return None;
+        };
+        match play.remaining.as_slice() {
+            [card] => Some(*card),
+            _ => None,
+        }
+    }
+
     fn remove_departed_casts(&mut self, lost_stack: &[StackId]) {
         if let Stage::Step(StepProgress::Plays { play }) = &mut self.stage {
             play.cast.retain(|id| !lost_stack.contains(id));

@@ -252,7 +252,7 @@ export const api = {
   /** With `commander`, the deck starts with that card as its commander. */
   createDeck: (name: string, category: DeckCategory = "theorycrafted", commander?: string) =>
     request<StateResponse>("POST", "/api/decks", { name, category, ...(commander ? { commander } : {}) }),
-  getDeck: (id: number) => request<StateResponse>("GET", `/api/decks/${id}`),
+  getDeck: (id: number, signal?: AbortSignal) => request<StateResponse>("GET", `/api/decks/${id}`, undefined, signal),
   renameDeck: (id: number, name: string) => request<StateResponse>("PATCH", `/api/decks/${id}`, { name }),
   setDeckCategory: (id: number, category: DeckCategory) =>
     request<StateResponse>("PATCH", `/api/decks/${id}`, { category }),

@@ -105,14 +105,14 @@ fn independent_target_domains() {
             "declining the only target still draws",
             &[heritage],
             reclaim,
-            "cast 0; mode 2; t -; pay 3,4; settle",
+            "cast 0; t -; pay 3,4; settle",
             "hand 0=2; zone 2=G0",
         ),
         (
             "only the first spell to exile the chosen card resolves and draws",
             &[heritage],
             reclaim,
-            "cast 0; mode 2; t 2; pay 3,4; cast 1; mode 2; t 2; pay 5,6; settle",
+            "cast 0; t 2; pay 3,4; cast 1; t 2; pay 5,6; settle",
             "hand 0=1; zone 2=E",
         ),
         (
@@ -149,8 +149,15 @@ fn independent_target_domains() {
                 record!("cc187110-1148-4090-bbb8-e205694a39f5"),
             ],
             "any; 0H Silumgar's Command; 0H Sol Ring; 1B Forest; 0H Counterspell; 0B Swamp; 0B Island*7",
-            "cast 1; pay 5; cast 0; mode 0,1; t s0,2; pay 4,6..=9; cast 3; t s0; pay 10,11; settle",
+            "cast 1; pay 5; cast 0; t s0,2; pay 4,6..=9; cast 3; t s0; pay 10,11; settle",
             "zone 1=G0; zone 2=H1",
+        ),
+        (
+            "only discard and damage have legal targets",
+            &[record!("45f1e957-09f0-4d46-8e32-238f26060a87")],
+            "0H Kolaghan's Command; 0B Mountain*2; 0B Swamp; 1H Forest",
+            "cast 0; chk reason=0:Targets; t p1,p2; pay 1..=3; restore; pass 4; pickc 4; settle",
+            "zone 4=G1; life 2=38",
         ),
         (
             "return a creature card and deal damage to a player",

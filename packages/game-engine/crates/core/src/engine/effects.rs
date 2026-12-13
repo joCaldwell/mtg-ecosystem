@@ -53,6 +53,11 @@ pub enum EffectKey {
         source: ObjectId,
         ability: u32,
     },
+    /// CR 122.1c: the single prevention effect that one or more shield
+    /// counters on `object` create.
+    ShieldCounter {
+        object: ObjectId,
+    },
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

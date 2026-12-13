@@ -22,17 +22,6 @@ fn resolving(g: &mut Game) -> Decision<Rules> {
     })
 }
 
-fn pick_mode_mask(g: &mut Game, mask: u8) {
-    let d = g.req();
-    let m = d
-        .candidates
-        .iter()
-        .find(|c| matches!(c, Candidate::Modes { mask: x, .. } if *x == mask))
-        .unwrap()
-        .clone();
-    g.reply(&d, d.pick_one(&m).unwrap());
-}
-
 /// CR 115.7-8, 702.21a, 707.10: Redirect on modal Primal Command & repeated-target spell, Wild
 /// Ricochet + Shunt copy, Ward attribution on retarget, and Unsubstantiate stack->creature switch.
 #[test]
@@ -42,7 +31,7 @@ fn spell_retargeting_modal_repeated_copy_ward_and_branch_switch() {
         "any; 0H Primal Command; 1H Redirect; 0B Sol Ring; 1B Sol Ring; 1B Grizzly Bears; 0B Forest*5; 1B Island*2; libs Forest*8",
     );
     exec(&mut g, "cast 0");
-    pick_mode_mask(&mut g, 3);
+    exec(&mut g, "mode 0,1");
     exec(&mut g, "t p0,2; pay 5,6,7,8,9");
     let (aff, mask) = (g.top().unwrap().id, g.top().unwrap().mode_mask);
     exec(&mut g, "pass; cast 1; t s0; pay 10,11");
@@ -51,6 +40,22 @@ fn spell_retargeting_modal_repeated_copy_ward_and_branch_switch() {
         d.player == PlayerId(1)
             && d.reason == Reason::ResolveEntityChoice
             && d.index(&Candidate::Object { object: g.obj(4) }).is_none()
+    );
+    let seen = crate::checked_decision_labels(&g, &d);
+    let slots = seen.decision_context.unwrap().slots;
+    let player = slots[0].original.as_ref().unwrap();
+    let ring = slots[1].original.as_ref().unwrap();
+    assert_eq!(player.player, Some(PlayerId(0)));
+    assert_eq!(ring.object, Some(g.handle_for(d.player, g.obj(2)).unwrap()));
+    assert_eq!(
+        player.candidate,
+        d.index(&Candidate::Player {
+            player: PlayerId(0)
+        })
+    );
+    assert_eq!(
+        ring.candidate,
+        d.index(&Candidate::Object { object: g.obj(2) })
     );
     exec(&mut g, "t p1,3; restore; req");
     assert!((g.top().unwrap().id, g.top().unwrap().mode_mask) == (aff, mask));
@@ -126,7 +131,11 @@ fn spell_retargeting_modal_repeated_copy_ward_and_branch_switch() {
     );
     assert_eq!(resolving(&mut g).reason, Reason::ResolveEntityChoice);
     exec(&mut g, "t 3");
-    assert_eq!(g.req().reason, Reason::ResolveEntityChoice);
+    let copy = g.req();
+    let seen = crate::checked_decision_labels(&g, &copy);
+    let slot = &seen.decision_context.unwrap().slots[0];
+    let original = slot.original.as_ref().unwrap();
+    assert!(original.candidate.is_none() && original.object.is_some() && slot.empty.is_some());
     exec(&mut g, "restore; t -; req; restore");
     let [orig, copy] = &g.state.rules.stack[..] else {
         panic!()
@@ -220,7 +229,7 @@ fn ability_retargeting_and_willbender_trigger() {
         assert!(!g.top().unwrap().kind.is_spell());
         exec(&mut g, &format!("pass; cast {card}"));
         if card == 8 {
-            pick_mode_mask(&mut g, 2);
+            exec(&mut g, "mode 1");
         }
         exec(
             &mut g,

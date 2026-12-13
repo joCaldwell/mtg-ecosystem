@@ -5,6 +5,7 @@ import { adviceAt, autoPayState, costText, loadAdvice, paymentSources, paymentSt
 import { DEFAULT_STOPS, STOP_PRESETS, addYield, autoPassStep, dropRule, hostPassStops, migrateStops, parseRules, parseStops, presetName, putRule, stopPreset, toggleStop, type PassRule } from '../web/src/decisions/priority-stops.ts';
 import { markTitle, moveTitle, passLabel, unmarkTitle } from '../web/src/presentation/your-move.ts';
 import { admitsTablePick, cardOffers, chooseTablePick, emptyTableDraft, hybridSlots, offeredPass, onTableHandles, playOffers, promptTableOptions, seatHandle, tableAnswer, tableDraftComplete, tablePick, tableProgress, tapSymbols, type TableDraft } from '../web/src/decisions/table-choice.ts';
+import { libraryLayout, stagedOrder } from '../web/src/decisions/library-view.ts';
 import { draftedPairs, dropTablePairs, pairTablePick, subjectSlots, tablePairing } from '../web/src/decisions/table-pairing.ts';
 import { seatHandle as tableSeat } from '../web/src/presentation/live-play.ts';
 import { loadRules, loadStops, rulesKey, saveRules, saveStops, stopsKey } from '../web/src/session/effects/priority-stops.ts';
@@ -240,6 +241,22 @@ test('trigger order, additional costs as bar options, and attack/block combat pa
 // ---- Priority stops and yields ----
 
 const FULL = STOP_PRESETS.full, STANDARD = STOP_PRESETS.standard, MINIMAL = STOP_PRESETS.minimal;
+
+test('scry 3 in the library panel: one bottom pick, then core\'s follow-up order answered from the arrangement only on an exact match', () => {
+  const objects = (...hs: string[]) => hs.map((object) => ({ candidate: 'object' as const, object }));
+  const scry: Decision = { reason: { reason: 'library_partition', destination: 'bottom' }, player: 0, token: 's', candidates: objects('l1', 'l2', 'l3'),
+    shape: { shape: 'pick', slots: [{ role: { role: 'choice' }, subject: null, allowed: [0, 1, 2], min: 0, max: 3, repeat: false }], rules: [] } };
+  const layout = libraryLayout(scry, () => true, () => false)!;
+  assert(layout.mode === 'arrange');
+  // Core's empty answer: everything on top, in looked order.
+  assert.deepEqual(layout.start, { top: ['l1', 'l2', 'l3'], bottom: [] });
+  const placed = { top: ['l3', 'l1'], bottom: ['l2'] };
+  assert.deepEqual(tableAnswer(scry, layout.draft(placed)), { answer: 'pick', picks: [[1]] });
+  const orderTop = (hs: string[]): Decision => ({ reason: { reason: 'order_library_top' }, player: 0, token: 'o', candidates: objects(...hs),
+    shape: { shape: 'order', items: hs.map((_, i) => i), min: hs.length, max: hs.length } });
+  assert.deepEqual(stagedOrder(orderTop(['l1', 'l3']), layout.staged(placed)), { answer: 'order', order: [1, 0] });
+  assert.equal(stagedOrder(orderTop(['l1', 'l2']), layout.staged(placed)), null);
+});
 
 test('stop presets, yields and rules the client keeps, and what the host gets', () => {
   assert.equal(DEFAULT_STOPS, STANDARD);

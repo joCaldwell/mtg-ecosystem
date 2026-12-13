@@ -548,11 +548,6 @@ pub trait GameTestkit {
     fn validate_trigger_entry(&self, entry: &StackInstance) -> Result<Option<TriggerId>, String>;
     fn validate_trigger_state(&self) -> Result<(), String>;
 
-    fn visible_damage_effect_candidate(
-        &self,
-        viewer: PlayerId,
-        pair: &DamageEffectCandidate,
-    ) -> Result<VisibleDamageEffectCandidate, String>;
     fn visible_effect(&self, viewer: PlayerId, key: &EffectKey) -> Result<VisibleEffect, String>;
     fn visible_effects(&self, viewer: PlayerId) -> Result<Vec<VisibleEffect>, String>;
     fn visible_object(
@@ -1357,13 +1352,6 @@ impl GameTestkit for Game {
         RulesTxn::validate_trigger_state(self)
     }
 
-    fn visible_damage_effect_candidate(
-        &self,
-        viewer: PlayerId,
-        pair: &DamageEffectCandidate,
-    ) -> Result<VisibleDamageEffectCandidate, String> {
-        RulesTxn::visible_damage_effect_candidate(self, viewer, pair)
-    }
     fn visible_effect(&self, viewer: PlayerId, key: &EffectKey) -> Result<VisibleEffect, String> {
         RulesTxn::visible_effect(self, viewer, key)
     }
