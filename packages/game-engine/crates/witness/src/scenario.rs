@@ -143,8 +143,6 @@ pub fn setup(cards: &[&str], board: &str) -> Game {
     g
 }
 
-/// Execute a `;`-separated command script against `g`.
-#[track_caller]
 /// The cost-outcome candidate announcing one choice per hybrid symbol totals.
 pub fn outcome<S: Space>(payments: &[HybridPayment]) -> Candidate<S> {
     let o = HybridOutcome::of(payments.to_vec());
@@ -154,6 +152,8 @@ pub fn outcome<S: Space>(payments: &[HybridPayment]) -> Candidate<S> {
     }
 }
 
+/// Execute a `;`-separated command script against `g`.
+#[track_caller]
 pub fn exec(g: &mut Game, script: &str) {
     for raw in parts(script) {
         run_cmd(g, raw);

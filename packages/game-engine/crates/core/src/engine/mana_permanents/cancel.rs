@@ -67,9 +67,10 @@ fn back_to_hybrid(txn: &mut RulesTxn) -> Result<(), String> {
         .ok_or("no announcement to return to")?
         .clone();
     let entry = txn.rules_mut().stack.last_mut().ok_or("missing entry")?;
+    // Both kinds lock after their announcement (CR 601.2f, 602.2b).
     entry.hybrid_colors.clear();
+    entry.cost_lock = None;
     if entry.kind.is_spell() {
-        entry.cost_lock = None;
         entry.total_cost = zero_mana_cost();
     }
     txn.continue_announcement(cast)?;

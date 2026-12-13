@@ -1323,7 +1323,10 @@ fn validate_stack_bindings(txn: &RulesTxn, entry: &StackInstance) -> Result<(), 
     {
         return Err("snapshot X/death LKI binding invariant".into());
     }
-    validate_counter_removal_binding(txn, entry, before_x, unfinished)?;
+    // Counter removal is announced after the hybrid symbols too.
+    let before_counters = before_x
+        || matches!(&txn.state.rules.frame, Frame::HybridCost { cast } if cast.stack_id == entry.id);
+    validate_counter_removal_binding(txn, entry, before_counters, unfinished)?;
     let program = txn.program_for(entry)?;
     let stack_domain = program
         .targets

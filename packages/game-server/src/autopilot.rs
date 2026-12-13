@@ -35,6 +35,8 @@ pub struct Autopilot {
     pub broke: Option<DecisionToken>,
     /// This turn's answers, oldest first.
     pub passed: Vec<PilotPass>,
+    /// The seat took a cost announcement back: it makes the next one.
+    pub backed: bool,
 }
 /// An auto-pay in progress: the stack entry it pays for and the
 /// activations still to run, in order.
@@ -119,6 +121,12 @@ impl Autopilot {
                 Some(answer) => return Some((answer, None)),
                 None => self.pay = None,
             }
+        }
+        if matches!(decision.mana_hint, Some(ManaHint::CostOutcomes { .. }))
+            && std::mem::take(&mut self.backed)
+        {
+            self.skip = Some(decision.id.clone());
+            return None;
         }
         if let Some(answer) = announce(self.stops.as_ref()?, decision) {
             return Some((answer, Some(logged(observation, PilotWhy::Announce))));
@@ -904,6 +912,11 @@ mod tests {
             }
         );
         assert_eq!(logged.unwrap().why, PilotWhy::Announce);
+        // After the seat's Back, the seat announces again itself.
+        pilot.backed = true;
+        assert_eq!(pilot.answer(&observation), None);
+        assert_eq!(pilot.answer(&observation), None);
+        pilot.skip = None;
         pilot.stops.as_mut().unwrap().full = true;
         assert_eq!(pilot.answer(&observation), None);
     }

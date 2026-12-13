@@ -1072,6 +1072,13 @@ impl Worker {
             return self.reject(seat, request, rejection, host, elapsed, now);
         }
         bind_pending(&candidate, &mut host, &operation, &request.command_id)?;
+        let backed = matches!(
+            &request.command,
+            CommandBody::Decision {
+                answer: Answer::Back,
+                ..
+            }
+        );
         host.phase = WorkerPhase::Running;
         host.ready = [false; 4];
         let result = SubmissionResult::Accepted {
@@ -1096,6 +1103,7 @@ impl Worker {
             }),
             now,
         )?;
+        self.autopilot[usize::from(seat)].backed |= backed;
         Ok(result)
     }
     /// Broker-only: caller removed a known, not-yet-sent queued request. This

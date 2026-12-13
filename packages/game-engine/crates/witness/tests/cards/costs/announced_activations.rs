@@ -55,16 +55,17 @@ fn hybrid_x_and_phyrexian_activated_announcements() {
         "profile=r4-cost-witness; unstarted; 0B Azorius Locket; 0B Plains*2; 0B Island*2; libs Island*4",
     );
     exec(&mut g, "act 0; req; chk cost=0");
-    announce(
-        &mut g,
-        5,
-        &[
-            Mana(Color::W),
-            Mana(Color::W),
-            Mana(Color::U),
-            Mana(Color::U),
-        ],
-    );
+    let locket = [
+        Mana(Color::W),
+        Mana(Color::W),
+        Mana(Color::U),
+        Mana(Color::U),
+    ];
+    announce(&mut g, 5, &[Mana(Color::W); 4]);
+    // Back from the activation's payment unlocks its cost (CR 602.2b).
+    let d = g.req();
+    g.reply(&d, Answer::Back);
+    announce(&mut g, 5, &locket);
     exec(
         &mut g,
         "req; chk reason=Pay; chk cost=0+W,W,U,U; restore; pay 1..=4; settle; chk zone 0=G0; chk hand 0=2",
