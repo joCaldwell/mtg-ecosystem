@@ -374,6 +374,13 @@ fn move_candidates(
         // counts as leaving for a destination other than exile.
         add(MoveReplacementKey::ExileOnLeave, Zone::Exile);
     }
+    // CR 122.1h: one or more finality counters create a single effect.
+    if subject.zone == Zone::Battlefield
+        && to_graveyard
+        && subject.counter_count(&CounterKind::Finality) > Quantity::zero()
+    {
+        add(MoveReplacementKey::Finality, Zone::Exile);
+    }
     if txn
         .state
         .rules
@@ -547,6 +554,14 @@ pub(in crate::engine) fn paid_move_destination(
             if before.zone == Zone::Battlefield && matches!(proposed, Zone::Graveyard { .. }) =>
         {
             return Ok(before.exile_on_leave && movement.destination == Zone::Exile);
+        }
+        [MoveReplacementKey::Finality]
+            if before.zone == Zone::Battlefield && matches!(proposed, Zone::Graveyard { .. }) =>
+        {
+            return Ok(movement.destination == Zone::Exile
+                && before.counters.iter().any(|stack| {
+                    stack.kind == CounterKind::Finality && stack.count > Quantity::zero()
+                }));
         }
         [MoveReplacementKey::Resolved { effect }]
             if before.zone == Zone::Battlefield && matches!(proposed, Zone::Graveyard { .. }) =>
