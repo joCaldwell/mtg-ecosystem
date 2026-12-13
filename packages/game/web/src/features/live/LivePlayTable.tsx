@@ -210,10 +210,14 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     return respond(tableAnswer(asked, picks));
   }
   /** Sends an answer to the current decision; false when nothing was sent. */
+  function sendIntent(intent: DecisionIntent) {
+    answeredFor.current = requestKey;
+    onIntent(intent);
+  }
   function respond(response: DecisionCompletion['response']): boolean {
     if (!current || !draft || !binding) return false;
     const intent = originalDecisionIntent(draft, { binding: { ...binding }, response });
-    if (intent) onIntent(intent);
+    if (intent) sendIntent(intent);
     return !!intent;
   }
 
@@ -233,6 +237,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const hostStops = hostPassStops(stops, yields, ruleList, full);
   const hostKey = pilot ? JSON.stringify(hostStops) : '';
   const hostSent = useRef('');
+  // The decision the last answer went to (a refusal shows only there).
+  const answeredFor = useRef('');
   const requestKey = request ? `${request.player}:${request.token}` : '';
   // The stack replays each view's events (design E); the rest follows the latest view.
   const tones = useMemo(() => seatTones(view), [view]);
@@ -809,7 +815,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     ? <PlayManaSymbol symbol={option.symbol ?? option.color!} /> : thumb(option.object, option.oracle);
   const stepNote = step === 'player' ? 'Auto-pass not accepted' : null;
   // A refused answer says so in the bar's prompt slot; a stale one closes it.
-  const refusal = command.phase === 'ready' ? commandMessage(command, true, true) : null;
+  // Only a refusal of an answer to this decision; a later decision starts clean.
+  const refusal = command.phase === 'ready' && answeredFor.current === requestKey ? commandMessage(command, true, true) : null;
   // Cards off the table to pick from, such as a searched library: from
   // GRID_FROM they open in a grid with their art and a search. Priority's
   // off-table plays (flashback, escape) stay in the row.
@@ -839,7 +846,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     if (orderShown) return { name: source ?? '', prompt: instruction ?? title, options: [], busy: !current, primary: 'confirm',
       commits: [{ id: 'confirm', label: 'Confirm', disabled: !current, onSelect: () => send([[...orderShown].reverse()]) }] };
     if (!pick) return { name: source ?? '', prompt: instruction ?? title, options: [], commits: [], busy: !current,
-      form: <LiveDecision checkDraft={checkDraft} draft={draft} request={request} labels={labels} enabled={enabled} media={media} onIntent={onIntent} /> };
+      form: <LiveDecision checkDraft={checkDraft} draft={draft} request={request} labels={labels} enabled={enabled} media={media} onIntent={sendIntent} /> };
     const focusId = state.focus;
     const focused = focusId ? offered(focusId) : null;
     const picked = (option: TableOption) => state.picks[option.slot]?.includes(option.index) ?? false;
@@ -937,7 +944,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     const pairs = draftedPairs(pairing, state.picks);
     const empty = !pairs.length;
     const words = PAIR_WORDS[pairing.role];
-    const declare = !current || empty || declaration.blocked || !tableDraftComplete(asked, state.picks);
+    // Pairing is unchecked and may be empty when core's minimum allows it.
+    const declare = !current || !tableDraftComplete(asked, state.picks) || (pairing.role !== 'pair' && (empty || declaration.blocked));
     const none = !current || (empty ? declaration.blocked : noneOk?.identity !== identity || !noneOk.ok);
     const set = (next: TableDraft | null, armedSlot: number | null) => { if (next) setLocal({ ...state, picks: next, armed: armedSlot }); };
     const unreachable = (end: PairEnd) => end.handle === null || !reachable.has(end.handle);
@@ -961,7 +969,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     ];
     return { name: armed ? armed.subject.label : '', progress: `${pairs.length} ${pairs.length === 1 ? words.one : words.many}`,
       prompt: armed ? `${words.subject}: choose ${words.what}` : instruction() ?? decisionTitle(asked), about: instruction(),
-      alert: declaration.retry ? 'Could not check this declaration' : null, options, commits, primary: 'confirm', busy: !current };
+      alert: declaration.retry ? 'Could not check this declaration' : null, options, commits, primary: 'confirm', busy: !current,
+      layout: armed?.allowed.some(unreachable) ? `armed:${armed.slot}` : '' };
   }
   /** Spending from the pool after production. */
   function payRow(title: string, instruction: string | null): Row | null {
@@ -971,10 +980,10 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     const only = shape.step.step === 'spend' ? shape.step.forced : undefined;
     const commits: RowAction[] = only?.step === 'spend'
       ? [{ id: 'spend', label: `Spend ${poolText({ unrestricted: only.unrestricted })}`, onSelect: () => respond({ answer: 'pay', pay: only }) }]
-      : advised && pilot ? [{ id: 'pay', label: 'Pay', onSelect: () => runPlan(advised, false) }] : [];
+      : pilot ? [{ id: 'pay', label: 'Pay', disabled: !advised, onSelect: () => { if (advised) runPlan(advised, false); } }] : [];
     return { name: title, prompt: payLine(shape.cost, shape.pool), about: instruction, alert: attention, options: [], commits,
       primary: commits[0]?.id ?? null, busy: !ready,
-      form: only ? null : <LiveDecision checkDraft={checkDraft} draft={draft} request={request} labels={labels} enabled={ready} media={media} onIntent={onIntent} /> };
+      form: only ? null : <LiveDecision checkDraft={checkDraft} draft={draft} request={request} labels={labels} enabled={ready} media={media} onIntent={sendIntent} /> };
   }
   function payLine(cost: Payment['cost'], pool: Parameters<typeof poolText>[0]): string {
     return `${costText(cost)}; pool ${poolText(pool)}`;
@@ -1069,7 +1078,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       onSelect: plan.length ? pay : () => respond(finishAnswer(true)),
     } : null} /> : row ? <>
     <TableDecisionBar className={gridOpen ? styles.inGrid : undefined} label={row.name} busy={row.busy}
-      layoutKey={`${requestKey}:${state.focus ?? ''}:${gridOpen}`}
+      layoutKey={`${requestKey}:${state.focus ?? ''}:${gridOpen}:${row.layout ?? ''}`}
       name={row.name} progress={row.progress} prompt={row.prompt ? <PlayManaText text={row.prompt} /> : null} promptTitle={row.about ?? row.prompt}
       alert={stepNote ?? refusal ?? row.alert} options={rowOptions}
       commits={commits.length ? commits.map((action) => rowButton(action, action.id === row.primary)) : null} />
@@ -1322,6 +1331,8 @@ interface Row {
   readonly find?: { readonly text: string; readonly count: number; readonly onChange: (text: string) => void };
   /** The viewer's mulligans, set aside before the options (TableSetAside). */
   readonly aside?: number;
+  /** Changes when options arrive mid-decision, so the bar measures again. */
+  readonly layout?: string;
 }
 
 const PAIR_WORDS = {
