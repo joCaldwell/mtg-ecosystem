@@ -2,7 +2,7 @@ import type { AdviceRequest, AutopilotAsk } from '../decisions/payment.ts';
 import type { AutopilotResult, DraftCheckRequest, DraftCheckResponse, Observation, PaymentAdviceResponse, SeatResume, ResolvedPage } from '@multiverse/game-server-sdk';
 import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
 import type { ExternalStore } from './contracts.ts';
-import { CommandLifecycle, disabledCommand, journalBinding, type CommandContext, type CommandEffects, type CommandSnapshot, type DecisionIntent } from './command.ts';
+import { CommandLifecycle, disabledCommand, journalBinding, type CommandContext, type CommandEffects, type CommandSnapshot, type ConcedeIntent, type DecisionIntent } from './command.ts';
 import { extendTrail, immutable, resumeRead, streamRead, SessionFailure, type FailureKind, type ReadBinding, type TrailStep } from './read-state.ts';
 import { MAX_READ_RETRY_MS } from './retry.ts';
 
@@ -116,6 +116,18 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
     return run.transport.autopilot(request, signal ? AbortSignal.any([signal, run.cancel.signal]) : run.cancel.signal);
   };
   submitIntent = async (intent: DecisionIntent): Promise<void> => { await this.#run?.commands?.submitIntent(intent); };
+  /** The read a concession would answer, while the seat may concede: a live
+   * game with no command on its way; null otherwise. */
+  concedeAt = (): string | null => {
+    const run = this.#run, snapshot = this.#snapshot;
+    return run && this.#current(run) && run.commands && snapshot.command.phase === 'ready' && snapshot.connection === 'ready'
+      && snapshot.read && !snapshot.read.outcome ? snapshot.read.next : null;
+  };
+  /** Concedes the game at `revision` (CR 104.3a), on the player's confirmation only. */
+  concede = async (revision: string): Promise<void> => {
+    const intent: ConcedeIntent = { kind: 'concede', source: 'human', revision };
+    await this.#run?.commands?.submitIntent(intent);
+  };
   retryCommand = async (): Promise<void> => { await this.#run?.commands?.reconcile(true); };
   cancelQueuedCommand = async (): Promise<void> => { await this.#run?.commands?.cancelQueued(); };
   stop = (): void => { this.#joinIntent++; if (this.#run) this.#finish(this.#run); this.#publish(empty()); };
