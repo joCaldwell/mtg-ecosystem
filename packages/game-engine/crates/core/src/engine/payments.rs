@@ -200,7 +200,7 @@ impl RulesTxn {
     // The permanent's own tap abilities and summoning sickness are irrelevant.
     // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
     #[inline]
-    fn tap_payment_candidates(
+    pub(super) fn tap_payment_candidates(
         &self,
         entry: &StackInstance,
     ) -> Result<Vec<(ObjectId, Vec<Color>)>, String> {
@@ -589,12 +589,12 @@ fn tap_payment_decision(txn: &RulesTxn, cast: &Casting) -> Result<Option<Decisio
     if eligible.is_empty() {
         return Ok(None);
     }
-    let cost = &entry.total_cost;
+    let cost = txn.mana_due(entry, cast)?;
     let available = txn
         .mana_payment_pool(entry.controller, txn.announced_mana_use(entry)?)?
         .available();
     // The pool already pays: no tap choice is asked (CR 702.51a lets it tap none).
-    if mtg_contracts::mana_spend::payment(cost, &available).is_some() {
+    if mtg_contracts::mana_spend::payment(&cost, &available).is_some() {
         return Ok(None);
     }
     let mut total_due = cost.generic.clone();
@@ -701,18 +701,12 @@ fn mana_due(txn: &RulesTxn, entry: &StackInstance, cast: &Casting) -> Result<Man
             if !used.insert(object) {
                 return Err("duplicate tap payment permanent".into());
             }
-            match color {
-                Some(color) if *color != Color::C && colors.contains(color) => {
-                    let index = cost
-                        .colored
-                        .iter()
-                        .position(|symbol| symbol == color)
-                        .ok_or("unmatched tap payment color")?;
-                    cost.colored.remove(index);
-                }
-                None if cost.generic > Quantity::zero() => cost.generic.subtract(&1.into()),
-                _ => return Err("invalid tap payment".into()),
+            if color.is_some_and(|c| !colors.contains(&c)) {
+                return Err("invalid tap payment color".into());
             }
+            color
+                .map_or(TapSymbol::Generic, TapSymbol::Color)
+                .deduct(&mut cost)?;
         }
     }
     Ok(cost)
@@ -784,7 +778,7 @@ fn finish_mana_frame(txn: &RulesTxn, cast: Casting) -> Result<Frame, String> {
             && txn.can_pay_life(stack.controller, &phyrexian_life(&stack.hybrid_colors))?
             && (txn.delve_decision(&cast)?.is_some()
                 || txn.tap_payment_decision(&cast)?.is_some()
-                || txn.can_pay_announced(stack, &stack.total_cost)?)
+                || txn.can_pay_announced(stack, &txn.mana_due(stack, &cast)?)?)
         {
             Frame::SpendMana { cast }
         } else {
@@ -877,7 +871,8 @@ fn spent_frame(txn: &RulesTxn, cast: Casting) -> Result<Frame, String> {
 /// CR 601.2g-h: a {0} total with no card alternatives has nothing to
 /// produce or spend, so its mana window offers no decision.
 fn free_mana(txn: &RulesTxn, cast: &Casting) -> Result<bool, String> {
-    Ok(txn.mana_due(txn.top()?, cast)? == zero_mana_cost()
+    Ok(cast.tap_payment.is_none()
+        && txn.mana_due(txn.top()?, cast)? == zero_mana_cost()
         && txn.delve_decision(cast)?.is_none()
         && txn.tap_payment_decision(cast)?.is_none()
         && matches!(

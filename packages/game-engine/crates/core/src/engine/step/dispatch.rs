@@ -36,7 +36,16 @@ fn step(txn: &mut RulesTxn) -> Result<(), RuleError> {
         .is_some_and(|input| matches!(input.answer, Answer::Cancel))
     {
         txn.cancel_payment()?;
+    } else if txn
+        .state
+        .rules
+        .pending
+        .as_ref()
+        .is_some_and(|input| matches!(input.answer, Answer::Back))
+    {
+        txn.back_to_hybrid()?;
     } else if let Frame::Mana { cast } = &txn.state.rules.frame
+        && cast.tap_payment.is_none()
         && txn.state.rules.pending.is_none()
     {
         txn.spend_free_mana(cast.clone())?;
@@ -84,7 +93,7 @@ fn step_frame(txn: &mut RulesTxn, frame: Frame) -> Result<(), RuleError> {
                 .take()
                 .ok_or("missing hybrid cost choice")?;
 
-            let colors = input.hybrid_colors()?;
+            let colors = input.hybrid_colors(txn.entry_hybrid_symbols(txn.top()?)?)?;
             txn.rules_mut()
                 .stack
                 .last_mut()
@@ -219,6 +228,26 @@ fn step_frame(txn: &mut RulesTxn, frame: Frame) -> Result<(), RuleError> {
                 .take()
                 .ok_or("missing accepted mana input")?;
             match &input.answer {
+                Answer::Pay {
+                    pay: PayAnswer::Tap { picks },
+                } => {
+                    let mut selected = Vec::with_capacity(picks.len());
+                    for pick in picks {
+                        let Candidate::Object { object } =
+                            input.decision.candidate(pick.candidate)?
+                        else {
+                            return Err("invalid tap payment candidate".into());
+                        };
+                        let color = match pick.symbol {
+                            TapSymbol::Generic => None,
+                            TapSymbol::Color(color) => Some(color),
+                        };
+                        selected.push((*object, color));
+                    }
+                    cast.tap_payment = (!selected.is_empty()).then_some(selected);
+                    txn.mana_due(txn.top()?, &cast)?;
+                    txn.rules_mut().frame = Frame::Mana { cast };
+                }
                 Answer::Pay {
                     pay: PayAnswer::Activate { source, .. },
                 } => {

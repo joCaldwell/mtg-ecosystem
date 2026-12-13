@@ -344,6 +344,8 @@ async function buildIn(commit, out, { unpackTo, logFile } = {}) {
         CARGO_TARGET_DIR: target,
         CARGO_INCREMENTAL: '1',
         CARGO_PROFILE_RELEASE_LTO: 'off',
+        // A release never queues behind lane builds for a build slot (scripts/engine-bin/cargo).
+        MTG_ENGINE_BUILD_SLOT: 'release',
       };
       for (const name of ['RUSTFLAGS', 'CARGO_ENCODED_RUSTFLAGS', 'CARGO_BUILD_RUSTFLAGS', 'RUSTC_WRAPPER', 'CARGO_BUILD_RUSTC_WRAPPER']) delete env[name];
       await loggedRun(logFile, 'sh', ['scripts/engine-env.sh', 'cargo', 'build', '--locked', '--release', ...bins.flatMap(bin => ['-p', bin, '--bin', bin])], { cwd: source, env });

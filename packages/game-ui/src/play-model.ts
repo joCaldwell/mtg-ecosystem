@@ -45,6 +45,9 @@ export interface PlayFace {
   readonly name: string;
   /** A permitted image of this face. Absent or failed images show the text face. */
   readonly image?: string | null;
+  /** A permitted crop of this face's art alone: the stack's top object shows
+   * it as a banner. Absent, the stack shows the face as a card. */
+  readonly art?: string | null;
   readonly manaCost?: string | null;
   readonly typeLine?: string | null;
   readonly text?: string | null;
@@ -95,8 +98,8 @@ export interface PlayCard {
   /** The player this card is attached to, as an Aura enchants a player (CR
    * 303.4): shown and lit like `attack`, and listed among the effects. */
   readonly enchanting?: PlayAttack | null;
-  /** What the viewer is responding to, such as the top of the stack while
-   * they hold priority: an accent ring. */
+  /** What the viewer is responding to, such as a card in hand or on the
+   * battlefield a choice names: an accent ring. */
   readonly current?: boolean;
   /** What a stack object shows in the stack section, from the rules host. */
   readonly onStack?: PlayStackInfo;
@@ -105,12 +108,16 @@ export interface PlayCard {
 /** A stack object as the stack section shows it. Absent fields show nothing:
  * the client never works one out. */
 export interface PlayStackInfo {
-  /** An ability has no card (CR 113.7a, 405.1): it shows a frame with its
-   * source's art and its text instead of a card face. */
+  /** An ability has no card (CR 113.7a, 405.1): it shows its source's art
+   * with its own kind and text, and as a text face when there is no art. */
   readonly ability?: boolean;
-  /** The controller's seat colour (0 the viewer, 1–5 as PlaySeat.tone) and name. */
+  /** The controller's seat colour (0 the viewer, 1–5 as PlaySeat.tone) and
+   * name: the colour is the section's edge, the name its spoken label. */
   readonly tone: number;
   readonly controller: string;
+  /** What the stack section names it, when not the face's name: an
+   * ability's source, its kind being the face's type line. */
+  readonly name?: string;
   /** What it targets, in the host's order. */
   readonly targets?: readonly PlayStackTarget[];
   /** Modes, X and costs: beside the top object and in a row's sub-line. */
