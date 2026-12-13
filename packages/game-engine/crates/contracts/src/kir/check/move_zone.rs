@@ -179,7 +179,7 @@ impl Walk<'_, '_> {
                 .iter()
                 .try_for_each(|entry| self.amount(&entry.amount)),
             Destination::ExileUntilSourceLeaves
-            | Destination::ExileLinkedToSource
+            | Destination::ExileLinkedToSource { .. }
             | Destination::OwnerHand
             | Destination::OwnerLibraryTop
             | Destination::OwnerLibraryBottom
@@ -439,7 +439,7 @@ impl Walk<'_, '_> {
             // would be.
             (
                 SetExpr::Targets { slots },
-                Destination::ExileLinkedToSource | Destination::ExileUntilSourceLeaves,
+                Destination::ExileLinkedToSource { .. } | Destination::ExileUntilSourceLeaves,
             ) => {
                 self.battlefield_target_set(slots)?;
                 slots.iter().try_fold(Tiers::EXECUTES, |tiers, slot| {
@@ -557,6 +557,13 @@ impl Walk<'_, '_> {
                 },
                 Destination::OwnerLibraryBottomRandom,
             ) => Ok(Tiers::EXECUTES),
+            // CR 607.2a, 406.3: an ability exiles cards an enclosing
+            // inspection shows, linked to its source, face up or face down.
+            (SetExpr::Revealed { .. }, Destination::ExileLinkedToSource { .. })
+                if matches!(self.env.context, Context::Triggered | Context::Activated) =>
+            {
+                Ok(Tiers::EXECUTES)
+            }
             // CR 607.2a, 400.3: the cards linked to the source go to their
             // owners' hands or onto the battlefield under its controller.
             (SetExpr::LinkedExile {}, Destination::OwnerHand) => Ok(Tiers::EXECUTES),
@@ -729,11 +736,11 @@ impl Walk<'_, '_> {
             // CR 607.2a: an activated ability's exile is linked to its source;
             // an until-leaves exile stays trigger-only (CR 610.3a-b).
             (
-                Destination::ExileLinkedToSource,
+                Destination::ExileLinkedToSource { .. },
                 TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent,
             ) if self.env.context == Context::Activated => Ok(Tiers::EXECUTES),
             (
-                Destination::ExileUntilSourceLeaves | Destination::ExileLinkedToSource,
+                Destination::ExileUntilSourceLeaves | Destination::ExileLinkedToSource { .. },
                 TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent,
             ) if self.env.context == Context::Triggered
                 && self
@@ -826,7 +833,7 @@ fn capabilities(what: &SetExpr, to: &Destination, out: &mut BTreeSet<Capability>
                 return;
             }
             out.insert(match to {
-                Destination::ExileUntilSourceLeaves | Destination::ExileLinkedToSource => {
+                Destination::ExileUntilSourceLeaves | Destination::ExileLinkedToSource { .. } => {
                     Capability::LinkedZoneReturnV1
                 }
                 Destination::OwnerHand => Capability::OwnerHandMoveV1,
@@ -848,7 +855,7 @@ fn capabilities(what: &SetExpr, to: &Destination, out: &mut BTreeSet<Capability>
         SetExpr::Targets { .. }
             if matches!(
                 to,
-                Destination::ExileLinkedToSource | Destination::ExileUntilSourceLeaves
+                Destination::ExileLinkedToSource { .. } | Destination::ExileUntilSourceLeaves
             ) =>
         {
             out.insert(Capability::LinkedZoneReturnV1);

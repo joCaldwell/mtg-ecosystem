@@ -4,10 +4,15 @@ import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import ts from "typescript";
 
+import { admissionMessage, refusalMessage } from "../web/src/hosted/admission.ts";
+import { openGame } from "../shared/open-game.ts";
+
 // Execute the actual component/effect with deterministic hooks and deferred API
 // responses. These are UI races, not native rules or gameplay acceptance.
-const source = readFileSync(new URL("../web/src/hosted/LiveGamePage.tsx", import.meta.url), "utf8");
-const code = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022 } }).outputText;
+const compile = (file: string) => ts.transpileModule(readFileSync(new URL(file, import.meta.url), "utf8"),
+  { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022 } }).outputText;
+const code = compile("../web/src/hosted/LiveGamePage.tsx");
+const launchCode = compile("../web/src/hosted/GameLaunch.tsx");
 const gameId = "a".repeat(32);
 function deferred() {
   let resolve!: (value: unknown) => void, reject!: (error: unknown) => void;
@@ -24,7 +29,7 @@ function text(value: any): string {
   if (Array.isArray(value)) return value.map(text).join(" ");
   return value?.props ? text(value.props.children) : typeof value === "string" ? value : "";
 }
-function rig() {
+function rig(boot = true) {
   const slots: any[] = [], reads: ReturnType<typeof deferred>[] = [], grants: ReturnType<typeof deferred>[] = [];
   const timers = new Map<number, { at: number; run: () => void }>();
   type Cleanup = () => void;
@@ -61,6 +66,16 @@ function rig() {
       }
     },
   };
+  const flushEffects = () => {
+    for (const [slot, effect] of pending) {
+      const state = effects.get(slot)!;
+      state.cleanup?.();
+      const cleanup = effect();
+      if (cleanup) state.cleanup = cleanup;
+      else delete state.cleanup;
+    }
+    pending.clear();
+  };
   const exported: Record<string, any> = {};
   const context = vm.createContext({
     exports: exported, AbortController, File, TextEncoder,
@@ -68,8 +83,9 @@ function rig() {
     clearTimeout(id: number) { timers.delete(id); },
     require(name: string) {
       if (name === "react") return hooks;
-      if (name === "./LiveGamePage.module.css") return { default: {} };
-      if (name === "./admission.ts") return { refusalMessage: () => null };
+      if (name === "./LiveGamePage.module.css" || name === "./GameLaunch.module.css") return { default: {} };
+      if (name === "./admission.ts") return { admissionMessage, refusalMessage };
+      if (name === "../../../shared/open-game.ts") return { openGame };
       if (name === "react/jsx-runtime") return { jsx, jsxs: jsx };
       if (name === "../app/session.ts") return { GameSession: "GameSession" };
       if (name === "../../api/client.ts") return { ApiError, api: {
@@ -81,25 +97,16 @@ function rig() {
       throw new Error(`Unexpected component import: ${name}`);
     },
   });
-  new vm.Script(code).runInContext(context);
   const render = () => {
     cursor = 0;
     const view = exported.LiveGamePage({ gameId, host: {
       api: { getGame() { const d = deferred(); reads.push(d); return d.promise; }, humanGameSeat() { const d = deferred(); grants.push(d); return d.promise; } }, ApiError,
       backHref: "/play", startRequestBudget, ui: Object.fromEntries(["Button", "ButtonLink", "ErrorLine", "ErrorPanel", "Loading"].map(key => [key, key])),
     } });
-    for (const [slot, effect] of pending) {
-      const state = effects.get(slot)!;
-      state.cleanup?.();
-      const cleanup = effect();
-      if (cleanup) state.cleanup = cleanup;
-      else delete state.cleanup;
-    }
-    pending.clear();
-    return view;
+    flushEffects(); return view;
   };
-  render();
-  return { reads, grants, render, ApiError, budget,
+  if (boot) { new vm.Script(code).runInContext(context); render(); }
+  return { reads, grants, render, ApiError, budget, context, exported, flushEffects, resetCursor: () => { cursor = 0; },
     status(state: string, outcome: unknown = null) { return { game: { id: gameId, state, outcome, pause: state === "paused" ? "human_timeout" : null } }; },
     nextPoll() {
       const entry = [...timers].sort((a, b) => a[1].at - b[1].at)[0];
@@ -142,3 +149,28 @@ test("durable outcomes disable only commands; transport failure does not invent 
 });
 for (const [] of [["human_timeout", "human decision time limit"], ["lifetime_exceeded", "game time limit"]]) {
 }
+
+test("GameLaunch removes manual check, debounces and fences stale admission, and shows refusals inline", async () => {
+  const r = rig(false), calls: Array<{ server?: string; signal?: AbortSignal; d: ReturnType<typeof deferred> }> = [];
+  const host = { api: { gameAdmission(_s: unknown, server?: string, signal?: AbortSignal) { const d = deferred(); calls.push({ server, signal, d }); return d.promise; } }, ui: { Button: "Button", ErrorLine: "ErrorLine", useErrorToast: () => () => {} } };
+  new vm.Script(launchCode).runInContext(r.context);
+  const render = (server?: string, deck = 1) => { r.resetCursor(); const v = r.exported.GameLaunch({ seats: [{ deck_id: deck, revision: 1 }], server, host }); r.flushEffects(); return v; };
+  try {
+    assert.deepEqual(elements(render("srv-a", 1)).filter(n => n.type === "Button").map(n => [n.props.children, n.props.disabled]), [["Start game", true]]);
+    assert.equal(calls.length, 0);
+    render("srv-b", 1); assert.equal(r.timers.size, 1); r.nextPoll();
+    assert.equal(calls.length, 1); assert.equal(calls[0]!.server, "srv-b");
+    render("srv-b", 2); assert.equal(calls[0]!.signal?.aborted, true);
+    calls[0]!.d.resolve({ admission: { state: "supported", launch_ready: true, identity: {} } }); await flush();
+    assert.equal(elements(render("srv-b", 2)).find(n => n.type === "Button")!.props.disabled, true);
+    r.nextPoll();
+    calls[1]!.d.resolve({ admission: { state: "unsupported", code: "deck", seat: 0, unplayable: [{ oracle_id: "o1", name: "Bad Card", reasons: ["unparsed"] }] } }); await flush();
+    const refused = render("srv-b", 2);
+    assert.equal(elements(refused).find(n => n.type === "Button")!.props.disabled, true);
+    assert.equal(elements(refused).some(n => n.type === "ErrorLine"), false);
+    assert.match(text(refused), /1 card is not playable yet.*Bad Card/);
+    render("srv-b", 3); r.nextPoll();
+    calls[2]!.d.resolve({ admission: { state: "supported", launch_ready: true, identity: {} } }); await flush();
+    assert.equal(elements(render("srv-b", 3)).find(n => n.type === "Button")!.props.disabled, false);
+  } finally { r.stop(); }
+});

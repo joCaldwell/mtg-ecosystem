@@ -17,7 +17,7 @@ impl RulesTxn {
     /// Whether the incarnation `id` can have entered its zone with the face
     /// its id records. The object, transformed-object and ability-source
     /// checks all read this one answer; what only a live object can show
-    /// (its zone, hideaway, a permanent's kind) stays with them.
+    /// (its zone, face-down exile, a permanent's kind) stays with them.
     /// - Every card and token can enter front face up.
     /// - CR 709.3, 712.8b, 716.3: a split card's chosen half, a modal
     ///   double-faced card's back face and an Adventure are chosen as the
@@ -183,7 +183,7 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
     // CR 702.37c, 708.4, 708.9: a face-down cast is a physical card with
     // morph, as a spell on the stack or a permanent; a manifested card
     // (CR 701.40a) is any card, only as a permanent. Either shows its
-    // front face and has neither transformed nor been exiled by hideaway.
+    // front face and has neither transformed nor been exiled face down.
     for (object, origin) in s
         .rules
         .objects
@@ -495,7 +495,6 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
     }
     txn.validate_attachment_state()?;
     txn.validate_control_state()?;
-    txn.validate_hideaway_links()?;
     txn.validate_tokens_state()?;
     txn.validate_emblems_state()?;
     txn.validate_counter_placement_state()?;

@@ -15,7 +15,7 @@ export interface GameBrowserHost {
   api: {
     /** `server` names one of the owner's servers; omitted, the site's own host. */
     /** `seats`: the human's deck first, then the three bots'. */
-    gameAdmission(seats: SeatChoice[], server?: string): Promise<{ admission: GameAdmission }>;
+    gameAdmission(seats: SeatChoice[], server?: string, signal?: AbortSignal): Promise<{ admission: GameAdmission }>;
     launchGame(seats: SeatChoice[], requestId: string, server?: string): Promise<GameLaunchResult>;
     resumeGame(id: string): Promise<GameLaunchResult>;
     listGames(): Promise<{ games: GameRecord[] }>;
@@ -40,7 +40,7 @@ export interface GameBrowserHost {
     Button: ComponentType<{ children?: ReactNode; disabled?: boolean; onClick?: () => void; variant?: "primary" | "ghost"; size?: "sm"; "aria-describedby"?: string }>;
     ButtonLink: ComponentType<{ children?: ReactNode; href: string }>;
     /** Error form A: one quiet line, for a field, a button row or a dialog. */
-    ErrorLine: ComponentType<{ children: ReactNode; action?: { label: string; onAction(): void } }>;
+    ErrorLine: ComponentType<{ children: ReactNode; action?: { label: string; onAction(): void }; id?: string }>;
     /** Error form B: a neutral panel, for a page or section that cannot work. */
     ErrorPanel: ComponentType<{ title: ReactNode; children?: ReactNode; action?: ReactNode; onRetry?(): void }>;
     /** Error form C: a failed button press, as an error toast with its fix. */

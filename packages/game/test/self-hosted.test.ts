@@ -90,7 +90,7 @@ test("an owner's game runs on their server over the relay, pauses while it is aw
   try {
     const launch = () => f.api("/api/games", { method: "POST", body: JSON.stringify({ seats: f.seats(), request_id: "self_hosted_launch_01", server_id: f.server.id }) });
     // Away servers admit nothing; a foreign or malformed server is 404.
-    assert.equal((await launch().then(r => r.json())).admission.reason, "native_unavailable");
+    assert.equal((await launch().then(r => r.json())).admission.reason, "server_offline");
     assert.equal((await f.api("/api/games", { method: "POST", body: JSON.stringify({ seats: f.seats(), request_id: "self_hosted_launch_02", server_id: "f".repeat(32) }) })).status, 404);
     const bridge = f.connect();
     await until(async () => (await launch().then(r => r.json())).game?.state === "active", "launch");
@@ -109,7 +109,7 @@ test("an owner's game runs on their server over the relay, pauses while it is aw
     await until(() => f.record(game.id).state === "paused", "absence pause");
     const paused = f.record(game.id);
     assert.equal(paused.pause, "native_unavailable"); assert.equal(paused.outcome, null); assert.ok(paused.absent_since != null);
-    assert.equal((await f.api(`/api/games/${game.id}/resume`, { method: "POST", body: "{}" }).then(r => r.json())).admission.reason, "native_unavailable");
+    assert.equal((await f.api(`/api/games/${game.id}/resume`, { method: "POST", body: "{}" }).then(r => r.json())).admission.reason, "server_offline");
     await new Promise(resolve => setTimeout(resolve, 60));
 
     // Reconnecting resumes the same match by itself.
@@ -378,7 +378,7 @@ test("site caches admission by exact deck content and server identity, expires o
     };
     let bridge = f.connect(f.key, adapter);
     await f.online(f.server.id);
-    // Check compatibility populates cache; launch reuses it (no second relay: admit) and bundles opening.
+    // Automatic background admission populates cache; launch reuses it (no second relay: admit) and bundles opening.
     assert.equal((await f.api("/api/games/admission", { method: "POST", body: JSON.stringify({ seats: f.seats(), server_id: f.server.id }) }).then(r => r.json())).admission.state, "supported");
     assert.equal(f.calls.filter(c => c === "admit").length, 1);
     const launched = await f.api("/api/games", { method: "POST", body: JSON.stringify({ seats: f.seats(), request_id: "cache_open_launch_01", server_id: f.server.id }) }).then(r => r.json());

@@ -25,6 +25,7 @@ import { DeckReviewAction } from "./DeckReviewAction.tsx";
 import { DeckViewProvider } from "./DeckViewContext.ts";
 import { useDeckView } from "./useDeckView.ts";
 import { useReportFocus } from "../../app/useReportFocus.ts";
+import { edhrecCommanderUrl } from "../../domain/commander.ts";
 import { waitingDeckChanges } from "../../domain/changeReview.ts";
 import styles from "./DeckPage.module.css";
 import { useDeckHeaderScroll } from "./useDeckHeaderScroll.ts";
@@ -146,7 +147,20 @@ function DeckScreen() {
                 <>
                   <DeckFilterSummary />
                   <DeckList view={view} EditorEffects={DeckListEditorEffects} starter={alone ? undefined : starter}
-                    emptyAction={state.deck.category === "archived" ? undefined : <>{importList}{starter}</>} />
+                    emptyAction={state.deck.category === "archived" ? undefined : (
+                      <>
+                        {importList}{starter}
+                        {leader && starter && (
+                          <div className={styles.starterLinks}>
+                            <a href={edhrecCommanderUrl(leader.name)} target="_blank" rel="noopener noreferrer"
+                              aria-label={`View ${leader.name} on EDHREC (opens in a new tab)`}>
+                              View on EDHREC <span aria-hidden="true">↗</span>
+                            </a>
+                            <a href={`${href({ page: "settings" })}#connections`}>Work with an AI agent</a>
+                          </div>
+                        )}
+                      </>
+                    )} />
                   {state.deck.category !== "archived" && <SelectionBar />}
                 </>
               }

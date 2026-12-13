@@ -819,6 +819,7 @@ fn commit_entry_group(
                     counters,
                     attacking,
                     manifested: false,
+                    exiled_face_down: None,
                 },
             ));
         }
