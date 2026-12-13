@@ -32,7 +32,7 @@ export type { TableBarArt, TableBarIconName, TableStep, TableStepMenu } from './
 export { TableAction, TableActionFind, TableActionGroup, TableActionHeading, TableActionNote, TableActions, TableActionStepper, TableDecisionBar, useSpaceAction } from './TableActions.tsx';
 export { CountPrompt } from './CountPrompt.tsx';
 export { HotkeySheet } from './HotkeySheet.tsx';
-export { TableKeep, TableMulligan, TableSetAside } from './TableOpening.tsx';
+export { TableKeep, TableMulligan, TableSetAside, TableSetAsideMark } from './TableOpening.tsx';
 export { TableMenu, useTableMenu } from './TableMenu.tsx';
 export type { TableMenuItem } from './TableMenu.tsx';
 export { useDismiss } from './play-dismiss.ts';

@@ -57,22 +57,6 @@ fn every_creature_type(change: &ast::TypeChange) -> bool {
         && matches!(&*item.types, ast::TypeChangeSubtypesItemTypes::All(all) if all.basic.is_none())))
 }
 
-/// The subtypes an "in addition to" item names: a printed list, or "every
-/// basic land type" as the five basic land types (CR 305.6). Every other
-/// form (every land type, every nonbasic land type, a chosen type) is `None`
-/// and stays refused.
-fn added_subtypes(item: &ast::TypeChangeSubtypesItem) -> Option<Vec<String>> {
-    match &*item.types {
-        ast::TypeChangeSubtypesItemTypes::Array(names) => Some(names.clone()),
-        ast::TypeChangeSubtypesItemTypes::All(all)
-            if item.family == ast::SubtypeFamily::Land && all.basic == Some(true) =>
-        {
-            Some(kir::basic_land_types().iter().map(|&s| s.into()).collect())
-        }
-        _ => None,
-    }
-}
-
 /// CR 604.3, 702.73a: "This object is every creature type" as a
 /// characteristic-defining ability of the object itself. It functions in
 /// every zone, so it is a printed characteristic rather than a static
@@ -3878,52 +3862,8 @@ fn modify(
             }
             M::Types(m) => {
                 plain!(m);
-                if let ast::TypeChange {
-                    card_types: None,
-                    subtypes: Some(items),
-                    chosen_subtype: None,
-                    supertypes: None,
-                } = &*m.change
-                    && let [item] = items.as_slice()
-                    && item.operation == ast::TypeChangeCardTypesOperation::Add
-                    && let Some(subtypes) = added_subtypes(item)
-                {
-                    // CR 205.1b, 305.6: "in addition to its other [land]
-                    // types" adds subtypes of one family.
-                    changes.push(Change::Subtypes {
-                        op: kir::ChangeOp::Add,
-                        family: match item.family {
-                            ast::SubtypeFamily::Creature => kir::SubtypeFamily::Creature,
-                            ast::SubtypeFamily::Land => kir::SubtypeFamily::Land,
-                            _ => return Err(gap("modifier:type-operands")),
-                        },
-                        subtypes,
-                    });
-                    continue;
-                }
-                if let Some(replaced) = type_replacement(&m.change)? {
-                    changes.extend(replaced);
-                    continue;
-                }
-                let ast::TypeChange {
-                    card_types: Some(types),
-                    subtypes: None,
-                    chosen_subtype: None,
-                    supertypes: None,
-                } = &*m.change
-                else {
-                    return Err(gap("modifier:type-operands"));
-                };
-                if types.operation != ast::TypeChangeCardTypesOperation::Add {
-                    return Err(gap("modifier:type-operation"));
-                }
-                Change::AddTypes {
-                    kinds: types
-                        .types
-                        .iter()
-                        .map(|k| card_kind(k, "static"))
-                        .collect::<Result<_, _>>()?,
-                }
+                changes.extend(type_changes::Site::Static.lower(&m.change)?);
+                continue;
             }
             M::LoseAbilities(m) => {
                 plain!(m);
@@ -4040,64 +3980,6 @@ fn modify(
     }
     rules.extend(every_type);
     Ok(rules)
-}
-
-/// CR 205.1a, 305.7: card-type replacement or removal, with creature or
-/// basic land subtypes replaced. `None` leaves additive shapes to the caller.
-fn type_replacement(change: &ast::TypeChange) -> Result<Option<Vec<Change>>, Failure> {
-    use ast::TypeChangeCardTypesOperation as Op;
-    let ast::TypeChange {
-        card_types,
-        subtypes,
-        chosen_subtype: None,
-        supertypes: None,
-    } = change
-    else {
-        return Ok(None);
-    };
-    let set_types = card_types
-        .as_deref()
-        .is_some_and(|t| t.operation != Op::Add);
-    let set_subtypes = subtypes
-        .iter()
-        .flatten()
-        .any(|item| item.operation == Op::Set);
-    if !set_types && !set_subtypes {
-        return Ok(None);
-    }
-    let mut out = Vec::new();
-    if let Some(types) = card_types {
-        let mut kinds = types
-            .types
-            .iter()
-            .map(|k| card_kind(k, "static"))
-            .collect::<Result<Vec<_>, _>>()?;
-        kinds.sort_unstable();
-        out.push(match types.operation {
-            Op::Set => Change::SetCardTypes { kinds },
-            Op::Remove => Change::RemoveCardTypes { kinds },
-            Op::Add => return Err(gap("modifier:type-operation")),
-        });
-    }
-    for item in subtypes.iter().flatten() {
-        let ast::TypeChangeSubtypesItemTypes::Array(names) = &*item.types else {
-            return Err(gap("modifier:type-operands"));
-        };
-        out.push(match (item.family, item.operation) {
-            (ast::SubtypeFamily::Creature, Op::Set) => Change::Subtypes {
-                op: kir::ChangeOp::Set,
-                family: kir::SubtypeFamily::Creature,
-                subtypes: names.clone(),
-            },
-            (ast::SubtypeFamily::Land, Op::Set) => Change::Subtypes {
-                op: kir::ChangeOp::Set,
-                family: kir::SubtypeFamily::Land,
-                subtypes: names.clone(),
-            },
-            _ => return Err(gap("modifier:type-operation")),
-        });
-    }
-    Ok(Some(out))
 }
 
 /// CR 609.4, 702.3b: "can attack as though it didn't have defender".

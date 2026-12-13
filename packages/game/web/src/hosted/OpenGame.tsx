@@ -17,7 +17,7 @@ export function OpenGame({ host, game, deck, onChanged }: {
 }) {
   const { api } = host;
   const { Button, ErrorLine, ConfirmDialog } = host.ui;
-  const failed = host.ui.useErrorToast();
+  const failed = host.ui.useErrorToast(4_000);
   const [resuming, setResuming] = useState(false);
   const [ending, setEnding] = useState<{ busy: boolean; error?: string } | null>(null);
   const mounted = useRef(true);

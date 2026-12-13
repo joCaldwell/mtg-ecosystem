@@ -153,6 +153,15 @@
     repeating-linear-gradient(45deg, #2a2016 0 6px, #241b12 6px 12px);
   box-shadow: 0 1px 2px rgb(0 0 0 / .5);
 }
+/* The same pile as a bar's progress mark: one small back and the count. */
+.asideMark { display: inline-flex; align-items: center; gap: 4px; block-size: 1.25em; vertical-align: top; }
+.asideMark > span {
+  inline-size: .5rem;
+  block-size: .6875rem;
+  border: 1.5px solid #120d08;
+  border-radius: 2px;
+  background: repeating-linear-gradient(45deg, #4a3826 0 2px, #2a2016 2px 4px);
+}
 
 /* A mark inside a button, such as its place in an order: the room stays
    when it is empty, so the button never changes width. */
@@ -187,6 +196,18 @@
   box-shadow: inset 0 0 0 1px rgb(255 255 255 / .07), 0 4px 14px rgb(0 0 0 / .45);
   color: var(--game-text);
 }
+/* Too narrow for L beside C and R: L spans a row above them. */
+.bar[data-stacked] {
+  grid-template-columns: minmax(0, 1fr) var(--game-bar-r);
+  row-gap: 6px;
+  block-size: auto;
+  padding-block: 8px 6px;
+}
+.bar[data-stacked] > .zl { grid-column: 1 / -1; }
+.bar[data-stacked] > .zc { padding-inline-start: 0; box-shadow: none; }
+.bar[data-stacked="3"] { grid-template-columns: minmax(0, 1fr); }
+.bar[data-stacked="3"] > .zc[data-empty] { display: none; }
+.bar[data-stacked="3"] > .zr { flex-wrap: wrap; row-gap: 6px; }
 /* Measuring: every zone at its natural width, never painted. */
 .bar[data-probe] { inline-size: max-content; max-inline-size: none; grid-template-columns: max-content max-content max-content; visibility: hidden; }
 .bar[data-probe] :is(.name, .prompt) { overflow: visible; }
