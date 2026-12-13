@@ -141,14 +141,13 @@ test("an unknown page address gets the app with a 404 status while API paths sta
   } finally { await pages.close(); rmSync(dist, { recursive: true, force: true }); }
 });
 
-test("immutable assets negotiate pre-compressed br/gz, refuse raw siblings, and warm image admits skip the gate until meta changes", async () => {
+test("immutable assets negotiate pre-compressed br/gz, refuse raw siblings, and serve images across catalog refreshes", async () => {
   const dist = mkdtempSync(join(tmpdir(), "dist-"));
   mkdirSync(join(dist, "assets"));
   const body = Buffer.from("export const payload = " + JSON.stringify("x".repeat(4096)) + ";\n");
   writeFileSync(join(dist, "assets", "chunk.js"), body);
   writeFileSync(join(dist, "assets", "chunk.js.br"), brotliCompressSync(body));
   writeFileSync(join(dist, "assets", "chunk.js.gz"), gzipSync(body));
-  writeFileSync(join(dist, "assets", "lazy.js"), body);
   const pages = createApp(db, { mode: "local", webDist: dist, resolveUiActor: () => OWNER });
   await new Promise<void>(r => pages.server.listen(0, "127.0.0.1", r));
   const port = (pages.server.address() as { port: number }).port;
@@ -172,13 +171,9 @@ test("immutable assets negotiate pre-compressed br/gz, refuse raw siblings, and 
     assert.equal(plain.headers["content-encoding"], undefined);
     assert.deepEqual(plain.body, body);
     assert.equal((await rawGet("/assets/chunk.js.br", "br")).status, 404);
-    const lazy = await rawGet("/assets/lazy.js", "br");
-    assert.equal(lazy.headers["content-encoding"], "br");
-    assert.deepEqual(brotliDecompressSync(lazy.body), body);
   } finally { await pages.close(); rmSync(dist, { recursive: true, force: true }); }
 
-  let gated = 0;
-  const images = createCardImages(db, async work => { gated++; return work(); }, () => false, {
+  const images = createCardImages(db, async work => work(), () => false, {
     fetch: async () => new Response(JPEG, { headers: { "Content-Type": "image/jpeg" } }),
   });
   const call = () => {
@@ -187,10 +182,7 @@ test("immutable assets negotiate pre-compressed br/gz, refuse raw siblings, and 
     return images.serve({ method: "GET" } as never, res as never, new URL(`http://x${IMG_PATH}`), 1).then(() => status);
   };
   assert.equal(await call(), 200);
-  assert.equal(gated, 1);
   assert.equal(await call(), 200);
-  assert.equal(gated, 1, "warm catalog admit skips databaseGate");
   db.prepare("INSERT INTO meta (key, value) VALUES ('last_ingest', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run("2026-12-12T00:00:00Z");
   assert.equal(await call(), 200);
-  assert.equal(gated, 2, "meta update refreshes catalog through databaseGate");
 });

@@ -822,30 +822,6 @@ export function createApp(db: Database, opts: AppOptions = {}) {
           res.end(head ? undefined : data);
           return true;
         }
-        const targetStat = statSync(target);
-        const fallbackEnc = accepted[0];
-        if (fallbackEnc && targetStat.size >= 1024) {
-          const key = `${target}\0${targetStat.mtimeMs}\0${targetStat.size}\0${fallbackEnc}`;
-          let data = cachedAsset(key);
-          if (!data) {
-            const raw = readFileSync(target);
-            const packed = fallbackEnc === "br"
-              ? brotliCompressSync(raw, { params: { [zlib.BROTLI_PARAM_MODE]: zlib.BROTLI_MODE_TEXT, [zlib.BROTLI_PARAM_QUALITY]: 5, [zlib.BROTLI_PARAM_SIZE_HINT]: raw.length } })
-              : gzipSync(raw, { level: 3 });
-            if (packed.length < raw.length) { data = packed; cacheAsset(key, data); }
-          }
-          if (data) {
-            res.writeHead(status, {
-              "Content-Type": contentType,
-              "Content-Encoding": fallbackEnc,
-              "Content-Length": String(data.length),
-              Vary: "Accept-Encoding",
-              "Cache-Control": cacheControl,
-            });
-            res.end(head ? undefined : data);
-            return true;
-          }
-        }
         const content = readFileSync(target);
         res.writeHead(status, {
           "Content-Type": contentType,
