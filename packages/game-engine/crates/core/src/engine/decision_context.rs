@@ -905,9 +905,14 @@ fn candidate_label(
                 })
             {
                 let mut label = txn.trigger_option_label(viewer, row);
-                if let Some(handle) = label.source.as_ref().and_then(|s| s.object.as_ref()) {
-                    label.text = object_candidate_text(txn, viewer, handle);
-                }
+                label.text = label
+                    .source
+                    .as_ref()
+                    .and_then(|s| s.object.as_ref())
+                    .map_or_else(
+                        || "Triggered ability".into(),
+                        |handle| object_candidate_text(txn, viewer, handle),
+                    );
                 return label;
             }
             "Triggered ability".into()
@@ -933,7 +938,7 @@ fn candidate_label(
                     DamageEffectKind::ProtectionFromEverything => "Protection from everything",
                     DamageEffectKind::ProtectionFromColor => "Protection from a color",
                 };
-                source_text(&source, row.label.as_deref().unwrap_or(fallback))
+                fallback.into()
             } else {
                 "Damage replacement effect".into()
             }

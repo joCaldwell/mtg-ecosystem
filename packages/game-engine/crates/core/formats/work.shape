@@ -222,9 +222,11 @@ $.data.task.observation.decision.shape.slots[].role {role}
 $.data.task.observation.decision.shape.slots[].role.role: string
 $.data.task.observation.decision.shape.slots[].subject: number
 $.data.task.observation.decision.token: string
-$.data.task.observation.decision_context {candidates}
+$.data.task.observation.decision_context {candidates,name,prompt}
 $.data.task.observation.decision_context.candidates[] {text}
 $.data.task.observation.decision_context.candidates[].text: string
+$.data.task.observation.decision_context.name: string
+$.data.task.observation.decision_context.prompt: string
 $.data.task.observation.observation_version: number
 $.data.task.observation.view {active,combat,commanders,live_turn_order,objects,players,priority,stack,turn,turn_owner,viewer}
 $.data.task.observation.view.active: number

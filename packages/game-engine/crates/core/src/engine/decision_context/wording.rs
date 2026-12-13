@@ -141,8 +141,17 @@ fn slot_labels(d: &Decision<Viewer>, slots: &[Slot], labels: &[CandidateLabel]) 
             }
             SlotRole::Choice => format!("Choice {}", i + 1),
         };
-        let empty = (slot.min == 0 && matches!(d.reason, Reason::AdditionalCosts))
-            .then(|| "No extras".into());
+        let empty = (slot.min == 0).then(|| {
+            match d.reason {
+                Reason::AdditionalCosts => "No extras",
+                Reason::Targets { .. } => "No target",
+                Reason::Attackers => "Stay back",
+                Reason::Blockers => "Don't block",
+                Reason::ChosenObjectCost { .. } => "Pay normally",
+                _ => "Choose none",
+            }
+            .into()
+        });
         names.push(SlotLabel { name, empty });
     }
     names

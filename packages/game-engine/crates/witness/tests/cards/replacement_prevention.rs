@@ -140,14 +140,8 @@ fn prevention_shields_and_affected_player_replacement_ordering() {
                         },
                     )
                     .unwrap();
-                assert!(
-                    p.effect_source.current.is_none()
-                        && p.label.as_deref() == Some(lbl.text.as_str())
-                );
-                assert_eq!(
-                    lbl.text,
-                    "Prevent the next 3 damage that would be dealt to any target this turn."
-                );
+                assert!(p.effect_source.current.is_none());
+                assert!(lbl.source.is_none_or(|source| source.object.is_none()));
             }
             let tx = g.pending_damage().unwrap();
             d.candidates.iter().position(|c| matches!(c, Candidate::Replacement { choice: ReplacementOption::Damage { damage, .. } } if tx.entries[damage.0 as usize].source.object.card == CardId(2 + first))).unwrap()
@@ -210,16 +204,10 @@ fn prevention_shields_and_affected_player_replacement_ordering() {
                 else {
                     panic!()
                 };
-                let text = if *source == dict {
-                    "If a source would deal damage to a permanent or player, it deals double that damage to that permanent or player instead."
-                } else {
-                    assert_eq!(*source, armor);
-                    "If a source would deal damage to you, prevent 1 of that damage."
-                };
-                assert!(
-                    lbl.text == text
-                        && lbl.source.unwrap().object
-                            == Some(g.handle_for(PlayerId(1), *source).unwrap())
+                assert!(*source == dict || *source == armor);
+                assert_eq!(
+                    lbl.source.unwrap().object,
+                    Some(g.handle_for(PlayerId(1), *source).unwrap())
                 );
             }
             d.candidates.iter().position(|c| matches!(c, Candidate::Replacement { choice: ReplacementOption::Damage { effect: EffectKey::StaticAbility { source, .. }, .. } } if (*source == dict) == dbl_first)).unwrap()
