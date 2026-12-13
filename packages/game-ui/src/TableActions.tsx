@@ -149,12 +149,15 @@ export function TableChoiceRow({ label, pressed, locked, count, cost, disabled, 
   onToggle?: (() => void) | undefined;
   children: ReactNode;
 }) {
+  // A step held back stays focusable (aria-disabled), so focus never drops to the page.
+  const step = (allowed: boolean, by: 1 | -1) => ({ 'aria-disabled': disabled || !allowed || undefined,
+    onClick: () => { if (!disabled && allowed && count) count.onChange(count.value + by); } });
   const body = <><span className={styles.choiceText}>{children}</span>{cost && <span className={styles.choiceCost}>{cost}</span>}</>;
   if (count) return <span className={styles.choice} role="group" aria-label={label} data-pressed={count.value > 0 || undefined}>
     <span className={styles.choiceCount}>
-      <button type="button" aria-label={`Fewer: ${label}`} disabled={disabled || !count.down} onClick={() => count.onChange(count.value - 1)}>−</button>
+      <button type="button" aria-label={`Fewer: ${label}`} {...step(count.down, -1)}>−</button>
       <output aria-label={label}>{count.value}</output>
-      <button type="button" aria-label={`More: ${label}`} disabled={disabled || !count.up} onClick={() => count.onChange(count.value + 1)}>+</button>
+      <button type="button" aria-label={`More: ${label}`} {...step(count.up, 1)}>+</button>
     </span>{body}
   </span>;
   return <button type="button" className={styles.choice} aria-pressed={locked || !!pressed} disabled={disabled || locked} data-locked={locked || undefined}

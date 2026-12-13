@@ -128,8 +128,8 @@ test('targets draft into slots, honor distinct/repeat/picked_at_most, and prompt
   const optPick = tablePick(optFirst, labels, null)!;
   const after = click(optFirst, optPick, emptyTableDraft(optFirst), 'h-a')!;
   assert.deepEqual(after, [[], [0]]);
-  // The bar's progress counts filled one-pick slots, of the most when fewer may do.
-  assert.equal(tableProgress(optFirst, after), '1 (max 2)');
+  // The bar's progress counts filled one-pick slots; a plain count when fewer may do.
+  assert.equal(tableProgress(optFirst, after), '1 chosen');
   assert.deepEqual(click(optFirst, optPick, after, 'h-a'), [[0], [0]]);
 
   // Repeat capped by picked_at_most
@@ -258,7 +258,7 @@ test('modes count repeats and exclude entwine; a required cost starts locked in 
   assert.equal(admitsTablePick(eyes, [[], [2]], { index: 0, slot: 0 }), false);
   assert.equal(tableProgress(eyes, [[], [2]]), '1 of 1');
   // Collective Effort: one to three, so progress is not a requirement.
-  assert.equal(tableProgress({ ...confluence, shape: { shape: 'pick', slots: [choice([0, 1, 2], 1, 3)], rules: [] } } as unknown as Decision, [[0, 2]]), '2 (max 3)');
+  assert.equal(tableProgress({ ...confluence, shape: { shape: 'pick', slots: [choice([0, 1, 2], 1, 3)], rules: [] } } as unknown as Decision, [[0, 2]]), '2 chosen');
   // A required alternative cost beside optional ones opens taken.
   const costs = { reason: { reason: 'additional_costs' }, player: 0, token: 'c', candidates: [], shape: { shape: 'pick', slots: [choice([0], 1, 1), choice([1, 2], 0, 2)], rules: [] } } as unknown as Decision;
   assert.deepEqual(openingTableDraft(costs), [[0], []]);

@@ -318,7 +318,8 @@ export function tableMost(request: Decision): number {
 /** The draft's progress for the bar's reserved slot: filled slots of a
  * joint `filled` rule over every slot (entwine) or of several one-pick
  * slots, else picks of the most the shape takes; "of" only when that many
- * are required, "(max n)" when fewer may do, a plain count when open-ended. */
+ * are required, else a plain count ("2 chosen"), so it never reads as a
+ * requirement and fits the slot's fixed width. */
 export function tableProgress(request: Decision, draft: TableDraft): string {
   const shape = tableShape(request);
   const slots = shape?.slots ?? [];
@@ -328,7 +329,7 @@ export function tableProgress(request: Decision, draft: TableDraft): string {
   const [done, least, most] = joint?.rule === 'filled' ? [filledSlots(joint.slots), joint.min, joint.max]
     : slots.length > 1 && slots.every((slot) => slot.max === 1) ? [filledSlots(slots.map((_, i) => i)), slots.filter((slot) => slot.min > 0).length, slots.length]
     : [draft.reduce((n, picks) => n + picks.length, 0), total?.rule === 'total' ? total.min : slots.reduce((n, slot) => n + slot.min, 0), tableMost(request)];
-  return most > 99 ? `${done} chosen` : least >= most ? `${done} of ${most}` : `${done} (max ${most})`;
+  return least >= most && most <= 99 ? `${done} of ${most}` : `${done} chosen`;
 }
 
 /** Each printed hybrid or Phyrexian symbol of a cost choice (CR 107.4e–f),

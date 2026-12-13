@@ -374,7 +374,7 @@ button.choice[data-locked] { cursor: default; }
   font: 600 .9375rem/1 var(--game-sans);
   cursor: pointer;
 }
-.choiceCount > button:hover:not(:disabled) { background: var(--game-control-hover); }
-.choiceCount > button:disabled { color: var(--game-disabled); background: none; cursor: default; }
+.choiceCount > button:hover:not([aria-disabled]) { background: var(--game-control-hover); }
+.choiceCount > button[aria-disabled] { color: var(--game-disabled); background: none; cursor: default; }
 .choiceCount > button:focus-visible { outline: 2px solid var(--game-text); outline-offset: 1px; }
 .choiceCount > output { min-inline-size: 1.5ch; text-align: center; color: var(--game-text); font: 650 .875rem/1 var(--game-sans); font-variant-numeric: tabular-nums; }

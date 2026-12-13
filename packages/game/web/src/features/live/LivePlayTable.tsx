@@ -1046,7 +1046,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     const commits: RowAction[] = back ? [{ id: 'back', label: 'Back', onSelect: () => { stepBack(); } }] : [
       ...(!hybrid && most >= 3 ? [{ id: 'clear', label: 'Clear', disabled: !current || untouched, onSelect: () => draftStep({ picks: opening }) }] : []),
       // Offered only when nothing is a complete answer (a convoke tap needs some).
-      ...(explanation.empty ? [{ id: 'none', label: explanation.empty, disabled: !current || !tableDraftComplete(asked, emptyTableDraft(asked)), onSelect: () => send(emptyTableDraft(asked)) }] : []),
+      ...(explanation.empty ? [{ id: 'none', label: explanation.empty, disabled: !current || !tableDraftComplete(asked, opening), onSelect: () => send(opening) }] : []),
       ...(passOption ? [{ id: 'pass', label: passOption.label, disabled: !current, onSelect: () => take([passOption]) }] : []),
       ...(explanation.submit && most > 0 ? [{ id: 'confirm', label: explanation.submit, disabled: !current || !complete || (!!explanation.empty && empty), onSelect: () => send(state.picks) }] : []),
     ];
@@ -1059,8 +1059,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     const taps = paid && { paid, room: Math.max(most, paid.length) };
     const primary = back ? null : passOption ? 'pass' : explanation.submit && most > 0 ? 'confirm' : !pick.options.length ? 'none' : null;
     return { ...words, progress, taps,
-      ...(choices ? { content: choices, trayed: true, trayLabel: explanation.slots?.[0]?.name ?? (asked.reason.reason === 'choose_modes' ? 'Modes' : 'Costs') } : {}),
-      ...(findable ? { find: { text: needle ? found.text : '', count: matching.length, onChange: (text: string) => setFound({ key: requestKey, text }) } } : {}),
+      ...(choices ? { content: choices, trayed: true, trayLabel: asked.reason.reason === 'choose_modes' ? explanation.slots?.[0]?.name ?? 'Modes' : 'Costs' } : {}),
+      ...(findable && !choices ? { find: { text: needle ? found.text : '', count: matching.length, onChange: (text: string) => setFound({ key: requestKey, text }) } } : {}),
       options, commits, primary, busy: !current };
   })();
 
