@@ -141,6 +141,17 @@ export async function collectOpening(adapter: NativeGameAdapter, game: GameRecor
       adapter.proxy(game, { method: "GET", path: `/v1/matches/${game.id}/presentation`, body: "", authorization }, openingSignal),
     ]);
     if (configReply.status !== 200 || resumeReply.status !== 200) return { bootstrap_file };
+    let resumeBody = resumeReply.body;
+    try {
+      const parsedResume = JSON.parse(resumeBody) as { state?: { status?: unknown }; next?: unknown };
+      if (parsedResume?.state?.status === "pending" && typeof parsedResume.next === "number" && Number.isSafeInteger(parsedResume.next) && parsedResume.next >= 0) {
+        const page = await adapter.proxy(game, { method: "GET", path: `/v1/matches/${game.id}/events?after=${parsedResume.next}&limit=32&wait_ms=1000`, body: "", authorization }, openingSignal);
+        if (page.status === 200) {
+          const refreshed = await adapter.proxy(game, { method: "GET", path: `/v1/matches/${game.id}/resume`, body: "", authorization }, openingSignal);
+          if (refreshed.status === 200) resumeBody = refreshed.body;
+        }
+      }
+    } catch { /* fall back to original resume payload */ }
     let presentation_descriptor: string | null = null;
     let presentation_body: string | null = null;
     if (presDescReply.status === 200) {
@@ -153,7 +164,7 @@ export async function collectOpening(adapter: NativeGameAdapter, game: GameRecor
     } else if (presDescReply.status !== 404) {
       return { bootstrap_file };
     }
-    const opening: GameOpeningReads = { client_config: configReply.body, resume: resumeReply.body, presentation_descriptor, presentation_body };
+    const opening: GameOpeningReads = { client_config: configReply.body, resume: resumeBody, presentation_descriptor, presentation_body };
     return validOpeningReads(opening) ? { bootstrap_file, opening } : { bootstrap_file };
   } catch {
     return { bootstrap_file };
