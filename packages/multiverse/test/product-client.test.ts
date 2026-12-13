@@ -7,6 +7,7 @@ import { addDie, decodePool, DIE_SIDES, POOL_LIMIT, poolDice, poolNotation, pool
 import { waitingCount } from "../web/src/domain/inbox.ts";
 import { parseRange, rollInRange } from "../web/src/domain/random.ts";
 import { acceptsDeckState } from "../web/src/features/deck/stateOrdering.ts";
+import { createDeckImageCache, selectDeckPrefetchUrls, type PrefetchImageHandle } from "../web/src/app/deck-image-cache.ts";
 import { isApplicationPath } from "../src/page-paths.ts";
 
 // ---- Card cache ----
@@ -135,4 +136,43 @@ test("dice pool notation, limit, decoding, unbiased rejection sampling and range
   assert.deepEqual(parseRange("1", "6"), { min: 1, max: 6 });
   assert.ok("error" in parseRange("6", "1") && "error" in parseRange("1.5", "6"));
   assert.equal(rollInRange({ min: -3, max: -3 }, draws(123)), -3);
+});
+
+test("deck image prefetch orders commanders and high-quantity cards first, bounds concurrency, pauses on launch and clears on sign-out", async () => {
+  const mk = (id: string) => `/api/card-images/private/grid/front/${id}@1783934136`;
+  const cmd = mk("41b930ee-e16b-4612-87de-c03ecc6ff6db"), forest = mk("50f1b7ba-7888-4f0d-a515-23dcf96bf87e"), sol = mk("84c8189c-972e-4768-baf0-b767bfad723b"), maybe = mk("2e781bfd-f8cb-4d20-b977-4359f3a21311");
+  const cards = [
+    { role: "card" as const, maybe: 0, quantity: 1, image_normal: sol },
+    { role: "card" as const, maybe: 0, quantity: 14, image_normal: forest },
+    { role: "commander" as const, maybe: 0, quantity: 1, image_normal: cmd },
+    { role: "card" as const, maybe: 1, quantity: 1, image_normal: maybe },
+    { role: "card" as const, maybe: 0, quantity: 1, image_normal: "https://cards.scryfall.io/normal/front/x/y/z.jpg" },
+  ];
+  assert.deepEqual(selectDeckPrefetchUrls(cards), { commanders: [cmd], cards: [forest, sol] });
+  const pending: Array<{ img: PrefetchImageHandle; url: string; priority: string }> = [];
+  let loads = 0;
+  const cache = createDeckImageCache({
+    loadDeck: async () => { loads++; return { deck: { revision: 7 }, cards }; },
+    concurrency: 2,
+    createImage: () => {
+      const handle: PrefetchImageHandle = { referrerPolicy: "", decoding: "", fetchPriority: "", src: "", naturalWidth: 488, onload: null, onerror: null };
+      Object.defineProperty(handle, "src", { get: () => pending.find(p => p.img === handle)?.url ?? "", set(url: string) { pending.push({ img: handle, url, priority: handle.fetchPriority }); } });
+      return handle;
+    },
+  });
+  cache.prefetchDeck(1);
+  cache.prefetchDeck(1, 7);
+  await Promise.resolve();
+  assert.equal(loads, 1, "resolving revision keeps the in-flight prefetch run");
+  assert.deepEqual(pending.map(p => [p.url, p.priority]), [[cmd, "high"], [forest, "low"]]);
+  cache.setPaused(true);
+  pending[0]!.img.onload?.();
+  assert.equal(pending.length, 2, "paused launch queues no further images");
+  assert.equal(cache.hasCachedImage(cmd), true);
+  cache.cancel();
+  cache.setPaused(false);
+  assert.equal(pending.length, 2, "cancelling on navigation prevents stray prefetch after unpause");
+  cache.clear();
+  pending[1]!.img.onload?.();
+  assert.equal(cache.cachedCount(), 0, "sign-out clear drops cache and fences in-flight loads");
 });
