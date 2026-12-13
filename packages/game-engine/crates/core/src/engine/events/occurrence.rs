@@ -240,9 +240,12 @@ fn apply_move(
             exile_counters.entry(kind.clone()).or_default().add(count);
         }
     }
-    // CR 406.3, 702.143a: a foretold card is face down; its owner may look
-    // at it and cast it on a later turn by its designation. CR 702.62a: a
+    // CR 406.3: the one entry of a card exiled face down; only the players
+    // its instruction allows may look at it (CR 702.75a's inspector).
+    // CR 702.143a: a foretold card is face down; its owner may look at it
+    // and cast it on a later turn by its designation. CR 702.62a: a
     // suspended card is exiled face up with its counters.
+    let mut face_down = modifiers.exiled_face_down;
     if let Some(player) = movement.hand_exile
         && *destination == Zone::Exile
         && o.zone == (Zone::Hand { owner: player })
@@ -250,7 +253,7 @@ fn apply_move(
     {
         match action.exiled {
             HandExiled::Foretold { .. } => {
-                entering.exiled_face_down = Some(FaceDownExile::seen_by(player));
+                face_down = Some(FaceDownExile::seen_by(player));
                 entering.exile_permission = Some(ExilePermission {
                     player,
                     designation: ExileDesignation::Foretold,
@@ -265,6 +268,9 @@ fn apply_move(
                     .add(&Quantity::from(i64::from(amount)));
             }
         }
+    }
+    if *destination == Zone::Exile {
+        entering.exiled_face_down = face_down;
     }
     // CR 400.7, 613.7d/m: only the final destination earns a time.
     // The new nonbattlefield object already has its owner's APNAP rank.
@@ -1425,7 +1431,9 @@ fn apply_occurrence_leaf(
             }
         }
         ProposedEvent::LandPlayed { player } => {
-            if !_txn.main_phase_action(*player) || !_txn.has_land_play_allowance(*player)? {
+            if !_txn.land_play_timing(*player, &_txn.state.rules.frame)
+                || !_txn.has_land_play_allowance(*player)?
+            {
                 return Err("invalid land-play counting event".into());
             }
             let previous = _txn.state.rules.turn.lands_played;
@@ -1814,6 +1822,7 @@ fn apply_occurrence_leaf(
                     effects: authority.entry_effects(*object),
                     attacking: entry.attacking,
                     manifested: entry.manifested,
+                    exiled_face_down: entry.exiled_face_down,
                 },
             )?;
             // CR 303.4g: a copied Aura with nothing to enchant stays put.
