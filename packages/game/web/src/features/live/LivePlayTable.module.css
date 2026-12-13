@@ -47,6 +47,7 @@
 .row.inGrid { flex: 1; block-size: auto; min-block-size: 2.75rem; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; }
 .say { gap: .5em; min-inline-size: 0; }
 .line { overflow: hidden; max-inline-size: 22rem; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.line[data-wide] { max-inline-size: 44rem; }
 /* A shape the table cannot answer by clicking: its compact form opens over
    the board above the band (never in the band's flow), scrolling if long. */
 .form {
