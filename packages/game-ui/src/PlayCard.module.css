@@ -74,6 +74,7 @@
 .card[data-selected]:focus-visible { --game-ring: var(--game-accent); }
 /* A choice the rules host offers (a legal target, a castable card) glows;
    one already chosen in the answer being built is filled. */
+.slot[data-size='hand']:not(:hover, :focus-within) > .card[data-quiet]:not([data-selected], [data-current], [data-lit]) { filter: brightness(.73); }
 .card[data-candidate] { --game-ring: var(--game-good); box-shadow: 0 0 0 3px color-mix(in srgb, var(--game-good) 30%, transparent), 0 .5rem 1.25rem rgb(0 0 0 / .55); }
 .card[data-candidate='picked'] { --game-ring: var(--game-good); --game-ring-w: 3px; box-shadow: 0 0 0 6px color-mix(in srgb, var(--game-good) 45%, transparent), 0 .5rem 1.25rem rgb(0 0 0 / .55); }
 /* A chosen candidate reads at thumbnail size too: the whole face tints. */
