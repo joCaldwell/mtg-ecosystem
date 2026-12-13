@@ -1,12 +1,12 @@
 {
-  "build": "a1f2a6d1b9735547b2d0938db79d0969441420b9",
-  "release": 1797136585,
-  "url": "https://github.com/joCaldwell/mtg-ecosystem/releases/download/server-a1f2a6d1b973/multiverse-server-linux-x64.tar.gz",
-  "sha256": "60fa1f25007c29f7582c0335714d610aeccd8c291d83b2f106ace0ab62395eda",
-  "bytes": 122183636,
+  "build": "34c9507bcd9eaaa948cb75454f7a1625fbfae8dd",
+  "release": 1797137422,
+  "url": "https://github.com/joCaldwell/mtg-ecosystem/releases/download/server-34c9507bcd9e/multiverse-server-linux-x64.tar.gz",
+  "sha256": "fe4f51a55c4b5ea81fb5a028e7e3eab9c4fd0b5dbef2872b5b5e977c478f32e7",
+  "bytes": 122218791,
   "playable": {
-    "url": "https://github.com/joCaldwell/mtg-ecosystem/releases/download/server-a1f2a6d1b973/playable.json",
-    "sha256": "2e1049389bf6dc4e61d7f436e721bb88149b4aee3f2646af07e8df88073cdc7b",
+    "url": "https://github.com/joCaldwell/mtg-ecosystem/releases/download/server-34c9507bcd9e/playable.json",
+    "sha256": "98b143514e46fa36e0434272e022b6e217530c1ed401d15474661a6884485a3d",
     "bytes": 663248
   }
 }
