@@ -12,6 +12,7 @@
 //!   Answers:  `x <N>`, `num <N>`, `t <p0|c|s0|->,...`, `pay [c1,c2,...]`, `finish`, `finish_undo`,
 //!             `opt <y|n>`, `flag <accept|decline|keep|mulligan|cmd|dest>`,
 //!             `hyb <W|U|B|R|G|life|2>,...`, `col <W|U|B|R|G>`, `cols <W,U,...>` (split: one unit each),
+//!             `div <t>,...|=` (one unit per listed target; `=` takes the offered defaults),
 //!             `pick <i1,i2|->`, `pickc <c1,c2|->`, `pickp <s1,...>`, `ctype <Type>`, `mode <i1,...>`,
 //!             `order <i1,...>`, `orderc <c1,...>`, `inst <i>`, `add_cost <i|->`
 //!   Stepping: `pass [N]`, `choice`, `to <Step>`, `to_main <s>`, `to_turn <s>`, `to_choice`, `to_pending`,
@@ -761,6 +762,21 @@ fn run_cmd(g: &mut Game, raw: &str) {
             g.reply(&d, Answer::Pick { picks });
         }
         // `div T,T,..` divides among targets (CR 601.2d).
+        "div" if rest == "=" => {
+            let d = next_checked(g);
+            let Shape::Distribute {
+                default_amounts, ..
+            } = &d.shape
+            else {
+                panic!("expected a distribution, got {d:?}");
+            };
+            g.reply(
+                &d,
+                Answer::Distribute {
+                    amounts: default_amounts.clone(),
+                },
+            );
+        }
         "col" | "cols" | "div" => {
             let d = next_checked(g);
             let picked = match cmd {
