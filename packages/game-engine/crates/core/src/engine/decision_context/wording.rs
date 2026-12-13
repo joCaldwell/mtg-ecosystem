@@ -571,6 +571,20 @@ pub(super) fn describe(txn: &RulesTxn, d: &Decision<Viewer>, ctx: &mut DecisionC
                 .into(),
             )
         }
+        // CR 101.4: the chosen permanents stay; the rest are sacrificed.
+        ChooseForEach { slot, .. } => {
+            commit = Some("Keep");
+            empty = Some("Keep none");
+            let prompt = match slot {
+                Some(kind) => {
+                    let name = kind.name().to_lowercase();
+                    let article = if name.starts_with(['a', 'e']) { "an" } else { "a" };
+                    format!("Choose {article} {name} to keep")
+                }
+                None => "Choose permanents to keep".into(),
+            };
+            ("Selection", prompt)
+        }
         ResolveObjectChoice | ResolveEntityChoice | ResolveCardChoice | ChooseInspected => {
             let (prompt, action, none) =
                 offers::selection(node, matches!(d.reason, ChooseInspected), n);

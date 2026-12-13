@@ -336,6 +336,13 @@ fn validate_kernel_task(txn: &RulesTxn, task: &Task, depth: usize) -> Result<(),
                 ..
             },
         ) if txn.control_players(task, named)? == [*chooser] => Ok(()),
+        (
+            Stage::Ask(AskKind::Each { .. }),
+            node @ Node::Choose {
+                chooser: ChoiceBy::Each { .. },
+                ..
+            },
+        ) => txn.validate_each_stage(task, node),
         // CR 701.38a: the vote is this resolution's own record between the
         // node's words; the ballots cast and the voters left are a
         // subsequence of the seats in turn order from the starting player,
@@ -676,12 +683,12 @@ pub(super) fn current_pick(txn: &RulesTxn, task: &Task, node: &Node) -> Result<b
 }
 
 /// CR 609.3: take as many as possible when fewer objects qualify.
-fn capped(n: &Quantity, available: usize) -> usize {
+pub(super) fn capped(n: &Quantity, available: usize) -> usize {
     (n.to_u32().unwrap_or(u32::MAX) as usize).min(available)
 }
 
 /// Public object choices use the viewer's handle order.
-fn ordered(
+pub(super) fn ordered(
     txn: &RulesTxn,
     player: PlayerId,
     objects: Vec<ObjectId>,
@@ -802,6 +809,9 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
             (false, false)
         };
         return txn.decide(task, &node, able, paid);
+    }
+    if matches!(task.stage, Stage::Ask(AskKind::Each { .. })) {
+        return txn.answer_each_choice(task, &node);
     }
     if let Stage::Ask(AskKind::Vote {
         ref mut remaining,
@@ -1105,6 +1115,7 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
             | Stage::Complete { .. }
             | Stage::Ask(AskKind::Value { .. })
             | Stage::Ask(AskKind::Vote { .. })
+            | Stage::Ask(AskKind::Each { .. })
             | Stage::Ask(AskKind::PickPlayers { .. })
             | Stage::Ask(AskKind::PickInspected { .. })
             | Stage::Ask(AskKind::ScalarPayment { .. })
@@ -1317,6 +1328,11 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
             chooser: ChoiceBy::Random { .. },
             ..
         } => return txn.begin_random_choice(task),
+        // CR 101.4: each member's choices in APNAP order, then the body once.
+        Node::Choose {
+            chooser: ChoiceBy::Each { .. },
+            ..
+        } => return txn.begin_each_choice(task, &node),
         // CR 701.38a, 800.4a: each player still in the game votes once,
         // starting with the starting player and proceeding in turn order;
         // the vote's record is public as each ballot is cast (CR 101.4b).
@@ -1520,6 +1536,11 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
             });
             txn.install_kernel(task);
         }
+        // `kir::check` admits a per-type domain only for each player.
+        Node::Choose {
+            domain: ChoiceDomain::PerType { .. },
+            ..
+        } => return Err("a per-type choice is made for each player".into()),
         // `kir::check` admits words only for a vote, and a vote only over
         // words.
         Node::Choose {

@@ -1038,6 +1038,7 @@ fn kernel_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>>
                 )
             }
             ChoiceDomain::Objects { .. }
+            | ChoiceDomain::PerType { .. }
             | ChoiceDomain::Players { .. }
             | ChoiceDomain::Words { .. }
             | ChoiceDomain::Value {
@@ -1053,6 +1054,9 @@ fn kernel_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>>
             minimum,
             maximum,
         )));
+    }
+    if matches!(task.stage, Stage::Ask(AskKind::Each { .. })) {
+        return txn.each_request(task, player);
     }
     // CR 701.38a: the voter names one of the vote's words; the ballots
     // already cast are public in the vote record (CR 101.4b).
