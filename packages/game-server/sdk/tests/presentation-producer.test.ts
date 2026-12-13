@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { producePresentation } from '@multiverse/game-server-sdk/presentation-producer';
+import { producePresentation, producePresentationFromCatalogBytes } from '@multiverse/game-server-sdk/presentation-producer';
 import type { PublicManifest } from '../generated/manifest.js';
 import { canonical, presentation, sha256 } from '../../tools/client-artifacts.ts';
 import { PRESENTATION_PRODUCER_SHA256, PRESENTATION_SCHEMA_SHA256 } from '../generated/presentation-identity.ts';
@@ -16,6 +16,11 @@ test('public Node producer packages original source authority and exact allowlis
   assert.equal(result.descriptor.producer_sha256, sha256(fs.readFileSync(new URL('../../tools/client-artifacts.ts', import.meta.url))));
   assert.equal(result.descriptor.presentation_schema_sha256, PRESENTATION_SCHEMA_SHA256);
   assert.equal(result.descriptor.path, `/presentation/${sha256(result.bytes)}.json`);
+  const catalogBytes = canonical(value.catalog);
+  const fromCatalog = await producePresentationFromCatalogBytes(catalogBytes, value.catalog_sha256);
+  assert.deepEqual(fromCatalog.descriptor, result.descriptor);
+  assert.deepEqual(fromCatalog.bytes, result.bytes);
+  await assert.rejects(producePresentationFromCatalogBytes(catalogBytes, '0'.repeat(64)), /digest mismatch/);
   const build = JSON.parse(fs.readFileSync(new URL('../dist/build.json', import.meta.url), 'utf8'));
   for (const path of ['../tools/client-artifacts.ts', '../tools/presentation.schema.json', 'src/presentation-producer.mjs']) assert.ok(build.sources.some(row => row.path === path));
   assert.ok(build.node_runtime_inputs.includes('../tools/client-artifacts.ts'));

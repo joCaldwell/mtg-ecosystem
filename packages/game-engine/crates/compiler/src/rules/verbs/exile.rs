@@ -70,12 +70,11 @@ pub(super) fn lower(cx: &mut StepCx<'_>, exile: &ast::EffectExile) -> Result<Ins
     {
         return Err(step("exile", "qualified"));
     }
-    // CR 406.3, 708: a face-down exile, a pile, another
-    // exiling player or a printed origin zone has no reviewed lowering.
+    // CR 406.3, 708: plain exile is face up.
     if face_down.is_some() || pile.is_some() {
         return Err(step("exile", "exiled_state"));
     }
-    if who.is_some() || decided_by.is_some() {
+    if decided_by.is_some() || (who.is_some() && (optional.is_some() || counters.is_some())) {
         return Err(step("exile", "mover"));
     }
     if from.is_some() {
@@ -85,25 +84,43 @@ pub(super) fn lower(cx: &mut StepCx<'_>, exile: &ast::EffectExile) -> Result<Ins
     if let Some(counters) = counters {
         return with_counters(cx, what, optional.is_some(), counters);
     }
-    // CR 608.2c-d: cards of your hand chosen as the step resolves; only a
-    // linked producer's exile is admitted (CR 607.2a).
-    if let Ok(Some(chosen)) = crate::operands::chosen_cards(what)
-        && chosen.from == kir::SelectionZone::Hand
-    {
+    use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
+    let mover = if let Some(who) = who {
+        let player = pilot_player(cx, who)?;
+        if !(player.is_target() || player.is_event_player())
+            || !referent::mover_matches(cx, who, &player, what)?
+        {
+            return Err(step("exile", "mover"));
+        }
+        Some(player)
+    } else {
+        None
+    };
+    // CR 608.2d, 607.2a: choose from the acting player's own zone.
+    // The controller's own hand selection still needs its source link.
+    let chosen = match &mover {
+        Some(_) => crate::operands::chosen_cards(what, &Owner::Their)?
+            .filter(|c| c.from == kir::SelectionZone::Graveyard && !c.random && !c.up_to),
+        None => crate::operands::chosen_cards(what, &Owner::Your)
+            .ok()
+            .flatten()
+            .filter(|c| c.from == kir::SelectionZone::Hand),
+    };
+    if let Some(chosen) = chosen {
         return Ok(cx.act(Verb::Search {
-            player: PlayerExpr::you(cx.context),
+            player: mover.unwrap_or_else(|| PlayerExpr::you(cx.context)),
             search: kir::SearchSpec {
                 group: None,
                 filter: chosen.filter,
                 maximum: Amount::fixed(i64::from(chosen.count)),
                 to: Destination::Exile { counters: vec![] },
                 reveal: false,
-                from: kir::SelectionZone::Hand,
+                from: chosen.from,
                 optional: chosen.up_to || optional.is_some(),
             },
         }));
     }
-    let movement = exile_object(cx, what)?;
+    let movement = exile_object(cx, what, mover)?;
     Ok(match optional {
         None => movement,
         Some(_) => optional_step(cx, movement)?,
@@ -149,7 +166,11 @@ fn with_counters(
     Ok(cx.act(Verb::Move { what, to }))
 }
 
-fn exile_object(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Instruction, Failure> {
+fn exile_object(
+    cx: &mut StepCx<'_>,
+    what: &ast::ObjectRef,
+    mover: Option<PlayerExpr>,
+) -> Result<Instruction, Failure> {
     // CR 608.2n: "Exile [this spell]" moves the resolving spell itself; the
     // checker admits it only as the spell's final instruction.
     if cx.context == Context::Spell
@@ -161,12 +182,37 @@ fn exile_object(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Instructio
         }));
     }
     if let Some((owner, count)) = library_prefix(what)? {
-        let player = library_owner(cx, owner)?;
+        let player = if let Some(player) = mover {
+            if crate::operands::fixed_count(count).is_none() {
+                return Err(operand("exile_library", "count"));
+            }
+            player
+        } else {
+            library_owner(cx, owner)?
+        };
         let amount = pilot_amount(cx, count)?;
         return Ok(cx.act(Verb::ExileLibraryTop {
             player,
             amount,
             until: None,
+        }));
+    }
+    if let Some(player) = mover {
+        let what = match what {
+            ast::ObjectRef::All(set) => graveyard_filter(cx, &set.filter, Some(player))?
+                .ok_or_else(|| step("exile", "mover_zone"))?,
+            ast::ObjectRef::Filter(choice)
+                if choice.filter.zone.is_none() && choice.up_to.is_none() =>
+            {
+                SetExpr::Pool {
+                    pool: choose_permanents(cx, choice, player)?,
+                }
+            }
+            _ => return Err(step("exile", "mover_selection")),
+        };
+        return Ok(cx.act(Verb::Move {
+            what,
+            to: Destination::Exile { counters: vec![] },
         }));
     }
     if let ast::ObjectRef::ZoneCards(zone) = what {

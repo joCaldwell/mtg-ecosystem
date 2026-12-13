@@ -3,6 +3,7 @@ import { useState } from "react";
 import { api, errorWords, type DeckSummary, type GameRecord, type GameServerView } from "../../api/client.ts";
 import { useGameServers } from "../../api/useGameServers.ts";
 import { useIsPhone } from "../../app/breakpoints.ts";
+import { gameBrowserHost } from "../../app/game-host.ts";
 import { href, navigate } from "../../app/routes.ts";
 import { ago } from "../../domain/time.ts";
 import { DeckThumbnail } from "../../mtg/index.ts";
@@ -53,7 +54,7 @@ export function ServersPage({ deckId, server }: { deckId?: number; server?: stri
   async function resume(game: GameRecord) {
     await act(async () => {
       const result = await api.resumeGame(game.id);
-      if (result.game?.state === "active") navigate({ page: "live-game", gameId: game.id });
+      if (result.game?.state === "active") gameBrowserHost.navigateGame(game.id, result.opening);
     }, "Couldn't resume this game.", undefined, () => void resume(game));
   }
   const pause = (server: GameServerView): void => void act(() => api.pauseServer(server.id), `Couldn't pause games on ${server.name}.`, `Paused games on ${server.name}`, () => pause(server));

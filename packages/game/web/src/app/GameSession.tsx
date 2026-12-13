@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
-import { browserCommandSession, PROTOCOL_SCHEMA_SHA256 } from '../session/effects/browser.ts';
+import { browserCommandSession, PROTOCOL_SCHEMA_SHA256, type BundledOpening } from '../session/effects/browser.ts';
 import { LiveSessionTable } from './LiveSessionTable.tsx';
 import { ownOriginImages } from '../presentation/live-play.ts';
 import { TableBar } from '@multiverse/game-ui';
@@ -9,6 +9,8 @@ export interface GameSessionProps {
   readonly gameId: string;
   /** Obtained by the host's authenticated coordinator. Memory only. */
   readonly bootstrapFile: File;
+  /** Optional one-shot wire reads bundled with launch or seat delivery. */
+  readonly opening?: BundledOpening;
   readonly headingLevel?: 1 | 2;
   /** The host's word for a paused or finished game; disables input without
    * settling saved commands. */
@@ -24,9 +26,9 @@ export interface GameSessionProps {
   /** The way out of the game, at the start of the table's bar and in its ⋯ menu. */
   readonly back?: LiveBack | undefined;
 }
-function OwnedGameSession({ gameId, bootstrapFile, headingLevel = 2, stopped, requestFetch, cardImages, tokenPrintings, account, back }: GameSessionProps) {
+function OwnedGameSession({ gameId, bootstrapFile, opening, headingLevel = 2, stopped, requestFetch, cardImages, tokenPrintings, account, back }: GameSessionProps) {
   const [session] = useState(() => browserCommandSession(PROTOCOL_SCHEMA_SHA256, {
-    endpoint: `/api/games/${gameId}/native`, ...(requestFetch ? { requestFetch } : {}),
+    endpoint: `/api/games/${gameId}/native`, ...(requestFetch ? { requestFetch } : {}), ...(opening ? { opening } : {}), ...(cardImages ? { cardImages } : {}),
   }));
   const snapshot = useSyncExternalStore(session.subscribe, session.getSnapshot);
   const images = useMemo(() => cardImages ? ownOriginImages(cardImages) : undefined, [cardImages]);

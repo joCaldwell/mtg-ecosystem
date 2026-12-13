@@ -4,9 +4,9 @@
 // to the server, and the site runs no game logic.
 import { gunzipSync } from "node:zlib";
 import type { ApplicationPorts, ApplicationUpgrade } from "@mtg-ecosystem/deck-builder/application";
-import type { GameIdentity, GameServerAdapters, NativeGameAdapter } from "../shared/contracts.ts";
+import type { GameIdentity, GameOpening, GameServerAdapters, HumanSeatResult, NativeGameAdapter, NativeGameStatus } from "../shared/contracts.ts";
 import { acceptWebSocket, refuseUpgrade, type WebSocketPeer } from "./websocket.ts";
-import { CLOSE, parseHello, RELAY_LIMITS, validRemoteSeat, type Hello, type RelayOperation, type ServerRelease, type SiteMessage } from "./relay-protocol.ts";
+import { CLOSE, parseHello, RELAY_LIMITS, validOpeningReads, validRemoteSeat, type Hello, type RelayOperation, type ServerRelease, type SiteMessage } from "./relay-protocol.ts";
 
 interface Connection {
   server: string;
@@ -44,6 +44,14 @@ function unpack(reply: unknown): { status: number; body: string } {
   try { return { status, body: gunzipSync(Buffer.from(gzip, "base64"), { maxOutputLength: 8 * 1024 * 1024 }).toString("utf8") }; }
   catch { throw failure(); }
 }
+/** A structured relay reply, gzipped when large (self-hosted-bridge.ts). */
+function unpackJson(reply: unknown): unknown {
+  if (reply && typeof reply === "object" && typeof (reply as { gzip?: unknown }).gzip === "string") {
+    try { return JSON.parse(gunzipSync(Buffer.from((reply as { gzip: string }).gzip, "base64"), { maxOutputLength: 8 * 1024 * 1024 }).toString("utf8")); }
+    catch { throw failure(); }
+  }
+  return reply;
+}
 
 export function createServerRelay(ports: ApplicationPorts, options: ServerRelayOptions) {
   const limits = { ...RELAY_LIMITS, ...options.limits };
@@ -52,11 +60,14 @@ export function createServerRelay(ports: ApplicationPorts, options: ServerRelayO
   const now = options.now ?? Date.now;
   const connections = new Set<Connection>();
   const online = new Map<string, Connection>();
+  const changeListeners = new Set<(server: string) => void>();
+  const notifyChange = (server: string) => { for (const listener of changeListeners) listener(server); };
   let closed = false;
   const drop = (connection: Connection) => {
     connections.delete(connection);
     if (online.get(connection.server) === connection) {
       online.delete(connection.server);
+      notifyChange(connection.server);
       // Offline servers show when they were last seen.
       void ports.sql(() => ports.servers.disconnected(connection.server)).catch(() => {});
     }
@@ -112,12 +123,22 @@ export function createServerRelay(ports: ApplicationPorts, options: ServerRelayO
       admit: async (decks, signal) => await call("admit", { decks }, signal) as Awaited<ReturnType<NativeGameAdapter["admit"]>>,
       ensure: async (game, signal) => { await call("ensure", { game }, signal); },
       status: async (game, signal) => await call("status", { game }, signal) as Awaited<ReturnType<NativeGameAdapter["status"]>>,
+      ensureWithStatus: async (game, opts, signal) => {
+        const result = unpackJson(await call("ensure", { game, with_status: true, opening: opts.opening }, signal)) as { status?: NativeGameStatus; opening?: GameOpening };
+        if (!result || typeof result !== "object" || !result.status) throw failure();
+        return { status: result.status, ...(result.opening ? { opening: result.opening } : {}) };
+      },
       stop: async (game, reason, signal) => { await call("stop", { game: { id: game.id, identity: game.identity }, reason }, signal); },
       proxy: async (game, proxied, signal) => unpack(await call("proxy", { game, request: proxied }, signal)),
       humanBootstrap: async (game, signal) => {
         const bytes = await call("bootstrap", { game }, signal);
         if (typeof bytes !== "string") throw failure();
         return bytes;
+      },
+      humanOpening: async (game, signal) => {
+        const result = unpackJson(await call("open", { game }, signal)) as HumanSeatResult;
+        if (!result || typeof result !== "object" || typeof result.bootstrap_file !== "string") throw failure();
+        return { bootstrap_file: result.bootstrap_file, ...(validOpeningReads(result.opening) ? { opening: result.opening } : {}) };
       },
       validateHumanBootstrap: (bytes, game) => validRemoteSeat(bytes, game, hello.human_origin),
     };
@@ -151,6 +172,7 @@ export function createServerRelay(ports: ApplicationPorts, options: ServerRelayO
         connection.hello = hello; connection.adapter = adapter(connection, hello);
         online.set(connection.server, connection);
         if (previous) { previous.peer.close(CLOSE.replaced, "replaced"); drop(previous); }
+        notifyChange(connection.server);
         // The Servers page reads Update required from this same build; a
         // server forgets any offer it saved when told none is required.
         connection.peer.send(JSON.stringify(update));
@@ -199,6 +221,7 @@ export function createServerRelay(ports: ApplicationPorts, options: ServerRelayO
         connection.peer.close(CLOSE.restart, "restart"); drop(connection);
         return true;
       },
+      onServerChange: listener => { changeListeners.add(listener); },
     } satisfies GameServerAdapters,
     online: (server: string) => online.has(server),
     /** The server was removed; any connection it has open ends now. */
