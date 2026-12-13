@@ -177,6 +177,11 @@ pub enum ReplacementOption<S: Space> {
         destination: Zone,
         grants_play: bool,
     },
+    /// CR 616.1: the effect, a regeneration shield or a shield counter's
+    /// (CR 122.1c), that replaces the affected permanent's destruction.
+    Destroy {
+        effect: S::Effect,
+    },
 }
 
 /// CR 116.2b: which permission turns a face-down permanent face up, named

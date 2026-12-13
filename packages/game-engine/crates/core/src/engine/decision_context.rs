@@ -538,7 +538,8 @@ fn effect_candidate_source(
             }
         }
         EffectKey::IntrinsicProtectionFromEverything { .. }
-        | EffectKey::IntrinsicProtectionFromColor { .. } => return None,
+        | EffectKey::IntrinsicProtectionFromColor { .. }
+        | EffectKey::ShieldCounter { .. } => return None,
     };
     identified_candidate_object(txn, viewer, object)?;
     Some(DecisionSource {
@@ -900,6 +901,7 @@ fn candidate_label(
                     DamageEffectKind::ProtectionFromEachColor => "Protection from each color",
                     DamageEffectKind::ProtectionFromEverything => "Protection from everything",
                     DamageEffectKind::ProtectionFromColor => "Protection from a color",
+                    DamageEffectKind::ShieldCounter => "Shield counter",
                 };
                 hit = Some(Box::new(row));
                 fallback.into()
@@ -907,6 +909,19 @@ fn candidate_label(
                 "Damage replacement effect".into()
             }
         }
+        Candidate::Replacement {
+            choice: ReplacementOption::Destroy { effect },
+        } => match txn.resolve_effect_handle(viewer, effect) {
+            Ok(effect @ EffectKey::ShieldCounter { .. }) => {
+                source = effect_candidate_source(txn, viewer, &effect);
+                "Remove a shield counter".into()
+            }
+            Ok(effect) => {
+                source = effect_candidate_source(txn, viewer, &effect);
+                source_text(&source, "Regenerate")
+            }
+            Err(_) => "Destruction replacement effect".into(),
+        },
         Candidate::Replacement {
             choice:
                 ReplacementOption::Move {
@@ -1196,6 +1211,7 @@ fn effect_decision_context(
         // mapping for intrinsic keywords. The candidate names its source.
         EffectKey::IntrinsicProtectionFromEverything { .. }
         | EffectKey::IntrinsicProtectionFromColor { .. }
+        | EffectKey::ShieldCounter { .. }
         | EffectKey::StaticAbility { .. } => return None,
         EffectKey::Resolved { id } => {
             let effect = txn.state.rules.effects.iter().find(|e| e.id == *id)?;

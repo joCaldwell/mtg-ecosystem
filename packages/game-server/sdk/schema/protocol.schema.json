@@ -3072,6 +3072,34 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 122.1c: a destroy by an effect removes one instead, and damage\nto the permanent is prevented and removes one.",
+            "properties": {
+              "counter": {
+                "const": "shield",
+                "type": "string"
+              }
+            },
+            "required": [
+              "counter"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 122.1h: the permanent goes to exile instead of a graveyard.",
+            "properties": {
+              "counter": {
+                "const": "finality",
+                "type": "string"
+              }
+            },
+            "required": [
+              "counter"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "properties": {
               "counter": {
                 "const": "named",
@@ -7570,6 +7598,16 @@
             "type": "string"
           },
           {
+            "const": "shield_counters_v1",
+            "description": "CR 122.1c: shield counters replace a destroy and prevent damage.",
+            "type": "string"
+          },
+          {
+            "const": "finality_counters_v1",
+            "description": "CR 122.1h: finality counters exile instead of a graveyard.",
+            "type": "string"
+          },
+          {
             "const": "named_counters_v1",
             "description": "CR 122.1: counters without rules meaning, read by their cards.",
             "type": "string"
@@ -9677,6 +9715,34 @@
             "properties": {
               "counter": {
                 "const": "time",
+                "type": "string"
+              }
+            },
+            "required": [
+              "counter"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 122.1c: a destroy by an effect removes one instead, and damage\nto the permanent is prevented and removes one.",
+            "properties": {
+              "counter": {
+                "const": "shield",
+                "type": "string"
+              }
+            },
+            "required": [
+              "counter"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 122.1h: the permanent goes to exile instead of a graveyard.",
+            "properties": {
+              "counter": {
+                "const": "finality",
                 "type": "string"
               }
             },
@@ -21461,6 +21527,34 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 122.1c: a destroy by an effect removes one instead, and damage\nto the permanent is prevented and removes one.",
+            "properties": {
+              "counter": {
+                "const": "shield",
+                "type": "string"
+              }
+            },
+            "required": [
+              "counter"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 122.1h: the permanent goes to exile instead of a graveyard.",
+            "properties": {
+              "counter": {
+                "const": "finality",
+                "type": "string"
+              }
+            },
+            "required": [
+              "counter"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "properties": {
               "counter": {
                 "const": "named",
@@ -28952,6 +29046,34 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 122.1c: a destroy by an effect removes one instead, and damage\nto the permanent is prevented and removes one.",
+            "properties": {
+              "counter": {
+                "const": "shield",
+                "type": "string"
+              }
+            },
+            "required": [
+              "counter"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 122.1h: the permanent goes to exile instead of a graveyard.",
+            "properties": {
+              "counter": {
+                "const": "finality",
+                "type": "string"
+              }
+            },
+            "required": [
+              "counter"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "properties": {
               "counter": {
                 "const": "named",
@@ -29126,15 +29248,24 @@
         "type": "string"
       },
       "DamageEffectKind": {
-        "enum": [
-          "prevent_damage",
-          "modify_damage",
-          "redirect_damage",
-          "protection_from_each_color",
-          "protection_from_everything",
-          "protection_from_color"
-        ],
-        "type": "string"
+        "oneOf": [
+          {
+            "enum": [
+              "prevent_damage",
+              "modify_damage",
+              "redirect_damage",
+              "protection_from_each_color",
+              "protection_from_everything",
+              "protection_from_color"
+            ],
+            "type": "string"
+          },
+          {
+            "const": "shield_counter",
+            "description": "CR 122.1c: a shield counter's prevention effect.",
+            "type": "string"
+          }
+        ]
       },
       "DamageEvent": {
         "additionalProperties": false,
@@ -37208,6 +37339,24 @@
               "kind",
               "destination",
               "grants_play"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 616.1: the effect, a regeneration shield or a shield counter's\n(CR 122.1c), that replaces the affected permanent's destruction.",
+            "properties": {
+              "effect": {
+                "type": "string"
+              },
+              "kind": {
+                "const": "destroy",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "effect"
             ],
             "type": "object"
           }
@@ -49308,6 +49457,34 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 122.1c: a destroy by an effect removes one instead, and damage\nto the permanent is prevented and removes one.",
+            "properties": {
+              "counter": {
+                "const": "shield",
+                "type": "string"
+              }
+            },
+            "required": [
+              "counter"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 122.1h: the permanent goes to exile instead of a graveyard.",
+            "properties": {
+              "counter": {
+                "const": "finality",
+                "type": "string"
+              }
+            },
+            "required": [
+              "counter"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "properties": {
               "counter": {
                 "const": "named",
@@ -49482,15 +49659,24 @@
         "type": "string"
       },
       "DamageEffectKind": {
-        "enum": [
-          "prevent_damage",
-          "modify_damage",
-          "redirect_damage",
-          "protection_from_each_color",
-          "protection_from_everything",
-          "protection_from_color"
-        ],
-        "type": "string"
+        "oneOf": [
+          {
+            "enum": [
+              "prevent_damage",
+              "modify_damage",
+              "redirect_damage",
+              "protection_from_each_color",
+              "protection_from_everything",
+              "protection_from_color"
+            ],
+            "type": "string"
+          },
+          {
+            "const": "shield_counter",
+            "description": "CR 122.1c: a shield counter's prevention effect.",
+            "type": "string"
+          }
+        ]
       },
       "DamageEvent": {
         "additionalProperties": false,
@@ -57652,6 +57838,24 @@
               "kind",
               "destination",
               "grants_play"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 616.1: the effect, a regeneration shield or a shield counter's\n(CR 122.1c), that replaces the affected permanent's destruction.",
+            "properties": {
+              "effect": {
+                "type": "string"
+              },
+              "kind": {
+                "const": "destroy",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "effect"
             ],
             "type": "object"
           }

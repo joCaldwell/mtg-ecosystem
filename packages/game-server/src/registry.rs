@@ -8,7 +8,7 @@
 //! Rotation/revocation require this lock; hot rotation while serving is absent.
 use crate::auth::{CredentialHashes, IssuedCapabilities};
 use crate::file_lock::FileLock;
-use mtg_contracts::{Catalog, canonical, digest};
+use mtg_contracts::{Catalog, canonical, digest, sha256};
 use mtg_core::{MatchConfig, Prepared};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -308,16 +308,20 @@ fn validate_metadata(
     metadata: &RegistryMetadata,
     id: &str,
     catalog: &Catalog,
+    catalog_text: &str,
     config: &MatchConfig,
 ) -> Result<(), String> {
     hosted_profile(config)?;
     let prepared = Prepared::admit_pod(catalog.clone(), config.clone())
         .map_err(|e| format!("registry match admission: {e:?}"))?;
+    if sha256(catalog_text.as_bytes()) != prepared.catalog_digest() {
+        return Err("private catalog bytes are not canonical".into());
+    }
     if metadata.registry_version != VERSION
         || metadata.match_id != id
         || metadata.engine_build_id != crate::ENGINE_BUILD.id
         || metadata.server_build_id != *crate::SERVER_BUILD_ID
-        || metadata.catalog_sha256 != digest(catalog)?
+        || metadata.catalog_sha256 != prepared.catalog_digest()
         || metadata.config_sha256 != digest(config)?
         || metadata.rules_sha256 != catalog.rules_sha256
         || metadata.commander_policy_sha256 != mtg_core::policy_digest(&config.profile)?
@@ -472,14 +476,11 @@ impl MatchRegistry {
             let catalog_text = read_private(&directory.join("catalog.json"), self.owner_uid)?;
             let catalog: Catalog = mtg_contracts::strict_read(&catalog_text)?;
             catalog.validate()?;
-            if canonical(&catalog)? != catalog_text {
-                return Err("private catalog bytes are not canonical".into());
-            }
             let config: MatchConfig = crate::codec::exact(&read_private(
                 &directory.join("config.json"),
                 self.owner_uid,
             )?)?;
-            validate_metadata(&metadata, &id, &catalog, &config)?;
+            validate_metadata(&metadata, &id, &catalog, &catalog_text, &config)?;
             let credentials: CredentialFile = crate::codec::exact(&read_private(
                 &directory.join("credentials.json"),
                 self.owner_uid,
@@ -733,8 +734,8 @@ impl MatchRegistry {
             match_id: id.into(),
             engine_build_id: crate::ENGINE_BUILD.id.into(),
             server_build_id: crate::SERVER_BUILD_ID.to_string(),
-            catalog_sha256: digest(catalog)?,
-            config_sha256: digest(config)?,
+            catalog_sha256: prepared.catalog_digest().into(),
+            config_sha256: sha256(config_body.as_bytes()),
             rules_sha256: catalog.rules_sha256.clone(),
             commander_policy_sha256: mtg_core::policy_digest(&config.profile)?,
             profile_sha256: prepared.profile_digest().into(),

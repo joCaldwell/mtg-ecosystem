@@ -9,7 +9,7 @@ test.use({ trace: 'off', screenshot: 'off', video: 'off' });
 const catalog = JSON.parse(readFileSync(new URL('../../../game-engine/tests/fixtures/expected-match-ir.json', import.meta.url), 'utf8'));
 const deck = { commanders: [catalog.definitions[0].oracle_id], cards: [{ oracle_id: catalog.definitions[0].oracle_id, count: 99 }] };
 const identity = { protocol_version: 2, match_id: opening.resume.match_id, engine_build_id: opening.resume.engine_build_id, server_build_id: opening.resume.server_build_id, catalog_sha256: opening.resume.catalog_sha256 };
-async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produce' | 'board' | 'land' | 'number' | 'priority' | 'trigger' | 'glow' | 'attack' | 'block' | 'search' | 'type', options: { step?: string; aimed?: boolean; late?: boolean; floating?: boolean; equivalent?: boolean; refuse?: boolean } = {}) {
+async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produce' | 'board' | 'land' | 'number' | 'priority' | 'trigger' | 'glow' | 'attack' | 'block' | 'search' | 'type', options: { step?: string; aimed?: boolean; late?: boolean; floating?: boolean; equivalent?: boolean; refuse?: boolean; unchecked?: boolean } = {}) {
   let read = structuredClone(opening.resume) as SeatResume;
   if (read.state.status !== 'available') throw Error('fixture');
   const hand = read.state.observation.view.objects.filter(object => object.zone.zone === 'hand' && object.owner === 0);
@@ -143,6 +143,7 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
         ...(!answered && request.reason.reason === 'priority' && { open: { token, verdict: why ? { verdict: 'pass', why, floating: !!options.floating } : { verdict: 'stop', why: { kind: 'stop' } } } }) } } }); return;
     }
     if (path.endsWith('/draft-check') && incoming.method() === 'POST') {
+      if (options.unchecked) return;
       const { expected_revision: revision, token, draft } = incoming.postDataJSON();
       const admissible = mode !== 'attack' || JSON.stringify(draft.picks) !== '[[3],[]]';
       await route.fulfill({ json: { protocol_version: 2, revision, token, admissible, gates_met: [] } }); return;
@@ -264,12 +265,10 @@ test('paying from stacked lands, a dual and a Talisman holds every land in place
   await page.getByRole('button', { name: 'Cancel cast', exact: true }).click();
   await expect.poll(() => proof.commands).toEqual([{ answer: 'cancel' }]);
 });
-test('a stop cannot discard floating mana, and dismissing returns priority', async ({ page }) => {
+test('passing cannot discard floating mana unasked, and dismissing returns priority', async ({ page }) => {
   const proof = await host(page, 'priority', { floating: true });
-  const updated = page.waitForRequest(r => r.url().endsWith('/autopilot') && r.postDataJSON().stops?.own.includes('precombat_main') === false);
-  await ownSteps(page).getByRole('button', { name: 'Main 1', exact: true }).click();
   const dialog = page.getByRole('dialog');
-  await updated;
+  await page.getByRole('button', { name: 'Pass', exact: true }).click();
   await dialog.getByRole('button', { name: 'Keep priority' }).click();
   expect(proof.commands).toEqual([]);
   await page.getByRole('button', { name: 'Pass', exact: true }).click();
@@ -325,16 +324,16 @@ test('Space on the next priority while the last pass is unanswered is sent when 
   await expect.poll(() => proof.commands.length).toBe(2);
 });
 
-test('turning off the current stop passes once, and without an account nothing is stored', async ({ page }) => {
+test('turning off the current stop leaves this decision open, and without an account nothing is stored', async ({ page }) => {
   const proof = await host(page, 'priority');
   const main = ownSteps(page).getByRole('button', { name: 'Main 1', exact: true });
   await main.click();
   await expect(main).toHaveAttribute('aria-pressed', 'false');
-  await expect.poll(() => proof.passed.length).toBe(1);
   // The standalone table has no product account: stops are per account, so this page keeps them in memory only.
   expect(await page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith('multiverse.game.')))).toEqual([]);
-  await page.waitForTimeout(200);
-  expect(proof.passed.length + proof.commands.length, 'one pass per decision token').toBe(1);
+  await page.waitForTimeout(300);
+  expect(proof.passed.length + proof.commands.length, 'stops govern later steps only').toBe(0);
+  await expect(page.getByRole('button', { name: /^Pass/ }).first()).toBeEnabled();
 });
 test('Settings edits every stop in one dialog: presets, cells and stop rules', async ({ page }) => {
   await host(page, 'priority');
@@ -388,6 +387,13 @@ test('attackers pair by clicking a creature, then the player it attacks', async 
   expect(proof.commands[0]).toEqual({answer:'pick',picks:[[3],[3]]});
 });
 
+test('No attacks needs no draft verdict, and Space declares nothing while the draft is empty', async ({ page }) => {
+  const proof = await host(page, 'attack', { unchecked: true });
+  await expect(page.getByRole('button', { name: 'No attacks', exact: true })).toBeEnabled();
+  await page.getByRole('region', { name: 'Live table', exact: true }).focus();
+  await page.keyboard.press('Space');
+  await expect.poll(() => proof.commands).toEqual([{ answer: 'pick', picks: [[], []] }]);
+});
 test('a blocker with room for more blocks several attackers before confirming', async ({ page }) => {
   const proof = await host(page, 'block');
   await page.getByRole('button', { name: /^Choosable: Block\b/ }).click();

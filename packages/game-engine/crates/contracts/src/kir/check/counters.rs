@@ -386,6 +386,12 @@ pub(crate) fn counter_capabilities(counter: &CounterKind, out: &mut BTreeSet<Cap
         CounterKind::Time => {
             out.insert(Capability::TimeCountersV1);
         }
+        CounterKind::Shield => {
+            out.insert(Capability::ShieldCountersV1);
+        }
+        CounterKind::Finality => {
+            out.insert(Capability::FinalityCountersV1);
+        }
         CounterKind::Named { .. } => {
             out.insert(Capability::NamedCountersV1);
         }
