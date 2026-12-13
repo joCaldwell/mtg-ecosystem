@@ -161,10 +161,10 @@ interface BarFit {
  * disabling rather than removing. Options too wide for the room move, all
  * together, to a tray that opens upward at the bar's width; `trayed` sends
  * them there from open, as for more than three amounts. `find` stays in C
- * before them, so a long list filters in its tray. With `stack`, a bar
- * free to grow taller (the opening hand's, not the band's in play), a
- * room too narrow for L beside C and R, as on a phone, puts L in a row
- * above them, and C and R in rows of their own if they still do not fit. */
+ * before them, so a long list filters in its tray. A prompt wider than
+ * the room L is left wraps, and the bar grows taller. With `stack`, a room
+ * too narrow for L beside C and R, as on a phone, puts L in a row above
+ * them, and C and R in rows of their own if they still do not fit. */
 export function TableDecisionBar({ label, layoutKey, name, progress, prompt, promptTitle, alert, find, options, trayed, commits, busy, stack, trayLabel = 'Choices', className }: {
   label: string;
   layoutKey: string;

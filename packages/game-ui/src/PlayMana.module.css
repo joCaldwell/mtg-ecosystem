@@ -130,9 +130,9 @@ button.slot:hover, button.slot:focus-visible { background: rgb(255 255 255 / .08
 .symbol[data-state='on'] { filter: brightness(1.12) drop-shadow(0 0 3px rgb(255 255 255 / .55)); }
 .symbol[data-state='owed'] { opacity: .42; }
 .symbol[data-state='no'] { opacity: .28; filter: grayscale(1); }
-.text { display: inline-flex; align-items: center; gap: .125rem; }
-.text > [data-before] { margin-inline-start: .25em; }
-.text > [data-after] { margin-inline-end: .25em; }
+/* Inline, so its spaces stay and a long prompt wraps as one run of text. */
+.text { display: inline; }
+.text > .symbol { vertical-align: middle; margin-inline: .0625rem; }
 .chooser {
   --game-mana-size: 1.25rem;
   display: grid;
