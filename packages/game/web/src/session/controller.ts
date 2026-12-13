@@ -36,6 +36,7 @@ export interface SessionEffects<Input> {
   cancellation(): { readonly signal: AbortSignal; abort(): void };
   acquire(binding: ReadBinding, signal: AbortSignal): Promise<null | (() => void)>;
   wait(milliseconds: number, signal: AbortSignal): Promise<void>;
+  httpStatus?(error: unknown): number | undefined;
   classify(error: unknown): FailureKind;
 }
 export type Connection = 'idle' | 'importing' | 'owning' | 'blocked' | 'authenticating' | 'pending' | 'ready' | 'retrying' | 'ended' | FailureKind;
@@ -49,6 +50,7 @@ export interface ReadSnapshot {
   readonly metadata: PresentationArtifact | null;
   readonly metadataMissing: boolean;
   readonly retry: number;
+  readonly httpStatus?: number | undefined;
   readonly failure: FailureKind | null;
 }
 const empty = (): ReadSnapshot => immutable({ command: disabledCommand(), connection: 'idle', binding: null, read: null, trail: [], metadata: null, metadataMissing: false, retry: 0, failure: null });
@@ -230,11 +232,11 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
         } catch (error) {
           if (!this.#current(run)) return;
           const kind = error instanceof SessionFailure ? error.kind : this.#effects.classify(error);
-          if (!['rate-limited', 'unavailable', 'disconnected'].includes(kind)) throw new SessionFailure(kind);
+          if (!['rate-limited', 'unavailable', 'disconnected'].includes(kind)) throw error;
           consecutiveFailures += 1;
           if (kind === 'rate-limited') rateLimitFailures += 1;
           const attempt = Math.max(consecutiveFailures, kind === 'rate-limited' ? rateLimitFailures : 0);
-          if (attempt > 4) throw new SessionFailure(kind);
+          if (attempt > 4) throw error;
           this.#update({ connection: 'retrying', retry: attempt, failure: kind });
           const hint = kind === 'rate-limited' ? transport.retryAfter?.() ?? 0 : 0;
           const cooldown = Number.isFinite(hint) ? Math.min(MAX_READ_RETRY_MS, Math.max(0, hint)) : 0;
@@ -251,7 +253,7 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
       if (this.#current(run)) {
         const kind = error instanceof SessionFailure ? error.kind : this.#effects.classify(error);
         const clear = ['unauthorized', 'incompatible', 'invalid-file'].includes(kind);
-        this.#update({ connection: kind, failure: kind, ...(clear ? { read: null, trail: [], metadata: null } : {}) });
+        this.#update({ connection: kind, failure: kind, httpStatus: this.#effects.httpStatus?.(error), ...(clear ? { read: null, trail: [], metadata: null } : {}) });
       }
     } finally { this.#finish(run); }
   };

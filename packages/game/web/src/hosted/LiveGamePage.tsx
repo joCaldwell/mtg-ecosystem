@@ -2,7 +2,7 @@ import { GameSession } from "../app/session.ts";
 import type { GameOpening, GameOpeningReads, GameRecord } from "../../../shared/contracts.ts";
 import type { GameBrowserHost } from "./host.ts";
 import { useEffect, useRef, useState } from "react";
-import { admissionMessage, refusalMessage } from "./admission.ts";
+import { refusalMessage, resumeMessage } from "./admission.ts";
 import styles from "./LiveGamePage.module.css";
 
 type Grant = { gameId: string; attempt: number; file?: File; opening?: GameOpeningReads; error?: string };
@@ -14,7 +14,13 @@ function savedStatus(game: GameRecord): string {
   if (game.pause === "human_timeout") return "The game stopped after the human decision time limit.";
   if (game.pause === "lifetime_exceeded") return "The game stopped after the game time limit.";
   if (game.pause === "owner_ended") return "You ended this game.";
-  if (game.state === "paused" && game.pause === "native_unavailable" && game.absent_since != null) return "Waiting for its server.";
+  if (game.pause === "owner_paused") return "You paused games on this server.";
+  if (game.pause === "consumer_failed") return "An automated opponent stopped running.";
+  if (game.pause === "identity_mismatch") return "The server’s game data didn’t match the saved table.";
+  if (game.pause === "native_unavailable") {
+    if (game.state === "interrupted") return "The server hosting this game is no longer available.";
+    return game.absent_since != null ? "Lost contact with the game server. Waiting for it to reconnect." : "The server couldn’t keep this game running.";
+  }
   return "";
 }
 /** The table bar's word for a game that is not live. */
@@ -113,7 +119,7 @@ export function LiveGamePage({ gameId, host }: { gameId: string; host: GameBrows
         setResuming(null); retry(); return;
       }
       if (result.game) setSaved({ gameId, attempt, game: result.game });
-      setResuming({ busy: false, error: admissionMessage(result.admission) });
+      setResuming({ busy: false, error: resumeMessage(result) });
     } catch (error) { setResuming({ busy: false, error: refusalMessage(error) ?? "Couldn't reach your game. Check your connection and try again." }); }
   }
   async function end() {
@@ -138,7 +144,7 @@ export function LiveGamePage({ gameId, host }: { gameId: string; host: GameBrows
     {record?.error && (!denied || current?.file || inactive) && <div className={styles.notice}>
       <ErrorPanel title={denied ? "This game is no longer available" : "Lost touch with this game"}>{denied ? "It may have been removed from your account." : "Trying again every few seconds."}</ErrorPanel>
     </div>}
-    {current?.file ? <div className={styles.workspace}><GameSession gameId={gameId} bootstrapFile={current.file} {...(current.opening ? { opening: current.opening } : {})} headingLevel={2} stopped={denied ? "Unavailable" : inactive ? stoppedLabel(game) : undefined}
+    {current?.file ? <div className={styles.workspace}><GameSession retryAction={<Button onClick={retry}>Try again</Button>} gameId={gameId} bootstrapFile={current.file} {...(current.opening ? { opening: current.opening } : {})} headingLevel={2} stopped={denied ? "Unavailable" : inactive ? stoppedLabel(game) : undefined}
       {...(host.requestFetch ? { requestFetch: host.requestFetch } : {})} {...(host.cardImages ? { cardImages: host.cardImages } : {})} {...(host.tokenPrintings ? { tokenPrintings: host.tokenPrintings } : {})} {...(host.account ? { account: host.account } : {})} back={back} /></div>
       : inactive ? null
       : <div className={styles.notice}>
