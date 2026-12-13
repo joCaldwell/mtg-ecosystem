@@ -44,7 +44,7 @@ export interface GameBrowserHost {
     /** Error form B: a neutral panel, for a page or section that cannot work. */
     ErrorPanel: ComponentType<{ title: ReactNode; children?: ReactNode; action?: ReactNode; onRetry?(): void }>;
     /** Error form C: a failed button press, as an error toast with its fix. */
-    useErrorToast(): (message: ReactNode, action?: { label: string; onAction(): void }) => void;
+    useErrorToast(durationMs?: number): (message: ReactNode, action?: { label: string; onAction(): void }) => void;
     Loading: ComponentType;
     ConfirmDialog: ComponentType<{ title: ReactNode; children: ReactNode; confirmLabel: string; tone?: "danger"; busy?: boolean; onConfirm(): void; onClose(): void }>;
   };
