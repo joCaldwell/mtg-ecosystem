@@ -56,20 +56,71 @@ export function TableActionFind({ label, value, count, onChange }: {
 
 /** One button of the row: `quiet` (Mulligan), `go` (Keep, the felt's own
  * green, never the accent) or `plain` (a menu that leads the row). `keys`
- * names the key that performs it, such as Space. */
-export function TableAction({ tone = 'quiet', keys, badge, className, children, ...props }: ComponentPropsWithoutRef<'button'> & {
+ * names the key that performs it, such as Space. `busy`: its answer is on
+ * the way; a spinner covers the label in place, at the same width. */
+export function TableAction({ tone = 'quiet', keys, badge, busy, className, children, ...props }: ComponentPropsWithoutRef<'button'> & {
   tone?: 'quiet' | 'go' | 'plain' | undefined;
   keys?: readonly string[] | undefined;
   /** A mark inside the button, such as its place in an order; null keeps
    * the mark's room empty so the button never changes width. */
   badge?: ReactNode | undefined;
+  busy?: boolean | undefined;
   ref?: ButtonRef;
 }) {
-  return <button type="button" className={`${styles.action} ${className ?? ''}`} data-tone={tone}
+  return <button type="button" className={`${styles.action} ${className ?? ''}`} data-tone={tone} data-busy={busy || undefined} aria-busy={busy || undefined}
     aria-keyshortcuts={keys?.length ? keys.join(' ') : undefined} {...props}>
     {children}{badge !== undefined && <span className={styles.badge} data-empty={badge === null || undefined}>{badge}</span>}
     {keys && keys.length > 0 && <TableKeys keys={keys} className={styles.keys} />}
   </button>;
+}
+
+/** An exact amount from `min` to `max` (null: no bound) as −, the number
+ * and +: typing keeps the last amount in range, never an error, and the
+ * arrow keys step. `up`/`down` false holds a step back, such as + once
+ * nothing is left to assign. Its width follows `max`'s digits, so it never
+ * changes as the amount does. `children` names it beside its `media`. */
+export function TableActionStepper({ label, media, value, min, max, up = true, down = true, disabled, onChange, children }: {
+  label: string;
+  media?: ReactNode;
+  value: string;
+  min: string;
+  max: string | null;
+  up?: boolean | undefined;
+  down?: boolean | undefined;
+  disabled?: boolean | undefined;
+  onChange: (value: string) => void;
+  children?: ReactNode;
+}) {
+  const [text, setText] = useState<string | null>(null);
+  const low = BigInt(min), high = max === null ? null : BigInt(max), now = BigInt(value || min);
+  const clamp = (n: bigint) => String(high !== null && n > high ? high : n < low ? low : n);
+  const less = !disabled && down && now > low, more = !disabled && up && (high === null || now < high);
+  const step = (by: 1n | -1n) => { setText(null); if (by > 0 ? more : less) onChange(clamp(now + by)); };
+  const digits = Math.min(Math.max(max?.length ?? 3, 2), 6);
+  return <span className={styles.stepper} role="group" aria-label={label}>
+    {media}{children !== undefined && <span className={styles.stepLabel}>{children}</span>}
+    <button type="button" aria-label={`Less: ${label}`} disabled={!less} onClick={() => step(-1n)}>−</button>
+    <input inputMode="numeric" aria-label={label} disabled={disabled} value={text ?? value} style={{ inlineSize: `calc(${digits}ch + 12px)` }}
+      onChange={(e) => {
+        const typed = e.target.value.replace(/\D/g, '').replace(/^0+(?=\d)/, '');
+        setText(typed);
+        if (!typed) return;
+        const n = BigInt(typed);
+        // In range, the field shows the value its owner kept, which may cap it lower.
+        if (n >= low) { onChange(clamp(n)); setText(null); }
+      }}
+      onBlur={() => setText(null)}
+      onKeyDown={(e) => {
+        if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); step(e.key === 'ArrowUp' ? 1n : -1n); }
+      }} />
+    <button type="button" aria-label={`More: ${label}`} disabled={!more} onClick={() => step(1n)}>+</button>
+  </span>;
+}
+
+/** A heading among the options, such as an opponent's seat or a source's
+ * share: inline in the bar, a full-width section heading in its tray. */
+export function TableActionHeading({ children }: { children: ReactNode }) {
+  return <span className={styles.heading}>{children}</span>;
 }
 
 /** The box a decision bar may fill: the table's prompt row, else its parent. */
@@ -97,8 +148,10 @@ interface BarFit {
  * decision opens (`layoutKey`), so pressed states, badges and progress
  * never move a button; callers keep every button from open to close,
  * disabling rather than removing. Options too wide for the room move, all
- * together, to a tray that opens upward at the bar's width. */
-export function TableDecisionBar({ label, layoutKey, name, progress, prompt, promptTitle, alert, options, commits, busy, trayLabel = 'Choices', className }: {
+ * together, to a tray that opens upward at the bar's width; `trayed` sends
+ * them there from open, as for more than three amounts. `find` stays in C
+ * before them, so a long list filters in its tray. */
+export function TableDecisionBar({ label, layoutKey, name, progress, prompt, promptTitle, alert, find, options, trayed, commits, busy, trayLabel = 'Choices', className }: {
   label: string;
   layoutKey: string;
   name?: ReactNode;
@@ -107,7 +160,9 @@ export function TableDecisionBar({ label, layoutKey, name, progress, prompt, pro
   /** The prompt in full, on hover. */
   promptTitle?: string | null | undefined;
   alert?: string | null | undefined;
+  find?: ReactNode;
   options?: ReactNode;
+  trayed?: boolean | undefined;
   commits?: ReactNode;
   busy?: boolean | undefined;
   trayLabel?: string | undefined;
@@ -122,12 +177,13 @@ export function TableDecisionBar({ label, layoutKey, name, progress, prompt, pro
     if (!probing || !element) return;
     const zone = (z: string) => element.querySelector<HTMLElement>(`[data-zone="${z}"]`)?.getBoundingClientRect().width ?? 0;
     const room = roomOf(element)?.clientWidth || Infinity;
-    const l = zone('l'), c = zone('c'), r = zone('r'), toggle = zone('toggle');
+    const l = zone('l'), c = zone('c'), r = zone('r'), found = zone('find');
+    const toggle = zone('toggle') + (found ? found + 8 : 0);
     const chrome = element.getBoundingClientRect().width - l - c - r;
     // L takes 200–380 px; with no options it may take what R leaves.
     const most = Math.max(200, room - chrome - r - (c ? Math.min(c, toggle) : 0));
     const wl = Math.min(Math.max(l, 200), c ? Math.min(380, most) : most);
-    const tray = c > 0 && chrome + wl + c + r > room;
+    const tray = c > 0 && (!!trayed || chrome + wl + c + r > room);
     const wc = tray ? toggle : c;
     setFit({ key: layoutKey, room, width: Math.min(room, chrome + wl + wc + r), l: wl, c: wc, r, tray });
     setOpen(layoutKey);
@@ -151,7 +207,8 @@ export function TableDecisionBar({ label, layoutKey, name, progress, prompt, pro
       <span className={styles.prompt} data-alert={alert ? '' : undefined} title={alert ?? promptTitle ?? undefined}
         role={alert ? 'alert' : undefined}>{alert ?? prompt}</span>
     </div>
-    <div className={styles.zc} data-zone="c" data-empty={!options || undefined}>
+    <div className={styles.zc} data-zone="c" data-empty={!options && !find || undefined}>
+      {find && <span className={styles.findSlot} data-zone="find">{find}</span>}
       {tray ? <TableAction aria-expanded={trayOpen} onClick={() => setOpen(trayOpen ? null : layoutKey)}>
         <svg viewBox="0 0 16 16" aria-hidden="true"><path d={trayOpen ? 'm4 6 4 4 4-4' : 'm4 10 4-4 4 4'} /></svg>{trayLabel}
       </TableAction> : options}

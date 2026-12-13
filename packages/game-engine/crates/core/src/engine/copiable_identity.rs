@@ -880,7 +880,7 @@ fn copiable_definition(
 /// text compares the exact Oracle name: printings with another printed or
 /// flavour name are the same Oracle card (CR 201.3, 201.6).
 /// - CR 708.2a: a face-down object has no name. CR 406.3a, 702.75a: neither
-///   has a card exiled face down by hideaway.
+///   has a card exiled face down.
 /// - CR 709.3b, 709.4a: a split card has both halves' names except on the
 ///   stack, where it has the cast half's. A fused spell would have both
 ///   names, but the compiler rejects Fuse. Rooms (CR 709.5)

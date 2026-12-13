@@ -2029,13 +2029,13 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
         for Instruction::Kernel { node, .. } in &program.instructions {
             kir::visit_verbs(node, &mut |verb| match verb {
                 kir::Verb::Move {
-                    to: kir::Destination::ExileLinkedToSource,
+                    to: kir::Destination::ExileLinkedToSource { .. },
                     ..
                 }
                 | kir::Verb::Search {
                     search:
                         kir::SearchSpec {
-                            to: kir::Destination::ExileLinkedToSource,
+                            to: kir::Destination::ExileLinkedToSource { .. },
                             ..
                         },
                     ..
@@ -2046,6 +2046,10 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
                     ..
                 }
                 | kir::Verb::CopyCard {
+                    what: kir::SetExpr::LinkedExile {},
+                    ..
+                }
+                | kir::Verb::Play {
                     what: kir::SetExpr::LinkedExile {},
                     ..
                 } => linked_reads += 1,

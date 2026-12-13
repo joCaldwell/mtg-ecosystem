@@ -2,7 +2,7 @@ import type { AdviceRequest, AutopilotAsk } from '../decisions/payment.ts';
 import type { AutopilotResult, DraftCheckRequest, DraftCheckResponse, Observation, PaymentAdviceResponse, SeatResume, ResolvedPage } from '@multiverse/game-server-sdk';
 import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
 import type { ExternalStore } from './contracts.ts';
-import { CommandLifecycle, disabledCommand, journalBinding, type CommandContext, type CommandEffects, type CommandSnapshot, type DecisionIntent } from './command.ts';
+import { CommandLifecycle, disabledCommand, journalBinding, type CommandContext, type CommandEffects, type CommandSnapshot, type ConcedeIntent, type DecisionIntent } from './command.ts';
 import { extendTrail, immutable, resumeRead, streamRead, SessionFailure, type FailureKind, type ReadBinding, type TrailStep } from './read-state.ts';
 import { MAX_READ_RETRY_MS } from './retry.ts';
 
@@ -36,6 +36,7 @@ export interface SessionEffects<Input> {
   cancellation(): { readonly signal: AbortSignal; abort(): void };
   acquire(binding: ReadBinding, signal: AbortSignal): Promise<null | (() => void)>;
   wait(milliseconds: number, signal: AbortSignal): Promise<void>;
+  httpStatus?(error: unknown): number | undefined;
   classify(error: unknown): FailureKind;
 }
 export type Connection = 'idle' | 'importing' | 'owning' | 'blocked' | 'authenticating' | 'pending' | 'ready' | 'retrying' | 'ended' | FailureKind;
@@ -49,6 +50,7 @@ export interface ReadSnapshot {
   readonly metadata: PresentationArtifact | null;
   readonly metadataMissing: boolean;
   readonly retry: number;
+  readonly httpStatus?: number | undefined;
   readonly failure: FailureKind | null;
 }
 const empty = (): ReadSnapshot => immutable({ command: disabledCommand(), connection: 'idle', binding: null, read: null, trail: [], metadata: null, metadataMissing: false, retry: 0, failure: null });
@@ -116,6 +118,18 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
     return run.transport.autopilot(request, signal ? AbortSignal.any([signal, run.cancel.signal]) : run.cancel.signal);
   };
   submitIntent = async (intent: DecisionIntent): Promise<void> => { await this.#run?.commands?.submitIntent(intent); };
+  /** The read a concession would answer, while the seat may concede: a live
+   * game with no command on its way; null otherwise. */
+  concedeAt = (): string | null => {
+    const run = this.#run, snapshot = this.#snapshot;
+    return run && this.#current(run) && run.commands && snapshot.command.phase === 'ready' && snapshot.connection === 'ready'
+      && snapshot.read && !snapshot.read.outcome ? snapshot.read.next : null;
+  };
+  /** Concedes the game at `revision` (CR 104.3a), on the player's confirmation only. */
+  concede = async (revision: string): Promise<void> => {
+    const intent: ConcedeIntent = { kind: 'concede', source: 'human', revision };
+    await this.#run?.commands?.submitIntent(intent);
+  };
   retryCommand = async (): Promise<void> => { await this.#run?.commands?.reconcile(true); };
   cancelQueuedCommand = async (): Promise<void> => { await this.#run?.commands?.cancelQueued(); };
   stop = (): void => { this.#joinIntent++; if (this.#run) this.#finish(this.#run); this.#publish(empty()); };
@@ -218,11 +232,11 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
         } catch (error) {
           if (!this.#current(run)) return;
           const kind = error instanceof SessionFailure ? error.kind : this.#effects.classify(error);
-          if (!['rate-limited', 'unavailable', 'disconnected'].includes(kind)) throw new SessionFailure(kind);
+          if (!['rate-limited', 'unavailable', 'disconnected'].includes(kind)) throw error;
           consecutiveFailures += 1;
           if (kind === 'rate-limited') rateLimitFailures += 1;
           const attempt = Math.max(consecutiveFailures, kind === 'rate-limited' ? rateLimitFailures : 0);
-          if (attempt > 4) throw new SessionFailure(kind);
+          if (attempt > 4) throw error;
           this.#update({ connection: 'retrying', retry: attempt, failure: kind });
           const hint = kind === 'rate-limited' ? transport.retryAfter?.() ?? 0 : 0;
           const cooldown = Number.isFinite(hint) ? Math.min(MAX_READ_RETRY_MS, Math.max(0, hint)) : 0;
@@ -239,7 +253,7 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
       if (this.#current(run)) {
         const kind = error instanceof SessionFailure ? error.kind : this.#effects.classify(error);
         const clear = ['unauthorized', 'incompatible', 'invalid-file'].includes(kind);
-        this.#update({ connection: kind, failure: kind, ...(clear ? { read: null, trail: [], metadata: null } : {}) });
+        this.#update({ connection: kind, failure: kind, httpStatus: this.#effects.httpStatus?.(error), ...(clear ? { read: null, trail: [], metadata: null } : {}) });
       }
     } finally { this.#finish(run); }
   };
