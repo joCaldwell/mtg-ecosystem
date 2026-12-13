@@ -120,14 +120,19 @@ impl PendingInput {
             })
             .collect()
     }
-    pub(in crate::engine) fn hybrid_colors(&self) -> Result<Vec<HybridPayment>, String> {
-        self.rows()?
+    /// The per-symbol choice announcing the picked outcome of `symbols`.
+    pub(in crate::engine) fn hybrid_colors(
+        &self,
+        symbols: &[ColorHybridSymbol],
+    ) -> Result<Vec<HybridPayment>, String> {
+        let Candidate::CostOutcome { cost, life } = self.one()? else {
+            return Err("expected a cost outcome".into());
+        };
+        mtg_contracts::hybrid_outcomes(symbols)?
             .into_iter()
-            .map(|c| match c {
-                Candidate::HybridPayment { payment } => Ok(*payment),
-                _ => Err("expected hybrid payment".into()),
-            })
-            .collect()
+            .find(|outcome| outcome.cost == *cost && outcome.life == *life)
+            .map(|outcome| outcome.payments)
+            .ok_or_else(|| "unknown cost outcome".into())
     }
     pub(in crate::engine) fn additional_costs(&self) -> Result<Vec<String>, String> {
         self.rows()?
@@ -210,6 +215,7 @@ fn validate_pending(txn: &RulesTxn, pending: &PendingInput) -> Result<(), String
         .frame_decision()?
         .ok_or("no decision for pending answer")?;
     current.cancel = txn.cancellable()?;
+    current.back = txn.backable()?;
     if current.player != pending.player || pending.player != pending.decision.player {
         return Err("pending decision chooser changed".into());
     }
@@ -312,6 +318,21 @@ fn validate_pending(txn: &RulesTxn, pending: &PendingInput) -> Result<(), String
         (Shape::Order { .. }, Shape::Order { .. }, Answer::Order { order }) => Answer::Order {
             order: order.iter().copied().map(index).collect::<Result<_, _>>()?,
         },
+        (
+            Shape::Pay { .. },
+            Shape::Pay { .. },
+            Answer::Pay {
+                pay: PayAnswer::Tap { picks },
+            },
+        ) => {
+            let mut picks = picks.clone();
+            for pick in &mut picks {
+                pick.candidate = index(pick.candidate)?;
+            }
+            Answer::Pay {
+                pay: PayAnswer::Tap { picks },
+            }
+        }
         (
             Shape::Pay { .. },
             Shape::Pay { .. },

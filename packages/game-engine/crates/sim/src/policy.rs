@@ -502,16 +502,20 @@ impl Strategy<'_> {
             (Reason::OptionalEffect, _)
                 if d.candidates
                     .iter()
-                    .any(|c| matches!(c, Candidate::HybridPayment { .. })) =>
+                    .any(|c| matches!(c, Candidate::CostOutcome { .. })) =>
             {
                 let payable = game.and_then(|game| {
                     [false, true].into_iter().find_map(|allow_sacrifice| {
                         d.candidates.iter().find_map(|candidate| {
-                            let Candidate::HybridPayment { payment } = candidate else {
+                            let Candidate::CostOutcome { cost, .. } = candidate else {
                                 return None;
                             };
+                            let [color] = cost.colored[..] else {
+                                return None;
+                            };
+                            let payment = mtg_contracts::HybridPayment::Mana(color);
                             let cost = game
-                                .quote_resolution_hybrid_payment(v.viewer, *payment)
+                                .quote_resolution_hybrid_payment(v.viewer, payment)
                                 .ok()?;
                             mana_policy::plan_quotes(
                                 self.catalog,
@@ -1229,37 +1233,20 @@ impl Strategy<'_> {
             }
             (Reason::ManaCostChoices, Shape::Pick { slots, .. }) => {
                 let mut choices = std::mem::take(&mut self.memory.hybrid_choices);
-                if choices.len() != slots.len() && v.stack.is_empty() {
+                let slot = slots.first().ok_or("missing hybrid slot")?;
+                if choices.is_empty() && v.stack.is_empty() {
                     // A resumed declaration may have no remembered quote.
-                    // Use the offered mana alternatives. The following Pay
-                    // decision provides the complete locked mana amount.
+                    // The first outcome pays each symbol's first (mana)
+                    // half; the following Pay decision provides the
+                    // complete locked mana amount.
                     self.memory.taxed_declaration = Some(declaration);
+                    let first = slot.allowed.first().ok_or("missing hybrid outcome")?;
                     return Ok(Answer::Pick {
-                        picks: slots
-                            .iter()
-                            .map(|slot| {
-                                slot.allowed
-                                    .iter()
-                                    .copied()
-                                    .find(|i| {
-                                        matches!(
-                                            d.candidates[*i as usize],
-                                            Candidate::HybridPayment {
-                                                payment: mtg_contracts::HybridPayment::Mana(_)
-                                            }
-                                        )
-                                    })
-                                    .map(|i| vec![i])
-                                    .ok_or("missing hybrid mana alternative")
-                            })
-                            .collect::<Result<_, _>>()?,
+                        picks: vec![vec![*first]],
                     });
                 }
-                if choices.len() != slots.len() {
+                if choices.is_empty() {
                     let (definition, _) = self.top_program(v).ok_or("missing public spell")?;
-                    if definition.characteristics.hybrid_mana.len() != slots.len() {
-                        return Err("unplanned hybrid announcement".into());
-                    }
 
                     let printed = &definition.characteristics.mana_cost;
                     let hybrid = &definition.characteristics.hybrid_mana;
@@ -1298,17 +1285,18 @@ impl Strategy<'_> {
                     choices = planned;
                     self.memory.mana_plan = plan;
                 }
+                let outcome = mtg_contracts::HybridOutcome::of(choices);
+                let pick = slot
+                    .allowed
+                    .iter()
+                    .copied()
+                    .find(|i| {
+                        matches!(&d.candidates[*i as usize],
+                            Candidate::CostOutcome { cost, life } if outcome.announces(cost, life))
+                    })
+                    .ok_or("missing hybrid outcome")?;
                 Answer::Pick {
-                    picks: choices
-                        .into_iter()
-                        .zip(slots)
-                        .map(|(payment, slot)| {
-                            d.index(&Candidate::HybridPayment { payment })
-                                .filter(|i| slot.allowed.contains(i))
-                                .map(|i| vec![i])
-                                .ok_or("missing hybrid choice")
-                        })
-                        .collect::<Result<_, _>>()?,
+                    picks: vec![vec![pick]],
                 }
             }
             (Reason::ManaAbility { .. }, Shape::Pick { slots, .. }) => {

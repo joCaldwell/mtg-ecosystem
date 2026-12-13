@@ -750,16 +750,12 @@ fn run_cmd(g: &mut Game, raw: &str) {
         }
         "hyb" => {
             let d = next_checked(g);
-            let picks: Vec<Vec<u32>> = items(rest)
-                .map(|tok| {
-                    let payment = match tok {
-                        "life" | "P" => HybridPayment::PayTwoLife,
-                        "2" => HybridPayment::PayTwoGeneric,
-                        c => HybridPayment::Mana(parse_color(c)),
-                    };
-                    vec![d.index(&Candidate::HybridPayment { payment }).unwrap()]
-                })
-                .collect();
+            let payments = items(rest).map(|tok| match tok {
+                "life" | "P" => HybridPayment::PayTwoLife,
+                "2" => HybridPayment::PayTwoGeneric,
+                c => HybridPayment::Mana(parse_color(c)),
+            });
+            let picks = vec![vec![crate::outcome_at(&d, payments.collect())]];
             g.reply(&d, Answer::Pick { picks });
         }
         // `div T,T,..` divides among targets (CR 601.2d).
