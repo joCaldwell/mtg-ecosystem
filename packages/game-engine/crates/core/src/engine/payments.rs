@@ -551,7 +551,14 @@ fn tap_payment_candidates(
     if !entry.kind.is_spell() {
         return Ok(vec![]);
     }
-    let definition = txn.stack_definition(entry)?;
+    tap_candidates_for(txn, entry.controller, txn.stack_definition(entry)?)
+}
+
+pub(super) fn tap_candidates_for(
+    txn: &RulesTxn,
+    controller: PlayerId,
+    definition: &Definition,
+) -> Result<Vec<(ObjectId, Vec<Color>)>, String> {
     let kind = match (definition.convoke, definition.improvise) {
         (true, false) => CardKind::Creature,
         (false, true) => CardKind::Artifact,
@@ -559,7 +566,7 @@ fn tap_payment_candidates(
     };
     let mut candidates = vec![];
     for object in txn.state.rules.objects.values().filter(|object| {
-        object.present_on_battlefield() && object.controller == entry.controller && !object.tapped
+        object.present_on_battlefield() && object.controller == controller && !object.tapped
     }) {
         let characteristics = txn.derived_characteristics_with_sources(object.id, None)?;
         if characteristics.has_type(kind) {

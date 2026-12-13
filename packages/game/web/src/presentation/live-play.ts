@@ -36,15 +36,23 @@ export type TokenPrintings = ReadonlyMap<string, readonly TokenPrinting[]>;
 const NO_TOKENS: TokenPrintings = new Map();
 const tokenKey = (creator: string, name: string) => `token-printing:${creator}:${name}`;
 
-/** Printed cards by oracle id, plus the one printing of each token name a
- * creator's Related Card Objects list (`VisibleToken.creator_oracle_id`).
- * Two different tokens of one name leave that name out: the token stays
- * bare rather than guess. */
+/** Index each creator's Related Card Objects by the exact names core can
+ * report. TokenRecipe::token_name keeps explicit names. Where the printing
+ * is named for its full subtype line, also index the engine spelling
+ * ("Soldier Token"). Effects can change live subtypes and P/T, and recipe
+ * keywords aren't full rules text, so none can break a tie. */
 export function printedCards(metadata: PresentationArtifact | null, tokens: TokenPrintings = NO_TOKENS): ReadonlyMap<string, Printed> {
   const printed = new Map<string, Printed>(metadata?.cards.map((card) => [card.oracle_id, card]));
   for (const [creator, printings] of tokens) {
     const byName = new Map<string, TokenPrinting | null>();
-    for (const t of printings) byName.set(t.name, byName.has(t.name) && byName.get(t.name)?.oracle_id !== t.oracle_id ? null : t);
+    const index = (name: string, t: TokenPrinting) => {
+      if (!byName.has(name)) byName.set(name, t);
+      else if (byName.get(name)?.oracle_id !== t.oracle_id) byName.set(name, null);
+    };
+    for (const t of printings) {
+      index(t.name, t);
+      if (t.type_line.endsWith(` — ${t.name}`)) index(`${t.name} Token`, t);
+    }
     for (const [name, t] of byName) {
       if (!t) continue;
       printed.set(tokenKey(creator, name), { oracle_id: t.oracle_id, faces: [{ face_index: 0, name: t.name, oracle_text: t.oracle_text,
@@ -177,6 +185,8 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     const exiler = object.exiled_by ? byHandle.get(object.exiled_by) : undefined;
     const linked = exiles.get(object.handle);
     const goaders = object.designations?.goaders.map(name) ?? [];
+    const now = c && (object.zone.zone === 'battlefield' || object.zone.zone === 'stack')
+      ? `Now: ${cardTypes(c).join(' ')}${c.subtypes.length ? ` — ${c.subtypes.join(' ')}` : ''}` : null;
     const facts = [
       object.designations?.monstrous ? 'Monstrous' : null,
       object.designations?.ring_bearer ? RING_BEARER.label : null,
@@ -192,8 +202,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
         const source = printed.get(oracle_id)?.faces.find((f) => f.face_index === (face === 'back' ? 1 : 0));
         return source ? `Gained an activated ability from ${source.name}` : 'Gained an activated ability';
       }),
-      c && (object.zone.zone === 'battlefield' || object.zone.zone === 'stack')
-        ? `Now: ${cardTypes(c).join(' ')}${c.subtypes.length ? ` — ${c.subtypes.join(' ')}` : ''}` : null,
+      now,
       c?.all_creature_types ? 'All creature types' : null,
       object.attached_to ? `Attached to ${faceOf(byHandle.get(object.attached_to), printed, images).name}` : null,
       object.attached_player != null ? `Attached to ${name(object.attached_player)}` : null,
@@ -210,8 +219,11 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     // own. A ready copy the engine offers (attack, {T} ability) still parts
     // through game-ui candidateSplit.
     const { handle: _, tapped: _t, mana_ability_used: _m, entered_this_turn: _e, attack_ready: _a, zone: _z, ...rest } = object;
-    const stackKey = object.zone.zone === 'battlefield' && !object.attached_to && object.attached_player == null && !attached.length && !object.face_down
-      ? JSON.stringify([rest, attack ? attackLabel(attack) : null, blocking.get(object.handle) ?? null, facts.filter((fact) => fact !== ENTERED)]) : null;
+    // A basic land moves optimistically from hand before its new handle
+    // arrives. Its type line is already in rest.characteristics, even in hand.
+    const previewLand = object.zone.zone === 'hand' && c?.basic && c.kind === 'land';
+    const stackKey = (object.zone.zone === 'battlefield' || previewLand) && !object.attached_to && object.attached_player == null && !attached.length && !object.face_down
+      ? JSON.stringify([rest, attack ? attackLabel(attack) : null, blocking.get(object.handle) ?? null, facts.filter((fact) => fact !== ENTERED && fact !== now)]) : null;
     return {
       id: object.handle,
       ...(stackKey ? { stackKey } : {}),
@@ -455,8 +467,8 @@ function counters(object: VisibleObject): PlayBadge[] {
  * object's names: a copy of a spell cast as its card's second part has only
  * that face (CR 707.10, 716.3c). An object core names as a copy of a
  * printed card (`copied_oracle_id`, CR 707.2) is drawn as that card, with the
- * face core names (CR 707.8a); a recipe token as its creator's one printing
- * of its name (`printedCards`); any other token has no image. */
+ * face core names (CR 707.8a); a recipe token as its creator's unique
+ * printing for its engine name (`printedCards`); other tokens stay bare. */
 export function faceOf(object: VisibleObject | undefined, printed: ReadonlyMap<string, Printed>, images: CardImages): PlayFace {
   return facesOf(object, printed, images).face;
 }

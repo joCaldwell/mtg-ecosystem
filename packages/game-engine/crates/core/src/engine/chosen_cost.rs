@@ -7,7 +7,7 @@ use mtg_contracts::kir::{Atom, Pred};
 
 pub(super) mod contribution;
 mod mana;
-pub(super) use mana::{ChosenFunding, FundingVerdict};
+pub(super) use mana::{ChosenFunding, FundingVerdict, mana_ceiling};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

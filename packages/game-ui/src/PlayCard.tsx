@@ -317,7 +317,7 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
     {children}
     {offerList && <span id={offersId} hidden>{offerList}</span>}
     <div className={styles.card} data-play-card="" data-play-id={card.id} data-selected={selected || undefined} data-text={showText || undefined}
-      data-candidate={candidate?.picked ? 'picked' : candidate && !candidate.quiet ? '' : undefined} data-suggested={suggest.length ? '' : undefined}
+      data-quiet={candidate?.quiet || undefined} data-candidate={candidate?.picked ? 'picked' : candidate && !candidate.quiet ? '' : undefined} data-suggested={suggest.length ? '' : undefined}
       data-counting={counting || undefined} data-lit={lit} data-current={card.current || undefined} ref={cardRef}
       {...drop.state} {...drop.handlers}
       role="button" tabIndex={0} aria-label={cardLabel(card, selected, ids.length, attacks, candidate, spent, suggest)}

@@ -95,6 +95,9 @@ test('a card glows unless every action it offers activates a mana ability; its h
   assert.deepEqual(on('nothing'), { quiet: false, offers: [] });
   // A hand card dropped on the board takes its one play or cast; an ability is not one.
   assert.deepEqual(playOffers(request, pick.options.filter(o => o.handle === 'h-b')).map(o => o.index), [5]);
+  const short: Decision = { ...request, mana_hint: { kind: 'short_casts', candidates: [5] } };
+  assert.equal(cardOffers(short, pick.options.filter(o => o.index === 5)).quiet, true);
+  assert.equal(cardOffers(short, pick.options.filter(o => o.handle === 'h-b')).quiet, false);
   // Outside priority a mana ability is the choice itself and stays lit.
   assert.equal(cardOffers({ ...request, reason: { reason: 'mana', source: null } as unknown as Decision['reason'] }, pick.options.filter(o => o.handle === 'h-a')).quiet, false);
   // A target or other choice lists no actions.
