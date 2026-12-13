@@ -129,6 +129,11 @@ export function TableActionHeading({ children }: { children: ReactNode }) {
 function roomOf(bar: HTMLElement): HTMLElement | null {
   return bar.closest<HTMLElement>('[data-play-prompt]') ?? bar.parentElement;
 }
+/** The width inside that box's padding (the void's ends sit in the padding). */
+function roomWidth(room: HTMLElement): number {
+  const style = getComputedStyle(room);
+  return room.clientWidth - (parseFloat(style.paddingLeft) || 0) - (parseFloat(style.paddingRight) || 0);
+}
 
 interface BarFit {
   readonly key: string;
@@ -186,11 +191,11 @@ export function TableDecisionBar({ label, layoutKey, name, progress, prompt, pro
     const element = bar.current;
     if (!probing || !element) return;
     const zone = (z: string) => element.querySelector<HTMLElement>(`[data-zone="${z}"]`)?.getBoundingClientRect().width ?? 0;
-    const room = roomOf(element)?.clientWidth || Infinity;
+    const host = roomOf(element), room = (host && roomWidth(host)) || Infinity;
     const l = zone('l'), c = zone('c'), r = zone('r'), found = zone('find');
-    // The toggle, measured outside C, stands in for C with C's padding.
-    const zc = element.querySelector<HTMLElement>('[data-zone="c"]');
-    const toggle = zone('toggle') + (found ? found + 8 : 0) + (zc ? parseFloat(getComputedStyle(zc).paddingInlineStart) || 0 : 0);
+    // The trayed C zone: its inset and the find box beside the toggle.
+    const zc = element.querySelector<HTMLElement>('[data-zone="c"]'), zs = zc && getComputedStyle(zc);
+    const toggle = zone('toggle') + (zs && parseFloat(zs.paddingInlineStart) || 0) + (found ? found + (zs && parseFloat(zs.columnGap) || 0) : 0);
     const chrome = element.getBoundingClientRect().width - l - c - r;
     const gap = parseFloat(getComputedStyle(element).columnGap) || 0;
     // L keeps 200 px beside the options (380 before they tray), in a tight
@@ -223,7 +228,7 @@ export function TableDecisionBar({ label, layoutKey, name, progress, prompt, pro
   useEffect(() => {
     const element = bar.current && roomOf(bar.current);
     if (!element || typeof ResizeObserver === 'undefined') return;
-    const watch = new ResizeObserver(() => setFit((was) => was && Math.abs(element.clientWidth - was.room) > 1 ? null : was));
+    const watch = new ResizeObserver(() => setFit((was) => was && Math.abs(roomWidth(element) - was.room) > 1 ? null : was));
     watch.observe(element);
     return () => watch.disconnect();
   }, []);
