@@ -922,6 +922,11 @@ fn measured_object(
                 [member] => member,
                 _ => return Err("expected one measured step object".into()),
             };
+            // CR 400.7j: a replacement that sent it to a hidden zone
+            // leaves nothing the effect can find.
+            if member.destination.is_some_and(hidden_zone) {
+                return Ok(None);
+            }
             if member.destination == Some(Zone::Battlefield) {
                 let successor = member
                     .successor

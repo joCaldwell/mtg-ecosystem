@@ -27,7 +27,7 @@ impl StepResult {
     }
 }
 
-fn hidden_zone(zone: Zone) -> bool {
+pub(super) fn hidden_zone(zone: Zone) -> bool {
     matches!(zone, Zone::Hand { .. } | Zone::Library { .. })
 }
 
