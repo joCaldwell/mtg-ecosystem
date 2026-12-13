@@ -104,7 +104,9 @@ export function tablePick(request: Decision, labels: readonly Label[], context: 
   const shape = tableShape(request);
   const ordered = request.shape.shape === 'order';
   if (!shape || shape.slots.length === 0) return null;
-  const about = shape.slots.length === 1 && shape.slots[0]!.role.role === 'choice' && shape.slots[0]!.max === 1 ? shape.slots[0]!.subject : null;
+  // Only a card is a subject here; a colour subject (a convoke tap) stays a pairing.
+  const only = shape.slots.length === 1 ? shape.slots[0]! : null;
+  const about = only?.role.role === 'choice' && only.max === 1 && only.subject != null && request.candidates[only.subject]?.candidate === 'object' ? only.subject : null;
   if (about == null && shape.slots.some((slot) => slot.subject != null)) return null;
   const targets = shape.slots.filter((slot) => slot.role.role === 'target').length;
   const drafted = shape.slots.flatMap((slot, i) => slot.allowed.map((index) => {
@@ -136,7 +138,6 @@ export function tablePick(request: Decision, labels: readonly Label[], context: 
   const options: TableOption[] = drafted.map(({ source, ability, ...o }) =>
     (ability || first.has(JSON.stringify([o.handle, o.label]))) && source ? { ...o, label: `${o.label}: ${source}` } : o);
   if (clash(options).size) return null;
-  const only = shape.slots.length === 1 ? shape.slots[0]! : null;
   const pass = options.find((option) => request.candidates[option.index]?.candidate === 'action'
     && (request.candidates[option.index] as Extract<Candidate, { candidate: 'action' }>).action.action === 'pass');
   const subject = about == null ? null
