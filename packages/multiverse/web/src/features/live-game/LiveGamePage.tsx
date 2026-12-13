@@ -1,12 +1,11 @@
 import { useEffect, useMemo } from "react";
-import { LiveGamePage as GameLiveGamePage } from "@multiverse/game/live-page";
+import { LiveGamePage as GameLiveGamePage, LiveGameStarting as GameLiveGameStarting } from "@multiverse/game/live-page";
 import { beginGameRequestBudget, productFetch, waitForGameRequestCooldown } from "../../api/request-budget.ts";
-import { clearPendingOpenings, gameBrowserHost } from "../../app/game-host.ts";
+import { cancelStartingLaunch, clearPendingLaunches, finishStartingLaunchOnConflict, gameBrowserHost } from "../../app/game-host.ts";
 import { useSession } from "../../app/Session.tsx";
 
-export function LiveGamePage({ gameId }: { gameId: string }) {
+function useHostedGameHost() {
   const { session } = useSession();
-  useEffect(() => () => clearPendingOpenings(), [session.user?.id]);
   const policy = session.mode === "hosted" && session.user ? session.ui_request_budget : undefined;
   const count = policy?.count;
   const windowMs = policy?.window_ms;
@@ -27,5 +26,17 @@ export function LiveGamePage({ gameId }: { gameId: string }) {
       },
     };
   }, [account, count, windowMs]);
-  return <GameLiveGamePage key={session.user?.id} host={host} gameId={gameId} />;
+  return { userId: session.user?.id, host };
+}
+
+export function LiveGamePage({ gameId }: { gameId: string }) {
+  const { userId, host } = useHostedGameHost();
+  useEffect(() => () => clearPendingLaunches(), [userId]);
+  return <GameLiveGamePage key={userId} host={host} gameId={gameId} />;
+}
+
+export function LiveGameStarting({ launch }: { launch: Parameters<typeof GameLiveGameStarting>[0]["launch"] }) {
+  const { userId, host } = useHostedGameHost();
+  return <GameLiveGameStarting key={`${userId ?? ""}:${launch.id}`} launch={launch} host={host}
+    onBack={cancelStartingLaunch} onConflict={finishStartingLaunchOnConflict} />;
 }

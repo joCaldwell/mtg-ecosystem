@@ -201,6 +201,9 @@ fn viewer_candidate(
                     destination,
                     grants_play,
                 },
+                ReplacementOption::Destroy { effect } => ReplacementOption::Destroy {
+                    effect: txn.effect_handle(viewer, &effect)?,
+                },
             },
         },
         Candidate::CreatureType { kind } => Candidate::CreatureType { kind },
@@ -221,23 +224,9 @@ fn viewer_candidate(
                 },
             },
         },
-        Candidate::AdditionalCost { id, mana } => {
-            let entry = txn.stack_handle_for(viewer, txn.top()?.id)?;
-            Candidate::AdditionalCost {
-                id: format!("{}/cost/{id}", entry.0),
-                mana,
-            }
-        }
+        Candidate::AdditionalCost { id, mana } => Candidate::AdditionalCost { id, mana },
         Candidate::HybridPayment { payment } => Candidate::HybridPayment { payment },
-        Candidate::Modes {
-            mask,
-            labels,
-            chosen_modes,
-        } => Candidate::Modes {
-            mask,
-            labels,
-            chosen_modes,
-        },
+        Candidate::Modes { chosen_modes } => Candidate::Modes { chosen_modes },
         Candidate::Flag { flag } => Candidate::Flag { flag },
         Candidate::Action { action } => Candidate::Action {
             action: match action {

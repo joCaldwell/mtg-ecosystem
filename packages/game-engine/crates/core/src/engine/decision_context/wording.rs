@@ -4,8 +4,9 @@ use mtg_contracts::kir::{
     Atom, ChoiceDomain, CounterKind, Destination, LibraryPartitionDestination, Node, Pred, SetExpr,
     ValueKind, Verb,
 };
+mod events;
 mod offers;
-pub(super) use offers::{activation, cost_name};
+pub(super) use offers::{activation, cost_name, mode};
 
 fn counted(verb: &str, n: u32, noun: &str) -> String {
     let plural = if n == 1 { "" } else { "s" };
@@ -133,6 +134,9 @@ fn slot_labels(d: &Decision<Viewer>, slots: &[Slot], labels: &[CandidateLabel]) 
             }
             SlotRole::HybridSymbol { index } => format!("Symbol {}", index + 1),
             SlotRole::AttackWith | SlotRole::BlockWith => subject.cloned().unwrap_or_default(),
+            SlotRole::Choice if matches!(d.reason, Reason::ChooseModes) => {
+                if i == 0 { "Modes" } else { "Entwine" }.into()
+            }
             SlotRole::Choice if matches!(d.reason, Reason::AdditionalCosts) => {
                 if slot.min > 0 { "Required" } else { "Optional" }.into()
             }
@@ -152,7 +156,11 @@ fn slot_labels(d: &Decision<Viewer>, slots: &[Slot], labels: &[CandidateLabel]) 
             }
             .into()
         });
-        names.push(SlotLabel { name, empty });
+        names.push(SlotLabel {
+            name,
+            empty,
+            original: None,
+        });
     }
     names
 }
@@ -162,7 +170,7 @@ fn source_name(txn: &RulesTxn, viewer: PlayerId, context: &DecisionContext) -> O
     let handle = source.object.as_ref()?;
     let id = txn.resolve_handle(viewer, handle).ok()?;
     identified_candidate_object(txn, viewer, id)?;
-    Some(object_candidate_text(txn, viewer, handle))
+    Some(object_candidate_text(txn, viewer, handle, false))
 }
 
 // Group only unordered, permitted library choices. A group expands to the original indices.
@@ -300,7 +308,7 @@ pub(super) fn describe(txn: &RulesTxn, d: &Decision<Viewer>, ctx: &mut DecisionC
         } => {
             name = object
                 .as_ref()
-                .map(|o| object_candidate_text(txn, viewer, o));
+                .map(|o| object_candidate_text(txn, viewer, o, false));
             for (c, l) in d.candidates.iter().zip(&mut ctx.candidates) {
                 if matches!(
                     c,
@@ -333,7 +341,7 @@ pub(super) fn describe(txn: &RulesTxn, d: &Decision<Viewer>, ctx: &mut DecisionC
                                 .iter()
                                 .filter_map(|&id| {
                                     let handle = txn.handle_for(viewer, id).ok()?;
-                                    Some(object_candidate_text(txn, viewer, &handle))
+                                    Some(object_candidate_text(txn, viewer, &handle, false))
                                 })
                                 .collect::<Vec<_>>()
                                 .join(", ");
@@ -377,7 +385,7 @@ pub(super) fn describe(txn: &RulesTxn, d: &Decision<Viewer>, ctx: &mut DecisionC
             commit = Some("Assign");
             let prompt = match &d.shape {
                 Shape::Distribute { total, gates, .. } => {
-                    name = Some(object_candidate_text(txn, viewer, source));
+                    name = Some(object_candidate_text(txn, viewer, source, false));
                     let kind = if gates.is_empty() {
                         "combat"
                     } else {
@@ -591,8 +599,13 @@ pub(super) fn describe(txn: &RulesTxn, d: &Decision<Viewer>, ctx: &mut DecisionC
             };
             ("Choice", prompt.into())
         }
-        Replacement { .. } => {
-            let (prompt, action) = offers::replacement(frame);
+        Replacement { affected } => {
+            let (mut prompt, action) = offers::replacement(frame);
+            if let Some(recipient) = affected
+                && let Some(hit) = events::damage(txn, viewer, recipient, &mut ctx.candidates)
+            {
+                prompt = hit;
+            }
             verb = Some(action);
             empty = Some("Don't copy");
             ("Replacement", prompt.into())
@@ -620,14 +633,26 @@ pub(super) fn describe(txn: &RulesTxn, d: &Decision<Viewer>, ctx: &mut DecisionC
             )
         }
         ChooseModes => {
-            let mut counts = d.candidates.iter().filter_map(|c| match c {
-                Candidate::Modes { chosen_modes, .. } => Some(chosen_modes.len() as u32),
-                _ => None,
-            });
-            let prompt = match counts.next() {
-                Some(n) if n > 0 && counts.all(|m| m == n) => counted("Choose", n, "mode"),
-                _ => "Choose modes".into(),
+            commit = Some("Choose modes");
+            empty = Some("No modes");
+            ctx.detail = offers::escalate(txn);
+            let entwine = slots.len() == 2;
+            let min = if entwine { 1 } else { min };
+            // A fallback slot counts complete combinations, not modes.
+            let combinations = !entwine && d.candidates.iter().any(|row|
+                matches!(row, Candidate::Modes { chosen_modes } if !matches!(chosen_modes.as_slice(), [_])));
+            let mut prompt = if combinations {
+                "Choose modes".into()
+            } else if min == n {
+                counted("Choose", n, "mode")
+            } else {
+                format!("Choose {min}–{n} modes")
             };
+            if entwine {
+                prompt.push_str(" or entwine");
+            } else if one.is_some_and(|s| s.repeat) {
+                prompt.push_str(" (repeats allowed)");
+            }
             ("Modes", prompt)
         }
         Divide => {
@@ -763,7 +788,10 @@ pub(super) fn describe(txn: &RulesTxn, d: &Decision<Viewer>, ctx: &mut DecisionC
     }
     debug_assert!(ctx.candidates.iter().all(|c| !c.text.is_empty()));
     distinguish(txn, d, &mut ctx.candidates);
-    if slots.len() > 1
+    let retarget =
+        matches!(d.reason, ResolveEntityChoice) && matches!(frame, Frame::ResolutionChoice { .. });
+    if retarget
+        || slots.len() > 1
         || one.is_some_and(|s| {
             matches!(
                 s.role,
@@ -772,5 +800,8 @@ pub(super) fn describe(txn: &RulesTxn, d: &Decision<Viewer>, ctx: &mut DecisionC
         })
     {
         ctx.slots = slot_labels(d, slots, &ctx.candidates);
+        if retarget {
+            events::originals(txn, d, slots, ctx);
+        }
     }
 }

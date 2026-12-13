@@ -5,6 +5,7 @@ import { amountIsZero, attachmentTree, encodeHandles, type PlayAttackCount, type
 import { PlayEffectMarks } from './PlayEffects.tsx';
 import { PlayManaSymbol } from './PlayMana.tsx';
 import { PlayIcon } from './PlayIcon.tsx';
+import { seenFaceDown } from './play-badges.ts';
 import styles from './PlayCard.module.css';
 
 const LONG_PRESS_MS = 500;
@@ -131,7 +132,7 @@ export function cardLabel(card: PlayCard, selected: boolean, count = 1, attacks:
   return [
     candidate ? `${candidate.picked ? 'Chosen' : 'Choosable'}: ${candidate.label}` : null,
     selected ? 'Selected' : null,
-    count > 1 ? `${count} × ${card.face.name}` : card.face.name,
+    count > 1 ? `${count} × ${card.face.name}` : seenFaceDown(card) ? `${seenFaceDown(card)!.name}, face down` : card.face.name,
     spent ? (count > 1 ? `${count - spent} of ${count} untapped` : 'tapped for the cost') : null,
     suggest.length ? `auto-pay would use it for ${suggest.join(' ')}` : null,
     card.tapped ? 'tapped' : null,
@@ -147,6 +148,12 @@ export function cardLabel(card: PlayCard, selected: boolean, count = 1, attacks:
 }
 
 /** `stack` is the top of the stack section, `row` one of its rows. */
+/** Marks a face-down card shown face up to a viewer who may look at it: a
+ * folded corner of its back. */
+export function FaceDownMark() {
+  return <span className={styles.downMark} title="Face down: only you can see it" aria-hidden="true" />;
+}
+
 export type PlayCardSize = 'field' | 'hand' | 'mini' | 'grid' | 'tucked' | 'stack' | 'row';
 
 /** An interactive card: gestures go to the host's adapter through PlayTable. */
@@ -168,6 +175,7 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
   children?: ReactNode;
 }) {
   const play = usePlay();
+  const peek = seenFaceDown(card);
   const ids = group && group.length > 1 ? group : [card.id];
   const selected = ids.some((id) => play.selected.has(id));
   const lit = play.lit ? ids.map(play.lit).find(Boolean) : undefined;
@@ -340,8 +348,8 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
         play.setDragging(moving, moving.length === 1 && ids.length > 1 ? ids : null);
       }}
       onDragEnd={() => play.setDragging(null)}>
-      {body ?? <PlayFaceView face={card.face} textOnly={showText} priority={size === 'hand' ? 'high' : size === 'grid' ? 'low' : 'auto'} />}
-      {card.faceDown && <span className={styles.back} aria-hidden="true" />}
+      {body ?? <PlayFaceView face={peek ?? card.face} textOnly={showText || !!peek && !peek.image} priority={size === 'hand' ? 'high' : size === 'grid' ? 'low' : 'auto'} />}
+      {card.faceDown && (peek ? <FaceDownMark /> : <span className={styles.back} aria-hidden="true" />)}
       {size === 'hand' && overlays}
     </div>
     {counterButton && <button type="button" className={styles.corner} aria-label={`Counters on ${card.face.name}`} aria-haspopup="dialog"

@@ -15,7 +15,6 @@ impl VerbDesc for MoveZone {
         StepFacts {
             result_zone: move_result_zone(to),
             singleton_move: matches!(what, SetExpr::One { .. }),
-            ..StepFacts::default()
         }
     }
 
