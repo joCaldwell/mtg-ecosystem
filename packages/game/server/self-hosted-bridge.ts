@@ -22,24 +22,50 @@ export interface BridgeOptions {
   /** The first offer acknowledges hello. Later offers retry or withdraw it. */
   update?(required: boolean, release: ServerRelease | null, waiting: boolean): void;
   withdraw?(): void;
+  /** Host-side safety TTL (ms) for an unclaimed speculative match; defaults to
+   * 150 s, safely above the site's 90 s speculative TTL. */
+  speculative_ttl_ms?: number;
+}
+const SPECULATIVE_TTL_MS = 150_000;
+interface SpeculativeSlot {
+  target: GameStopTarget;
+  timer: ReturnType<typeof setTimeout>;
+  controller: AbortController;
+  ready: boolean;
 }
 const STOP_REASONS = new Set(["consumer_failed", "human_timeout", "native_unavailable", "identity_mismatch", "lifetime_exceeded", "owner_paused", "owner_ended", "completed", "shutdown", "owner_deleted"]);
-const gameId = (value: unknown) => typeof value === "object" && value !== null && typeof (value as GameStopTarget).id === "string" && /^[a-f0-9]{32}$/.test((value as GameStopTarget).id);
+const hexGameId = (value: unknown): value is string => typeof value === "string" && /^[a-f0-9]{32}$/.test(value);
+const gameId = (value: unknown) => typeof value === "object" && value !== null && hexGameId((value as GameStopTarget).id);
 
 /** Runs until the key is revoked or `signal` aborts; reconnects otherwise. */
 export async function runBridge(options: BridgeOptions, signal: AbortSignal): Promise<"revoked" | "stopped"> {
   const games = new Map<string, GameStopTarget>();
+  const speculative = new Map<string, SpeculativeSlot>();
+  const speculativeTtl = options.speculative_ttl_ms ?? SPECULATIVE_TTL_MS;
+  const evictSpeculative = async (id?: string) => {
+    const entries = id ? (speculative.has(id) ? [speculative.get(id)!] : []) : [...speculative.values()];
+    for (const entry of entries) {
+      speculative.delete(entry.target.id);
+      clearTimeout(entry.timer);
+      entry.controller.abort();
+    }
+    await Promise.allSettled(entries.map(entry => options.adapter.stop(entry.target, "owner_deleted", AbortSignal.timeout(30_000))));
+  };
   let failures = 0;
-  // Stop, not end: "shutdown" keeps each game's generation so ensure resumes
-  // the same match when the site asks again.
+  // Stop, not end: "shutdown" keeps each real game's generation so ensure
+  // resumes the same match when the site asks again. Unclaimed speculative
+  // matches are deleted on disconnect.
   const stopAll = async () => {
     const stopping = [...games.values()];
     games.clear();
-    await Promise.allSettled(stopping.map(game => options.adapter.stop(game, "shutdown", AbortSignal.timeout(30_000))));
+    await Promise.allSettled([
+      ...stopping.map(game => options.adapter.stop(game, "shutdown", AbortSignal.timeout(30_000))),
+      evictSpeculative(),
+    ]);
   };
   try {
     while (!signal.aborted) {
-      const outcome = await session(options, games, signal, () => { failures = 0; });
+      const outcome = await session(options, games, speculative, evictSpeculative, speculativeTtl, signal, () => { failures = 0; });
       await stopAll();
       if (signal.aborted) break;
       // The owner restarted this server: every seat stopped; connect again now.
@@ -56,7 +82,15 @@ export async function runBridge(options: BridgeOptions, signal: AbortSignal): Pr
   } finally { await stopAll(); }
 }
 
-function session(options: BridgeOptions, games: Map<string, GameStopTarget>, signal: AbortSignal, connected: () => void): Promise<"revoked" | "restart" | "connected" | "failed"> {
+function session(
+  options: BridgeOptions,
+  games: Map<string, GameStopTarget>,
+  speculative: Map<string, SpeculativeSlot>,
+  evictSpeculative: (id?: string) => Promise<void>,
+  speculativeTtl: number,
+  signal: AbortSignal,
+  connected: () => void,
+): Promise<"revoked" | "restart" | "connected" | "failed"> {
   return new Promise(resolve => {
     // Node's WebSocket client (undici) sends the key as a header, never in the
     // URL: https://nodejs.org/api/globals.html#class-websocket
@@ -86,14 +120,17 @@ function session(options: BridgeOptions, games: Map<string, GameStopTarget>, sig
         const { required, release, waiting_for_games } = message as Record<string, unknown>;
         if (typeof required !== "boolean" || typeof waiting_for_games !== "boolean") return socket.close(CLOSE.protocol, "update");
         const waiting = waiting_for_games || games.size > 0 || changing > 0;
+        if (required && !waiting) void evictSpeculative();
         return options.update?.(required, required && !waiting ? parseRelease(release) : null, waiting);
       }
       if (message.type !== "request" || typeof message.id !== "number" || !OPERATIONS.includes(message.op as RelayOperation) || typeof message.args !== "object" || message.args === null) return socket.close(CLOSE.protocol, "request");
       const id = message.id, controller = new AbortController();
-      const changesGames = message.op === "ensure" || message.op === "stop" || message.op === "admit";
+      const args = message.args as Record<string, unknown>;
+      const isSpeculative = message.op === "ensure" && args.speculative === true;
+      const changesGames = (!isSpeculative && message.op === "ensure") || message.op === "claim" || message.op === "stop" || message.op === "admit";
       if (changesGames) { changing++; options.withdraw?.(); }
       inflight.set(id, controller);
-      void perform(options.adapter, games, message.op as RelayOperation, message.args as Record<string, unknown>, controller.signal).then(
+      void perform(options.adapter, games, speculative, evictSpeculative, speculativeTtl, message.op as RelayOperation, args, controller.signal).then(
         result => {
           const reply = JSON.stringify({ type: "response", id, ok: true, result: result ?? null });
           // The site refuses oversized messages; answer with a failure instead.
@@ -118,12 +155,79 @@ function packJson(value: unknown): unknown {
   return encoded.length < 1024 ? value : { gzip: gzipSync(encoded, { level: 3 }).toString("base64") };
 }
 
-async function perform(adapter: NativeGameAdapter, games: Map<string, GameStopTarget>, op: RelayOperation, args: Record<string, unknown>, signal: AbortSignal): Promise<unknown> {
+async function perform(
+  adapter: NativeGameAdapter,
+  games: Map<string, GameStopTarget>,
+  speculative: Map<string, SpeculativeSlot>,
+  evictSpeculative: (id?: string) => Promise<void>,
+  speculativeTtl: number,
+  op: RelayOperation,
+  args: Record<string, unknown>,
+  signal: AbortSignal,
+): Promise<unknown> {
   if (op === "admit") return adapter.admit(args.decks as Parameters<NativeGameAdapter["admit"]>[0], signal);
+  if (op === "claim") {
+    if (!hexGameId(args.id)) throw new Error("Invalid game");
+    // Runs synchronously before any await so FIFO follow-ups (proxy/update) see
+    // the promoted real game immediately.
+    if (games.has(args.id)) return { claimed: true };
+    const slot = speculative.get(args.id);
+    if (!slot || !slot.ready) return { claimed: false };
+    clearTimeout(slot.timer);
+    speculative.delete(args.id);
+    games.set(args.id, slot.target);
+    return { claimed: true };
+  }
   if (!gameId(args.game)) throw new Error("Invalid game");
   const game = args.game as GameRecord;
   switch (op) {
     case "ensure": {
+      if (args.speculative === true) {
+        if (games.size > 0 || args.with_status !== true || args.opening !== true) throw new Error("Speculative match unavailable");
+        const target: GameStopTarget = { id: game.id, identity: game.identity };
+        const slotController = new AbortController();
+        const prior = [...speculative.values()];
+        speculative.clear();
+        for (const old of prior) { clearTimeout(old.timer); old.controller.abort(); }
+        const slot: SpeculativeSlot = {
+          target,
+          controller: slotController,
+          ready: false,
+          timer: setTimeout(() => { if (speculative.get(game.id) === slot) void evictSpeculative(game.id); }, speculativeTtl),
+        };
+        slot.timer.unref?.();
+        speculative.set(game.id, slot);
+        const combined = AbortSignal.any([signal, slotController.signal]);
+        try {
+          if (prior.length > 0) await Promise.allSettled(prior.map(old => adapter.stop(old.target, "owner_deleted", AbortSignal.timeout(30_000))));
+          if (combined.aborted || games.size > 0 || speculative.get(game.id) !== slot) throw new Error("Speculative match cancelled");
+          await adapter.ensure(game, combined);
+          if (combined.aborted || games.size > 0 || speculative.get(game.id) !== slot) throw new Error("Speculative match cancelled");
+          const status = await adapter.status(game, combined);
+          if (combined.aborted || games.size > 0 || speculative.get(game.id) !== slot) throw new Error("Speculative match cancelled");
+          if (status.outcome !== null || status.human_clock_expired || !status.consumers.every(c => c === "running")) throw new Error("Speculative match not ready");
+          const collected = await collectOpening(adapter, { ...game, catalog_sha256: status.catalog_sha256 }, combined);
+          if (combined.aborted || games.size > 0 || speculative.get(game.id) !== slot || !collected?.opening) throw new Error("Speculative opening unavailable");
+          slot.ready = true;
+          return packJson({ status, opening: { bootstrap_file: collected.bootstrap_file, ...collected.opening } });
+        } catch (error) {
+          if (!games.has(game.id)) {
+            if (speculative.get(game.id) === slot) { speculative.delete(game.id); clearTimeout(slot.timer); }
+            void adapter.stop(target, "owner_deleted", AbortSignal.timeout(30_000)).catch(() => {});
+          }
+          throw error;
+        }
+      }
+      // If a ready speculative slot already holds this exact match (e.g. a
+      // prior claim frame was lost), promote it in place instead of evicting
+      // and re-dealing a fresh seed under the same id.
+      const promoted = speculative.get(game.id);
+      if (promoted && promoted.ready) {
+        clearTimeout(promoted.timer);
+        speculative.delete(game.id);
+        games.set(game.id, promoted.target);
+      }
+      if (speculative.size > 0) await evictSpeculative();
       games.set(game.id, { id: game.id, identity: game.identity });
       await adapter.ensure(game, signal);
       if (args.with_status !== true) return null;
@@ -137,6 +241,8 @@ async function perform(adapter: NativeGameAdapter, games: Map<string, GameStopTa
     case "status": return adapter.status(game, signal);
     case "stop": {
       if (!STOP_REASONS.has(String(args.reason))) throw new Error("Invalid stop");
+      const slot = speculative.get(game.id);
+      if (slot) { speculative.delete(game.id); clearTimeout(slot.timer); slot.controller.abort(); }
       await adapter.stop({ id: game.id, identity: game.identity }, args.reason as Parameters<NativeGameAdapter["stop"]>[1], signal);
       games.delete(game.id); return null;
     }

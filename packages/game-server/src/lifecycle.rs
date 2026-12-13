@@ -626,8 +626,12 @@ pub async fn run(root: &Path) -> Result<(), String> {
         .snapshot_auth()?
         .remove(&binding.id)
         .ok_or("missing native auth")?;
-    let manifest =
-        crate::protocol::PublicManifest::new(binding.id.clone(), item.catalog, &item.config)?;
+    let manifest = crate::protocol::PublicManifest::with_catalog_sha256(
+        binding.id.clone(),
+        item.catalog,
+        item.metadata.catalog_sha256.clone(),
+        &item.config,
+    )?;
     // A torn projection from a power loss restarts the wait.
     let mut waiting: Wait = read(&root.join("wait.json")).unwrap_or_default();
     let (mut wait_written, mut status_written) = (None, None);
