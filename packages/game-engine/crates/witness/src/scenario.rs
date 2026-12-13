@@ -764,18 +764,13 @@ fn run_cmd(g: &mut Game, raw: &str) {
         // `div T,T,..` divides among targets (CR 601.2d).
         "div" if rest == "=" => {
             let d = next_checked(g);
-            let Shape::Distribute {
-                default_amounts, ..
-            } = &d.shape
-            else {
-                panic!("expected a distribution, got {d:?}");
+            let amounts = match &d.shape {
+                Shape::Distribute {
+                    default_amounts, ..
+                } => default_amounts.clone(),
+                _ => panic!("expected a distribution, got {d:?}"),
             };
-            g.reply(
-                &d,
-                Answer::Distribute {
-                    amounts: default_amounts.clone(),
-                },
-            );
+            g.reply(&d, Answer::Distribute { amounts });
         }
         "col" | "cols" | "div" => {
             let d = next_checked(g);
