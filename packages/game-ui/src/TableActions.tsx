@@ -56,11 +56,13 @@ export function TableActionFind({ label, value, count, onChange }: {
 
 /** One button of the row: `quiet` (Mulligan), `go` (Keep, the felt's own
  * green, never the accent) or `plain` (a menu that leads the row). `keys`
- * names the key that performs it, such as Space. `busy`: its answer is on
- * the way; a spinner covers the label in place, at the same width. */
-export function TableAction({ tone = 'quiet', keys, badge, busy, className, children, ...props }: ComponentPropsWithoutRef<'button'> & {
+ * names the key that performs it, such as Space; `keysIdle` keeps their
+ * room but hides them while another button takes the key. `busy`: its
+ * answer is on the way; a spinner covers the label in place, at the same width. */
+export function TableAction({ tone = 'quiet', keys, keysIdle, badge, busy, className, children, ...props }: ComponentPropsWithoutRef<'button'> & {
   tone?: 'quiet' | 'go' | 'plain' | undefined;
   keys?: readonly string[] | undefined;
+  keysIdle?: boolean | undefined;
   /** A mark inside the button, such as its place in an order; null keeps
    * the mark's room empty so the button never changes width. */
   badge?: ReactNode | undefined;
@@ -68,9 +70,9 @@ export function TableAction({ tone = 'quiet', keys, badge, busy, className, chil
   ref?: ButtonRef;
 }) {
   return <button type="button" className={`${styles.action} ${className ?? ''}`} data-tone={tone} data-busy={busy || undefined} aria-busy={busy || undefined}
-    aria-keyshortcuts={keys?.length ? keys.join(' ') : undefined} {...props}>
+    aria-keyshortcuts={keys?.length && !keysIdle ? keys.join(' ') : undefined} {...props}>
     {children}{badge !== undefined && <span className={styles.badge} data-empty={badge === null || undefined}>{badge}</span>}
-    {keys && keys.length > 0 && <TableKeys keys={keys} className={styles.keys} />}
+    {keys && keys.length > 0 && <TableKeys keys={keys} className={`${styles.keys} ${keysIdle ? styles.keysIdle : ''}`} />}
   </button>;
 }
 
