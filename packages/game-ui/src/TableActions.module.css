@@ -1,6 +1,6 @@
 /* The table's choices: one quiet row under the opening hand or above the
    hand in play. The go button is the felt's own green, never the accent. */
-.row {
+.row, .bar {
   --game-action-go: #3d5233;
   --game-action-go-hover: #48613c;
   --game-action-go-ink: #eaf3df;
@@ -67,6 +67,26 @@
   box-shadow: none;
   cursor: default;
 }
+/* An answer on its way: the label keeps its room, hidden, under a spinner;
+   the primary keeps its own colour while it waits. */
+.action[data-tone][data-busy] { position: relative; color: transparent; }
+.action[data-busy] > * { visibility: hidden; }
+.action[data-tone="go"][data-busy]:disabled { background: var(--game-action-go); }
+.action[data-busy]::after {
+  content: '';
+  position: absolute;
+  inset: 50% auto auto 50%;
+  inline-size: 1rem;
+  block-size: 1rem;
+  margin: -.5rem 0 0 -.5rem;
+  border: 2px solid var(--game-action-go-ink);
+  border-inline-end-color: transparent;
+  border-radius: 50%;
+  animation: game-action-spin .7s linear infinite;
+}
+.action[data-tone="quiet"][data-busy]::after, .action[data-tone="plain"][data-busy]::after { border-color: var(--game-soft); border-inline-end-color: transparent; }
+@keyframes game-action-spin { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: reduce) { .action[data-busy]::after { animation-duration: 2s; } }
 /* The key that performs it, after the label. */
 .keys { display: inline-flex; gap: 3px; margin-inline-start: 2px; }
 .keys kbd {
@@ -85,28 +105,6 @@
 .note b { color: var(--game-text); font-weight: 650; }
 .note[data-alert] b { color: var(--game-action-alert); }
 .group { display: inline-flex; align-items: center; }
-.chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  max-inline-size: 14rem;
-  block-size: 1.75rem;
-  padding: 0 6px 0 10px;
-  border: 0;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--game-action-go) 55%, transparent);
-  box-shadow: inset 0 0 0 1px var(--game-action-go-line);
-  color: var(--game-text);
-  font: 500 .8125rem/1 var(--game-sans); font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  cursor: pointer;
-}
-.chip > span { overflow: hidden; line-height: 1.3; text-overflow: ellipsis; }
-.chip svg { flex: none; inline-size: .875rem; block-size: .875rem; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; opacity: .7; }
-.chip:hover:not(:disabled) svg { opacity: 1; }
-.chip:hover:not(:disabled) { background: color-mix(in srgb, var(--game-action-go-hover) 70%, transparent); }
-.chip:focus-visible { outline: 2px solid var(--game-text); outline-offset: 2px; }
-.chip:disabled { opacity: .55; cursor: default; }
 /* The row's find field: the list it filters follows it. */
 .find {
   display: inline-flex;
@@ -135,7 +133,7 @@
   background: rgb(255 255 255 / .1);
 }
 @media (forced-colors: active) {
-  .action, .chip { border: 1px solid ButtonText; }
+  .action, .split > button { border: 1px solid ButtonText; }
   .action[aria-pressed="true"] { border-width: 2px; }
 }
 /* Each mulligan sets a face-down card aside; three show the pile (TableSetAside). */
@@ -155,3 +153,146 @@
     repeating-linear-gradient(45deg, #2a2016 0 6px, #241b12 6px 12px);
   box-shadow: 0 1px 2px rgb(0 0 0 / .5);
 }
+
+/* A mark inside a button, such as its place in an order: the room stays
+   when it is empty, so the button never changes width. */
+.badge {
+  display: inline-grid;
+  place-items: center;
+  min-inline-size: 1.125rem;
+  block-size: 1.125rem;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: #6f9a55;
+  color: #0d140a;
+  font: 700 .6875rem/1 var(--game-sans); font-variant-numeric: tabular-nums;
+}
+.badge[data-empty] { background: none; box-shadow: inset 0 0 0 1px rgb(255 255 255 / .14); }
+
+/* One printed symbol's parts side by side, the chosen one lit. */
+.split { display: inline-flex; flex: none; border-radius: .5625rem; background: var(--game-control-bg); }
+.split > button {
+  --game-mana-size: 1.375rem;
+  display: inline-grid;
+  place-items: center;
+  inline-size: 2.75rem;
+  block-size: 2.5rem;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--game-soft);
+  font: 500 .8125rem/1 var(--game-sans);
+  cursor: pointer;
+}
+.split > button:first-child { border-radius: .5625rem 0 0 .5625rem; }
+.split > button:last-child { border-radius: 0 .5625rem .5625rem 0; }
+.split > button + button { box-shadow: -1px 0 0 rgb(255 255 255 / .1); }
+.split > button:hover:not(:disabled, [aria-pressed="true"]) { background: var(--game-control-hover); }
+.split > button[aria-pressed="true"] { background: color-mix(in srgb, var(--game-action-go) 70%, transparent); box-shadow: inset 0 0 0 1px var(--game-action-go-line); }
+.split > button:focus-visible { outline: 2px solid var(--game-text); outline-offset: 2px; }
+.split > button:disabled { cursor: default; opacity: .55; }
+
+/* The decision bar (TableDecisionBar): L · C · R at widths fixed when the
+   decision opens; nothing inside it wraps, scrolls or changes size. */
+.bar {
+  position: relative;
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: var(--game-bar-l) var(--game-bar-c) var(--game-bar-r);
+  column-gap: 12px;
+  align-items: center;
+  inline-size: var(--game-bar-w);
+  max-inline-size: 100%;
+  block-size: 3.25rem;
+  padding: 0 6px 0 14px;
+  border-radius: .875rem;
+  background: var(--game-dialog);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / .07), 0 4px 14px rgb(0 0 0 / .45);
+  color: var(--game-text);
+}
+/* Measuring: every zone at its natural width, never painted. */
+.bar[data-probe] { inline-size: max-content; max-inline-size: none; grid-template-columns: max-content max-content max-content; visibility: hidden; }
+.bar[data-probe] :is(.name, .prompt) { overflow: visible; }
+.zl { display: grid; grid-template-columns: minmax(0, 1fr) 3.5rem; row-gap: 2px; min-inline-size: 0; }
+.bar[data-probe] .zl { grid-template-columns: max-content 3.5rem; }
+.name { grid-column: 1; min-inline-size: 0; overflow: hidden; color: var(--game-muted); font: 500 .75rem/1.25 var(--game-sans); white-space: nowrap; text-overflow: ellipsis; }
+.progress { grid-column: 2; grid-row: 1; color: var(--game-text); font: 600 .75rem/1.25 var(--game-sans); font-variant-numeric: tabular-nums; text-align: end; white-space: nowrap; }
+.prompt { grid-column: 1 / span 2; min-inline-size: 0; overflow: hidden; font: 600 .875rem/1.3 var(--game-sans); white-space: nowrap; text-overflow: ellipsis; }
+.prompt[data-alert] { color: var(--game-action-alert); }
+.zc { display: flex; align-items: center; gap: 8px; min-inline-size: 0; block-size: 2.5rem; padding-inline-start: 12px; overflow: hidden; box-shadow: inset 1px 0 0 rgb(255 255 255 / .08); }
+.zc[data-empty] { padding: 0; box-shadow: none; }
+.bar[data-probe] .zc { overflow: visible; }
+.zr { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.zc > *, .zr > * { flex: none; }
+.toggleProbe { position: absolute; inset-block-start: 0; inset-inline-start: 0; }
+/* Options too wide for the bar: one tray above it at its width, over the
+   table (it never moves a card). Long lists scroll inside it. */
+.tray {
+  position: absolute;
+  inset-block-end: calc(100% + .5rem);
+  inset-inline: 0;
+  z-index: 3;
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  gap: 6px;
+  max-block-size: min(40vh, 18rem);
+  padding: 6px;
+  overflow: auto;
+  border-radius: .875rem;
+  background: var(--game-dialog);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / .07), 0 8px 24px rgb(0 0 0 / .5);
+}
+.tray > * { flex: none; max-inline-size: 100%; }
+/* A long option, such as a whole Confluence bundle, wraps in the tray. */
+.tray > .action { block-size: auto; min-block-size: 2.5rem; padding-block: 6px; white-space: normal; text-align: start; line-height: 1.25; }
+.tray > .action [role="img"] { flex-wrap: wrap; min-inline-size: 0; }
+.findSlot { display: inline-flex; }
+/* A section of options, such as one opponent's permanents. */
+.heading { color: var(--game-muted); font: 600 .6875rem/1 var(--game-sans); letter-spacing: .02em; text-transform: uppercase; white-space: nowrap; }
+.tray > .heading { flex-basis: 100%; padding: 6px 4px 0; }
+/* The slot a click fills next, such as the second of two targets. */
+.action[aria-current="true"] { box-shadow: inset 0 0 0 2px rgb(255 255 255 / .6); }
+/* An exact amount: −, the number, +. */
+.stepper {
+  --game-mana-size: 1.25rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  block-size: 2.5rem;
+  padding-inline: 8px 4px;
+  border-radius: .5625rem;
+  background: var(--game-control-bg);
+  color: var(--game-soft);
+  font: 500 .8125rem/1 var(--game-sans);
+  white-space: nowrap;
+}
+.stepLabel { max-inline-size: 11rem; overflow: hidden; text-overflow: ellipsis; margin-inline-end: 4px; }
+.stepper > button {
+  display: inline-grid;
+  place-items: center;
+  inline-size: 1.75rem;
+  block-size: 1.75rem;
+  padding: 0;
+  border: 0;
+  border-radius: .4375rem;
+  background: rgb(255 255 255 / .06);
+  color: var(--game-text);
+  font: 600 1rem/1 var(--game-sans);
+  cursor: pointer;
+}
+.stepper > button:hover:not(:disabled) { background: var(--game-control-hover); }
+.stepper > button:disabled { color: var(--game-disabled); background: none; cursor: default; }
+.stepper > button:focus-visible, .stepper > input:focus-visible { outline: 2px solid var(--game-text); outline-offset: 1px; }
+.stepper > input {
+  box-sizing: border-box;
+  block-size: 1.75rem;
+  padding: 0 6px;
+  border: 0;
+  border-radius: .375rem;
+  background: rgb(0 0 0 / .25);
+  color: var(--game-text);
+  font: 650 .875rem/1 var(--game-sans); font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.stepper img { flex: none; }

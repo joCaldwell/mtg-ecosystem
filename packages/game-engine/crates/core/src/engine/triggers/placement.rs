@@ -205,7 +205,14 @@ fn trigger_order_options(txn: &RulesTxn, player: PlayerId) -> Vec<TriggerId> {
 }
 
 /// A trigger's label as its controller sees it, with any grant's place.
-type OrderLabel = (CandidateLabel, Option<(u8, u32, u32)>);
+// CR 603.3b: presentation refinements must never affect equivalence or index order.
+type OrderLabel = (
+    String,
+    Option<DecisionSource>,
+    Vec<TriggerEventRead>,
+    Option<TriggerSourceRef>,
+    Option<(u8, u32, u32)>,
+);
 
 /// The player's pending triggers by their order label, sorted.
 fn trigger_order_labels(txn: &RulesTxn, player: PlayerId) -> Vec<(OrderLabel, TriggerId)> {
@@ -237,7 +244,16 @@ fn trigger_order_labels(txn: &RulesTxn, player: PlayerId) -> Vec<(OrderLabel, Tr
                 .as_ref()
                 .and_then(|_| trigger.ability.granted())
                 .map(ability_layers::grant_place);
-            ((label, printed_place), trigger.id)
+            (
+                (
+                    label.text,
+                    label.source,
+                    label.event_reads,
+                    label.trigger_source,
+                    printed_place,
+                ),
+                trigger.id,
+            )
         })
         .collect::<Vec<_>>();
     options.sort_by(|(a, _), (b, _)| a.cmp(b));
@@ -730,6 +746,7 @@ fn trigger_step(txn: &mut RulesTxn, frame: Frame) -> Result<(), String> {
                     selected_additional_costs: None,
 
                     x: None,
+                    divided: vec![],
                     counter_removal: None,
                     death_controller: trigger.death_controller,
                     chosen_payment: vec![],
@@ -894,6 +911,13 @@ fn trigger_step(txn: &mut RulesTxn, frame: Frame) -> Result<(), String> {
                 player: controller,
             })?;
             txn.rules_mut().frame = Frame::TriggerOrder { placement };
+        }
+        Frame::TriggerDivide {
+            placement,
+            stack_id,
+        } => {
+            txn.bind_division(stack_id)?;
+            txn.place_entity_trigger(placement, stack_id)?;
         }
         _ => return Err("trigger placement frame invariant".into()),
     }

@@ -176,7 +176,11 @@ fn public_move_characteristics(
     movement: &MoveOutcome,
     batch: Option<&CommittedBatch>,
 ) -> Result<Option<Box<ObjectBefore>>, String> {
-    if !hidden_zone(movement.destination) {
+    // CR 406.3: a card exiled face down is as hidden as a hidden zone.
+    let face_down = txn
+        .current(movement.successor)
+        .is_ok_and(|o| o.exiled_face_down.is_some());
+    if !hidden_zone(movement.destination) && !face_down {
         return Ok(Some(Box::new(txn.object_before(movement.successor)?)));
     }
     if hidden_zone(movement.from) {

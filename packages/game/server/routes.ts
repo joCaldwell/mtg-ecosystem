@@ -67,10 +67,22 @@ export async function handleGameRequest(games: ReturnType<typeof createGameCoord
     res.writeHead(reply.status, { "Content-Type": "application/json", "Cache-Control": "no-store", Vary: "Accept-Encoding", ...(packed ? { "Content-Encoding": "gzip", "Content-Length": packed.length } : {}) });
     res.end(packed ?? reply.body); return;
   }
+  const sendJson = (status: number, payload: unknown) => {
+    const encoded = JSON.stringify(payload);
+    const packed = gzipped(req.headers["accept-encoding"], encoded);
+    res.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "no-store", Vary: "Accept-Encoding", ...(packed ? { "Content-Encoding": "gzip", "Content-Length": packed.length } : {}) });
+    res.end(packed ?? encoded);
+  };
   const body = req.method === "POST" ? await readJson(req) : {};
   const match = url.pathname.match(/^\/api\/games\/([a-f0-9]{32})(\/(resume|seat|end))?$/);
-  if (req.method === "POST" && url.pathname === "/api/games/admission") return json(200, { admission: await games.admission(actor, seats(body.seats), server(body.server_id)) });
-  if (req.method === "POST" && url.pathname === "/api/games") return json(200, await games.launch(actor, seats(body.seats), body.request_id, server(body.server_id)));
+  if (req.method === "POST" && url.pathname === "/api/games/admission") {
+    const gone = new AbortController();
+    res.once("close", () => { if (!res.writableFinished) gone.abort(); });
+    const admission = await games.admission(actor, seats(body.seats), server(body.server_id), gone.signal);
+    if (!gone.signal.aborted) json(200, { admission });
+    return;
+  }
+  if (req.method === "POST" && url.pathname === "/api/games") return sendJson(200, await games.launch(actor, seats(body.seats), body.request_id, server(body.server_id)));
   if (req.method === "GET" && url.pathname === "/api/games/precons") return json(200, { precons: await games.precons() });
   // The deck builder's "playable now" marks: the list (revalidated by its
   // SHA-256 ETag, so a new release shows at once) and the owner's decks it admits.
@@ -93,8 +105,8 @@ export async function handleGameRequest(games: ReturnType<typeof createGameCoord
   const serverAction = url.pathname.match(/^\/api\/games\/servers\/([a-f0-9]{32})\/(pause|restart)$/);
   if (serverAction && req.method === "POST") return json(200, serverAction[2] === "pause" ? await games.pauseServer(actor, serverAction[1]) : await games.restartServer(actor, serverAction[1]));
   if (match && req.method === "GET" && !match[2]) return json(200, { game: await games.get(actor, match[1]) });
-  if (match && req.method === "POST" && match[3] === "resume") return json(200, await games.resume(actor, match[1]));
-  if (match && req.method === "POST" && match[3] === "seat") return json(200, await games.humanSeat(actor, match[1]));
+  if (match && req.method === "POST" && match[3] === "resume") return sendJson(200, await games.resume(actor, match[1]));
+  if (match && req.method === "POST" && match[3] === "seat") return sendJson(200, await games.humanSeat(actor, match[1]));
   // The owner ends a game (no result), then removes it once ended.
   if (match && req.method === "POST" && match[3] === "end") return json(200, { game: await games.endGame(actor, match[1]) });
   if (match && req.method === "DELETE" && !match[2]) return json(200, await games.removeGame(actor, match[1]));

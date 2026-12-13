@@ -3,6 +3,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use kir::{EntryQuestion, EntryReveals};
+use mtg_contracts::kir::{StaticEffect, StaticRule};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -48,6 +49,15 @@ impl RulesTxn {
         linked_ability: bool,
     ) {
         link_exile_return(self, source, exiled, movement, linked_ability)
+    }
+
+    /// CR 406.3, 607.2a: see [`StaticRule::LinkedExileLook`].
+    #[inline]
+    pub(super) fn grant_linked_looks(
+        &mut self,
+        controllers: &BTreeMap<ObjectId, PlayerId>,
+    ) -> Result<(), String> {
+        grant_linked_looks(self, controllers)
     }
 
     #[inline]
@@ -110,7 +120,6 @@ fn linked_card_present(txn: &RulesTxn, exiled: ObjectId) -> bool {
     txn.current(exiled).is_ok_and(|o| {
         o.zone == Zone::Exile
             && txn.is_live(o.controller)
-            && o.exiled_face_down.is_none()
             && !txn
                 .state
                 .rules
@@ -137,10 +146,74 @@ fn link_exile_return(
     };
     if linked_ability || txn.link_source_on_battlefield(source) {
         txn.rules_mut().linked_exile.push(link);
+        // CR 406.3: the source's controller as the card is exiled, though
+        // control changed after the ability triggered.
+        if let Some(player) = linked_looker(txn, source) {
+            allow_look(txn, exiled, player);
+        }
     } else {
         // The target could itself be the source.
         txn.rules_mut().linked_returns.push(vec![link]);
     }
+}
+/// CR 406.3, 607.2a: the live controller of `source` on the battlefield,
+/// when a [`StaticRule::LinkedExileLook`] of it lets them look at the cards
+/// exiled face down with it.
+fn linked_looker(txn: &RulesTxn, source: ObjectId) -> Option<PlayerId> {
+    let object = txn.current(source).ok()?;
+    (object.zone == Zone::Battlefield && txn.is_live(object.controller)).then_some(object)?;
+    txn.static_abilities_in(object, FunctioningZone::Battlefield)
+        .ok()?
+        .any(|effect| {
+            matches!(
+                effect,
+                StaticEffect::Rule {
+                    rule: StaticRule::LinkedExileLook,
+                    condition: None,
+                }
+            )
+        })
+        .then_some(object.controller)
+}
+fn allow_look(txn: &mut RulesTxn, exiled: ObjectId, player: PlayerId) {
+    if txn.current(exiled).is_ok()
+        && let Some(face_down) = txn
+            .rules_mut()
+            .objects
+            .get_mut(&exiled.card)
+            .and_then(|o| o.exiled_face_down.as_mut())
+    {
+        face_down.allow(player);
+    }
+}
+/// CR 406.3: a player who gains control of a linked-look source may look at
+/// its face-down linked cards from then on, and keeps that permission.
+fn grant_linked_looks(
+    txn: &mut RulesTxn,
+    controllers: &BTreeMap<ObjectId, PlayerId>,
+) -> Result<(), String> {
+    let face_down: Vec<_> = txn
+        .state
+        .rules
+        .linked_exile
+        .iter()
+        .filter(|link| {
+            link.linked_ability
+                && txn
+                    .current(link.exiled)
+                    .is_ok_and(|o| o.exiled_face_down.is_some())
+        })
+        .map(|link| (link.source, link.exiled))
+        .collect();
+    for (source, exiled) in face_down {
+        if linked_looker(txn, source).is_some()
+            && let Some(&player) = controllers.get(&source)
+            && txn.is_live(player)
+        {
+            allow_look(txn, exiled, player);
+        }
+    }
+    Ok(())
 }
 /// CR 607.2a, 400.7, 113.7a: only the linked abilities of the source's own
 /// incarnation read its links: on the battlefield, or already on the stack
@@ -481,6 +554,13 @@ fn validate_linked_returns(txn: &RulesTxn) -> Result<(), String> {
                         && waiting
                         && txn.link_source_on_battlefield(link.source))
                     || (!waiting && !txn.linked_card_present(link.exiled))
+                    || (!waiting
+                        && linked_looker(txn, link.source).is_some_and(|player| {
+                            txn.current(link.exiled)
+                                .ok()
+                                .and_then(|o| o.exiled_face_down)
+                                .is_some_and(|face_down| !face_down.may_look(player))
+                        }))
             })
         {
             Err("linked exile incarnation invariant".into())

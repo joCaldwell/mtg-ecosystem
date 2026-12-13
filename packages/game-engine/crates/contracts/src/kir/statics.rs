@@ -231,6 +231,11 @@ pub enum StaticRule {
     /// CR 702.94a: its owner may reveal this card as they draw it, if it is
     /// the first card they drew this turn. It functions in hand.
     RevealAsDrawn,
+    /// CR 406.3, 607.2a: this permanent's controller may look at the cards
+    /// exiled face down with it ("You may look at cards exiled with ~";
+    /// hideaway's grant, CR 702.75a). A player allowed once keeps looking
+    /// while the card stays in exile.
+    LinkedExileLook,
     /// CR 113.6m, 611.3: permit playing cards in the stated zone.
     PlayPermission {
         zone: PlayZone,
@@ -1173,6 +1178,7 @@ impl StaticRule {
             | Self::MaximumHandSize { .. }
             | Self::LookPermission { .. }
             | Self::RevealAsDrawn
+            | Self::LinkedExileLook
             | Self::AdditionalLandPlays { .. }
             | Self::ModifyQuantity { .. }
             | Self::PlayerRestriction(_)
@@ -1248,6 +1254,10 @@ impl StaticEffect {
                     },
                 ..
             } => Capability::LibraryTopPermissionV1,
+            Self::Rule {
+                rule: StaticRule::LinkedExileLook,
+                ..
+            } => Capability::LinkedZoneReturnV1,
             Self::Rule {
                 rule: StaticRule::RestrictStackActions,
                 condition: None,
@@ -3148,6 +3158,7 @@ impl crate::StaticAbility {
                     StaticRule::RevealAsDrawn => {
                         self.functioning_zone == crate::FunctioningZone::Hand && condition.is_none()
                     }
+                    StaticRule::LinkedExileLook => on_battlefield && condition.is_none(),
                     StaticRule::LookPermission { player } => {
                         on_battlefield
                             && condition.is_none()

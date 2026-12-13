@@ -118,21 +118,19 @@ button.slot:hover, button.slot:focus-visible { background: rgb(255 255 255 / .08
   display: inline-flex;
   flex: none;
   position: relative;
-  overflow: hidden;
-  min-inline-size: var(--game-mana-size);
-  block-size: var(--game-mana-size);
   border-radius: 999px;
-  background: #cbc7c2;
-  color: #17131c;
-  font: 650 .8125rem/1 var(--game-sans);
 }
-.pip[data-unpaid] { opacity: .58; }
-.pip[data-suggested] { opacity: .88; outline: 1px dashed var(--game-accent); outline-offset: 2px; }
-.fill { position: absolute; inset: 0; display: flex; }
+.pip[data-suggested] { outline: 1px dashed var(--game-accent); outline-offset: 2px; }
+/* A generic symbol paid in part: its contributions as a bar under it. */
+.fill { position: absolute; inset: auto 8% -3px; block-size: 2px; display: flex; border-radius: 1px; overflow: hidden; background: rgb(255 255 255 / .2); }
 .fill > i { background: var(--game-mana); }
-.number { position: relative; flex: 1; display: grid; place-items: center; padding-inline: .3125rem; }
-.fill + span { color: #17131c; text-shadow: 0 0 3px white, 0 0 2px white; }
-.fill:has(i:only-child[data-color='B']) + span { color: white; text-shadow: none; }
+/* A token the vendored set lacks, written on its disc. */
+.number { position: absolute; inset: 0; display: grid; place-items: center; color: #17131c; font: 650 calc(var(--game-mana-size, 1rem) * .55)/1 var(--game-sans); }
+/* Symbol states on the symbol itself (Josh 2026-12-12). */
+.symbol[data-state='on'] { filter: brightness(1.12) drop-shadow(0 0 3px rgb(255 255 255 / .55)); }
+.symbol[data-state='owed'] { opacity: .42; }
+.symbol[data-state='no'] { opacity: .28; filter: grayscale(1); }
+.text { display: inline-flex; align-items: center; gap: .125rem; }
 .chooser {
   --game-mana-size: 1.25rem;
   display: grid;

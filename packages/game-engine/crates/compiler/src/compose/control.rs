@@ -756,6 +756,24 @@ fn peel_step<'e>(
         _ if prefix_choice(step, prefixes) => steps.push((step.clone(), step)),
         _ => {
             let mut core = step.clone();
+            // CR 608.2c: "you may play [it] ... if [condition]" is checked
+            // as the instruction is performed, as a printed "if" sentence is.
+            if let (ast::Effect::PlayCard(play), ast::Effect::PlayCard(printed)) = (&mut core, step)
+                && let Some(condition) = printed.instruction.condition.as_deref()
+            {
+                play.instruction.condition = None;
+                wraps.push(Wrap {
+                    sentence,
+                    start,
+                    end: start + 1,
+                    depth: 2,
+                    kind: Kind::Condition {
+                        path: format!("{path}/instruction/condition"),
+                        condition,
+                        unless: false,
+                    },
+                });
+            }
             if let Some(who) = peel_may(&mut core, path) {
                 wraps.push(Wrap {
                     sentence,

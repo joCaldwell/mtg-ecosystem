@@ -1295,7 +1295,7 @@ fn cost_amount(
     amount: &Amount,
 ) -> Result<Option<Quantity>, String> {
     use mtg_contracts::kir::Stat;
-    let (set, stat, total) = match amount {
+    let (set, stat) = match amount {
         Amount::CountPlayers { players } if players.is_opponents_of_you() => {
             return Ok(Some(Quantity::from(
                 txn.opponents(source.controller).len() as i64
@@ -1305,12 +1305,16 @@ fn cost_amount(
             if let Some((set, stat @ (Stat::Power | Stat::Toughness))) =
                 greatest.greatest_stat() =>
         {
-            (set, stat, false)
+            (set, stat)
         }
         Amount::Total {
             set,
             stat: stat @ (Stat::Power | Stat::Toughness),
-        } => (set, *stat, true),
+        } => {
+            let members = txn.characteristic_set(source, set)?;
+            let total = txn.total_stat(members.into_iter().map(|(id, _)| id), *stat)?;
+            return Ok(Some(total.max(Quantity::zero())));
+        }
         _ => return txn.static_amount(source, amount, None),
     };
     let mut result = Quantity::zero();
@@ -1322,11 +1326,7 @@ fn cost_amount(
             current.toughness
         }
         .unwrap_or_else(Quantity::zero);
-        if total {
-            result.add(&value);
-        } else {
-            result = result.max(value);
-        }
+        result = result.max(value);
     }
     Ok(Some(result.max(Quantity::zero())))
 }

@@ -200,6 +200,15 @@ impl ReadSource {
     }
 }
 
+#[derive(serde::Deserialize)]
+struct BootstrapProfile {
+    config: BootstrapConfigProfile,
+}
+#[derive(serde::Deserialize)]
+struct BootstrapConfigProfile {
+    profile: String,
+}
+
 impl CommittedReader {
     pub(crate) fn open(
         directory: &Path,
@@ -212,6 +221,21 @@ impl CommittedReader {
         Ok(reader)
     }
 
+    fn read_profile(&self) -> Result<String, String> {
+        self.pinned(
+            || {},
+            |_tx, bootstrap| {
+                let (version, parsed, _): (u32, BootstrapProfile, String) =
+                    serde_json::from_str(bootstrap)
+                        .map_err(|_| "reader bootstrap profile unavailable")?;
+                if version != 1 || parsed.config.profile.is_empty() {
+                    return Err("reader bootstrap profile unavailable".into());
+                }
+                Ok(parsed.config.profile)
+            },
+        )
+    }
+
     pub(crate) fn read(&self, seat: u8) -> Result<store::CommittedPublications, String> {
         self.read_snapshot(seat, || {})
     }
@@ -220,13 +244,13 @@ impl CommittedReader {
         seat: u8,
         after_pins: impl FnOnce(),
     ) -> Result<store::CommittedPublications, String> {
-        self.pinned(after_pins, |tx| store::resume_publications(tx, seat))
+        self.pinned(after_pins, |tx, _| store::resume_publications(tx, seat))
     }
     /// One pinned read snapshot: Ready pins are checked before and files after.
     fn pinned<T>(
         &self,
         after_pins: impl FnOnce(),
-        read: impl FnOnce(&rusqlite::Transaction) -> Result<T, String>,
+        read: impl FnOnce(&rusqlite::Transaction, &str) -> Result<T, String>,
     ) -> Result<T, String> {
         self.source.validate_files()?;
         let tx = self
@@ -242,7 +266,7 @@ impl CommittedReader {
             return Err("reader Ready pins changed".into());
         }
         after_pins();
-        let result = read(&tx)?;
+        let result = read(&tx, &bootstrap)?;
         tx.commit().map_err(|_| "reader transaction failed")?;
         self.source.validate_files()?;
         Ok(result)
@@ -254,6 +278,7 @@ pub(crate) struct ResumeReader {
     active: AtomicBool,
     live: Liveness,
     identity: WorkerIdentity,
+    profile: String,
     reader: Mutex<CommittedReader>,
     source: Arc<ReadSource>,
 }
@@ -267,11 +292,13 @@ impl ResumeReader {
     ) -> Result<Self, String> {
         live.check()?;
         let reader = CommittedReader::open(directory, private_root, descriptor)?;
+        let profile = reader.read_profile()?;
         live.check()?;
         Ok(Self {
             active: AtomicBool::new(true),
             live,
             identity,
+            profile,
             source: Arc::clone(&reader.source),
             reader: Mutex::new(reader),
         })
@@ -294,7 +321,7 @@ impl ResumeReader {
         let record = {
             let reader = self.reader.lock().map_err(|_| "reader poisoned")?;
             self.check()?;
-            reader.pinned(|| {}, |tx| store::head_record(tx))?
+            reader.pinned(|| {}, |tx, _| store::head_record(tx))?
         };
         let expired = match record {
             Some(record) => crate::worker::clock_expired(&record, usize::from(seat))?,
@@ -310,7 +337,7 @@ impl ResumeReader {
             self.check()?;
             reader.read(seat)?
         };
-        let resume = assemble_resume(&self.identity, seat, publications)?;
+        let resume = assemble_resume(&self.identity, &self.profile, seat, publications)?;
         self.check()?;
         Ok(resume)
     }
@@ -319,7 +346,7 @@ impl ResumeReader {
     pub(crate) fn read_for_advice(&self, seat: u8) -> Result<SeatResume, String> {
         self.check()?;
         let publications = self.source.connect()?.read(seat)?;
-        let resume = assemble_resume(&self.identity, seat, publications)?;
+        let resume = assemble_resume(&self.identity, &self.profile, seat, publications)?;
         self.check()?;
         Ok(resume)
     }
@@ -327,6 +354,7 @@ impl ResumeReader {
 
 pub(crate) fn assemble_resume(
     identity: &WorkerIdentity,
+    profile: &str,
     seat: u8,
     publications: CommittedPublications,
 ) -> Result<SeatResume, String> {
@@ -337,6 +365,7 @@ pub(crate) fn assemble_resume(
         engine_build_id: identity.engine_build_id.clone(),
         server_build_id: identity.server_build_id.clone(),
         catalog_sha256: identity.catalog_sha256.clone(),
+        profile: profile.to_owned(),
         next: publications.next,
         state: publications.state,
         lifecycle: publications.lifecycle,
@@ -632,7 +661,7 @@ pub(crate) mod tests {
             .read_snapshot(0, || tx.commit().unwrap())
             .unwrap();
         assert_eq!(
-            assemble_resume(f.worker.identity(), 0, pinned).unwrap(),
+            assemble_resume(f.worker.identity(), f.worker.profile(), 0, pinned).unwrap(),
             prior
         );
         let new = reader.read(0).unwrap();

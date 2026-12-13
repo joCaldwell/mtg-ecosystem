@@ -60,6 +60,8 @@ pub enum OperandClass {
     PlayerDomain,
     Fixed,
     AnnouncedX,
+    /// CR 601.2d: a target slot's announced share of a divided amount.
+    DividedShare,
     Measure,
     StepResult,
     CostResult,
@@ -80,6 +82,7 @@ impl OperandClass {
             Ref::EventAmount => Self::EventAmount,
             Ref::BoundVar { .. } => Self::Bound,
             Ref::AnnouncedX => Self::AnnouncedX,
+            Ref::DividedShare { .. } => Self::DividedShare,
             Ref::StepResult { .. } => Self::StepResult,
             Ref::CostResult { .. } => Self::CostResult,
         })
@@ -266,6 +269,7 @@ const PLAYER_CLASSES: &[OperandClass] = &[
 const QUANTITY_CLASSES: &[OperandClass] = &[
     OperandClass::Fixed,
     OperandClass::AnnouncedX,
+    OperandClass::DividedShare,
     // CR 705.2, 706.2: a number an enclosing random choice bound.
     OperandClass::Bound,
     OperandClass::Measure,
@@ -1460,7 +1464,7 @@ pub fn object_result(verb: &Verb) -> Option<ObjectResult> {
             | Destination::BattlefieldWithEffects { .. } => {
                 one(matches!(what, SetExpr::One { .. }))
             }
-            Destination::ExileLinkedToSource
+            Destination::ExileLinkedToSource { .. }
             | Destination::OwnerHand
             | Destination::OwnerLibraryTop
             | Destination::OwnerLibraryBottom

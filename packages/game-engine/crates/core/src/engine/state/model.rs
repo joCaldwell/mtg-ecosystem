@@ -124,8 +124,6 @@ pub struct Object {
     /// CR 400.7d, 607.2i: choices of the spell that became this permanent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub completion_costs: Option<Box<history_query::CompletionCosts>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub hideaway: Option<Box<HideawayLink>>,
     /// CR 406.3, 406.3a: this card is exiled face down; only `lookers` may
     /// look at it. Leaving exile turns it face up (CR 400.7).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -484,6 +482,10 @@ pub struct StackInstance {
     pub selected_additional_costs: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub x: Option<Quantity>,
+    /// CR 601.2d, 608.2d: the announced share of each bound target, in
+    /// slot order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub divided: Vec<Quantity>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(in crate::engine) counter_removal: Option<CounterRemoval>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

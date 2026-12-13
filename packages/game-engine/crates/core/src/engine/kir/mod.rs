@@ -27,14 +27,17 @@ pub(super) use exec::library::{EntryAnswer, EntryQuestion, EntryReveals};
 
 /// CR 400.7, 702.62a: exile counters belong to the proposed move. A
 /// replacement that changes its destination leaves no counters behind.
+/// CR 122.6, 406.3: exile `objects` with the counters the effect gives
+/// each, those named in `face_down` face down.
 fn commit_exile_moves(
     txn: &mut RulesTxn,
     cause: BatchCause,
     group: EventGroup,
     objects: &[ObjectId],
     counters: &[mtg_contracts::kir::EntryCounter],
+    face_down: &BTreeMap<ObjectId, FaceDownExile>,
 ) -> Result<CommittedBatch, String> {
-    if counters.is_empty() {
+    if counters.is_empty() && face_down.is_empty() {
         return txn.commit_batch(cause, group);
     }
     let counters = counters
@@ -47,11 +50,19 @@ fn commit_exile_moves(
             Ok((entry.counter.clone(), count.clone()))
         })
         .collect::<Result<Vec<_>, String>>()?;
-    let entry = events::EntryOverride {
-        counters: &counters,
-        ..Default::default()
-    };
-    let entries = objects.iter().map(|id| (*id, entry)).collect::<Vec<_>>();
+    let entries = objects
+        .iter()
+        .map(|id| {
+            (
+                *id,
+                events::EntryOverride {
+                    counters: &counters,
+                    exiled_face_down: face_down.get(id).copied(),
+                    ..Default::default()
+                },
+            )
+        })
+        .collect::<Vec<_>>();
     txn.commit_entry_batch(cause, group, &entries)
 }
 
@@ -153,6 +164,17 @@ impl RulesTxn {
     #[inline]
     fn count_graveyard(&self, owner: PlayerId, you: PlayerId, filter: &Pred) -> usize {
         count_graveyard(self, owner, you, filter)
+    }
+
+    /// CR 208.1, 208.3: the total power or toughness of `objects`; a
+    /// member with none (a noncreature) adds 0.
+    #[inline]
+    pub(in crate::engine) fn total_stat(
+        &self,
+        objects: impl IntoIterator<Item = ObjectId>,
+        stat: mtg_contracts::kir::Stat,
+    ) -> Result<Quantity, String> {
+        total_stat(self, objects, stat)
     }
 
     #[inline]
@@ -587,6 +609,23 @@ fn count_graveyard(txn: &RulesTxn, owner: PlayerId, you: PlayerId, filter: &Pred
         })
         .count()
 }
+fn total_stat(
+    txn: &RulesTxn,
+    objects: impl IntoIterator<Item = ObjectId>,
+    stat: mtg_contracts::kir::Stat,
+) -> Result<Quantity, String> {
+    let mut total = Quantity::zero();
+    for object in objects {
+        let c = txn.characteristics(object)?;
+        match stat {
+            mtg_contracts::kir::Stat::Power => c.power,
+            mtg_contracts::kir::Stat::Toughness => c.toughness,
+            mtg_contracts::kir::Stat::ManaValue => return Err("total of mana values".into()),
+        }
+        .inspect(|value| total.add(value));
+    }
+    Ok(total)
+}
 fn greatest_stat(
     txn: &RulesTxn,
     objects: Vec<ObjectId>,
@@ -692,6 +731,15 @@ fn kernel_amount(txn: &RulesTxn, frame: &Resolving, amount: &Amount) -> Result<Q
         } => txn
             .announced_x(txn.entry(frame.stack_id)?)?
             .ok_or("missing announced X".into()),
+        // CR 601.2d, 608.2b: a slot announced for no target has no share.
+        Amount::Var {
+            of: Ref::DividedShare { slot },
+        } => Ok(txn
+            .entry(frame.stack_id)?
+            .divided
+            .get(*slot as usize)
+            .cloned()
+            .unwrap_or_default()),
         // CR 404.2, 608.2h: all graveyard cards, through the same layers
         // as a characteristic-defining count, before applying this pump.
         Amount::Distinct {
@@ -744,6 +792,16 @@ fn kernel_amount(txn: &RulesTxn, frame: &Resolving, amount: &Amount) -> Result<Q
                 .greatest_stat(txn.kernel_set(frame, zone, filter)?.0, stat)?
                 .max(Quantity::zero()))
         }
+        // CR 208.3, 608.2h: the summed current power or toughness of the
+        // matching permanents; one with no power adds nothing.
+        Amount::Total {
+            set:
+                SetExpr::Matching {
+                    zone: zone @ ZoneExpr::Battlefield,
+                    filter,
+                },
+            stat,
+        } => txn.total_stat(txn.kernel_set(frame, zone, filter)?.0, *stat),
         // CR 122.1, 608.2h: the source's counters now, or as it last
         // existed on the battlefield.
         Amount::CountersOn {

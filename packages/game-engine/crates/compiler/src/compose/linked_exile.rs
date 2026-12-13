@@ -49,13 +49,18 @@ pub(crate) fn links(blocks: &[ast::Ability]) -> Result<Option<Links>, Failure> {
             ast::AbilityNode::Filter(filter) => reads |= linked_filter(filter),
             _ => {}
         });
+        // CR 702.75a: a keyword whose trigger exiles is the face's
+        // exiling ability as a printed one is.
+        let keyword_exiles = matches!(block, ast::Ability::Keywords(ability)
+            if ability.keywords.iter().any(keywords::exiles_linked));
         if reads {
             readers.push(index);
-        } else if exiles
-            && matches!(
-                block,
-                ast::Ability::Triggered(_) | ast::Ability::Activated(_)
-            )
+        } else if keyword_exiles
+            || exiles
+                && matches!(
+                    block,
+                    ast::Ability::Triggered(_) | ast::Ability::Activated(_)
+                )
         {
             producers.push(index);
         }
@@ -133,7 +138,7 @@ pub(crate) fn mark_producer(instructions: &mut [Instruction]) -> Result<(), Fail
                 ..
             },
         ) if matches!(&*to, kir::Destination::Exile { counters } if counters.is_empty()) => {
-            *to = kir::Destination::ExileLinkedToSource;
+            *to = kir::Destination::ExileLinkedToSource { face_down: false };
             Ok(())
         }
         _ => Err(reject()),
@@ -168,11 +173,13 @@ pub(crate) fn spell_cards() -> bool {
     READER.with(Cell::get) && SPELL_CARDS.with(Cell::get)
 }
 
-/// Every exile of `block` names only instant or sorcery cards.
+/// `block` prints an exile, and every one names only instant or sorcery
+/// cards (a keyword's exile names any card).
 fn exiles_spell_cards(block: &ast::Ability) -> bool {
-    let mut all = true;
+    let (mut any, mut all) = (false, true);
     block.visit_steps(|_, effect| {
         if let ast::Effect::Exile(exile) = effect {
+            any = true;
             all &= match &*exile.what {
                 ast::ObjectRef::Filter(chosen) => spell_card_filter(&chosen.filter),
                 ast::ObjectRef::Target(target) => spell_card_filter(&target.filter),
@@ -180,7 +187,7 @@ fn exiles_spell_cards(block: &ast::Ability) -> bool {
             };
         }
     });
-    all
+    any && all
 }
 
 /// A card filter that admits only instant and sorcery cards: a type list

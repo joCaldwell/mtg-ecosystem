@@ -278,12 +278,25 @@ impl Walk<'_, '_> {
         Ok(())
     }
 
-    /// CR 608.2c-d, 400.7: the controller chooses up to `maximum` cards of
+    /// CR 608.2c-d, 400.7: the acting player chooses up to `maximum` cards of
     /// their own hand or graveyard while resolving and moves them together.
     /// Nothing is revealed. Only a "may" or "up to" choice can take fewer
     /// cards than it can move.
     fn audit_selection(&self, player: &PlayerExpr, search: &SearchSpec) -> Result<(), KirError> {
-        if self.library_player(player)? || search.reveal || search.group.is_some() {
+        // CR 406.2-3: only a single announced or event player chooses
+        // graveyard cards to exile face up.
+        let exile = matches!(&search.to, Destination::Exile { counters } if counters.is_empty())
+            && search.from == SelectionZone::Graveyard
+            && !search.optional;
+        let admitted = if exile {
+            player
+                .target_slot()
+                .is_some_and(|slot| self.target_player(slot))
+                || self.supplies_event_player(player)
+        } else {
+            !self.library_player(player)?
+        };
+        if !admitted || search.reveal || search.group.is_some() {
             return unaudited("resolution card choice player");
         }
         Self::library_card_filter(&search.filter)?;
@@ -315,10 +328,11 @@ impl Walk<'_, '_> {
                 SelectionZone::Hand | SelectionZone::Graveyard,
                 Destination::Battlefield { controller, .. },
             ) if controller == player => Ok(()),
+            _ if exile => Ok(()),
             (SelectionZone::Graveyard, Destination::OwnerHand) => Ok(()),
             // CR 607.2a: an ability exiles a chosen card from its
             // controller's hand, linked to its source.
-            (SelectionZone::Hand, Destination::ExileLinkedToSource)
+            (SelectionZone::Hand, Destination::ExileLinkedToSource { face_down: false })
                 if matches!(self.env.context, Context::Triggered | Context::Activated) =>
             {
                 Ok(())

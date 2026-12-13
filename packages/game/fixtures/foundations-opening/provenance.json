@@ -1,20 +1,20 @@
 {
   "fixture_version": 1,
-  "native_source": "ec4d173ca44609b7178c039bfb59b1cd143ff345",
-  "sdk_source": "ec4d173ca44609b7178c039bfb59b1cd143ff345",
+  "native_source": "ee5798510e2b7ae5077fb02a5052e44a7ce88bef",
+  "sdk_source": "ee5798510e2b7ae5077fb02a5052e44a7ce88bef",
   "producer_path": "packages/game-server/tools/client-artifacts.ts",
-  "producer_sha256": "a8805f131d151c275fb949bc154c67f09c2df3384bcf7b5e9ea1f363936b9bfa",
-  "catalog_sha256": "b3ee564374579c0a261414ed1cd6b329e68349e9c55ce1ace602a7eca3b06a9c",
-  "protocol_schema_sha256": "5531f5ba159bf6f2353b1400c60fd918780b27170778aea9270139099a4b6066",
+  "producer_sha256": "d46a8ed20c51a3c8d0d731ac12cd8ec7a68e58f5e8b5a5ed6f0dde1986c1d010",
+  "catalog_sha256": "c16200672cc44349ef149ba72fcafb298c5a1a53144019606d588719af8fb474",
+  "protocol_schema_sha256": "7cd80dd92c9af683c935319420c2d7ffa6345a7e56e134fac071e2d7e557a890",
   "capture": "Seat-zero Worker::resume from client_fixture, commander-foundations-v1 with seed [3; 32]. Exact permitted native output.",
   "files": [
     {
       "path": "opening-seat0.json",
-      "sha256": "4d2b586e80114e59b0ab503a0b8fcf3e75d5edb686ca9da696640946589c72c1"
+      "sha256": "45a9c304ca8d7f077d5a91f1b782260b0cf5a6e6377d1c7754ddde333272ab61"
     },
     {
       "path": "presentation.json",
-      "sha256": "c8dfcbcdfd52f90d20203b7d8e67d5e5340be2379e13b40776018f120a26d179"
+      "sha256": "9ab7516b5ac736343da6b1a756aca7bfb68b51e2b26ddee396058e191ec1d414"
     },
     {
       "path": "presentation.schema.json",
@@ -22,11 +22,11 @@
     },
     {
       "path": "decision-inventory.json",
-      "sha256": "0acbbd474b0816c4536d088dc1cefe57f3df873ff7605d1e8e6a80607b356fa7"
+      "sha256": "06802cc3837ef4aa03ce80f212495151aadc1281a522f40bad38eb1413d12d12"
     },
     {
       "path": "producer-artifacts.json",
-      "sha256": "02e4a17675dbc9ed88149a622b857c2f65f1893e378b025da2bc0a7f1209ac01"
+      "sha256": "b59e145539e74dc51303f32b9d8ce64d05456a1b3294dea96a20569e1e0a6d2f"
     }
   ]
 }

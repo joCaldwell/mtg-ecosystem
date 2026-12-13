@@ -54,6 +54,9 @@ pub struct Env<'a> {
     pub chosen_counter_removal: bool,
     /// CR 107.3: the object has {X} in its cost.
     pub announced_x: bool,
+    /// CR 601.2d: the program divides an amount among its targets, so a
+    /// damage hit to slot `k` may read [`Ref::DividedShare`] `k`.
+    pub divided: bool,
     /// CR 113.10a, 201.5a: the program is an activated ability a static
     /// grants in quotes, so `Ref::Grantor` names the granting object.
     pub granted: bool,
@@ -630,6 +633,7 @@ fn scan_env() -> Env<'static> {
         targets: &[],
         event: None,
         announced_x: false,
+        divided: false,
         single_cost_object: false,
         exiles_graveyard_source: false,
         chosen_counter_removal: false,
@@ -698,6 +702,8 @@ struct Walk<'a, 'e> {
     step_reads: BTreeSet<u32>,
     /// Variables bound by enclosing `ForEach`/`Choose` nodes, with their kind.
     bound: Vec<(u32, RefKind)>,
+    /// CR 601.2d: the slot whose damage hit amount is being checked.
+    divided_hit: Option<u32>,
     bound_reads: BTreeSet<u32>,
     action: Option<(u32, Ref)>,
     /// CR 701.54c: the node is one half of an adjacent named command-zone
@@ -970,6 +976,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             event_subject: None,
             event_reads: None,
             bound: vec![],
+            divided_hit: None,
             bound_reads: BTreeSet::new(),
             action: None,
             tempting: false,
@@ -1007,6 +1014,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             event_subject,
             event_reads: None,
             bound: vec![],
+            divided_hit: None,
             bound_reads: BTreeSet::new(),
             action: None,
             tempting: false,
@@ -1164,6 +1172,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                         | Ref::Controller { .. }
                         | Ref::ActivePlayer
                         | Ref::AnnouncedX
+                        | Ref::DividedShare { .. }
                 ) {
                     reads.insert(AbsentRead::Ref(*reference));
                 }
@@ -1195,6 +1204,15 @@ impl<'a, 'e> Walk<'a, 'e> {
             // Read only through a per-player slot's filter (`audit_target_predicate`).
             Ref::PickPlayer => return scope("pick player outside a per-player target filter"),
             Ref::ActivePlayer => RefKind::Player,
+            // CR 601.2d, 608.2d: a slot's announced share, read only as the
+            // amount of the damage hit dealt to that slot's target.
+            Ref::DividedShare { slot } => {
+                self.domain(*slot)?;
+                if !self.env.divided || self.divided_hit != Some(*slot) {
+                    return scope("divided share outside its slot's damage hit");
+                }
+                RefKind::Number
+            }
             Ref::Controller { role } => {
                 if *role != self.env.context.controller_role() {
                     return scope(format!(
@@ -2149,7 +2167,19 @@ impl<'a, 'e> Walk<'a, 'e> {
                     _ => scope("distinct colours of a set that can hold a hidden card"),
                 }
             }
-            Amount::Total { .. } => kind("total outside a cost change or trigger predicate"),
+            // CR 208.1, 208.3, 608.2h: the total power or toughness of the
+            // permanents a battlefield set matches, read once as it is
+            // applied; a member with none (a noncreature) adds 0. Every
+            // object it reads is public (CR 400.2).
+            Amount::Total {
+                set:
+                    set @ SetExpr::Matching {
+                        zone: ZoneExpr::Battlefield,
+                        ..
+                    },
+                stat: Stat::Power | Stat::Toughness,
+            } => self.set(set),
+            Amount::Total { .. } => kind("total outside the battlefield or of another stat"),
             Amount::UpkeepsInControl { .. } => kind("control history outside a trigger predicate"),
         }
     }
@@ -2376,6 +2406,16 @@ impl<'a, 'e> Walk<'a, 'e> {
                 self.audited_relative_filter(filter)
             }
             Amount::Count { set } => self.audit_control_set(set),
+            // CR 208.3, 608.2h: total power or toughness of the matching
+            // permanents, read as the condition is checked.
+            Amount::Total {
+                set:
+                    set @ SetExpr::Matching {
+                        zone: ZoneExpr::Battlefield,
+                        ..
+                    },
+                stat: Stat::Power | Stat::Toughness,
+            } => self.audit_control_set(set),
             // CR 122.1, 800.4a: a player's counters; one who has left has
             // none, so no last-known read is needed.
             Amount::PlayerCounters { player, .. } if player.is_you() || member(player) => Ok(()),
@@ -3661,6 +3701,21 @@ impl<'a, 'e> Walk<'a, 'e> {
                             }
                         }
                     }
+                } else if let SetExpr::Matching {
+                    zone: ZoneExpr::Battlefield,
+                    filter,
+                } = from
+                    && (chooser.is_target() || self.supplies_event_player(chooser))
+                    && filter.0.iter().any(
+                        |atom| matches!(atom, Atom::ControlledBy { player } if player == chooser),
+                    )
+                {
+                    // CR 608.2d: the named player chooses among permanents
+                    // they control, read in the same frame as the choice.
+                    self.set(from)?;
+                    if !self.scan {
+                        self.resolving_board_filter(filter, false, &self.bound)?;
+                    }
                 } else {
                     self.control_set(from)?;
                 }
@@ -4274,6 +4329,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             targets: &program.targets,
             event,
             announced_x: false,
+            divided: program.division.is_some(),
             single_cost_object: false,
             exiles_graveyard_source: false,
             chosen_counter_removal: false,

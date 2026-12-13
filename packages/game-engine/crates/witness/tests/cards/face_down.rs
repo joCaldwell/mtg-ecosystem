@@ -523,3 +523,40 @@ fn manifest_dread_chooses_one_of_two_privately() {
         "play 0 pay=1,2 prio; settle; chk zone 0=G0; recover",
     );
 }
+
+const FIGHT_RIGGING: &str = record!("117d89b2-b4c0-4421-a631-37810c0e0969");
+const MOSSWORT_BRIDGE: &str = record!("7cb9e29f-835f-4155-a2a5-4b778866c773");
+
+// CR 702.75a, 406.3: hideaway exiles a card face down that its controller
+// may look at; CR 305.2a, 608.2g: the combat trigger plays it as the turn's
+// land play, from exile, mid-resolution.
+#[test]
+fn fight_rigging_plays_its_hidden_land_from_a_combat_trigger() {
+    let mut g = setup(
+        &[FIGHT_RIGGING],
+        "0H Fight Rigging; 0B Forest*3; 0B Yargle and Multani; 0L Forest; 0L Island*4; 0H Forest",
+    );
+    exec(
+        &mut g,
+        "play 0 pay=1,2,3 prio; pass 4; pass 4; req; pickc 5; req; chk zone 5=E; chk face_down 5=y; restore; \
+         to_choice; t 4; pass 4; req; land 5; req; chk zone 5=B; chk ctr 4:+1=1; \
+         to Main2; chk can_land 10=n",
+    );
+}
+
+// CR 208.3, 608.2h: the creatures' power totals exactly 10. CR 406.3,
+// 305.2b: the hidden land is unplayable after the turn's land play, yet the
+// play is still prompted (Decline only), so the prompt reveals nothing.
+#[test]
+fn mosswort_bridge_totals_creature_power_and_always_prompts() {
+    let mut g = setup(
+        &[MOSSWORT_BRIDGE],
+        "0H Mosswort Bridge; 0B Forest*2; 0B Colossal Dreadmaw; 0B Grizzly Bears*2; 0H Forest; \
+         0L Island; 0L Grizzly Bears; 0L Island*2",
+    );
+    exec(
+        &mut g,
+        "land 0; pass 4; req; pickc 7; req; chk face_down 7=y; to_main 0; land 6; \
+         act 0; pay 1; pass 4; req; chk offer_count=1; flag decline; req; chk zone 7=E; restore",
+    );
+}

@@ -675,7 +675,8 @@ fn settle_found_cards(
         let to = match destination {
             Destination::OwnerHand => Zone::Hand { owner: player },
             Destination::OwnerGraveyard => Zone::Graveyard { owner: player },
-            Destination::ExileLinkedToSource => Zone::Exile,
+            Destination::Exile { counters } if counters.is_empty() => Zone::Exile,
+            Destination::ExileLinkedToSource { face_down: false } => Zone::Exile,
             _ => return Err("missing search destination".into()),
         };
         let mut occurrences: Vec<_> = entering
@@ -710,7 +711,7 @@ fn settle_found_cards(
     }
     // CR 607.2a, 608.2c: each card this choice actually put into exile is
     // linked to the ability's source; one a replacement sent elsewhere is not.
-    if *destination == Destination::ExileLinkedToSource {
+    if matches!(destination, Destination::ExileLinkedToSource { .. }) {
         let source = txn.entry(txn.kernel_root()?.stack_id)?.source_id()?;
         for occurrence in &batch.occurrences {
             if let Some(movement) = &occurrence.actual.movement

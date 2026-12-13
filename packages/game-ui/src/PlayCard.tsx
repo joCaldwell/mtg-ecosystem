@@ -357,10 +357,10 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
       {staged.map(({ id, output, locked, label }) => <button type="button" key={id} aria-label={label} title={label}
         onClick={() => play.adapter.choose?.(id)}>
         {locked && <PlayIcon name="lock" />}
-        {output!.map((color, i) => <PlayManaSymbol key={i} color={color} />)}
+        {output!.map((color, i) => <PlayManaSymbol key={i} symbol={color} />)}
       </button>)}
       {offers.some(o => o?.locked && o.suggest) && <PlayIcon name="lock" />}
-      {suggest.map((color, i) => <PlayManaSymbol key={i} color={color} />)}
+      {suggest.map((color, i) => <PlayManaSymbol key={i} symbol={color} />)}
     </span>}
     {/* What is attached, counted in the host's top-right corner. */}
     {tucked.length > 0 && <span className={styles.chain} title={`${tucked.length} attached`} aria-hidden="true">

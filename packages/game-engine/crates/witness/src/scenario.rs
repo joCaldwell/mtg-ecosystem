@@ -760,17 +760,18 @@ fn run_cmd(g: &mut Game, raw: &str) {
                 .collect();
             g.reply(&d, Answer::Pick { picks });
         }
-        "col" | "cols" => {
+        // `div T,T,..` divides among targets (CR 601.2d).
+        "col" | "cols" | "div" => {
             let d = next_checked(g);
-            let indices: Vec<u32> = items(rest)
-                .map(|c| {
-                    d.index(&Candidate::Color {
-                        color: parse_color(c),
-                    })
-                    .unwrap()
-                })
-                .collect();
-            // A distribution takes one unit per listed color.
+            let picked = match cmd {
+                "div" => parse_target_candidates(g, rest),
+                _ => items(rest)
+                    .map(parse_color)
+                    .map(|color| Candidate::Color { color })
+                    .collect(),
+            };
+            let indices: Vec<u32> = picked.iter().map(|c| d.index(c).unwrap()).collect();
+            // A distribution takes one unit per listed color or target.
             let ans = match &d.shape {
                 Shape::Distribute { buckets, .. } => Answer::Distribute {
                     amounts: buckets
@@ -1574,7 +1575,9 @@ fn check_one(g: &Game, raw: &str) {
         }
         "face_down" => {
             let obj = g.current(resolve_obj(g, arg)).unwrap();
-            assert_eq!(obj.face_down.is_some(), parse_bool(rhs), "{raw}");
+            // CR 708.2, 406.3: a face-down permanent or spell, or exiled card.
+            let face_down = obj.face_down.is_some() || obj.exiled_face_down.is_some();
+            assert_eq!(face_down, parse_bool(rhs), "{raw}");
         }
         "transforms" => {
             let obj = g.current(resolve_obj(g, arg)).unwrap();

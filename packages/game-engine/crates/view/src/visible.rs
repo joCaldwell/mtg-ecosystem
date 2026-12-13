@@ -443,7 +443,7 @@ pub struct VisibleObject<H = ObjectHandle, E = EffectHandle> {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub characteristics: Option<Characteristics>,
     /// CR 201.2: the object's names, published with its identity. Empty for
-    /// a face-down object or a card exiled face down by hideaway, which
+    /// a face-down object or a card exiled face down, which
     /// have no name (CR 708.2a, 406.3a); absent when unpublished.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub names: Option<Vec<String>>,
@@ -652,6 +652,9 @@ pub struct VisibleStackEntry<H = StackHandle, O = ObjectHandle, E = EffectHandle
     pub selected_additional_costs: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub x: Option<Quantity>,
+    /// CR 601.2d: the announced share of each target, in target order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub divided: Vec<Quantity>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hybrid_colors: Vec<HybridPayment>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -701,6 +704,7 @@ impl<H, O, E> VisibleStackEntry<H, O, E> {
             chosen_mode_labels: self.chosen_mode_labels,
             selected_additional_costs: self.selected_additional_costs,
             x: self.x,
+            divided: self.divided,
             hybrid_colors: self.hybrid_colors,
             mana_value: self.mana_value,
             triggered: self.triggered.map(|row| row.map_handles(&mut convert)),
@@ -1203,20 +1207,25 @@ pub enum TriggerEventRead {
     },
 }
 
-#[derive(
-    Clone,
-    Debug,
-    Default,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    Serialize,
-    Deserialize,
-    schemars::JsonSchema,
-)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ChoiceGroup {
+    /// Candidate index of the first copy, never a substitute for a member's answer.
+    pub first: u32,
+    pub count: u32,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CandidateLabel {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verb: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mana: Option<ManaCost>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ordinal: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<ChoiceGroup>,
     pub text: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<DecisionSource>,
@@ -1226,9 +1235,42 @@ pub struct CandidateLabel {
     #[schemars(with = "TriggerSourceRef")]
     pub trigger_source: Option<TriggerSourceRef>,
 }
+/// Orientation of the submitted order, including complete cost permutations.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum OrderDirection {
+    TopFirst,
+    BottomGroupTopFirst,
+    ResolvesLastFirst,
+    PaidFirst,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SlotLabel {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub empty: Option<String>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DecisionContext {
+    pub name: String,
+    pub prompt: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub slots: Vec<SlotLabel>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub direction: Option<OrderDirection>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub submit: Option<String>,
+    /// Label of the checked answer with every selection empty, distinct from Decline.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub empty: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cancel: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<DecisionSource>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

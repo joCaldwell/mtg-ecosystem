@@ -1065,6 +1065,8 @@ fn control_env<'a>(
         targets,
         event,
         announced_x: true,
+        // Definition admission decides it, as for X.
+        divided: true,
         single_cost_object: false,
         exiles_graveyard_source: false,
         chosen_counter_removal: false,
@@ -1955,8 +1957,8 @@ fn compose_face(
                                     label,
                                 )?);
                                 labels.triggered.push(label);
-                                if keyword.keyword == "ravenous" {
-                                    definition.static_abilities.push(keywords::ravenous());
+                                if let Some(ability) = keywords::triggered_static(keyword) {
+                                    definition.static_abilities.push(ability);
                                     labels.statics.push(label);
                                 }
                                 // CR 702.25a: "a creature without flanking"

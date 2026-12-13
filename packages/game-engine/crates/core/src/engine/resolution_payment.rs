@@ -17,7 +17,7 @@ pub enum ResolutionPaymentStage {
 pub struct ResolutionPayment {
     pub(super) resume: FrameLink,
     pub payer: PlayerId,
-    cost: ManaCost,
+    pub(super) cost: ManaCost,
     pub(super) stage: ResolutionPaymentStage,
     pub(super) receipts: Vec<ManaActivationReceipt>,
     /// CR 107.3f: the X the payer chose; `None` until they choose.

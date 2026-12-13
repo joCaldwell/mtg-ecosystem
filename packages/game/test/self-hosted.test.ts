@@ -90,7 +90,7 @@ test("an owner's game runs on their server over the relay, pauses while it is aw
   try {
     const launch = () => f.api("/api/games", { method: "POST", body: JSON.stringify({ seats: f.seats(), request_id: "self_hosted_launch_01", server_id: f.server.id }) });
     // Away servers admit nothing; a foreign or malformed server is 404.
-    assert.equal((await launch().then(r => r.json())).admission.reason, "native_unavailable");
+    assert.equal((await launch().then(r => r.json())).admission.reason, "server_offline");
     assert.equal((await f.api("/api/games", { method: "POST", body: JSON.stringify({ seats: f.seats(), request_id: "self_hosted_launch_02", server_id: "f".repeat(32) }) })).status, 404);
     const bridge = f.connect();
     await until(async () => (await launch().then(r => r.json())).game?.state === "active", "launch");
@@ -109,7 +109,7 @@ test("an owner's game runs on their server over the relay, pauses while it is aw
     await until(() => f.record(game.id).state === "paused", "absence pause");
     const paused = f.record(game.id);
     assert.equal(paused.pause, "native_unavailable"); assert.equal(paused.outcome, null); assert.ok(paused.absent_since != null);
-    assert.equal((await f.api(`/api/games/${game.id}/resume`, { method: "POST", body: "{}" }).then(r => r.json())).admission.reason, "native_unavailable");
+    assert.equal((await f.api(`/api/games/${game.id}/resume`, { method: "POST", body: "{}" }).then(r => r.json())).admission.reason, "server_offline");
     await new Promise(resolve => setTimeout(resolve, 60));
 
     // Reconnecting resumes the same match by itself.
@@ -357,4 +357,42 @@ test("the supervisor verifies the offered archive and restarts in place with the
     // publish reads the same build.json from the archive's bytes.
     assert.equal(verifyPackage(readArchive(archives.get("good")!)).build, build);
   } finally { http.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("site caches admission by exact deck content and server identity, expires on hello, and bundles opening", async () => {
+  const f = await fixture();
+  try {
+    const validSeat = (game: GameRecord) => JSON.stringify({
+      bootstrap_version: 1, protocol_version: 2, server_origin: HUMAN, match_id: game.id, viewer: 0,
+      capability: "a".repeat(64), engine_build_id: identity.engine_build_id, server_build_id: identity.server_build_id, catalog_sha256: "c".repeat(64),
+    });
+    const adapter: NativeGameAdapter = {
+      ...f.local,
+      async humanBootstrap(game) { return validSeat(game); },
+      async proxy(_game, req) {
+        if (req.path === "/client-config.json") return { status: 200, body: JSON.stringify({ client_config_version: 1, server_origin: HUMAN }) };
+        if (req.path.endsWith("/resume")) return { status: 200, body: '{"stub":"resume"}' };
+        if (req.path.endsWith("/presentation")) return { status: 404, body: "{}" };
+        return { status: 404, body: "{}" };
+      },
+    };
+    let bridge = f.connect(f.key, adapter);
+    await f.online(f.server.id);
+    // Automatic background admission populates cache; launch reuses it (no second relay: admit) and bundles opening.
+    assert.equal((await f.api("/api/games/admission", { method: "POST", body: JSON.stringify({ seats: f.seats(), server_id: f.server.id }) }).then(r => r.json())).admission.state, "supported");
+    assert.equal(f.calls.filter(c => c === "admit").length, 1);
+    const launched = await f.api("/api/games", { method: "POST", body: JSON.stringify({ seats: f.seats(), request_id: "cache_open_launch_01", server_id: f.server.id }) }).then(r => r.json());
+    assert.equal(f.calls.filter(c => c === "admit").length, 1);
+    assert.equal(launched.opening?.resume, '{"stub":"resume"}');
+    assert.equal(launched.opening?.presentation_descriptor, null);
+    const seat = await f.api(`/api/games/${launched.game.id}/seat`, { method: "POST", body: "{}" }).then(r => r.json());
+    assert.equal(seat.opening?.resume, '{"stub":"resume"}');
+    // End game, reconnect (new hello invalidates cache), and verify launch calls admit again.
+    assert.equal((await f.api(`/api/games/${launched.game.id}/end`, { method: "POST", body: "{}" })).status, 200);
+    await bridge.stop();
+    bridge = f.connect(f.key, adapter);
+    await f.online(f.server.id);
+    await f.api("/api/games", { method: "POST", body: JSON.stringify({ seats: f.seats(), request_id: "cache_open_launch_02", server_id: f.server.id }) });
+    assert.equal(f.calls.filter(c => c === "admit").length, 2);
+  } finally { await f.close(); }
 });

@@ -25,8 +25,9 @@ for (const { svg_uri } of data) {
     throw Error("Review new SVG markup for " + name);
   files.set(name, svg);
 }
-const pool = [..."WUBRGC"];
-if (!pool.every(name => files.has(name))) throw Error("Incomplete symbol set");
+// Every mana-cost symbol the game client draws: generic 0-20, X/Y/Z, colours, snow, hybrid and Phyrexian.
+const pool = [...files.keys()].filter(name => /^(?:1?[0-9]|20|[WUBRGCSXYZP]|[WUBRG2C][WUBRG]|[WUBRG]{1,2}P)$/.test(name));
+if (![..."WUBRGC"].every(name => pool.includes(name))) throw Error("Incomplete symbol set");
 const prefix = "mana-" + sha(JSON.stringify([...files].sort())).slice(0, 12) + "-";
 mkdirSync(assets, { recursive: true });
 for (const file of readdirSync(assets)) if (/^mana-[a-f0-9]+-[A-Z0-9]+\.svg$/.test(file)) unlinkSync(new URL(file, assets));
