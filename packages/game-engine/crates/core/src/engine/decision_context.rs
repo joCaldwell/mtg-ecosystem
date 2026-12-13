@@ -4,6 +4,16 @@ use super::*;
 mod wording;
 
 impl RulesTxn {
+    /// A replacement effect's source object, when this viewer can see it.
+    #[inline]
+    pub(in crate::engine) fn effect_source_handle(
+        &self,
+        viewer: PlayerId,
+        effect: &EffectKey,
+    ) -> Option<ObjectHandle> {
+        effect_source_handle(self, viewer, effect)
+    }
+
     /// `key`: the values the trigger came from (CR 113.7a, 712.15).
     #[inline]
     pub(crate) fn trigger_source_label(
@@ -497,6 +507,14 @@ fn object_candidate_text(
         _ => "Card",
     }
     .into()
+}
+
+fn effect_source_handle(
+    txn: &RulesTxn,
+    viewer: PlayerId,
+    effect: &EffectKey,
+) -> Option<ObjectHandle> {
+    effect_candidate_source(txn, viewer, effect)?.object
 }
 
 fn effect_candidate_source(

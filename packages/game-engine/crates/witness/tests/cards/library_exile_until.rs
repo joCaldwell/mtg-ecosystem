@@ -77,6 +77,7 @@ fn cascade_hit_miss_adventure_chain_and_discover_hand_bottoming() {
                     to: Zone::Library { .. },
                     previous,
                     successor: None,
+                    ..
                 } => previous.as_ref(),
                 _ => None,
             })

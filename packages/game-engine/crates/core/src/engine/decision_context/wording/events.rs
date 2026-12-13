@@ -48,10 +48,15 @@ pub(super) fn damage(
             name.push_str(&format!(" {}", index + 1));
         }
         let effect = if several_effects {
+            // CR 122.1c: an effect whose source is the affected object
+            // (a shield counter) is named by its kind.
             let source = hit
                 .effect_source
                 .current
                 .as_ref()
+                .filter(
+                    |h| !matches!(recipient, PlayerTargetEntity::Object { object } if object == *h),
+                )
                 .map(|h| object_candidate_text(txn, viewer, h, false))
                 .or_else(|| hit.label.clone())
                 .unwrap_or_else(|| label.text.clone());
