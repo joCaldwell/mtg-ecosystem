@@ -175,6 +175,30 @@ fn prevention_shields_and_affected_player_replacement_ordering() {
     assert!(g.state.rules.effects.is_empty());
     check(&g, "ctr 4:loyalty=2; life 1=40");
 
+    // CR 608.2h: Ballista is gone before the shield and Armor compete.
+    let mut g = setup(
+        &[
+            super::entry_x::WALKING_BALLISTA,
+            SHIELDMATES_BLESSING,
+            URZAS_ARMOR,
+        ],
+        "any; 0H Walking Ballista; 0B Island*2; 0H Shieldmate's Blessing; 0B Plains; 1B Urza's Armor; libs Forest*9",
+    );
+    exec(
+        &mut g,
+        "cast 0; x 1; pay 1,2; settle_stack; play 3 t=p1 pay=4 check; act 0.1; t p1; to_choice",
+    );
+    let d = g.req();
+    let context = crate::checked_decision_labels(&g, &d)
+        .decision_context
+        .unwrap();
+    let hit = context.candidates[0].hit.as_ref().unwrap();
+    assert!(hit.damage_source.current.is_none());
+    assert_eq!(
+        hit.last_known_name.as_ref(),
+        Some(&g.definition(CardId(0)).unwrap().name)
+    );
+
     for (dbl_first, lost) in [(true, 3), (false, 2)] {
         let mut g = setup(
             &[DICTATE, URZAS_ARMOR],
