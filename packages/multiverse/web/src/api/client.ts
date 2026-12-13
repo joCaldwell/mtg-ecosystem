@@ -172,7 +172,7 @@ export type Outcome = "accept" | "reject";
 const seatsBody = (seats: SeatChoice[]) => seats.map(seat => "precon" in seat ? seat : { deck_id: seat.deck_id, expected_revision: seat.revision });
 export const api = {
   /** `server_id` names one of the owner's servers; omitted, the site's own host. */
-  gameAdmission: (seats: SeatChoice[], server_id?: string) => request<{ admission: GameAdmission }>("POST", "/api/games/admission", { seats: seatsBody(seats), ...(server_id ? { server_id } : {}) }),
+  gameAdmission: (seats: SeatChoice[], server_id?: string, signal?: AbortSignal) => request<{ admission: GameAdmission }>("POST", "/api/games/admission", { seats: seatsBody(seats), ...(server_id ? { server_id } : {}) }, signal),
   launchGame: (seats: SeatChoice[], request_id: string, server_id?: string) => request<GameLaunchResult>("POST", "/api/games", { seats: seatsBody(seats), request_id, ...(server_id ? { server_id } : {}) }),
   listPrecons: () => request<{ precons: PreconSummary[] }>("GET", "/api/games/precons"),
   /** The cards live games play now (the offered server release's list); 503 until the site has it. */
