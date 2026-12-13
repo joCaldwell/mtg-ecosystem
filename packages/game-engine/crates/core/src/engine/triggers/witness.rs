@@ -236,7 +236,7 @@ fn collect_pass(
                 let linked = chosen
                     .as_ref()
                     .map(|value| pattern.with_source_choice(Some(value)));
-                let (matches, entry_witness) = pattern_holds(
+                let (matches, matched_member) = pattern_holds(
                     &seen,
                     &mut reads,
                     before.as_deref(),
@@ -304,7 +304,7 @@ fn collect_pass(
                     }
                     && observers.is_live(you)
                 {
-                    let mut matched_witness = entry_witness.unwrap_or_else(|| witness.clone());
+                    let mut matched_witness = matched_member.unwrap_or_else(|| witness.clone());
                     if pattern.matches_each_counter_placed()
                         && let TriggerEventWitness::CounterChanged { ordinal, .. } =
                             &mut matched_witness
@@ -406,17 +406,6 @@ fn collect_pass(
                         let milled = first_milled(observers, pred, movements, you, &identity)
                             .ok_or("missing matched milled card")?;
                         *card = Some(Box::new(observers.object_before(milled)?));
-                    }
-                    if let TriggerEventWitness::ZoneChange { change, card, .. } =
-                        &mut matched_witness
-                        && matches!(pattern, EventPattern::Moves { object, .. } if object.reads_characteristics())
-                    {
-                        let moved = if pattern.looks_back() {
-                            change.previous
-                        } else {
-                            change.successor
-                        };
-                        *card = Some(Box::new(observers.object_before(moved)?));
                     }
                     if let TriggerEventWitness::LandPlayed { movement, land, .. } =
                         &mut matched_witness
@@ -699,7 +688,7 @@ struct Observer<'a> {
 }
 
 /// CR 603.2: whether `pattern` sees the event as `observer` reads it, and
-/// the entering member it matched. Trigger matching and an additional
+/// the evidence it matched. Trigger matching and an additional
 /// trigger's cause (CR 603.2d) both read events through this one matcher.
 fn pattern_holds(
     seen: &EventSeen<'_>,
@@ -724,7 +713,7 @@ fn pattern_holds(
         attached_player,
         entered_role,
     } = observer;
-    let mut entry_witness = None;
+    let mut matched_member = None;
     let matches = match pattern {
         // CR 106.6, 603.7a: only spending the unit raises it.
         EventPattern::ManaSpent { .. } => false,
@@ -755,7 +744,7 @@ fn pattern_holds(
                     let found = entrant.zone == Zone::Battlefield
                         && holds(pred, Some(&facts), you, subject, &identity);
                     if found {
-                        entry_witness = Some(self::entry_witness(entrant, witness)?);
+                        matched_member = Some(self::entry_witness(entrant, witness)?);
                     }
                     found
                 } else {
@@ -954,17 +943,19 @@ fn pattern_holds(
             }
         }
         EventPattern::Grouped { pattern, by }
-            if (enters || matches!(witness, TriggerEventWitness::DamageDealt { .. }))
+            if (enters
+                || witness.involves_graveyard()
+                || matches!(witness, TriggerEventWitness::DamageDealt { .. }))
                 && before.is_some() =>
         {
-            entry_witness = observers.grouped_match(
+            matched_member = observers.grouped_match(
                 before.expect("committed event scope"),
                 pattern,
                 *by,
                 you,
                 &identity,
             )?;
-            entry_witness.is_some()
+            matched_member.is_some()
         }
         EventPattern::Grouped { .. } => false,
         EventPattern::GainsLife { player, .. } => {
@@ -1018,27 +1009,9 @@ fn pattern_holds(
                     identity_holds(land, movement.successor, &identity)
                 })
         }
-        // CR 603.10a, 400.7e: a card leaving a graveyard as it was there,
-        // otherwise as it is in the graveyard it was put into.
-        EventPattern::Moves {
-            object: pred,
-            from,
-            not_from,
-            to,
-        } => {
-            matches!(&witness, TriggerEventWitness::ZoneChange { change, .. }
-            if cast_zone_holds(*from, *not_from, change.from, you)
-                && to.is_none_or(|to| history_query::zone_matches(to, Some(change.destination), you))
-                && {
-                    let card = if pattern.looks_back() { change.previous } else { change.successor };
-                    if pred.reads_characteristics() {
-                        observers.current(card).is_ok_and(|c| {
-                            holds(pred, Some(&observers.object_facts(c)), you, card, &identity)
-                        })
-                    } else {
-                        identity_holds(pred, card, &identity)
-                    }
-                })
+        EventPattern::Moves { .. } => {
+            matched_member = grouping::move_witness(observers, pattern, witness, you, identity)?;
+            matched_member.is_some()
         }
         // CR 603.10a: the sacrificed permanent as it last
         // existed on the battlefield.
@@ -1121,7 +1094,7 @@ fn pattern_holds(
         }
         EventPattern::BecomesTarget { .. } | EventPattern::AnyOf { .. } => false,
     };
-    Ok((matches, entry_witness))
+    Ok((matches, matched_member))
 }
 
 /// One printed additional-triggers static (CR 603.2d): its source, the
