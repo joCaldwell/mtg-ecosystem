@@ -2743,8 +2743,24 @@ fn untap_step_limit(x: &ast::StaticEffectUntapStepLimit) -> Result<StaticAbility
 }
 
 /// CR 401.5: a continuing private look at exactly the controller's top card.
+/// CR 406.3, 607.2a: "You may look at cards exiled with this [permanent]".
 fn look_permission(permission: &ast::LookPermission) -> Result<StaticAbility, Failure> {
     use ast::ObjectFilterZoneChangeHistoryFromZoneRefPosition::Top;
+    if matches!(&*permission.who, ast::PlayerRef::You(_))
+        && permission.top_library_changes.is_none()
+        && matches!(permission.what.as_slice(), [ast::ObjectRef::Related(cards)]
+            if cards.filter.cls == Some(ast::ObjectFilterCls::Card)
+                && crate::operands::present_fields(&cards.filter) == ["cls"]
+                && matches!(cards.relation.as_ref(), ast::ObjectRelation::LinkedExile(linked)
+                    if linked.period.is_none() && linked.who.is_none()
+                        && matches!(linked.source.as_ref(), ast::ObjectRef::This(_) | ast::ObjectRef::SelfObject(_))))
+    {
+        return Ok(rule(
+            FunctioningZone::Battlefield,
+            StaticRule::LinkedExileLook,
+            None,
+        ));
+    }
     if !matches!(&*permission.who, ast::PlayerRef::You(_))
         || permission.top_library_changes.is_none()
         || !matches!(permission.what.as_slice(), [ast::ObjectRef::LibraryCards(cards)]

@@ -443,7 +443,7 @@ pub struct VisibleObject<H = ObjectHandle, E = EffectHandle> {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub characteristics: Option<Characteristics>,
     /// CR 201.2: the object's names, published with its identity. Empty for
-    /// a face-down object or a card exiled face down by hideaway, which
+    /// a face-down object or a card exiled face down, which
     /// have no name (CR 708.2a, 406.3a); absent when unpublished.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub names: Option<Vec<String>>,

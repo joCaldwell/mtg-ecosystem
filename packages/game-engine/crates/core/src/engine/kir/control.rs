@@ -615,6 +615,23 @@ impl Task {
                 if *shown_to == shown && cards.contains(&object))
         })
     }
+    /// CR 406.3, 701.20a, 701.20e: the players an inspection whose body is
+    /// being performed shows `object` to.
+    pub(in crate::engine) fn inspection_lookers(&self, object: ObjectId) -> FaceDownExile {
+        let mut lookers = FaceDownExile::default();
+        for binding in self.bindings.values() {
+            match binding {
+                Binding::Inspected { cards, shown_to } if cards.contains(&object) => match shown_to
+                {
+                    Shown::All => lookers = FaceDownExile::everyone(),
+                    Shown::Only(player) => lookers.allow(*player),
+                    Shown::Nobody => {}
+                },
+                _ => {}
+            }
+        }
+        lookers
+    }
     /// CR 701.20a, 701.20e: whether some cards are revealed, or looked at
     /// by `viewer` alone, while the inspection's body is performed.
     pub(in crate::engine) fn inspected_by(&self, viewer: PlayerId) -> bool {

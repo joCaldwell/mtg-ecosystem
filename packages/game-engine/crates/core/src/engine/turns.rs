@@ -49,6 +49,26 @@ impl RulesTxn {
         validate_land_play_in_frame(self, player, card, face, frame)
     }
 
+    /// CR 305.2a-b, 305.3, 608.2g: an instruction's land play, made while
+    /// it resolves in `frame`. Only the active player's unused land plays
+    /// and the face's being a land limit it; not the main phase, priority,
+    /// the stack or ownership.
+    #[inline]
+    pub(in crate::engine) fn resolution_land_face(
+        &self,
+        player: PlayerId,
+        land: (ObjectId, CardFace),
+        frame: &Frame,
+    ) -> Result<bool, String> {
+        resolution_land_face(self, player, land, frame)
+    }
+
+    /// The land-play timing of a land entering in `frame` (CR 305.3).
+    #[inline]
+    pub(super) fn land_play_timing(&self, player: PlayerId, frame: &Frame) -> bool {
+        land_play_timing(self, player, frame)
+    }
+
     #[inline]
     pub(super) fn playable_land_face(
         &self,
@@ -176,6 +196,37 @@ fn validate_land_face(
 ) -> Result<(), String> {
     txn.validate_land_play_in_frame(player, card, face, &txn.state.rules.frame)
 }
+fn land_play_timing(txn: &RulesTxn, player: PlayerId, frame: &Frame) -> bool {
+    txn.main_phase_action_in_frame(player, frame)
+        || (txn.is_live(player)
+            && txn.state.rules.active == Some(player)
+            && matches!(frame, Frame::Kernel { task } if task.play_chooser() == Some(player)))
+}
+fn resolution_land_face(
+    txn: &RulesTxn,
+    player: PlayerId,
+    (object, face): (ObjectId, CardFace),
+    frame: &Frame,
+) -> Result<bool, String> {
+    let Ok(current) = txn.current(object) else {
+        return Ok(false);
+    };
+    let root = txn.card_definition(object.card)?;
+    let Some(definition) = root.face(face) else {
+        return Ok(false);
+    };
+    // CR 406.3b, 712.8b: a face-down card only by a player who may look
+    // at it; a modal double-faced card's back face, not a transformed one.
+    Ok(txn.land_play_timing(player, frame)
+        && current.face_down.is_none()
+        && current
+            .exiled_face_down
+            .is_none_or(|face_down| face_down.may_look(player))
+        && (face.is_front() || root.layout == FaceLayout::ModalDoubleFaced)
+        && definition.characteristics.kind == CardKind::Land
+        && definition.capabilities.contains(&Capability::LandPlayV1)
+        && txn.has_land_play_allowance(player)?)
+}
 fn validate_land_play_in_frame(
     txn: &RulesTxn,
     player: PlayerId,
@@ -183,6 +234,13 @@ fn validate_land_play_in_frame(
     face: CardFace,
     frame: &Frame,
 ) -> Result<(), String> {
+    if matches!(frame, Frame::Kernel { .. }) {
+        let object = txn.object_id(card).ok_or("missing land source")?;
+        if !txn.resolution_land_face(player, (object, face), frame)? {
+            return Err("invalid resolution land play".into());
+        }
+        return Ok(());
+    }
     if !txn.main_phase_action_in_frame(player, frame) {
         return Err(
             "land play requires unused active-player main-phase land play and empty stack".into(),
