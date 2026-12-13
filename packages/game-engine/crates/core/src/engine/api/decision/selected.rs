@@ -322,6 +322,21 @@ fn validate_pending(txn: &RulesTxn, pending: &PendingInput) -> Result<(), String
             Shape::Pay { .. },
             Shape::Pay { .. },
             Answer::Pay {
+                pay: PayAnswer::Tap { picks },
+            },
+        ) => {
+            let mut picks = picks.clone();
+            for pick in &mut picks {
+                pick.candidate = index(pick.candidate)?;
+            }
+            Answer::Pay {
+                pay: PayAnswer::Tap { picks },
+            }
+        }
+        (
+            Shape::Pay { .. },
+            Shape::Pay { .. },
+            Answer::Pay {
                 pay:
                     PayAnswer::Activate {
                         source,
