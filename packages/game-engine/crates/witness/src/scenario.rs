@@ -33,9 +33,7 @@
 //!   `cost=<G>[+<C,C>]`, `paid=<G>[+<C,C>|-]`, `reason=[<s>:]<Reason>`, `offer_objs=<c1,c2|->`,
 //!   `offer_count=<N>`, `offer_cost=<id>[=<G>[+<C,C>]]`, `offer_slot <i>=<min>..<max>`,
 //!   `has_offer=<cand>`, `no_offer=<cand>`, `private <s>=<N>`, `shuffles <s>=<N>`
-use mtg_contracts::{
-    CardFace, Color, HybridOutcome, HybridPayment, KeywordAbility, Quantity, kir::CounterKind,
-};
+use mtg_contracts::{CardFace, Color, HybridPayment, KeywordAbility, Quantity, kir::CounterKind};
 use mtg_core::testkit::*;
 use std::collections::BTreeMap;
 
@@ -142,15 +140,6 @@ pub fn setup(cards: &[&str], board: &str) -> Game {
         g.req();
     }
     g
-}
-
-/// The cost-outcome candidate announcing one choice per hybrid symbol totals.
-pub fn outcome<S: Space>(payments: &[HybridPayment]) -> Candidate<S> {
-    let o = HybridOutcome::of(payments.to_vec());
-    Candidate::CostOutcome {
-        cost: o.cost,
-        life: o.life,
-    }
 }
 
 /// Execute a `;`-separated command script against `g`.
@@ -760,24 +749,13 @@ fn run_cmd(g: &mut Game, raw: &str) {
         }
         "hyb" => {
             let d = next_checked(g);
-            let outcome = HybridOutcome::of(
-                items(rest)
-                    .map(|tok| match tok {
-                        "life" | "P" => HybridPayment::PayTwoLife,
-                        "2" => HybridPayment::PayTwoGeneric,
-                        c => HybridPayment::Mana(parse_color(c)),
-                    })
-                    .collect(),
-            );
-            let pick = d.candidates.iter().position(|c| {
-                matches!(c, Candidate::CostOutcome { cost, life } if outcome.announces(cost, life))
+            let payments = items(rest).map(|tok| match tok {
+                "life" | "P" => HybridPayment::PayTwoLife,
+                "2" => HybridPayment::PayTwoGeneric,
+                c => HybridPayment::Mana(parse_color(c)),
             });
-            g.reply(
-                &d,
-                Answer::Pick {
-                    picks: vec![vec![pick.unwrap() as u32]],
-                },
-            );
+            let picks = vec![vec![crate::outcome_at(&d, payments.collect())]];
+            g.reply(&d, Answer::Pick { picks });
         }
         // `div T,T,..` divides among targets (CR 601.2d).
         "div" if rest == "=" => {
