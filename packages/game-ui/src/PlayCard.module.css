@@ -187,6 +187,21 @@
   border: 3px solid #120d08;
 }
 
+/* A folded corner of the card's back, over a face only this viewer sees. */
+.downMark {
+  position: absolute;
+  inset-block-end: 0;
+  inset-inline-end: 0;
+  inline-size: 34%;
+  aspect-ratio: 1;
+  border-end-end-radius: inherit;
+  background:
+    linear-gradient(135deg, transparent calc(50% - 1.5px), rgb(255 255 255 / .6) calc(50% - 1.5px) 50%, transparent 50%),
+    repeating-linear-gradient(45deg, #2a2016 0 4px, #241b12 4px 8px);
+  clip-path: polygon(100% 0, 100% 100%, 0 100%);
+  pointer-events: none;
+}
+
 /* Badges stay upright and keep their size at any card size: one column low
    on the card's left edge, over the text box's margin rather than the art. */
 .badges {

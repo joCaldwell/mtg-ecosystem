@@ -902,7 +902,7 @@ pub(super) fn pattern(
                 if !matches!(*put.from, ast::TriggerPutIntoGraveyardFrom::Anywhere) {
                     return moves_reject("from");
                 }
-                let unread = trigger.first_unread_field(&["what", "from", "to", "notFrom"]);
+                let unread = trigger.first_unread_field(&["what", "from", "to", "notFrom", "grouping"]);
                 let mut object = moved_card(&put.what, unread)?;
                 // CR 400.3: the graveyard belongs to the card's owner,
                 // even if another player controlled the permanent.
@@ -917,12 +917,15 @@ pub(super) fn pattern(
                 let Some(to) = rules::cast_origin(&destination).filter(|to| to.is_graveyard()) else {
                     return moves_reject("to");
                 };
-                Ok(Some(EventPattern::Moves {
+                if put.grouping.is_some() && not_from.is_some() {
+                    return moves_reject("notFrom");
+                }
+                Ok(Some(group_if_needed(EventPattern::Moves {
                     object,
                     from: None,
                     not_from,
                     to: Some(to),
-                }))
+                }, put.grouping.is_some())))
             })
         }
         T::PutIntoGraveyard(_) => tiers(None, Err(unbound()), &|| single(trigger)),
@@ -932,21 +935,18 @@ pub(super) fn pattern(
             if from.is_none() {
                 return moves_reject("from");
             }
-            let unread = trigger.first_unread_field(&["what", "from"]);
-            Ok(Some(EventPattern::Moves {
+            let unread = trigger.first_unread_field(&["what", "from", "grouping"]);
+            Ok(Some(group_if_needed(EventPattern::Moves {
                 object: moved_card(&leaves.what, unread)?,
                 from,
                 not_from: None,
                 to: None,
-            }))
+            }, leaves.grouping.is_some())))
         }),
         T::Enters(enters) if enters.grouping.is_some() && only(trigger, &["what", "grouping"]) => {
-            Ok(EventPattern::Grouped {
-                pattern: Box::new(EventPattern::Enters {
-                    object: subject(card, &enters.what)?,
-                }),
-                by: kir::EventGroupBy::Event,
-            })
+            Ok(group_if_needed(EventPattern::Enters {
+                object: subject(card, &enters.what)?,
+            }, true))
         }
         T::Enters(enters) => {
             let what = object(&enters.what);
@@ -1521,6 +1521,18 @@ fn moves_reject<T>(detail: &str) -> Result<T, Failure> {
         "compose.block",
         format!("trigger:moves:{detail}"),
     ))
+}
+
+/// CR 603.2c: “one or more” observes one simultaneous publication.
+fn group_if_needed(pattern: EventPattern, grouped: bool) -> EventPattern {
+    if grouped {
+        EventPattern::Grouped {
+            pattern: Box::new(pattern),
+            by: kir::EventGroupBy::Event,
+        }
+    } else {
+        pattern
+    }
 }
 
 /// CR 108.2, 111.6–8, 704.5d–e: a token or copy can reach a graveyard

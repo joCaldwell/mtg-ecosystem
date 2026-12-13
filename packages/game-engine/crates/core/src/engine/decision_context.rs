@@ -530,7 +530,8 @@ fn effect_candidate_source(
             }
         }
         EffectKey::IntrinsicProtectionFromEverything { .. }
-        | EffectKey::IntrinsicProtectionFromColor { .. } => return None,
+        | EffectKey::IntrinsicProtectionFromColor { .. }
+        | EffectKey::ShieldCounter { .. } => return None,
     };
     identified_candidate_object(txn, viewer, object)?;
     Some(DecisionSource {
@@ -743,6 +744,7 @@ fn candidate_label(
         txn.described_source(viewer, id, kind, ability)
     };
     let mut source = None;
+    let mut hit = None;
     let text = match candidate {
         Candidate::CostTerm { order } => txn
             .payment_order_label(order)
@@ -915,14 +917,27 @@ fn candidate_label(
                     DamageEffectKind::ProtectionFromEachColor => "Protection from each color",
                     DamageEffectKind::ProtectionFromEverything => "Protection from everything",
                     DamageEffectKind::ProtectionFromColor => "Protection from a color",
+                    DamageEffectKind::ShieldCounter => "Shield counter",
                 };
-                // Resolved shields can outlast their source. Keep the projected
-                // effect line even when no object remains to inspect.
-                row.label.unwrap_or_else(|| fallback.into())
+                hit = Some(Box::new(row));
+                fallback.into()
             } else {
                 "Damage replacement effect".into()
             }
         }
+        Candidate::Replacement {
+            choice: ReplacementOption::Destroy { effect },
+        } => match txn.resolve_effect_handle(viewer, effect) {
+            Ok(effect @ EffectKey::ShieldCounter { .. }) => {
+                source = effect_candidate_source(txn, viewer, &effect);
+                "Remove a shield counter".into()
+            }
+            Ok(effect) => {
+                source = effect_candidate_source(txn, viewer, &effect);
+                source_text(&source, "Regenerate")
+            }
+            Err(_) => "Destruction replacement effect".into(),
+        },
         Candidate::Replacement {
             choice:
                 ReplacementOption::Move {
@@ -1025,6 +1040,7 @@ fn candidate_label(
     CandidateLabel {
         text,
         source,
+        hit,
         ..CandidateLabel::default()
     }
 }
@@ -1214,6 +1230,7 @@ fn effect_decision_context(
         // mapping for intrinsic keywords. The candidate names its source.
         EffectKey::IntrinsicProtectionFromEverything { .. }
         | EffectKey::IntrinsicProtectionFromColor { .. }
+        | EffectKey::ShieldCounter { .. }
         | EffectKey::StaticAbility { .. } => return None,
         EffectKey::Resolved { id } => {
             let effect = txn.state.rules.effects.iter().find(|e| e.id == *id)?;

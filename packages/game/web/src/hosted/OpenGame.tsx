@@ -31,7 +31,7 @@ export function OpenGame({ host, game, deck, onChanged }: {
     try {
       const result = await api.resumeGame(game.id);
       if (!mounted.current) return;
-      if (result.admission.state === "supported" && result.admission.launch_ready && result.game?.state === "active") { host.navigateGame(result.game.id, result.opening); return; }
+      if (result.admission.state === "supported" && result.admission.launch_ready && result.game?.state === "active") { host.navigateGame(result.game.id, result.opening, result.game); return; }
       failed(resumeMessage(result), retry);
       onChanged();
     } catch (failure) {

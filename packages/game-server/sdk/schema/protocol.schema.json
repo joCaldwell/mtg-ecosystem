@@ -3072,6 +3072,34 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 122.1c: a destroy by an effect removes one instead, and damage\nto the permanent is prevented and removes one.",
+            "properties": {
+              "counter": {
+                "const": "shield",
+                "type": "string"
+              }
+            },
+            "required": [
+              "counter"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 122.1h: the permanent goes to exile instead of a graveyard.",
+            "properties": {
+              "counter": {
+                "const": "finality",
+                "type": "string"
+              }
+            },
+            "required": [
+              "counter"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "properties": {
               "counter": {
                 "const": "named",
@@ -7570,6 +7598,16 @@
             "type": "string"
           },
           {
+            "const": "shield_counters_v1",
+            "description": "CR 122.1c: shield counters replace a destroy and prevent damage.",
+            "type": "string"
+          },
+          {
+            "const": "finality_counters_v1",
+            "description": "CR 122.1h: finality counters exile instead of a graveyard.",
+            "type": "string"
+          },
+          {
             "const": "named_counters_v1",
             "description": "CR 122.1: counters without rules meaning, read by their cards.",
             "type": "string"
@@ -9677,6 +9715,34 @@
             "properties": {
               "counter": {
                 "const": "time",
+                "type": "string"
+              }
+            },
+            "required": [
+              "counter"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 122.1c: a destroy by an effect removes one instead, and damage\nto the permanent is prevented and removes one.",
+            "properties": {
+              "counter": {
+                "const": "shield",
+                "type": "string"
+              }
+            },
+            "required": [
+              "counter"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 122.1h: the permanent goes to exile instead of a graveyard.",
+            "properties": {
+              "counter": {
+                "const": "finality",
                 "type": "string"
               }
             },
@@ -21461,6 +21527,34 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 122.1c: a destroy by an effect removes one instead, and damage\nto the permanent is prevented and removes one.",
+            "properties": {
+              "counter": {
+                "const": "shield",
+                "type": "string"
+              }
+            },
+            "required": [
+              "counter"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 122.1h: the permanent goes to exile instead of a graveyard.",
+            "properties": {
+              "counter": {
+                "const": "finality",
+                "type": "string"
+              }
+            },
+            "required": [
+              "counter"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "properties": {
               "counter": {
                 "const": "named",
@@ -26533,6 +26627,17 @@
               }
             ]
           },
+          "hit": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/VisibleDamageEffectCandidate"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The exact offered effect and damage occurrence, in the deciding seat's space."
+          },
           "mana": {
             "anyOf": [
               {
@@ -28956,6 +29061,34 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 122.1c: a destroy by an effect removes one instead, and damage\nto the permanent is prevented and removes one.",
+            "properties": {
+              "counter": {
+                "const": "shield",
+                "type": "string"
+              }
+            },
+            "required": [
+              "counter"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 122.1h: the permanent goes to exile instead of a graveyard.",
+            "properties": {
+              "counter": {
+                "const": "finality",
+                "type": "string"
+              }
+            },
+            "required": [
+              "counter"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "properties": {
               "counter": {
                 "const": "named",
@@ -29128,6 +29261,26 @@
       "CreatureType": {
         "description": "A validated choice from CR 205.3m, serialized by its printed name.",
         "type": "string"
+      },
+      "DamageEffectKind": {
+        "oneOf": [
+          {
+            "enum": [
+              "prevent_damage",
+              "modify_damage",
+              "redirect_damage",
+              "protection_from_each_color",
+              "protection_from_everything",
+              "protection_from_color"
+            ],
+            "type": "string"
+          },
+          {
+            "const": "shield_counter",
+            "description": "CR 122.1c: a shield counter's prevention effect.",
+            "type": "string"
+          }
+        ]
       },
       "DamageEvent": {
         "additionalProperties": false,
@@ -34574,6 +34727,50 @@
         ],
         "type": "string"
       },
+      "OriginalTarget": {
+        "additionalProperties": false,
+        "properties": {
+          "candidate": {
+            "description": "A keep choice only when this index is offered in this slot (CR 115.7).",
+            "format": "uint32",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "Absent for another player. Use that seat's displayed name.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "object": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "player": {
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "stack": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "PayAnswer": {
         "oneOf": [
           {
@@ -37159,6 +37356,24 @@
               "grants_play"
             ],
             "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 616.1: the effect, a regeneration shield or a shield counter's\n(CR 122.1c), that replaces the affected permanent's destruction.",
+            "properties": {
+              "effect": {
+                "type": "string"
+              },
+              "kind": {
+                "const": "destroy",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "effect"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -38154,6 +38369,16 @@
           },
           "name": {
             "type": "string"
+          },
+          "original": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/OriginalTarget"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -41971,6 +42196,82 @@
         "required": [
           "kind",
           "count"
+        ],
+        "type": "object"
+      },
+      "VisibleDamageEffectCandidate": {
+        "additionalProperties": false,
+        "properties": {
+          "amount_after": {
+            "$ref": "#/definitions/ExactQuantity"
+          },
+          "amount_before": {
+            "$ref": "#/definitions/ExactQuantity"
+          },
+          "damage": {
+            "type": "string"
+          },
+          "damage_source": {
+            "$ref": "#/definitions/VisibleTarget"
+          },
+          "effect": {
+            "type": "string"
+          },
+          "effect_controller": {
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "effect_source": {
+            "$ref": "#/definitions/VisibleTarget"
+          },
+          "kind": {
+            "$ref": "#/definitions/DamageEffectKind"
+          },
+          "label": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_known_name": {
+            "description": "Public last-known face of a departed source (CR 608.2h).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "recipient_after": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/VisibleTarget"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "source_ordinal": {
+            "description": "One-based among distinct same-named sources in this offer.",
+            "format": "uint32",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "effect",
+          "damage",
+          "kind",
+          "effect_source",
+          "effect_controller",
+          "damage_source",
+          "amount_before",
+          "amount_after"
         ],
         "type": "object"
       },
@@ -46752,6 +47053,17 @@
               }
             ]
           },
+          "hit": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/VisibleDamageEffectCandidate"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The exact offered effect and damage occurrence, in the deciding seat's space."
+          },
           "mana": {
             "anyOf": [
               {
@@ -49175,6 +49487,34 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 122.1c: a destroy by an effect removes one instead, and damage\nto the permanent is prevented and removes one.",
+            "properties": {
+              "counter": {
+                "const": "shield",
+                "type": "string"
+              }
+            },
+            "required": [
+              "counter"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 122.1h: the permanent goes to exile instead of a graveyard.",
+            "properties": {
+              "counter": {
+                "const": "finality",
+                "type": "string"
+              }
+            },
+            "required": [
+              "counter"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "properties": {
               "counter": {
                 "const": "named",
@@ -49347,6 +49687,26 @@
       "CreatureType": {
         "description": "A validated choice from CR 205.3m, serialized by its printed name.",
         "type": "string"
+      },
+      "DamageEffectKind": {
+        "oneOf": [
+          {
+            "enum": [
+              "prevent_damage",
+              "modify_damage",
+              "redirect_damage",
+              "protection_from_each_color",
+              "protection_from_everything",
+              "protection_from_color"
+            ],
+            "type": "string"
+          },
+          {
+            "const": "shield_counter",
+            "description": "CR 122.1c: a shield counter's prevention effect.",
+            "type": "string"
+          }
+        ]
       },
       "DamageEvent": {
         "additionalProperties": false,
@@ -54793,6 +55153,50 @@
         ],
         "type": "string"
       },
+      "OriginalTarget": {
+        "additionalProperties": false,
+        "properties": {
+          "candidate": {
+            "description": "A keep choice only when this index is offered in this slot (CR 115.7).",
+            "format": "uint32",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "Absent for another player. Use that seat's displayed name.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "object": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "player": {
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "stack": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "PayAnswer": {
         "oneOf": [
           {
@@ -57466,6 +57870,24 @@
               "grants_play"
             ],
             "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 616.1: the effect, a regeneration shield or a shield counter's\n(CR 122.1c), that replaces the affected permanent's destruction.",
+            "properties": {
+              "effect": {
+                "type": "string"
+              },
+              "kind": {
+                "const": "destroy",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "effect"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -58427,6 +58849,16 @@
           },
           "name": {
             "type": "string"
+          },
+          "original": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/OriginalTarget"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -62531,6 +62963,82 @@
         "required": [
           "kind",
           "count"
+        ],
+        "type": "object"
+      },
+      "VisibleDamageEffectCandidate": {
+        "additionalProperties": false,
+        "properties": {
+          "amount_after": {
+            "$ref": "#/definitions/ExactQuantity"
+          },
+          "amount_before": {
+            "$ref": "#/definitions/ExactQuantity"
+          },
+          "damage": {
+            "type": "string"
+          },
+          "damage_source": {
+            "$ref": "#/definitions/VisibleTarget"
+          },
+          "effect": {
+            "type": "string"
+          },
+          "effect_controller": {
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "effect_source": {
+            "$ref": "#/definitions/VisibleTarget"
+          },
+          "kind": {
+            "$ref": "#/definitions/DamageEffectKind"
+          },
+          "label": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_known_name": {
+            "description": "Public last-known face of a departed source (CR 608.2h).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "recipient_after": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/VisibleTarget"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "source_ordinal": {
+            "description": "One-based among distinct same-named sources in this offer.",
+            "format": "uint32",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "effect",
+          "damage",
+          "kind",
+          "effect_source",
+          "effect_controller",
+          "damage_source",
+          "amount_before",
+          "amount_after"
         ],
         "type": "object"
       },

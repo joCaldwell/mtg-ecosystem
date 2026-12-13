@@ -87,6 +87,18 @@ impl RulesTxn {
     ) -> Result<Option<EffectId>, String> {
         settle_destruction(self, object, permission, before)
     }
+
+    /// CR 122.1c, 616.1: the effect that replaces an effect's destruction
+    /// of `object`, or a request for its controller to choose one.
+    #[inline]
+    pub(super) fn destroy_replacement(
+        &self,
+        object: ObjectId,
+        permission: Option<RegenerationPermission>,
+        before: Option<&PreEventFacts>,
+    ) -> Result<Option<EffectKey>, RuleError> {
+        destroy_replacement(self, object, permission, before)
+    }
 }
 
 fn destruction_wave_has_shield(txn: &RulesTxn, leaves: &[ProposedEvent]) -> Result<bool, String> {
@@ -102,7 +114,50 @@ fn destruction_wave_has_shield(txn: &RulesTxn, leaves: &[ProposedEvent]) -> Resu
             return Ok(true);
         }
     }
+    // CR 122.1c: only an effect's destruction meets a shield counter;
+    // state-based destruction (CR 704.5g, 704.5h) is no effect.
+    for event in leaves {
+        if let ProposedEvent::DestroyPermanent { object } = event
+            && txn.current(*object).is_ok_and(|o| {
+                o.present_on_battlefield()
+                    && o.counter_count(&CounterKind::Shield) > Quantity::zero()
+            })
+            && !txn.has_keyword(*object, KeywordAbility::Indestructible)?
+        {
+            return Ok(true);
+        }
+    }
     Ok(false)
+}
+fn destroy_replacement(
+    txn: &RulesTxn,
+    object: ObjectId,
+    permission: Option<RegenerationPermission>,
+    before: Option<&PreEventFacts>,
+) -> Result<Option<EffectKey>, RuleError> {
+    let regeneration =
+        settle_destruction(txn, object, permission, before)?.map(|id| EffectKey::Resolved { id });
+    let subject = txn.current(object)?;
+    // CR 701.19c: "can't be regenerated" withholds only the regeneration
+    // shield; the shield counter's effect still applies.
+    let counter = (subject.counter_count(&CounterKind::Shield) > Quantity::zero())
+        .then_some(EffectKey::ShieldCounter { object });
+    let (Some(regeneration), Some(counter)) = (regeneration, counter) else {
+        return Ok(regeneration.or(counter));
+    };
+    let chooser = subject.controller;
+    let request = OrderRequest {
+        chooser,
+        holder: TargetEntity::Object { object },
+        shown: txn.handle_for(chooser, object).is_ok().then_some(object),
+        choice: ReplacementChoice::Destroy {
+            offered: vec![regeneration, counter],
+        },
+    };
+    let ReplacementAnswer::Destroy { effect } = txn.replacement_answer(request)? else {
+        return Err("expected a destruction replacement answer".into());
+    };
+    Ok(Some(effect))
 }
 fn settle_destruction(
     txn: &RulesTxn,
@@ -246,6 +301,11 @@ pub enum ReplacementChoice {
     EntryQuestion {
         question: kir::EntryQuestion,
     },
+    /// CR 616.1: which of a regeneration shield and the permanent's shield
+    /// counters (CR 122.1c) replaces its destruction.
+    Destroy {
+        offered: Vec<EffectKey>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -256,6 +316,7 @@ pub enum ReplacementAnswer {
     EntryCopy { original: Option<ObjectId> },
     Move { key: Option<MoveReplacementKey> },
     EntryQuestion { given: kir::EntryAnswer },
+    Destroy { effect: EffectKey },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1006,6 +1067,12 @@ fn replacement_candidates(
             txn.unshown_entry_question_decision(request.chooser, question.clone())
                 .candidates
         }
+        ReplacementChoice::Destroy { offered } => offered
+            .iter()
+            .map(|&effect| Candidate::Replacement {
+                choice: ReplacementOption::Destroy { effect },
+            })
+            .collect(),
     })
 }
 fn distinct_sources(offered: &[ReplacementKey]) -> Result<Vec<ObjectId>, String> {
@@ -1174,6 +1241,12 @@ fn order_answer(request: &OrderRequest, input: &PendingInput) -> Result<OrderAns
         (ReplacementChoice::EntryQuestion { question }, _) => ReplacementAnswer::EntryQuestion {
             given: RulesTxn::entry_question_answer(question, input)?,
         },
+        (
+            ReplacementChoice::Destroy { offered },
+            Candidate::Replacement {
+                choice: ReplacementOption::Destroy { effect },
+            },
+        ) if offered.contains(effect) => ReplacementAnswer::Destroy { effect: *effect },
         _ => return Err("invalid replacement answer".into()),
     };
     Ok(OrderAnswer {

@@ -147,6 +147,21 @@ fn refresh_effect_handles(txn: &mut RulesTxn) -> Result<Vec<EffectKey>, String> 
             }
         }
     }
+    // CR 122.1c: a pending destruction choice names the shield counter's
+    // effect, which has no resolved row, to the affected controller.
+    if let Frame::ReplacementOrder { order } = &txn.state.rules.frame
+        && let Some(request) = &order.request
+        && let replacement::ReplacementChoice::Destroy { offered } = &request.choice
+    {
+        let handles = intrinsic
+            .get_mut(request.chooser.0 as usize)
+            .ok_or("invalid destruction chooser")?;
+        for key in offered {
+            if matches!(key, EffectKey::ShieldCounter { .. }) && !handles.contains(key) {
+                handles.push(*key);
+            }
+        }
+    }
     let damages = txn
         .pending_damage()
         .ok()
@@ -237,6 +252,7 @@ fn effect_origin_view<O: for<'a> From<&'a publish::StoredObjectHandle>>(
     let (source, controller, announced) = match key {
         EffectKey::IntrinsicProtectionFromEverything { source }
         | EffectKey::IntrinsicProtectionFromColor { source, .. }
+        | EffectKey::ShieldCounter { object: source }
         | EffectKey::StaticAbility { source, .. } => (
             *source,
             txn.current(*source)?.controller,
@@ -634,6 +650,7 @@ fn visible_damage_effect_candidate(
             DamageEffectKind::ProtectionFromEverything
         }
         EffectKey::IntrinsicProtectionFromColor { .. } => DamageEffectKind::ProtectionFromColor,
+        EffectKey::ShieldCounter { .. } => DamageEffectKind::ShieldCounter,
         EffectKey::StaticAbility { source, ability } => match txn
             .live_damage_rule(source, ability)?
             .ok_or("missing static damage rule")?
@@ -685,9 +702,33 @@ fn visible_damage_effect_candidate(
         EffectKey::IntrinsicProtectionFromColor { color, .. } => {
             fixed_color_protection::color_name(color).map(|name| format!("Protection from {name}"))
         }
+        EffectKey::ShieldCounter { .. } => Some("Shield counter".into()),
         _ => txn
             .effect_decision_context(viewer, &pair.effect)
             .and_then(|c| c.instruction.map(|i| i.text)),
+    };
+    // Handles can survive a zone change. A badge needs a live incarnation,
+    // while the name of a departed source comes from its damage-time face.
+    let current = txn
+        .current(d.source.object)
+        .ok()
+        .and_then(|_| txn.handle_for(viewer, d.source.object).ok());
+    let last_known_name = if current.is_none() {
+        let facts = txn.damage_source_appearance(d)?;
+        let prior = facts.restored_object();
+        if !txn.visible_to(viewer, &prior) || facts.exiled_face_down.is_some() {
+            None
+        } else if facts.face_down.is_some() && matches!(facts.zone, Zone::Battlefield | Zone::Stack)
+        {
+            // CR 708.9: a face-down spell or permanent is revealed when leaving.
+            txn.physical_definition(facts.object.card)
+                .ok()
+                .map(|d| d.name.clone())
+        } else {
+            txn.fact_definition(&facts).ok().map(|d| d.name.clone())
+        }
+    } else {
+        None
     };
     Ok(VisibleDamageEffectCandidate {
         label,
@@ -706,7 +747,6 @@ fn visible_damage_effect_candidate(
             .ok_or("missing damage handle")?,
         kind,
         effect_source: origin.source,
-        effect_oracle_id: origin.oracle_id,
         effect_controller: origin.controller,
         damage_source: VisibleTarget {
             legal: None,
@@ -715,16 +755,11 @@ fn visible_damage_effect_candidate(
                 .get(viewer.0 as usize)
                 .ok_or("missing damage source reference")?
                 .into(),
-            current: txn.handle_for(viewer, d.source.object).ok(),
+            current,
         },
-        damage_oracle_id: txn
-            .state
-            .rules
-            .cards
-            .get(&d.source.object.card)
-            .ok_or("missing physical damage source")?
-            .oracle_id
-            .clone(),
+        last_known_name,
+        // A physical card ID could identify a face-down damage source (CR 708.5).
+        source_ordinal: None,
         amount_before: a.before.clone(),
         amount_after: a.after,
         recipient_after: match a.recipient_after {
