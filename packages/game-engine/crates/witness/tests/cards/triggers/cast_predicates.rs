@@ -3,7 +3,7 @@
 //! CR 202.3e, 601.2a/h/i, 603.2c/3b, 608.2c/h, 700.6, 702.34a, 702.40a, 707.10.
 use super::*;
 use mtg_core::HistoryId;
-use mtg_witness::{check, exec, record, setup};
+use mtg_witness::{check, exec, record, run_cases, setup};
 
 const PROWLER: &str = record!("d9c0e089-92ca-4fbd-9ddd-1802ac3553c9");
 const GADWICK: &str = record!("c7530ecd-e22f-41e7-a76b-de32809901c8");
@@ -28,6 +28,9 @@ const EXPRESSIVE_FIREDANCER: &str = record!("f1812d69-c016-4bc3-b899-ed47f5e893e
 const ARCHMAGE_EMERITUS: &str = record!("8305d576-21d8-4ce7-8eda-a7cd9793aca5");
 const MAGE_HUNTER: &str = record!("e3d2df4d-8c79-4391-bc4e-69325958a5be");
 const DEEKAH: &str = record!("6b071146-2f83-4fda-a55a-46fcb74e6f28");
+const BANNER: &str = record!("8cf38025-5821-45a0-9483-266353b7e82d");
+const GWENNA: &str = record!("7d95e72a-461e-4993-a190-847466a4b17c");
+const DUNGROVE: &str = record!("32083c9f-04c6-4b6f-9e24-cc8f3cae3e3e");
 
 fn trigs(g: &Game) -> usize {
     g.state
@@ -71,7 +74,27 @@ fn clear0(g: &mut Game) {
 }
 
 #[test]
-fn cast_predicates_announced_x_and_historic_union() {
+fn cast_spell_predicates() {
+    // CR 601.2i, 607.2d, 604.3: the trigger resolves before the spell.
+    run_cases(&[
+        (
+            "Banner draws only for the creature type chosen as it entered",
+            &[BANNER],
+            "0H Vanquisher's Banner; 0H Grizzly Bears; 0H Isamaru, Hound of Konda; \
+             0B Island*5; 0B Forest*2; 0B Plains; libs Island*4",
+            "play 0 pay=3..=7 prio; choice; ctype Bear; settle; play 2 pay=10; chk hand 0=1; \
+             play 1 pay=8,9 prio; recover; pass 4; req; chk zone 1=S; chk hand 0=1; settle",
+            "pt 1=3/3; pt 2=2/2",
+        ),
+        (
+            "five Forests give Dungrove Elder power five on the stack",
+            &[GWENNA, DUNGROVE],
+            "0B Gwenna, Eyes of Gaea; 0H Dungrove Elder; 0B Forest*5; libs Island*4",
+            "mana 0; cols G,G; req; chk tap 0=y; cast 1; pay 2; req; pass 4; req",
+            "zone 1=S; ctr 0:+1=1; tap 0=n",
+        ),
+    ]);
+
     let board = "0B Stormkeld Prowler*2; 0H Gadwick, the Wizened; 1H Counterspell; 0B Island*5; 1B Island*2; libs Island*6";
     for (x, pay) in [(1, "4,5,6,7"), (2, "4,5,6,7,8")] {
         let mut g = setup(&[PROWLER, GADWICK, COUNTERSPELL], board);
