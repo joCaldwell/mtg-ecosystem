@@ -252,13 +252,11 @@ pub(super) fn describe(txn: &RulesTxn, d: &Decision<Viewer>, ctx: &mut DecisionC
     let (heading, prompt) = match &d.reason {
         Priority => ("Your priority", "Act or pass priority".into()),
         OpeningHand {
-            bottom_if_mulligan,
-            mulligans_taken,
+            bottom_if_mulligan, ..
         } => {
-            let count = txn
-                .action_hand(viewer)
-                .len()
-                .saturating_sub(usize::from(mulligans_taken.saturating_sub(1)));
+            // Setup finishes Bottom before the next Declare. This hand
+            // already excludes the cards put back for previous mulligans.
+            let count = txn.action_hand(viewer).len();
             for (c, l) in d.candidates.iter().zip(&mut ctx.candidates) {
                 l.text = match c {
                     Candidate::Flag { flag: Flag::Keep } => format!("Keep {count}"),

@@ -943,7 +943,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     if (!setup) return null;
     const mine = setup.players.find((p) => p.player === view.viewer);
     const choosing = setup.players.filter((p) => p.player !== view.viewer && !p.kept).map((p) => seatName(p.player));
-    const kept = mine?.kept ? 'Hand kept' : null;
+    const kept = mine?.kept ? `You kept ${ordered.hand.cards.length}` : null;
     const wait = choosing.length ? `Waiting for ${listNames(choosing)}` : 'Starting the game';
     return { name: 'Opening hands', prompt: [kept, wait].filter(Boolean).join(', '), aside: mine && !mine.kept ? mine.mulligans_taken : 0, options: [], commits: [], busy: false };
   }
