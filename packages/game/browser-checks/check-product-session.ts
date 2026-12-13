@@ -499,8 +499,8 @@ async function run(name: "chromium" | "firefox", output: string, dist: string, i
     // those verified facts while still obtaining their own coherent resumes.
     const failedReads = Object.entries(nativeStatuses).some(([key, count]) => count > 0 && /_(429|503)$/.test(key));
     if (!failedReads) {
-      immutableAssetsRevalidated = nativeStatuses.manifest_200 === grants && nativeStatuses.presentation_200 === grants
-        && presentationArtifacts === grants && activeReads >= sent.size + grants;
+      immutableAssetsRevalidated = (nativeStatuses.manifest_200 ?? 0) === 0
+        && nativeStatuses.presentation_200 <= grants && presentationArtifacts <= grants;
       check(immutableAssetsRevalidated, "immutable_assets_and_fresh_resumes");
     }
     // Continue only through explicit DOM choices from permitted requests. This

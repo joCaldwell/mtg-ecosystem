@@ -381,6 +381,91 @@ fn now() -> Result<u64, String> {
     .map_err(err)
 }
 
+/// Pre-register a dynamic match's binding, config and projected catalog using
+/// an already-loaded resident bulk artifact + provenance offset index so the
+/// subsequent `lifecycle` spawn skips loading the ~170 MiB bulk catalog.
+pub(crate) fn prepare_match(
+    root: &Path,
+    binding: &Binding,
+    artifact: &mtg_contracts::bulk_catalog::BulkArtifact,
+    provenance: &crate::bulk::ProvenanceIndex,
+    catalog_dir: &Path,
+) -> Result<String, String> {
+    if binding.profile != mtg_core::HOSTED_DYNAMIC_PROFILE {
+        return Err("only dynamic profile matches are pre-projected".into());
+    }
+    if binding.catalog_sha256 != artifact.manifest_sha256() {
+        return Err("lifecycle catalog differs".into());
+    }
+    private_dir(root)?;
+    let lease = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .open(root.join("owner.lock"))
+        .map_err(err)?;
+    let _lease = FileLock::try_lock(lease).map_err(|_| "lifecycle already owned")?;
+    if generation(root)? != binding.generation {
+        return Err("lifecycle stopped".into());
+    }
+    let proposed = check(binding)?;
+    let binding_path = root.join("binding.json");
+    if binding_path.exists() {
+        let mut original: Binding = read(&binding_path)?;
+        original.generation = binding.generation;
+        if original != *binding {
+            return Err("immutable lifecycle binding differs".into());
+        }
+    } else {
+        create(&binding_path, mtg_contracts::canonical(binding)?.as_bytes())?;
+    }
+    let config_path = root.join("config.json");
+    let config: MatchConfig = if config_path.exists() {
+        read(&config_path)?
+    } else {
+        create(
+            &config_path,
+            mtg_contracts::canonical(&proposed)?.as_bytes(),
+        )?;
+        proposed.clone()
+    };
+    let mut expected_config = proposed;
+    expected_config.seed = config.seed;
+    if config != expected_config {
+        return Err("immutable lifecycle configuration differs".into());
+    }
+    let mut registry = MatchRegistry::open(&root.join("registry"))?;
+    let mut matches = registry.load_all_matches()?;
+    if matches.is_empty() {
+        if generation(root)? != binding.generation {
+            return Err("lifecycle stopped".into());
+        }
+        let catalog =
+            crate::bulk::projection_indexed(artifact, provenance, catalog_dir, &config.decks)?;
+        let initializer = |dir: &Path, _: &_, _: &_| {
+            use std::os::unix::fs::DirBuilderExt;
+            fs::DirBuilder::new().mode(0o700).create(dir).map_err(err)
+        };
+        matches.push(registry.create_projected_catalog(
+            &binding.id,
+            &catalog,
+            &config,
+            &root.join("operator.json"),
+            initializer,
+        )?);
+    }
+    if matches.len() != 1 {
+        return Err("lifecycle requires exactly one match".into());
+    }
+    let item = matches.pop().ok_or("missing lifecycle match")?;
+    if item.match_id != binding.id || item.config != config {
+        return Err("lifecycle registry binding differs".into());
+    }
+    Ok(item.metadata.catalog_sha256)
+}
+
 pub async fn run(root: &Path) -> Result<(), String> {
     private_dir(root)?;
     let lease = OpenOptions::new()

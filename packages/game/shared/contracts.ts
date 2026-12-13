@@ -83,9 +83,27 @@ export interface GameRecord {
    * `human_waiting_since` is the site's time when it first saw this wait. */
   host_waiting_since?: number | null;
 }
+/** Raw UTF-8 JSON wire payloads for the first read of a match session.
+ * Validated verbatim by the browser SDK before any state is published. */
+export interface GameOpeningReads {
+  client_config: string;
+  resume: string;
+  presentation_descriptor: string | null;
+  presentation_body: string | null;
+}
+/** One-shot seat grant + initial wire reads returned by launch or resume.
+ * `bootstrap_file` is a credential: hold in memory only and discard on consume. */
+export interface GameOpening extends GameOpeningReads {
+  bootstrap_file: string;
+}
+export interface HumanSeatResult {
+  bootstrap_file: string;
+  opening?: GameOpeningReads;
+}
 export interface GameLaunchResult {
   admission: GameAdmission;
   game?: GameRecord;
+  opening?: GameOpening;
 }
 /** Minimal native stop identity survives account deletion until acknowledgment.
  * It contains no account, deck, source, notes or seat credential. */
@@ -159,6 +177,9 @@ export interface NativeGameAdapter {
    * Retrying ensure must recover the SAME match; never create a replacement. */
   ensure(game: GameRecord, signal: AbortSignal): Promise<void>;
   status(game: GameRecord, signal: AbortSignal): Promise<NativeGameStatus>;
+  /** Ensure the match is running, read its status, and optionally bundle the
+   * human seat's opening reads in one host round trip. */
+  ensureWithStatus?(game: GameRecord, options: { opening: boolean }, signal: AbortSignal): Promise<{ status: NativeGameStatus; opening?: GameOpening }>;
   /** Fence in-flight ensure calls, pause host execution and join all consumers.
    * Must stop even after ensure timed out with unknown outcome. Abort cannot
    * permit a late operation to spawn unowned consumers. The bridge must also
@@ -170,6 +191,8 @@ export interface NativeGameAdapter {
    * Caller must validate with the generated SDK before delivery. Never return
    * operator/bot capabilities, arbitrary JSON or a ClientConfig as seat auth. */
   humanBootstrap(game: GameRecord, signal: AbortSignal): Promise<string>;
+  /** Fetch the human seat bootstrap and its initial wire reads in one host round trip. */
+  humanOpening?(game: GameRecord, signal: AbortSignal): Promise<HumanSeatResult>;
   /** Use the generated native SDK parser, then verify viewer=0, match_id=game.id,
    * exact engine/server/catalog pins and configured proxy origin. Must return
    * false for extra credentials or an unqualified delivery path. */
@@ -186,6 +209,8 @@ export interface GameServerAdapters {
   /** Ends the server's connection; it stops its seats and reconnects at once.
    * False while the server is away. */
   restart(server: string): boolean;
+  /** Notified on server hello, reconnect or disconnect so site caches drop stale entries. */
+  onServerChange(listener: (server: string) => void): void;
 }
 /** `update_required`: connected, but this site cannot launch games on its build. */
 export type GameServerStatus = "online" | "offline" | "update_required";

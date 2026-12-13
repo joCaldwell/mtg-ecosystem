@@ -47,6 +47,11 @@ function rig() {
       if (!(slot in slots)) slots[slot] = initial;
       return [slots[slot], (next: any) => { slots[slot] = typeof next === "function" ? next(slots[slot]) : next; }];
     },
+    useRef(initial: unknown) {
+      const slot = cursor++;
+      if (!(slot in slots)) slots[slot] = { current: initial };
+      return slots[slot];
+    },
     useEffect(effect: () => Cleanup | void, deps: unknown[]) {
       const slot = cursor++;
       const previous = effects.get(slot);

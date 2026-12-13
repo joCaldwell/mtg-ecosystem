@@ -1,4 +1,4 @@
-import type { Observation, PublicManifest, SeatBootstrap, SeatResume, StreamPage, ResolvedPage, VisibleTableEvent } from '@multiverse/game-server-sdk';
+import type { Observation, SeatBootstrap, SeatResume, StreamPage, ResolvedPage, VisibleTableEvent } from '@multiverse/game-server-sdk';
 
 /** Capability-free authorization identity. Never pass the imported file to views. */
 export type ReadBinding = Readonly<Omit<SeatBootstrap, 'capability' | 'bootstrap_version'>>;
@@ -19,14 +19,10 @@ export function immutable<T>(value: T): T {
   return value;
 }
 
-function sameIdentity(binding: ReadBinding, value: PublicManifest | SeatResume): void {
+function sameIdentity(binding: ReadBinding, value: SeatResume): void {
   for (const key of ['protocol_version', 'match_id', 'engine_build_id', 'server_build_id', 'catalog_sha256'] as const) {
     if (value[key] !== binding[key]) throw new SessionFailure('incompatible');
   }
-}
-export function checkManifest(binding: ReadBinding, manifest: PublicManifest): void {
-  sameIdentity(binding, manifest);
-  if (!READ_PROFILES.some(profile => profile === manifest.profile)) throw new SessionFailure('incompatible');
 }
 function checkObservation(binding: ReadBinding, observation: Observation): void {
   if (observation.view.viewer !== binding.viewer
@@ -40,6 +36,7 @@ function checkObservation(binding: ReadBinding, observation: Observation): void 
  * previously committed view in the same authorization. No command disposition is inferred. */
 export function resumeRead(binding: ReadBinding, previous: SeatResume | null, incoming: SeatResume): SeatResume {
   sameIdentity(binding, incoming);
+  if (!READ_PROFILES.some(profile => profile === incoming.profile)) throw new SessionFailure('incompatible');
   if (incoming.viewer !== binding.viewer || (previous && BigInt(incoming.next) < BigInt(previous.next))) throw new SessionFailure('incompatible');
   if (incoming.state.status === 'available') checkObservation(binding, incoming.state.observation);
   return immutable({ ...incoming, state: incoming.state.status === 'pending' && previous ? previous.state : incoming.state });
