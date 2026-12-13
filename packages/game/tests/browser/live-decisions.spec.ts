@@ -319,10 +319,8 @@ test('a played land shows on the battlefield before core answers', async ({ page
   await expect(page.getByRole('group', { name: /^Hand, / }).locator(`[data-play-id="${proof.handle}"]`)).toHaveCount(0);
 });
 
-test('Space passes priority from the table, once', async ({ page }) => {
+test('Space as the first input after opening the table passes priority, once', async ({ page }) => {
   const proof = await host(page, 'priority');
-  // Focus on the table itself, not on a control that answers Space.
-  await page.getByRole('region', { name: 'Live table', exact: true }).focus();
   await page.keyboard.press('Space');
   await expect.poll(() => proof.commands.length).toBe(1);
   expect(proof.commands[0]).toEqual({answer:'pick',picks:[[0]]});
