@@ -527,6 +527,9 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const projected = !running && suggested.length ? staging?.projected ?? null : null;
   // While core's own fill auto-pays, its projection is what's committed.
   const committed = staging && (running && !manual.length ? staging.projected ?? staging.paid : staging.paid);
+  const hint = asked?.mana_hint?.kind;
+  const alternative = hint === 'convoke' ? 'Convoke' : hint === 'improvise' ? 'Improvise' : hint === 'delve' ? 'Delve' : null;
+  const insufficient = hint === 'insufficient' && !paid?.covered && !suggested.length;
   const undo = manual.length ? () => stage(manual.slice(0, -1)) : null;
   const cancel = () => {
     if (asked?.cancel) respond({ answer: 'cancel' });
@@ -568,7 +571,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     return () => clearTimeout(timer);
   }, [waitingOn, answered, readNow]);
   const chooseSource = (id: string, inspect = false) => {
-    if (!ready || !shape) return;
+    if (!ready || !shape || insufficient) return;
     if (manual.some(p => p.plan.source === id)) { stage(manual.filter(p => p.plan.source !== id)); return; }
     if (!available.get(id)?.length) return;
     if (inspect) openChooser(id);
@@ -608,8 +611,10 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   };
   // Keep the secondary route to an output prompt or an alternative
   // cost (such as convoke) separate from paying a fully funded plan.
-  const proceed = !paid?.covered && !paid?.funding && !chooser && (!plan.length || answered) &&
-    (!payStack || !pilot || offeredAdvice?.advice.kind === 'none' || adviceNow === 'failed' || plan.some(p => !p.mana.length));
+  const manualRoute = !payStack || !pilot || !advise || readNow === 'failed' || !asked?.cancel;
+  const proceed = !insufficient && !paid?.covered && !paid?.funding && !chooser &&
+    (plan.length ? (answered || !advise) && (manualRoute || offeredAdvice?.advice.kind === 'none' || plan.some(p => !p.mana.length))
+      : alternative || manualRoute);
   // Pay, Auto and Space wait for core's answer on the staged plan.
   const payable = answered && !!paid?.covered && !chooser;
   const paySpace = ready && produce && payable ? pay : null;
@@ -691,7 +696,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       // does: the playtester's card menu, limited to the legal choices.
       if (!declaring) {
         if (running) return [];
-        if (sources) return current && available.has(id) ? [{ id: 'mana', label: 'Choose mana', onSelect: () => chooseSource(id, true) }] : [];
+        if (sources) return current && !insufficient && available.has(id) ? [{ id: 'mana', label: 'Choose mana', onSelect: () => chooseSource(id, true) }] : [];
         if (!current || !pick || !asked) return [];
         const here = [...new Map(offered(id).map((option) => [option.index, option])).values()];
         return here.map((option): PlayMenuItem => {
@@ -755,7 +760,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     candidate: (id) => {
       if (current && pairing && asked) return pairCandidate(pairing, asked, state, id);
       if (sources) {
-        if (!available.has(id)) return null;
+        if (insufficient || !available.has(id)) return null;
         const committed = staged.find(p => p.plan.source === id);
         if (committed) return { label: `Undo ${nameOf(id)} ${committed.mana.join(' ')}`, grouped: true, quiet: true, output: committed.mana, locked: !!committed.effect };
         const suggested = fill.find(p => p.plan.source === id);
@@ -1027,8 +1032,11 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     spell={spell} base={spell && view.objects.find(o => o.handle === spell.spell)?.characteristics}
     tax={spell ? origin.tax : 0n} printed={spell?.spell ? cardAt(spell.spell)?.face.manaCost : null}
     pay={payable ? pay : null} auto={answered && suggested.length ? () => stage(fill) : null}
-    undo={undo} cancel={cancel} busy={!ready} alert={attention} retry={readNow === 'failed' ? () => { setAdviceRead(null); setRetries(n => n + 1); } : null}
-    proceed={proceed ? plan.length ? pay : () => respond(finishAnswer(true)) : null} /> : row ? <TableActions className={`${styles.row} ${gridOpen ? styles.inGrid : ''}`} label={row.title} busy={row.busy}>
+    undo={undo} cancel={cancel} busy={!ready} alert={attention} retry={!insufficient && readNow === 'failed' ? () => { setAdviceRead(null); setRetries(n => n + 1); } : null}
+    insufficient={insufficient} proceed={proceed ? {
+      label: plan.length ? 'Continue' : alternative ?? 'Continue',
+      onSelect: plan.length ? pay : () => respond(finishAnswer(true)),
+    } : null} /> : row ? <TableActions className={`${styles.row} ${gridOpen ? styles.inGrid : ''}`} label={row.title} busy={row.busy}>
     <TableActionNote className={styles.say} divided={!row.aside && (row.actions.length > 0 || !!row.chips?.length)}>
       <b title={row.about ?? undefined}>{row.title}</b>{row.note && <span className={styles.line} data-wide={row.wide || undefined} title={row.note} role="status">{row.note}</span>}
     </TableActionNote>

@@ -1,5 +1,6 @@
 //! The pending decision and the validation of a proposed answer.
 mod build;
+mod hints;
 pub(in crate::engine) use build::candidate_index;
 #[cfg(any(test, feature = "testkit"))]
 mod intent;
