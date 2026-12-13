@@ -1521,8 +1521,8 @@ $.state.frame.task.stage.captured.phase.top: []
 $.state.frame.task.stage.captured.pool[] {card,incarnation}
 $.state.frame.task.stage.captured.pool[].card: number
 $.state.frame.task.stage.captured.pool[].incarnation: number
-$.state.frame.task.stage.choices[][]: bool
 $.state.frame.task.stage.choices[][]: number
+$.state.frame.task.stage.choices[][]: string
 $.state.frame.task.stage.chooser: number
 $.state.frame.task.stage.chosen: []
 $.state.frame.task.stage.count: string

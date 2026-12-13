@@ -256,10 +256,10 @@ impl kir::Node {
             }),
         });
         kir::Node::Delayed {
+            capture_target: event.watched_target(),
             event,
             capture_from: None,
             capture_event_object: None,
-            capture_target: None,
             program: Box::new(body),
         }
     }

@@ -1058,9 +1058,6 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
             txn.rules_mut().pending = None;
             false
         };
-        if perform && !up_to {
-            count = txn.optional_draw_count(&task)?;
-        }
         match std::mem::take(&mut task.stage) {
             Stage::Ask(AskKind::Optional { .. }) => {
                 return txn.decide(task, &node, offered, perform);
@@ -1069,6 +1066,10 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
                 mut remaining,
                 mut choices,
             }) => {
+                // An accepted "may draw N" takes all N.
+                if perform && !up_to {
+                    count = txn.optional_draw_count(&task)?;
+                }
                 remaining.remove(0);
                 if offered {
                     choices.push((player, count));

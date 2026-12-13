@@ -619,10 +619,9 @@ pub enum Node {
         /// CR 603.7c: the enclosing trigger's battlefield object in this role.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         capture_event_object: Option<EventObjectRole>,
-        /// CR 603.7c, 608.2h: the creator's announced target in this slot,
-        /// as its incarnation and facts at registration, which the body
-        /// reads as `SetExpr::Captured` and `Ref::Captured`. A death watch
-        /// names its watched slot here.
+        /// CR 603.7c: the creator's announced target in this slot, as its
+        /// battlefield incarnation at registration, which the body reads as
+        /// `SetExpr::Captured`. A death watch names its watched slot here.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         capture_target: Option<u32>,
         program: Box<SpellProgram>,
