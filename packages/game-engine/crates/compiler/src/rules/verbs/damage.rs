@@ -231,6 +231,7 @@ fn lower_damage(cx: &mut StepCx<'_>, damage: &ast::EffectDamage) -> Result<Instr
         Ok(Instruction::Kernel {
             node: kir::Node::Optional {
                 chooser: PlayerExpr::you(cx.context),
+                up_to: false,
                 node: Box::new(kir::Node::Do(verb)),
             },
             source_block: cx.source_block,

@@ -553,6 +553,10 @@ pub enum Node {
     /// CR 608.2d: `chooser` decides during resolution whether to perform it.
     Optional {
         chooser: PlayerExpr,
+        /// CR 107.1c, 608.2d: "may draw up to N": `chooser` names any
+        /// count from 0 to the draw's fixed N instead of all or none.
+        #[serde(default, skip_serializing_if = "is_false")]
+        up_to: bool,
         node: Box<Node>,
     },
     /// Performs `body` once per member, binding `BoundVar { id: var }`.
@@ -615,6 +619,11 @@ pub enum Node {
         /// CR 603.7c: the enclosing trigger's battlefield object in this role.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         capture_event_object: Option<EventObjectRole>,
+        /// CR 603.7c: the creator's announced target in this slot, as its
+        /// battlefield incarnation at registration, which the body reads as
+        /// `SetExpr::Captured`. A death watch names its watched slot here.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        capture_target: Option<u32>,
         program: Box<SpellProgram>,
     },
     /// CR 603.12: create a separate trigger upon performing an action.

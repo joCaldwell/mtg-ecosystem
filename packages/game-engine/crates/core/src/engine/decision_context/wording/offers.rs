@@ -600,7 +600,11 @@ pub(super) fn optional(
             );
         entry(choice, tapped, d, ctx)
     } else if matches!(d.reason, Reason::OptionalResolution { .. }) {
-        offer("Draw a card?", "Draw", "Skip draw")
+        if matches!(d.shape, Shape::Number { .. }) {
+            offer("Draw how many?", "Draw", "Skip draw")
+        } else {
+            offer("Draw a card?", "Draw", "Skip draw")
+        }
     } else {
         match frame {
             Frame::RevealAsDrawn { .. } => offer("Reveal for miracle?", "Reveal", "Keep private"),
@@ -664,8 +668,11 @@ pub(super) fn optional(
             Candidate::Object { .. } if matches!(&d.shape,Shape::Pick{slots,..} if slots.first().is_some_and(|s|s.allowed.contains(&(i as u32)))) => {
                 l.verb = Some(yes.clone())
             }
-            Candidate::HybridPayment { payment } => {
-                if let Ok(cost) = txn.quote_resolution_hybrid_payment(d.player, *payment) {
+            Candidate::CostOutcome { cost, .. } => {
+                if let [color] = cost.colored.as_slice()
+                    && let Ok(cost) =
+                        txn.quote_resolution_hybrid_payment(d.player, HybridPayment::Mana(*color))
+                {
                     l.text = "Pay".into();
                     l.mana = Some(cost);
                 }

@@ -359,6 +359,7 @@ pub(super) fn explore(
                 )),
                 Node::Optional {
                     chooser: viewer,
+                    up_to: false,
                     node: Box::new(Node::Do(Verb::Move {
                         what: other,
                         to: Destination::OwnerGraveyard,

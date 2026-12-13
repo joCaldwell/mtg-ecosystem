@@ -53,7 +53,7 @@ pub use engine::{
     Flag, FlippedCoin, Game, Gate, GrantedAbilityId, GroupId, HOSTED_DYNAMIC_PROFILE, History,
     HypotheticalCard, InputProcessingCause, InputProcessingFact, InterveningStage, JointRule,
     KnownHandMemory, KnownLibraryPosition, LedgerDelta, LibraryBefore, LifeChange, LifelinkGain,
-    Lineage, MATCH_PROFILES, ManaAbilityIdentity, ManaActivationReceipt, ManaPool,
+    Lineage, MATCH_PROFILES, ManaAbilityIdentity, ManaActivationReceipt, ManaHint, ManaPool,
     MatchAdmissionError, MatchConfig, MatchProfile, MatchRandom, MatchState, Mode, MoveKind,
     MoveOutcome, ObjectBefore, ObjectHandle, ObjectId, Observation, Observed, OccurrenceId,
     OccurrenceResult, OpenDecklist, OpenStream, OpeningPlayer, OpeningSetup, Origin,

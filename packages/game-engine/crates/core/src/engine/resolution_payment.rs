@@ -159,7 +159,17 @@ fn resolution_payment_request(
                 None => vec![Candidate::Flag { flag: Flag::Accept }],
                 Some(choices) => choices
                     .into_iter()
-                    .map(|payment| Candidate::HybridPayment { payment })
+                    .map(|payment| {
+                        let mut cost = ManaCost {
+                            generic: Quantity::zero(),
+                            colored: vec![],
+                        };
+                        payment.add_to(&mut cost);
+                        Candidate::CostOutcome {
+                            cost,
+                            life: Quantity::zero(),
+                        }
+                    })
                     .collect(),
             };
             candidates.push(Candidate::Flag {
@@ -211,8 +221,12 @@ fn resolution_payment_step(
                         .2
                         .hybrid_mana
                         .is_empty() => {}
-                Candidate::HybridPayment { payment: choice } => {
-                    txn.apply_resolution_hybrid(payment.resume, &mut payment.cost, *choice)?;
+                Candidate::CostOutcome { cost, .. } => {
+                    let [color] = cost.colored.as_slice() else {
+                        return Err("invalid resolution payment choice".into());
+                    };
+                    let choice = HybridPayment::Mana(*color);
+                    txn.apply_resolution_hybrid(payment.resume, &mut payment.cost, choice)?;
                 }
                 _ => return Err("invalid resolution payment choice".into()),
             }

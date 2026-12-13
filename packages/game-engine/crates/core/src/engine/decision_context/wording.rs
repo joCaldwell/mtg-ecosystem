@@ -132,7 +132,6 @@ fn slot_labels(d: &Decision<Viewer>, slots: &[Slot], labels: &[CandidateLabel]) 
                     None => role,
                 }
             }
-            SlotRole::HybridSymbol { index } => format!("Symbol {}", index + 1),
             SlotRole::AttackWith | SlotRole::BlockWith => subject.cloned().unwrap_or_default(),
             SlotRole::Choice if matches!(d.reason, Reason::ChooseModes) => {
                 if i == 0 { "Modes" } else { "Entwine" }.into()
@@ -793,10 +792,8 @@ pub(super) fn describe(txn: &RulesTxn, d: &Decision<Viewer>, ctx: &mut DecisionC
     if retarget
         || slots.len() > 1
         || one.is_some_and(|s| {
-            matches!(
-                s.role,
-                SlotRole::Target { .. } | SlotRole::HybridSymbol { .. }
-            ) || s.subject.is_some() && matches!(d.reason, ChosenObjectCost { .. })
+            matches!(s.role, SlotRole::Target { .. })
+                || s.subject.is_some() && matches!(d.reason, ChosenObjectCost { .. })
         })
     {
         ctx.slots = slot_labels(d, slots, &ctx.candidates);

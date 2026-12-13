@@ -745,7 +745,7 @@ fn permanent_mana_request(
                 .ok_or("missing chosen mana counter cost")?;
             activation_payment::counter_removal_offer(txn, a.player, a.source, cost)
         }
-        ManaStage::Hybrid => Ok(txn.hybrid_pick(a.player, &a.ability.hybrid_mana)),
+        ManaStage::Hybrid => txn.hybrid_pick(a.player, &a.ability.hybrid_mana),
         ManaStage::TapObject => Ok(txn.pick_objects(
             a.player,
             match a
@@ -865,7 +865,7 @@ fn permanent_mana_step(txn: &mut RulesTxn, mut a: ManaActivation) -> Result<(), 
             if input.player != a.player {
                 return Err("hybrid announcement player invariant".into());
             }
-            a.hybrid = input.hybrid_colors()?;
+            a.hybrid = input.hybrid_colors(&a.ability.hybrid_mana)?;
             a.stage = ManaStage::Payment;
             if !a.hybrid_bound() {
                 return Err(

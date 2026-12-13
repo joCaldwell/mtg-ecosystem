@@ -18,8 +18,6 @@ export interface TableOption {
   readonly oracle: string | null;
   /** A colour candidate's colour, for its mana symbol. */
   readonly color?: Option['color'];
-  /** A hybrid payment's mana symbol. */
-  readonly symbol?: string;
 }
 
 /** A pick the table answers by clicking: every slot is a plain choice or
@@ -98,7 +96,7 @@ export function tablePick(request: Decision, labels: readonly Label[], context: 
     return { index, slot: i, verb: verb && label?.ordinal ? `${verb} · ${label.ordinal}` : verb ?? option.label, label: option.label,
       handle: candidateHandle(request.candidates[index], context, index), detail: option.detail,
       object: option.object ?? null, oracle: option.oracle ?? null,
-      ...(option.color ? { color: option.color } : {}), ...(option.symbol ? { symbol: option.symbol } : {}) };
+      ...(option.color ? { color: option.color } : {}) };
   }));
   const pass = options.find((option) => request.candidates[option.index]?.candidate === 'action'
     && (request.candidates[option.index] as Extract<Candidate, { candidate: 'action' }>).action.action === 'pass');
@@ -299,16 +297,6 @@ export function tableProgress(request: Decision, draft: TableDraft): string {
     return `${slots.filter((_, i) => (draft[i]?.length ?? 0) > 0).length} of ${slots.length}`;
   const chosen = draft.reduce((n, picks) => n + picks.length, 0), most = tableMost(request);
   return most > 99 ? `${chosen} chosen` : `${chosen} of ${most}`;
-}
-
-/** Each printed hybrid or Phyrexian symbol of a cost choice (CR 107.4e–f),
- * by the slot's supplied symbol index, with its candidates in the order
- * core gives them; null unless every slot is one such symbol. */
-export function hybridSlots(request: Decision, pick: TablePick): { slot: number; index: number; options: TableOption[] }[] | null {
-  const shape = tableShape(request);
-  if (!shape?.slots.length || !shape.slots.every((slot) => slot.role.role === 'hybrid_symbol' && slot.min === 1 && slot.max === 1)) return null;
-  return shape.slots.map((slot, i) => ({ slot: i, index: slot.role.role === 'hybrid_symbol' ? slot.role.index : i,
-    options: pick.options.filter((option) => option.slot === i) }));
 }
 
 /** The symbol each drafted tap pays, in slot order: its slot's colour
