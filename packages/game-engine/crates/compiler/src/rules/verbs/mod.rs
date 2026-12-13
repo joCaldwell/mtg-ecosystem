@@ -904,24 +904,26 @@ fn pilot_distinct(
     })
 }
 
+/// Whether a bound X's value itself reads the announced X.
+fn contains_x(amount: &Amount) -> bool {
+    match amount {
+        Amount::Var {
+            of: Ref::AnnouncedX,
+        } => true,
+        Amount::Times { of, .. } => contains_x(of),
+        Amount::Sum { terms } => terms.iter().any(contains_x),
+        Amount::Difference {
+            minuend,
+            subtrahend,
+        } => contains_x(minuend) || contains_x(subtrahend),
+        _ => false,
+    }
+}
+
 fn pilot_x_binding(
     cx: &mut StepCx<'_>,
     sentence: &ast::Sentence,
 ) -> Result<Option<Amount>, Failure> {
-    fn contains_x(amount: &Amount) -> bool {
-        match amount {
-            Amount::Var {
-                of: Ref::AnnouncedX,
-            } => true,
-            Amount::Times { of, .. } => contains_x(of),
-            Amount::Sum { terms } => terms.iter().any(contains_x),
-            Amount::Difference {
-                minuend,
-                subtrahend,
-            } => contains_x(minuend) || contains_x(subtrahend),
-            _ => false,
-        }
-    }
     let bindings = sentence.bindings.as_deref().unwrap_or_default();
     let original = match lower_x_binding(bindings, cx.context, cx.vars) {
         Ok(amount) => return Ok(amount),
@@ -1142,9 +1144,7 @@ pub(crate) fn append_spell_effects(
                 sentence.bindings.as_deref(),
                 x_readers.iter().rposition(|r| *r),
             ) {
-                (Some([binding]), Some(at))
-                    if at > 0 && x_readers.iter().filter(|r| **r).count() == 1 =>
-                {
+                (Some([binding]), Some(_)) if x_readers.iter().filter(|r| **r).count() == 1 => {
                     (None, Some((&*binding.value, failure)))
                 }
                 _ => return Err(failure),
@@ -1226,6 +1226,9 @@ pub(crate) fn append_spell_effects(
             // shuffle steps. Only its count ("up to X ...") reads a bound X.
             if matches!(s, ast::Effect::Search(_)) {
                 if reads(at..at + 1) {
+                    if let Some((_, original)) = &result_x {
+                        return Err(original.clone());
+                    }
                     cx.x = bound.clone();
                 }
                 let (instructions, consumed) = library::search(&mut cx, &sentence.steps[at..])?;
@@ -1287,6 +1290,9 @@ pub(crate) fn append_spell_effects(
                 // CR 701.47a, 608.2h: the shared step reader, so "amass X,
                 // where X is ..." reads the sentence's bound X once.
                 if reads(at..at + 1) {
+                    if let Some((_, original)) = &result_x {
+                        return Err(original.clone());
+                    }
                     cx.x = bound.clone();
                 }
                 let amount = pilot_amount(&mut cx, &amass.amount)?;
@@ -1411,11 +1417,18 @@ pub(crate) fn append_spell_effects(
             if reads(at..at + 1) {
                 cx.x = match &result_x {
                     Some((value, original)) => {
-                        let amount = pilot_amount(&mut cx, value)?;
-                        if cx.result_from.is_none() {
-                            return Err(original.clone());
+                        // Deferring only admits a binding that joins a result.
+                        let targets = cx.program.targets.len();
+                        match pilot_amount(&mut cx, value) {
+                            Ok(amount)
+                                if cx.result_from.is_some()
+                                    && !contains_x(&amount)
+                                    && cx.program.targets.len() == targets =>
+                            {
+                                Some(amount)
+                            }
+                            _ => return Err(original.clone()),
                         }
-                        Some(amount)
                     }
                     None => bound.clone(),
                 };
