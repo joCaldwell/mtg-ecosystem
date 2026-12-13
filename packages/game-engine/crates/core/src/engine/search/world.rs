@@ -717,6 +717,19 @@ impl RootHandleMap {
         }
         sampled.id = captured.id.clone();
         sampled.candidates.clone_from(&captured.candidates);
+        // The hint names sampled candidate positions; restate them in the
+        // captured order the candidates were just restored to.
+        if let Some(ManaHint::ShortCasts { candidates }) = &mut sampled.mana_hint {
+            for c in candidates.iter_mut() {
+                *c = map
+                    .indices
+                    .iter()
+                    .position(|i| i == c)
+                    .ok_or_else(|| invariant("sample hint names an unmapped action"))?
+                    as u32;
+            }
+            candidates.sort_unstable();
+        }
         if let Some(context) = &mut renamed.decision_context {
             context.candidates = map
                 .indices
