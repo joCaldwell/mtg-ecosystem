@@ -4,7 +4,7 @@ import { useDrop } from './play-drop.tsx';
 import { amountIsZero, candidateCount, readOnlyAdapter, type PlayMenuItem, type PlaySeat } from './play-model.ts';
 import { PlayBadgeView } from './PlayCard.tsx';
 import { PlayCounterPanel } from './PlayCounters.tsx';
-import { FIT } from './play-fit.ts';
+import { FIT, seatForm } from './play-fit.ts';
 import { PlayEffectMarks } from './PlayEffects.tsx';
 import { PlayIcon } from './PlayIcon.tsx';
 import { PlayManaChips, poolHeld } from './PlayMana.tsx';
@@ -25,7 +25,7 @@ export const SEAT_LIFE = { low: 10 } as const;
  * independently of which board shows. While it is not shown, the host's candidates on it are counted on
  * the chip. `self` is the viewer's own chip: counters and designations step
  * and toggle in place. */
-export function PlaySeatView({ seat, width, lit = false, self = false, shown: showing = false, onShow, readOnly = false, handle = self ? undefined : seat.id }: {
+export function PlaySeatView({ seat, width, cells, lit = false, self = false, shown: showing = false, onShow, readOnly = false, handle = self ? undefined : seat.id }: {
   seat: PlaySeat;
   /** The viewer's own chip. */
   self?: boolean;
@@ -39,6 +39,8 @@ export function PlaySeatView({ seat, width, lit = false, self = false, shown: sh
   readOnly?: boolean;
   /** The seat's fitted width, its share of its row. */
   width?: number | undefined;
+  /** The band holds compact cells (FitResult.seatCells): see seatForm. */
+  cells?: boolean | undefined;
   /** A card attacking this seat is pointed at or focused. */
   lit?: boolean;
 }) {
@@ -54,10 +56,12 @@ export function PlaySeatView({ seat, width, lit = false, self = false, shown: sh
   const [panel, setPanel] = useState<HTMLElement | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; element: HTMLElement } | null>(null);
   const opened = useRef<HTMLButtonElement>(null);
+  // A compact cell drops its life steps (the total still edits on click).
+  const form = seatForm(cells, width);
   const tone = { '--game-seat': `var(--game-seat-${self ? seat.tone ?? 0 : seat.tone ?? 1})`, ...(width ? { inlineSize: `${width}px`, flex: 'none' } : {}) } as CSSProperties;
   const keywords = seat.keywords ?? [];
   const keywordList = keywords.map((badge) => badge.label).join(', ');
-  if (seat.out) return <section className={styles.seat} style={tone} aria-label={seat.out.label} data-play-seat={seat.id} data-out="" data-lit={lit || undefined}>
+  if (seat.out) return <section className={styles.seat} style={tone} aria-label={seat.out.label} data-play-seat={seat.id} data-out="" data-form={form} data-lit={lit || undefined}>
     <button ref={opened} type="button" className={styles.final} title={seat.out.label} aria-label={`${seat.out.label}: final totals`}
       aria-haspopup="dialog" aria-expanded={panel !== null} onClick={(e) => setPanel(panel ? null : e.currentTarget)}>
       <LifeTotal life={seat.life} out><span className={styles.lifeValue}>{seat.life}</span></LifeTotal>
@@ -104,7 +108,7 @@ export function PlaySeatView({ seat, width, lit = false, self = false, shown: sh
   const named = <>{seat.name}{seat.acting && <span className={styles.acting}>Acting</span>}{seat.commander && <span className={styles.commander} data-play-commander="">{seat.commander}</span>}</>;
   return <section ref={drop.ref} className={styles.seat} style={tone} aria-label={seat.name} data-play-seat={seat.id} data-play-keep=""
     data-lit={lit || undefined} data-attacked={attackers > 0 || undefined} data-show={onShow ? '' : undefined}
-    data-shown={showing || undefined} data-self={self || undefined} data-candidate={candidate ? '' : undefined} data-choices={choices > 0 || undefined} data-acting={seat.acting || undefined} data-tight={tight || undefined} aria-current={seat.active || undefined} {...drop.state} {...drop.handlers}
+    data-shown={showing || undefined} data-self={self || undefined} data-candidate={candidate ? '' : undefined} data-choices={choices > 0 || undefined} data-acting={seat.acting || undefined} data-tight={tight || undefined} data-form={form} aria-current={seat.active || undefined} {...drop.state} {...drop.handlers}
     onClick={(e) => {
       // Only the chip's own surface shows the board: not its controls, nor a
       // panel or menu whose events bubble here through React.

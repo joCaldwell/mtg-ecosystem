@@ -290,3 +290,34 @@ button.designation:disabled { cursor: default; }
 .lifeMarks > :nth-child(6) { --game-ring-at: 180deg; }
 .lifeMarks > :nth-child(7) { --game-ring-at: 90deg; }
 .lifeMarks > :nth-child(8) { --game-ring-at: -90deg; }
+
+/* Compact cells (play-fit's seatForm), for a band too narrow for full
+   seats: no life steps (the total still edits on click). From
+   FIT.seatSide the total, name and menu stay side by side; narrower, the
+   cell stacks its total over its name over its marks, the menu in its
+   corner, all inside the same FIT.seatStrip and each line in a fixed place,
+   so marks coming and going move nothing. Keywords stay in the panel. */
+.seat[data-form] .step { display: none; }
+.seat[data-form] .life { margin-inline-end: .75rem; }
+.seat[data-form='stack'] { flex-direction: column; justify-content: flex-start; padding: .0625rem .25rem 0; }
+.seat[data-form='stack'] .life { inline-size: 100%; block-size: 1.375rem; margin: 0; }
+.seat[data-form='stack'] .lifeValue, .seat[data-form='stack'] .lifeInput { min-block-size: 0; block-size: 1.375rem; font-size: 1.375rem; }
+/* Host pages' touch-size buttons would push the stack past its strip; the
+   whole cell still takes a tap (it shows the board). */
+.seat[data-form='stack'] :is(.more, .top > button) { min-block-size: 0; }
+.seat[data-form='stack'] .life[data-long] .lifeValue { font-size: 1rem; }
+.seat[data-form='stack'] .life[data-long='5'] .lifeValue { font-size: .8125rem; }
+.seat[data-form='stack'] .lifeInput { font-size: 1rem; }
+.seat[data-form='stack'] .id { flex: none; inline-size: 100%; gap: 0; align-content: start; justify-items: center; }
+.seat[data-form='stack'] .top { max-inline-size: 100%; gap: .125rem; }
+.seat[data-form='stack'] .name { min-inline-size: 0; font-size: .75rem; line-height: 1rem; }
+.seat[data-form='stack'] .commander, .seat[data-form='stack'] .keywords { display: none; }
+.seat[data-form='stack'] .chips { justify-content: center; }
+.seat[data-form='stack'] .more { position: absolute; inset-block-start: .125rem; inset-inline-end: .125rem; inline-size: 1.25rem; block-size: 1.25rem; margin: 0; }
+/* Effect marks sit either side of the shorter total. */
+.seat[data-form='stack'] .lifeMarks > * {
+  inset-inline-start: calc(50% + 2rem * cos(var(--game-ring-at)));
+  inset-block-start: calc(50% + .25rem * sin(var(--game-ring-at)));
+}
+.seat[data-form='stack'][data-out] { padding: 0 .25rem; }
+.seat[data-form='stack'] .final { flex-direction: column; gap: 0; inline-size: 100%; }
