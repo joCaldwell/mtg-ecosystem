@@ -264,12 +264,10 @@ test('paying from stacked lands, a dual and a Talisman holds every land in place
   await page.getByRole('button', { name: 'Cancel cast', exact: true }).click();
   await expect.poll(() => proof.commands).toEqual([{ answer: 'cancel' }]);
 });
-test('a stop cannot discard floating mana, and dismissing returns priority', async ({ page }) => {
+test('passing cannot discard floating mana unasked, and dismissing returns priority', async ({ page }) => {
   const proof = await host(page, 'priority', { floating: true });
-  const updated = page.waitForRequest(r => r.url().endsWith('/autopilot') && r.postDataJSON().stops?.own.includes('precombat_main') === false);
-  await ownSteps(page).getByRole('button', { name: 'Main 1', exact: true }).click();
   const dialog = page.getByRole('dialog');
-  await updated;
+  await page.getByRole('button', { name: 'Pass', exact: true }).click();
   await dialog.getByRole('button', { name: 'Keep priority' }).click();
   expect(proof.commands).toEqual([]);
   await page.getByRole('button', { name: 'Pass', exact: true }).click();
@@ -388,6 +386,18 @@ test('attackers pair by clicking a creature, then the player it attacks', async 
   expect(proof.commands[0]).toEqual({answer:'pick',picks:[[3],[3]]});
 });
 
+test('No attacks needs no draft verdict, and Space declares nothing while the draft is empty', async ({ page }) => {
+  const proof = await host(page, 'attack');
+  await page.route('**/draft-check', () => {});
+  await page.getByRole('button', { name: /^Choosable: Attack\b/ }).first().click();
+  await page.getByRole('button', { name: /^Attack with .*: Seat 3$/ }).click();
+  await page.keyboard.press('Escape');
+  await expect(page.getByText('0 attackers', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'No attacks', exact: true })).toBeEnabled();
+  await page.getByRole('region', { name: 'Live table', exact: true }).focus();
+  await page.keyboard.press('Space');
+  await expect.poll(() => proof.commands).toEqual([{ answer: 'pick', picks: [[], []] }]);
+});
 test('a blocker with room for more blocks several attackers before confirming', async ({ page }) => {
   const proof = await host(page, 'block');
   await page.getByRole('button', { name: /^Choosable: Block\b/ }).click();

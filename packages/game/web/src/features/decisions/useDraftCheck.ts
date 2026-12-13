@@ -2,26 +2,28 @@ import { useEffect, useState } from 'react';
 import { bindingKey, type DecisionBinding } from '../../decisions/controls.ts';
 import type { CheckDraft, CombatDraft, DraftCheckResponse } from '../../session/controller.ts';
 
-/** Keep the last verdict visible while editing. Only an exact match can enable Confirm. */
+/** Keep the last verdict visible while editing. Only an exact match can enable Confirm.
+ * A refused check (a stale binding) settles with no verdict until the next
+ * binding; only a failed one offers a retry. */
 export function useDraftCheck(check: CheckDraft | undefined, binding: DecisionBinding | null, draft: CombatDraft | null) {
   const [attempt, retry] = useState(0);
-  const [read, setRead] = useState<{ decision: string; key: string; result: DraftCheckResponse | null } | null>(null);
+  const [read, setRead] = useState<{ decision: string; key: string; result: DraftCheckResponse | null; failed?: boolean } | null>(null);
   const decision = binding && bindingKey(binding);
   const key = decision && draft ? JSON.stringify([decision, draft, attempt]) : null;
   useEffect(() => {
     if (!check || !binding || !draft || !decision || !key) return;
     const abort = new AbortController();
-    const finish = (result: DraftCheckResponse | null) => {
-      if (!abort.signal.aborted) setRead({ decision, key, result });
+    const finish = (result: DraftCheckResponse | null, failed = false) => {
+      if (!abort.signal.aborted) setRead({ decision, key, result, failed });
     };
     void check({ expected_revision: binding.revision, token: binding.token, draft }, abort.signal)
-      .then(result => { if (result) finish(result); }, () => finish(null));
+      .then(result => finish(result), () => finish(null, true));
     return () => abort.abort();
   }, [check, key]);
 
   const last = read?.decision === decision ? read : null;
   const exact = last?.key === key;
-  const failed = exact && !last?.result;
+  const failed = exact && !!last?.failed;
   return {
     blocked: !!key && (!exact || !last?.result?.admissible),
     result: last?.result,
