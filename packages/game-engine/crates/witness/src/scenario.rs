@@ -31,7 +31,7 @@
 //!   `can_face_up <c>=<y|n>`, `can_exile_hand <c>=<y|n>`, `can_land <c>=<y|n>`, `can_act <c>[.<i>]=<y|n>`, `can_mana <c>=<y|n>`,
 //!   `live <s>=<y|n>`, `step=<Step>`, `turn=<N>`, `face_down <c>=<y|n>`, `transforms <c>=<N>`,
 //!   `cost=<G>[+<C,C>]`, `paid=<G>[+<C,C>|-]`, `reason=[<s>:]<Reason>`, `offer_objs=<c1,c2|->`,
-//!   `offer_count=<N>`, `offer_cost=<id>[=<G>[+<C,C>]]`, `offer_slot <i>=<min>..<max>`,
+//!   `offer_count=<N>`, `offer_modes=<N>`, `offer_cost=<id>[=<G>[+<C,C>]]`, `offer_slot <i>=<min>..<max>`,
 //!   `has_offer=<cand>`, `no_offer=<cand>`, `private <s>=<N>`, `shuffles <s>=<N>`
 use mtg_contracts::{CardFace, Color, HybridPayment, KeywordAbility, Quantity, kir::CounterKind};
 use mtg_core::testkit::*;
@@ -1490,6 +1490,10 @@ fn check_one(g: &Game, raw: &str) {
                 .map(|c| g.obj(c))
                 .collect();
             assert_eq!(d.objects_offered(), want, "{raw}");
+        }
+        "offer_modes" => {
+            let d = g.next_test_decision();
+            assert_eq!(d.mode_answers().len(), parse_u32(rhs) as usize, "{raw}");
         }
         "offer_count" => {
             let d = g.next_test_decision();

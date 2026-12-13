@@ -28,7 +28,7 @@ fn entwine_escalate_overload_and_escape_scenarios() {
             "entwine single mode pays printed cost",
             &[DOZEN_EYES],
             "any; 0H One Dozen Eyes; 0B Forest*6; libs Forest*4",
-            "cast 0; chk reason=0:ChooseModes; chk offer_count=3; mode 0; pay 1..=6; chk paid=5+G; settle",
+            "cast 0; chk reason=0:ChooseModes; chk offer_modes=3; mode 0; pay 1..=6; chk paid=5+G; settle",
             "tok 0=1",
         ),
         (
@@ -42,7 +42,7 @@ fn entwine_escalate_overload_and_escape_scenarios() {
             "escalate single mode charges no extra",
             &[RESISTANCE],
             "any; 0H Collective Resistance; 1B Sol Ring; 1B Glorious Anthem; 0B Grizzly Bears; 0B Forest*4; libs Forest*4",
-            "cast 0; chk offer_count=3; mode 0; t 1; pay 4,5; chk paid=1+G; settle",
+            "cast 0; chk offer_modes=7; mode 0; t 1; pay 4,5; chk paid=1+G; settle",
             "zone 1=G1; zone 2=B",
         ),
         (

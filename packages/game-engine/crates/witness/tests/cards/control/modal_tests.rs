@@ -107,7 +107,7 @@ fn repeated_modes() {
     let righteous = record!("ee28937b-7ead-45ad-8448-35c51a09fb32");
     let twincast = record!("8f878efc-850f-43d2-a6fe-5ea8d1dd5afb");
     let white = "any; 0H Righteous Confluence; 0B Plains*5";
-    let summon = "req; chk offer_slot 0=3..3; mode 0,0,2; pay 1..=5";
+    let summon = "req; chk offer_slot 0=3..3; chk offer_modes=4; mode 0,0,2; pay 1..=5";
     let knights = "tok 0:Knight Token=2; life 0=45";
     let copy = format!("{white}; 1B Glorious Anthem*2; 0H Twincast; 0B Island*2");
     for (cards, board, play, modes, want) in [
@@ -125,7 +125,7 @@ fn repeated_modes() {
         (
             [righteous, twincast],
             &copy,
-            "req; chk offer_count=3; mode 1,1,2; t 6 | 6; pay 1..=5; cast 8; t s0; pay 9,10; pass 4; pick -; pickc 7",
+            "req; chk offer_modes=10; mode 1,1,2; t 6 | 6; pay 1..=5; cast 8; t s0; pay 9,10; pass 4; pick -; pickc 7",
             [1, 1, 2],
             "zone 6=E; zone 7=E; life 0=45",
         ),

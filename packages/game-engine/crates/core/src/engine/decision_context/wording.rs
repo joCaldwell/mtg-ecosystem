@@ -638,7 +638,12 @@ pub(super) fn describe(txn: &RulesTxn, d: &Decision<Viewer>, ctx: &mut DecisionC
             ctx.detail = offers::escalate(txn);
             let entwine = slots.len() == 2;
             let min = if entwine { 1 } else { min };
-            let mut prompt = if min == n {
+            // A fallback slot counts complete combinations, not modes.
+            let combinations = !entwine && d.candidates.iter().any(|row|
+                matches!(row, Candidate::Modes { chosen_modes } if !matches!(chosen_modes.as_slice(), [_])));
+            let mut prompt = if combinations {
+                "Choose modes".into()
+            } else if min == n {
                 counted("Choose", n, "mode")
             } else {
                 format!("Choose {min}–{n} modes")

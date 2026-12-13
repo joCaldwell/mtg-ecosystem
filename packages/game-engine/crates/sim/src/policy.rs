@@ -1431,8 +1431,8 @@ impl Strategy<'_> {
                     .ok_or("missing legal convoke allocation")?,
                 }
             }
-            // CR 601.2f: the minimum legal count avoids optional
-            // per-extra-mode fees and the paid all-modes alternative.
+            // CR 601.2f: the two admitted fees (entwine and escalate)
+            // are both avoided by a minimum-size legal selection.
             (Reason::ChooseModes, Shape::Pick { .. }) => {
                 d.mode_answers()
                     .into_iter()
