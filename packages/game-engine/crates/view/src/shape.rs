@@ -283,11 +283,15 @@ fn spend_answer(
 #[serde(tag = "step", rename_all = "snake_case", deny_unknown_fields)]
 pub enum PayStep {
     /// `equivalent`: every legal way to pay leaves the same board (design
-    /// E): an empty pool, no convoke, improvise or delve, and sources whose
+    /// E): an empty pool, no tap payment, undo or delve, and sources whose
     /// options are one mana each, free of costs, side effects and spend
     /// restrictions, of which exactly one multiset pays.
     Produce {
         sources: Vec<ManaSource>,
+        /// CR 601.2g–h: unreserved payers for the remaining cost.
+        tap_payers: Vec<TapPayer>,
+        /// Reversible reservations in answer order. No tap occurs until payment.
+        tapped: Vec<TapPick>,
         equivalent: bool,
     },
     Spend {
@@ -296,6 +300,29 @@ pub enum PayStep {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         forced: Option<PayAnswer>,
     },
+}
+
+/// A permanent that may tap to pay one of the listed symbols (CR 702.51a, 702.126a).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TapPayer {
+    /// Index of an object candidate, independent of its mana abilities.
+    pub candidate: u32,
+    pub pays: Vec<TapSymbol>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TapPick {
+    pub candidate: u32,
+    pub symbol: TapSymbol,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TapSymbol {
+    Color(Color),
+    Generic,
 }
 
 /// One offered source: its candidate (`Action::ActivateMana`) and the mana
@@ -391,6 +418,10 @@ pub enum PayAnswer {
         option: Option<u32>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         output: Option<u32>,
+    },
+    /// Replace all staged tap payments, clearing them with an empty list.
+    Tap {
+        picks: Vec<TapPick>,
     },
     Finish {
         undo_on_failure: bool,
