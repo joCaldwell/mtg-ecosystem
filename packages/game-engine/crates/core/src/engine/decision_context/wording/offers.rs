@@ -2,7 +2,7 @@
 use super::*;
 use mtg_contracts::{
     CostCardZone, CostTerm, OptionalCostDeclaration,
-    kir::{EntryChoiceSpec, PlayCost, PlayerExpr},
+    kir::{ChoiceBy, EntryChoiceSpec, PlayCost, PlayerExpr, SelectionZone},
 };
 use replacement::ReplacementChoice;
 
@@ -127,7 +127,32 @@ pub(super) fn selection(node: Option<&Node>, inspected: bool, max: u32) -> Selec
             )
         }
         Some(Exile { .. } | ExileUntilSourceLeaves | ExileLinkedToSource) => {
-            ("Choose what to exile", "Exile", "Exile none")
+            // CR 608.2d: the instructed player acts on their own objects,
+            // even while another player's spell or ability is resolving.
+            let prompt = match node {
+                Some(Node::Choose {
+                    chooser: ChoiceBy::Decision { player },
+                    domain: ChoiceDomain::Objects { .. },
+                    ..
+                }) if player.is_target() || player.is_event_player() => match max {
+                    1 => "Exile one of your permanents",
+                    2 => "Exile 2 of your permanents",
+                    _ => "Exile permanents you control",
+                },
+                _ => match effect.and_then(Node::verb) {
+                    Some(Verb::Search { search, .. })
+                        if search.from == SelectionZone::Graveyard =>
+                    {
+                        if max == 1 {
+                            "Exile a card from your graveyard"
+                        } else {
+                            "Exile cards from your graveyard"
+                        }
+                    }
+                    _ => "Choose what to exile",
+                },
+            };
+            (prompt, "Exile", "Exile none")
         }
         Some(to) => (destination(to), "Move", "Move none"),
         _ => match effect.and_then(Node::verb) {
