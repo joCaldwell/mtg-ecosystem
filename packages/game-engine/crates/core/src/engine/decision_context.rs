@@ -137,15 +137,15 @@ fn trigger_source_label(
         EffectiveTriggerAbility::Granted { grant, key } => {
             return txn.granted_line(grant, Some(key)).map(Cow::Owned);
         }
-        EffectiveTriggerAbility::Followup { creator } => {
+        EffectiveTriggerAbility::Followup { creator, cursor } => {
             let block = txn
-                .resolution_trigger_program(creator)
+                .resolution_trigger_program(ResolutionTriggerKey { creator, cursor })
                 .ok()?
                 .instructions
                 .first()?
                 .source_block();
             return txn
-                .face_definition(txn.resolution_trigger_key(creator).ok()?)
+                .face_definition(txn.resolution_trigger_key(ResolutionTriggerKey { creator, cursor }).ok()?)
                 .ok()?
                 .source_labels
                 .as_ref()?

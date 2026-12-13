@@ -710,8 +710,8 @@ fn trigger_step(txn: &mut RulesTxn, frame: Frame) -> Result<(), String> {
                         let ability = txn.effective_trigger(trigger.source_key, trigger.ability)?;
                         !ability.program.targets.is_empty() || ability.modal.is_some()
                     }
-                    EffectiveTriggerAbility::Followup { creator } => {
-                        !txn.resolution_trigger_program(creator)?.targets.is_empty()
+                    EffectiveTriggerAbility::Followup { creator, cursor } => {
+                        !txn.resolution_trigger_program(ResolutionTriggerKey { creator, cursor })?.targets.is_empty()
                     }
                     EffectiveTriggerAbility::Rule { .. } => false,
                 };
@@ -722,8 +722,8 @@ fn trigger_step(txn: &mut RulesTxn, frame: Frame) -> Result<(), String> {
                 // CR 701.27g: the transform count as an ability is put on
                 // the stack, or as a delayed trigger was created.
                 let source_transforms = match trigger.ability {
-                    EffectiveTriggerAbility::Followup { creator } => {
-                        txn.resolution_trigger_transforms(creator)?
+                    EffectiveTriggerAbility::Followup { creator, cursor } => {
+                        txn.resolution_trigger_transforms(ResolutionTriggerKey { creator, cursor })?
                     }
                     EffectiveTriggerAbility::Intrinsic { .. }
                     | EffectiveTriggerAbility::Granted { .. } => {

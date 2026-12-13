@@ -1125,11 +1125,8 @@ fn visible_trigger_ability<
                 _ => return Err("missing announced installer".into()),
             },
         },
-        EffectiveTriggerAbility::Followup { creator } => match txn
-            .state
-            .rules
-            .resolution_triggers
-            .get(&creator)
+        EffectiveTriggerAbility::Followup { creator, cursor } => match txn
+            .resolution_trigger_row(ResolutionTriggerKey { creator, cursor })
             .and_then(|row| row.emblem())
         {
             Some((grant, index)) => VisibleTriggerAbility::Emblem {
