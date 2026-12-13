@@ -26,8 +26,8 @@
   max-inline-size: 100%;
   min-inline-size: 0;
 }
-/* The row in it: what is asked, then its choices, on one line on an opaque
-   pill (no table card covers it); a long row scrolls sideways, never wraps. */
+/* A status pill in it when no decision is open (connection, a yield);
+   with a decision open it floats above the decision bar, never in its flow. */
 .row {
   flex-wrap: nowrap;
   justify-content: flex-start;
@@ -43,11 +43,9 @@
   box-shadow: 0 4px 14px rgb(0 0 0 / .45);
 }
 .row > * { flex: none; }
-/* The row inside an open card grid's footer, under its cards. */
-.row.inGrid { flex: 1; block-size: auto; min-block-size: 2.75rem; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; }
-.say { gap: .5em; min-inline-size: 0; }
-.line { overflow: hidden; max-inline-size: 22rem; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
-.line[data-wide] { max-inline-size: 44rem; }
+.row.over { position: absolute; inset-block-end: calc(100% + .5rem); inset-inline-start: 50%; translate: -50% 0; block-size: 2.5rem; }
+/* The decision bar inside an open card grid's footer, under its cards. */
+.inGrid { background: none; box-shadow: none; }
 /* A shape the table cannot answer by clicking: its compact form opens over
    the board above the band (never in the band's flow), scrolling if long. */
 .form {
@@ -67,7 +65,8 @@
   box-shadow: 0 8px 24px rgb(0 0 0 / .5);
 }
 .form button { white-space: nowrap; }
-.row button > .thumb { inline-size: auto; block-size: 1.75rem; margin: 0 2px 0 -6px; }
+/* A card in a bar button: one fixed width, so art never changes a button's width. */
+.band > section button > .thumb, .inGrid button > .thumb { inline-size: calc(1.75rem * 488 / 680); block-size: 1.75rem; margin: 0 2px 0 -6px; }
 
 .warning {
   padding: 1.25rem;
