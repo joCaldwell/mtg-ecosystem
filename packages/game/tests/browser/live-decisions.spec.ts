@@ -9,7 +9,7 @@ test.use({ trace: 'off', screenshot: 'off', video: 'off' });
 const catalog = JSON.parse(readFileSync(new URL('../../../game-engine/tests/fixtures/expected-match-ir.json', import.meta.url), 'utf8'));
 const deck = { commanders: [catalog.definitions[0].oracle_id], cards: [{ oracle_id: catalog.definitions[0].oracle_id, count: 99 }] };
 const identity = { protocol_version: 2, match_id: opening.resume.match_id, engine_build_id: opening.resume.engine_build_id, server_build_id: opening.resume.server_build_id, catalog_sha256: opening.resume.catalog_sha256 };
-async function host(page: Page, mode: 'discard' | 'payment' | 'produce' | 'board' | 'land' | 'number' | 'priority' | 'trigger' | 'glow' | 'attack' | 'block' | 'search' | 'type', options: { step?: string; aimed?: boolean; late?: boolean; floating?: boolean; equivalent?: boolean } = {}) {
+async function host(page: Page, mode: 'discard' | 'payment' | 'produce' | 'board' | 'land' | 'number' | 'priority' | 'trigger' | 'glow' | 'attack' | 'block' | 'search' | 'type', options: { step?: string; aimed?: boolean; late?: boolean; floating?: boolean; equivalent?: boolean; refuse?: boolean } = {}) {
   let read = structuredClone(opening.resume) as SeatResume;
   if (read.state.status !== 'available') throw Error('fixture');
   const hand = read.state.observation.view.objects.filter(object => object.zone.zone === 'hand' && object.owner === 0);
@@ -56,7 +56,8 @@ async function host(page: Page, mode: 'discard' | 'payment' | 'produce' | 'board
     triggered: { handle: 'synthetic-trigger-t', oracle_id: hand[0]!.oracle_id, source: { announced: hand[0]!.handle, current: hand[0]!.handle }, ability: { origin: 'intrinsic', index: 0 } } }] as never;
   const name = mode === 'type' ? 'Creature type' : mode === 'search' ? 'Library' : 'Test';
   const submit = mode === 'attack' ? 'Attack' : mode === 'block' ? 'Block' : mode === 'search' ? 'Find' : 'Pay';
-  read.state.observation.decision_context = { name, prompt: 'Choose', submit,
+  const prompt = mode === 'type' ? 'Choose a creature type' : mode === 'search' ? 'Find up to 2 cards' : 'Choose';
+  read.state.observation.decision_context = { name, prompt, submit,
     ...(request.cancel ? { cancel: 'Cancel cast' } : {}),
     ...(mode === 'search' ? { empty: 'Find nothing' } : mode === 'attack' ? { empty: 'No attacks' } : mode === 'block' ? { empty: 'No blocks' } : {}),
     candidates: request.candidates.map((c, i) => ({
@@ -158,6 +159,7 @@ async function host(page: Page, mode: 'discard' | 'payment' | 'produce' | 'board
       if (read.state.status !== 'available') throw Error('fixture');
       await expect.poll(saved).toContain(body); expect(command.expected_revision).toBe(read.next); expect(command.command.token).toBe(read.state.observation.decision?.token);
       commands.push(command.command.answer);
+      if (options.refuse) { await route.fulfill({ json: { status: 'rejected', reason: 'invalid_response', command_id: command.command_id } }); return; }
       if (options.late && commands.length === 1 && read.state.status === 'available') {
         consumed.add(command.command_id); read = structuredClone(read); read.next = String(BigInt(read.next) + BigInt(1));
         if (read.state.status === 'available') Object.assign(read.state.observation, { decision: { ...request, token: 'synthetic-next' } }).view.turn.step = 'postcombat_main' as never;
@@ -201,8 +203,8 @@ test('mana payment lights its offered sources, and auto-pay previews and starts 
   // Planned sources are suggested, not chosen.
   const lit = page.getByRole('button', { name: /^Choosable: .*auto-pay would use it for/ });
   await expect(lit).toHaveCount(2);
-  await expect(page.getByRole('img', { name: /^\{1\}\{G\}, covered by advice/ }).locator('img')).toHaveCount(2);
-  await expect(page.getByRole('button', { name: 'Undo', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('img', { name: /^\{1\}\{G\}, covered by advice/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeHidden();
   await page.getByRole("region", { name: "Live table", exact: true }).focus();
   await page.keyboard.press('Space');
   await expect.poll(() => proof.payments).toMatchObject([{ token: 'synthetic-current-decision', plan: [1,0].map(i => ({ source: proof.names[i], option: 0, output: 0 })) }]);
@@ -231,7 +233,7 @@ test('paying from stacked lands, a dual and a Talisman holds every land in place
   await page.keyboard.press('Escape');
   await talisman.click();
   await page.keyboard.press('b');
-  await expect(page.getByRole('button', { name: 'Pay · 1 damage' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Pay · 1 damage' })).toBeHidden();
   await page.getByRole('button', { name: /4 × .*, 3 of 4 untapped/ }).click({ position: { x: 10, y: 20 } });
   await expect(page.getByRole('button', { name: 'Pay · 1 damage' })).toBeEnabled();
   await page.keyboard.press('Control+z');
@@ -381,9 +383,23 @@ test('a blocker with room for more blocks several attackers before confirming', 
   expect(proof.commands[0]).toEqual({answer:'pick',picks:[[1,2]]});
 });
 
+test('Esc takes back one pick without sending, and a refused answer keeps the picks', async ({ page }) => {
+  const proof = await host(page, 'block', { refuse: true });
+  await page.getByRole('button', { name: /^Choosable: Block\b/ }).click();
+  for (const _ of [0, 1]) await page.getByRole('button', { name: /^Choosable: Block with / }).first().click();
+  await expect(page.getByText('2 blocks', { exact: true })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByText('1 block', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: /^Choosable: Block with / }).first().click();
+  await page.getByRole('button', { name: 'Block', exact: true }).click();
+  await expect(page.getByText('Refused: not a legal answer')).toBeVisible();
+  await expect(page.getByText('2 blocks', { exact: true })).toBeVisible();
+  expect(proof.commands).toEqual([{ answer: 'pick', picks: [[1, 2]] }]);
+});
+
 test('a library search opens its cards in a grid', async ({ page }) => {
   const proof = await host(page, 'search');
-  const grid = page.getByRole('region', { name: 'Library, 6 cards' });
+  const grid = page.getByRole('region', { name: 'Find up to 2 cards, 6 cards', exact: true });
   await grid.getByRole('button', { name: /^Choosable: Find\b/ }).nth(1).click();
   await grid.getByRole('button', { name: 'Find', exact: true }).click();
   await expect.poll(() => proof.commands).toEqual([{ answer: 'pick', picks: [[1]] }]);
@@ -391,7 +407,7 @@ test('a library search opens its cards in a grid', async ({ page }) => {
 
 test('a long list of values finds by name', async ({ page }) => {
   const types = await host(page, 'type');
-  await page.getByRole('searchbox', { name: 'Find: Creature type' }).fill('gob');
+  await page.getByRole('searchbox', { name: 'Find: Choose a creature type', exact: true }).fill('gob');
   await page.getByRole('button', { name: 'Goblin', exact: true }).click();
   await expect.poll(() => types.commands).toEqual([{ answer: 'pick', picks: [[1]] }]);
 });

@@ -557,6 +557,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
           onOverlayDismiss();
         }
         else if (e.key === 'Escape' && !e.defaultPrevented && (selected.size || board)) {
+          e.preventDefault();
           if (selected.size) select([], 'replace');
           else setFocus(null);
         }
