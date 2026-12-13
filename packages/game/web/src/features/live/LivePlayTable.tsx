@@ -1119,11 +1119,11 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
         { id: 'undo', label: 'Undo', disabled: !undo, onSelect: () => undo?.() },
         { id: 'finish', label: production.finish, disabled: !production.exit && !!staged,
           onSelect: () => respond(finishAnswer(true)) },
-        { id: 'activate', label: production.activate, disabled: !staged || !!chooser,
+        { id: 'activate', label: production.activate, title: staged?.effect || undefined, disabled: !staged || !!chooser,
           onSelect: () => { if (staged) activate(staged.plan); } },
       ];
       return { ...words, options: [], commits, busy: !ready, primary: 'activate',
-        progress: staged?.effect ?? null, about: payLine(shape.cost, shape.pool),
+        name: staged?.effect || words.name, about: payLine(shape.cost, shape.pool),
         content: <PaymentCost shape={shape} paid={paid} committed={committed} projected={projected} /> };
     }
     // Core's Spend answer when the pool allows exactly one (CR 601.2h).
