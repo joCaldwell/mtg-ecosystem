@@ -1,8 +1,9 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { brotliCompressSync, constants as zlib, gzipSync } from "node:zlib";
 import { schemaSha256, trackedSchema } from "../game-server/sdk/scripts/protocol-schema.mjs";
 
 // DECKBUILDER_PORT moves the API server (scripts/dev.mjs passes it on), so the
@@ -29,6 +30,27 @@ export default defineConfig({
     generateBundle() {
       for (const id of this.getModuleIds()) {
         if (/[/\\]game[/\\]server[/\\]/.test(id) || id.startsWith("node:") || id.includes("browser-external")) throw new Error("Server runtime entered product browser bundle");
+      }
+    },
+  }, {
+    name: "precompress-assets",
+    writeBundle(options, bundle) {
+      if (!options.dir) return;
+      for (const fileName of Object.keys(bundle)) {
+        if (!fileName.startsWith("assets/") || !/\.(?:js|css|svg)$/.test(fileName)) continue;
+        const full = resolve(options.dir, fileName);
+        const raw = readFileSync(full);
+        if (raw.length < 1024) continue;
+        const br = brotliCompressSync(raw, {
+          params: {
+            [zlib.BROTLI_PARAM_MODE]: zlib.BROTLI_MODE_TEXT,
+            [zlib.BROTLI_PARAM_QUALITY]: 11,
+            [zlib.BROTLI_PARAM_SIZE_HINT]: raw.length,
+          },
+        });
+        if (br.length < raw.length) writeFileSync(`${full}.br`, br);
+        const gz = gzipSync(raw, { level: 9 });
+        if (gz.length < raw.length) writeFileSync(`${full}.gz`, gz);
       }
     },
   }],

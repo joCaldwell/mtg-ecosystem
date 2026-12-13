@@ -36,8 +36,12 @@ function published(db: Database, source: string, printing: string) {
 }
 
 function imageCatalog(db: Database, gate: Gate, offered: Offered, store: Promise<Store | null>) {
-  let current: Set<string> | undefined, revision: string | undefined;
+  let revisionQuery: ReturnType<Database["prepare"]> | undefined;
+  let current: Set<string> | undefined, revision: string | null | undefined, loading: Promise<Set<string>> | undefined;
   let pins: Set<string> | undefined, refresh: Promise<void> | undefined, expires = 0;
+  const currentRevision = () => ((revisionQuery ??= db.prepare(
+    "SELECT group_concat(value, '/' ORDER BY key) revision FROM meta WHERE key IN ('last_ingest','tokens_as_of','token_catalog_version')",
+  )).get() as { revision: string | null }).revision;
   async function gameFaces() {
     const bucket = await store;
     if (!bucket) return new Set<string>();
@@ -49,15 +53,24 @@ function imageCatalog(db: Database, gate: Gate, offered: Offered, store: Promise
 
   return async (key: string, account: number | null) => {
     const face = key.slice(key.indexOf("/") + 1);
-    const known = await gate(() => {
-      const row = db.prepare("SELECT group_concat(value, '/' ORDER BY key) revision FROM meta WHERE key IN ('last_ingest','tokens_as_of','token_catalog_version')").get() as { revision: string };
-      if (!current || revision !== row.revision) {
-        current = selectedFaces(db);
-        revision = row.revision;
-      }
-      return current.has(face);
-    });
-    if (known) return "store";
+    // Avoid queueing concurrent image requests behind the write gate once
+    // selectedFaces is warm; a single-row read on meta detects ingest/token
+    // updates immediately, and concurrent refreshes share one gated load.
+    let faces: Set<string>;
+    if (!loading && current && revision === currentRevision()) {
+      faces = current;
+    } else {
+      loading ??= gate(() => {
+        const latest = currentRevision();
+        if (!current || revision !== latest) {
+          current = selectedFaces(db);
+          revision = latest;
+        }
+        return current;
+      }).finally(() => { loading = undefined; });
+      faces = await loading;
+    }
+    if (faces.has(face)) return "store";
     // Only the first read waits. A reseed replaces the last validated
     // catalog atomically, and a transient failure keeps that catalog usable.
     if (!refresh && Date.now() >= expires) {
