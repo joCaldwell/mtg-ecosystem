@@ -315,19 +315,22 @@ test("speculative pre-creation requires all-bot opponents, seals state until lau
     };
     f.adapter.claim = async id => { claims.push(id); return true; };
     const s = f.seats();
-    // Fairness gate: any non-bot opponent seat turns speculative pre-creation off.
-    assert.equal((await f.coordinator.admission(OWNER, [s[0], { ...s[1], controller: "human" }, s[2], s[3]])).state, "supported");
+    const botSeats = (r?: number) => f.seats(r).map((seat, i) => ({ ...seat, controller: i === 0 ? "human" as const : "bot" as const }));
+    // Fail-closed fairness gate: missing or non-bot opponent controllers turn speculation off.
+    assert.equal((await f.coordinator.admission(OWNER, s)).state, "supported");
+    assert.equal((await f.coordinator.admission(OWNER, [s[0], { ...s[1], controller: "human" }, { ...s[2], controller: "bot" }, { ...s[3], controller: "bot" }])).state, "supported");
     await new Promise(r => setTimeout(r, 15));
     assert.equal(specEnsures.length, 0);
-    // All-bot opponents trigger background speculation, sealed off from list/get until Start.
-    assert.equal((await f.coordinator.admission(OWNER, s)).state, "supported");
+    // Explicit all-bot opponents trigger background speculation, sealed off from list/get until Start.
+    const bots = botSeats();
+    assert.equal((await f.coordinator.admission(OWNER, bots)).state, "supported");
     await new Promise(r => setTimeout(r, 15));
     assert.equal(specEnsures.length, 1);
     assert.deepEqual(await f.coordinator.list(OWNER), []);
     await assert.rejects(f.coordinator.get(OWNER, specEnsures[0]), { status: 404 });
     // Launch claims without a second ensure, starting created_at and human_waiting_since at claim.
     f.advance(25);
-    const launched = await f.coordinator.launch(OWNER, s, key);
+    const launched = await f.coordinator.launch(OWNER, bots, key);
     assert.equal(launched.game!.id, specEnsures[0]);
     assert.equal(launched.game!.created_at, 525);
     assert.equal(launched.game!.human_waiting_since, 525);
@@ -338,11 +341,11 @@ test("speculative pre-creation requires all-bot opponents, seals state until lau
     assert.equal((await f.coordinator.get(OWNER, specEnsures[0])).human_waiting_since, 525);
     // End game, speculate again, then verify deck change replaces and TTL evicts with owner_deleted.
     await f.coordinator.endGame(OWNER, specEnsures[0]);
-    assert.equal((await f.coordinator.admission(OWNER, s)).state, "supported");
+    assert.equal((await f.coordinator.admission(OWNER, bots)).state, "supported");
     await new Promise(r => setTimeout(r, 15));
     assert.equal(specEnsures.length, 2);
     add(f.db, f.id, "id-seedborn");
-    assert.equal((await f.coordinator.admission(OWNER, f.seats())).state, "supported");
+    assert.equal((await f.coordinator.admission(OWNER, botSeats())).state, "supported");
     await new Promise(r => setTimeout(r, 15));
     assert.equal(specEnsures.length, 3);
     assert.equal(f.stops.filter(r => r === "owner_deleted").length, 1);

@@ -425,14 +425,15 @@ test("speculative relay ensure claims in one round trip, evicts on host TTL, and
     assert.equal(claimed.opening?.resume, '{"stub":"spec-resume"}');
     assert.equal(f.calls.filter(c => c.startsWith("ensure:")).length, specEnsureCount);
     assert.equal((await f.api(`/api/games/${claimed.game.id}/end`, { method: "POST", body: "{}" })).status, 200);
-    // Simulate a rare race where the host TTL evicts before claim arrives: claim returns false and game pauses cleanly.
+    // Simulate a rare race where the host TTL evicts before claim arrives: claim returns false and game interrupts cleanly without re-dealing.
     const stopsBefore = f.stops.filter(s => s === "owner_deleted").length;
     assert.equal((await f.api("/api/games/admission", { method: "POST", body: JSON.stringify({ seats: f.seats(), server_id: f.server.id }) }).then(r => r.json())).admission.state, "supported");
     await until(() => f.stops.filter(s => s === "owner_deleted").length > stopsBefore, "host speculative ttl");
     const missed = await f.api("/api/games", { method: "POST", body: JSON.stringify({ seats: f.seats(), request_id: "spec_claim_launch_02", server_id: f.server.id }) }).then(r => r.json());
-    await until(() => f.record(missed.game.id).state === "paused", "paused after failed claim");
+    await until(() => f.record(missed.game.id).state === "interrupted" && f.record(missed.game.id).consumers_stopped, "interrupted and stopped after failed claim");
     assert.equal(f.record(missed.game.id).pause, "native_unavailable");
     assert.equal(f.record(missed.game.id).outcome, null);
+    assert.ok(f.stops.includes("native_unavailable"));
     await bridge.stop();
   } finally { await f.close(); }
 });

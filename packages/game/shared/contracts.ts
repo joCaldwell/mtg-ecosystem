@@ -16,8 +16,8 @@ export interface PreconDeck {
 }
 export type SeatDeck = GameDeck | PreconDeck;
 /** A seat's deck choice; seat 0, the human's, is always one of the owner's decks.
- * `controller` defaults to `"human"` for seat 0 and `"bot"` for seats 1–3; any
- * non-bot opponent seat disables speculative pre-creation. */
+ * `controller` must explicitly be `"bot"` for seats 1–3 to enable speculative
+ * pre-creation; missing or non-bot opponent seats fail closed. */
 export type SeatChoice = ({ deck_id: number; revision: number } | { precon: number }) & { controller?: "human" | "bot" };
 /** A precon a bot can play, as the launch page lists it. */
 export interface PreconSummary {

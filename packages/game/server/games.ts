@@ -252,9 +252,9 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
     identity: GameIdentity,
     played: GameCards[],
   ): void {
-    // Fairness gate: speculate only when every other seat is a bot. Any future
-    // human opponent seat turns speculative pre-creation off right here.
-    if (seats.length !== 4 || seats.slice(1).some(seat => (seat.controller ?? "bot") !== "bot")) {
+    // Fairness gate (fail-closed): speculate only when every opponent seat is
+    // explicitly marked as a bot. Any missing or non-bot seat turns it off.
+    if (seats.length !== 4 || seats.slice(1).some(seat => seat.controller !== "bot")) {
       void evictOwnerSpeculative(actor.user_id);
       return;
     }
@@ -620,9 +620,6 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
           && candidate.status && candidate.opening
           ? candidate : null;
         if (claimedSpec) {
-          clearTimeout(claimedSpec.timer);
-          claimedSpec.state = "dead";
-          speculativeByOwner.delete(actor.user_id);
           // Start clocks at claim time so pre-Start dwell never eats into
           // game lifetime or human think time.
           const claimTime = now();
@@ -644,6 +641,10 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
             ...(server ? { server } : {}),
           };
           db.prepare("INSERT INTO game_launches(id,user_id,request_id,input_hash,record_json) VALUES(?,?,?,?,?)").run(record.id, actor.user_id, requestId, inputHash, JSON.stringify(record));
+          // Consume the speculative entry only after the durable insert succeeds.
+          clearTimeout(claimedSpec.timer);
+          claimedSpec.state = "dead";
+          speculativeByOwner.delete(actor.user_id);
           return { kind: "claimed", record, opening: claimedSpec.opening!, adapter: claimedSpec.adapter };
         }
         // A bot's precon is recorded as the host filled it.
@@ -653,6 +654,7 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
         return { kind: "fresh", record };
       }));
     } catch (error) {
+      if (candidate) void evictSpeculative(candidate);
       void evictOwnerSpeculative(actor.user_id);
       throw error;
     }
@@ -663,24 +665,52 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
       owned.set(record.id, record);
       if (adapter.claim) {
         // Send claim synchronously over the FIFO relay WebSocket before
-        // returning the HTTP response so claim always precedes proxy frames.
-        void call(signal => adapter.claim!(record.id, signal), timeout).then(
-          ok => {
-            if (ok || closed) return;
-            return exclusive(record.id, record, async () => {
-              await sql(() => transaction(() => {
-                const saved = db.prepare("SELECT record_json FROM game_launches WHERE id=?").get(record.id) as { record_json: string } | undefined;
-                if (!saved) return;
-                const row = JSON.parse(saved.record_json) as GameRecord;
-                if (row.state !== "active") return;
-                row.state = "paused"; row.pause = "native_unavailable"; row.consumers_stopped = true;
-                writeRecord(row);
-              }));
-              owned.delete(record.id);
-            });
-          },
-          () => { /* transport failure: next sweep pauses as absence, matching a disconnect */ },
-        ).catch(() => {});
+        // returning the HTTP response so claim always precedes proxy frames,
+        // and hold this game's inflight slot until claim settles so no sweep
+        // can race ahead of it.
+        const initialClaim = call(signal => adapter.claim!(record.id, signal), timeout);
+        const settleClaim = (async (): Promise<GameRecord> => {
+          let ok = false;
+          try {
+            ok = await initialClaim;
+          } catch {
+            // Retry once if the server stayed connected (e.g. transient pending limit).
+            if (!closed && adapterFor(record) === adapter) {
+              await new Promise(resolve => setTimeout(resolve, 50));
+              try { ok = await call(signal => adapter.claim!(record.id, signal), timeout); } catch { ok = false; }
+            }
+          }
+          if (ok || closed) return record;
+          // Claim was never acknowledged: interrupt (never re-deal a different
+          // seed on sweep/reconnect/resume) and stop any host worker cleanly so
+          // nothing orphans or blocks updates.
+          const interrupted = await sql(() => transaction(() => {
+            const saved = db.prepare("SELECT record_json FROM game_launches WHERE id=?").get(record.id) as { record_json: string } | undefined;
+            if (!saved) return null;
+            const row = JSON.parse(saved.record_json) as GameRecord;
+            if (row.state !== "active") return null;
+            row.state = "interrupted"; row.pause = "native_unavailable"; row.outcome = null; row.absent_since = null;
+            writeRecord(row);
+            return row;
+          }));
+          if (!interrupted) return record;
+          if (adapterFor(interrupted) === adapter) {
+            try {
+              await call(signal => adapter.stop(structuredClone(interrupted), "native_unavailable", signal), timeout, { game_id: interrupted.id, stage: "stop", phase: "cleanup" });
+              interrupted.consumers_stopped = true;
+              await save(interrupted);
+              owned.delete(interrupted.id);
+            } catch { /* retained in owned for supervision stop retry */ }
+          } else {
+            // Disconnected before claim arrived: bridge stopAll deleted the
+            // unclaimed speculative slot, so no consumer remains to join.
+            interrupted.consumers_stopped = true;
+            await save(interrupted);
+            owned.delete(interrupted.id);
+          }
+          return interrupted;
+        })().finally(() => { if (inflight.get(record.id) === settleClaim) inflight.delete(record.id); });
+        inflight.set(record.id, settleClaim);
       }
       const safeOpening = !closed ? opening : undefined;
       return { admission: admitted, game: record, ...(safeOpening ? { opening: safeOpening } : {}) };

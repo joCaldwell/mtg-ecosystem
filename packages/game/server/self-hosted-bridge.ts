@@ -218,6 +218,15 @@ async function perform(
           throw error;
         }
       }
+      // If a ready speculative slot already holds this exact match (e.g. a
+      // prior claim frame was lost), promote it in place instead of evicting
+      // and re-dealing a fresh seed under the same id.
+      const promoted = speculative.get(game.id);
+      if (promoted && promoted.ready) {
+        clearTimeout(promoted.timer);
+        speculative.delete(game.id);
+        games.set(game.id, promoted.target);
+      }
       if (speculative.size > 0) await evictSpeculative();
       games.set(game.id, { id: game.id, identity: game.identity });
       await adapter.ensure(game, signal);
