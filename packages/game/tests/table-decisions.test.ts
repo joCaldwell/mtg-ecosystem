@@ -125,6 +125,10 @@ test('targets draft into slots, honor distinct/repeat/picked_at_most, and prompt
   assert.equal(click(request, pick, draft, 'h-b'), null);
   assert.deepEqual(click(request, pick, draft, 'h-a'), [[], [2]]);
   assert.equal(tableDraftComplete(request, [[2], [2]]), false);
+  // An armed slot takes the click first, and a second click there gives it back.
+  const armed = chooseTablePick(request, emptyTableDraft(request), pick.options.filter(o => o.handle === 'h-b'), 1)!;
+  assert.deepEqual(armed, [[], [1]]);
+  assert.deepEqual(chooseTablePick(request, armed, pick.options.filter(o => o.handle === 'h-b'), 1), [[], []]);
 
   // Required second slot fills before optional first slot
   const optFirst: Decision = { ...request, token: 't-order', shape: { shape: 'pick', slots: [slot(0, 0), slot(1, 1)], rules: [] } };

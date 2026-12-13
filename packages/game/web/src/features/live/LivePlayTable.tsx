@@ -830,6 +830,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
 
   const media = (option: Option | TableOption) => option.symbol || option.color
     ? <PlayManaSymbol symbol={option.symbol ?? option.color!} /> : thumb(option.object, option.oracle);
+  const holder = (option: Option) => option.object ? chipNames.get(opponentCards.get(option.object) ?? model.player.id ?? own) ?? null : null;
   const stepNote = step === 'player' ? 'Auto-pass not accepted' : null;
   // A refused answer says so in the bar's prompt slot; a stale one closes it.
   // Only a refusal of an answer to this decision; a later decision starts clean.
@@ -1031,7 +1032,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
    * host has checked it. */
   function formRow(name: string, prompt: string): Row {
     const form = control && formDraft && asked ? liveForm({ request: asked, labels, context: explanation, control, draft: formDraft,
-      onDraft: (next) => setFormAt({ identity, draft: next }), onSend: respond, media, disabled: !current,
+      onDraft: (next) => setFormAt({ identity, draft: next }), onSend: respond, media, owner: holder, disabled: !current,
       cost: asked.reason.reason === 'announce_x' && explanation?.source?.object ? cardAt(explanation.source.object)?.face.manaCost : null }) : null;
     if (!form || !control) return { name, prompt, options: [], commits: [], busy: !current };
     const combat = asked?.reason.reason === 'combat_damage';

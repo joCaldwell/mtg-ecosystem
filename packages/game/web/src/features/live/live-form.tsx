@@ -33,7 +33,7 @@ export function formStart(control: LocalControl): LocalDraft {
   return control.kind === 'quantity' && control.shape.shape === 'number' ? { ...emptyDraft, quantity: control.shape.min } : initialDraft(control);
 }
 
-export function liveForm({ request, labels, context, control, draft, onDraft, onSend, media, cost, disabled }: {
+export function liveForm({ request, labels, context, control, draft, onDraft, onSend, media, owner, cost, disabled }: {
   readonly request: DecisionRequest;
   readonly labels: readonly Label[];
   readonly context: DecisionContext | null | undefined;
@@ -43,6 +43,8 @@ export function liveForm({ request, labels, context, control, draft, onDraft, on
   /** Sends a one-click choice. */
   readonly onSend: (answer: Answer) => void;
   readonly media: (option: Option) => ReactNode;
+  /** The seat holding an option's object, telling same-named amounts apart. */
+  readonly owner?: (option: Option) => string | null;
   /** The source's printed mana cost, beside X. */
   readonly cost?: string | null | undefined;
   readonly disabled: boolean;
@@ -70,6 +72,11 @@ export function liveForm({ request, labels, context, control, draft, onDraft, on
       const left = (group: number | undefined) => group !== undefined && groups[group]
         ? BigInt(groups[group].total) - sum(control.fields.filter((field) => field.group === group))
         : control.total !== undefined ? BigInt(control.total) - sum(control.fields) : null;
+      // Same-named amounts on different seats read with their seat.
+      const name = (field: QuantityField) => {
+        const seat = owner?.(field);
+        return seat && control.fields.some((other) => other.label === field.label && (owner?.(other) ?? seat) !== seat) ? `${field.label} · ${seat}` : field.label;
+      };
       const stepper = (field: QuantityField, i: number) => {
         const room = left(field.group);
         const bucket = shape.shape === 'distribute' ? shape.buckets[i] : undefined;
@@ -80,13 +87,13 @@ export function liveForm({ request, labels, context, control, draft, onDraft, on
         const spend = shape.shape === 'pay';
         const restricted = spend && field.id.startsWith('restricted:');
         const color = spend ? (restricted ? field.label.split(' ')[0]! : field.label) : null;
-        return <TableActionStepper key={field.id} label={color ? `${COLOR_NAMES[color as keyof typeof COLOR_NAMES] ?? color}${restricted ? ' (restricted)' : ''}` : field.label}
+        return <TableActionStepper key={field.id} label={color ? `${COLOR_NAMES[color as keyof typeof COLOR_NAMES] ?? color}${restricted ? ' (restricted)' : ''}` : name(field)}
           media={color ? <PlayManaSymbol symbol={color} /> : mark(field)} value={String(value(field.id))} min={bucket?.min ?? '0'} max={most}
           up={!gated && (room === null || room > 0n)} disabled={disabled}
           onChange={(next) => {
             const cap = room === null ? null : value(field.id) + room;
             onDraft(setDraftValue(draft, field.id, String(cap !== null && BigInt(next) > cap ? cap : BigInt(next))));
-          }}>{color ? restricted ? 'restricted' : undefined : field.label}</TableActionStepper>;
+          }}>{color ? restricted ? 'restricted' : undefined : name(field)}</TableActionStepper>;
       };
       const rooms = groups.length ? groups.map((_, g) => left(g) ?? 0n) : [left(undefined)].filter((n): n is bigint => n !== null);
       const remaining = rooms.reduce((n, room) => n + (room > 0n ? room : 0n), 0n);
