@@ -23,6 +23,7 @@ export { PlayEffectArt, PlayEffectLines, PlayEffectMarks, PlayEffectTip, PlayEff
 export { PLAY_DRAG_TYPE, usePlay } from './play-context.ts';
 export type * from './play-model.ts';
 export { PlayZoneView } from './PlayZoneView.tsx';
+export { LibraryView, type LibraryPlacement, type LibraryRow } from './LibraryView.tsx';
 export { PLAY_MANA, boardSeats, decodeHandles, effectBoard, groupEffects, markGroups, guardAdapter, PLAY_EFFECT_ENDS, readOnlyAdapter, viewerModel } from './play-model.ts';
 export { DieShape, type PlayDieSides } from './PlayDie.tsx';
 export { coinSummary, type CoinFace, type CoinResult } from './coin-result.ts';

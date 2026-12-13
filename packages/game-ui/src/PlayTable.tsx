@@ -62,7 +62,7 @@ export interface PlayTableProps {
   overlay?: ReactNode;
   /** The pile the overlay belongs to: it opens beside that pile. */
   overlayAnchor?: string | null | undefined;
-  /** `dock` lays the overlay along the board just above the hand, as wide as
+  /** `dock` lays the overlay along the board above the prompt and hand, as wide as
    * its content and at most `dockHeight` px tall; `popover` sits beside the
    * pile like `pile`. Neither dims the board. */
   overlayPlacement?: 'pile' | 'dock' | 'popover' | 'card' | undefined;
@@ -497,9 +497,12 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     const handTop = hand ? outer.bottom - hand.top + FIT.rowGap : FIT.inset;
     const bottom = Math.max(pile ? outer.bottom - pile.bottom : FIT.inset, handTop);
     if (overlayPlacement === 'dock') {
+      // Above the prompt row too, so a docked panel never covers the bar.
+      const prompt = promptRef.current?.getBoundingClientRect();
+      const floor = prompt?.height ? outer.bottom - prompt.top + FIT.rowGap : handTop;
       const docked: CSSProperties = {
-        insetInlineStart: FIT.pad, insetInlineEnd: right, insetBlockEnd: handTop,
-        blockSize: Math.max(0, Math.min(dockHeight, outer.height - handTop - gap)),
+        insetInlineStart: FIT.pad, insetInlineEnd: right, insetBlockEnd: floor,
+        blockSize: Math.max(0, Math.min(dockHeight, outer.height - floor - gap)),
       };
       setOverlayBox((prev) => prev && JSON.stringify(prev) === JSON.stringify(docked) ? prev : docked);
       return;
