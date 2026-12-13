@@ -3,16 +3,17 @@
   justify-content: flex-start;
   inline-size: min(65rem, calc(100cqw - 12rem));
   max-inline-size: 100%;
-  block-size: 3.5rem;
+  /* The decision bar's height, inset and radius, so its buttons sit
+     concentric in it and it stands where the bar stood. */
+  block-size: 3.25rem;
   gap: .5rem;
-  padding: .5rem .5rem .5rem 1.125rem;
-  /* Concentric with its buttons: their radius plus the .5rem inset. */
-  border-radius: calc(.5625rem + .5rem);
+  padding: var(--game-bar-inset) var(--game-bar-inset) var(--game-bar-inset) 14px;
+  border-radius: var(--game-bar-radius);
   background: var(--game-dialog);
   box-shadow: inset 0 0 0 1px rgb(255 255 255 / .07), 0 6px 18px rgb(0 0 0 / .45);
   color: var(--game-soft);
   /* Room for descenders: labels clip at their line box (overflow hidden). */
-  font: 500 .8125rem/1.3 var(--game-sans);
+  font: 500 var(--game-text-body)/1.3 var(--game-sans);
   white-space: nowrap;
   overflow: auto hidden;
   scrollbar-width: none;
@@ -25,15 +26,15 @@
 .info > [data-play-pool] { flex: none; padding-inline-start: .75rem; border-inline-start: 1px solid rgb(255 255 255 / .15); }
 .strip > button { flex: none; justify-content: center; min-inline-size: 4.5rem; }
 .strip > button:last-child { min-inline-size: 5.25rem; }
-.strip > button[data-tone="go"] { inline-size: clamp(10rem, 19cqw, 14.25rem); padding: 0 .5rem; }
+.strip > button[data-tone="go"] { inline-size: clamp(10rem, 19cqw, 14.25rem); }
 .strip > [role="status"] { color: var(--game-soft); padding-inline: .5rem; }
-.strip > button > span { white-space: normal; overflow: hidden; line-height: 1.125; max-block-size: 2.25rem; overflow-wrap: anywhere; }
+.strip > button > span { white-space: normal; overflow: hidden; line-height: 1.25; max-block-size: 2.5em; overflow-wrap: anywhere; }
 @container (max-width: 65rem) {
   .strip > button { inline-size: auto; }
 }
 
 @container (max-width: 46rem) {
-  .strip.short { inline-size: calc(100cqw - 1rem); gap: .25rem; padding-inline: .625rem .375rem; }
+  .strip.short { inline-size: calc(100cqw - 1rem); gap: .25rem; padding-inline: .625rem var(--game-bar-inset); }
   .short .info { min-inline-size: 0; gap: .375rem; }
   .short .info b { min-inline-size: 0; }
   .short .cost { --game-mana-size: 1.125rem; gap: .1875rem; }
@@ -41,5 +42,5 @@
 }
 @container (max-width: 28rem) {
   .short .info b { display: none; }
-  .strip.short > [role="status"] { white-space: normal; max-inline-size: 6rem; line-height: 1.25; }
+  .strip.short > [role="status"] { white-space: normal; max-inline-size: 6rem; line-height: 1.3; }
 }
