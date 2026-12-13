@@ -597,7 +597,10 @@ impl Walk<'_, '_> {
                     filter,
                 },
                 Destination::Exile { .. },
-            ) if of.is_you() || self.player_target(of)?.is_some() => {
+            ) if of.is_you()
+                || self.player_target(of)?.is_some()
+                || self.supplies_event_player(of) =>
+            {
                 Self::graveyard_card_filter(filter).map(|()| Tiers::EXECUTES)
             }
             (

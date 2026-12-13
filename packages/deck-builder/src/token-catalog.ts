@@ -19,6 +19,7 @@ export interface TokenFacts {
   power: string | null;
   toughness: string | null;
   colors: string;
+  keywords?: string[];
   image_small: string | null;
   image_normal: string | null;
   image_art_crop: string | null;
@@ -33,6 +34,7 @@ export function tokenStatus(db: Database) {
 
 export interface TokenPrinting extends Omit<ScryfallCard, "oracle_id" | "color_identity"> {
   id: string;
+  keywords?: string[];
   oracle_id?: string;
   color_identity?: string[];
   artist?: string | null;
@@ -48,6 +50,9 @@ function facts(card: TokenPrinting): TokenFacts {
     oracle_text: card.oracle_text ?? (card.card_faces ?? []).map(face => `${face.name}\n${face.oracle_text ?? ""}`).join("\n//\n"),
     power: card.power ?? front?.power ?? null, toughness: card.toughness ?? front?.toughness ?? null,
     colors: ["W", "U", "B", "R", "G"].filter(c => (card.colors ?? front?.colors ?? []).includes(c)).join(""),
+    // Scryfall card-level keywords can describe both faces. A joined
+    // printing cannot certify the keywords of its front alone.
+    ...(card.keywords && !card.card_faces?.length ? { keywords: card.keywords } : {}),
     image_small: images?.small ?? null, image_normal: images?.normal ?? null,
     image_art_crop: images?.art_crop ?? null, artist: card.artist ?? front?.artist ?? null,
   };
@@ -67,7 +72,7 @@ export function stageTokenCatalog(db: Database) {
   const flush = () => {
     withTransaction(db, () => {
       for (const card of batch.flatMap(card => card.layout === "reversible_card"
-        ? (card.card_faces ?? []).map(face => ({ ...card, ...face, card_faces: undefined, layout: "normal" }))
+        ? (card.card_faces ?? []).map(face => ({ ...card, ...face, card_faces: undefined, keywords: undefined, layout: "normal" }))
         : [card])) {
         if (!card.oracle_id) continue;
         if (TOKEN_LAYOUTS.has(card.layout) || /(?:^| \/\/ )(?:Token|Emblem)\b/.test(card.type_line ?? "")) {

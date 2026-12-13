@@ -445,7 +445,9 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
     const made = single && !single.token && !(onField && single.face_down) ? host.tokensOf?.(single.oracle_id) ?? [] : [];
     const maker = single ? (onField || zone === "stack" ? single.controller : single.owner) : 0;
     if (made.length && inGame(maker)) items.push({ id: "tokens", label: "Create token", separated: !(single && onField),
-      items: made.map((t) => ({ id: `token-${t.oracle_id}`, label: t.name,
+      items: made.map((t) => ({ id: `token-${t.oracle_id}`,
+        label: t.keywords?.length && made.some((other) => other !== t && other.name === t.name && other.power === t.power && other.toughness === t.toughness)
+          ? `${t.name} (${t.keywords.join(", ")})` : t.name,
         detail: t.power != null && t.toughness != null ? `${t.power}/${t.toughness}` : undefined,
         onSelect: () => act({ type: "token", oracle_id: t.oracle_id, ...(maker ? { for: maker } : {}) }) })) });
     if (objs.every((o) => o.token)) items.push({ id: "remove-token", label: "Remove token", tone: "cut", separated: !(single && onField) && !made.length,

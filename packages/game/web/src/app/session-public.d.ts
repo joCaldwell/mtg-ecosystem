@@ -3,6 +3,8 @@ import type { ReactElement } from 'react';
 export interface GameSessionProps {
   readonly gameId: string;
   readonly bootstrapFile: File;
+  /** Optional one-shot wire reads bundled with launch or seat delivery. */
+  readonly opening?: { readonly client_config: string; readonly resume: string; readonly presentation_descriptor: string | null; readonly presentation_body: string | null };
   readonly headingLevel?: 1 | 2;
   /** The host's word for a paused or finished game ("Paused", "Seat 4 wins");
    * disables command controls and shows in the table's bar. */

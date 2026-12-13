@@ -44023,6 +44023,9 @@
           }
         ]
       },
+      "profile": {
+        "type": "string"
+      },
       "protocol_version": {
         "format": "uint32",
         "maximum": 2,
@@ -44049,6 +44052,7 @@
       "engine_build_id",
       "server_build_id",
       "catalog_sha256",
+      "profile",
       "next",
       "state",
       "lifecycle",

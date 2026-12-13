@@ -34,7 +34,19 @@ pub(super) fn lower(
     check_optional_chooser("sacrifice", optional.is_some(), who, decided_by.as_deref())?;
     let player = pilot_player(cx, who)?;
     if let ast::ObjectRef::All(set) = what.as_ref() {
-        return all(cx, who, player, &set.filter, optional.is_some());
+        if optional.is_some()
+            || set.filter.zone.is_some()
+            || !matches!(
+                who.as_ref(),
+                ast::PlayerRef::You(_)
+                    | ast::PlayerRef::EachPlayer(_)
+                    | ast::PlayerRef::EachOpponent(_)
+            )
+            || !referent::mover_matches(cx, who, &player, what)?
+        {
+            return Err(step("sacrifice", "all_controller"));
+        }
+        return all(cx, who, player, &set.filter);
     }
     let ast::ObjectRef::Filter(selection) = what.as_ref() else {
         let subjects = match referent::pronoun(cx, what)? {
@@ -102,26 +114,10 @@ fn all(
     who: &ast::PlayerRef,
     player: PlayerExpr,
     printed: &ast::ObjectFilter,
-    optional: bool,
 ) -> Result<Instruction, Failure> {
     let mut filter = printed.clone();
-    let each = matches!(
-        who,
-        ast::PlayerRef::EachPlayer(_) | ast::PlayerRef::EachOpponent(_)
-    );
-    let own = match (
-        filter.controlled_by.take().as_deref(),
-        filter.control.take(),
-    ) {
-        (Some(ast::PlayerRef::They(_)), None) => each,
-        (Some(ast::PlayerRef::You(_)), None) | (None, Some(ast::ObjectFilterControl::You)) => {
-            matches!(who, ast::PlayerRef::You(_))
-        }
-        _ => false,
-    };
-    if !own || optional {
-        return Err(step("sacrifice", "all_controller"));
-    }
+    filter.controlled_by = None;
+    filter.control = None;
     if greatest_power_filter(&mut filter, printed, who)? {
         return Err(step("sacrifice", "all_greatest_power"));
     }
