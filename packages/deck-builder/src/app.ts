@@ -179,16 +179,28 @@ function stillWritable(method: string, path: string, body: Record<string, unknow
   if (method === "PATCH" && /^\/api\/public\/decks\/[0-9A-Za-z]+\/comments$/.test(path)) return body.off === true;
   return method === "PATCH" && /^\/api\/decks\/\d+\/sharing$/.test(path) && body.visibility === "private" && Object.keys(body).every(k => k === "visibility" || k === "expected_revision");
 }
+function acceptedEncodings(req: IncomingMessage): Array<"br" | "gzip"> {
+  const weights = new Map<string, number>();
+  for (const part of String(req.headers["accept-encoding"] ?? "").split(",")) {
+    const [coding, ...params] = part.trim().toLowerCase().split(";");
+    if (!coding) continue;
+    const raw = params.map(p => p.trim().match(/^q=([\d.]+)$/)?.[1]).find(v => v !== undefined);
+    const q = raw === undefined ? 1 : Number(raw);
+    if (!Number.isNaN(q)) weights.set(coding, q);
+  }
+  const weight = (coding: "br" | "gzip") => weights.has(coding) ? weights.get(coding)! : (weights.get("*") ?? 0);
+  const br = weight("br"), gzip = weight("gzip");
+  if (br > 0 && gzip > 0) return br >= gzip ? ["br", "gzip"] : ["gzip", "br"];
+  if (br > 0) return ["br"];
+  if (gzip > 0) return ["gzip"];
+  return [];
+}
 function compressed(req: IncomingMessage, body: string): { encoding: "br" | "gzip"; data: Buffer } | null {
   if (body.length < 1024) return null;
-  const accepted = new Set(String(req.headers["accept-encoding"] ?? "").split(",").flatMap((part) => {
-    const [coding, ...params] = part.trim().toLowerCase().split(";");
-    const q = params.map((p) => p.trim().match(/^q=([\d.]+)$/)?.[1]).find((v) => v !== undefined);
-    return coding && (q === undefined || Number(q) > 0) ? [coding] : [];
-  }));
-  if (accepted.has("br")) return { encoding: "br", data: brotliCompressSync(body, { params: {
+  const preferred = acceptedEncodings(req)[0];
+  if (preferred === "br") return { encoding: "br", data: brotliCompressSync(body, { params: {
     [zlib.BROTLI_PARAM_QUALITY]: 5, [zlib.BROTLI_PARAM_LGWIN]: 22, [zlib.BROTLI_PARAM_SIZE_HINT]: Buffer.byteLength(body) } }) };
-  if (accepted.has("gzip")) return { encoding: "gzip", data: gzipSync(body, { level: 3 }) };
+  if (preferred === "gzip") return { encoding: "gzip", data: gzipSync(body, { level: 3 }) };
   return null;
 }
 
@@ -742,10 +754,30 @@ export function createApp(db: Database, opts: AppOptions = {}) {
     ".png": "image/png",
   };
 
+  const COMPRESSIBLE_ASSET = new Set([".js", ".css", ".svg"]);
+  const ASSET_CACHE_BYTES = 16 * 1024 * 1024;
+  const assetCache = new Map<string, Buffer>();
+  let assetCacheBytes = 0;
+  function cacheAsset(key: string, data: Buffer) {
+    if (data.length > ASSET_CACHE_BYTES || assetCache.has(key)) return;
+    while (assetCacheBytes + data.length > ASSET_CACHE_BYTES && assetCache.size) {
+      const [oldest, value] = assetCache.entries().next().value!;
+      assetCache.delete(oldest); assetCacheBytes -= value.length;
+    }
+    assetCache.set(key, data); assetCacheBytes += data.length;
+  }
+  function cachedAsset(key: string): Buffer | undefined {
+    const hit = assetCache.get(key);
+    if (!hit) return undefined;
+    assetCache.delete(key); assetCache.set(key, hit);
+    return hit;
+  }
+
   function serveStatic(pathname: string, res: ServerResponse, viewer: Actor | null, req: IncomingMessage): boolean {
     const root = resolve(opts.webDist ?? WEB_DIST);
     if (mode === "local" && ["/privacy","/terms"].includes(pathname)) return false;
     if (pathname.startsWith("/mcp") || /^\/(api|\.well-known)(\/|$)/.test(pathname)) return false;
+    if (pathname.startsWith("/assets/") && (pathname.endsWith(".br") || pathname.endsWith(".gz"))) return false;
     const file = resolve(root, pathname === "/" ? "index.html" : pathname.slice(1));
     if (!file.startsWith(root + sep)) return false;
     // Every other extensionless path gets the app, which draws its own 404
@@ -765,12 +797,48 @@ export function createApp(db: Database, opts: AppOptions = {}) {
         res.end(withPreview(readFileSync(target, "utf8"), preview));
         return true;
       }
+      const ext = extname(target);
+      const contentType = MIME[ext] ?? "application/octet-stream";
+      const immutable = pathname.startsWith("/assets/");
+      const cacheControl = immutable ? "public, max-age=31536000, immutable" : mode === "hosted" ? "no-store" : "no-cache";
+      const head = req.method === "HEAD";
+      if (immutable && COMPRESSIBLE_ASSET.has(ext)) {
+        const accepted = acceptedEncodings(req);
+        for (const enc of accepted) {
+          const sibling = `${target}.${enc === "br" ? "br" : "gz"}`;
+          if (!existsSync(sibling)) continue;
+          const siblingStat = statSync(sibling);
+          if (!siblingStat.isFile()) continue;
+          const key = `${sibling}\0${siblingStat.mtimeMs}\0${siblingStat.size}`;
+          let data = cachedAsset(key);
+          if (!data) { data = readFileSync(sibling); cacheAsset(key, data); }
+          res.writeHead(status, {
+            "Content-Type": contentType,
+            "Content-Encoding": enc,
+            "Content-Length": String(data.length),
+            Vary: "Accept-Encoding",
+            "Cache-Control": cacheControl,
+          });
+          res.end(head ? undefined : data);
+          return true;
+        }
+        const content = readFileSync(target);
+        res.writeHead(status, {
+          "Content-Type": contentType,
+          "Content-Length": String(content.length),
+          Vary: "Accept-Encoding",
+          "Cache-Control": cacheControl,
+        });
+        res.end(head ? undefined : content);
+        return true;
+      }
       const content = readFileSync(target);
       res.writeHead(status, {
-        "Content-Type": MIME[extname(target)] ?? "application/octet-stream",
-        "Cache-Control": pathname.startsWith("/assets/") ? "public, max-age=31536000, immutable" : mode === "hosted" ? "no-store" : "no-cache",
+        "Content-Type": contentType,
+        "Content-Length": String(content.length),
+        "Cache-Control": cacheControl,
       });
-      res.end(content);
+      res.end(head ? undefined : content);
       return true;
     } catch { return false; }
   }
