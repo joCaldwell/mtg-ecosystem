@@ -18,8 +18,7 @@ const SOULCOIL_VIPER: &str = record!("24c3c505-ddaa-4adb-983e-7c78d9933cc7");
 const SHIELDMATES_BLESSING: &str = record!("4ed55e9c-84ea-42a3-a32f-469da56b3eb5");
 const DELIGHTED_HALFLING: &str = record!("f9d3b046-0b95-4103-a630-4b3fb88bb60b");
 
-/// CR 122.1c, 122.1h, 616.1: a shield counter chosen over another replacement
-/// publishes its removal, and a finality counter names itself on the move.
+/// CR 122.1c, 122.1h, 616.1: spent shield counters and finality redirects are published.
 #[test]
 fn shield_and_finality_counters_publish_what_they_replaced() {
     use {VisibleTableEvent::*, mtg_contracts::kir::CounterKind::Shield};
