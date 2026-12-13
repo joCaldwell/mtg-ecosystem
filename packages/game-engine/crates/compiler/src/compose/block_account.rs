@@ -2723,8 +2723,7 @@ impl<'a> Walker<'a> {
         };
         if announced == read
             || !after(announced, &pronoun_local)
-            || self.paths.selection_id(at).is_none()
-            || !self.named.contains(&(Named::Target(slot), at.clone()))
+            || !self.announces(at, slot, inner)
         {
             return false;
         }
@@ -2746,6 +2745,13 @@ impl<'a> Walker<'a> {
             }
             _ => false,
         }
+    }
+
+    /// Target `slot` is announced at `at`, a selection inside `inner`.
+    fn announces(&self, at: &str, slot: i64, inner: &str) -> bool {
+        at.starts_with(inner)
+            && self.paths.selection_id(at).is_some()
+            && self.named.contains(&(Named::Target(slot), at.to_owned()))
     }
 
     fn walk(&mut self, index: usize, you: You) -> Proof<()> {
@@ -2817,7 +2823,16 @@ impl<'a> Walker<'a> {
             let own = |path: &str, r: &ResolvedRef| match r {
                 ResolvedRef::Target(target) => body.names_body_target(path, target.slot, &inner),
                 ResolvedRef::StepResult(result) => result.step.starts_with(&inner),
+                ResolvedRef::BoundVar(var) => var.id.starts_with(&inner),
                 _ => false,
+            };
+            // CR 400.3, 110.2a: "its owner's hand" relates the object its
+            // own instruction announced.
+            let moved = |path: &str, r: &ResolvedRef| {
+                matches!(r, ResolvedRef::Target(target)
+                if path.rsplit_once('/').is_some_and(|(step, _)| {
+                    body.announces(&format!("{step}/what"), target.slot, &inner)
+                }))
             };
             for mut entry in entries {
                 if entry_path(&entry).starts_with(&inner) {
@@ -2843,7 +2858,9 @@ impl<'a> Walker<'a> {
                         RefEntry::Derived(row)
                             if matches!(row.derived.of.as_ref(), ResolvedRef::Controller(_)) => {}
                         // A relation of the body's own target or result.
-                        RefEntry::Derived(row) if own(&row.path, &row.derived.of) => {}
+                        RefEntry::Derived(row)
+                            if own(&row.path, &row.derived.of)
+                                || moved(&row.path, &row.derived.of) => {}
                         // CR 608.2c: a set the body itself evaluates as it
                         // resolves.
                         RefEntry::Evaluated(_) => {}

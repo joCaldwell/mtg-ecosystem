@@ -34,6 +34,8 @@ const STOCK_UP: &str = record!("2251e34e-4ce8-4452-9dc6-d8cce8583996");
 const LEY_WEAVER: &str = record!("24f1f0e9-8c9b-4f32-95ec-7af883bbeef4");
 const LORE_WEAVER: &str = record!("040f6f11-7fbe-4635-b935-442e41f1e704");
 const ICH_TEKIK: &str = record!("fcbada94-54fe-4330-8303-c46162420228");
+const RIVETEERS_OVERLOOK: &str = record!("5548ff43-e5f6-4a63-8562-a2b1de06d6f5");
+const SNAREMASTER_SPRITE: &str = record!("b0632f1b-14e5-4534-b2c5-af9d557fdcc0");
 
 fn identity(name: &str) -> String {
     oracle_id(FixtureCatalog::Witness.get(), name).to_owned()
@@ -262,6 +264,23 @@ fn library_search_scry_surveil_and_shuffle_scenarios() {
             "profile=r4-library-witness; unstarted; empty; 0H Ich-Tekik, Salvage Splicer; 0B Forest*5",
             "cast 0; pay 1..=5; settle",
             "zone 0=B; tok 0=1; stack=0",
+        ),
+        // CR 603.12: a performed body of several instructions, reading
+        // its own search result.
+        (
+            "tri-land sacrifice fetches a tapped basic and gains 1 life",
+            &[RIVETEERS_OVERLOOK],
+            "profile=r4-library-witness; unstarted; empty; 0H Riveteers Overlook; 0L Swamp; 0L Island; 0L Mountain; 1L Forest",
+            "land 0; choice; chk reason=0:SearchLibrary; chk offer_count=2; recover; pickc 3; settle",
+            "zone 0=G0; zone 3=B; tap 3=y; life 0=41; shuffles 0=1",
+        ),
+        // CR 603.12, 608.2c: "it" names the body's own target.
+        (
+            "paid reflexive taps and stuns its own target",
+            &[SNAREMASTER_SPRITE],
+            "empty; 0H Snaremaster Sprite; 0B Island*3; 1B Grizzly Bears",
+            "cast 0; pay 1; to_choice; opt y; pay 2..=3; t 4; settle",
+            "zone 0=B; tap 4=y; ctr 4:stun=1",
         ),
     ]);
 }
