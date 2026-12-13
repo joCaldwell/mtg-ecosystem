@@ -144,6 +144,9 @@ fn objects(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<SetExpr, Failur
     if let Some(set) = card_result::battlefield_result(cx, what)? {
         return Ok(set);
     }
+    if let Some(set) = card_result::acted_selection(cx, what)? {
+        return Ok(set);
+    }
     if let Some(set) = referent::pronoun(cx, what)? {
         return Ok(set);
     }

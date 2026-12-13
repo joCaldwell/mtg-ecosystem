@@ -337,6 +337,133 @@ pub(super) fn battlefield_result(
     }))
 }
 
+/// CR 608.2c: "those creatures" after a step that acted on a board set
+/// without moving it names exactly the permanents that step acted on. The
+/// set is read once, as the step begins ([`kir::Node::BindObjects`]). The
+/// step and every later reader act on that snapshot; each reader joins its
+/// body ([`join_instructions`]), so each must follow the step or the
+/// reader before it directly.
+pub(super) fn acted_selection(
+    cx: &mut StepCx<'_>,
+    object: &ast::ObjectRef,
+) -> Result<Option<SetExpr>, Failure> {
+    use crate::resolution::vocabulary::StepResultRole;
+
+    if recorded_mention(object) != Some(true) {
+        return Ok(None);
+    }
+    let Some(result) = account_step_result(object).filter(|r| r.role == StepResultRole::Selection)
+    else {
+        return Ok(None);
+    };
+    // A joined step is a member of the snapshot's body.
+    let Some(index) = crate::references::instruction_enclosing(&result.step)
+        .or_else(|| crate::references::member_enclosing(&result.step).map(|(index, _)| index))
+    else {
+        return Ok(None);
+    };
+    let len = cx.program.instructions.len();
+    let Some(Instruction::Kernel { node, source_block }) = cx.program.instructions.get_mut(index)
+    else {
+        return Ok(None);
+    };
+    if index < cx.floor.instructions || *source_block != cx.source_block {
+        return Ok(None);
+    }
+    let pool = |id| SetExpr::Pool {
+        pool: Ref::BoundVar { id },
+    };
+    if let Some(id) = cx.vars.named(&result.step) {
+        if !matches!(node, kir::Node::BindObjects { var, .. } if *var == id) {
+            return Err(operand("result", "selection_snapshot"));
+        }
+        if index + 1 != len {
+            return Err(operand("result", "selection_scope"));
+        }
+        if !claim(cx, index) {
+            return Err(operand("result", "multiple_projections"));
+        }
+        return Ok(Some(pool(id)));
+    }
+    let kir::Node::Do(verb) = node else {
+        return Ok(None);
+    };
+    let field = match verb {
+        Verb::PutCounters { .. } => "/on",
+        Verb::Tap { .. } | Verb::Untap { .. } => "/what",
+        _ => return Ok(None),
+    };
+    let named_step = result
+        .step
+        .strip_suffix(field)
+        .is_some_and(|step| crate::references::instruction_of(step) == Some(index));
+    let Some(
+        set @ SetExpr::Matching {
+            zone: kir::ZoneExpr::Battlefield,
+            ..
+        },
+    ) = verb.acted_set_mut().filter(|_| named_step)
+    else {
+        return Ok(None);
+    };
+    if index + 1 != len {
+        return Err(operand("result", "selection_scope"));
+    }
+    let bound = cx.vars.bind();
+    bound.name(&result.step);
+    let id = bound.hold();
+    let set = std::mem::replace(set, pool(id));
+    let producer = std::mem::replace(node, kir::Node::Seq(Vec::new()));
+    *node = kir::Node::BindObjects {
+        var: id,
+        set,
+        body: Box::new(kir::Node::Seq(vec![producer])),
+    };
+    if !claim(cx, index) {
+        return Err(operand("result", "multiple_projections"));
+    }
+    Ok(Some(pool(id)))
+}
+
+/// CR 111.1, 608.2c: the token step a host mention names when earlier
+/// steps that read the same tokens were joined after it ("create a
+/// token. Put X counters on it and attach this to it"). Returns the
+/// token step's index in the joined sequence.
+pub(super) fn joined_token(
+    cx: &mut StepCx<'_>,
+    object: &ast::ObjectRef,
+) -> Result<Option<u32>, Failure> {
+    use crate::resolution::vocabulary::StepResultRole;
+
+    let Some(result) = account_step_result(object).filter(|r| r.role == StepResultRole::Objects)
+    else {
+        return Ok(None);
+    };
+    let Some(producer) = result_producer(cx, &result.step, result.role) else {
+        return Ok(None);
+    };
+    let Some(Verb::CreateTokens { parts, .. }) = producer.node.verb() else {
+        return Ok(None);
+    };
+    let step = producer.step()?;
+    // Only readers of these tokens follow them in the sequence.
+    if producer.member.is_none()
+        || !producer.later.iter().all(|member| {
+            kir::step_reads(member)
+                .is_some_and(|reads| reads == std::collections::BTreeSet::from([step]))
+        })
+    {
+        return Ok(None);
+    }
+    if recorded_mention(object) != Some(!kir::single_token(parts)) {
+        return Err(operand("result", "movement_cardinality"));
+    }
+    if !claim(cx, producer.index) {
+        return Err(operand("result", "multiple_projections"));
+    }
+    Ok(Some(step))
+}
+
 /// CR 608.2h: the lexical pool counted at the account's operand.
 pub(super) fn counted_group(cx: &StepCx<'_>, object: &ast::ObjectRef) -> Option<SetExpr> {
     use crate::resolution::{RefEntry, ResolvedRef, StepResultRole};
@@ -1296,6 +1423,19 @@ pub(super) fn reported_players(
 
 pub(super) fn join_instructions(program: &mut SpellProgram, from: usize, instruction: Instruction) {
     let Instruction::Kernel { node, source_block } = instruction;
+    // CR 608.2c: a reader of a snapshot acts inside its scope
+    // ([`acted_selection`]).
+    if let [
+        Instruction::Kernel {
+            node: kir::Node::BindObjects { body, .. },
+            ..
+        },
+    ] = &mut program.instructions[from..]
+        && let kir::Node::Seq(nodes) = body.as_mut()
+    {
+        nodes.push(node);
+        return;
+    }
     // CR 608.2c: a further reader of a joined member reads it in the same
     // sequence, after the readers before it.
     if crate::references::is_joined(from)

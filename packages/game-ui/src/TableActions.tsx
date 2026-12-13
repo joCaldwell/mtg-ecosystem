@@ -61,8 +61,8 @@ export function TableActionFind({ label, value, count, onChange }: {
 
 /** One button of the row: `quiet` (Mulligan), `go` (Keep, the felt's own
  * green, never the accent) or `plain` (a menu that leads the row). `keys`
- * names the key that performs it, such as Space; `keysIdle` keeps their
- * room but hides them while another button takes the key. `busy`: its
+ * names the key that performs it, such as Space; `keysIdle` dims them
+ * while another button takes the key. `busy`: its
  * answer is on the way; a spinner covers the label in place, at the same width. */
 export function TableAction({ tone = 'quiet', keys, keysIdle, badge, busy, className, children, ...props }: ComponentPropsWithoutRef<'button'> & {
   tone?: 'quiet' | 'go' | 'plain' | undefined;
@@ -124,6 +124,41 @@ export function TableActionStepper({ label, media, value, min, max, up = true, d
   </span>;
 }
 
+/** One printed choice as a full-width row of the decision tray, such as a
+ * mode or an additional cost: its lead control, its printed `children`
+ * (wrapping) and its `cost` at the end. The lead is a box, ticked while
+ * `pressed`, the whole row toggling it; `locked` shows a required term,
+ * taken and fixed; with `count`, − n + for a choice taken more than once
+ * (a repeatable mode, multikicker), each step allowed only when the host
+ * says (`up`/`down`). The host supplies every bound. */
+export function TableChoiceRow({ label, pressed, locked, count, cost, disabled, onToggle, children }: {
+  label: string;
+  pressed?: boolean | undefined;
+  locked?: boolean | undefined;
+  count?: { readonly value: number; readonly up: boolean; readonly down: boolean; readonly onChange: (value: number) => void } | undefined;
+  cost?: ReactNode;
+  disabled?: boolean | undefined;
+  onToggle?: (() => void) | undefined;
+  children: ReactNode;
+}) {
+  // A step held back stays focusable (aria-disabled), so focus never drops to the page.
+  const step = (allowed: boolean, by: 1 | -1) => ({ 'aria-disabled': disabled || !allowed || undefined,
+    onClick: () => { if (!disabled && allowed && count) count.onChange(count.value + by); } });
+  const body = <><span className={styles.choiceText}>{children}</span>{cost && <span className={styles.choiceCost}>{cost}</span>}</>;
+  if (count) return <span className={styles.choice} role="group" aria-label={label} data-pressed={count.value > 0 || undefined}>
+    <span className={styles.choiceCount}>
+      <button type="button" aria-label={`Fewer: ${label}`} {...step(count.down, -1)}>−</button>
+      <output aria-label={label}>{count.value}</output>
+      <button type="button" aria-label={`More: ${label}`} {...step(count.up, 1)}>+</button>
+    </span>{body}
+  </span>;
+  return <button type="button" className={styles.choice} aria-pressed={locked || !!pressed} disabled={disabled || locked} data-locked={locked || undefined}
+    title={locked ? 'Required' : undefined} onClick={onToggle}>
+    <span className={styles.choiceBox} aria-hidden="true">{locked ? <PlayIcon name="lock" />
+      : <svg viewBox="0 0 16 16"><path d="m3.5 8.5 3 3 6-7" /></svg>}</span>{body}
+  </button>;
+}
+
 /** A heading among the options, such as an opponent's seat or a source's
  * share: inline in the bar, a full-width section heading in its tray. */
 export function TableActionHeading({ children }: { children: ReactNode }) {
@@ -166,10 +201,10 @@ interface BarFit {
  * disabling rather than removing. Options too wide for the room move, all
  * together, to a tray that opens upward at the bar's width; `trayed` sends
  * them there from open, as for more than three amounts. `find` stays in C
- * before them, so a long list filters in its tray. With `stack`, a bar
- * free to grow taller (the opening hand's, not the band's in play), a
- * room too narrow for L beside C and R, as on a phone, puts L in a row
- * above them, and C and R in rows of their own if they still do not fit. */
+ * before them, so a long list filters in its tray. A prompt wider than
+ * the room L is left wraps, and the bar grows taller. With `stack`, a room
+ * too narrow for L beside C and R, as on a phone, puts L in a row above
+ * them, and C and R in rows of their own if they still do not fit. */
 export function TableDecisionBar({ label, layoutKey, name, progress, prompt, promptTitle, alert, find, options, trayed, commits, busy, stack, trayLabel = 'Choices', className }: {
   label: string;
   layoutKey: string;
@@ -204,8 +239,9 @@ export function TableDecisionBar({ label, layoutKey, name, progress, prompt, pro
     const toggle = zone('toggle') + (zs && parseFloat(zs.paddingInlineStart) || 0) + (found ? found + (zs && parseFloat(zs.columnGap) || 0) : 0);
     const chrome = element.getBoundingClientRect().width - l - c - r;
     const gap = parseFloat(getComputedStyle(element).columnGap) || 0;
-    // L takes 200–380 px, in a tight room down to its own width (140 at
-    // least); with no options it may take what R leaves.
+    // L keeps 200 px beside the options (380 before they tray), in a tight
+    // room down to its own width (140 at least), and then takes the room C
+    // and R leave; a prompt wider than that wraps to a second line.
     const low = Math.min(200, Math.max(l, 140));
     const least = c ? trayed ? toggle : Math.min(c, toggle) : 0;
     const most = Math.max(low, room - chrome - r - least);
@@ -221,9 +257,10 @@ export function TableDecisionBar({ label, layoutKey, name, progress, prompt, pro
       setFit({ key: layoutKey, room, width: Math.min(room, pad + Math.max(l, shared ? wc + gap + r : Math.max(wc, r))),
         l, c: wc, r: shared ? r : Math.max(0, Math.min(r, room - pad)), tray, stacked: shared ? 2 : 3 });
     } else {
-      const wl = Math.min(Math.max(l, 200), c ? Math.min(380, most) : most);
-      const tray = c > 0 && (!!trayed || chrome + wl + c + r > room);
+      const want = Math.min(Math.max(l, 200), c ? Math.min(380, most) : most);
+      const tray = c > 0 && (!!trayed || chrome + want + c + r > room);
       const wc = tray ? toggle : c;
+      const wl = Math.max(low, Math.min(Math.max(l, 200), room - chrome - wc - r));
       setFit({ key: layoutKey, room, width: Math.min(room, chrome + wl + wc + r), l: wl, c: wc, r, tray, stacked: null });
     }
     setOpen(layoutKey);
