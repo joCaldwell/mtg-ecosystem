@@ -221,30 +221,13 @@ fn distinguish(txn: &RulesTxn, d: &Decision<Viewer>, labels: &mut [CandidateLabe
     }
 }
 
-/// Direct picks and individual mana actions need no separate confirmation.
-fn needs_commit(d: &Decision<Viewer>, pairing: bool, finish_offered: bool) -> bool {
-    match &d.shape {
-        Shape::Pick { slots, .. } => match slots.as_slice() {
-            // Library choices are staged even when only one card can be picked.
-            [slot] => {
-                pairing
-                    || slot.max > 1
-                    || (slot.max == 1
-                        && matches!(
-                            d.reason,
-                            Reason::SearchLibrary
-                                | Reason::SearchSplitBattlefield
-                                | Reason::ChooseInspected
-                                | Reason::LibraryPartition { .. }
-                        ))
-            }
-            _ => true,
-        },
-        Shape::Pay { step, .. } => match step {
-            PayStep::Spend { .. } => true,
-            // A production window can offer a separate finish for an alternative payment.
-            PayStep::Produce { .. } => finish_offered,
-        },
+/// Payment publishes its own funding-dependent actions. Direct picks submit on click.
+fn needs_commit(shape: &Shape, pairing: bool) -> bool {
+    match shape {
+        Shape::Pick { slots, .. } => {
+            pairing || slots.len() > 1 || slots.iter().any(|s| s.max > 1 || s.min < s.max)
+        }
+        Shape::Pay { .. } => false,
         Shape::Number { .. }
         | Shape::Order { .. }
         | Shape::Distribute { .. }
@@ -318,6 +301,7 @@ pub(super) fn describe(
             ("Opening hand", format!("Bottom {n} · first above the rest"))
         }
         OpeningHandAction => {
+            commit = Some("Use action");
             empty = Some("Finish actions");
             for (c, l) in d.candidates.iter().zip(&mut ctx.candidates) {
                 if let Candidate::Object { object } = c
@@ -498,7 +482,7 @@ pub(super) fn describe(
             )
         }
         SearchSplitBattlefield => {
-            commit = Some("Put into play");
+            verb = Some("Put into play");
             ctx.detail = Some("Put the other land into your hand.".into());
             ("Library", "Which land enters tapped?".into())
         }
@@ -645,7 +629,7 @@ pub(super) fn describe(
             {
                 prompt = hit;
             }
-            verb = Some(action);
+            commit = Some(action);
             empty = Some("Don't copy");
             ("Replacement", prompt.into())
         }
@@ -828,6 +812,7 @@ pub(super) fn describe(
     if let Some(action) = verb.or(commit) {
         for (i, (c, label)) in d.candidates.iter().zip(&mut ctx.candidates).enumerate() {
             if Some(i as u32) != subject
+                && label.verb.is_none()
                 && matches!(
                     c,
                     Candidate::Object { .. } | Candidate::Player { .. } | Candidate::Stack { .. }
@@ -852,11 +837,13 @@ pub(super) fn describe(
     // when only one subject remains. A choice about a card is still direct.
     let pairing = one.is_some_and(|s| s.subject.is_some())
         && !subject.is_some_and(|i| matches!(d.candidates[i as usize], Candidate::Object { .. }));
-    if needs_commit(d, pairing, commit.is_some()) {
+    if needs_commit(&d.shape, pairing) {
         let label = commit
             .filter(|word| !word.trim().is_empty())
             .ok_or(QueryRejection::Invariant)?;
         ctx.submit = Some(label.into());
+    } else if matches!(d.shape, Shape::Pay { .. }) {
+        ctx.submit = commit.map(String::from);
     }
     debug_assert!(ctx.candidates.iter().all(|c| !c.text.is_empty()));
     distinguish(txn, d, &mut ctx.candidates);
