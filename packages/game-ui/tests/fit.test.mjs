@@ -90,6 +90,8 @@ test("seats keep full floors only while they fit; otherwise compact cells wrap, 
     assert.equal(fit.seatScroll, false, `${width}`);
     const rows = bandRows(fit.seatWidths, band);
     assert.ok(rows.every((row) => row.reduce((sum, i) => sum + fit.seatWidths[i], 0) + FIT.seatGap * (row.length - 1) <= band + .5), `${width}: ${fit.seatWidths}`);
+    // Compact cells share each row equally, defeated or not, so a defeat moves no seat.
+    if (fit.seatCells) assert.ok(rows.every((row) => row.every((i) => fit.seatWidths[i] === fit.seatWidths[row[0]])), `${width}: ${fit.seatWidths}`);
     if (width === 351) assert.deepEqual(rows.map((row) => row.length), [4, 3]);
     // The seats that open a wrapped row are the ones the band's flex wrap breaks before.
     assert.deepEqual(fit.seatBreaks, seats.map((_, i) => rows.slice(1).some((row) => row[0] === i)), `${width}`);

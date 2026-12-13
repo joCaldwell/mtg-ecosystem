@@ -241,7 +241,7 @@ function seatFrame(seats: readonly FitSeat[], width: number, wrap = true, cells 
     // Pills narrow only as far as the live seats' floors need, to FIT.seatPillMin.
     const pill = outs ? Math.max(FIT.seatPillMin, Math.min(FIT.seatPill, (room - live.length * FIT.seatFloor) / outs)) : 0;
     const share = live.length ? (room - outs * pill) / live.length : 0;
-    for (const i of row) widths[i] = seats[i]!.out ? pill : share;
+    for (const i of row) widths[i] = cells || !seats[i]!.out ? share : pill;
   }
   // A row wider than the band keeps its floors and scrolls inside itself
   // (FitResult.seatScroll); the page never does.
@@ -283,9 +283,11 @@ export function fitCards(input: FitInput): FitResult {
   // wrapping with FitResult.seatScroll). Neither the board shown nor the
   // hand's length decides it (the hand counts as FIT.wide cards), so
   // showing another board or drawing never rewraps the band.
+  // Nor does a prompt that comes and goes: its row counts as free.
   const nominal = handLayout({ ...input, hand: FIT.wide, opening: false }).hand;
+  const unprompted = room + (input.prompt ? input.prompt + FIT.rowGap : 0);
   const holds = (frame: SeatFrame) => !frame.scroll && (frame.rows.length < 2
-    || fits(NOMINAL, width, room - nominal * RATIO - bandHeight(seats, frame), FIT.min));
+    || fits(NOMINAL, width, unprompted - nominal * RATIO - bandHeight(seats, frame), FIT.min));
   const wrapped = seatFrame(seats, seatRoom), cells = seatFrame(seats, seatRoom, true, true);
   const full = holds(wrapped) && wrapped.rows.length <= cells.rows.length;
   const frame = full ? wrapped : cells.scroll ? seatFrame(seats, seatRoom, false, true) : cells;
@@ -299,7 +301,7 @@ export function fitCards(input: FitInput): FitResult {
   // in play or in hand (the hand counts as FIT.wide cards, as for the band)
   // or a prompt that comes and goes, so rows never rearrange in play.
   const setting = input.rowSetting ?? 'auto';
-  const free = room + (input.prompt ? input.prompt + FIT.rowGap : 0) - nominal * RATIO - band;
+  const free = unprompted - nominal * RATIO - band;
   const plain = Math.floor((rowShare(free, input.rows.length) - FIT.laneBlock) / RATIO);
   const rows = setting === 2 || (setting === 'auto' && plain < FIT.readable) ? joinRows(input.rows, 2) : joinRows(input.rows, input.rows.length);
   if (input.opening) return { card: base, gaps: rows.map((row) => row.map(() => FIT.slotGap)), ...seatResult, rows: rows.length, hand: hand.hand, handStep: hand.step, handScroll: hand.scroll };
