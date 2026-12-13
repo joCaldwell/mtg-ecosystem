@@ -35,9 +35,11 @@ export function registerLiveGameLoader(loader: () => Promise<{ LiveGamePage: Liv
 export function loadedLiveGamePage(): LiveGameComponent | null { return liveGamePage; }
 export function markLiveGamePage(page: LiveGameComponent): void { liveGamePage = page; }
 
-function useErrorToast() {
+function useErrorToast(durationMs?: number) {
   const { toast } = useToast();
-  return useCallback((message: ReactNode, action?: { label: string; onAction(): void }) => { toast(message, { tone: "error", ...(action ? { action } : {}) }); }, [toast]);
+  return useCallback((message: ReactNode, action?: { label: string; onAction(): void }) => {
+    toast(message, { tone: "error", ...(action ? { action } : {}), ...(durationMs === undefined ? {} : { duration: durationMs }) });
+  }, [toast, durationMs]);
 }
 
 export const gameBrowserHost: GameBrowserHost = {

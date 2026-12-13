@@ -140,7 +140,7 @@ impl RulesTxn {
         event: &ProposedEvent,
         common: Option<&Self>,
     ) -> Result<EventFacts, String> {
-        apply_effect_event(self, event, common)
+        apply_effect_event(self, event, common, None)
     }
 
     #[inline]
@@ -603,10 +603,24 @@ fn reserve_effect_slot(txn: &mut RulesTxn) -> Result<(), String> {
     Ok(())
 }
 
+pub(super) fn install_entry_effect(
+    txn: &mut RulesTxn,
+    effect: ResolvedEffect,
+    successor: ObjectId,
+) -> Result<Box<ResolvedEffect>, String> {
+    let event = ProposedEvent::CreateEffect {
+        effect: Box::new(effect),
+    };
+    apply_effect_event(txn, &event, None, Some(successor))?
+        .effect
+        .ok_or_else(|| "missing entrant effect".into())
+}
+
 fn apply_effect_event(
     txn: &mut RulesTxn,
     event: &ProposedEvent,
     common: Option<&RulesTxn>,
+    entrant: Option<ObjectId>,
 ) -> Result<EventFacts, String> {
     match event {
         ProposedEvent::CreateEffect { effect } => {
@@ -661,6 +675,22 @@ fn apply_effect_event(
             let produced = matches!(instruction,
                 Instruction::Kernel { node: Node::Do(verb), .. } if effect.kind.produced_by(verb));
             let valid = match (instruction, &effect.kind) {
+                (
+                    Instruction::Kernel {
+                        node: Node::Do(verb @ Verb::Move { .. }),
+                        source_block,
+                    },
+                    kind,
+                ) => {
+                    if let (Some(id), Some(changes)) = (entrant, verb.entry_changes()) {
+                        *source_block == effect.origin.source_block
+                            && effect.origin.path.is_empty()
+                            && txn.current(id)?.zone == Zone::Battlefield
+                            && characteristics::entry_kind(changes, id)? == *kind
+                    } else {
+                        false
+                    }
+                }
                 (
                     Instruction::Kernel {
                         node: Node::Do(verb),

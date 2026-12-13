@@ -941,6 +941,21 @@ impl<'a> Evaluated<'a> {
 }
 
 impl Verb {
+    /// CR 611.2e: the targeted move creates these fixed changes on its
+    /// actual entrant. The source move has separate unearth obligations.
+    pub fn entry_changes(&self) -> Option<&[Change]> {
+        match self {
+            Self::Move {
+                what:
+                    SetExpr::One {
+                        object: Ref::Target { .. },
+                    },
+                to: Destination::BattlefieldWithEffects { changes, .. },
+            } if !changes.is_empty() => Some(changes),
+            _ => None,
+        }
+    }
+
     /// CR 611.2c: inside a distributed sequence, an effect on objects
     /// created for this member reads the producing step at its own ordinal.
     pub fn member_result_step(&self) -> Option<u32> {

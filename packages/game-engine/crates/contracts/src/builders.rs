@@ -590,6 +590,7 @@ impl ActivatedAbility {
                         object: kir::Ref::Source,
                     },
                     to: kir::Destination::BattlefieldWithEffects {
+                        changes: vec![],
                         haste: true,
                         exile_on_leave: true,
                     },

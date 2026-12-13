@@ -10540,6 +10540,13 @@
             "additionalProperties": false,
             "description": "CR 400.7, 611.2c, 614.1a: effects on the entrant's incarnation.",
             "properties": {
+              "changes": {
+                "description": "CR 611.2e: fixed changes applied with entry to this incarnation.",
+                "items": {
+                  "$ref": "#/definitions/Change"
+                },
+                "type": "array"
+              },
               "exile_on_leave": {
                 "type": "boolean"
               },
@@ -27523,7 +27530,7 @@
                 "type": "string"
               },
               "target": {
-                "$ref": "#/definitions/VisibleTarget"
+                "$ref": "#/definitions/SetExpr"
               }
             },
             "required": [
@@ -27562,7 +27569,7 @@
                 "type": "string"
               },
               "target": {
-                "$ref": "#/definitions/SetExpr"
+                "$ref": "#/definitions/VisibleTarget"
               }
             },
             "required": [
@@ -27612,10 +27619,7 @@
                 "additionalProperties": false,
                 "properties": {
                   "player": {
-                    "format": "uint8",
-                    "maximum": 255,
-                    "minimum": 0,
-                    "type": "integer"
+                    "$ref": "#/definitions/Ref"
                   }
                 },
                 "required": [
@@ -27686,7 +27690,10 @@
                 "additionalProperties": false,
                 "properties": {
                   "player": {
-                    "$ref": "#/definitions/Ref"
+                    "format": "uint8",
+                    "maximum": 255,
+                    "minimum": 0,
+                    "type": "integer"
                   }
                 },
                 "required": [
@@ -28532,7 +28539,7 @@
             "description": "CR 601.2b,f: the printed base, before announcements and cost changes.",
             "properties": {
               "cost": {
-                "$ref": "#/definitions/ManaRequirement"
+                "$ref": "#/definitions/ManaCost"
               },
               "term": {
                 "const": "mana",
@@ -28581,7 +28588,7 @@
             "description": "CR 119.4: a life payment, settled as loss of life.",
             "properties": {
               "amount": {
-                "$ref": "#/definitions/Amount"
+                "$ref": "#/definitions/CostQuantity"
               },
               "term": {
                 "const": "pay_life",
@@ -28687,7 +28694,7 @@
             "description": "CR 601.2b,f: the printed base, before announcements and cost changes.",
             "properties": {
               "cost": {
-                "$ref": "#/definitions/ManaCost"
+                "$ref": "#/definitions/ManaRequirement"
               },
               "term": {
                 "const": "mana",
@@ -28736,7 +28743,7 @@
             "description": "CR 119.4: a life payment, settled as loss of life.",
             "properties": {
               "amount": {
-                "$ref": "#/definitions/CostQuantity"
+                "$ref": "#/definitions/Amount"
               },
               "term": {
                 "const": "pay_life",
@@ -29762,6 +29769,13 @@
             "additionalProperties": false,
             "description": "CR 400.7, 611.2c, 614.1a: effects on the entrant's incarnation.",
             "properties": {
+              "changes": {
+                "description": "CR 611.2e: fixed changes applied with entry to this incarnation.",
+                "items": {
+                  "$ref": "#/definitions/Change"
+                },
+                "type": "array"
+              },
               "exile_on_leave": {
                 "type": "boolean"
               },
@@ -34178,7 +34192,7 @@
                     "$ref": "#/definitions/PlayerExpr"
                   },
                   "payment": {
-                    "$ref": "#/definitions/CostTerm2"
+                    "$ref": "#/definitions/CostTerm3"
                   }
                 },
                 "required": [
@@ -34208,7 +34222,7 @@
                     "$ref": "#/definitions/PlayerExpr"
                   },
                   "payment": {
-                    "$ref": "#/definitions/CostTerm2"
+                    "$ref": "#/definitions/CostTerm3"
                   },
                   "required": {
                     "description": "A player who can pay must start payment.",
@@ -38361,7 +38375,7 @@
           "additional_costs": {
             "description": "CR 601.2f–h: required printed additional costs on every cast.",
             "items": {
-              "$ref": "#/definitions/CostTerm3"
+              "$ref": "#/definitions/CostTerm2"
             },
             "type": "array"
           },
@@ -38855,7 +38869,7 @@
                 "$ref": "#/definitions/Scope"
               },
               "requirement": {
-                "$ref": "#/definitions/CombatRequirement2"
+                "$ref": "#/definitions/CombatRequirement"
               },
               "rule": {
                 "const": "combat",
@@ -41528,10 +41542,10 @@
             "description": "CR 508.1c, 509.1b: a combat declaration restriction. A named scope\nis one object (`One`) or every legal member of a variable occurrence\n(`Targets{[0]}`), one stored restriction per member (CR 608.2b).",
             "properties": {
               "affects": {
-                "$ref": "#/definitions/CombatProhibitionScope2"
+                "$ref": "#/definitions/CombatProhibitionScope"
               },
               "restriction": {
-                "$ref": "#/definitions/CombatRequirement2"
+                "$ref": "#/definitions/CombatRequirement"
               },
               "until": {
                 "$ref": "#/definitions/Until"
@@ -42444,7 +42458,7 @@
             "additionalProperties": false,
             "properties": {
               "affects": {
-                "$ref": "#/definitions/CombatProhibitionScope"
+                "$ref": "#/definitions/CombatProhibitionScope2"
               },
               "duration": {
                 "$ref": "#/definitions/VisibleDuration"
@@ -42460,7 +42474,7 @@
                 "$ref": "#/definitions/VisibleEffectSource"
               },
               "restriction": {
-                "$ref": "#/definitions/CombatRequirement"
+                "$ref": "#/definitions/CombatRequirement2"
               }
             },
             "required": [
@@ -47879,7 +47893,7 @@
                 "type": "string"
               },
               "target": {
-                "$ref": "#/definitions/VisibleTarget"
+                "$ref": "#/definitions/SetExpr"
               }
             },
             "required": [
@@ -47918,7 +47932,7 @@
                 "type": "string"
               },
               "target": {
-                "$ref": "#/definitions/SetExpr"
+                "$ref": "#/definitions/VisibleTarget"
               }
             },
             "required": [
@@ -47968,10 +47982,7 @@
                 "additionalProperties": false,
                 "properties": {
                   "player": {
-                    "format": "uint8",
-                    "maximum": 255,
-                    "minimum": 0,
-                    "type": "integer"
+                    "$ref": "#/definitions/Ref"
                   }
                 },
                 "required": [
@@ -48042,7 +48053,10 @@
                 "additionalProperties": false,
                 "properties": {
                   "player": {
-                    "$ref": "#/definitions/Ref"
+                    "format": "uint8",
+                    "maximum": 255,
+                    "minimum": 0,
+                    "type": "integer"
                   }
                 },
                 "required": [
@@ -48888,7 +48902,7 @@
             "description": "CR 601.2b,f: the printed base, before announcements and cost changes.",
             "properties": {
               "cost": {
-                "$ref": "#/definitions/ManaRequirement"
+                "$ref": "#/definitions/ManaCost"
               },
               "term": {
                 "const": "mana",
@@ -48937,7 +48951,7 @@
             "description": "CR 119.4: a life payment, settled as loss of life.",
             "properties": {
               "amount": {
-                "$ref": "#/definitions/Amount"
+                "$ref": "#/definitions/CostQuantity"
               },
               "term": {
                 "const": "pay_life",
@@ -49043,7 +49057,7 @@
             "description": "CR 601.2b,f: the printed base, before announcements and cost changes.",
             "properties": {
               "cost": {
-                "$ref": "#/definitions/ManaCost"
+                "$ref": "#/definitions/ManaRequirement"
               },
               "term": {
                 "const": "mana",
@@ -49092,7 +49106,7 @@
             "description": "CR 119.4: a life payment, settled as loss of life.",
             "properties": {
               "amount": {
-                "$ref": "#/definitions/CostQuantity"
+                "$ref": "#/definitions/Amount"
               },
               "term": {
                 "const": "pay_life",
@@ -50118,6 +50132,13 @@
             "additionalProperties": false,
             "description": "CR 400.7, 611.2c, 614.1a: effects on the entrant's incarnation.",
             "properties": {
+              "changes": {
+                "description": "CR 611.2e: fixed changes applied with entry to this incarnation.",
+                "items": {
+                  "$ref": "#/definitions/Change"
+                },
+                "type": "array"
+              },
               "exile_on_leave": {
                 "type": "boolean"
               },
@@ -54534,7 +54555,7 @@
                     "$ref": "#/definitions/PlayerExpr"
                   },
                   "payment": {
-                    "$ref": "#/definitions/CostTerm2"
+                    "$ref": "#/definitions/CostTerm3"
                   }
                 },
                 "required": [
@@ -54564,7 +54585,7 @@
                     "$ref": "#/definitions/PlayerExpr"
                   },
                   "payment": {
-                    "$ref": "#/definitions/CostTerm2"
+                    "$ref": "#/definitions/CostTerm3"
                   },
                   "required": {
                     "description": "A player who can pay must start payment.",
@@ -58771,7 +58792,7 @@
           "additional_costs": {
             "description": "CR 601.2f–h: required printed additional costs on every cast.",
             "items": {
-              "$ref": "#/definitions/CostTerm3"
+              "$ref": "#/definitions/CostTerm2"
             },
             "type": "array"
           },
@@ -59265,7 +59286,7 @@
                 "$ref": "#/definitions/Scope"
               },
               "requirement": {
-                "$ref": "#/definitions/CombatRequirement2"
+                "$ref": "#/definitions/CombatRequirement"
               },
               "rule": {
                 "const": "combat",
@@ -61954,10 +61975,10 @@
             "description": "CR 508.1c, 509.1b: a combat declaration restriction. A named scope\nis one object (`One`) or every legal member of a variable occurrence\n(`Targets{[0]}`), one stored restriction per member (CR 608.2b).",
             "properties": {
               "affects": {
-                "$ref": "#/definitions/CombatProhibitionScope2"
+                "$ref": "#/definitions/CombatProhibitionScope"
               },
               "restriction": {
-                "$ref": "#/definitions/CombatRequirement2"
+                "$ref": "#/definitions/CombatRequirement"
               },
               "until": {
                 "$ref": "#/definitions/Until"
@@ -63141,7 +63162,7 @@
             "additionalProperties": false,
             "properties": {
               "affects": {
-                "$ref": "#/definitions/CombatProhibitionScope"
+                "$ref": "#/definitions/CombatProhibitionScope2"
               },
               "duration": {
                 "$ref": "#/definitions/VisibleDuration"
@@ -63157,7 +63178,7 @@
                 "$ref": "#/definitions/VisibleEffectSource"
               },
               "restriction": {
-                "$ref": "#/definitions/CombatRequirement"
+                "$ref": "#/definitions/CombatRequirement2"
               }
             },
             "required": [
