@@ -144,7 +144,7 @@ test('a concede sends the read revision only when no command is in flight', asyn
   await busy.lifecycle.submitIntent(concede('1')); assert.equal(busy.bodies.length, 1);
   const r = lifecycleRig(); await r.lifecycle.recover();
   await r.lifecycle.submitIntent(concede('0')); assert.equal(r.bodies.length, 0);
-  await r.lifecycle.submitIntent(concede('1')); await flushJournal(); const { envelope } = parsePreparedCommand(r.bodies[0]);
+  await r.lifecycle.submitIntent(concede('1')); await flushJournal(); const { envelope } = parsePreparedCommand(r.bodies[0]!);
   assert.deepEqual([envelope.expected_revision, envelope.command], ['1', { kind: 'concede' }]); assert.equal(r.record()!.envelope.command_id, envelope.command_id);
 });
 
