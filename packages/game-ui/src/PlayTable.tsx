@@ -5,7 +5,8 @@ import { attachmentTree, bandSeats, boardSeats, candidateSplit, decodeHandles, f
 import { PlayRollNotice, type PlayRollOutcome } from './PlayRollNotice.tsx';
 import { TableDice } from './TableThrow.tsx';
 import { PlayCounterPanel } from './PlayCounters.tsx';
-import { PlayCardView, PlayFaceView, preloadFaces } from './PlayCard.tsx';
+import { FaceDownMark, PlayCardView, PlayFaceView, preloadFaces } from './PlayCard.tsx';
+import { seenFaceDown } from './play-badges.ts';
 import { PlaySeatView } from './PlaySeat.tsx';
 import { PlayEffectTip } from './PlayEffects.tsx';
 import { PlayStack, PlayStackArrows, useStackHold, type PlayStackDot, type PlayStackOrder } from './PlayStack.tsx';
@@ -941,7 +942,7 @@ function PileView({ pile, open }: { pile: PlayPile; open: boolean }) {
     data-open={open || undefined} {...drop.state} {...drop.handlers}>
     <StackHead label={pile.label} count={pile.count} />
     <button type="button" className={styles.pileCard} data-play-id={top?.id}
-      aria-label={`${pile.label}, ${pile.count} ${pile.count === 1 ? 'card' : 'cards'}${top ? `, ${pile.revealed ? 'revealed' : ''} top card ${top.face.name}`.replace(',  ', ', ') : ''}. ${open ? 'Close' : 'Open'}`}
+      aria-label={`${pile.label}, ${pile.count} ${pile.count === 1 ? 'card' : 'cards'}${top ? `, ${pile.revealed ? 'revealed' : ''} top card ${seenFaceDown(top) ? `${seenFaceDown(top)!.name}, face down` : top.face.name}`.replace(',  ', ', ') : ''}. ${open ? 'Close' : 'Open'}`}
       disabled={!play.adapter.openPile}
       draggable={Boolean(pile.dragId)}
       onClick={() => { play.hover(null, null); play.adapter.openPile?.(pile.id); }}
@@ -972,8 +973,11 @@ function PileView({ pile, open }: { pile: PlayPile; open: boolean }) {
           <PlayFaceView face={top.face} textOnly={text} />
           <span className={styles.eye} aria-hidden="true"><PlayIcon name="eye" /></span>
         </>
-        // A face-down top card, such as one exiled face down, shows its back.
-        : top && !top.faceDown ? <PlayFaceView face={top.face} textOnly={text} /> : <span className={styles.back} aria-hidden="true" />}
+        // A face-down top card, such as one exiled face down, shows its back
+        // unless the viewer may look at it.
+        : top && !top.faceDown ? <PlayFaceView face={top.face} textOnly={text} />
+        : top && seenFaceDown(top) ? <><PlayFaceView face={seenFaceDown(top)!} textOnly={text || !seenFaceDown(top)!.image} /><FaceDownMark /></>
+        : <span className={styles.back} aria-hidden="true" />}
     </button>
   </div>;
 }

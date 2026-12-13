@@ -69,7 +69,7 @@ export function LibraryView(props: {
     const frame = requestAnimationFrame(focus);
     return () => cancelAnimationFrame(frame);
   }, []);
-  // A card moved from the keyboard keeps focus in its new place.
+  // A moved card keeps focus in its new place, so keys still reach the panel.
   const refocus = useRef<string | null>(null);
   useEffect(() => {
     const id = refocus.current;
@@ -89,6 +89,7 @@ export function LibraryView(props: {
     const next: Record<string, string[]> = Object.fromEntries(arrange.rows.map((r) => [r.id, (arrange.placement[r.id] ?? []).filter((x) => x !== id)]));
     const list = next[row.id]!, at = before ? list.indexOf(before) : -1;
     list.splice(at < 0 ? list.length : at, 0, id);
+    refocus.current = id;
     change(next);
   }
   function shift(id: string, step: number) {
@@ -114,7 +115,6 @@ export function LibraryView(props: {
     const arrow = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0;
     const enter = e.key === 'Enter';
     if (!target && !arrow && !enter) return;
-    refocus.current = id;
     setChosenCell(id);
     if (choose) { if (enter) toggle(id); else return; }
     else if (target) put(id, target);
@@ -132,6 +132,7 @@ export function LibraryView(props: {
     if (menu) { setMenu(false); return; }
     if (query && (e.target as Element).tagName === 'INPUT') { setQuery(''); return; }
     const last = history.current.pop();
+    refocus.current = (e.target as HTMLElement).closest<HTMLElement>('[data-library-card]')?.dataset.libraryCard ?? null;
     if (!last) onEscape();
     else if (arrange) arrange.onChange(last as LibraryPlacement);
     else choose?.onChoose(last as readonly string[]);
@@ -194,7 +195,7 @@ export function LibraryView(props: {
       {selected && menu && !to && <span className={styles.menu} role="menu" aria-label={`Put ${shown.face.name} on`}
         data-side={index >= length - 1 ? 'start' : undefined} onClick={(e) => e.stopPropagation()}>
         {arrange!.rows.filter((r) => r !== row).map((r) => <button key={r.id} type="button" role="menuitem" className={styles.menuItem}
-          disabled={!room(r, id)} onClick={() => { put(id, r); setMenu(false); refocus.current = id; }}>
+          disabled={!room(r, id)} onClick={() => { put(id, r); setMenu(false); }}>
           <span>{r.label}</span><kbd>{r.key.toUpperCase()}</kbd></button>)}
       </span>}
     </li>;

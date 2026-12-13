@@ -118,7 +118,7 @@ export const emptyDraft: LocalDraft = Object.freeze({ selected: Object.freeze([]
 export interface ObjectLabel {
   readonly handle: string;
   readonly name: string | null;
-  /** The face this viewer may look at when casting from face-down exile (CR 406.3). */
+  /** The face this viewer may look at when casting or playing from face-down exile (CR 406.3). */
   readonly castName?: string;
   readonly oracle_id?: never;
 }
@@ -270,9 +270,9 @@ export function candidateOption(
       ...(object ? { object } : {}), oracle: source.oracle_id };
   }
   const object = identity ? labels.find((l): l is ObjectLabel => l.handle === identity) : undefined;
-  // Only the cast button names a hidden face. A target or event still
+  // Only a cast or play button names a hidden face. A target or event still
   // names the object as the table shows it.
-  const name = c?.candidate === 'action' && c.action.action === 'cast' && object?.castName
+  const name = c?.candidate === 'action' && PLAYS_HIDDEN.has(c.action.action) && object?.castName
     ? object.castName : object?.name;
   const isBackFaceAction =
     c?.candidate === 'action' &&
@@ -286,6 +286,8 @@ export function candidateOption(
     ...(identity ? { object: identity } : {}),
   };
 }
+/** Actions that put a card the viewer may look at into play, so name it. */
+const PLAYS_HIDDEN = new Set(['cast', 'cast_granted', 'play_land', 'play_land_back_face']);
 /** Spend field ids for restricted pool buckets, by index; colour ids are single letters. */
 const RESTRICTED = 'restricted:';
 /** CR 106.6: what a restricted unit may pay for, in short. */
