@@ -31,14 +31,12 @@ fn shield_and_finality_counters_publish_what_they_replaced() {
             "play 0 t=3 pay=4,5; play 1 t=3 pay=6; play 2 t=3 pay=7..=9 prio; to_choice; pick 1",
             "zone 3=B; ctr 3:shield=0",
         ),
-        // Lightning Bolt: the shield counter is picked over Shieldmate's Blessing.
         (
             &[PROTECTION_MAGIC, SHIELDMATES_BLESSING],
             "any; 0H Protection Magic; 0H Shieldmate's Blessing; 0H Lightning Bolt; 0B Grizzly Bears; 0B Plains*3; 0B Mountain; libs Forest*4",
             "play 0 t=3 pay=4,5; play 1 t=3 pay=6; play 2 t=3 pay=7 prio; to_choice",
             "zone 3=B; dmg 3=0; ctr 3:shield=0",
         ),
-        // Soulcoil Viper returns Bears with a finality counter; Disfigure kills it.
         (
             &[SOULCOIL_VIPER],
             "0B Soulcoil Viper; 0G Grizzly Bears; 0H Disfigure; 0B Swamp*2; libs Forest*4",
