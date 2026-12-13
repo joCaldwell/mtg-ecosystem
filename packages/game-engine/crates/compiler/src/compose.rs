@@ -771,8 +771,6 @@ fn activation(
     Ok(ability)
 }
 
-/// CR 113.6m: an ability whose effect moves its own card "from your
-/// graveyard" functions from that graveyard.
 /// CR 113.6m: a triggered ability moving its own card "from your
 /// graveyard" functions there, except an Aura's host-departure trigger,
 /// which functions on the battlefield and finds the card the Aura became
@@ -781,6 +779,8 @@ pub(crate) fn graveyard_source(pattern: &kir::EventPattern, effects: &[ast::Sent
     moves_own_card_from_graveyard(effects) && !pattern.host_departs()
 }
 
+/// CR 113.6m: an ability whose effect moves its own card "from your
+/// graveyard" functions from that graveyard.
 pub(crate) fn moves_own_card_from_graveyard(effects: &[ast::Sentence]) -> bool {
     effects
         .iter()
