@@ -586,7 +586,7 @@ pub(super) fn optional(
     ctx: &mut DecisionContext,
     node: Option<&Node>,
     object: Option<ObjectId>,
-) -> String {
+) -> (String, String) {
     let frame = &txn.state.rules.frame;
     let mut mana = None;
     let (prompt, yes, no) = if let Some((choice, forced)) =
@@ -682,7 +682,7 @@ pub(super) fn optional(
             _ => {}
         }
     }
-    prompt
+    (prompt, yes)
 }
 
 /// The same ordered choices and output quotes as the mana window, including costs and riders.

@@ -399,17 +399,36 @@ impl<'a> Paths<'a> {
         }
         if result.role == StepResultRole::Selection {
             // The selection is the producer's own operand, under its step.
-            let Some((producer, _)) = result.step.rsplit_once('/') else {
+            let Some((producer, operand)) = result.step.rsplit_once('/') else {
                 return false;
             };
-            return matches!(
+            let captured = matches!(
                 (self.effect(consumer), field, self.effect(producer)),
                 (
                     Some(ast::Effect::Variant105(_)),
                     "what",
                     Some(ast::Effect::Pump(_) | ast::Effect::GainControl(_))
                 )
-            ) && self.object(path).and_then(recorded_mention) == Some(true)
+            );
+            // CR 608.2c: the set a step acted on without moving it, read
+            // from one snapshot (`rules::verbs::card_result::acted_selection`).
+            let acted = matches!(
+                (self.effect(producer), operand),
+                (Some(ast::Effect::PutCounters(_)), "on")
+                    | (Some(ast::Effect::Variant105(_)), "what")
+            ) && matches!(
+                (self.effect(consumer), field),
+                (
+                    Some(
+                        ast::Effect::Variant105(_)
+                            | ast::Effect::GainAbilities(_)
+                            | ast::Effect::Pump(_)
+                    ),
+                    "what"
+                ) | (Some(ast::Effect::PutCounters(_)), "on")
+            );
+            return (captured || acted)
+                && self.object(path).and_then(recorded_mention) == Some(true)
                 && ordered(producer, consumer);
         }
         if result.role != StepResultRole::Objects

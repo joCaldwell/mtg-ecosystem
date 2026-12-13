@@ -10,12 +10,12 @@ interface CostProps {
   paid: Preview;
   committed: Preview;
   projected: Preview;
-  spell: View['stack'][number] | null;
-  base: View['objects'][number]['characteristics'] | undefined;
-  printed: string | null | undefined;
-  tax: bigint;
+  spell?: View['stack'][number] | null;
+  base?: View['objects'][number]['characteristics'] | undefined;
+  printed?: string | null | undefined;
+  tax?: bigint;
   /** Symbols reserved for convoke or improvise taps: paid, not a reduction. */
-  taps: number;
+  taps?: number;
 }
 
 const due = (p: PaymentProgress) => BigInt(p.remaining.generic);
@@ -36,7 +36,7 @@ function genericPip(amount: bigint, offset: bigint, committed: Preview, projecte
 
 /** Printed symbols explain the announced total. Tax is already in the
  * host's generic amount, so split it out exactly once. */
-function Cost({ shape, paid, committed, projected, spell, base, printed, tax, taps }: CostProps) {
+export function PaymentCost({ shape, paid, committed, projected, spell, base, printed, tax = 0n, taps = 0 }: CostProps) {
   const total = BigInt(shape.cost.generic);
   const taxDue = tax < total ? tax : total;
   const generic = total - taxDue;
@@ -78,10 +78,10 @@ export function PaymentStrip({ name, prompt, cancelLabel, plan, pool, pay, auto,
 }) {
   const effects = plan.map(p => p.effect).filter(Boolean).join(', ');
   const label = effects ? `Pay · ${effects}` : 'Pay';
-  return <TableActions className={insufficient ? styles.short + " " + styles.strip : styles.strip} label={prompt} busy={busy}>
+  return <TableActions className={insufficient ? styles.short + " " + styles.strip : styles.strip} label={prompt} busy={busy} backdrop>
     <div className={styles.info}>
       <b title={prompt}>{name}</b>
-      <Cost {...cost} />
+      <PaymentCost {...cost} />
       {cost.paid?.funding && <span>Needs {costText(cost.paid.funding)}</span>}
       <PlayManaChips pool={pool} owner="You" />
     </div>

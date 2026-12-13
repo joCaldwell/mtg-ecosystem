@@ -35,7 +35,9 @@ type ArtPhase = 'wait' | 'text' | 'art' | 'failed';
 /** A refused download (the image proxy is busy under a burst of requests)
  * is asked for again after about these delays, spread so a refused board
  * does not return as one burst, then left as text. */
-const ART_RETRY_MS = [1000, 3000, 8000];
+/** Delays before a refused image is asked for again: the image route
+ * answers "busy" in bursts. */
+export const ART_RETRY_MS = [1000, 3000, 8000];
 
 function ArtFace({ src, className, children, priority }: { src: string; className: string; children: ReactNode; priority: ArtPriority }) {
   const [phase, setPhase] = useState<ArtPhase>('wait');
@@ -133,6 +135,7 @@ export function cardLabel(card: PlayCard, selected: boolean, count = 1, attacks:
     candidate ? `${candidate.picked ? 'Chosen' : 'Choosable'}: ${candidate.label}` : null,
     selected ? 'Selected' : null,
     count > 1 ? `${count} × ${card.face.name}` : seenFaceDown(card) ? `${seenFaceDown(card)!.name}, face down` : card.face.name,
+    card.onStack ? `controlled by ${card.onStack.controller}` : null,
     spent ? (count > 1 ? `${count - spent} of ${count} untapped` : 'tapped for the cost') : null,
     suggest.length ? `auto-pay would use it for ${suggest.join(' ')}` : null,
     card.tapped ? 'tapped' : null,
@@ -147,14 +150,15 @@ export function cardLabel(card: PlayCard, selected: boolean, count = 1, attacks:
   ].filter(Boolean).join(', ');
 }
 
-/** `stack` is the top of the stack section, `row` one of its rows. */
 /** Marks a face-down card shown face up to a viewer who may look at it: a
  * folded corner of its back. */
 export function FaceDownMark() {
   return <span className={styles.downMark} title="Face down: only you can see it" aria-hidden="true" />;
 }
 
-export type PlayCardSize = 'field' | 'hand' | 'mini' | 'grid' | 'tucked' | 'stack' | 'row';
+/** `banner` is the top of the stack section as its art, `stack` that top as
+ * a card when it has no art, `row` one of its rows. */
+export type PlayCardSize = 'field' | 'hand' | 'mini' | 'grid' | 'tucked' | 'banner' | 'stack' | 'row';
 
 /** An interactive card: gestures go to the host's adapter through PlayTable. */
 export function PlayCardView({ card, zone, size = 'field', group, attacks, lifted = false, spent = 0, style, body, children }: {
