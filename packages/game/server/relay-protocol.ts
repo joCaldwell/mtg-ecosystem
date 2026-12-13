@@ -144,7 +144,7 @@ export async function collectOpening(adapter: NativeGameAdapter, game: GameRecor
     let resumeBody = resumeReply.body;
     try {
       const parsedResume = JSON.parse(resumeBody) as { state?: { status?: unknown }; next?: unknown };
-      if (parsedResume?.state?.status === "pending" && typeof parsedResume.next === "number" && Number.isSafeInteger(parsedResume.next) && parsedResume.next >= 0) {
+      if (parsedResume?.state?.status === "pending" && typeof parsedResume.next === "string" && /^\d+$/.test(parsedResume.next)) {
         const page = await adapter.proxy(game, { method: "GET", path: `/v1/matches/${game.id}/events?after=${parsedResume.next}&limit=32&wait_ms=1000`, body: "", authorization }, openingSignal);
         if (page.status === 200) {
           const refreshed = await adapter.proxy(game, { method: "GET", path: `/v1/matches/${game.id}/resume`, body: "", authorization }, openingSignal);
