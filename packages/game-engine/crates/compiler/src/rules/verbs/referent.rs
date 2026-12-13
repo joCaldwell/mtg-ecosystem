@@ -475,6 +475,50 @@ pub(super) fn zone_owner(
         .transpose()
 }
 
+/// CR 608.2c: prove that the printed zone owner or permanent controller
+/// names the acting player. Read the account before copying the filter.
+pub(super) fn mover_matches(
+    cx: &StepCx<'_>,
+    who: &ast::PlayerRef,
+    mover: &PlayerExpr,
+    what: &ast::ObjectRef,
+) -> Result<bool, Failure> {
+    use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
+    use ast::PlayerRef as P;
+    let filter = match what {
+        ast::ObjectRef::LibraryCards(prefix) => {
+            let Some(owner) = references::library_owner(what) else {
+                return Ok(false);
+            };
+            return Ok(
+                prefix.of.owner.as_deref() == Some(&Owner::Their) && &answer(cx, &owner)? == mover
+            );
+        }
+        ast::ObjectRef::All(set) => &set.filter,
+        ast::ObjectRef::Filter(set) => &set.filter,
+        _ => return Ok(false),
+    };
+    if let Some(zone) = &filter.zone {
+        return Ok(match zone.owner.as_deref() {
+            Some(Owner::Your) => matches!(who, P::You(_)),
+            Some(Owner::Their | Owner::ThatPlayer) => {
+                !mover.is_group() && zone_owner(cx, filter)?.as_ref() == Some(mover)
+            }
+            _ => false,
+        });
+    }
+    Ok(match (filter.controlled_by.as_deref(), filter.control) {
+        (Some(P::You(_)), None) | (None, Some(ast::ObjectFilterControl::You)) => {
+            matches!(who, P::You(_))
+        }
+        (Some(they @ P::They(_)), None) => {
+            matches!(who, P::EachPlayer(_) | P::EachOpponent(_))
+                || (!matches!(who, P::You(_)) && player(cx, they)?.as_ref() == Some(mover))
+        }
+        _ => false,
+    })
+}
+
 /// Whether a zone owner reads the same announced player as this mention.
 pub(super) fn zone_owner_names(filter: &ast::ObjectFilter, who: &ast::PlayerRef) -> bool {
     let target = |account: Option<Resolved>| match account?.entry {
