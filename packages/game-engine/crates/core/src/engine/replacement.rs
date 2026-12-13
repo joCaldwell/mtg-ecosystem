@@ -119,7 +119,8 @@ fn destruction_wave_has_shield(txn: &RulesTxn, leaves: &[ProposedEvent]) -> Resu
     for event in leaves {
         if let ProposedEvent::DestroyPermanent { object } = event
             && txn.current(*object).is_ok_and(|o| {
-                o.present_on_battlefield() && o.counter_count(&CounterKind::Shield) > Quantity::zero()
+                o.present_on_battlefield()
+                    && o.counter_count(&CounterKind::Shield) > Quantity::zero()
             })
             && !txn.has_keyword(*object, KeywordAbility::Indestructible)?
         {
@@ -134,8 +135,8 @@ fn destroy_replacement(
     permission: Option<RegenerationPermission>,
     before: Option<&PreEventFacts>,
 ) -> Result<Option<EffectKey>, RuleError> {
-    let regeneration = settle_destruction(txn, object, permission, before)?
-        .map(|id| EffectKey::Resolved { id });
+    let regeneration =
+        settle_destruction(txn, object, permission, before)?.map(|id| EffectKey::Resolved { id });
     let subject = txn.current(object)?;
     // CR 701.19c: "can't be regenerated" withholds only the regeneration
     // shield; the shield counter's effect still applies.
@@ -148,10 +149,7 @@ fn destroy_replacement(
     let request = OrderRequest {
         chooser,
         holder: TargetEntity::Object { object },
-        shown: txn
-            .handle_for(chooser, object)
-            .is_ok()
-            .then_some(object),
+        shown: txn.handle_for(chooser, object).is_ok().then_some(object),
         choice: ReplacementChoice::Destroy {
             offered: vec![regeneration, counter],
         },

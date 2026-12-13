@@ -686,7 +686,10 @@ fn apply_occurrence_leaf(
                         .objects
                         .get_mut(&object.card)
                         .ok_or("missing shielded object")?
-                        .remove_counters(&mtg_contracts::kir::CounterKind::Shield, &Quantity::from(1));
+                        .remove_counters(
+                            &mtg_contracts::kir::CounterKind::Shield,
+                            &Quantity::from(1),
+                        );
                     return Ok(EventFacts {
                         object: Some(*object),
                         prevented: true,
