@@ -1097,7 +1097,12 @@ fn begin_battlefield_entry(
     resume: Frame,
     force_tapped: bool,
 ) -> Result<(), String> {
-    let controller = txn.current(object)?.controller;
+    // CR 305.1, 110.2a: a played land enters under the player who played
+    // it, who may not own it (a card played from exile).
+    let controller = match cause {
+        BatchCause::LandPlay { player, .. } => player,
+        _ => txn.current(object)?.controller,
+    };
     let open = match txn.entry_choice(entry_face(object, &cause))? {
         Some(choice) => txn.entry_choice_open(controller, object, &choice)?,
         None => false,
@@ -1329,7 +1334,7 @@ fn validate_battlefield_entry(txn: &RulesTxn) -> Result<(), String> {
     }
     if let Ok(object) = txn.current(entry.object) {
         if object.zone == Zone::Battlefield
-            || object.controller != entry.controller
+            || entry.land_player().unwrap_or(object.controller) != entry.controller
             || txn
                 .entry_choice(entry_face(entry.object, &entry.cause))?
                 .is_none()
