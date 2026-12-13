@@ -654,6 +654,7 @@ fn finish_departure(txn: &mut RulesTxn, player: PlayerId) -> Result<(), String> 
                 | Frame::AnnounceX { .. }
                 | Frame::AnnounceCounterRemoval { .. }
                 | Frame::EntityTargets { .. }
+                | Frame::Divide { .. }
                 | Frame::Targets { .. }
                 | Frame::StackTargets { .. }
                 | Frame::PlayerTargets { .. }

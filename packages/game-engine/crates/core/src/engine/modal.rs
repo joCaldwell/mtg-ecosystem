@@ -173,6 +173,7 @@ pub(super) fn announcement_unchanged(txn: &RulesTxn, entry: &StackInstance) -> b
         | Frame::AnnounceCounterRemoval { cast }
         | Frame::HybridCost { cast }
         | Frame::EntityTargets { cast }
+        | Frame::Divide { cast }
         | Frame::Targets { cast }
         | Frame::StackTargets { cast }
         | Frame::PlayerTargets { cast }

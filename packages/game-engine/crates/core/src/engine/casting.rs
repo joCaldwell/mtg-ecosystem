@@ -1332,6 +1332,7 @@ fn begin_spell_announcement(
         cost_lock: None,
         selected_additional_costs: None,
         x: None,
+        divided: vec![],
         counter_removal: None,
         death_controller: None,
         chosen_payment: vec![],

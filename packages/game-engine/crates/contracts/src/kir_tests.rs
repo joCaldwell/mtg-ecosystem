@@ -37,6 +37,7 @@ fn spell(targets: &[TargetSpec]) -> Env<'_> {
         targets,
         event: None,
         announced_x: false,
+        divided: false,
         single_cost_object: false,
         exiles_graveyard_source: false,
         chosen_counter_removal: false,

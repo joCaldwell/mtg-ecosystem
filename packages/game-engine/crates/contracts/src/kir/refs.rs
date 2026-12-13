@@ -188,6 +188,12 @@ pub enum Ref {
     /// CR 107.3, 601.2b: the value announced for X.
     #[serde(deserialize_with = "no_operands")]
     AnnouncedX,
+    /// CR 601.2d, 608.2d: the share of the program's divided amount
+    /// announced for target slot `slot` as it was put on the stack; zero
+    /// for a slot no target was announced for.
+    DividedShare {
+        slot: u32,
+    },
     /// CR 603.2, 608.2h: the number the triggering event carried, such as
     /// the damage dealt or the life gained ("that much", "that many").
     #[serde(deserialize_with = "no_operands")]

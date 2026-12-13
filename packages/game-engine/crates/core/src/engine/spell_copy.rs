@@ -46,6 +46,9 @@ pub struct SpellAnnouncement {
     /// CR 601.2c, 707.10: a per-player pick's player for each target.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     target_players: Vec<PlayerId>,
+    /// CR 707.10, 115.7f: the copy keeps the original's division.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    divided: Vec<Quantity>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -311,6 +314,7 @@ fn freeze_spell_announcement(
         paid: txn.copied_payment(entry)?,
         targets,
         target_players: entry.target_players.clone(),
+        divided: entry.divided.clone(),
     })
 }
 /// CR 601.2c, 707.10: the selected program orders occurrences. Storage
@@ -524,12 +528,7 @@ fn valid_target_tuple(
         .is_some_and(|(min, max)| (min as usize..=max as usize).contains(&count));
     check_tuple_domains(program).is_ok()
         && count_valid
-        && divided_counters::valid_target_players(
-            program,
-            count,
-            &announcement.target_players,
-            original,
-        )
+        && division::valid_target_players(program, count, &announcement.target_players, original)
         && targets.iter().enumerate().all(|(slot, target)| {
             let Some(spec) = target_spec_at(program, slot, count) else {
                 return false;
@@ -1238,6 +1237,7 @@ fn place_spell_copies(
             .selected_additional_costs
             .clone_from(&announcement.costs);
         entry.x.clone_from(&announcement.x);
+        entry.divided.clone_from(&announcement.divided);
         entry.chosen_payment.clone_from(&announcement.paid);
         let targets = if selected.is_empty() {
             announcement.targets.as_slice()
@@ -1285,6 +1285,7 @@ fn copy_entry(kind: StackKind, controller: PlayerId) -> StackInstance {
         hybrid_colors: vec![],
         selected_additional_costs: None,
         x: None,
+        divided: vec![],
         counter_removal: None,
         death_controller: None,
         chosen_payment: vec![],

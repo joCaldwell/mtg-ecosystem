@@ -118,7 +118,18 @@ impl Walk<'_, '_> {
                 return kind("same-kind damage recipient parts");
             }
             hit.to.iter().try_for_each(|part| self.damage_to(part))?;
-            self.amount(&hit.amount)?;
+            // CR 601.2d: a slot's share is dealt only to that slot.
+            self.divided_hit = match hit.to.as_slice() {
+                [
+                    DamageTo::Ref {
+                        who: Ref::Target { slot },
+                    },
+                ] => Some(*slot),
+                _ => None,
+            };
+            let read = self.amount(&hit.amount);
+            self.divided_hit = None;
+            read?;
         }
         self.part_reads(&hits.iter().map(|hit| &hit.amount).collect::<Vec<_>>())
     }
