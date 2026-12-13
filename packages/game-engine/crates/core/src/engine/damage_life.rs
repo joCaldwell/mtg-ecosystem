@@ -162,6 +162,11 @@ impl RulesTxn {
     }
 
     #[inline]
+    pub(super) fn after_entity_targets(&mut self, cast: Casting) -> Result<(), String> {
+        after_entity_targets(self, cast)
+    }
+
+    #[inline]
     pub(super) fn continue_activation_after_targets(
         &mut self,
         cast: Casting,
@@ -399,6 +404,14 @@ fn eligible_entities(txn: &RulesTxn, slot: usize) -> Result<Vec<TargetEntity>, S
 fn bind_entity_targets(txn: &mut RulesTxn, cast: Casting) -> Result<(), String> {
     spell_copy::store_entity_tuple(txn, cast.stack_id)?;
     txn.stage_target_triggers()?;
+    // CR 601.2d: the division follows the targets.
+    if txn.begin_division(cast.stack_id)? {
+        txn.rules_mut().frame = Frame::Divide { cast };
+        return Ok(());
+    }
+    after_entity_targets(txn, cast)
+}
+fn after_entity_targets(txn: &mut RulesTxn, cast: Casting) -> Result<(), String> {
     if cast.origin.is_spell() {
         txn.rules_mut().frame = txn.announcement_mana_frame(cast)?;
     } else {

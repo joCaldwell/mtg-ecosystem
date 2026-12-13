@@ -1065,6 +1065,8 @@ fn control_env<'a>(
         targets,
         event,
         announced_x: true,
+        // Definition admission decides it, as for X.
+        divided: true,
         single_cost_object: false,
         exiles_graveyard_source: false,
         chosen_counter_removal: false,

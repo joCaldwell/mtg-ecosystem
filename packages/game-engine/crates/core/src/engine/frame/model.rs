@@ -161,7 +161,17 @@ pub enum Frame {
         placement: TriggerPlacement,
         stack_id: StackId,
     },
+    /// CR 603.3d, 601.2d: the controller divides a triggered ability's
+    /// amount among its targets as it is put on the stack.
+    TriggerDivide {
+        placement: TriggerPlacement,
+        stack_id: StackId,
+    },
     EntityTargets {
+        cast: Casting,
+    },
+    /// CR 601.2d: the caster divides the amount among the announced targets.
+    Divide {
         cast: Casting,
     },
     StackTargets {

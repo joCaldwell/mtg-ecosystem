@@ -2170,6 +2170,7 @@ fn project_stack_entry<
         chosen_mode_labels: chosen_mode_labels.unwrap_or_default(),
         selected_additional_costs: instance.selected_additional_costs.clone(),
         x: instance.x.clone(),
+        divided: instance.divided.clone(),
         hybrid_colors: instance.hybrid_colors.clone(),
         mana_value: (instance.kind.is_spell()
             && !txn.is_face_down(instance.source_id()?)
