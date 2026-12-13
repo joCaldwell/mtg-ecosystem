@@ -85,6 +85,11 @@ export function TableActionSplit({ label, parts, disabled }: {
   </span>;
 }
 
+/** The box a decision bar may fill: the table's prompt row, else its parent. */
+function roomOf(bar: HTMLElement): HTMLElement | null {
+  return bar.closest<HTMLElement>('[data-play-prompt]') ?? bar.parentElement;
+}
+
 interface BarFit {
   readonly key: string;
   /** The room the bar had when measured. */
@@ -129,7 +134,7 @@ export function TableDecisionBar({ label, layoutKey, name, progress, prompt, pro
     const element = bar.current;
     if (!probing || !element) return;
     const zone = (z: string) => element.querySelector<HTMLElement>(`[data-zone="${z}"]`)?.getBoundingClientRect().width ?? 0;
-    const room = element.parentElement?.clientWidth || Infinity;
+    const room = roomOf(element)?.clientWidth || Infinity;
     const l = zone('l'), c = zone('c'), r = zone('r'), toggle = zone('toggle');
     const chrome = element.getBoundingClientRect().width - l - c - r;
     // L takes 200–380 px; with no options it may take what R leaves.
@@ -142,7 +147,7 @@ export function TableDecisionBar({ label, layoutKey, name, progress, prompt, pro
   });
   // A new room (a window resize, the stack panel) measures again.
   useEffect(() => {
-    const element = bar.current?.parentElement;
+    const element = bar.current && roomOf(bar.current);
     if (!element || typeof ResizeObserver === 'undefined') return;
     const watch = new ResizeObserver(() => setFit((was) => was && Math.abs(element.clientWidth - was.room) > 1 ? null : was));
     watch.observe(element);

@@ -55,8 +55,14 @@ format-1 sessions migrate or restart explicitly, never misread).
 
 3. **Live client on the table.** Live games render on the shared table: supplied
    candidates light up (mana-only sources don't), hover lists actions, click casts
-   or targets, action row above hand holds the rest with contextual Space,
-   and attackers/blockers pair by clicking. Equivalent payments run immediately.
+   or targets, and attackers/blockers pair by clicking. The decision bar above
+   the hand (`TableDecisionBar`) holds the rest in fixed zones: L source name,
+   progress slot and prompt; C options in core's order; R secondaries, Cancel
+   (wire `cancel` only), primary last on Space. Widths are set when a decision
+   opens; buttons never come or go (disabled keeps the slot); overflow opens a
+   tray upward. No draft errors: red only for a refused answer. A pick undoes
+   by clicking it again; Clear only when max ≥ 3. Mana is always the real
+   symbol: bright chosen or paid, dim owed, grey unpayable. Equivalent payments run immediately.
    Otherwise the fixed cost strip preselects dotted advice. Choose outputs on
    sources, Undo locally, Auto to fill, Pay (Space) to commit, Esc to cancel.
    Side effects are labelled before commitment. The board holds still through

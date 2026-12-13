@@ -836,9 +836,9 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     if (asked.shape.shape === 'pay') return payRow(title, instruction);
     if (pick && asked.reason.reason === 'opening_hand') return openingRow(asked.reason, pick);
     if (pick && openingAction) return openingActionRow(pick);
-    if (orderShown) return { name: source ?? title, prompt: instruction ?? title, options: [], busy: !current, primary: 'confirm',
+    if (orderShown) return { name: source ?? '', prompt: instruction ?? title, options: [], busy: !current, primary: 'confirm',
       commits: [{ id: 'confirm', label: 'Confirm', disabled: !current, onSelect: () => send([[...orderShown].reverse()]) }] };
-    if (!pick) return { name: source ?? title, prompt: instruction ?? title, options: [], commits: [], busy: !current,
+    if (!pick) return { name: source ?? '', prompt: instruction ?? title, options: [], commits: [], busy: !current,
       form: <LiveDecision checkDraft={checkDraft} draft={draft} request={request} labels={labels} enabled={enabled} media={media} onIntent={onIntent} /> };
     const focusId = state.focus;
     const focused = focusId ? offered(focusId) : null;
@@ -879,10 +879,11 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     if (barPass && !options.length && !stepNote && !refusal) return null;
     const progress = focused?.length || pick.single ? null : tableProgress(asked, state.picks);
     const primary = focused?.length ? null : pick.single ? passOption ? 'pass' : null : 'confirm';
-    // A choice about one card names it, with core's question as the prompt.
-    const asks = instruction ?? (pick.subject ? explanation?.source?.text : null) ?? title;
-    const name = focused?.length ? cards.get(focusId!)?.face.name ?? title : pick.subject?.label ?? source ?? title;
-    return { name, progress, prompt: ballots ?? (asks === name ? null : asks), about: asks,
+    // A choice about one card names it, as does the card it comes from;
+    // core's question is the prompt.
+    const asks = instruction ?? title;
+    const name = focused?.length ? cards.get(focusId!)?.face.name ?? '' : pick.subject?.label ?? source ?? '';
+    return { name, progress, prompt: ballots ?? asks, about: asks,
       ...(findable ? { find: { text: needle ? found.text : '', count: matching.length, onChange: (text: string) => setFound({ key: requestKey, text }) } } : {}),
       options, commits, primary, busy: !current };
   })();
@@ -958,7 +959,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
         title: declaration.pending && !empty ? 'Checking declaration…' : undefined,
         onSelect: () => { if (declaration.retry) declaration.retry(); else if (!declare) send(state.picks); } },
     ];
-    return { name: armed ? armed.subject.label : decisionTitle(asked), progress: `${pairs.length} ${pairs.length === 1 ? words.one : words.many}`,
+    return { name: armed ? armed.subject.label : '', progress: `${pairs.length} ${pairs.length === 1 ? words.one : words.many}`,
       prompt: armed ? `${words.subject}: choose ${words.what}` : instruction() ?? decisionTitle(asked), about: instruction(),
       alert: declaration.retry ? 'Could not check this declaration' : null, options, commits, primary: 'confirm', busy: !current };
   }
@@ -1068,7 +1069,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       onSelect: plan.length ? pay : () => respond(finishAnswer(true)),
     } : null} /> : row ? <>
     <TableDecisionBar className={gridOpen ? styles.inGrid : undefined} label={row.name} busy={row.busy}
-      layoutKey={`${requestKey}:${state.focus ?? ''}:${state.armed ?? ''}:${gridOpen}`}
+      layoutKey={`${requestKey}:${state.focus ?? ''}:${gridOpen}`}
       name={row.name} progress={row.progress} prompt={row.prompt ? <PlayManaText text={row.prompt} /> : null} promptTitle={row.about ?? row.prompt}
       alert={stepNote ?? refusal ?? row.alert} options={rowOptions}
       commits={commits.length ? commits.map((action) => rowButton(action, action.id === row.primary)) : null} />
