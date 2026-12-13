@@ -173,7 +173,7 @@
         "type": "object"
       },
       "PilotWhy": {
-        "description": "Why the host answers: a yield, a rule, the seat's own object under the\nOthers stack rule, no stop at the step, the stop's condition unmet,\nnothing but mana offered, or an empty declaration.",
+        "description": "Why the host answers: a yield, a rule, the seat's own object under the\nOthers stack rule, no stop at the step, the stop's condition unmet,\nnothing but mana offered, an empty declaration, or the one cost\noutcome core leaves payable (`ManaHint::CostOutcomes.only`).",
         "oneOf": [
           {
             "additionalProperties": false,
@@ -283,6 +283,19 @@
               "kind",
               "why",
               "attack"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "announce",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
             ],
             "type": "object"
           }
@@ -1799,6 +1812,20 @@
             "properties": {
               "answer": {
                 "const": "cancel",
+                "type": "string"
+              }
+            },
+            "required": [
+              "answer"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 601.2b: return to the hybrid announcement of the spell or ability\nbeing put on the stack. Legal only when the decision's `back` is set.",
+            "properties": {
+              "answer": {
+                "const": "back",
                 "type": "string"
               }
             },
@@ -20308,6 +20335,20 @@
               "answer"
             ],
             "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 601.2b: return to the hybrid announcement of the spell or ability\nbeing put on the stack. Legal only when the decision's `back` is set.",
+            "properties": {
+              "answer": {
+                "const": "back",
+                "type": "string"
+              }
+            },
+            "required": [
+              "answer"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -26555,18 +26596,22 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 601.2b, 107.4e-f: one announcement of the hybrid and Phyrexian\nsymbols: the mana they add and the life they pay.",
             "properties": {
               "candidate": {
-                "const": "hybrid_payment",
+                "const": "cost_outcome",
                 "type": "string"
               },
-              "payment": {
-                "$ref": "#/definitions/HybridPayment"
+              "cost": {
+                "$ref": "#/definitions/ManaCost"
+              },
+              "life": {
+                "$ref": "#/definitions/ExactQuantity"
               }
             },
             "required": [
               "candidate",
-              "payment"
+              "cost"
             ],
             "type": "object"
           },
@@ -29483,6 +29528,10 @@
       "Decision": {
         "additionalProperties": false,
         "properties": {
+          "back": {
+            "description": "`Answer::Back` is legal: the spell or ability's hybrid announcement\nmay be made again; nothing has been chosen or paid since (CR 601.2b).",
+            "type": "boolean"
+          },
           "cancel": {
             "description": "`Answer::Cancel` is legal: a spell or ability is being put on the\nstack, or a mana ability activated, and can still be reversed (CR 734.1).",
             "type": "boolean"
@@ -33090,6 +33139,39 @@
             "required": [
               "kind",
               "candidates"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "A cost announcement's outcomes by candidate index: `short` provably\ncan't be paid; `only`, the one outcome left, pays no life and may be\nannounced by the host, after which `Answer::Back` is offered.",
+            "properties": {
+              "kind": {
+                "const": "cost_outcomes",
+                "type": "string"
+              },
+              "only": {
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "short": {
+                "items": {
+                  "format": "uint32",
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "kind",
+              "short"
             ],
             "type": "object"
           },
@@ -38456,26 +38538,6 @@
             },
             "required": [
               "role"
-            ],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "properties": {
-              "index": {
-                "format": "uint32",
-                "maximum": 9007199254740991,
-                "minimum": 0,
-                "type": "integer"
-              },
-              "role": {
-                "const": "hybrid_symbol",
-                "type": "string"
-              }
-            },
-            "required": [
-              "role",
-              "index"
             ],
             "type": "object"
           }
@@ -46980,18 +47042,22 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 601.2b, 107.4e-f: one announcement of the hybrid and Phyrexian\nsymbols: the mana they add and the life they pay.",
             "properties": {
               "candidate": {
-                "const": "hybrid_payment",
+                "const": "cost_outcome",
                 "type": "string"
               },
-              "payment": {
-                "$ref": "#/definitions/HybridPayment"
+              "cost": {
+                "$ref": "#/definitions/ManaCost"
+              },
+              "life": {
+                "$ref": "#/definitions/ExactQuantity"
               }
             },
             "required": [
               "candidate",
-              "payment"
+              "cost"
             ],
             "type": "object"
           },
@@ -49908,6 +49974,10 @@
       "Decision": {
         "additionalProperties": false,
         "properties": {
+          "back": {
+            "description": "`Answer::Back` is legal: the spell or ability's hybrid announcement\nmay be made again; nothing has been chosen or paid since (CR 601.2b).",
+            "type": "boolean"
+          },
           "cancel": {
             "description": "`Answer::Cancel` is legal: a spell or ability is being put on the\nstack, or a mana ability activated, and can still be reversed (CR 734.1).",
             "type": "boolean"
@@ -53515,6 +53585,39 @@
             "required": [
               "kind",
               "candidates"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "A cost announcement's outcomes by candidate index: `short` provably\ncan't be paid; `only`, the one outcome left, pays no life and may be\nannounced by the host, after which `Answer::Back` is offered.",
+            "properties": {
+              "kind": {
+                "const": "cost_outcomes",
+                "type": "string"
+              },
+              "only": {
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "short": {
+                "items": {
+                  "format": "uint32",
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "kind",
+              "short"
             ],
             "type": "object"
           },
@@ -58935,26 +59038,6 @@
             },
             "required": [
               "role"
-            ],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "properties": {
-              "index": {
-                "format": "uint32",
-                "maximum": 9007199254740991,
-                "minimum": 0,
-                "type": "integer"
-              },
-              "role": {
-                "const": "hybrid_symbol",
-                "type": "string"
-              }
-            },
-            "required": [
-              "role",
-              "index"
             ],
             "type": "object"
           }

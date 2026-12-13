@@ -552,7 +552,7 @@ fn declaration_payment_request(
     payment: &DeclarationPayment,
 ) -> Result<Decision<Rules>, String> {
     if payment.stage == DeclarationPaymentStage::Hybrid {
-        return Ok(txn.hybrid_pick(payment.player, &payment.cost.hybrid_mana));
+        return txn.hybrid_pick(payment.player, &payment.cost.hybrid_mana);
     }
     txn.payment_decision(
         payment.player,
@@ -608,7 +608,7 @@ fn declaration_payment_step(
     }
     match (&input.answer, payment.stage) {
         (_, Stage::Hybrid) => {
-            payment.hybrid = input.hybrid_colors()?;
+            payment.hybrid = input.hybrid_colors(&payment.cost.hybrid_mana)?;
             stack_costs::validate_hybrid_choice(&payment.cost.hybrid_mana, &payment.hybrid)?;
             if !txn.can_pay_life(player, &payment.life())? {
                 return txn.abandon_declaration_payment(&payment, true);
