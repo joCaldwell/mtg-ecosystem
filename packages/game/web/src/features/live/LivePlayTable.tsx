@@ -1227,7 +1227,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     const keyed = main || !!row!.keyed?.includes(action.id);
     return <TableAction key={action.id} tone={main ? 'go' : 'quiet'} keys={keyed ? ['Space'] : undefined} keysIdle={keyed && action.id !== spaceId} badge={action.badge} disabled={disabled} busy={busy}
       title={action.title} aria-pressed={action.pressed} aria-current={action.current || undefined} onClick={press(action, main)}>{action.media}{action.room
-        ? <span className={styles.labels}><span><PlayManaText text={action.label} /></span><span aria-hidden="true">{action.room}</span></span>
+        ? <span className={styles.labels}><span><PlayManaText text={action.label} /></span><span aria-hidden="true"><PlayManaText text={action.room} /></span></span>
         : <PlayManaText text={action.label} />}</TableAction>;
   };
   const rowOptions = row && (row.content || row.options.length) ? <>
