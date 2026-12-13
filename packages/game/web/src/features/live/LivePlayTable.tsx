@@ -1105,7 +1105,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       alert: declaration.retry ? 'Could not check this declaration' : null, options, commits, primary: most ? 'confirm' : 'none', busy: !current,
       layout: armed?.allowed.some(unreachable) ? `armed:${armed.slot}` : '' };
   }
-  /** Spending from the pool after production. */
+  /** Declaration production and spending from the pool. */
   function payRow(): Row | null {
     if (!asked || !draft || !request || !words || !explanation || asked.shape.shape !== 'pay') return null;
     const shape = asked.shape;
@@ -1113,15 +1113,16 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       // One off-stack activation per answer. Finish sees only committed
       // mana, so Redeclare never sends a staged source, even on a full pip.
       const staged = manual[0];
-      const commits: RowAction[] = [];
-      if (sources?.length) {
-        commits.push({ id: 'undo', label: 'Undo', disabled: !undo, onSelect: () => undo?.() },
-          { id: 'activate', label: production.activate, disabled: !staged || !!chooser,
-            onSelect: () => { if (staged) activate(staged.plan); } });
-      }
-      commits.push({ id: 'finish', label: production.finish, disabled: !production.exit && !!staged,
-        onSelect: () => respond(finishAnswer(true)) });
-      return { ...words, options: [], commits, busy: !ready, primary: production.exit ? 'activate' : 'finish',
+      // Keep the same slots even after the last source taps. Space only
+      // activates a staged source and never abandons a declaration.
+      const commits: RowAction[] = [
+        { id: 'undo', label: 'Undo', disabled: !undo, onSelect: () => undo?.() },
+        { id: 'finish', label: production.finish, disabled: !production.exit && !!staged,
+          onSelect: () => respond(finishAnswer(true)) },
+        { id: 'activate', label: production.activate, disabled: !staged || !!chooser,
+          onSelect: () => { if (staged) activate(staged.plan); } },
+      ];
+      return { ...words, options: [], commits, busy: !ready, primary: 'activate',
         progress: staged?.effect ?? null, about: payLine(shape.cost, shape.pool),
         content: <PaymentCost shape={shape} paid={paid} committed={committed} projected={projected} /> };
     }
@@ -1231,6 +1232,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     const disabled = action.id === 'cancel' ? action.disabled : row!.busy || action.disabled;
     const busy = main && answering;
     return <TableAction key={action.id} tone={main ? 'go' : 'quiet'} keys={main ? ['Space'] : undefined} badge={action.badge} disabled={disabled} busy={busy}
+      className={production && action.id === 'finish' ? styles.declarationFinish : undefined}
       title={action.title} aria-pressed={action.pressed} aria-current={action.current || undefined} onClick={press(action, main)}>{action.media}<PlayManaText text={action.label} /></TableAction>;
   };
   const rowOptions = row && (row.content || row.options.length) ? <>
