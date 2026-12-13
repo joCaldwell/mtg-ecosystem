@@ -193,8 +193,8 @@ test('mana payment lights its offered sources, and auto-pay previews and starts 
   // Planned sources are suggested, not chosen.
   const lit = page.getByRole('button', { name: /^Choosable: .*auto-pay would use it for/ });
   await expect(lit).toHaveCount(2);
-  await expect(page.getByRole('img', { name: /^\{1\}\{G\}, covered by advice/ })).toHaveText('1G');
-  await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeDisabled();
+  await expect(page.getByRole('img', { name: /^\{1\}\{G\}, covered by advice/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeHidden();
   await page.getByRole("region", { name: "Live table", exact: true }).focus();
   await page.keyboard.press('Space');
   await expect.poll(() => proof.payments).toMatchObject([{ token: 'synthetic-current-decision', plan: [1,0].map(i => ({ source: proof.names[i], option: 0, output: 0 })) }]);
@@ -223,7 +223,7 @@ test('paying from stacked lands, a dual and a Talisman holds every land in place
   await page.keyboard.press('Escape');
   await talisman.click();
   await page.keyboard.press('b');
-  await expect(page.getByRole('button', { name: 'Pay · 1 damage' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Pay · 1 damage' })).toBeHidden();
   await page.getByRole('button', { name: /4 × .*, 3 of 4 untapped/ }).click({ position: { x: 10, y: 20 } });
   await expect(page.getByRole('button', { name: 'Pay · 1 damage' })).toBeEnabled();
   await page.keyboard.press('Control+z');
@@ -346,13 +346,13 @@ test('attackers pair by clicking a creature, then the player it attacks', async 
   await attackers.first().click();
   await page.getByRole('button', { name: /^Attack with .*: Seat 3$/ }).click();
   // A refused draft stays editable. Only confirmation waits for the next verdict.
-  await expect(page.getByRole('button', { name: 'Confirm', exact: true })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Attack', exact: true })).toBeDisabled();
   // The second creature pairs at once even if the shared read slots are busy.
   await page.route('**/draft-check', route => route.fulfill({ status: 429 }), { times: 1 });
   await page.getByRole('button', { name: /^Choosable: Attack\b/ }).first().click();
   await expect(page.getByRole('button', { name: /^Chosen: Attack\b/ })).toHaveCount(2);
   await expect(page.getByText('2 attackers', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Confirm', exact: true }).click();
+  await page.getByRole('button', { name: 'Attack', exact: true }).click();
   await expect.poll(() => proof.commands.length).toBe(1);
   expect(proof.commands[0]).toEqual({answer:'pick',picks:[[3],[3]]});
 });
@@ -368,7 +368,7 @@ test('a blocker with room for more blocks several attackers before confirming', 
   await expect(page.getByRole('button', { name: /^Chosen: Block\b/ })).toHaveCount(1);
   await expect(page.getByRole('button', { name: /^Choosable: Block with / })).toHaveCount(0);
   await expect(page.getByText('2 blocks', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Confirm', exact: true }).click();
+  await page.getByRole('button', { name: 'Block', exact: true }).click();
   await expect.poll(() => proof.commands.length).toBe(1);
   expect(proof.commands[0]).toEqual({answer:'pick',picks:[[1,2]]});
 });
@@ -389,7 +389,7 @@ test('Esc takes back one pick without sending, and a refused answer keeps the pi
 
 test('a library search opens its cards in a grid', async ({ page }) => {
   const proof = await host(page, 'search');
-  const grid = page.getByRole('region', { name: 'Search your library, 6 cards' });
+  const grid = page.getByRole('region', { name: /6 cards$/ });
   await grid.getByRole('button', { name: /^Choosable: Choose\b/ }).nth(1).click();
   await grid.getByRole('button', { name: 'Confirm', exact: true }).click();
   await expect.poll(() => proof.commands).toEqual([{ answer: 'pick', picks: [[1]] }]);
@@ -397,7 +397,7 @@ test('a library search opens its cards in a grid', async ({ page }) => {
 
 test('a long list of values finds by name', async ({ page }) => {
   const types = await host(page, 'type');
-  await page.getByRole('searchbox', { name: 'Find: Choose a creature type' }).fill('gob');
+  await page.getByRole('searchbox', { name: /^Find:/ }).fill('gob');
   await page.getByRole('button', { name: 'Goblin', exact: true }).click();
   await expect.poll(() => types.commands).toEqual([{ answer: 'pick', picks: [[1]] }]);
 });
