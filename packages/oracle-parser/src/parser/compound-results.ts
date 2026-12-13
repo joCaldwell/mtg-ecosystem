@@ -1,4 +1,5 @@
-import type { Effect, ObjectRef, PlayerRef, Sentence } from "../ast.ts";
+import type { Effect, ObjectFilter, ObjectRef, PlayerRef, Sentence } from "../ast.ts";
+import type { Token } from "../lexer.ts";
 import { Cursor } from "./cursor.ts";
 import { parseBattlefieldEntryDetails } from "./entry.ts";
 import { isPluralPlayerRef, parseObjectRef } from "./refs.ts";
@@ -93,61 +94,135 @@ export function parseExileAndSearchPlacement(c: Cursor, previous: Sentence,
   });
 }
 
-/** CR 110.4, 205.2b, 608.2d–e: choose from each opponent's own permanents,
- * allowing reuse across types. Once the choices are complete that
- * opponent sacrifices the complement of their own choices (CR 701.21a). */
+/** CR 101.4, 110.4, 608.2c–d, 701.21a: a kept set of one permanent per
+ * listed type is chosen from each player's own permanents, in any printed
+ * order ("chooses <types> from among <pool>", "chooses from among <pool>
+ * <types>", "chooses a permanent they control of each permanent type"), by
+ * those players or by you for each of them ("For each player, you choose").
+ * A permanent of several listed types may fill each of them (Tragic
+ * Arrogance, Cataclysm, Cataclysmic Gearhulk and Liliana, Dreadhorde General
+ * rulings). Each player then sacrifices the rest of the pool, or of a
+ * narrower pool the next sentence names ("all other nonland permanents they
+ * control"), as one event.
+ * https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt */
+function isWordToken(token: Token | undefined, value: string): boolean {
+  return token?.kind === "word" && token.value === value;
+}
+
 export function parsePermanentRepresentatives(c: Cursor): Sentence | null {
-  const listed = c.attempt(c => {
+  return c.attempt(c => {
     const start = c.pos;
-    if (!c.words("each", "player")) return null;
-    const who: PlayerRef = c.mark({ player: "each-player" }, start);
-    if (c.word("chooses") === null) return null;
-    const listStart = c.pos;
-    const types: string[] = [];
-    const readType = () => c.word("a", "an") !== null
-      ? c.word("artifact", "battle", "creature", "enchantment", "planeswalker") : null;
-    let last = false;
-    while (!last) {
+    let who: PlayerRef;
+    let owners: PlayerRef | undefined;
+    if (c.words("for", "each", "player")) {
+      owners = c.mark({ player: "each-player" } as const, start);
+      if (!c.punct(",")) return null;
+      const youStart = c.pos;
+      if (!c.words("you")) return null;
+      who = c.mark({ player: "you" } as const, youStart);
+      if (c.word("choose") === null) return null;
+    } else {
+      const player = c.words("each", "player") ? "each-player" : c.words("each", "opponent") ? "each-opponent" : null;
+      if (!player) return null;
+      who = c.mark({ player }, start);
+      if (c.word("chooses") === null) return null;
+    }
+    // "nonland permanents they control" / "permanents that player controls".
+    const readPool = (nonland: "nonland" | "any"): ObjectRef | null => {
+      const poolStart = c.pos;
+      if ((nonland === "nonland") !== c.words("nonland")) return null;
+      if (!c.words("permanents")) return null;
+      const controlStart = c.pos;
+      const owner = owners ? (c.words("that", "player") ? "that-player" : null) : (c.words("they") ? "they" : null);
+      if (!owner) return null;
+      const controlledBy = c.mark({ player: owner } as const, controlStart);
+      if (c.word(owners ? "controls" : "control") === null) return null;
+      const filter: ObjectFilter = c.mark({ cls: "permanent", ...(nonland === "nonland" ? { nonTypes: ["land"] } : {}), controlledBy }, poolStart);
+      return c.mark({ ref: "each", filter }, poolStart);
+    };
+    const readPoolOf = (): ObjectRef | null => c.attempt(() => readPool("nonland")) ?? c.attempt(() => readPool("any"));
+    const readTypes = (): string[] | null => {
+      const types: string[] = [];
+      const readType = () => c.word("a", "an") !== null
+        ? c.word("artifact", "battle", "creature", "enchantment", "land", "planeswalker") : null;
+      for (let last = false; !last;) {
+        const type = readType();
+        if (!type || types.includes(type)) return null;
+        types.push(type);
+        const comma = c.punct(",");
+        last = c.word("and") !== null;
+        if (!comma && !last) return null;
+      }
       const type = readType();
       if (!type || types.includes(type)) return null;
-      types.push(type);
-      const comma = c.punct(",");
-      last = c.word("and") !== null;
-      if (!comma && !last) return null;
+      return [...types, type];
+    };
+    let pool: ObjectRef | null;
+    let perPermanentType: { skipMissing: true; sameObjectForMultipleTypes: true; types?: string[] };
+    const listStart = c.pos;
+    if (c.words("from", "among", "the")) {
+      pool = readPoolOf();
+      const typesStart = c.pos;
+      const types = pool && readTypes();
+      if (!types) return null;
+      perPermanentType = c.mark({ types, skipMissing: true, sameObjectForMultipleTypes: true } as const, typesStart);
+    } else if (!owners && c.isWord("a") && isWordToken(c.peek(1), "permanent")) {
+      // "a permanent they control of each permanent type"
+      c.words("a");
+      const poolStart = c.pos;
+      c.words("permanent");
+      const controlStart = c.pos;
+      if (!c.words("they")) return null;
+      const controlledBy = c.mark({ player: "they" } as const, controlStart);
+      if (!c.words("control")) return null;
+      pool = c.mark({ ref: "each", filter: c.mark({ cls: "permanent", controlledBy } as const, poolStart) }, poolStart);
+      const typesStart = c.pos;
+      if (!c.words("of", "each", "permanent", "type")) return null;
+      perPermanentType = c.mark({ skipMissing: true, sameObjectForMultipleTypes: true } as const, typesStart);
+    } else {
+      const types = readTypes();
+      if (!types) return null;
+      perPermanentType = c.mark({ types, skipMissing: true, sameObjectForMultipleTypes: true } as const, listStart);
+      if (!c.words("from", "among", "the")) return null;
+      pool = readPoolOf();
     }
-    const finalType = readType();
-    if (!finalType || types.includes(finalType)) return null;
-    types.push(finalType);
-    const perPermanentType = c.mark({ types, skipMissing: true, sameObjectForMultipleTypes: true } as const, listStart);
-    if (!c.words("from", "among", "the")) return null;
-    const poolStart = c.pos;
-    if (!c.words("nonland", "permanents")) return null;
-    const controlStart = c.pos;
-    if (!c.words("they", "control")) return null;
-    const controlledBy = c.mark({ player: "they" } as const, controlStart, controlStart + 1);
-    const pool: ObjectRef = c.mark({
-      ref: "each", filter: c.mark({ cls: "permanent", nonTypes: ["land"], controlledBy } as const, poolStart),
-    }, poolStart);
-    const choose: Effect = c.mark({ effect: "choose-object", who, what: pool, perPermanentType }, start);
+    if (!pool) return null;
+    const choose: Effect = c.mark({ effect: "choose-object", who, ...(owners ? { for: owners } : {}), what: pool, perPermanentType }, start);
     const restStart = c.pos;
-    if (!c.punct(",") || !c.words("then", "sacrifices")) return null;
-    const whatStart = c.pos;
-    if (!c.words("the", "rest")) return null;
-    const rest: ObjectRef = c.mark({ ref: "rest", of: c.alias(pool), exclude: "own-preceding-choices" }, whatStart);
-    const sacrifice: Effect = c.mark({ effect: "sacrifice", who: c.alias(who), what: rest }, restStart);
+    let sacrificing: PlayerRef;
+    let of: ObjectRef;
+    let whatStart: number;
+    if (!owners && (c.punct(",") ? c.words("then", "sacrifices") : c.words("and", "sacrifices"))) {
+      sacrificing = c.alias(who);
+      of = c.alias(pool);
+      whatStart = c.pos;
+      if (!c.words("the", "rest")) return null;
+    } else if (owners && c.punct(".") && c.words("then")) {
+      // "Then each player sacrifices all other nonland permanents they control."
+      const playerStart = c.pos;
+      if (!c.words("each", "player")) return null;
+      sacrificing = c.mark({ player: "each-player" } as const, playerStart);
+      if (c.word("sacrifices") === null) return null;
+      whatStart = c.pos;
+      if (!c.words("all", "other")) return null;
+      const narrower = c.attempt(() => {
+        const poolStart = c.pos;
+        const nonland = c.words("nonland");
+        if (!c.words("permanents")) return null;
+        const controlStart = c.pos;
+        if (!c.words("they")) return null;
+        const controlledBy = c.mark({ player: "they" } as const, controlStart);
+        if (!c.words("control")) return null;
+        const filter: ObjectFilter = c.mark({ cls: "permanent", ...(nonland ? { nonTypes: ["land"] } : {}), controlledBy }, poolStart);
+        return c.mark({ ref: "each", filter }, poolStart) as ObjectRef;
+      });
+      if (!narrower) return null;
+      of = narrower;
+    } else return null;
+    const rest: ObjectRef = c.mark({ ref: "rest", of, exclude: "own-preceding-choices" }, whatStart);
+    const sacrifice: Effect = c.mark({ effect: "sacrifice", who: sacrificing, what: rest }, restStart);
     if (!c.punct(".") || !c.done()) return null;
     return { steps: [choose, sacrifice] };
-  });
-  if (listed) return listed;
-  return c.attempt(c => {
-    if (!c.words("each", "opponent", "chooses", "a", "permanent", "they", "control", "of", "each", "permanent", "type")
-      || !c.words("and", "sacrifices", "the", "rest") || !c.punct(".") || !c.done()) return null;
-    const who: PlayerRef = { player: "each-opponent" };
-    const pool: ObjectRef = { ref: "each", filter: { cls: "permanent", controlledBy: { player: "they" } } };
-    return { steps: [
-      { effect: "choose-object", who, what: pool, perPermanentType: { skipMissing: true, sameObjectForMultipleTypes: true } },
-      { effect: "sacrifice", who, what: { ref: "rest", of: pool, exclude: "own-preceding-choices" } },
-    ] };
   });
 }
 

@@ -1289,7 +1289,7 @@ test("records listed permanent types and the per-player pool (Cataclysmic Gearhu
   assertLocated(face);
   for (const near of [
     trigger.replace(", and a planeswalker", ", and a creature"),
-    trigger.replace("the nonland permanents they control", "the permanents they control"),
+    trigger.replace("the nonland permanents they control", "the nonland permanents you control"),
     trigger.replace("then sacrifices the rest", "then sacrifices one of them"),
   ]) {
     assert.equal(parseOracleText(near, "Witness", { typeLine }).ok, false, near);
