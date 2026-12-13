@@ -135,10 +135,10 @@ export const gameBrowserHost: GameBrowserHost = {
     if (opening || game) stashLaunch(gameId, { ...(opening ? { opening } : {}), ...(game ? { game } : {}) });
     else clearPendingLaunches();
     markStartingCancelled = null;
-    const go = () => {
-      if (startingLaunch) setStartingLaunch(null);
-      navigate({ page: "live-game", gameId });
-    };
+    // Leave `startingLaunch` intact until the route commit leaves `/play`
+    // (SignedIn clears it in its route effect), so useSyncExternalStore never
+    // commits an intermediate `/play` render that remounts PlayPage.
+    const go = () => navigate({ page: "live-game", gameId });
     if (!liveGameModule && liveGameLoader) {
       void preloadLiveGameModule().finally(go);
       return;

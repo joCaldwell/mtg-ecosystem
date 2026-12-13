@@ -23,16 +23,17 @@ import styles from './LiveSessionTable.module.css';
 
 /** Fixed-layout felt surface and top bar shown immediately on Start click and
  * while opening a live game before the first observation arrives. */
-export function LiveTableShell({ account, back, status = 'Starting game', busy = true, body }: {
+export function LiveTableShell({ account, back, status = 'Starting game', busy = true, starting = false, body }: {
   readonly account?: string | undefined;
   readonly back?: LiveBack | undefined;
   readonly status?: ReactNode;
   readonly busy?: boolean | undefined;
+  readonly starting?: boolean | undefined;
   readonly body?: ReactNode;
 }) {
   const [stops] = useState(() => loadStops(account));
   return <GameSurface className={styles.liveSurface}>
-    <LiveStartingBar stops={stops} status={status} busy={busy} back={back} />
+    <LiveStartingBar stops={stops} status={status} busy={busy} starting={starting} back={back} />
     <section className={styles.waiting} role="status" aria-live="polite" data-busy={busy || undefined}>{body}</section>
   </GameSurface>;
 }

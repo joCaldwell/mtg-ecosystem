@@ -23,7 +23,7 @@ export function AppShell({ route, startingGame = false, children }: { route: Rou
       {tablet ? <TabletBar route={route} /> : !focused && <div className={styles.side}><Sidebar route={route} collapsed={collapsed} onToggle={!tablet ? () => setSidebarCollapsed(!sidebarCollapsed) : undefined} toggleDisabled={sidebarBusy || !loaded} /></div>}
       <main id="main-content" tabIndex={-1} aria-label="Multiverse" className={tablet ? styles.tabletMain : styles.main}>
         {/* A lazy page's first visit suspends here, inside the frame, not at the app root. */}
-        <Suspense fallback={<Loading />}>{children}</Suspense>
+        <Suspense fallback={startingGame ? <div className={styles.startingFallback} role="status" aria-label="Starting game" /> : <Loading />}>{children}</Suspense>
       </main>
       {tablet && <TabletScroll />}
     </div>

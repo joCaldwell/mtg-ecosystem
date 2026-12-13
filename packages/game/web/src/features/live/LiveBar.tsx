@@ -103,11 +103,14 @@ function buildTurnSteps(stops: PriorityStops, own: boolean, options: {
 
 /** Fixed-layout top bar for the starting/opening shell before the first
  * observation lands: identical midline step geometry and end tools to
- * `LiveBar` during opening hands, so nothing shifts when cards arrive. */
-export function LiveStartingBar({ stops, status, busy = true, back }: {
+ * `LiveBar`, so nothing shifts when cards arrive. Only a fresh launch
+ * (`starting`) shows "Turn 1 / Opening hands"; open/resume/waiting shells keep
+ * the same reserved lead width without asserting a turn number. */
+export function LiveStartingBar({ stops, status, busy = true, starting = false, back }: {
   readonly stops: PriorityStops;
   readonly status: ReactNode;
   readonly busy?: boolean | undefined;
+  readonly starting?: boolean | undefined;
   readonly back?: LiveBack | undefined;
 }) {
   const steps = buildTurnSteps(stops, true, {
@@ -115,7 +118,9 @@ export function LiveStartingBar({ stops, status, busy = true, back }: {
   });
   return <TableBar
     start={back && <LiveBackControl back={back} />}
-    lead={<TableBarLabel><span className={styles.turn} title="Opening hands"><span>Turn <b>1</b></span><small>Opening hands</small></span></TableBarLabel>}
+    lead={<TableBarLabel><span className={styles.turn} title={starting ? 'Opening hands' : undefined} aria-hidden={starting ? undefined : true}>
+      {starting ? <><span>Turn <b>1</b></span><small>Opening hands</small></> : null}
+    </span></TableBarLabel>}
     center={<TableSteps label="Steps of your turn: dots are your stops" steps={steps} onStep={() => {}} />}
     trail={<>
       <TableBarRule />

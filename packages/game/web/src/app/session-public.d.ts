@@ -32,5 +32,6 @@ export declare function LiveTableShell(props: {
   readonly back?: { readonly label: string; readonly href?: string | undefined; readonly go: () => void } | undefined;
   readonly status?: ReactNode;
   readonly busy?: boolean | undefined;
+  readonly starting?: boolean | undefined;
   readonly body?: ReactNode;
 }): ReactElement;

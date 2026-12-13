@@ -85,7 +85,7 @@ export function LiveGameStarting({ launch, host, onBack, onConflict }: {
     <h1 className={styles.hidden}>Game</h1>
     <div className={styles.workspace}>
       <LiveTableShell account={host.account} back={{ label: "Back to Play", go: onBack }}
-        status={error ? "Couldn’t start" : "Starting game"} busy={!error}
+        status={error ? "Couldn’t start" : "Starting game"} busy={!error} starting
         body={error ? <ErrorPanel title="Couldn't start this game"
           {...(error.retryable ? { onRetry: retry } : {})}
           action={<Button variant="ghost" onClick={onBack}>Back to Play</Button>}>{error.message}</ErrorPanel> : undefined} />
