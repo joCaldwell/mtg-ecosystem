@@ -24,15 +24,14 @@ export function TableSetAsideMark({ count, word = 'mulligan' }: { count: number;
 }
 
 /** Mulligan: its label (Mulligan, Redraw seven) and `free` when it costs no
- * card (CR 103.5c: the first mulligan in multiplayer). `free` false keeps
- * the word's room empty, so a bar's buttons never move between hands. */
+ * card (CR 103.5c: the first mulligan in multiplayer). */
 export function TableMulligan({ label = 'Mulligan', free, ...props }: Omit<ComponentPropsWithoutRef<typeof TableAction>, 'children'> & {
   label?: string;
   free?: boolean | undefined;
 }) {
   return <TableAction {...props}>
     <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13 8a5 5 0 1 1-1.5-3.6M13 2.5v3h-3" /></svg>
-    {label}{free !== undefined && <small data-empty={!free || undefined}>free</small>}
+    {label}{free && <small>free</small>}
   </TableAction>;
 }
 

@@ -1,7 +1,7 @@
 import { Fragment, type ReactNode } from 'react';
 import { PlayManaSymbol, PlayManaText, TableAction, TableActionHeading, TableActionNote, TableActionStepper } from '@multiverse/game-ui';
 import { completeDecision, decisionSurface, draftValue, emptyDraft, initialDraft, setDraftValue, toggleDraft, type DecisionCompletion, type DecisionContext, type DecisionRequest, type Label, type LocalControl, type LocalDraft, type Option, type QuantityField } from '../../decisions/controls.ts';
-import { COLOR_NAMES, counterName } from '../../decisions/titles.ts';
+import { COLOR_WORDS } from '../../presentation/live-play.ts';
 
 type Answer = DecisionCompletion['response'];
 
@@ -63,7 +63,7 @@ export function liveForm({ request, labels, context, control, draft, onDraft, on
   switch (control.kind) {
     case 'quantity': {
       const min = shape.shape === 'number' ? shape.min : '0', max = shape.shape === 'number' ? shape.max ?? null : null;
-      const name = reason.reason === 'announce_x' ? 'X' : reason.reason === 'counter_removal_cost' ? `${counterName(reason.counter)} counters` : null;
+      const name = reason.reason === 'announce_x' ? 'X' : null;
       return done(<>
         <TableActionStepper label={control.title} value={draft.quantity || min} min={min} max={max} disabled={disabled}
           onChange={(quantity) => onDraft({ ...draft, quantity })}>{name ?? undefined}</TableActionStepper>
@@ -92,7 +92,7 @@ export function liveForm({ request, labels, context, control, draft, onDraft, on
         const spend = shape.shape === 'pay';
         const restricted = spend && field.id.startsWith('restricted:');
         const color = spend ? (restricted ? field.label.split(' ')[0]! : field.label) : null;
-        return <TableActionStepper key={field.id} label={color ? `${COLOR_NAMES[color as keyof typeof COLOR_NAMES] ?? color}${restricted ? ' (restricted)' : ''}` : name(field)}
+        return <TableActionStepper key={field.id} label={color ? `${COLOR_WORDS[color] ?? color}${restricted ? ' (restricted)' : ''}` : name(field)}
           media={color ? <PlayManaSymbol symbol={color} /> : mark(field)} value={String(value(field.id))} min={bucket?.min ?? '0'} max={most}
           up={!gated && (room === null || room > 0n)} disabled={disabled}
           onChange={(next) => {

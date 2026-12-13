@@ -27,7 +27,7 @@ $.context.observation.decision.shape.slots[].role {role}
 $.context.observation.decision.shape.slots[].role.role: string
 $.context.observation.decision.shape.slots[].subject: null
 $.context.observation.decision.token: string
-$.context.observation.decision_context {candidates}
+$.context.observation.decision_context {candidates,name,prompt}
 $.context.observation.decision_context.candidates[] {source,text}
 $.context.observation.decision_context.candidates[] {text}
 $.context.observation.decision_context.candidates[].source {kind,object,oracle_id,text}
@@ -36,6 +36,8 @@ $.context.observation.decision_context.candidates[].source.object: string
 $.context.observation.decision_context.candidates[].source.oracle_id: string
 $.context.observation.decision_context.candidates[].source.text: string
 $.context.observation.decision_context.candidates[].text: string
+$.context.observation.decision_context.name: string
+$.context.observation.decision_context.prompt: string
 $.context.observation.observation_version: number
 $.context.observation.view {active,combat,commanders,live_turn_order,objects,players,priority,stack,turn,turn_owner,viewer}
 $.context.observation.view.active: number

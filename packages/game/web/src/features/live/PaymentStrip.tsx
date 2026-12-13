@@ -66,9 +66,9 @@ function Cost({ shape, paid, committed, projected, spell, base, printed, tax }: 
   </span>;
 }
 
-export function PaymentStrip({ name, plan, pool, pay, auto, undo, cancel, busy, alert, insufficient, proceed, retry, ...cost }: CostProps & {
+export function PaymentStrip({ name, prompt, cancelLabel, plan, pool, pay, auto, undo, cancel, busy, alert, insufficient, proceed, retry, ...cost }: CostProps & {
   insufficient: boolean;
-  name: string; plan: readonly Production[]; pool: PlayManaPool | undefined;
+  name: string; prompt: string; cancelLabel: string | null | undefined; plan: readonly Production[]; pool: PlayManaPool | undefined;
   pay: (() => void) | null; auto: (() => void) | null; undo: (() => void) | null;
   cancel: () => void; busy: boolean; alert: string | null; proceed: { label: string; onSelect: () => void } | null;
   /** Reads core's judgement again after a failed read. */
@@ -76,9 +76,9 @@ export function PaymentStrip({ name, plan, pool, pay, auto, undo, cancel, busy, 
 }) {
   const effects = plan.map(p => p.effect).filter(Boolean).join(', ');
   const label = effects ? `Pay · ${effects}` : 'Pay';
-  return <TableActions className={insufficient ? styles.short + " " + styles.strip : styles.strip} label="Pay mana" busy={busy}>
+  return <TableActions className={insufficient ? styles.short + " " + styles.strip : styles.strip} label={prompt} busy={busy}>
     <div className={styles.info}>
-      <b title={name}>{name}</b>
+      <b title={prompt}>{name}</b>
       <Cost {...cost} />
       {cost.paid?.funding && <span>Needs {costText(cost.paid.funding)}</span>}
       <PlayManaChips pool={pool} owner="You" />
@@ -91,6 +91,6 @@ export function PaymentStrip({ name, plan, pool, pay, auto, undo, cancel, busy, 
       keys={['Space']}><span>{label}</span></TableAction>}
     {auto && <TableAction disabled={busy} onClick={auto}>Auto</TableAction>}
     {undo && <TableAction disabled={busy} onClick={undo} aria-keyshortcuts="Control+Z Meta+Z">Undo</TableAction>}
-    <TableAction disabled={busy} onClick={cancel} aria-keyshortcuts="Escape">Cancel</TableAction>
+    {(cancelLabel || plan.length > 0) && <TableAction disabled={busy} onClick={cancel} aria-keyshortcuts="Escape">{cancelLabel ?? 'Clear'}</TableAction>}
   </TableActions>;
 }
