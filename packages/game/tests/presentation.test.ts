@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { groupCards } from '../../game-ui/src/play-model.ts';
 import type { SeatResume, Decision } from '@multiverse/game-server-sdk';
 import type { PresentationArtifact } from '../generated/presentation.d.ts';
 import opening from '../fixtures/foundations-opening/opening-seat0.json' with { type: 'json' };
@@ -9,6 +10,18 @@ import { decisionImage, facesOf, livePlayModel, ownOriginImages, printedSources,
 
 const resume = opening.resume as SeatResume;
 const metadata = presentation as PresentationArtifact;
+test('a basic land moves straight from hand into its matching stack before confirmation', () => {
+  const changed = structuredClone(resume);
+  if (changed.state.status !== 'available') assert.fail();
+  const objects = changed.state.observation.view.objects;
+  const land = objects.find(o => o.zone.zone === 'hand' && o.characteristics?.basic && o.characteristics.kind === 'land')!;
+  objects.push({ ...land, handle: 'older', zone: { zone: 'battlefield' }, tapped: true });
+  const table = livePlayModel(changed, metadata)!;
+  const lands = table.battlefield.flat().find(lane => lane.id === 'lands')!.cards;
+  const played = table.hand.cards.find(card => card.id === land.handle)!;
+  assert.deepEqual(groupCards([...lands, played]).map(group => group.ids), [['older', land.handle]]);
+});
+
 test('live table preserves exact totals, private hand image rules, and own-origin image routing', () => {
   const changed = structuredClone(resume);
   if (changed.state.status !== 'available') assert.fail();

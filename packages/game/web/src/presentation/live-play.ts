@@ -177,6 +177,8 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     const exiler = object.exiled_by ? byHandle.get(object.exiled_by) : undefined;
     const linked = exiles.get(object.handle);
     const goaders = object.designations?.goaders.map(name) ?? [];
+    const now = c && (object.zone.zone === 'battlefield' || object.zone.zone === 'stack')
+      ? `Now: ${cardTypes(c).join(' ')}${c.subtypes.length ? ` — ${c.subtypes.join(' ')}` : ''}` : null;
     const facts = [
       object.designations?.monstrous ? 'Monstrous' : null,
       object.designations?.ring_bearer ? RING_BEARER.label : null,
@@ -192,8 +194,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
         const source = printed.get(oracle_id)?.faces.find((f) => f.face_index === (face === 'back' ? 1 : 0));
         return source ? `Gained an activated ability from ${source.name}` : 'Gained an activated ability';
       }),
-      c && (object.zone.zone === 'battlefield' || object.zone.zone === 'stack')
-        ? `Now: ${cardTypes(c).join(' ')}${c.subtypes.length ? ` — ${c.subtypes.join(' ')}` : ''}` : null,
+      now,
       c?.all_creature_types ? 'All creature types' : null,
       object.attached_to ? `Attached to ${faceOf(byHandle.get(object.attached_to), printed, images).name}` : null,
       object.attached_player != null ? `Attached to ${name(object.attached_player)}` : null,
@@ -210,8 +211,11 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     // own. A ready copy the engine offers (attack, {T} ability) still parts
     // through game-ui candidateSplit.
     const { handle: _, tapped: _t, mana_ability_used: _m, entered_this_turn: _e, attack_ready: _a, zone: _z, ...rest } = object;
-    const stackKey = object.zone.zone === 'battlefield' && !object.attached_to && object.attached_player == null && !attached.length && !object.face_down
-      ? JSON.stringify([rest, attack ? attackLabel(attack) : null, blocking.get(object.handle) ?? null, facts.filter((fact) => fact !== ENTERED)]) : null;
+    // A basic land moves optimistically from hand before its new handle
+    // arrives. Its type line is already in rest.characteristics, even in hand.
+    const previewLand = object.zone.zone === 'hand' && c?.basic && c.kind === 'land';
+    const stackKey = (object.zone.zone === 'battlefield' || previewLand) && !object.attached_to && object.attached_player == null && !attached.length && !object.face_down
+      ? JSON.stringify([rest, attack ? attackLabel(attack) : null, blocking.get(object.handle) ?? null, facts.filter((fact) => fact !== ENTERED && fact !== now)]) : null;
     return {
       id: object.handle,
       ...(stackKey ? { stackKey } : {}),
