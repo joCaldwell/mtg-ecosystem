@@ -94,10 +94,6 @@
   padding: 1.5rem 1.125rem 0;
   background: linear-gradient(#040505, var(--game-horizon-band) 88%);
 }
-/* Rows that would leave the board no room keep one row that scrolls inside
-   the band; the page never does. Its foot unit goes back under the chips as
-   a border, so the scrollbar sits above the edge rather than under it. */
-.seats[data-scroll] { flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain; padding-block-start: 1.125rem; border-block-end: .375rem solid transparent; scrollbar-width: thin; }
 .layout[data-seats] .field { padding-block-start: .25rem; }
 
 .field {

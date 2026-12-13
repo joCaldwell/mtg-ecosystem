@@ -573,7 +573,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
         {/* The last shown seat's colour stays while the felt fades back. */}
         <div className={styles.felt} aria-hidden="true" data-play-felt="" data-seat={board ? '' : undefined}
           style={{ '--game-seat': `var(--game-seat-${matTone.current})` } as CSSProperties} />
-        {seats.length > 0 && <div ref={band} className={styles.seats} role="group" aria-label="Players" data-play-seats="" data-scroll={fit?.seatScroll || undefined}>
+        {seats.length > 0 && <div ref={band} className={styles.seats} role="group" aria-label="Players" data-play-seats="">
           {seats.map(({ seat, shown, readOnly, self, player, handle }, i) => <PlaySeatView key={seat.id} seat={seat}
             width={fit?.seatWidths[i]} cells={fit?.seatCells} rowStart={fit?.seatBreaks[i]} lit={lit === seat.id || selectedSeats.has(seat.id) || Boolean(litSeats?.has(seat.id)) || (!rollAnchor && rollSeat === seat.id)} self={self} shown={shown} readOnly={readOnly} handle={handle}
             // The viewer's chip returns to their own board; another shown board's chip unshows it.

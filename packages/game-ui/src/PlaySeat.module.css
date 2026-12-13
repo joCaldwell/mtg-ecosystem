@@ -315,10 +315,10 @@ button.designation:disabled { cursor: default; }
 .seat[data-form='stack'] .commander, .seat[data-form='stack'] .keywords { display: none; }
 .seat[data-form='stack'] .chips { justify-content: center; }
 .seat[data-form='stack'] .more { position: absolute; z-index: 2; inset-block-start: 0; inset-inline-end: .125rem; inline-size: 1.25rem; block-size: 1.25rem; margin: 0; }
-/* Effect marks sit either side of the shorter total, inside the cell, the
-   first on the side away from the menu (which stays above them). */
+/* Effect marks sit either side of the shorter total, the first on the side
+   away from the menu (which stays above them). */
 .seat[data-form='stack'] .lifeMarks > * {
-  inset-inline-start: calc(50% + min(2rem, 50% - .5625rem) * cos(var(--game-ring-at)));
+  inset-inline-start: calc(50% + 2rem * cos(var(--game-ring-at)));
   inset-block-start: calc(50% + .25rem * sin(var(--game-ring-at)));
 }
 .seat[data-form='stack'] .lifeMarks > :first-child { --game-ring-at: 180deg; }

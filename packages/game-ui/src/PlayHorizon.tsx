@@ -39,8 +39,7 @@ export function PlayHorizon({ band, layoutKey }: { band: RefObject<HTMLElement |
     measure();
     const resize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
     resize?.observe(seats);
-    seats.addEventListener('scroll', measure, { passive: true });
-    return () => { resize?.disconnect(); seats.removeEventListener('scroll', measure); };
+    return () => resize?.disconnect();
   }, [band, layoutKey]);
   // Off screen or in a hidden page the pulse pauses.
   useLayoutEffect(() => {
