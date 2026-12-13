@@ -68,7 +68,7 @@ function Cost({ shape, paid, committed, projected, spell, base, printed, tax }: 
 
 export function PaymentStrip({ name, prompt, cancelLabel, plan, pool, pay, auto, undo, cancel, busy, alert, insufficient, proceed, retry, ...cost }: CostProps & {
   insufficient: boolean;
-  name: string; prompt: string; cancelLabel?: string; plan: readonly Production[]; pool: PlayManaPool | undefined;
+  name: string; prompt: string; cancelLabel: string | null | undefined; plan: readonly Production[]; pool: PlayManaPool | undefined;
   pay: (() => void) | null; auto: (() => void) | null; undo: (() => void) | null;
   cancel: () => void; busy: boolean; alert: string | null; proceed: { label: string; onSelect: () => void } | null;
   /** Reads core's judgement again after a failed read. */

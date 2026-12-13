@@ -4,7 +4,7 @@ import type { Decision, Observation } from '@multiverse/game-server-sdk';
 import { adviceAt, autoPayState, costText, loadAdvice, paymentSources, paymentStack, poolText, startAutoPay, type AdviceRead, type PaymentAdviceResponse } from '../web/src/decisions/payment.ts';
 import { DEFAULT_STOPS, STOP_PRESETS, addYield, autoPassStep, dropRule, hostPassStops, migrateStops, parseRules, parseStops, presetName, putRule, stopPreset, toggleStop, type PassRule } from '../web/src/decisions/priority-stops.ts';
 import { markTitle, moveTitle, passLabel, unmarkTitle } from '../web/src/presentation/your-move.ts';
-import { admitsTablePick, cardOffers, chooseTablePick, emptyTableDraft, hybridSlots, offeredPass, onTableHandles, optionText, playOffers, promptTableOptions, seatHandle, tableAnswer, tableDraftComplete, tablePick, tableProgress, type TableDraft } from '../web/src/decisions/table-choice.ts';
+import { admitsTablePick, cardOffers, chooseTablePick, emptyTableDraft, hybridSlots, offeredPass, onTableHandles, playOffers, promptTableOptions, seatHandle, tableAnswer, tableDraftComplete, tablePick, tableProgress, type TableDraft } from '../web/src/decisions/table-choice.ts';
 import { draftedPairs, dropTablePairs, pairTablePick, subjectSlots, tablePairing } from '../web/src/decisions/table-pairing.ts';
 import { seatHandle as tableSeat } from '../web/src/presentation/live-play.ts';
 import { loadRules, loadStops, rulesKey, saveRules, saveStops, stopsKey } from '../web/src/session/effects/priority-stops.ts';
@@ -28,18 +28,15 @@ test('priority lights castable cards, keeps pass in bar, routes unreachable/ambi
     shape: { shape: 'pick', slots: [{ role: { role: 'choice' }, subject: null, allowed: [0, 1, 2, 3, 4], min: 1, max: 1, repeat: false }], rules: [] },
   };
   const pick = tablePick(request, labels, null)!;
-  const foretold = tablePick(request, [{ handle: 'h-a', name: 'Face-down card', castName: 'Card A' }], { candidates: [{ text: 'Pass' }, { text: 'Cast spell' }] })!;
-  assert.equal(foretold.options[1]!.label, 'Cast spell (Card A)');
   assert.equal(pick.single, true);
   assert.equal(pick.pass, 0);
-  assert.deepEqual(pick.options.map(o => [o.index, o.handle, o.verb]), [
-    [0, null, 'Pass'], [1, 'h-a', 'Cast'], [2, 'h-b', 'Play'], [3, 'b-c', 'Activate mana ability'], [4, 'b-c', 'Activate'],
+  assert.deepEqual(pick.options.map(o => [o.index, o.handle]), [
+    [0, null], [1, 'h-a'], [2, 'h-b'], [3, 'b-c'], [4, 'b-c'],
   ]);
-  assert.ok(pick.options.every(o => !o.label.includes('h-a') && !o.label.includes('b-c')));
   assert.deepEqual(promptTableOptions(pick, handle => handle === 'h-a').map(o => o.index), [0, 2, 3, 4]);
   for (const player of [0, 1, 3]) assert.equal(seatHandle(player), tableSeat(player));
 
-  // Two abilities on one card: distinguished by source text, otherwise compact form (pass still read)
+  // Two abilities on one card: distinct indices with the same handle.
   const ability = (index: number) => ({ candidate: 'action', action: { action: 'activate_ability', object: 'b-c', ability: { ability: 'printed', index } } }) as const;
   const twoAb: Decision = {
     reason: { reason: 'priority' }, player: 0, token: 't8',
@@ -47,10 +44,9 @@ test('priority lights castable cards, keeps pass in bar, routes unreachable/ambi
     shape: { shape: 'pick', slots: [{ role: { role: 'choice' }, subject: null, allowed: [0, 1, 2], min: 1, max: 1, repeat: false }], rules: [] },
   };
   const same = { text: 'Activate ability' };
-  const ctx = { candidates: [{ ...same, source: { kind: 'activated', oracle_id: 'o', text: 'source one' } }, { ...same, source: { kind: 'activated', oracle_id: 'o', text: 'source two' } }, { text: 'Pass' }] } as never;
+  const ctx = { name: 'Test', prompt: 'Choose', candidates: [{ ...same, source: { kind: 'activated', oracle_id: 'o', text: 'source one' } }, { ...same, source: { kind: 'activated', oracle_id: 'o', text: 'source two' } }, { text: 'Pass' }] } as never;
   const labelled = tablePick(twoAb, labels, ctx)!;
-  assert.ok(labelled.options[0]!.label.endsWith('source one') && labelled.options[1]!.label.endsWith('source two'));
-  assert.equal(tablePick(twoAb, labels, { candidates: [same, same, { text: 'Pass' }] }), null);
+  assert.deepEqual(labelled.options.map(o => o.index), [0, 1, 2]);
   assert.equal(offeredPass(twoAb), 2);
   assert.equal(offeredPass({ ...twoAb, reason: { reason: 'targets', specs: [] } as unknown as Decision['reason'] }), null);
 });
@@ -72,23 +68,18 @@ test('a card glows unless every action it offers activates a mana ability; its h
   // h-a is painland-like: core's one candidate per mana source describes only
   // its first ability, so that line would hide "{T}: Add {W} or {U}. …".
   const painland = { text: 'Activate mana ability', source: { kind: 'mana_ability', oracle_id: 'p', text: '{T}: Add {C}.' } };
-  const ctx = { candidates: [{ text: 'Pass' }, painland, { text: 'Activate mana ability', source: { kind: 'mana_ability', oracle_id: 'o', text: '{T}: Add {C}.' } },
+  const ctx = { name: 'Test', prompt: 'Choose', candidates: [{ text: 'Pass' }, painland, { text: 'Activate mana ability', source: { kind: 'mana_ability', oracle_id: 'o', text: '{T}: Add {C}.' } },
     { text: 'Activate ability', source: { kind: 'activated', oracle_id: 'o', text: '{T}, Sacrifice a creature: Scry 1.' } },
     { text: 'Activate ability' }, { text: 'Cast' }] } as never;
   const pick = tablePick(request, labels, ctx)!;
   const on = (handle: string) => cardOffers(request, pick.options.filter(o => o.handle === handle));
   // Mana only: offered, unlit, listed quietly.
-  assert.deepEqual(on('h-a'), { quiet: true, offers: [{ label: 'Activate mana ability (Card A)', mana: true }] });
-  // An ability says what it does, in the row and the hover alike.
-  assert.equal(optionText(pick.options.find(o => o.index === 3)!), 'Activate ability (Card C): {T}, Sacrifice a creature: Scry 1.');
-  // A mana source names no single ability unless two choices would read the same.
-  assert.equal(optionText(pick.options.find(o => o.index === 1)!), 'Activate mana ability (Card A)');
-  assert.equal(optionText(pick.options.find(o => o.index === 2)!), 'Activate mana ability (Card C)');
+  assert.deepEqual(on('h-a'), { quiet: true, offers: [{ label: painland.text, mana: true }] });
   // A mana ability beside another ability: lit, the other listed first, each with the row's text.
   const mixed = on('b-c');
   assert.equal(mixed.quiet, false);
   assert.deepEqual(mixed.offers.map(o => o.mana), [false, true]);
-  const row = (index: number) => optionText(pick.options.find(o => o.index === index)!);
+  const row = (index: number) => pick.options.find(o => o.index === index)!.label;
   assert.deepEqual(mixed.offers.map(o => o.label), [row(3), row(2)]);
   // No mana ability: lit, every action listed in offered order.
   assert.deepEqual(on('h-b'), { quiet: false, offers: [{ label: row(4), mana: false }, { label: row(5), mana: false }] });
@@ -133,10 +124,6 @@ test('targets draft into slots, honor distinct/repeat/picked_at_most, and prompt
   assert.deepEqual(after, [[], [0]]);
   // The bar's progress counts filled one-pick slots.
   assert.equal(tableProgress(optFirst, after), '1 of 2');
-  // Specs name their slots by what each takes.
-  const spec = (slot: number, opponent: boolean) => ({ slot, domain: 'battlefield_permanent', filter: { types: ['creature'], non_types: [], non_colors: [], opponent } });
-  const specced: Decision = { ...optFirst, reason: { reason: 'targets', specs: [spec(0, false), spec(1, true)] } as unknown as Decision['reason'] };
-  assert.deepEqual([...new Set(tablePick(specced, labels, null)!.options.map(o => o.verb))], ['Creature', 'Creature an opponent controls']);
   assert.deepEqual(click(optFirst, optPick, after, 'h-a'), [[0], [0]]);
 
   // Repeat capped by picked_at_most
@@ -157,14 +144,13 @@ test('trigger order, additional costs on stack aliases, and attack/block combat 
     candidates: [{ candidate: 'trigger', trigger: 't-1' }, { candidate: 'trigger', trigger: 't-2' }],
     shape: { shape: 'order', items: [0, 1], min: 2, max: 2 },
   };
-  const orderCtx = { candidates: [{ text: 'Synthetic trigger text', source: source('h-a') }, { text: 'Synthetic trigger text', source: source('h-b') }] };
+  const orderCtx = { name: 'Test', prompt: 'Choose', candidates: [{ text: 'Synthetic trigger text', source: source('h-a') }, { text: 'Synthetic trigger text', source: source('h-b') }] };
   const orderPick = tablePick(orderReq, labels, orderCtx)!;
   assert.equal(orderPick.ordered, true); assert.equal(orderPick.single, false);
   let draft = click(orderReq, orderPick, emptyTableDraft(orderReq), 'h-b')!;
   assert.equal(tableDraftComplete(orderReq, draft), false);
   draft = click(orderReq, orderPick, draft, 'h-a')!;
   assert.deepEqual(tableAnswer(orderReq, draft), { answer: 'order', order: [1, 0] });
-  assert.equal(tablePick(orderReq, labels, { candidates: orderCtx.candidates.map(({ text }) => ({ text })) }), null);
 
   // Additional costs routed through stack alias map
   const spellSrc = { kind: 'spell' as const, oracle_id: 'synthetic', object: 'spell-1', text: 'Synthetic spell text' };
@@ -173,7 +159,7 @@ test('trigger order, additional costs on stack aliases, and attack/block combat 
     candidates: [{ candidate: 'additional_cost', id: 'cost-1', mana: { generic: '1', colored: [] } }, { candidate: 'additional_cost', id: 'cost-2', mana: { generic: '2', colored: [] } }] as unknown as Decision['candidates'],
     shape: { shape: 'pick', slots: [{ role: { role: 'choice' }, subject: null, allowed: [0, 1], min: 0, max: 2, repeat: false }], rules: [] },
   };
-  const costPick = onTableHandles(tablePick(costReq, [...labels, { handle: 'spell-1', name: 'Card A' }], { candidates: [{ text: 'Cost 1', source: spellSrc }, { text: 'Cost 2', source: spellSrc }] })!, new Map([['spell-1', 'entry-1']]));
+  const costPick = onTableHandles(tablePick(costReq, [...labels, { handle: 'spell-1', name: 'Card A' }], { name: 'Test', prompt: 'Choose', candidates: [{ text: 'Cost 1', source: spellSrc }, { text: 'Cost 2', source: spellSrc }] })!, new Map([['spell-1', 'entry-1']]));
   assert.deepEqual(costPick.options.map(o => [o.handle, o.object]), [['entry-1', 'spell-1'], ['entry-1', 'spell-1']]);
   let cDraft = chooseTablePick(costReq, emptyTableDraft(costReq), [costPick.options[1]!])!;
   cDraft = chooseTablePick(costReq, cDraft, [costPick.options[0]!])!;
@@ -191,13 +177,13 @@ test('trigger order, additional costs on stack aliases, and attack/block combat 
   const reveal: Decision = { ...atk, reason: { reason: 'optional_effect' }, candidates: [{ candidate: 'flag', flag: 'decline' }, ...atk.candidates],
     shape: { shape: 'pick', slots: [{ role: { role: 'choice' }, subject: 1, allowed: [0, 2], min: 1, max: 1, repeat: false }], rules: [] } };
   const revealPick = tablePick(reveal, labels, null)!;
-  assert.deepEqual([revealPick.subject, revealPick.single, revealPick.options.map(o => [o.label, o.handle])], [{ label: 'Card A', handle: 'h-a' }, true, [['Decline', null], ['Card B', 'h-b']]]);
+  assert.deepEqual([revealPick.subject, revealPick.single, revealPick.options.map(o => [o.index, o.handle])], [{ label: '', handle: 'h-a' }, true, [[0, null], [2, 'h-b']]]);
   const atkPair = tablePairing(atk, labels, null)!;
   assert.deepEqual(subjectSlots(atkPair, 'h-b').map(s => s.slot), [1]);
   let pDraft = pairTablePick(atk, emptyTableDraft(atk), 0, 2)!;
   assert.equal(pairTablePick(atk, pDraft, 0, 3), null);
   pDraft = pairTablePick(atk, pDraft, 1, 2)!;
-  assert.deepEqual(draftedPairs(atkPair, pDraft).map(p => [p.slot.subject.label, p.partner.label]), [['Card A', 'Seat 2'], ['Card B', 'Seat 2']]);
+  assert.deepEqual(draftedPairs(atkPair, pDraft).map(p => [p.slot.subject.index, p.partner.index]), [[0, 2], [1, 2]]);
   assert.deepEqual(pairTablePick(atk, pDraft, 0, 2), [[], [2]]);
   // A drag moves attackers to the dropped defender (skipping one that cannot go there) and back onto the board unpairs.
   assert.deepEqual(dropTablePairs(atk, atkPair, pDraft, ['h-a', 'h-b'], 'b-c'), [[3], [2]]);

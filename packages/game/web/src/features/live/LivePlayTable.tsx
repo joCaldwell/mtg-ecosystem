@@ -153,7 +153,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const chipNames = useMemo(() => new Map([[model.player.id ?? own, model.player.name], ...(model.opponents ?? []).map((seat) => [seat.id, seat.name] as const)]),
     [model.player, model.opponents, own]);
   const labels = useMemo<Label[]>(() => [
-    ...[...cards.values()].map((card) => ({ handle: card.id, name: card.face.name, castName: card.hiddenFace?.name })),
+    ...[...cards.values()].map((card) => ({ handle: card.id, name: card.face.name })),
     ...[...aliases].flatMap(([object, id]) => { const card = cards.get(id); return card ? [{ handle: object, name: card.face.name }] : []; }),
     ...[...printed.values()].map(({ oracle_id, name }) => ({ oracle_id, name })),
     // A player candidate reads as its seat chip does, not as core words it.
@@ -191,8 +191,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const stackOrder = ordering && orderShown ? {
     cards: orderShown.flatMap((index) => ordering.options.filter((option) => option.index === index).map((option): PlayCard => {
       const source = option.object ? cardAt(option.object) : undefined, from = option.oracle ? printed.get(option.oracle) : undefined;
-      const text = explanation?.candidates?.[option.index]?.text ?? option.label;
-      return { id: `order:${option.index}`, face: { name: `${sourceName(source?.face.name) ?? from?.name ?? 'Trigger'}: trigger`,
+      const text = option.detail || option.label;
+      return { id: `order:${option.index}`, face: { name: option.label,
         image: decisionImage(source, from), typeLine: 'Triggered ability', text },
         onStack: { ability: true, tone: 0, controller: model.player.name, source: option.object, lines: [text] } };
     })),
@@ -851,7 +851,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     const picked = (option: TableOption) => state.picks[option.slot]?.includes(option.index) ?? false;
     const button = (option: TableOption): RowAction => {
       const at = pick.ordered ? state.picks[0]?.indexOf(option.index) ?? -1 : -1;
-      return { id: String(option.index), label: option.label, title: option.detail || undefined, disabled: !current, media: media(option),
+      return { id: String(option.index), label: option.label, title: option.detail !== option.object ? option.detail || undefined : undefined, disabled: !current, media: media(option),
         ...(pick.single ? {} : { pressed: picked(option) }), ...(pick.ordered ? { badge: at < 0 ? null : at + 1 } : {}), onSelect: () => take([option]) };
     };
     const complete = tableDraftComplete(asked, state.picks);
@@ -861,7 +861,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     const hybrid = pick.single ? null : hybridSlots(asked, pick);
     // The bar's Pass answers a priority decision; the row keeps the rest.
     const barPass = passIndex !== null && pick.pass === passIndex;
-    const listed = promptTableOptions(pick, (handle) => reachable.has(handle))
+    const listed = (asked.reason.reason === 'additional_costs' ? pick.options : promptTableOptions(pick, (handle) => reachable.has(handle)))
       .filter((option) => option.index !== pick.pass && !(gridCards.length && option.handle && gridIds.includes(option.handle)));
     const group = (option: TableOption) => explanation.candidates?.[option.index]?.group;
     const members = expanded?.identity === identity ? listed.filter((option) => group(option)?.first === expanded.first) : [];

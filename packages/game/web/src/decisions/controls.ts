@@ -118,8 +118,6 @@ export const emptyDraft: LocalDraft = Object.freeze({ selected: Object.freeze([]
 export interface ObjectLabel {
   readonly handle: string;
   readonly name: string | null;
-  /** The face this viewer may look at when casting from face-down exile (CR 406.3). */
-  readonly castName?: string;
   readonly oracle_id?: never;
 }
 /** A printed card's name from producer metadata, for a decision source the
@@ -199,7 +197,7 @@ export function candidateOption(
   const bearer = label?.trigger_source ? nameOf(label.trigger_source.object) : null;
   const detail = [bearer && bearer !== name ? `on ${bearer}` : null, triggerSaw(label, nameOf), source?.text].filter(Boolean).join(' ');
   return {
-    id: String(index), label: name + ordinal + mana, detail,
+    id: String(index), label: name + ordinal + mana, detail: detail || (c?.candidate === 'object' ? c.object : ''),
     ...(object ? { object } : {}), ...(source ? { oracle: source.oracle_id } : {}),
     ...(c?.candidate === 'color' ? { color: c.color } : {}),
     ...(c?.candidate === 'hybrid_payment' ? { symbol: c.payment === 'pay_two_life' ? 'P' : c.payment === 'pay_two_generic' ? '2' : c.payment } : {}),

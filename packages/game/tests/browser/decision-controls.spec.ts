@@ -11,27 +11,27 @@ test('captured mulligan completes by keyboard with explicit local-only confirmat
   await expect(captured.getByRole('listitem')).toHaveCount(7);
   const confirm = captured.getByRole('button', { name: 'Confirm local draft' });
   await expect(confirm).toBeEnabled();
-  const keep = captured.getByRole('radio', { name: 'Keep hand', exact: true });
+  const keep = captured.getByRole('radio', { name: 'Keep 7', exact: true });
   await captured.getByRole('link', { name: 'Open the captured table' }).focus();
   await page.keyboard.press('Tab');
   await expect(keep).toBeFocused();
   expect(await keep.evaluate(element => getComputedStyle(element).outlineStyle)).not.toBe('none');
   await page.keyboard.press('Space');
   await page.keyboard.press('ArrowDown');
-  await expect(captured.getByRole('radio', { name: 'Take mulligan' })).toBeChecked();
+  await expect(captured.getByRole('radio', { name: 'Mulligan free' })).toBeChecked();
   const card = captured.getByRole('button', { name: 'Inspect Plains', exact: true }).nth(2);
   await card.focus(); await page.keyboard.press('Enter');
   const inspector = page.getByRole('complementary', { name: 'Card inspector' });
   await expect(inspector.getByRole('heading', { name: 'Plains', exact: true })).toBeFocused();
-  await expect(captured.getByRole('radio', { name: 'Take mulligan' })).toBeChecked();
+  await expect(captured.getByRole('radio', { name: 'Mulligan free' })).toBeChecked();
   await expect(confirm).toBeEnabled();
   await page.screenshot({ path: testInfo.outputPath('gallery-inspecting-draft.png'), fullPage: true });
   // Collapsing the source hand must not strand focus when inspection closes.
   await captured.getByText('Captured hand · 7 objects', { exact: true }).click();
   await inspector.getByRole('button', { name: 'Close', exact: true }).click();
   await expect(card).toBeFocused();
-  await expect(captured.getByRole('radio', { name: 'Take mulligan' })).toBeChecked();
-  await captured.getByRole('radio', { name: 'Take mulligan' }).focus();
+  await expect(captured.getByRole('radio', { name: 'Mulligan free' })).toBeChecked();
+  await captured.getByRole('radio', { name: 'Mulligan free' }).focus();
   await page.keyboard.press('Tab');
   await expect(confirm).toBeFocused();
   await page.keyboard.press('Enter');
@@ -43,7 +43,7 @@ test('captured mulligan completes by keyboard with explicit local-only confirmat
 });
 test('remote-shaped identity and candidate updates announce, discard intent and preserve stable focus', async ({ page }) => {
   await page.goto('/fixtures/decisions');
-  const form = page.getByRole('group', { name: 'discard' });
+  const form = page.getByRole('group', { name: 'Discard' });
   const first = form.getByRole('checkbox', { name: 'Same label Handle lab-a', exact: true });
   const second = form.getByRole('checkbox', { name: 'Same label Handle lab-b', exact: true });
   await first.check(); await second.check(); await second.focus();
@@ -62,9 +62,9 @@ test('fixture route refresh makes no API request and stores no secrets or intent
   page.on('request', request => requests.push(request));
   const response = await page.goto('/fixtures/decisions');
   expect(response?.headers()['content-security-policy']).toContain("form-action 'none'");
-  await page.getByRole('region', { name: 'Captured foundation choice' }).getByRole('radio', { name: 'Keep hand', exact: true }).check();
+  await page.getByRole('region', { name: 'Captured foundation choice' }).getByRole('radio', { name: 'Keep 7', exact: true }).check();
   await page.reload();
-  await expect(page.getByRole('region', { name: 'Captured foundation choice' }).getByRole('radio', { name: 'Keep hand', exact: true })).not.toBeChecked();
+  await expect(page.getByRole('region', { name: 'Captured foundation choice' }).getByRole('radio', { name: 'Keep 7', exact: true })).not.toBeChecked();
   expect(requests.every(request => (new URL(request.url()).origin === new URL(page.url()).origin && !/\/(v1|presentation)\/|client-config/.test(request.url())))).toBe(true);
   expect(await page.evaluate(async () => ({ local: localStorage.length, session: sessionStorage.length, databases: (await indexedDB.databases()).length, workers: (await navigator.serviceWorker.getRegistrations()).length, cache: (await caches.keys()).length, cookies: document.cookie }))).toEqual({ local: 0, session: 0, databases: 0, workers: 0, cache: 0, cookies: '' });
 });

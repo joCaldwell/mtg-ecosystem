@@ -1,12 +1,12 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { decodeHandles, type PlayCard, type PlayStackDot } from '@multiverse/game-ui';
-import type { Decision } from '@multiverse/game-server-sdk';
+import type { DecisionRequest } from '../../decisions/controls.ts';
 import type { TrailStep } from '../../session/read-state.ts';
 import { beatLength, beatPhases, decisionBudget, stackDots, stepBeats, withArrivals, type BeatLanding, type BeatSpeed, type StackBeat } from '../../presentation/live-beats.ts';
 import { seatHandle, type View } from '../../presentation/live-play.ts';
 import styles from './StackBeats.module.css';
 
-type Counter = Extract<Decision['reason'], { reason: 'counter_removal_cost' }>['counter'];
+type Counter = Extract<DecisionRequest['reason'], { reason: 'counter_removal_cost' }>['counter'];
 function counterName(counter: Counter): string {
   switch (counter.counter) {
     case 'plus_one_plus_one': return '+1/+1';
