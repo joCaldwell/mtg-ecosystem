@@ -9,7 +9,7 @@ test.use({ trace: 'off', screenshot: 'off', video: 'off' });
 const catalog = JSON.parse(readFileSync(new URL('../../../game-engine/tests/fixtures/expected-match-ir.json', import.meta.url), 'utf8'));
 const deck = { commanders: [catalog.definitions[0].oracle_id], cards: [{ oracle_id: catalog.definitions[0].oracle_id, count: 99 }] };
 const identity = { protocol_version: 2, match_id: opening.resume.match_id, engine_build_id: opening.resume.engine_build_id, server_build_id: opening.resume.server_build_id, catalog_sha256: opening.resume.catalog_sha256 };
-async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produce' | 'board' | 'land' | 'number' | 'priority' | 'trigger' | 'glow' | 'attack' | 'block' | 'search' | 'type', options: { step?: string; aimed?: boolean; late?: boolean; floating?: boolean; equivalent?: boolean; refuse?: boolean; unchecked?: boolean } = {}) {
+async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produce' | 'board' | 'land' | 'number' | 'priority' | 'trigger' | 'glow' | 'attack' | 'block' | 'search' | 'type', options: { step?: string; aimed?: boolean; late?: boolean; floating?: boolean; equivalent?: boolean; refuse?: boolean; unchecked?: boolean; held?: boolean } = {}) {
   let read = structuredClone(opening.resume) as SeatResume;
   if (read.state.status !== 'available') throw Error('fixture');
   const hand = read.state.observation.view.objects.filter(object => object.zone.zone === 'hand' && object.owner === 0);
@@ -177,22 +177,36 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
   });
   await page.goto('/join');
   await page.getByLabel('Single-seat bootstrap file').setInputFiles({ name: 'synthetic-seat.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ ...identity, bootstrap_version: 1, server_origin: 'http://127.0.0.1:18741', viewer: 0, capability: 'a'.repeat(64) })) });
-  await expect(page.getByRole('heading', { name: 'Connected, Seat 1', exact: true })).toBeVisible();
+  // `held`: the command journal is held, so the seat is not yet connected.
+  if (!options.held) await expect(page.getByRole('heading', { name: 'Connected, Seat 1', exact: true })).toBeVisible();
   await page.getByRole('link', { name: 'Open live table' }).click();
   await expect(page.getByRole('region', { name: 'Live table', exact: true })).toBeVisible();
   return { commands, payments, advised, release, passed, handle: hand[0]!.handle, names: hand.map(object => object.handle) };
 }
 
-test('the opening hand after a mulligan fits one bar, its count in the progress slot, at 1280 and 375 px', async ({ page }) => {
-  await host(page, 'opening');
+test('the opening hand after the setup row keeps its prompt clear of Mulligan, its count in the progress slot, at 1280 and 375 px', async ({ page }) => {
+  // The command journal opens only when released: the setup row shows before the opening hand's draft is ready.
+  await page.addInitScript(() => {
+    const open = IDBFactory.prototype.open, held: (() => void)[] = [];
+    Object.assign(window, { releaseJournal: () => held.splice(0).forEach((go) => go()) });
+    IDBFactory.prototype.open = function (name, ...rest) {
+      const request = open.call(this, name, ...rest);
+      let hold = name === 'multiverse-command-journal';
+      request.addEventListener('success', (event) => { if (hold) { event.stopImmediatePropagation(); held.push(() => { hold = false; request.dispatchEvent(new Event('success')); }); } });
+      return request;
+    };
+  });
+  await host(page, 'opening', { held: true });
+  await expect(page.getByRole('region', { name: 'Opening hands', exact: true })).toBeVisible();
+  await page.evaluate(() => (window as unknown as { releaseJournal: () => void }).releaseJournal());
   const bar = page.getByRole('region', { name: 'Opening hand', exact: true });
   for (const width of [1280, 375]) {
     await page.setViewportSize({ width, height: 800 });
     await expect(bar.getByRole('img', { name: '1 mulligan' })).toBeVisible();
     await expect(bar.getByRole('button', { name: 'Choices' })).toHaveCount(0);
     await expect.poll(async () => {
-      const [box, keep] = [await bar.boundingBox(), await bar.getByRole('button', { name: /Keep/ }).boundingBox()];
-      return keep!.x >= box!.x && keep!.x + keep!.width <= box!.x + box!.width;
+      const [prompt, mulligan] = [await bar.getByText('Keep this hand?').boundingBox(), await bar.getByRole('button', { name: /Mulligan/ }).boundingBox()];
+      return prompt!.x + prompt!.width <= mulligan!.x || prompt!.y + prompt!.height <= mulligan!.y;
     }).toBe(true);
   }
 });
