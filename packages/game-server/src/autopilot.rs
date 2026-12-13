@@ -313,6 +313,21 @@ fn pay(
                 (None, Some(_)) => pool.spend(cost)?,
             };
             paying.spent = source.is_none();
+            // A source's own cost may take floating mana: what is left of
+            // it is all the run still keeps.
+            let (unrestricted, restricted) = match &spend {
+                PayAnswer::Spend { unrestricted } => (unrestricted.clone(), vec![]),
+                PayAnswer::SpendRestricted {
+                    unrestricted,
+                    restricted,
+                } => (unrestricted.clone(), restricted.clone()),
+                _ => Default::default(),
+            };
+            let spent = ManaPool {
+                unrestricted,
+                restricted,
+            };
+            paying.kept = paying.kept.since(&spent);
             return Some(Answer::Pay { pay: spend });
         }
         PayStep::Produce { .. } if covered => return Some(Answer::Pay { pay: finish }),
