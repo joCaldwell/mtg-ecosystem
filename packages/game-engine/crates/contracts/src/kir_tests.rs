@@ -161,9 +161,8 @@ ex|{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"count","set":{"set
 ua|{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"count","set":{"set":"matching","zone":{"zone":"library","of":$YS},"filter":[]}}}}
 ua|{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"count","set":{"set":"matching","zone":{"zone":"exile"},"filter":$C}}}}
 ok|{"do":{"verb":"move","what":$BC,"to":{"to":"exile"}}}
-ok|{"do":{"verb":"destroy","what":{"set":"matching","zone":{"zone":"battlefield"},"filter":[{"atom":"not_type","kind":"land"}]},"regeneration_forbidden":true}}
+ex|{"do":{"verb":"destroy","what":$BC,"regeneration_forbidden":true}}
 ok|{"do":{"verb":"destroy","what":{"set":"matching","zone":{"zone":"battlefield"},"filter":[{"atom":"controlled_by","player":$YS}]}}}
-ua|{"do":{"verb":"destroy","what":$BC,"regeneration_forbidden":true}}
 ua|{"do":{"verb":"move","what":$BC,"to":{"to":"owner_library_top"}}}
 ua|{"do":{"verb":"move","what":{"set":"matching","zone":{"zone":"graveyards"},"filter":[{"atom":"tapped"}]},"to":{"to":"exile"}}}
 ua|{"do":{"verb":"destroy","what":{"set":"matching","zone":{"zone":"battlefield"},"filter":[{"atom":"blocking"}]}}}
