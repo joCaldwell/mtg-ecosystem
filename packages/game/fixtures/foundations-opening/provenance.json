@@ -1,7 +1,7 @@
 {
   "fixture_version": 1,
-  "native_source": "960eb8614a8f5b08243a1d4b73a37783b9584bcf",
-  "sdk_source": "960eb8614a8f5b08243a1d4b73a37783b9584bcf",
+  "native_source": "f316a8c78ba7ab3a971664930b834266c5b87bda",
+  "sdk_source": "f316a8c78ba7ab3a971664930b834266c5b87bda",
   "producer_path": "packages/game-server/tools/client-artifacts.ts",
   "producer_sha256": "d46a8ed20c51a3c8d0d731ac12cd8ec7a68e58f5e8b5a5ed6f0dde1986c1d010",
   "catalog_sha256": "c16200672cc44349ef149ba72fcafb298c5a1a53144019606d588719af8fb474",
@@ -10,7 +10,7 @@
   "files": [
     {
       "path": "opening-seat0.json",
-      "sha256": "ee9a5f0ef70bd301da9623e42ce4390607d23c1f0d2f13b481dfdbad6032afd6"
+      "sha256": "d646e1bdb270fe6ef41d28c1730c3a8903459176dd6ab8b6684ca17c03938026"
     },
     {
       "path": "presentation.json",
