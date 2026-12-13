@@ -1,6 +1,6 @@
 //! Departed trigger objects: self/aura dies-return to hand & battlefield (stolen, opponent, token,
 //! commander, owner concedes), LKI counter read after bounce, persist/undying/Unholy Indenture, and
-//! cards moved into or out of a graveyard off the battlefield.
+//! cards moved into or out of a graveyard.
 //! CR 110.2a, 111.8, 122.6, 400.7e, 603.2, 603.4, 603.6c, 603.10a, 608.2h, 702.79a, 702.93a, 800.4a, 903.9a.
 use super::*;
 use mtg_witness::{check, exec, record, run_cases, setup};
@@ -63,6 +63,17 @@ fn dead_creatures_return_to_hand_or_battlefield_and_read_lki() {
             "0H Fool's Demise; 0H Lightning Bolt; 0B Island*5; 0B Mountain; 1B Grizzly Bears; libs Island*6",
             "play 0 t=8 pay=2,3,4,5,6 check; play 1 t=8 pay=7 prio; settle_order",
             "zone 8=B; ctrl 8=0; tap 8=n",
+        ),
+        (
+            "the opponent's graveyard receives their stolen Bears and a token, only the card counts",
+            &[
+                record!("11a28f60-2456-4ed5-b1cc-03c395f55e59"), // Vulturous Zombie
+                record!("68418069-f615-40ef-ae0d-764192acae00"), // Krenko, Mob Boss
+                record!("e4bcd4ea-e7cd-4471-8f3b-18bb51d3d70c"), // Pyroclasm
+            ],
+            "0B Vulturous Zombie; 1>0B Grizzly Bears; 1B Krenko, Mob Boss; 0H Pyroclasm; 0B Mountain*2; libs Island*6",
+            "pass; use 2; settle; chk tok 1=1; play 3 pay=4,5 prio; pass 4; req; chk stack=1; restore; settle",
+            "zone 1=G1; tok 1=0; ctr 0:+1=1",
         ),
         (
             "milled creature cards each trigger the put-into-a-graveyard move",
