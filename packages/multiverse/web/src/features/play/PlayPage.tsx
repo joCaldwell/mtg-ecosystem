@@ -5,7 +5,7 @@ import { type GameServersView } from "../../api/client.ts";
 import { useGameServers } from "../../api/useGameServers.ts";
 import { href, navigate } from "../../app/routes.ts";
 import { cancelDeckImagePrefetch, prefetchDeckImages } from "../../app/deck-image-cache.ts";
-import { gameBrowserHost, preloadLiveGamePage } from "../../app/game-host.ts";
+import { gameBrowserHost, preloadLiveGameModule } from "../../app/game-host.ts";
 import { DeckThumbnail } from "../../mtg/index.ts";
 import { ButtonLink, Dot, EmptyState, ErrorLine, Loading, Page, PageHeader, Icon, Segmented, Select, useLocalStorage, type SelectOption } from "../../ui/index.ts";
 import { OpenGame, openGame } from "./GameLaunch.tsx";
@@ -78,10 +78,10 @@ export function PlayPage({ deckId, server }: { deckId?: number; server?: string 
       cancelIdleCallback?: (id: number) => void;
     };
     if (typeof w.requestIdleCallback === "function") {
-      const id = w.requestIdleCallback(() => { void preloadLiveGamePage(); }, { timeout: 500 });
+      const id = w.requestIdleCallback(() => { void preloadLiveGameModule(); }, { timeout: 500 });
       return () => w.cancelIdleCallback?.(id);
     }
-    const timer = setTimeout(() => { void preloadLiveGamePage(); }, 150);
+    const timer = setTimeout(() => { void preloadLiveGameModule(); }, 150);
     return () => clearTimeout(timer);
   }, [decks.loading, servers.loading]);
   return <Page width="lg" header={<PageHeader hideTitle title="New game" />}>
@@ -107,7 +107,7 @@ export function PlayPage({ deckId, server }: { deckId?: number; server?: string 
             <span className={styles.summary}>You and 3 automated opponents</span>
             <Lobby deckId={deckId} decks={decks.data} gallery={view === "gallery"} host={runOn} onConflict={games.reload}
               onLaunching={on => {
-                if (on) void preloadLiveGamePage();
+                if (on) void preloadLiveGameModule();
                 setLaunching(on && host ? host.value : null);
               }}
               onDeck={id => navigate({ page: "play", deckId: id, ...(server ? { server } : {}) })} />

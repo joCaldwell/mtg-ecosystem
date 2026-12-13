@@ -41,14 +41,63 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
   const thinkTime = options.human_think_time_ms ?? 30 * 60_000;
   const lifetime = options.game_lifetime_ms ?? 8 * 60 * 60_000;
   const interval = options.supervision_interval_ms ?? 5_000;
-  for (const n of [timeout, thinkTime, lifetime, interval]) if (!Number.isSafeInteger(n) || n < 1) throw new Error("Invalid game coordinator limits");
+  const speculativeTtl = options.speculative_ttl_ms ?? 90_000;
+  for (const n of [timeout, thinkTime, lifetime, interval, speculativeTtl]) if (!Number.isSafeInteger(n) || n < 1) throw new Error("Invalid game coordinator limits");
   // Admission slots per adapter: an unresponsive server only exhausts its own.
   const admissionCalls = new Map<NativeGameAdapter, number>();
   // Bounded site admission cache keyed on exact deck content + server identity
   // (never deck IDs), expired per server on hello/reconnect/disconnect.
   const MAX_ADMISSION_SERVERS = 64, MAX_ADMISSION_ENTRIES = 64;
   const admissionCache = new Map<string, Map<string, { adapter: NativeGameAdapter; decks: GameCards[] }>>();
-  options.servers?.onServerChange(server => { admissionCache.delete(server); });
+  // Bounded in-memory speculative matches (strictly <=1 per owner, <=32 site-wide).
+  // Never written to SQLite, never exposed on any GET/list/seat/proxy route, and
+  // expired strictly before the self-hosted bridge's 150 s host safety TTL.
+  const MAX_SPECULATIVE_OWNERS = 32;
+  interface SpeculativeEntry {
+    userId: number;
+    inputHash: string;
+    deckKey: string;
+    server: string | undefined;
+    adapter: NativeGameAdapter;
+    record: GameRecord;
+    controller: AbortController;
+    timer: ReturnType<typeof setTimeout>;
+    expiresAt: number;
+    state: "preparing" | "ready" | "dead";
+    hostStarted: boolean;
+    status?: NativeGameStatus;
+    opening?: GameOpening;
+    readyPromise: Promise<boolean>;
+    evictPromise?: Promise<void>;
+  }
+  const speculativeByOwner = new Map<number, SpeculativeEntry>();
+  const isSpeculativeDead = (entry: SpeculativeEntry) => entry.state === "dead";
+  const deckKeyOf = (decks: readonly SeatDeck[]) => hash([decks[0]!.sha256, decks.slice(1).map(d => "precon" in d ? ["precon", d.precon] : ["deck", d.deck_id, d.revision, d.sha256])]);
+  const seatsInputHash = (seats: readonly SeatChoice[], server: string | undefined) => server ? hash([seats, server]) : hash([seats]);
+  function stopSpeculativeHost(entry: SpeculativeEntry): Promise<void> {
+    if (!entry.hostStarted || adapterFor(entry.record) !== entry.adapter) return Promise.resolve();
+    const target: GameStopTarget = { id: entry.record.id, identity: entry.record.identity, ...(entry.record.server ? { server: entry.record.server } : {}) };
+    return call(signal => entry.adapter.stop(target, "owner_deleted", signal), timeout).catch(() => {});
+  }
+  function evictSpeculative(entry: SpeculativeEntry): Promise<void> {
+    if (entry.evictPromise) return entry.evictPromise;
+    entry.state = "dead";
+    clearTimeout(entry.timer);
+    if (speculativeByOwner.get(entry.userId) === entry) speculativeByOwner.delete(entry.userId);
+    entry.controller.abort();
+    entry.evictPromise = stopSpeculativeHost(entry);
+    return entry.evictPromise;
+  }
+  function evictOwnerSpeculative(userId: number): Promise<void> {
+    const existing = speculativeByOwner.get(userId);
+    return existing ? evictSpeculative(existing) : Promise.resolve();
+  }
+  function evictServerSpeculative(server: string): void {
+    for (const entry of [...speculativeByOwner.values()]) {
+      if (entry.server === server) void evictSpeculative(entry);
+    }
+  }
+  options.servers?.onServerChange(server => { admissionCache.delete(server); evictServerSpeculative(server); });
   let closed = false, timer: ReturnType<typeof setInterval> | undefined, ticking: Promise<void> | undefined;
   const inflight = new Map<string, Promise<GameRecord>>();
   const owned = new Map<string, GameRecord>();
@@ -195,16 +244,142 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
       if (left > 0) admissionCalls.set(native, left); else admissionCalls.delete(native);
     }
   }
+  function startSpeculation(
+    actor: Actor,
+    seats: readonly SeatChoice[],
+    server: string | undefined,
+    latest: [GameDeck, ...SeatDeck[]],
+    identity: GameIdentity,
+    played: GameCards[],
+  ): void {
+    // Fairness gate (fail-closed): speculate only when every opponent seat is
+    // explicitly marked as a bot. Any missing or non-bot seat turns it off.
+    if (seats.length !== 4 || seats.slice(1).some(seat => seat.controller !== "bot")) {
+      void evictOwnerSpeculative(actor.user_id);
+      return;
+    }
+    const native = adapterFor({ server });
+    if (closed || !native?.lifecycle_qualified || !browserQualified({ server }, native)
+      || !sameIdentity(identity, native.identity) || (!native.ensureWithStatus && !native.proxy)) {
+      void evictOwnerSpeculative(actor.user_id);
+      return;
+    }
+    const inputHash = seatsInputHash(seats, server);
+    const deckKey = deckKeyOf(latest);
+    const existing = speculativeByOwner.get(actor.user_id);
+    if (existing && existing.state !== "dead" && existing.inputHash === inputHash && existing.deckKey === deckKey
+      && existing.adapter === native && sameIdentity(existing.record.identity, identity) && now() < existing.expiresAt) {
+      speculativeByOwner.delete(actor.user_id);
+      speculativeByOwner.set(actor.user_id, existing);
+      return;
+    }
+    const prevEvict = existing ? evictSpeculative(existing) : undefined;
+    if (speculativeByOwner.size >= MAX_SPECULATIVE_OWNERS) {
+      const oldest = speculativeByOwner.keys().next().value;
+      if (oldest !== undefined) void evictOwnerSpeculative(oldest);
+    }
+    const bots = latest.slice(1).map((deck, i) => "precon" in deck ? { precon: deck.precon, cards: played[i + 1]!, sha256: hash(played[i + 1]) } : deck) as GameRecord["bots"];
+    const created = now();
+    const record: GameRecord = {
+      id: randomBytes(16).toString("hex"),
+      deck: latest[0],
+      bots,
+      identity,
+      state: "provisioning",
+      pause: null,
+      outcome: null,
+      created_at: created,
+      updated_at: created,
+      human_waiting_since: null,
+      consumers_stopped: false,
+      ...(server ? { server } : {}),
+    };
+    const controller = new AbortController();
+    const expiresAt = created + speculativeTtl;
+    const entry: SpeculativeEntry = {
+      userId: actor.user_id,
+      inputHash,
+      deckKey,
+      server,
+      adapter: native,
+      record,
+      controller,
+      timer: setTimeout(() => { if (speculativeByOwner.get(actor.user_id) === entry) void evictSpeculative(entry); }, speculativeTtl),
+      expiresAt,
+      state: "preparing",
+      hostStarted: false,
+      readyPromise: Promise.resolve(false),
+    };
+    entry.timer.unref?.();
+    speculativeByOwner.set(actor.user_id, entry);
+    entry.readyPromise = (async (): Promise<boolean> => {
+      try {
+        if (prevEvict && !native.claim) await prevEvict;
+        if (entry.state === "dead" || closed || controller.signal.aborted || now() >= entry.expiresAt) return false;
+        if (adapterFor(record) !== native || !browserQualified(record, native) || !sameIdentity(record.identity, native.identity)) return false;
+        entry.hostStarted = true;
+        let status: NativeGameStatus;
+        let bundledOpening: GameOpening | undefined;
+        if (native.ensureWithStatus) {
+          const ensured = await call(signal => native.ensureWithStatus!(structuredClone(record), { opening: true, speculative: true }, signal), timeout, undefined, controller.signal);
+          status = ensured.status;
+          bundledOpening = ensured.opening;
+        } else {
+          await call(signal => native.ensure(structuredClone(record), signal), timeout, undefined, controller.signal);
+          status = await call(signal => native.status(structuredClone(record), signal), timeout, undefined, controller.signal);
+          if (native.proxy) {
+            const collected = await call(signal => collectOpening(native, structuredClone(record), signal), timeout, undefined, controller.signal).catch(() => undefined);
+            if (collected?.opening) bundledOpening = { bootstrap_file: collected.bootstrap_file, ...collected.opening };
+          }
+        }
+        if (isSpeculativeDead(entry) || closed || controller.signal.aborted || now() >= entry.expiresAt || speculativeByOwner.get(actor.user_id) !== entry) {
+          void stopSpeculativeHost(entry);
+          return false;
+        }
+        const validStatus = statusValid(status, !!record.server);
+        if (!validStatus || !sameIdentity(record.identity, status.identity) || status.outcome !== null || status.human_clock_expired || status.consumers.some(v => v !== "running")) {
+          void evictSpeculative(entry);
+          return false;
+        }
+        record.catalog_sha256 = status.catalog_sha256;
+        const verifiedOpening = validateOpening(native, record, bundledOpening);
+        if (!verifiedOpening) {
+          void evictSpeculative(entry);
+          return false;
+        }
+        if (isSpeculativeDead(entry) || closed || speculativeByOwner.get(actor.user_id) !== entry || adapterFor(record) !== native) {
+          void stopSpeculativeHost(entry);
+          return false;
+        }
+        entry.status = status;
+        entry.opening = verifiedOpening;
+        entry.state = "ready";
+        return true;
+      } catch {
+        if (speculativeByOwner.get(actor.user_id) === entry) void evictSpeculative(entry);
+        else if (entry.hostStarted) void stopSpeculativeHost(entry);
+        return false;
+      }
+    })();
+  }
   async function admission(actor: Actor, seats: readonly SeatChoice[], server?: string, signal?: AbortSignal): Promise<GameAdmission> {
-    const decks = await sql(() => transaction( () => { owns(actor, server); return seatDecks(actor, seats); }));
-    if ("state" in decks) return decks;
+    const decks = await sql(() => transaction(() => { owns(actor, server); return seatDecks(actor, seats); }));
+    if ("state" in decks) { void evictOwnerSpeculative(actor.user_id); return decks; }
     if (signal?.aborted) return unavailable("native_unavailable");
     const result = await check(decks, server, true, false, signal);
     if (signal?.aborted) return result.admission;
-    return sql(() => {
+    const final = await sql(() => {
       const latest = seatDecks(actor, seats);
-      return "state" in latest ? latest : result.admission;
+      if ("state" in latest) return { admission: latest as GameAdmission, latest: null, open: true };
+      const open = !!openGame((db.prepare("SELECT record_json FROM game_launches WHERE user_id=?").all(actor.user_id) as { record_json: string }[]).map(r => JSON.parse(r.record_json) as GameRecord));
+      return { admission: result.admission, latest, open };
     });
+    if (final.latest && !final.open && final.admission.state === "supported" && final.admission.launch_ready && result.decks) {
+      startSpeculation(actor, seats, server, final.latest, final.admission.identity, result.decks);
+    } else {
+      void evictOwnerSpeculative(actor.user_id);
+    }
+    return final.admission;
   }
   /** Only the owner hosts on a server; anyone else sees 404. */
   const owns = (actor: Actor, server: string | undefined) => { if (server !== undefined) ports.servers.requireOwned(actor, server); };
@@ -296,7 +471,10 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
       // so read it before their exit looks like a consumer failure.
       if (status.human_clock_expired) { await pause(native, record, "human_timeout"); return record; }
       if (status.consumers.some(v => v !== "running")) { await pause(native, record, "consumer_failed"); return record; }
-      if (!record.server) record.human_waiting_since = status.human_waiting_since;
+      if (!record.server) {
+        if (record.host_waiting_since === undefined) record.human_waiting_since = status.human_waiting_since;
+        else if (status.human_waiting_since !== record.host_waiting_since) { delete record.host_waiting_since; record.human_waiting_since = status.human_waiting_since; }
+      }
       else if (status.human_waiting_since === null) { record.human_waiting_since = null; record.host_waiting_since = null; }
       else if (status.human_waiting_since !== record.host_waiting_since) { record.host_waiting_since = status.human_waiting_since; record.human_waiting_since = now(); }
       if (record.human_waiting_since !== null && now() - Math.max(record.human_waiting_since, record.resumed_at ?? 0) >= thinkTime) { await pause(native, record, "human_timeout"); return record; }
@@ -372,49 +550,175 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
     if (closed) return { admission: unavailable("native_unavailable") };
     if (typeof requestId !== "string" || !/^[A-Za-z0-9_-]{16,128}$/.test(requestId)) throw new ServiceError("Use a stable launch request ID (16–128 letters, numbers, _ or -)");
     if (server !== undefined && (typeof server !== "string" || !/^[a-f0-9]{32}$/.test(server))) throw new ServiceError("That server is no longer connected to your account.", 404);
-    const inputHash = server ? hash([seats, server]) : hash([seats]);
+    const inputHash = seatsInputHash(seats, server);
     const previous = await sql(() => {
       authorize(actor);
       const row = db.prepare("SELECT record_json,input_hash FROM game_launches WHERE user_id=? AND request_id=?").get(actor.user_id, requestId) as { record_json: string; input_hash: string } | undefined;
       if (row && row.input_hash !== inputHash) throw new ServiceError("This start request was already used for another deck. Reload the page and try again.", 409);
       return row ? JSON.parse(row.record_json) as GameRecord : null;
     });
-    if (previous) return resume(actor, previous.id);
-    const decks = await sql(() => transaction( () => { owns(actor, server); return seatDecks(actor, seats); }));
-    if ("state" in decks) return { admission: decks };
+    if (previous) { void evictOwnerSpeculative(actor.user_id); return resume(actor, previous.id); }
+    const decks = await sql(() => transaction(() => { owns(actor, server); return seatDecks(actor, seats); }));
+    if ("state" in decks) { void evictOwnerSpeculative(actor.user_id); return { admission: decks }; }
     const { admission: admitted, decks: played } = await check(decks, server, true, true);
+    const hostBeforeSql = adapterFor({ server });
+    const expectedDeckKey = deckKeyOf(decks);
+    let candidate = speculativeByOwner.get(actor.user_id);
+    const candidateMatches = Boolean(
+      candidate && candidate.state !== "dead" && now() < candidate.expiresAt
+      && admitted.state === "supported" && admitted.launch_ready
+      && candidate.inputHash === inputHash && candidate.deckKey === expectedDeckKey
+      && candidate.server === server && candidate.adapter === hostBeforeSql
+      && hostBeforeSql && sameIdentity(candidate.record.identity, admitted.identity),
+    );
+    if (candidate && !candidateMatches) {
+      void evictOwnerSpeculative(actor.user_id);
+      candidate = undefined;
+    } else if (candidate && candidate.state === "preparing") {
+      await candidate.readyPromise;
+    }
     // Recheck owner/revision even if native reported unavailable/unsupported.
-    const captured = await sql(() => transaction( () => {
-      owns(actor, server);
-      const latest = seatDecks(actor, seats);
-      if ("state" in latest) return latest;
-      if (admitted.state !== "supported" || !admitted.launch_ready || !played) return null;
-      const existing = db.prepare("SELECT record_json,input_hash FROM game_launches WHERE user_id=? AND request_id=?").get(actor.user_id, requestId) as { record_json: string; input_hash: string } | undefined;
-      if (existing) {
-        if (existing.input_hash !== inputHash) throw new ServiceError("This start request was already used for another deck. Reload the page and try again.", 409);
-        return JSON.parse(existing.record_json) as GameRecord;
+    type CapturedLaunch =
+      | Stale
+      | { kind: "existing"; record: GameRecord }
+      | { kind: "fresh"; record: GameRecord }
+      | { kind: "claimed"; record: GameRecord; opening: GameOpening; adapter: NativeGameAdapter }
+      | null;
+    let captured: CapturedLaunch;
+    try {
+      captured = await sql(() => transaction((): CapturedLaunch => {
+        owns(actor, server);
+        const latest = seatDecks(actor, seats);
+        if ("state" in latest) return latest;
+        if (admitted.state !== "supported" || !admitted.launch_ready || !played) return null;
+        const existing = db.prepare("SELECT record_json,input_hash FROM game_launches WHERE user_id=? AND request_id=?").get(actor.user_id, requestId) as { record_json: string; input_hash: string } | undefined;
+        if (existing) {
+          if (existing.input_hash !== inputHash) throw new ServiceError("This start request was already used for another deck. Reload the page and try again.", 409);
+          return { kind: "existing", record: JSON.parse(existing.record_json) as GameRecord };
+        }
+        // A reconnect can replace the admitted host while SQL was queued.
+        const host = adapterFor({ server });
+        if (server && (!host || !browserQualified({ server }, host) || !sameIdentity(admitted.identity, host.identity))) {
+          admitted.launch_ready = false;
+          return null;
+        }
+        // No more than one live or uncertain match per owner. A failed create
+        // must be reconciled with its exact key, never replaced by a new match.
+        const busy = openGame((db.prepare("SELECT record_json FROM game_launches WHERE user_id=?").all(actor.user_id) as { record_json: string }[]).map(r => JSON.parse(r.record_json) as GameRecord));
+        if (busy) throw new ServiceError("You already have a game in progress. Resume or end it first.", 409);
+        const claimedSpec = candidate
+          && speculativeByOwner.get(actor.user_id) === candidate
+          && candidate.state === "ready"
+          && now() < candidate.expiresAt
+          && candidate.inputHash === inputHash
+          && candidate.deckKey === deckKeyOf(latest)
+          && candidate.server === server
+          && candidate.adapter === host
+          && host && browserQualified({ server }, host)
+          && sameIdentity(candidate.record.identity, host.identity)
+          && sameIdentity(candidate.record.identity, admitted.identity)
+          && candidate.status && candidate.opening
+          ? candidate : null;
+        if (claimedSpec) {
+          // Start clocks at claim time so pre-Start dwell never eats into
+          // game lifetime or human think time.
+          const claimTime = now();
+          const status = claimedSpec.status!;
+          const record: GameRecord = {
+            id: claimedSpec.record.id,
+            deck: latest[0],
+            bots: claimedSpec.record.bots,
+            identity: claimedSpec.record.identity,
+            ...(claimedSpec.record.catalog_sha256 ? { catalog_sha256: claimedSpec.record.catalog_sha256 } : {}),
+            state: "active",
+            pause: null,
+            outcome: null,
+            created_at: claimTime,
+            updated_at: claimTime,
+            human_waiting_since: status.human_waiting_since !== null ? claimTime : null,
+            host_waiting_since: status.human_waiting_since,
+            consumers_stopped: false,
+            ...(server ? { server } : {}),
+          };
+          db.prepare("INSERT INTO game_launches(id,user_id,request_id,input_hash,record_json) VALUES(?,?,?,?,?)").run(record.id, actor.user_id, requestId, inputHash, JSON.stringify(record));
+          // Consume the speculative entry only after the durable insert succeeds.
+          clearTimeout(claimedSpec.timer);
+          claimedSpec.state = "dead";
+          speculativeByOwner.delete(actor.user_id);
+          return { kind: "claimed", record, opening: claimedSpec.opening!, adapter: claimedSpec.adapter };
+        }
+        // A bot's precon is recorded as the host filled it.
+        const bots = latest.slice(1).map((deck, i) => "precon" in deck ? { precon: deck.precon, cards: played[i + 1]!, sha256: hash(played[i + 1]) } : deck) as GameRecord["bots"];
+        const record: GameRecord = { id: randomBytes(16).toString("hex"), deck: latest[0], bots, identity: admitted.identity, state: "provisioning", pause: null, outcome: null, created_at: now(), updated_at: now(), human_waiting_since: null, consumers_stopped: false, ...(server ? { server } : {}) };
+        db.prepare("INSERT INTO game_launches(id,user_id,request_id,input_hash,record_json) VALUES(?,?,?,?,?)").run(record.id, actor.user_id, requestId, inputHash, JSON.stringify(record));
+        return { kind: "fresh", record };
+      }));
+    } catch (error) {
+      if (candidate) void evictSpeculative(candidate);
+      void evictOwnerSpeculative(actor.user_id);
+      throw error;
+    }
+    if (captured && "current_revision" in captured) { void evictOwnerSpeculative(actor.user_id); return { admission: captured }; }
+    if (!captured) { void evictOwnerSpeculative(actor.user_id); return { admission: admitted }; }
+    if (captured.kind === "claimed") {
+      const { record, opening, adapter } = captured;
+      owned.set(record.id, record);
+      if (adapter.claim) {
+        // Send claim synchronously over the FIFO relay WebSocket before
+        // returning the HTTP response so claim always precedes proxy frames,
+        // and hold this game's inflight slot until claim settles so no sweep
+        // can race ahead of it.
+        const initialClaim = call(signal => adapter.claim!(record.id, signal), timeout);
+        const settleClaim = (async (): Promise<GameRecord> => {
+          let ok = false;
+          try {
+            ok = await initialClaim;
+          } catch {
+            // Retry once if the server stayed connected (e.g. transient pending limit).
+            if (!closed && adapterFor(record) === adapter) {
+              await new Promise(resolve => setTimeout(resolve, 50));
+              try { ok = await call(signal => adapter.claim!(record.id, signal), timeout); } catch { ok = false; }
+            }
+          }
+          if (ok || closed) return record;
+          // Claim was never acknowledged: interrupt (never re-deal a different
+          // seed on sweep/reconnect/resume) and stop any host worker cleanly so
+          // nothing orphans or blocks updates.
+          const interrupted = await sql(() => transaction(() => {
+            const saved = db.prepare("SELECT record_json FROM game_launches WHERE id=?").get(record.id) as { record_json: string } | undefined;
+            if (!saved) return null;
+            const row = JSON.parse(saved.record_json) as GameRecord;
+            if (row.state !== "active") return null;
+            row.state = "interrupted"; row.pause = "native_unavailable"; row.outcome = null; row.absent_since = null;
+            writeRecord(row);
+            return row;
+          }));
+          if (!interrupted) return record;
+          if (adapterFor(interrupted) === adapter) {
+            try {
+              await call(signal => adapter.stop(structuredClone(interrupted), "native_unavailable", signal), timeout, { game_id: interrupted.id, stage: "stop", phase: "cleanup" });
+              interrupted.consumers_stopped = true;
+              await save(interrupted);
+              owned.delete(interrupted.id);
+            } catch { /* retained in owned for supervision stop retry */ }
+          } else {
+            // Disconnected before claim arrived: bridge stopAll deleted the
+            // unclaimed speculative slot, so no consumer remains to join.
+            interrupted.consumers_stopped = true;
+            await save(interrupted);
+            owned.delete(interrupted.id);
+          }
+          return interrupted;
+        })().finally(() => { if (inflight.get(record.id) === settleClaim) inflight.delete(record.id); });
+        inflight.set(record.id, settleClaim);
       }
-      // A reconnect can replace the admitted host while SQL was queued.
-      const host = adapterFor({ server });
-      if (server && (!host || !browserQualified({ server }, host) || !sameIdentity(admitted.identity, host.identity))) {
-        admitted.launch_ready = false;
-        return null;
-      }
-      // No more than one live or uncertain match per owner. A failed create
-      // must be reconciled with its exact key, never replaced by a new match.
-      const busy = openGame((db.prepare("SELECT record_json FROM game_launches WHERE user_id=?").all(actor.user_id) as { record_json: string }[]).map(r => JSON.parse(r.record_json) as GameRecord));
-      if (busy) throw new ServiceError("You already have a game in progress. Resume or end it first.", 409);
-      // A bot's precon is recorded as the host filled it.
-      const bots = latest.slice(1).map((deck, i) => "precon" in deck ? { precon: deck.precon, cards: played[i + 1]!, sha256: hash(played[i + 1]) } : deck) as GameRecord["bots"];
-      const record: GameRecord = { id: randomBytes(16).toString("hex"), deck: latest[0], bots, identity: admitted.identity, state: "provisioning", pause: null, outcome: null, created_at: now(), updated_at: now(), human_waiting_since: null, consumers_stopped: false, ...(server ? { server } : {}) };
-      db.prepare("INSERT INTO game_launches(id,user_id,request_id,input_hash,record_json) VALUES(?,?,?,?,?)").run(record.id, actor.user_id, requestId, inputHash, JSON.stringify(record));
-      return record;
-    }));
-    if (captured && "current_revision" in captured) return { admission: captured };
-    if (!captured) return { admission: admitted };
+      const safeOpening = !closed ? opening : undefined;
+      return { admission: admitted, game: record, ...(safeOpening ? { opening: safeOpening } : {}) };
+    }
+    void evictOwnerSpeculative(actor.user_id);
     let opening: GameOpening | undefined;
     let openingAdapter: NativeGameAdapter | undefined;
-    const game = await run(captured, undefined, (bundled, adapter) => { opening = bundled; openingAdapter = adapter; });
+    const game = await run(captured.record, undefined, (bundled, adapter) => { opening = bundled; openingAdapter = adapter; });
     const verified = await sql(() => read(actor, game.id));
     const safeOpening = !closed && verified.state === "active" && opening && openingAdapter && adapterFor(verified) === openingAdapter
       && browserQualified(verified, openingAdapter) && sameIdentity(verified.identity, openingAdapter.identity)
@@ -422,6 +726,7 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
     return { admission: admitted, game, ...(safeOpening ? { opening: safeOpening } : {}) };
   }
   async function resume(actor: Actor, id: string): Promise<GameLaunchResult> {
+    void evictOwnerSpeculative(actor.user_id);
     const initial = await sql(() => read(actor, id));
     const native = adapterFor(initial);
     // A removed server's game ends here even if its removal never finished.
@@ -455,7 +760,9 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
    * toward neither lifetime nor think time; Resume restarts the same match. */
   async function pauseServer(actor: Actor, server: string): Promise<{ paused: number }> {
     let paused = 0;
-    for (const game of (await ownedOn(actor, server)).filter(game => !ended(game) && game.pause !== "owner_paused")) {
+    const gamesOnServer = await ownedOn(actor, server);
+    evictServerSpeculative(server);
+    for (const game of gamesOnServer.filter(game => !ended(game) && game.pause !== "owner_paused")) {
       // Queue behind this game's supervision, and hold its slot so a sweep
       // cannot reconcile a stale snapshot over the pause.
       const existing = inflight.get(game.id);
@@ -503,6 +810,7 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
   /** The owner ends a starting, live or paused game: it is interrupted with no
    * result and its seats stop. An away server stops it when it reconnects. */
   async function endGame(actor: Actor, id: string): Promise<GameRecord> {
+    void evictOwnerSpeculative(actor.user_id);
     return exclusive(id, await sql(() => read(actor, id)), async () => {
       const record = await sql(() => transaction(() => {
         const current = read(actor, id);
@@ -523,6 +831,7 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
   /** The owner removes an ended game. Its host stops anything left and deletes
    * the game's stored data, at once or when it next connects. */
   async function removeGame(actor: Actor, id: string): Promise<{ removed: true }> {
+    void evictOwnerSpeculative(actor.user_id);
     return exclusive(id, await sql(() => read(actor, id)), async () => {
       await sql(() => transaction(() => {
         const current = read(actor, id);
@@ -541,6 +850,7 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
   }
   /** A removed server's games end now, paused ones included, with no result. */
   async function serverRemoved(server: string): Promise<void> {
+    evictServerSpeculative(server);
     const games = await sql(() => (db.prepare("SELECT record_json FROM game_launches").all() as { record_json: string }[])
       .map(row => JSON.parse(row.record_json) as GameRecord).filter(game => game.server === server && !ended(game)));
     await Promise.allSettled(games.map(async game => { await inflight.get(game.id)?.catch(() => {}); await run(game); }));
@@ -564,6 +874,7 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
   }
   async function restartServer(actor: Actor, server: string): Promise<{ restarted: boolean }> {
     await sql(() => owns(actor, server));
+    evictServerSpeculative(server);
     return { restarted: options.servers?.restart(server) ?? false };
   }
   async function drainStopJobs(): Promise<void> {
@@ -657,7 +968,9 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
     tick: () => ticking ??= tick().finally(() => { ticking = undefined; }),
     start() { if (!timer && !closed) { timer = setInterval(() => { void this.tick().catch(() => {}); }, interval); timer.unref(); void this.tick().catch(() => {}); } },
     async close() {
-      closed = true; clearInterval(timer); admissionCache.clear(); await ticking; await Promise.allSettled(inflight.values());
+      closed = true; clearInterval(timer); admissionCache.clear();
+      const evicting = [...speculativeByOwner.values()].map(entry => evictSpeculative(entry));
+      await ticking; await Promise.allSettled([...inflight.values(), ...evicting]);
       await Promise.allSettled([...owned.values()].map(record => {
         const native = adapterFor(record);
         return native && call(signal => native.stop(record, "shutdown", signal), timeout, { game_id: record.id, stage: "stop", phase: "shutdown" });
