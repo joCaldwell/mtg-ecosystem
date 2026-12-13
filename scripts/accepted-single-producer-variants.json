@@ -16,5 +16,6 @@
  {"variant": "EventPattern::Activates", "item": "CAP-101"},
  {"variant": "EventPattern::Mills", "item": "CAP-101"},
  {"variant": "Atom::Equipped", "item": "CAP-123"},
- {"variant": "Atom::ManaCostX", "item": "CAP-132"}
+ {"variant": "Atom::ManaCostX", "item": "CAP-132"},
+ {"variant": "Ref::DividedShare", "item": "CAP-154"}
 ]
