@@ -323,9 +323,11 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const askState = asking?.key === requestKey ? asking.to : null;
   const passIndex = current && asked ? offeredPass(asked) : null;
   const sent = useRef(new Set<string>());
-  // A Space pressed while catching up, for that decision's key.
+  // A Space pressed while catching up, for that decision's key; `unseen`
+  // when its bar had not shown yet.
   const [spaceHeld, setSpaceHeld] = useState<string | null>(null);
-  const hold = () => setSpaceHeld(requestKey);
+  const unseen = useRef(false);
+  const hold = () => { unseen.current = catching; setSpaceHeld(requestKey); };
   const passKey = asked ? `${asked.player}:${asked.token}` : '';
   const declaration = useDraftCheck(checkDraft, binding,
     current && (pairing?.role === 'attack' || pairing?.role === 'block')
@@ -1146,11 +1148,12 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const space = choices.length || warn ? null : state.focus !== null ? spacePass : paySpace ?? (row && !row.busy && rowPrimary ? press(rowPrimary, rowPrimary.id === row.primary) : spacePass);
   useSpaceAction(scope, catching || beat.hurried ? hold : space, { ctrl: true });
   // A held Space runs once its decision is current, as one press there; a
-  // decision the game moves past drops it.
+  // decision the game moves past drops it. Pressed before its bar showed,
+  // it never declines (No attacks) a decision the player has not seen.
   useEffect(() => {
     if (spaceHeld === null || ((catching || beat.hurried) && spaceHeld === requestKey)) return;
     setSpaceHeld(null);
-    if (spaceHeld === requestKey && current) space?.();
+    if (spaceHeld === requestKey && current && !(unseen.current && rowPrimary && rowPrimary.id !== row?.primary)) space?.();
   });
   // A yield the bar does not show, as another decision is open: its Cancel stays in reach.
   const yieldNote = yieldPrimary && !holding && <TableActionNote key="yield">{yieldLabel(yieldPrimary.held)}
