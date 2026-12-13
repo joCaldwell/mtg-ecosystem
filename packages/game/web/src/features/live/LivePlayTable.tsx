@@ -6,7 +6,7 @@ import { useDraftCheck } from '../decisions/useDraftCheck.ts';
 import { commandMessage } from '../opening/CommandStatus.tsx';
 import { bindingKey, completeDecision, type DecisionCompletion, type DecisionRequest, type Label, type LocalDraft, type Option } from '../../decisions/controls.ts';
 import { adviceAt, autoPayState, costText, finishAnswer, loadAdvice, paymentSources, paymentStack, poolText, productions, stagedKey, startAutoPay, type AdviceRead, type Advise, type AutopilotAsk, type AutopilotResult, type AutoPayRun, type PassStops, type Pilot, type PilotPass, type PilotStatus, type PlannedMana, type Production } from '../../decisions/payment.ts';
-import { PaymentStrip } from './PaymentStrip.tsx';
+import { PaymentCost, PaymentStrip } from './PaymentStrip.tsx';
 import { addYield, autoPassStep, DECLARE_LABELS, dropRule, hostPassStops, hostYield, putRule, sameKey, stepName, toggleStop, yieldLabel, type PassRule, type PriorityStops, type PriorityYield, type RuleWhose, type StopStep, type TriggerKey } from '../../decisions/priority-stops.ts';
 import { passLabel } from '../../presentation/your-move.ts';
 import { useCtrlHeld, useMoveTitle, useMoveTone } from './your-move.ts';
@@ -532,7 +532,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   // The menu closes once its object has left the stack.
   if (stackMenu && !stackEntry(stackMenu.id)) setStackMenu(null);
   const sources = useMemo(() => asked ? paymentSources(asked) : null, [asked]);
-  const payStack = asked ? paymentStack(asked, view) : null;
+  const production = explanation?.production;
+  const payStack = asked && !production ? paymentStack(asked, view) : null;
   const payResolving = !!payStack && !!view.stack.at(-1)?.cast_complete;
   // Paying holds the board still: from the first payment step until the
   // entry is cast (or resolved) or leaves the stack, a permanent tapped for
@@ -673,6 +674,10 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       choices.push({ mana, label: mana.length ? '' : o.label, choose: () => take([o]) });
     }
   }
+  const activate = (first: PlannedMana) => {
+    const source = sources?.find(s => s.handle === first.source);
+    if (source) respond({ answer: 'pay', pay: { step: 'activate', ...first, source: source.index } });
+  };
   const pay = () => {
     if (!ready || !asked) return;
     if (pilot && payStack) {
@@ -681,8 +686,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       // Standalone mana abilities and off-stack costs have no autopilot
       // anchor. Confirm the atomic activation for the offered source.
       const first = plan[0]?.plan;
-      const source = sources?.find(s => s.handle === first?.source);
-      if (first && source) respond({ answer: 'pay', pay: { step: 'activate', ...first, source: source.index } });
+      if (first) activate(first);
       else respond(finishAnswer(true));
     }
   };
@@ -699,7 +703,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const proceed = finishing || continuing || !!alternative;
   // Pay, Auto and Space wait for core's answer on the staged plan.
   const payable = answered && !!paid?.covered && !chooser;
-  const paySpace = ready && produce && payable ? pay : null;
+  const paySpace = ready && produce && !production && payable ? pay : null;
   const staged = running ? plan : manual;
   const tapKey = JSON.stringify(staged.map(p => p.plan.source));
   const attention = note && note.stack === payStack && note.resolving === payResolving ? note.text : null;
@@ -930,7 +934,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     if (!request || !asked || !draft || !binding || passing || forcing || (catching && !sources)) return setupRow();
     if (!explanation || !words) return null;
     const ballots = asked.reason.reason === 'choose_value' && asked.reason.kind === 'vote' ? voteProgress(view, chipNames) : null;
-    if (produce) return null;
+    if (produce && !production) return null;
     if (follow) return { ...words, name: nameOf(follow), options: [], commits: [], busy: !current };
     if (pairing) return pairRow();
     if (library && shelved && shelfDraft) {
@@ -1114,10 +1118,28 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       ...(most && explanation.empty ? { keyed: ['none'], space: empty && !none ? 'none' : null } : {}),
       layout: armed?.allowed.some(unreachable) ? `armed:${armed.slot}` : '' };
   }
-  /** Spending from the pool after production. */
+  /** Declaration production and spending from the pool. */
   function payRow(): Row | null {
     if (!asked || !draft || !request || !words || !explanation || asked.shape.shape !== 'pay') return null;
     const shape = asked.shape;
+    if (production) {
+      // One off-stack activation per answer. Finish sees only committed
+      // mana, so Redeclare never sends a staged source, even on a full pip.
+      const staged = manual[0];
+      // Keep the same slots even after the last source taps. Space can
+      // advance to spending, but never abandon a declaration.
+      const commits: RowAction[] = [
+        { id: 'undo', label: 'Undo', disabled: !undo, onSelect: () => undo?.() },
+        { id: 'finish', label: production.finish, disabled: !production.exit && !!staged,
+          onSelect: () => respond(finishAnswer(true)) },
+        { id: 'activate', label: production.activate, title: staged?.effect || undefined, disabled: !staged || !!chooser,
+          onSelect: () => { if (staged) activate(staged.plan); } },
+      ];
+      return { ...words, options: [], commits, busy: !ready, primary: 'activate',
+        ...(!production.exit && { keyed: ['finish'], space: staged ? 'activate' : 'finish' }),
+        name: staged?.effect || words.name, about: payLine(shape.cost, shape.pool),
+        content: <PaymentCost shape={shape} paid={paid} committed={committed} projected={projected} /> };
+    }
     // Core's Spend answer when the pool allows exactly one (CR 601.2h).
     const only = shape.step.step === 'spend' ? shape.step.forced : undefined;
     const commits: RowAction[] = only?.step === 'spend'
@@ -1227,6 +1249,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     const busy = main && answering;
     const keyed = main || !!row!.keyed?.includes(action.id);
     return <TableAction key={action.id} tone={main ? 'go' : 'quiet'} keys={keyed ? ['Space'] : undefined} keysIdle={keyed && action.id !== spaceId} badge={action.badge} disabled={disabled} busy={busy}
+      className={production && action.id === 'finish' ? styles.declarationFinish : undefined}
       title={action.title} aria-pressed={action.pressed} aria-current={action.current || undefined} onClick={press(action, main)}>{action.media}<PlayManaText text={action.label} /></TableAction>;
   };
   const rowOptions = row && (row.content || row.options.length) ? <>
@@ -1235,7 +1258,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       : 'heading' in option ? <TableActionHeading key={option.id}>{option.heading}</TableActionHeading>
       : rowButton(option, false))}
   </> : null;
-  const prompt = produce && shape && explanation && !equivalent ? <PaymentStrip name={explanation.name} prompt={explanation.prompt} cancelLabel={explanation.cancel}
+  const prompt = produce && !production && shape && explanation && !equivalent ? <PaymentStrip name={explanation.name} prompt={explanation.prompt} cancelLabel={explanation.cancel}
     shape={shape} paid={paid} committed={committed} projected={projected} plan={plan} pool={model.player.pool}
     spell={spell} base={spell && view.objects.find(o => o.handle === spell.spell)?.characteristics}
     tax={spell ? origin.tax : 0n} printed={spell?.spell ? cardAt(spell.spell)?.face.manaCost : null}
