@@ -11,7 +11,7 @@ import { approvePairing, createPairing } from "../../deck-builder/src/servers.ts
 import { newDeck, testDb, add } from "../../deck-builder/test/helpers.ts";
 import { OWNER } from "../../deck-builder/test/actors.ts";
 import { gameApplication } from "../server/index.ts";
-import { runBridge } from "../server/self-hosted-bridge.ts";
+import { runBridge, type BridgeOptions } from "../server/self-hosted-bridge.ts";
 import { parseHello, RELAY_LIMITS, validRemoteSeat, type ServerRelease } from "../server/relay-protocol.ts";
 import { installRelease, payloadDigest, prepareInstall, readArchive, verifyInstall, verifyPackage } from "../server/self-hosted-update.ts";
 import type { GameIdentity, GameRecord, GameServersView, NativeGameAdapter, NativeGameStatus } from "../shared/contracts.ts";
@@ -62,10 +62,10 @@ async function fixture(limits: Partial<Record<keyof typeof RELAY_LIMITS, number>
   const relay = new URL("/api/servers/relay", base); relay.protocol = "ws:";
   const bridges = new Set<AbortController>();
   const logs: string[] = [], updates: [boolean, ServerRelease | null, boolean][] = [];
-  function connect(bridgeKey = key, adapter = local) {
+  function connect(bridgeKey = key, adapter = local, extra: Partial<BridgeOptions> = {}) {
     const stop = new AbortController(); bridges.add(stop);
     const done = runBridge({ relay, key: bridgeKey, adapter, human_origin: HUMAN, server_version: "0.1.0", platform: "Linux x64", log: line => logs.push(line), payload_sha256: null, update: (required, release, waiting) => updates.push([required, release, waiting]),
-      revoked: async () => (await fetch(base + "/api/servers/pairing", { headers: { Authorization: `Bearer ${bridgeKey}` } })).status === 401 }, stop.signal);
+      revoked: async () => (await fetch(base + "/api/servers/pairing", { headers: { Authorization: `Bearer ${bridgeKey}` } })).status === 401, ...extra }, stop.signal);
     return { stop: () => { stop.abort(); return done; }, done };
   }
   const api = (path: string, init: RequestInit = {}) => fetch(base + path, { ...init, headers: { "Content-Type": "application/json", Origin: base, ...init.headers } });
@@ -394,5 +394,45 @@ test("site caches admission by exact deck content and server identity, expires o
     await f.online(f.server.id);
     await f.api("/api/games", { method: "POST", body: JSON.stringify({ seats: f.seats(), request_id: "cache_open_launch_02", server_id: f.server.id }) });
     assert.equal(f.calls.filter(c => c === "admit").length, 2);
+  } finally { await f.close(); }
+});
+
+test("speculative relay ensure claims in one round trip, evicts on host TTL, and pauses cleanly if claim fails", async () => {
+  const f = await fixture();
+  try {
+    const validSeat = (game: GameRecord) => JSON.stringify({
+      bootstrap_version: 1, protocol_version: 2, server_origin: HUMAN, match_id: game.id, viewer: 0,
+      capability: "a".repeat(64), engine_build_id: identity.engine_build_id, server_build_id: identity.server_build_id, catalog_sha256: "c".repeat(64),
+    });
+    const adapter: NativeGameAdapter = {
+      ...f.local,
+      async humanBootstrap(game) { return validSeat(game); },
+      async proxy(_game, req) {
+        if (req.path === "/client-config.json") return { status: 200, body: JSON.stringify({ client_config_version: 1, server_origin: HUMAN }) };
+        if (req.path.endsWith("/resume")) return { status: 200, body: '{"stub":"spec-resume"}' };
+        if (req.path.endsWith("/presentation")) return { status: 404, body: "{}" };
+        return { status: 404, body: "{}" };
+      },
+    };
+    const bridge = f.connect(f.key, adapter, { speculative_ttl_ms: 150 });
+    await f.online(f.server.id);
+    assert.equal((await f.api("/api/games/admission", { method: "POST", body: JSON.stringify({ seats: f.seats(), server_id: f.server.id }) }).then(r => r.json())).admission.state, "supported");
+    await until(() => f.calls.some(c => c.startsWith("ensure:")), "speculative ensure");
+    assert.deepEqual((await f.api("/api/games").then(r => r.json())).games, []);
+    const specEnsureCount = f.calls.filter(c => c.startsWith("ensure:")).length;
+    const claimed = await f.api("/api/games", { method: "POST", body: JSON.stringify({ seats: f.seats(), request_id: "spec_claim_launch_01", server_id: f.server.id }) }).then(r => r.json());
+    assert.equal(claimed.game.state, "active");
+    assert.equal(claimed.opening?.resume, '{"stub":"spec-resume"}');
+    assert.equal(f.calls.filter(c => c.startsWith("ensure:")).length, specEnsureCount);
+    assert.equal((await f.api(`/api/games/${claimed.game.id}/end`, { method: "POST", body: "{}" })).status, 200);
+    // Simulate a rare race where the host TTL evicts before claim arrives: claim returns false and game pauses cleanly.
+    const stopsBefore = f.stops.filter(s => s === "owner_deleted").length;
+    assert.equal((await f.api("/api/games/admission", { method: "POST", body: JSON.stringify({ seats: f.seats(), server_id: f.server.id }) }).then(r => r.json())).admission.state, "supported");
+    await until(() => f.stops.filter(s => s === "owner_deleted").length > stopsBefore, "host speculative ttl");
+    const missed = await f.api("/api/games", { method: "POST", body: JSON.stringify({ seats: f.seats(), request_id: "spec_claim_launch_02", server_id: f.server.id }) }).then(r => r.json());
+    await until(() => f.record(missed.game.id).state === "paused", "paused after failed claim");
+    assert.equal(f.record(missed.game.id).pause, "native_unavailable");
+    assert.equal(f.record(missed.game.id).outcome, null);
+    await bridge.stop();
   } finally { await f.close(); }
 });
