@@ -12,6 +12,7 @@ const DOUBLING_SEASON: &str = record!("01546b7d-a233-4176-8843-d732074dc5b6");
 const FELIDAR_RETREAT: &str = record!("16629f59-bae8-4c19-bf50-443eb0ed6856");
 const FRACTAL_HARNESS: &str = record!("09342fd7-3dad-431e-8b87-de8a9287e757");
 const PHYREXIAN_REBIRTH: &str = record!("6ef3c75d-6af2-4ea0-b98d-96c5d7d3af58");
+const ENTRAPMENT_MANEUVER: &str = record!("2244bef9-1e4e-44ed-9b27-810f04f9e611");
 
 /// CR 111.1, 122.6, 608.2c, 614.1: "it" counters every Fractal created by Doubling Season;
 /// "them" counters an already-tapped noncreature artifact; "those creatures" counters returned Bears.
@@ -87,6 +88,13 @@ fn later_steps_act_on_an_earlier_steps_result() {
             "any; 0H Phyrexian Rebirth; 0B Plains*6; 0B Grizzly Bears; 1B Grizzly Bears*2; libs Island*4",
             "cast 0; pay 1..=6; settle",
             "zone 7=G0; zone 8=G1; zone 9=G1; tok 0=1; pt T0=3/3",
+        ),
+        (
+            "entrapment maneuver's X reads the creature sacrificed before it",
+            &[ENTRAPMENT_MANEUVER],
+            "any; 1B Grizzly Bears; 0H Entrapment Maneuver; 0B Plains*4; libs Island*4",
+            "to_turn 1; atk 0->0; pass 3; cast 1; t p1; pay 2..=5; to_choice; pick 0; settle",
+            "zone 0=G1; tok 0=2; tok 1=0",
         ),
     ]);
 }
