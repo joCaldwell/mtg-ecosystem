@@ -769,12 +769,14 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
             }
             let stage = txn.underlying_mana_frame(&s.rules.frame)?;
             if cast.delve.is_some() || cast.tap_payment.is_some() {
-                if !matches!(
-                    stage,
+                let valid_stage = match stage {
+                    Frame::Mana { .. } => cast.delve.is_none(),
                     Frame::SpendMana { .. }
-                        | Frame::SacrificeCost { .. }
-                        | Frame::ChosenObjectCost { .. }
-                ) {
+                    | Frame::SacrificeCost { .. }
+                    | Frame::ChosenObjectCost { .. } => true,
+                    _ => false,
+                };
+                if !valid_stage || cast.tap_payment.as_ref().is_some_and(Vec::is_empty) {
                     return Err("snapshot spell payment stage invariant".into());
                 }
                 txn.mana_due(top, cast)?;

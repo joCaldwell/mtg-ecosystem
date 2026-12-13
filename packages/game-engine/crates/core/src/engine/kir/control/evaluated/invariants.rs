@@ -153,6 +153,7 @@ fn validate_sequence(
         players,
         at,
         total,
+        chosen,
         settled_counts,
         result,
         last,
@@ -176,6 +177,11 @@ fn validate_sequence(
     if *at >= players.len()
         || settled_counts.len() != players.len()
         || total.is_negative()
+        || (!chosen.is_empty()
+            && (chosen.len() != players.len()
+                || chosen
+                    .iter()
+                    .any(|count| *count <= Quantity::zero() || count > total)))
         || (*total == Quantity::zero() && (scope.is_none() || !unstarted_sequence(progress)))
     {
         return Err("invalid draw sequence position or count".into());
@@ -185,6 +191,7 @@ fn validate_sequence(
     for (index, row) in players.iter().enumerate() {
         let progress = settled_counts[index].as_ref();
         let count = progress.map(|p| &p.originals);
+        let total = chosen.get(index).unwrap_or(total);
         let children = progress.is_some_and(|p| !p.children.is_empty());
         if row.attempted.is_negative()
             || row.failed.is_negative()
@@ -226,18 +233,25 @@ fn validate_sequence(
     {
         return Err("invalid draw sequence progress".into());
     }
+    // The choices of an optional group or "up to N" draw (`Some(up_to)`).
+    let mut parent = task.clone();
+    let optional = match parent.path.pop() {
+        Some(0) => match txn.node_at(&parent)?.0 {
+            Node::Optional { chooser, up_to, .. } if chooser.is_group() || *up_to => Some(*up_to),
+            _ => None,
+        },
+        _ => None,
+    };
+    // CR 107.1c: only an "up to N" draw keeps each player's own count.
+    if !chosen.is_empty() && optional != Some(true) {
+        return Err("invalid chosen draw counts".into());
+    }
     if let Resolved::Present(expected) = txn.evaluated_players(task, operand)? {
         let mut actual = players
             .iter()
             .filter(|p| txn.is_live(p.player))
             .map(|p| p.player);
-        let mut parent = task.clone();
-        let optional_group = parent.path.pop() == Some(0)
-            && matches!(
-                txn.node_at(&parent)?.0,
-                Node::Optional { chooser, .. } if chooser.is_group()
-            );
-        if optional_group {
+        if optional.is_some() {
             let mut next = actual.next();
             for player in expected {
                 if next == Some(player) {

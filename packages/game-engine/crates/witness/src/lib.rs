@@ -9,7 +9,8 @@ use mtg_contracts::{
     Catalog, Definition,
     kir::{Tiers, definition_tiers},
 };
-use mtg_core::testkit::{Board, FixtureCatalog};
+use mtg_contracts::{HybridOutcome, HybridPayment};
+use mtg_core::testkit::{Board, Candidate, Decision, FixtureCatalog, Rules, Space};
 pub use scenario::{check, exec, reject_forged, run, run_cases, setup};
 use std::{
     collections::HashMap,
@@ -112,4 +113,22 @@ pub fn catalog_executes(raws: &[&str]) -> Catalog {
 #[track_caller]
 pub fn board_defs(definitions: impl IntoIterator<Item = Definition>) -> Board {
     Board::from_catalog(catalog_defs(definitions), "witness")
+}
+
+/// The cost-outcome candidate announcing one choice per hybrid symbol totals.
+pub fn outcome<S: Space>(payments: &[HybridPayment]) -> Candidate<S> {
+    let o = HybridOutcome::of(payments.to_vec());
+    Candidate::CostOutcome {
+        cost: o.cost,
+        life: o.life,
+    }
+}
+
+/// The index of the offered cost outcome that announces `payments`.
+pub(crate) fn outcome_at(d: &Decision<Rules>, payments: Vec<HybridPayment>) -> u32 {
+    let o = HybridOutcome::of(payments);
+    let at = d.candidates.iter().position(
+        |c| matches!(c, Candidate::CostOutcome { cost, life } if o.announces(cost, life)),
+    );
+    at.expect("no offered cost outcome announces these payments") as u32
 }

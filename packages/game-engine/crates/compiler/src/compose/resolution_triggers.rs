@@ -155,6 +155,18 @@ fn delayed_on(
         scope.captured_event_object = Some(kir::EventObjectRole::ZoneChangeSuccessor);
     }
     let capture_event_object = scope.captured_event_object;
+    // CR 603.7c: otherwise the body may name the creator's sole
+    // announced target, which registration captures.
+    let candidate = match enclosing.targets.as_slice() {
+        [target]
+            if !event.this_turn && capture_from.is_none() && capture_event_object.is_none() =>
+        {
+            crate::references::slot_of_selection(&target.selection_id)
+                .map(|slot| (target.slot, slot))
+        }
+        _ => None,
+    };
+    scope.captured_target = candidate.map(|(_, slot)| slot);
     let mut program = SpellProgram::instructions(SpellTiming::Instant);
     direct_sentence(sentence)?;
     let body = std::slice::from_ref(sentence);
@@ -168,11 +180,19 @@ fn delayed_on(
         // CR 603.7, 603.12: the created trigger is its own ability.
         &VarIds::default(),
     )?;
+    let reads_capture = program.instructions.iter().any(|instruction| {
+        matches!(instruction, Instruction::Kernel { node, .. } if kir::reads_capture(node))
+    });
+    // A death watch captures the target it watches.
+    let capture_target = event
+        .watched_target()
+        .or_else(|| candidate.filter(|_| reads_capture).map(|(slot, _)| slot));
     Ok(Instruction::Kernel {
         node: Node::Delayed {
             event,
             capture_from,
             capture_event_object,
+            capture_target,
             program: Box::new(program),
         },
         source_block,

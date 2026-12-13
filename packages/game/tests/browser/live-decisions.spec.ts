@@ -9,7 +9,7 @@ test.use({ trace: 'off', screenshot: 'off', video: 'off' });
 const catalog = JSON.parse(readFileSync(new URL('../../../game-engine/tests/fixtures/expected-match-ir.json', import.meta.url), 'utf8'));
 const deck = { commanders: [catalog.definitions[0].oracle_id], cards: [{ oracle_id: catalog.definitions[0].oracle_id, count: 99 }] };
 const identity = { protocol_version: 2, match_id: opening.resume.match_id, engine_build_id: opening.resume.engine_build_id, server_build_id: opening.resume.server_build_id, catalog_sha256: opening.resume.catalog_sha256 };
-async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produce' | 'board' | 'land' | 'number' | 'priority' | 'trigger' | 'glow' | 'attack' | 'block' | 'search' | 'type', options: { step?: string; aimed?: boolean; late?: boolean; floating?: boolean; equivalent?: boolean; refuse?: boolean; unchecked?: boolean } = {}) {
+async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produce' | 'board' | 'land' | 'number' | 'priority' | 'trigger' | 'glow' | 'attack' | 'block' | 'search' | 'type', options: { step?: string; aimed?: boolean; late?: boolean; floating?: boolean; equivalent?: boolean; refuse?: boolean; unchecked?: boolean; held?: boolean } = {}) {
   let read = structuredClone(opening.resume) as SeatResume;
   if (read.state.status !== 'available') throw Error('fixture');
   const hand = read.state.observation.view.objects.filter(object => object.zone.zone === 'hand' && object.owner === 0);
@@ -23,10 +23,10 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
     : mode === 'payment' ? {...base,reason:{reason:'spend_mana',source:null},candidates:[],shape:{shape:'pay',cost:{generic:'9007199254740993',colored:['U']},pool:{unrestricted:{U:'1',C:'9007199254740993'}},step:{step:'spend',forced:{step:'spend',unrestricted:{U:'1',C:'9007199254740993'}}}}}
     // A spell's mana payment on its produce step: two offered sources on hand objects.
     : mode === 'produce' ? {...base,reason:{reason:'mana',source:null},candidates:hand.slice(0,2).map(object=>({candidate:'action' as const,action:{action:'activate_mana' as const,object:object.handle}})),
-      shape:{shape:'pay',cost:{generic:'1',colored:['G']},pool:{unrestricted:{}},step:{step:'produce',sources:[0,1].map(candidate=>({candidate,options:[{outputs:[[candidate ? 'G' : 'C']],reversible:true}]})),equivalent:!!options.equivalent}}}
+      shape:{shape:'pay',cost:{generic:'1',colored:['G']},pool:{unrestricted:{}},step:{step:'produce',tap_payers:[],tapped:[],sources:[0,1].map(candidate=>({candidate,options:[{outputs:[[candidate ? 'G' : 'C']],reversible:true}]})),equivalent:!!options.equivalent}}}
     // Paying from a board: Plains ×5 (one tapped before), a dual and a Talisman stand-in.
     : mode === 'board' ? {...base,cancel:true,reason:{reason:'mana',source:null},candidates:hand.slice(1).map(object=>({candidate:'action' as const,action:{action:'activate_mana' as const,object:object.handle}})),
-      shape:{shape:'pay',cost:{generic:'2',colored:['B']},pool:{unrestricted:{}},step:{step:'produce',sources:[0,1,2,3,4,5].map(candidate=>({candidate,
+      shape:{shape:'pay',cost:{generic:'2',colored:['B']},pool:{unrestricted:{}},step:{step:'produce',tap_payers:[],tapped:[],sources:[0,1,2,3,4,5].map(candidate=>({candidate,
         options: candidate === 5 ? [{outputs:[['C']],reversible:true}, {outputs:[['W'],['B']],effects:[{effect:'damage',amount:'1'}],reversible:false}]
           : [{outputs:candidate === 4 ? [['W'],['B']] : [['W']],reversible:true}]})),equivalent:false}}}
     : mode === 'land' ? {...base,reason:{reason:'priority'},shape:pick,candidates:[{candidate:'action',action:{action:'play_land',object:hand[0]!.handle}}]}
@@ -177,25 +177,64 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
   });
   await page.goto('/join');
   await page.getByLabel('Single-seat bootstrap file').setInputFiles({ name: 'synthetic-seat.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ ...identity, bootstrap_version: 1, server_origin: 'http://127.0.0.1:18741', viewer: 0, capability: 'a'.repeat(64) })) });
-  await expect(page.getByRole('heading', { name: 'Connected, Seat 1', exact: true })).toBeVisible();
+  // `held`: the command journal is held, so the seat is not yet connected.
+  if (!options.held) await expect(page.getByRole('heading', { name: 'Connected, Seat 1', exact: true })).toBeVisible();
   await page.getByRole('link', { name: 'Open live table' }).click();
   await expect(page.getByRole('region', { name: 'Live table', exact: true })).toBeVisible();
   return { commands, payments, advised, release, passed, handle: hand[0]!.handle, names: hand.map(object => object.handle) };
 }
 
-test('the opening hand after a mulligan fits one bar, its count in the progress slot, at 1280 and 375 px', async ({ page }) => {
-  await host(page, 'opening');
+test('the opening hand after the setup row keeps its prompt clear of Mulligan, its count in the progress slot, at 1280 and 375 px', async ({ page }) => {
+  // The command journal opens only when released: the setup row shows before the opening hand's draft is ready.
+  await page.addInitScript(() => {
+    const open = IDBFactory.prototype.open, held: (() => void)[] = [];
+    Object.assign(window, { releaseJournal: () => held.splice(0).forEach((go) => go()) });
+    IDBFactory.prototype.open = function (name, ...rest) {
+      const request = open.call(this, name, ...rest);
+      let hold = name === 'multiverse-command-journal';
+      request.addEventListener('success', (event) => { if (hold) { event.stopImmediatePropagation(); held.push(() => { hold = false; request.dispatchEvent(new Event('success')); }); } });
+      return request;
+    };
+  });
+  await host(page, 'opening', { held: true });
+  await expect(page.getByRole('region', { name: 'Opening hands', exact: true })).toBeVisible();
+  await page.evaluate(() => (window as unknown as { releaseJournal: () => void }).releaseJournal());
   const bar = page.getByRole('region', { name: 'Opening hand', exact: true });
   for (const width of [1280, 375]) {
     await page.setViewportSize({ width, height: 800 });
     await expect(bar.getByRole('img', { name: '1 mulligan' })).toBeVisible();
     await expect(bar.getByRole('button', { name: 'Choices' })).toHaveCount(0);
     await expect.poll(async () => {
-      const [box, keep] = [await bar.boundingBox(), await bar.getByRole('button', { name: /Keep/ }).boundingBox()];
-      return keep!.x >= box!.x && keep!.x + keep!.width <= box!.x + box!.width;
+      const [prompt, mulligan] = [await bar.getByText('Keep this hand?').boundingBox(), await bar.getByRole('button', { name: /Mulligan/ }).boundingBox()];
+      return prompt!.x + prompt!.width <= mulligan!.x || prompt!.y + prompt!.height <= mulligan!.y;
     }).toBe(true);
   }
 });
+
+// The bar holds still by reserving room, never by cutting text or drawing one part over another;
+// only the opening hand's bar has a phone-width layout.
+for (const mode of ['opening', 'discard', 'attack', 'block', 'number', 'type', 'search'] as const) {
+  test(`the ${mode} bar shows every part whole and apart`, async ({ page }) => {
+    await host(page, mode);
+    const bar = page.locator('section:has(> [data-zone="l"])');
+    for (const width of mode === 'opening' ? [1280, 375] : [1280]) {
+      await page.setViewportSize({ width, height: 800 });
+      await expect.poll(() => bar.evaluate((section) => {
+        const box = (e: Element) => e.getBoundingClientRect(), outer = box(section);
+        const parts = [...section.querySelectorAll('[data-zone="l"] > span, [data-zone] button')].filter((e) => box(e).width > 0);
+        const name = (e: Element) => e.textContent!.trim().slice(0, 24);
+        const cut = [section, ...section.querySelectorAll('*')].filter((e) => getComputedStyle(e).overflowX !== 'visible' && !e.matches('[data-zone="l"] > :first-child')
+          && (e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + 1)).map((e) => `cut ${name(e)}`);
+        const out = parts.filter((e) => box(e).left < outer.left - .5 || box(e).right > outer.right + .5).map((e) => `out ${name(e)}`);
+        const over = parts.flatMap((a, i) => parts.slice(i + 1).filter((b) => !a.contains(b) && !b.contains(a)).filter((b) => {
+          const p = box(a), q = box(b);
+          return Math.min(p.right, q.right) - Math.max(p.left, q.left) > .5 && Math.min(p.bottom, q.bottom) - Math.max(p.top, q.top) > .5;
+        }).map((b) => `${name(a)} over ${name(b)}`));
+        return [...cut, ...out, ...over];
+      })).toEqual([]);
+    }
+  });
+}
 
 test('live supplied discard submits its original context and journals exact bytes before sending', async ({ page }) => {
   const proof = await host(page, 'discard');
@@ -240,7 +279,8 @@ test('paying from stacked lands, a dual and a Talisman holds every land in place
   const plains = page.getByRole('button', { name: /^Choosable: Activate mana ability, 4 × .*Plains$/ });
   // The table's entrance has finished; from here nothing may move, mid-animation included.
   await expect(plains).toBeVisible();
-  await page.evaluate(() => Promise.all(document.getAnimations().map(animation => animation.finished)));
+  // A retargeted transition (Firefox, as the entrance fit settles) cancels its predecessor, so wait until none runs.
+  await page.evaluate(async () => { while (document.getAnimations().some(a => a.playState === 'running')) await Promise.allSettled(document.getAnimations().map(a => a.finished)); });
   const before = await boxes();
   await plains.click({ position: { x: 10, y: 20 } });
   // The tapped Plains stays in its stack, counted off.
@@ -305,10 +345,8 @@ test('a played land shows on the battlefield before core answers', async ({ page
   await expect(page.getByRole('group', { name: /^Hand, / }).locator(`[data-play-id="${proof.handle}"]`)).toHaveCount(0);
 });
 
-test('Space passes priority from the table, once', async ({ page }) => {
+test('Space as the first input after opening the table passes priority, once', async ({ page }) => {
   const proof = await host(page, 'priority');
-  // Focus on the table itself, not on a control that answers Space.
-  await page.getByRole('region', { name: 'Live table', exact: true }).focus();
   await page.keyboard.press('Space');
   await expect.poll(() => proof.commands.length).toBe(1);
   expect(proof.commands[0]).toEqual({answer:'pick',picks:[[0]]});
@@ -424,11 +462,15 @@ test('Esc takes back one pick without sending, and a refused answer keeps the pi
   expect(proof.commands).toEqual([{ answer: 'pick', picks: [[1, 2]] }]);
 });
 
-test('a library search opens its cards in a grid', async ({ page }) => {
+test('a library search submits the card chosen in the library panel', async ({ page }) => {
   const proof = await host(page, 'search');
-  const grid = page.getByRole('region', { name: 'Find up to 2 cards, 6 cards', exact: true });
-  await grid.getByRole('button', { name: /^Choosable: Find\b/ }).nth(1).click();
-  await grid.getByRole('button', { name: 'Find', exact: true }).click();
+  const bar = page.getByRole('region', { name: 'Library', exact: true });
+  await expect(bar.getByText('Find up to 2 cards', { exact: true })).toBeVisible();
+  const cards = page.getByRole('list', { name: 'Your library', exact: true }).getByRole('listitem');
+  await expect(cards).toHaveCount(6);
+  await expect(bar.getByRole('button', { name: 'Find nothing', exact: true })).toBeEnabled();
+  await cards.nth(1).click();
+  await bar.getByRole('button', { name: 'Find', exact: true }).click();
   await expect.poll(() => proof.commands).toEqual([{ answer: 'pick', picks: [[1]] }]);
 });
 

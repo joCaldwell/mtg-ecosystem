@@ -190,6 +190,19 @@ pub(super) fn selection(node: Option<&Node>, inspected: bool, max: u32) -> Selec
     }
 }
 
+pub(super) fn tap_payment(txn: &RulesTxn) -> (&'static str, &'static str) {
+    if txn
+        .top()
+        .ok()
+        .and_then(|e| txn.stack_definition(e).ok())
+        .is_some_and(|d| d.convoke)
+    {
+        ("Tap creatures for convoke", "Convoke")
+    } else {
+        ("Tap artifacts for improvise", "Improvise")
+    }
+}
+
 pub(super) fn chosen(
     txn: &RulesTxn,
     action: &CostChoiceAction,
@@ -197,18 +210,7 @@ pub(super) fn chosen(
     use CostChoiceAction::*;
     let spending = matches!(txn.state.rules.frame, Frame::SpendMana { .. });
     let (prompt, action) = match action {
-        Tap if spending => {
-            if txn
-                .top()
-                .ok()
-                .and_then(|e| txn.stack_definition(e).ok())
-                .is_some_and(|d| d.convoke)
-            {
-                ("Tap creatures for convoke", "Convoke")
-            } else {
-                ("Tap artifacts for improvise", "Improvise")
-            }
-        }
+        Tap if spending => tap_payment(txn),
         Tap if matches!(txn.state.rules.frame, Frame::ChosenObjectCost { .. })
             && txn
                 .top()
@@ -600,7 +602,11 @@ pub(super) fn optional(
             );
         entry(choice, tapped, d, ctx)
     } else if matches!(d.reason, Reason::OptionalResolution { .. }) {
-        offer("Draw a card?", "Draw", "Skip draw")
+        if matches!(d.shape, Shape::Number { .. }) {
+            offer("Draw how many?", "Draw", "Skip draw")
+        } else {
+            offer("Draw a card?", "Draw", "Skip draw")
+        }
     } else {
         match frame {
             Frame::RevealAsDrawn { .. } => offer("Reveal for miracle?", "Reveal", "Keep private"),
@@ -664,8 +670,11 @@ pub(super) fn optional(
             Candidate::Object { .. } if matches!(&d.shape,Shape::Pick{slots,..} if slots.first().is_some_and(|s|s.allowed.contains(&(i as u32)))) => {
                 l.verb = Some(yes.clone())
             }
-            Candidate::HybridPayment { payment } => {
-                if let Ok(cost) = txn.quote_resolution_hybrid_payment(d.player, *payment) {
+            Candidate::CostOutcome { cost, .. } => {
+                if let [color] = cost.colored.as_slice()
+                    && let Ok(cost) =
+                        txn.quote_resolution_hybrid_payment(d.player, HybridPayment::Mana(*color))
+                {
                     l.text = "Pay".into();
                     l.mana = Some(cost);
                 }

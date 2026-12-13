@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type 
 import { usePlay } from './play-context.ts';
 import { useDrop } from './play-drop.tsx';
 import { decodeHandles, type PlayCard, type PlayStackTarget, type PlayZone } from './play-model.ts';
-import { PlayCardView } from './PlayCard.tsx';
+import { ART_RETRY_MS, PlayCardView, PlayFaceView } from './PlayCard.tsx';
 import { PlayEffectArt } from './PlayEffects.tsx';
 import { FIT } from './play-fit.ts';
 import { chipSpan, grow, LANE, riseAt, RING, TAG_DROP, toBox, toSeat, toStackObject, type Box } from './play-arrows.ts';
@@ -67,9 +67,10 @@ function subline(card: PlayCard): string {
 }
 
 /** The stack, top first, pinned at the top of the side drawer: the top
- * object as a card (an ability as a frame of its text) with its facts beside
- * it, then 38px rows. At 12+ objects runs fold into one row; past about 70%
- * of the drawer the rows show names only. The top never scrolls away.
+ * object as a banner of its art with its facts under it (with no art, its
+ * face as a card with its facts beside it), then 38px rows. At 12+ objects
+ * runs fold into one row; past about 70% of the drawer the rows show names
+ * only. The top never scrolls away.
  * Objects the viewer orders (`order`) sit above it, dashed, from "Resolves
  * first" to "Resolves last". ↑↓ walk the objects; Enter opens one's menu. */
 export function PlayStack({ zone, order, action, dots, onPoint }: {
@@ -88,6 +89,11 @@ export function PlayStack({ zone, order, action, dots, onPoint }: {
   const cards = [...zone.cards].reverse();
   const top = cards[0];
   const rows = foldRows(cards.slice(1), cards.length >= FOLD_AT);
+  // Art that fails to load, asked again, gives the top back its card face;
+  // so does choosing text cards.
+  const play = usePlay();
+  const [broken, setBroken] = useState<ReadonlySet<string>>(() => new Set());
+  const art = !play.settings.textCards && top?.face.art && !broken.has(top.face.art) ? top.face.art : null;
   // Names only once full rows would push the section past its share.
   const [room, setRoom] = useState(Infinity);
   useLayoutEffect(() => {
@@ -102,7 +108,7 @@ export function PlayStack({ zone, order, action, dots, onPoint }: {
     const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : null;
     observer?.observe(drawer);
     return () => observer?.disconnect();
-  }, [top?.id, Boolean(order)]);
+  }, [top?.id, Boolean(order), art]);
   const compact = rows.length * (ROW_PX + ROW_GAP) > room;
   const all = [...(order?.cards ?? []), ...cards];
   useFlip(section, all.map((card) => card.id).join(' '), (id) => all.find((card) => card.id === id)?.onStack?.source ?? null, top?.id);
@@ -128,12 +134,15 @@ export function PlayStack({ zone, order, action, dots, onPoint }: {
       {action}
     </header>
     {order && order.cards.length > 0 && <OrderList order={order} />}
-    {top && <div className={styles.top} style={seatStyle(top.onStack?.tone)}>
+    {top && <div className={styles.top} style={seatStyle(top.onStack?.tone)} data-banner={art ? '' : undefined}>
+      <span className={styles.edge} aria-hidden="true" />
       <span className={styles.topCard}>
-        <PlayCardView card={top} zone={zone.id} size="stack" body={top.onStack?.ability ? <AbilityFrame card={top} /> : undefined} />
+        <PlayCardView card={top} zone={zone.id} size={art ? 'banner' : 'stack'}
+          body={art ? <Banner key={art} card={top} art={art} onError={() => setBroken((set) => new Set(set).add(art))} />
+            : top.onStack?.ability ? <PlayFaceView face={top.face} textOnly /> : undefined} />
         {top.onStack?.outcome && <span className={styles.tag} data-outcome={top.onStack.outcome} role="status">{OUTCOME_WORDS[top.onStack.outcome]}</span>}
       </span>
-      <TopFacts card={top} />
+      <TopFacts card={top} banner={!!art} />
     </div>}
     {rows.length > 0 && <div className={styles.rows} data-stack-rows="" data-compact={compact || undefined}>
       {rows.map(({ card, ids }) => <PlayCardView key={card.id} card={card} zone={zone.id} size="row" group={ids}
@@ -142,13 +151,17 @@ export function PlayStack({ zone, order, action, dots, onPoint }: {
   </div>;
 }
 
-/** The top object's facts: name, controller, targets (a gone one struck
- * through, an illegal one marked ⊘), then modes, X and costs. */
-function TopFacts({ card }: { card: PlayCard }) {
+/** The name the stack shows: the host's, else the face's. */
+const stackName = (card: PlayCard) => card.onStack?.name ?? card.face.name;
+
+/** The top object's facts: its text under a banner (a card face shows its
+ * own), targets (a gone one struck through, an illegal one marked ⊘), then
+ * modes, X and costs. The banner or face names it, the seat edge is its
+ * controller and the preview has the full card. */
+function TopFacts({ card, banner }: { card: PlayCard; banner: boolean }) {
   const info = card.onStack;
   return <div className={styles.facts}>
-    <b className={styles.name}>{card.face.name}</b>
-    {info && <span className={styles.controller}><span className={styles.dot} aria-hidden="true" />{info.controller}</span>}
+    {banner && card.face.text && <span className={styles.text}>{card.face.text}</span>}
     {info?.targets?.map((target, i) => <span key={i} className={styles.target} data-gone={target.gone || undefined} data-illegal={target.legal === false || undefined}>
       {target.gone || target.legal === false ? <span aria-hidden="true">⊘ </span> : '→ '}<span className={styles.targetName}>{target.label}</span>
       {target.share && <b className={styles.share} title={`${target.share} to ${target.label}`}>{target.share}</b>}
@@ -159,21 +172,44 @@ function TopFacts({ card }: { card: PlayCard }) {
   </div>;
 }
 
-/** An ability has no card (CR 113.7a): its name, its source's art and its text. */
-function AbilityFrame({ card }: { card: PlayCard }) {
-  return <span className={styles.frame}>
-    <b className={styles.frameName}>{card.face.name}</b>
-    <PlayEffectArt image={card.face.image} className={styles.frameArt} />
-    {card.face.text && <span className={styles.frameText}>{card.face.text}</span>}
+/** An image's load attempt and its error handler: a refused image is asked
+ * for again after ART_RETRY_MS, then `onFail`. Key the image by `attempt`. */
+function useRetry(onFail: () => void) {
+  const [attempt, setAttempt] = useState(0);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const error = () => {
+    const delay = ART_RETRY_MS[attempt];
+    if (delay === undefined) onFail();
+    else timer.current = setTimeout(() => setAttempt((n) => n + 1), delay);
+  };
+  return { attempt, error };
+}
+
+/** The top object's art crop, its kind and name on a frosted band. */
+function Banner({ card, art, onError }: { card: PlayCard; art: string; onError: () => void }) {
+  const retry = useRetry(onError);
+  return <span className={styles.banner}>
+    <img key={retry.attempt} className={styles.bannerArt} src={art} alt="" decoding="async" draggable={false} onError={retry.error} />
+    <span className={styles.band}>
+      {card.face.typeLine && <span className={styles.bandKind}>{card.face.typeLine}</span>}
+      <b className={styles.bandName}>{stackName(card)}</b>
+    </span>
   </span>;
 }
 
 function RowBody({ card, count }: { card: PlayCard; count: number }) {
   const ability = card.onStack?.ability;
-  const name = count > 1 ? `${card.face.name} · ${card.onStack?.copy ? 'copy ' : ''}×${count}` : card.face.name;
+  // A crop that fails to load, asked again, gives the row back the face's image.
+  const play = usePlay();
+  const [failed, setFailed] = useState(false);
+  const retry = useRetry(() => setFailed(true));
+  const art = failed || play.settings.textCards ? null : card.face.art;
+  const name = count > 1 ? `${stackName(card)} · ${card.onStack?.copy ? 'copy ' : ''}×${count}` : stackName(card);
   return <span className={styles.row} style={seatStyle(card.onStack?.tone)}>
     <span className={styles.edge} aria-hidden="true" />
-    <PlayEffectArt image={card.face.image} className={ability ? `${styles.thumb} ${styles.round}` : styles.thumb} />
+    <PlayEffectArt key={art ? retry.attempt : 'face'} image={art ?? card.face.image} onError={art ? retry.error : undefined}
+      className={`${styles.thumb}${ability ? ` ${styles.round}` : ''}${art ? ` ${styles.crop}` : ''}`} />
     <span className={styles.rowText}>
       <span className={styles.rowName}>{name}</span>
       <span className={styles.rowSub}>{subline(card)}</span>

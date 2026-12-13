@@ -8,6 +8,7 @@ const HORN_OF_GREED: &str = record!("b8181d53-1954-4f46-8670-8696440208e8");
 const DIRTCOWL_WURM: &str = record!("608293f1-34aa-4e55-8389-73f975858de6");
 const BURGEONING: &str = record!("88cf4c1a-5863-45fc-b76d-7ad33b175b2b");
 const CITY_OF_TRAITORS: &str = record!("f161111d-9747-47b3-bb10-3c8bded32e21");
+const SCARETILLER: &str = record!("e4b32e47-5484-4ee9-bac3-4ba37558a56a");
 const PROSPER: &str = record!("1e9b0fd6-5aae-401a-8df5-d94ce6442696");
 const PIA_NALAAR: &str = record!("65d4ebdb-8757-4e5e-9411-d78597e20d57");
 const RECKLESS_IMPULSE: &str = record!("584cf0fd-112a-4ca6-9c0e-1f3228a7d325");
@@ -82,6 +83,11 @@ fn land_plays_vs_put_and_exile_cards_vs_cast_copies() {
         &g,
         "zone 4=B; zone 5=B; zone 6=G0; hand 0=1; hand 1=0; ctr 1:+1=1; ctr 2:+1=0",
     );
+    // CR 608.2d: Scaretiller's mode "you may put a land card from your hand onto the
+    // battlefield tapped" is the one choice of hand cards; choosing one puts it (not a play).
+    let mut g = setup(&[SCARETILLER], "0B Scaretiller; 0H Forest");
+    exec(&mut g, "atk 0->1; pass 4; pickc 1; settle");
+    check(&g, "zone 1=B; tap 1=1");
 
     // Prosper ("play a card from exile") vs Pia ("play a land or cast a spell from exile"):
     // exiled Forest + exiled Bolt trigger both (2,2); Isochron Scepter copy triggers only Pia (2,3).

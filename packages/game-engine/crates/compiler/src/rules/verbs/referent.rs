@@ -311,7 +311,9 @@ pub(super) fn pronoun(
         return Ok(Some(set));
     }
     match object {
-        ast::ObjectRef::It(_) | ast::ObjectRef::That(_) if captured_event_object(cx, object) => {
+        ast::ObjectRef::It(_) | ast::ObjectRef::That(_)
+            if captured_event_object(cx, object) || captured_target(cx, object) =>
+        {
             Ok(Some(SetExpr::Captured {}))
         }
         ast::ObjectRef::It(_) | ast::ObjectRef::That(_) | ast::ObjectRef::Them(_)
@@ -326,6 +328,15 @@ pub(super) fn pronoun(
         })),
         _ => Ok(None),
     }
+}
+
+/// CR 603.7c: whether the account names the creator's target this delayed
+/// ability captured.
+fn captured_target(cx: &StepCx<'_>, object: &ast::ObjectRef) -> bool {
+    references::object(object).is_some_and(|resolved| {
+        matches!(referent(&resolved), Ok(ResolvedRef::Target(target))
+            if cx.captured_target == Some(target.slot))
+    })
 }
 
 /// Whether the account identifies this mention as the delayed capture (CR 603.7c).
