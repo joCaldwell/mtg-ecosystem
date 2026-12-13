@@ -4,7 +4,7 @@ import type { Decision, Observation } from '@multiverse/game-server-sdk';
 import { adviceAt, autoPayState, costText, loadAdvice, paymentSources, paymentStack, poolText, startAutoPay, type AdviceRead, type PaymentAdviceResponse } from '../web/src/decisions/payment.ts';
 import { DEFAULT_STOPS, STOP_PRESETS, addYield, autoPassStep, dropRule, hostPassStops, migrateStops, parseRules, parseStops, presetName, putRule, stopPreset, toggleStop, type PassRule } from '../web/src/decisions/priority-stops.ts';
 import { markTitle, moveTitle, passLabel, unmarkTitle } from '../web/src/presentation/your-move.ts';
-import { admitsTablePick, cardOffers, chooseTablePick, emptyTableDraft, offeredPass, onTableHandles, playOffers, promptTableOptions, seatHandle, tableAnswer, tableDraftComplete, tablePick, tableProgress, type TableDraft } from '../web/src/decisions/table-choice.ts';
+import { admitsTablePick, cardOffers, chooseTablePick, emptyTableDraft, offeredPass, onTableHandles, playOffers, promptTableOptions, seatHandle, tableAnswer, tableDraftComplete, tablePick, tableProgress, tapSymbols, type TableDraft } from '../web/src/decisions/table-choice.ts';
 import { draftedPairs, dropTablePairs, pairTablePick, subjectSlots, tablePairing } from '../web/src/decisions/table-pairing.ts';
 import { seatHandle as tableSeat } from '../web/src/presentation/live-play.ts';
 import { loadRules, loadStops, rulesKey, saveRules, saveStops, stopsKey } from '../web/src/session/effects/priority-stops.ts';
@@ -140,6 +140,34 @@ test('targets draft into slots, honor distinct/repeat/picked_at_most, and prompt
   picks = click(repeat, many, picks, 'h-a')!;
   assert.deepEqual(picks, [[0, 0]]);
   assert.deepEqual(click(repeat, many, picks, 'h-a'), [[0]]);
+});
+
+test('a convoke tap is a table pick: a click fills a colour first, then generic, and shows each symbol paid', () => {
+  // Core's shape for {3}{W} with a floating W (payments.rs tap_payment_decision).
+  const request: Decision = {
+    reason: { reason: 'chosen_object_cost', action: 'tap' }, player: 0, token: 't-convoke',
+    candidates: [{ candidate: 'object', object: 'h-a' }, { candidate: 'object', object: 'h-b' }, { candidate: 'object', object: 'b-c' }, { candidate: 'color', color: 'W' }],
+    shape: { shape: 'pick', slots: [
+      { role: { role: 'choice' }, subject: 3, allowed: [2], min: 0, max: 1, repeat: false },
+      { role: { role: 'choice' }, subject: null, allowed: [0, 1, 2], min: 0, max: 3, repeat: false },
+    ], rules: [{ rule: 'distinct', slots: [0, 1] }, { rule: 'total', min: 3, max: 3 }] },
+  };
+  const pick = tablePick(request, labels, null)!;
+  let draft: TableDraft = emptyTableDraft(request);
+  for (const handle of ['b-c', 'h-a', 'h-b']) draft = click(request, pick, draft, handle)!;
+  assert.deepEqual(draft, [[2], [0, 1]]);
+  assert.equal(tableDraftComplete(request, draft), true);
+  assert.equal(tableDraftComplete(request, emptyTableDraft(request)), false);
+  assert.deepEqual(tapSymbols(request, draft), ['W', '1', '1']);
+  assert.deepEqual(click(request, pick, draft, 'b-c'), [[], [0, 1]]);
+  // {W}{G}: a G/W creature first in W moves to G when a W-only one is clicked;
+  // a lone colour slot of one still drafts for Confirm.
+  const white: Extract<Decision['shape'], { shape: 'pick' }>['slots'][number] = { role: { role: 'choice' }, subject: 2, allowed: [0, 1], min: 1, max: 1, repeat: false };
+  const both: Decision = { ...request, candidates: [{ candidate: 'object', object: 'h-a' }, { candidate: 'object', object: 'h-b' }, { candidate: 'color', color: 'W' }, { candidate: 'color', color: 'G' }],
+    shape: { shape: 'pick', slots: [white, { ...white, subject: 3, allowed: [0] }], rules: [{ rule: 'distinct', slots: [0, 1] }] } };
+  const bothPick = tablePick(both, labels, null)!;
+  assert.deepEqual(click(both, bothPick, click(both, bothPick, emptyTableDraft(both), 'h-a')!, 'h-b'), [[1], [0]]);
+  assert.equal(tablePick({ ...both, shape: { shape: 'pick', slots: [white], rules: [] } }, labels, null)!.single, false);
 });
 
 test('trigger order, additional costs as bar options, and attack/block combat pairing', () => {

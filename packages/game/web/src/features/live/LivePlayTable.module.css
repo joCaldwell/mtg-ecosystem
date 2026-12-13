@@ -63,3 +63,7 @@
 }
 .warning::backdrop { background: rgb(0 0 0 / .45); }
 .warning p { margin: .5rem 0 1rem; color: var(--game-soft); }
+/* A convoke tap's paid symbols before the prompt; the room after them stays blank. */
+.taps { display: inline-flex; gap: 2px; margin-inline-end: 6px; vertical-align: -3px; }
+.room { display: contents; }
+.room > * { visibility: hidden; }
