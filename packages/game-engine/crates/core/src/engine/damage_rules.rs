@@ -709,10 +709,24 @@ fn prevention_object(kind: &ResolvedEffectKind) -> Option<ObjectId> {
 }
 fn consume_prevention_shields(txn: &mut RulesTxn, tx: &DamageGroup) -> Result<(), String> {
     let mut used: BTreeMap<EffectId, Quantity> = BTreeMap::new();
+    let mut shielded = BTreeSet::new();
     for a in &tx.applications {
-        if let EffectKey::Resolved { id } = a.effect {
-            used.entry(id).or_default().add(&a.prevented);
+        match a.effect {
+            EffectKey::Resolved { id } => used.entry(id).or_default().add(&a.prevented),
+            EffectKey::ShieldCounter { object } => {
+                shielded.insert(object);
+            }
+            _ => {}
         }
+    }
+    // CR 122.1c: the counters' one prevention effect removes one counter
+    // per damage event, however many hits to the permanent it prevented.
+    for object in shielded {
+        txn.rules_mut()
+            .objects
+            .get_mut(&object.card)
+            .ok_or("missing shielded object")?
+            .remove_counters(&mtg_contracts::kir::CounterKind::Shield, &Quantity::from(1));
     }
     for (id, amount) in used {
         let effect = txn
