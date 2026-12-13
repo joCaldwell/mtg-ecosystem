@@ -80,10 +80,12 @@ export function tablePick(request: Decision, labels: readonly Label[], context: 
   const shape = tableShape(request);
   const ordered = request.shape.shape === 'order';
   if (!shape || shape.slots.length === 0) return null;
-  // Only a card is a subject here; a colour subject (a convoke tap) stays a pairing.
+  // A card subject is one choice about it; a colour subject is the symbol its
+  // slot's picks pay (a convoke tap, CR 702.51a), so its creatures click on
+  // the table. Any other subject is a pairing.
   const only = shape.slots.length === 1 ? shape.slots[0]! : null;
   const about = only?.role.role === 'choice' && only.max === 1 && only.subject != null && request.candidates[only.subject]?.candidate === 'object' ? only.subject : null;
-  if (about == null && shape.slots.some((slot) => slot.subject != null)) return null;
+  if (about == null && shape.slots.some((slot) => slot.subject != null && request.candidates[slot.subject]?.candidate !== 'color')) return null;
   const options: TableOption[] = shape.slots.flatMap((slot, i) => slot.allowed.map((index) => {
     const option = candidateOption(request, labels, context, index);
     const label = context?.candidates?.[index];
@@ -98,7 +100,9 @@ export function tablePick(request: Decision, labels: readonly Label[], context: 
     && (request.candidates[option.index] as Extract<Candidate, { candidate: 'action' }>).action.action === 'pass');
   const subject = about == null ? null
     : { label: candidateOption(request, labels, context, about).label, handle: candidateHandle(request.candidates[about], context, about) };
-  return { options, subject, single: !ordered && only?.max === 1, ordered, pass: pass?.index ?? null };
+  // A lone colour slot of one still drafts: its tap answers on Confirm.
+  const colourOnly = only?.subject != null && request.candidates[only.subject]?.candidate === 'color';
+  return { options, subject, single: !ordered && only?.max === 1 && !colourOnly, ordered, pass: pass?.index ?? null };
 }
 
 /** The pass a priority decision offers, read from the decision itself: a
@@ -213,7 +217,8 @@ export function tableSlotOrder(request: Decision, draft: TableDraft): number[] {
 /** A click on a card, seat or prompt button offering `options`: the option
  * in the earliest slot of `tableSlotOrder` that can take another pick does,
  * so a candidate core lets repeat fills the next open slot. Otherwise a held
- * one gives up its latest pick. Null when neither applies. */
+ * one gives up its latest pick, else a held pick moves aside to make room.
+ * Null when none applies. */
 export function chooseTablePick(request: Decision, draft: TableDraft, options: readonly Pick<TableOption, 'index' | 'slot'>[], prefer?: number | null): TableDraft | null {
   const shape = tableShape(request);
   if (!shape) return null;
@@ -231,8 +236,25 @@ export function chooseTablePick(request: Decision, draft: TableDraft, options: r
   const add = order.flatMap((slot) => options.filter((option) => option.slot === slot)).find((option) => admitsTablePick(request, all, option));
   if (add) return all.map((picks, i) => i === add.slot ? [...picks, add.index] : picks);
   const held = [...options].reverse().find((option) => all[option.slot]?.includes(option.index));
-  if (!held) return null;
+  if (!held) return moveTablePick(request, all, options);
   return removeTablePick(all, held.slot, all[held.slot]!.lastIndexOf(held.index));
+}
+
+/** A click no open slot takes, placed by moving one held pick to another
+ * slot it also fits ({G}{W}: a G/W creature first in W, then a W-only one).
+ * Null when no single move makes room. */
+function moveTablePick(request: Decision, all: TableDraft, options: readonly Pick<TableOption, 'index' | 'slot'>[]): TableDraft | null {
+  for (const option of options) {
+    const picks = all[option.slot] ?? [];
+    for (let k = picks.length - 1; k >= 0; k--) {
+      const freed = removeTablePick(all, option.slot, k);
+      if (!admitsTablePick(request, freed, option)) continue;
+      const placed = freed.map((p, i) => i === option.slot ? [...p, option.index] : p);
+      const to = tableSlotOrder(request, placed).find((slot) => slot !== option.slot && admitsTablePick(request, placed, { index: picks[k]!, slot }));
+      if (to != null) return placed.map((p, i) => i === to ? [...p, picks[k]!] : p);
+    }
+  }
+  return null;
 }
 
 /** Drops the pick at `position` in `slot`. */
@@ -283,6 +305,19 @@ export function hybridSlots(request: Decision, pick: TablePick): { slot: number;
   if (!shape?.slots.length || !shape.slots.every((slot) => slot.role.role === 'hybrid_symbol' && slot.min === 1 && slot.max === 1)) return null;
   return shape.slots.map((slot, i) => ({ slot: i, index: slot.role.role === 'hybrid_symbol' ? slot.role.index : i,
     options: pick.options.filter((option) => option.slot === i) }));
+}
+
+/** The symbol each drafted tap pays, in slot order: its slot's colour
+ * subject, else `1` for core's generic slot (CR 702.51a). Null unless some
+ * slot is about a colour. */
+export function tapSymbols(request: Decision, draft: TableDraft): string[] | null {
+  const shape = tableShape(request);
+  const colour = (slot: PickShape['slots'][number]) => {
+    const c = slot.subject == null ? undefined : request.candidates[slot.subject];
+    return c?.candidate === 'color' ? c.color : null;
+  };
+  if (!shape?.slots.some(colour)) return null;
+  return shape.slots.flatMap((slot, i) => (draft[i] ?? []).map(() => colour(slot) ?? '1'));
 }
 
 /** Each target slot of a pick with several (CR 601.2c), named by core, for the bar's slot buttons; null for fewer than two. */

@@ -70,7 +70,7 @@ export function PaymentStrip({ name, prompt, cancelLabel, plan, pool, pay, auto,
   insufficient: boolean;
   name: string; prompt: string; cancelLabel: string | null | undefined; plan: readonly Production[]; pool: PlayManaPool | undefined;
   pay: (() => void) | null; auto: (() => void) | null; undo: (() => void) | null;
-  cancel: () => void; busy: boolean; alert: string | null; proceed: { label: string; onSelect: () => void } | null;
+  cancel: () => void; busy: boolean; alert: string | null; proceed: { label: string; onSelect: () => void; disabled?: boolean } | null;
   /** Reads core's judgement again after a failed read. */
   retry: (() => void) | null;
 }) {
@@ -84,7 +84,7 @@ export function PaymentStrip({ name, prompt, cancelLabel, plan, pool, pay, auto,
       <PlayManaChips pool={pool} owner="You" />
     </div>
     {insufficient && <span role="status">Insufficient mana</span>}
-    {proceed && <TableAction disabled={busy} onClick={proceed.onSelect}>{proceed.label}</TableAction>}
+    {proceed && <TableAction disabled={busy || proceed.disabled} onClick={proceed.onSelect}>{proceed.label}</TableAction>}
     {alert && <span role="alert">{alert}</span>}
     {retry && <TableAction tone="quiet" disabled={busy} onClick={retry} title="Payment check failed">Retry</TableAction>}
     {pay && <TableAction tone="go" disabled={busy} onClick={pay} aria-label={label} title={label}

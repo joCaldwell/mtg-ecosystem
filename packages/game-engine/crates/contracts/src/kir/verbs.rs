@@ -188,7 +188,13 @@ pub enum Destination {
         face_down: bool,
     },
     /// CR 400.7, 611.2c, 614.1a: effects on the entrant's incarnation.
-    BattlefieldWithEffects { haste: bool, exile_on_leave: bool },
+    BattlefieldWithEffects {
+        /// CR 611.2e: fixed changes applied with entry to this incarnation.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        changes: Vec<Change>,
+        haste: bool,
+        exile_on_leave: bool,
+    },
 }
 
 /// CR 508.4: what a creature put onto the battlefield attacking attacks.

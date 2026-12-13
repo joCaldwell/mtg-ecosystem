@@ -28,6 +28,28 @@ fn settle_choosing(g: &mut Game) {
 
 #[test]
 fn resolved_continuous_records_ability_loss_amass_partial_pt_and_locked_sets() {
+    // CR 611.2e, 603.6a: the Bear is already a black Zombie when
+    // Wayward Servant checks the return, even from another graveyard.
+    let mut g = setup(
+        &[
+            r7!("4e769107-0f32-4181-9e57-ffebc2228d3a"),
+            r7!("2916f041-f080-450f-ae79-dc09076d971a"),
+        ],
+        "0H Rise from the Grave; 1G Grizzly Bears; 0B Wayward Servant; 0B Swamp*5; libs Forest*6",
+    );
+    exec(
+        &mut g,
+        "play 0 t=1 pay=3..=7 prio; pass 4; req; chk ctrl 1=0; chk stack=1; recover; settle",
+    );
+    check(
+        &g,
+        "subtypes 1=Bear,Zombie; life 0=41; life 1=39; life 2=39; life 3=39",
+    );
+    assert_eq!(
+        g.characteristics(g.obj(1)).unwrap().colors,
+        [Color::B, Color::G]
+    );
+
     // Turn to Frog: blue 1/1 Frog, loses abilities, forged except_own_grants rejected, cleanup restores Vampire 2/3 Flying.
     let mut g = setup(
         &[TURN_TO_FROG],

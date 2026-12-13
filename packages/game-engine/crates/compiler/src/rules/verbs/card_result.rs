@@ -228,6 +228,14 @@ pub(super) fn battlefield_result(
         {
             mention.plural.is_some()
         }
+        ast::ObjectRef::That(mention)
+            if present_fields(&mention.filter) == ["types"]
+                && matches!(mention.filter.types.as_deref(), Some([kind]) if kind == "creature")
+                && matches!(verb, Verb::Move { what: SetExpr::One { object: Ref::Target { slot } }, .. }
+                    if cx.program.targets.get(*slot as usize).is_some_and(TargetSpec::graveyard_creature)) =>
+        {
+            mention.plural.is_some()
+        }
         _ if matches!(verb, Verb::Search { search, .. }
             if search.filter.0.contains(&Atom::Type { kind: CardKind::Land })) =>
         {
