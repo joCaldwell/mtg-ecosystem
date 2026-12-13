@@ -266,6 +266,16 @@ impl Walk<'_, '_> {
                 .iter()
                 .try_for_each(|player| self.audit_evaluated_player(player)),
             PlayerExpr::OwnerOf { object } | PlayerExpr::ControllerOf { object } => match object {
+                // CR 608.2h: the frame records a battlefield or stack
+                // target's controller. An owner is read from a target's
+                // object facts, which a stack target has none of.
+                Ref::Target { slot } if matches!(player, PlayerExpr::ControllerOf { .. }) => {
+                    if self.target_records_controller(*slot) {
+                        Ok(())
+                    } else {
+                        unaudited("player relation without object facts")
+                    }
+                }
                 Ref::Source
                 | Ref::EventObject { .. }
                 | Ref::BoundVar { .. }

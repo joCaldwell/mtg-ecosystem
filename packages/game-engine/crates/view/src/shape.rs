@@ -57,7 +57,6 @@ pub enum SlotRole {
     Target { spec: u32 },
     AttackWith,
     BlockWith,
-    HybridSymbol { index: u32 },
 }
 
 /// One allowed edge in a one-pick-per-slot assignment (CR 508.1d).
@@ -403,6 +402,9 @@ pub enum Answer {
     /// mana ability being activated) and reverse every reversible activation.
     /// Legal only when the decision's `cancel` is set.
     Cancel,
+    /// CR 601.2b: return to the hybrid announcement of the spell or ability
+    /// being put on the stack. Legal only when the decision's `back` is set.
+    Back,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

@@ -85,6 +85,8 @@ pub(crate) struct StepCx<'a> {
     pub result_from: Option<usize>,
     pub captured_result: Option<u32>,
     pub captured_event_object: Option<kir::EventObjectRole>,
+    /// CR 603.7c: the account slot of the creator's captured target.
+    pub captured_target: Option<i64>,
     /// CR 113.6m: the ability functions from its card's graveyard, so its
     /// own move "from your graveyard" lowers.
     pub graveyard_source: bool,
@@ -403,11 +405,11 @@ fn pilot_object(cx: &mut StepCx<'_>, object: &ast::ObjectRef) -> Result<Ref, Fai
     }
 }
 
-/// The object an amount measures (CR 608.2h): the one permanent an
-/// immediately preceding sacrifice took, or any object operand.
+/// The object an amount measures (CR 608.2h): the one object an earlier
+/// step or the cost left in a public zone, or any object operand.
 fn measured_object(cx: &mut StepCx<'_>, object: &ast::ObjectRef) -> Result<Ref, Failure> {
-    match card_result::departed_result(cx, object)? {
-        Some(sacrificed) => Ok(sacrificed),
+    match card_result::measured_result(cx, object)? {
+        Some(measured) => Ok(measured),
         None => pilot_object(cx, object),
     }
 }
@@ -1126,6 +1128,7 @@ pub(crate) fn append_spell_effects(
                 result_from: None,
                 captured_result: scope.captured_result,
                 captured_event_object: scope.captured_event_object,
+                captured_target: scope.captured_target,
                 graveyard_source: scope.graveyard_source,
                 vars,
                 pick_player: None,
@@ -1188,6 +1191,7 @@ pub(crate) fn append_spell_effects(
                 result_from: None,
                 captured_result: scope.captured_result,
                 captured_event_object: scope.captured_event_object,
+                captured_target: scope.captured_target,
                 graveyard_source: scope.graveyard_source,
                 vars,
                 pick_player: None,
@@ -1667,8 +1671,13 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         body,
     };
     let node = match node {
-        kir::Node::Optional { chooser, node } => kir::Node::Optional {
+        kir::Node::Optional {
             chooser,
+            up_to,
+            node,
+        } => kir::Node::Optional {
+            chooser,
+            up_to,
             node: Box::new(choose(node)),
         },
         node => choose(Box::new(node)),
@@ -2316,6 +2325,7 @@ mod tests {
             result_from: None,
             captured_result: None,
             captured_event_object: None,
+            captured_target: None,
             graveyard_source: false,
             vars: &crate::compose::vars::VarIds::default(),
             pick_player: None,

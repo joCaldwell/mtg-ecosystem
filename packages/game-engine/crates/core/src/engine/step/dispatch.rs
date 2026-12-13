@@ -36,6 +36,14 @@ fn step(txn: &mut RulesTxn) -> Result<(), RuleError> {
         .is_some_and(|input| matches!(input.answer, Answer::Cancel))
     {
         txn.cancel_payment()?;
+    } else if txn
+        .state
+        .rules
+        .pending
+        .as_ref()
+        .is_some_and(|input| matches!(input.answer, Answer::Back))
+    {
+        txn.back_to_hybrid()?;
     } else if let Frame::Mana { cast } = &txn.state.rules.frame
         && cast.tap_payment.is_none()
         && txn.state.rules.pending.is_none()
@@ -85,7 +93,7 @@ fn step_frame(txn: &mut RulesTxn, frame: Frame) -> Result<(), RuleError> {
                 .take()
                 .ok_or("missing hybrid cost choice")?;
 
-            let colors = input.hybrid_colors()?;
+            let colors = input.hybrid_colors(txn.entry_hybrid_symbols(txn.top()?)?)?;
             txn.rules_mut()
                 .stack
                 .last_mut()

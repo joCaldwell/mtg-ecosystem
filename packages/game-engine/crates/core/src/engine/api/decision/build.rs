@@ -104,14 +104,14 @@ impl RulesTxn {
         hybrid_decision(self)
     }
 
-    /// CR 107.4e-f, 601.2b, 602.2b: one slot per printed hybrid symbol, in
-    /// printed order, each offering that symbol's alternatives.
+    /// CR 107.4e-f, 601.2b, 602.2b: one pick of the symbols' distinct
+    /// announcements ([`mtg_contracts::hybrid_outcomes`]).
     #[inline]
     pub(in crate::engine) fn hybrid_pick(
         &self,
         player: PlayerId,
         symbols: &[ColorHybridSymbol],
-    ) -> Decision<Rules> {
+    ) -> Result<Decision<Rules>, String> {
         hybrid_pick(self, player, symbols)
     }
 
@@ -136,6 +136,7 @@ fn decision(
         candidates,
         shape,
         cancel: false,
+        back: false,
         mana_hint: None,
     }
 }
@@ -718,42 +719,37 @@ fn plain_mana_source(txn: &RulesTxn, object: ObjectId) -> Result<bool, String> {
 }
 fn hybrid_decision(txn: &RulesTxn) -> Result<Decision<Rules>, String> {
     let entry = txn.top()?;
-    let definition = txn.stack_definition(entry)?;
-    let symbols = match &entry.kind {
-        StackKind::Activated { .. } => &txn.entry_activated(entry)?.hybrid_mana,
-        _ => &definition.characteristics.hybrid_mana,
-    };
-    Ok(txn.hybrid_pick(entry.controller, symbols))
+    txn.hybrid_pick(entry.controller, txn.entry_hybrid_symbols(entry)?)
 }
-fn hybrid_pick(txn: &RulesTxn, player: PlayerId, symbols: &[ColorHybridSymbol]) -> Decision<Rules> {
-    let mut candidates = vec![];
-    let mut slots = vec![];
-    for (index, symbol) in symbols.iter().enumerate() {
-        let allowed = symbol
-            .colors
-            .iter()
-            .map(|&payment| candidate_index(&mut candidates, Candidate::HybridPayment { payment }))
-            .collect();
-        slots.push(Slot {
-            role: SlotRole::HybridSymbol {
-                index: index as u32,
-            },
-            subject: None,
-            allowed,
-            min: 1,
-            max: 1,
-            repeat: false,
-        });
-    }
-    txn.decision(
+fn hybrid_pick(
+    txn: &RulesTxn,
+    player: PlayerId,
+    symbols: &[ColorHybridSymbol],
+) -> Result<Decision<Rules>, String> {
+    let candidates: Vec<_> = mtg_contracts::hybrid_outcomes(symbols)?
+        .into_iter()
+        .map(|outcome| Candidate::CostOutcome {
+            cost: outcome.cost,
+            life: outcome.life,
+        })
+        .collect();
+    let allowed = (0..candidates.len() as u32).collect();
+    Ok(txn.decision(
         player,
         Reason::ManaCostChoices,
         candidates,
         Shape::Pick {
-            slots,
+            slots: vec![Slot {
+                role: SlotRole::Choice,
+                subject: None,
+                allowed,
+                min: 1,
+                max: 1,
+                repeat: false,
+            }],
             rules: vec![],
         },
-    )
+    ))
 }
 fn target_decision(txn: &RulesTxn) -> Result<Decision<Rules>, String> {
     let entry = txn.top()?;
