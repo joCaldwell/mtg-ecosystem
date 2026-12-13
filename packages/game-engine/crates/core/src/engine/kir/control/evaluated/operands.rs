@@ -922,11 +922,6 @@ fn measured_object(
                 [member] => member,
                 _ => return Err("expected one measured step object".into()),
             };
-            // CR 400.7j: a replacement that sent it to a hidden zone
-            // leaves nothing the effect can find.
-            if member.destination.is_some_and(hidden_zone) {
-                return Ok(None);
-            }
             if member.destination == Some(Zone::Battlefield) {
                 let successor = member
                     .successor
@@ -939,13 +934,22 @@ fn measured_object(
             if txn.current(member.prior).is_ok() {
                 return txn.object_before(member.prior).map(Some);
             }
-            member
+            // CR 608.2h: an object moved from a public zone to a hidden
+            // one is read from its last-known information. Only a card
+            // that was hidden in its origin and is still unrevealed has
+            // neither, and CR 701.9c makes its characteristics undefined,
+            // so nothing is read.
+            if let Some(known) = member
                 .last_known
                 .as_deref()
                 .or(member.public_card.as_deref())
-                .cloned()
-                .map(Some)
-                .ok_or_else(|| "missing last-known step object".into())
+            {
+                return Ok(Some(known.clone()));
+            }
+            if member.destination.is_some_and(hidden_zone) {
+                return Ok(None);
+            }
+            Err("missing last-known step object".into())
         }
         Ref::BoundVar { id } => {
             let Some(Binding::Objects(ids)) = task.and_then(|task| task.bindings.get(id)) else {
