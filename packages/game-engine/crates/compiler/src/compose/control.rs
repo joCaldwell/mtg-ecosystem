@@ -1414,7 +1414,11 @@ impl Site<'_> {
         if conditional_step(&node) || !kir::optional_feasible(&node) {
             return reject("optional_feasibility");
         }
-        Ok(Node::Optional { chooser, node })
+        Ok(Node::Optional {
+            chooser,
+            up_to: false,
+            node,
+        })
     }
 
     /// The payer the condition names; the cost's implicit payer, when the
@@ -3003,6 +3007,7 @@ mod tests {
         };
         let opt = |n| Node::Optional {
             chooser: you.clone(),
+            up_to: false,
             node: Box::new(n),
         };
         let mems = |r| vec![gain(0), gain(1), gain(2), read(r)];
@@ -3162,6 +3167,7 @@ mod tests {
         })));
         assert!(!feas(&Node::Optional {
             chooser: ty,
+            up_to: false,
             node: Box::new(dr)
         }));
 

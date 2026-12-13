@@ -1021,6 +1021,7 @@ pub(super) fn partner_with(
     program.instructions = vec![kernel(
         Node::Optional {
             chooser: player.clone(),
+            up_to: false,
             node: Box::new(Node::Seq(vec![
                 Node::Do(Verb::Search {
                     player: player.clone(),
@@ -2826,6 +2827,7 @@ fn delayed_created(block: u32, step: BeginningStep, verb: Verb) -> Instruction {
             event: kir::DelayedEvent::step(step, PlayerExpr::EachPlayer, false),
             capture_from: Some(0),
             capture_event_object: None,
+            capture_target: None,
             program: Box::new(
                 SpellProgram::instructions(SpellTiming::Instant)
                     .with_instructions([Instruction::act(verb, block)]),
@@ -3303,6 +3305,7 @@ pub(super) fn triggered(
             program.instructions.push(kernel(
                 Node::Optional {
                     chooser: PlayerExpr::you(Context::Triggered),
+                    up_to: false,
                     node: Box::new(Node::Do(Verb::Move {
                         what: SetExpr::One {
                             object: Ref::Target { slot: 0 },

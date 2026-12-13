@@ -611,6 +611,7 @@ pub(super) fn lower(
         return Ok(Some(vec![Instruction::Kernel {
             node: kir::Node::Optional {
                 chooser: PlayerExpr::you(cx.context),
+                up_to: false,
                 node: Box::new(node),
             },
             source_block,
