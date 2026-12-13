@@ -6,6 +6,7 @@ import { livePlayModel, printedSources, textOnlyImages, type CardImages } from '
 import { SessionStatus } from '../features/table/SessionStatus.tsx';
 import { GameSurface, TableActionNote, TableBar } from '@multiverse/game-ui';
 import { LivePlayTable } from '../features/live/LivePlayTable.tsx';
+import { ConcedeDialog } from '../features/live/ConcedeDialog.tsx';
 import { useTokenPrintings } from './use-token-printings.ts';
 import { LiveBackControl, type LiveBack } from '../features/live/LiveBar.tsx';
 import { connectionLabel, waitingTitle } from '../session/status.ts';
@@ -66,6 +67,9 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
     setCoinFeed((feed) => feed?.queue[0]?.outcome.id === id ? { ...feed, queue: feed.queue.slice(1) } : feed);
   }
   const [captured, setCaptured] = useState<LiveDecisionDraft | null>(null);
+  // Concede… asks first, then concedes at the latest read.
+  const [conceding, setConceding] = useState(false);
+  const concedable = interactive && session.concedeAt() !== null;
   const [stops, setStops] = useState(() => loadStops(account));
   const [effectsAuto, setEffectsAuto] = useState(() => loadEffectsPanel(account));
   const [effectMarks, setEffectMarks] = useState(() => loadEffectMarks(account));
@@ -147,7 +151,12 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
         textCards={textCards} onTextCardsChange={(next) => { setTextCards(next); saveTextCards(account, next); }}
         checkDraft={session.checkDraft} advise={interactive ? session.paymentAdvice : undefined} pilot={interactive ? session.autopilot : undefined} back={back} menuNote={menuNote} over={over}
         beats={beats}
-        menu={snapshot.connection === 'idle' ? [] : [{ kind: 'action', id: 'release', label: 'Release seat and clear view', onSelect: session.stop }]} /></div>
+        menu={snapshot.connection === 'idle' ? [] : [
+          ...(concedable ? [{ kind: 'action', id: 'concede', label: 'Concede…', onSelect: () => setConceding(true) } as const, { kind: 'separator', id: 'concede-rule' } as const] : []),
+          { kind: 'action', id: 'release', label: 'Release seat and clear view', onSelect: session.stop },
+        ]} />
+        {conceding && <ConcedeDialog onClose={() => setConceding(false)}
+          onConcede={() => { const at = session.concedeAt(); if (at !== null) void session.concede(at); }} />}</div>
     : diagnostics
       // The operator's harness keeps the session's own terms.
       ? <><SessionStatus diagnostics snapshot={snapshot} onStop={session.stop} /><section className={styles.page}><Heading>Live table</Heading><p>{snapshot.connection === 'pending' ? 'Waiting for the first committed observation.' : 'Import a single-seat file to open your permitted view.'}</p><CommandStatus command={snapshot.command} connected={connected} onRetry={onRetry} />{emptyActions}</section></>

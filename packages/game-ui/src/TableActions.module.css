@@ -67,6 +67,26 @@
   box-shadow: none;
   cursor: default;
 }
+/* An answer on its way: the label keeps its room, hidden, under a spinner;
+   the primary keeps its own colour while it waits. */
+.action[data-busy] { position: relative; color: transparent; }
+.action[data-busy] > * { visibility: hidden; }
+.action[data-tone="go"][data-busy]:disabled { background: var(--game-action-go); }
+.action[data-busy]::after {
+  content: '';
+  position: absolute;
+  inset: 50% auto auto 50%;
+  inline-size: 1rem;
+  block-size: 1rem;
+  margin: -.5rem 0 0 -.5rem;
+  border: 2px solid var(--game-action-go-ink);
+  border-inline-end-color: transparent;
+  border-radius: 50%;
+  animation: game-action-spin .7s linear infinite;
+}
+.action[data-tone="quiet"][data-busy]::after, .action[data-tone="plain"][data-busy]::after { border-color: var(--game-soft); border-inline-end-color: transparent; }
+@keyframes game-action-spin { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: reduce) { .action[data-busy]::after { animation-duration: 2s; } }
 /* The key that performs it, after the label. */
 .keys { display: inline-flex; gap: 3px; margin-inline-start: 2px; }
 .keys kbd {
