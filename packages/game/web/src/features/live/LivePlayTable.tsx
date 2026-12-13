@@ -962,9 +962,15 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     const keep = flag('keep'), mulligan = flag('mulligan');
     if (!keep) return null;
     return { name: 'Opening hand', aside: reason.mulligans_taken, busy: !current, primary: 'keep', options: [], commits: [
-      ...(mulligan ? [{ id: 'mulligan', label: 'Mulligan', kind: 'mulligan', free: reason.bottom_if_mulligan === 0, disabled: !current, onSelect: () => take([mulligan]) } as const] : []),
+      ...(mulligan ? [{ id: 'mulligan', label: 'Mulligan', kind: 'mulligan', ...freeMulligan(reason), disabled: !current, onSelect: () => take([mulligan]) } as const] : []),
       { id: 'keep', label: 'Keep', kind: 'keep', count: ordered.hand.cards.length, disabled: !current, onSelect: () => take([keep]) },
     ] };
+  }
+  /** Mulligan's `free` word (CR 103.5c): shown while the next mulligan
+   * costs no card, its room kept once a free one was taken (core's next
+   * bottom count equals the mulligans taken), absent in games without one. */
+  function freeMulligan(reason: { mulligans_taken: number; bottom_if_mulligan: number }): { free?: boolean } {
+    return reason.bottom_if_mulligan === 0 ? { free: true } : reason.bottom_if_mulligan === reason.mulligans_taken ? { free: false } : {};
   }
   /** CR 103.6: a card that acts from the opening hand, named with what its
    * own text says it does; one card per answer, until the player uses none. */
@@ -1166,7 +1172,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       name={row.name} progress={row.aside ? <TableSetAsideMark count={row.aside} /> : row.progress} prompt={row.prompt ? <PlayManaText text={row.prompt} /> : null} promptTitle={row.about ?? row.prompt}
       alert={stepNote ?? refusal ?? row.alert} options={rowOptions} trayed={row.trayed || !!row.find}
       find={row.find && <TableActionFind label={`Find: ${row.name}`} value={row.find.text} count={row.find.count} onChange={row.find.onChange} />}
-      commits={commits.length ? commits.map((action) => rowButton(action, action.id === row.primary)) : null} />
+      commits={commits.length ? commits.map((action) => rowButton(action, action.id === row.primary)) : null}
+      stack={model.handReveal === 'full'} />
     {notes && <TableActions className={`${styles.row} ${styles.over}`} label="Table status">{notes}</TableActions>}
   </> : notes && <TableActions className={styles.row} label="Table status">{notes}</TableActions>;
   // In play the band is always there, at one height, so nothing in it moves the cards.

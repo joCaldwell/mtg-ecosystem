@@ -151,8 +151,10 @@ interface BarFit {
   readonly r: number;
   /** The options did not fit: they open in a tray above the bar. */
   readonly tray: boolean;
-  /** L with C and R beside it did not fit: L takes a row above them. */
-  readonly stacked: boolean;
+  /** L with C and R beside it did not fit (`stack` only): 2, L takes a
+   * row above C and R; 3, C and R did not fit one row either, so each
+   * zone has its own, R's buttons wrapping. */
+  readonly stacked: 2 | 3 | null;
 }
 
 /** A decision in one bar of three zones that never move while it is open
@@ -165,9 +167,11 @@ interface BarFit {
  * disabling rather than removing. Options too wide for the room move, all
  * together, to a tray that opens upward at the bar's width; `trayed` sends
  * them there from open, as for more than three amounts. `find` stays in C
- * before them, so a long list filters in its tray. A room too narrow for
- * L beside C and R, as on a phone, puts L in a row above them. */
-export function TableDecisionBar({ label, layoutKey, name, progress, prompt, promptTitle, alert, find, options, trayed, commits, busy, trayLabel = 'Choices', className }: {
+ * before them, so a long list filters in its tray. With `stack`, a bar
+ * free to grow taller (the opening hand's, not the band's in play), a
+ * room too narrow for L beside C and R, as on a phone, puts L in a row
+ * above them, and C and R in rows of their own if they still do not fit. */
+export function TableDecisionBar({ label, layoutKey, name, progress, prompt, promptTitle, alert, find, options, trayed, commits, busy, stack, trayLabel = 'Choices', className }: {
   label: string;
   layoutKey: string;
   name?: ReactNode;
@@ -181,6 +185,7 @@ export function TableDecisionBar({ label, layoutKey, name, progress, prompt, pro
   trayed?: boolean | undefined;
   commits?: ReactNode;
   busy?: boolean | undefined;
+  stack?: boolean | undefined;
   trayLabel?: string | undefined;
   className?: string | undefined;
 }) {
@@ -200,21 +205,24 @@ export function TableDecisionBar({ label, layoutKey, name, progress, prompt, pro
     // L takes 200–380 px, in a tight room down to its own width (140 at
     // least); with no options it may take what R leaves.
     const low = Math.min(200, Math.max(l, 140));
-    const most = Math.max(low, room - chrome - r - (c ? Math.min(c, toggle) : 0));
-    const stacked = chrome + low + (c ? Math.min(c, toggle) : 0) + r > room;
-    if (stacked) {
+    const least = c ? trayed ? toggle : Math.min(c, toggle) : 0;
+    const most = Math.max(low, room - chrome - r - least);
+    if (stack && chrome + low + least + r > room) {
       // L spans the bar; C (or its toggle) and R share the row under it,
-      // R's buttons wrapping when even they are wider than the room.
+      // or, too wide together, take a row each.
       const pad = chrome - 2 * gap;
-      const tray = c > 0 && (!!trayed || pad + c + gap + r > room);
+      const beside = (w: number) => pad + w + gap + r <= room;
+      // The options beside R, else their toggle, else a row of their own.
+      const tray = c > 0 && (!!trayed || (!beside(c) && (beside(toggle) || pad + c > room)));
       const wc = tray ? toggle : c;
-      const wr = Math.min(r, room - pad - gap - wc);
-      setFit({ key: layoutKey, room, width: Math.min(room, pad + Math.max(l, wc + gap + r)), l, c: wc, r: wr, tray, stacked });
+      const shared = beside(wc);
+      setFit({ key: layoutKey, room, width: Math.min(room, pad + Math.max(l, shared ? wc + gap + r : Math.max(wc, r))),
+        l, c: wc, r: shared ? r : Math.max(0, Math.min(r, room - pad)), tray, stacked: shared ? 2 : 3 });
     } else {
       const wl = Math.min(Math.max(l, 200), c ? Math.min(380, most) : most);
       const tray = c > 0 && (!!trayed || chrome + wl + c + r > room);
       const wc = tray ? toggle : c;
-      setFit({ key: layoutKey, room, width: Math.min(room, chrome + wl + wc + r), l: wl, c: wc, r, tray, stacked });
+      setFit({ key: layoutKey, room, width: Math.min(room, chrome + wl + wc + r), l: wl, c: wc, r, tray, stacked: null });
     }
     setOpen(layoutKey);
   });
