@@ -6,9 +6,10 @@ import { livePlayModel, printedSources, textOnlyImages, type CardImages } from '
 import { SessionStatus } from '../features/table/SessionStatus.tsx';
 import { GameSurface, TableActionNote, TableBar } from '@multiverse/game-ui';
 import { LivePlayTable } from '../features/live/LivePlayTable.tsx';
+import { ConcedeDialog } from '../features/live/ConcedeDialog.tsx';
 import { useTokenPrintings } from './use-token-printings.ts';
 import { LiveBackControl, type LiveBack } from '../features/live/LiveBar.tsx';
-import { connectionLabel, waitingTitle } from '../session/status.ts';
+import { connectionLabel, waitingMessage } from '../session/status.ts';
 import type { LiveDecisionDraft } from '../session/live-decision.ts';
 import { CommandStatus, commandMessage } from '../features/opening/CommandStatus.tsx';
 import { loadRules, loadStops, saveRules, saveStops, type PassRules } from '../session/effects/priority-stops.ts';
@@ -66,6 +67,17 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
     setCoinFeed((feed) => feed?.queue[0]?.outcome.id === id ? { ...feed, queue: feed.queue.slice(1) } : feed);
   }
   const [captured, setCaptured] = useState<LiveDecisionDraft | null>(null);
+  // Concede… asks first, then concedes at the latest read.
+  // An open concession: the command state it was sent from, and the host's
+  // refusal. It stays open until the host answers, so no refusal is silent.
+  const [conceding, setConceding] = useState<{ readonly from: ReadSnapshot['command'] | null; readonly refused: string | null } | null>(null);
+  const concedable = interactive && session.concedeAt() !== null;
+  const sent = conceding?.from ? snapshot.command !== conceding.from && snapshot.command.phase === 'ready' ? snapshot.command : null : undefined;
+  useEffect(() => {
+    if (!sent) return;
+    setConceding(sent.disposition !== 'rejected' ? null : { from: null, refused: sent.rejection === 'stale_revision' ? 'The game moved on first. Try again.'
+      : sent.rejection === 'resource_paused' ? 'The game is paused.' : sent.rejection === 'already_finished' ? 'The game is already over.' : 'The host refused it.' });
+  }, [sent]);
   const [stops, setStops] = useState(() => loadStops(account));
   const [effectsAuto, setEffectsAuto] = useState(() => loadEffectsPanel(account));
   const [effectMarks, setEffectMarks] = useState(() => loadEffectMarks(account));
@@ -117,7 +129,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   const over = outcome ? outcome.outcome === 'draw' ? 'Draw' : outcome.player === snapshot.binding?.viewer ? 'You win' : `Seat ${outcome.player + 1} wins`
     : stopped ?? null;
   // Before a table shows: still on the way to one, or stopped.
-  const busy = waitingTitle(snapshot).endsWith('…');
+  const waiting = waitingMessage(snapshot);
   // The row above the hand says what needs saying: a connection that is not
   // ready, the rules outcome and the choice status. The rest sits in ⋯.
   const notes = [
@@ -147,9 +159,21 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
         textCards={textCards} onTextCardsChange={(next) => { setTextCards(next); saveTextCards(account, next); }}
         checkDraft={session.checkDraft} advise={interactive ? session.paymentAdvice : undefined} pilot={interactive ? session.autopilot : undefined} back={back} menuNote={menuNote} over={over}
         beats={beats}
-        menu={snapshot.connection === 'idle' ? [] : [{ kind: 'action', id: 'release', label: 'Release seat and clear view', onSelect: session.stop }]} /></div>
+        menu={snapshot.connection === 'idle' ? [] : [
+          ...(concedable ? [{ kind: 'action', id: 'concede', label: 'Concede…', onSelect: () => setConceding({ from: null, refused: null }) } as const, { kind: 'separator', id: 'concede-rule' } as const] : []),
+          { kind: 'action', id: 'release', label: 'Release seat and clear view', onSelect: session.stop },
+        ]} />
+        {conceding && <ConcedeDialog busy={sent === null} refused={conceding.refused} onClose={() => setConceding(null)}
+          onConcede={() => { const at = session.concedeAt();
+            if (at === null) { setConceding({ from: null, refused: 'A move is on its way. Try again.' }); return; }
+            setConceding({ from: snapshot.command, refused: null }); void session.concede(at); }} />}</div>
     : diagnostics
       // The operator's harness keeps the session's own terms.
       ? <><SessionStatus diagnostics snapshot={snapshot} onStop={session.stop} /><section className={styles.page}><Heading>Live table</Heading><p>{snapshot.connection === 'pending' ? 'Waiting for the first committed observation.' : 'Import a single-seat file to open your permitted view.'}</p><CommandStatus command={snapshot.command} connected={connected} onRetry={onRetry} />{emptyActions}</section></>
-      : <>{back && <TableBar start={<LiveBackControl back={back} />} />}<section className={styles.waiting} role="status" aria-live="polite" data-busy={busy || undefined}><Heading>{waitingTitle(snapshot)}</Heading>{emptyActions}</section></>}</GameSurface>;
+      : <>{back && <TableBar start={<LiveBackControl back={back} />} />}<section className={styles.waiting} role="status" aria-live="polite" data-busy={waiting.busy || undefined}>
+          <Heading>{waiting.title}</Heading>
+          {waiting.detail && <p>{waiting.detail}</p>}
+          {waiting.httpStatus && <small>HTTP {waiting.httpStatus}</small>}
+          {waiting.canRetry && !stopped && emptyActions}
+        </section></>}</GameSurface>;
 }

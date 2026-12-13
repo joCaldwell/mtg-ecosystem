@@ -1129,6 +1129,31 @@ fn begin_battlefield_entry(
     };
     txn.finish_battlefield_entry(object, cause, resume, payment, force_tapped)
 }
+/// Read the same prospective face and external tap rules as the entry event.
+pub(super) fn entry_offer(
+    txn: &RulesTxn,
+    viewer: PlayerId,
+    object: ObjectId,
+) -> Option<(EntryChoice, bool)> {
+    let (face, forced) = match &txn.state.rules.frame {
+        Frame::BattlefieldEntry { entry } if entry.object == object => {
+            (entry_face(object, &entry.cause), entry.force_tapped)
+        }
+        _ => (object, false),
+    };
+    let choice = txn.entry_choice(face).ok()??;
+    let draft = txn
+        .entry_draft(face, viewer, None, &EntryModifiers::default())
+        .ok()?;
+    let definition = txn.proposal_definition(face, false).ok()?;
+    Some((
+        choice,
+        forced
+            || replacement::entry_rules(txn, &draft, None, definition)
+                .ok()?
+                .tapped,
+    ))
+}
 fn battlefield_entry_visible(txn: &RulesTxn, viewer: PlayerId, object: ObjectId) -> bool {
     matches!(&txn.state.rules.frame, Frame::BattlefieldEntry { entry }
             if entry.controller == viewer && entry.object == object)

@@ -1,7 +1,7 @@
 import type { GameRecord } from "../../../shared/contracts.ts";
 import type { GameBrowserHost } from "./host.ts";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { admissionMessage, refusalMessage } from "./admission.ts";
+import { refusalMessage, resumeMessage } from "./admission.ts";
 import { gameStatus } from "./status.ts";
 import styles from "./OpenGame.module.css";
 
@@ -32,7 +32,7 @@ export function OpenGame({ host, game, deck, onChanged }: {
       const result = await api.resumeGame(game.id);
       if (!mounted.current) return;
       if (result.admission.state === "supported" && result.admission.launch_ready && result.game?.state === "active") { host.navigateGame(result.game.id, result.opening); return; }
-      failed(admissionMessage(result.admission), retry);
+      failed(resumeMessage(result), retry);
       onChanged();
     } catch (failure) {
       if (mounted.current) failed(refusalMessage(failure) ?? "Couldn't reach your game. Check your connection and try again.", retry);

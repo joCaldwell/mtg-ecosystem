@@ -4,7 +4,8 @@
 .page { max-inline-size: 760px; padding: var(--game-space-6); }
 .page :is(h1, h2) { font-size: 1.5rem; margin-block-start: 0; }
 .page p { color: var(--game-soft); }
-/* No table yet: one plain line where the table will be. */
+.waiting p { margin: 0; max-inline-size: 46ch; line-height: 1.5; text-wrap: pretty; color: var(--game-soft); }
+.waiting small { color: var(--game-muted); }
 .waiting { display: grid; place-content: center; justify-items: center; gap: var(--game-space-3); min-block-size: 24rem; padding: var(--game-space-6); text-align: center; }
 .waiting :is(h1, h2) { margin: 0; color: var(--game-soft); font-size: var(--game-text-title); font-weight: 600; }
 .waiting[data-busy] :is(h1, h2) { color: var(--game-muted); }

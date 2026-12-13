@@ -105,6 +105,9 @@ test("uncertain create is durable and recovers the same key across coordinator r
     assert.equal(JSON.stringify(first).includes("operator-secret"), false);
     await f.coordinator.close(); f.setEnsure(undefined);
     successor = createGameCoordinator(applicationPorts(f.db), { native: f.adapter, browser_session_qualified: true, now: () => 500 });
+    f.setAdmit(() => { throw new Error("operator-secret"); });
+    assert.deepEqual((await successor.resume(OWNER, first.game!.id)).admission, { state: "unavailable", reason: "native_unavailable" });
+    f.setAdmit(undefined);
     const resumed = await successor.resume(OWNER, first.game!.id);
     assert.equal(resumed.game!.state, "active"); assert.equal(f.matches.size, 1);
     assert.equal(f.ensured.every(game => game.id === first.game!.id), true);
