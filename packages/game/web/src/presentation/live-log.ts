@@ -123,8 +123,10 @@ class Lines {
     return entries.map((entry, i) => [entry, i] as const).sort(([a, i], [b, j]) => a.turn - b.turn || i - j).map(([entry]) => entry);
   }
 }
-/** Copies a line can name once: "Created 3 [Treasure]". */
-const sameCard = (a: VisibleObject, b: VisibleObject) => !a.face_down && !b.face_down && a.oracle_id === b.oracle_id && a.token?.name === b.token?.name;
+/** Only collapse repeated names when the same printing can represent them. */
+const cardKey = (o: VisibleObject) => o.face_down ? `handle:${o.handle}` : o.token
+  ? JSON.stringify([o.copied_oracle_id, o.token.creator_oracle_id, o.token.name, o.token.keywords]) : o.copied_oracle_id ?? o.oracle_id;
+const sameCard = (a: VisibleObject, b: VisibleObject) => !a.face_down && !b.face_down && cardKey(a) === cardKey(b);
 const list = (objects: readonly VisibleObject[]): LogPart[] => {
   const shown = objects.slice(0, MAX_NAMES), more = objects.length - shown.length;
   return [...shown.flatMap((object, i): LogPart[] => (i ? [', ', { object }] : [{ object }])), ...(more > 0 ? [` and ${more} more`] : [])];
@@ -542,7 +544,7 @@ export function liveLogPanel(log: LiveLog | null, view: View, metadata: Presenta
   const card = (object: VisibleObject): PlayLogCard => {
     const face = faceOf(object, printed, images);
     return {
-      key: object.face_down ? `handle:${object.handle}` : object.token ? `token:${face.name}` : object.oracle_id,
+      key: cardKey(object),
       name: face.name, image: face.image, preview: () => ({ id: `log:${object.handle}`, face }),
     };
   };

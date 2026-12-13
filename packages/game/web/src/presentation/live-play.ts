@@ -36,15 +36,23 @@ export type TokenPrintings = ReadonlyMap<string, readonly TokenPrinting[]>;
 const NO_TOKENS: TokenPrintings = new Map();
 const tokenKey = (creator: string, name: string) => `token-printing:${creator}:${name}`;
 
-/** Printed cards by oracle id, plus the one printing of each token name a
- * creator's Related Card Objects list (`VisibleToken.creator_oracle_id`).
- * Two different tokens of one name leave that name out: the token stays
- * bare rather than guess. */
+/** Index each creator's Related Card Objects by the exact names core can
+ * report. TokenRecipe::token_name keeps explicit names. Where the printing
+ * is named for its full subtype line, also index the engine spelling
+ * ("Soldier Token"). Effects can change live subtypes and P/T, and recipe
+ * keywords aren't full rules text, so none can break a tie. */
 export function printedCards(metadata: PresentationArtifact | null, tokens: TokenPrintings = NO_TOKENS): ReadonlyMap<string, Printed> {
   const printed = new Map<string, Printed>(metadata?.cards.map((card) => [card.oracle_id, card]));
   for (const [creator, printings] of tokens) {
     const byName = new Map<string, TokenPrinting | null>();
-    for (const t of printings) byName.set(t.name, byName.has(t.name) && byName.get(t.name)?.oracle_id !== t.oracle_id ? null : t);
+    const index = (name: string, t: TokenPrinting) => {
+      if (!byName.has(name)) byName.set(name, t);
+      else if (byName.get(name)?.oracle_id !== t.oracle_id) byName.set(name, null);
+    };
+    for (const t of printings) {
+      index(t.name, t);
+      if (t.type_line.endsWith(` — ${t.name}`)) index(`${t.name} Token`, t);
+    }
     for (const [name, t] of byName) {
       if (!t) continue;
       printed.set(tokenKey(creator, name), { oracle_id: t.oracle_id, faces: [{ face_index: 0, name: t.name, oracle_text: t.oracle_text,
@@ -459,8 +467,8 @@ function counters(object: VisibleObject): PlayBadge[] {
  * object's names: a copy of a spell cast as its card's second part has only
  * that face (CR 707.10, 716.3c). An object core names as a copy of a
  * printed card (`copied_oracle_id`, CR 707.2) is drawn as that card, with the
- * face core names (CR 707.8a); a recipe token as its creator's one printing
- * of its name (`printedCards`); any other token has no image. */
+ * face core names (CR 707.8a); a recipe token as its creator's unique
+ * printing for its engine name (`printedCards`); other tokens stay bare. */
 export function faceOf(object: VisibleObject | undefined, printed: ReadonlyMap<string, Printed>, images: CardImages): PlayFace {
   return facesOf(object, printed, images).face;
 }

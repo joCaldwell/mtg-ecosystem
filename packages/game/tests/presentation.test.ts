@@ -135,13 +135,14 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   Object.assign(obj, { oracle_id: '', copied_oracle_id: null, token: { name: 'Spirit', keywords: ['flying', 'first_strike'] }, keywords: ['flying', 'first_strike', 'haste'], phased_out: true });
   const spirit = findCard(livePlayModel(fd, metadata, route)!);
   assert.deepEqual([spirit.face.name, spirit.face.text, spirit.phasedOut], ['Spirit', 'Flying, first strike', true]);
-  // Its creator's one Spirit printing gives art and text; two different Spirits leave it bare.
-  const creator = metadata.cards[0]!.oracle_id, art = '/api/card-images/private/grid/front/abcdef01-2345-6789-abcd-ef0123456789@1';
-  const sprite = { oracle_id: 's1', name: 'Spirit', type_line: 'Token Creature — Spirit', oracle_text: 'Flying', power: '1', toughness: '1', image_normal: art };
-  Object.assign(obj, { token: { ...obj.token!, creator_oracle_id: creator }, copy_exceptions: [] });
-  const made = findCard(livePlayModel(fd, metadata, route, new Map([[creator, [sprite]]]))!).face;
-  assert.deepEqual([made.image, made.typeLine, made.text], [`/api/card-images/private/grid/front/abcdef01-2345-6789-abcd-ef0123456789@1`, 'Token Creature — Spirit', 'Flying']);
-  assert.equal(findCard(livePlayModel(fd, metadata, route, new Map([[creator, [sprite, { ...sprite, oracle_id: 's2' }]]]))!).face.image, null);
+  // Emmara's Soldier under Glorious Anthem still shows the printed 1/1's art.
+  const creator = 'c65ba242-3369-48a9-864f-1b1f85238f67', art = '/api/card-images/private/grid/front/1774c68a-3d76-4fe1-b741-e6acf6b9214c@1783916674';
+  const soldier = { oracle_id: 'a5ab7f2d-a434-4342-a178-754bdd0181b6', name: 'Soldier', type_line: 'Token Creature — Soldier', oracle_text: 'Lifelink', power: '1', toughness: '1', image_normal: art };
+  Object.assign(obj, { token: { name: 'Soldier Token', keywords: ['lifelink'], creator_oracle_id: creator }, keywords: ['lifelink'], copy_exceptions: [], phased_out: false,
+    characteristics: { kind: 'creature', subtypes: ['Soldier'], power: '2', toughness: '2' } });
+  const made = findCard(livePlayModel(fd, metadata, route, new Map([[creator, [soldier]]]))!).face;
+  assert.deepEqual([made.name, made.image, made.text, made.stats], ['Soldier Token', art, 'Lifelink', '2/2']);
+  assert.equal(findCard(livePlayModel(fd, metadata, route, new Map([[creator, [soldier, { ...soldier, oracle_id: 'other' }]]]))!).face.image, null);
 
   // Stack targets, X, repeated modes, flashback, back face, monarch trigger, aura attachment
   const st = structuredClone(resume);
