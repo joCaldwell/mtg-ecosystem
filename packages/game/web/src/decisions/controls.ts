@@ -1,6 +1,6 @@
 import type { DecisionContext, Decision, Answer } from '@multiverse/game-server-sdk';
 import { parseQuantity } from './quantity.ts';
-import { COLOR_NAMES, counterName, decisionTitle } from './titles.ts';
+import { costText } from './payment.ts';
 export type { DecisionContext } from '@multiverse/game-server-sdk';
 
 export type DecisionRequest = Decision;
@@ -40,7 +40,7 @@ export interface Option {
    * viewer is permitted the card but not an object handle. */
   readonly oracle?: string;
   /** A colour candidate's colour, for its mana symbol. */
-  readonly color?: keyof typeof COLOR_NAMES;
+  readonly color?: Extract<Candidate, { candidate: 'color' }>['color'];
   /** A hybrid payment's mana symbol (`G`, `2`, or `P` for 2 life). */
   readonly symbol?: string;
 }
@@ -167,58 +167,6 @@ export function triggerSaw(label: CandidateLabel | undefined, nameOf: (handle: s
   return said.length ? [...new Set(said)].join(', ') : null;
 }
 type Candidate = Decision['candidates'][number];
-const flagLabels = {
-  keep: 'Keep hand',
-  mulligan: 'Take mulligan',
-  accept: 'Accept',
-  decline: 'Decline',
-  command_zone: 'Command zone',
-  destination: 'Destination',
-} as const satisfies Record<Extract<Candidate, { candidate: 'flag' }>['flag'], string>;
-const HYBRID_NAMES = { ...COLOR_NAMES, pay_two_generic: 'Two generic', pay_two_life: 'Two life' } as const satisfies Record<Extract<Candidate, { candidate: 'hybrid_payment' }>['payment'], string>;
-/** Label used only when core supplies no context text. Exhaustive so a new
- * wire candidate fails typechecking instead of rendering a guessed label. */
-function candidateFallback(c: Candidate): string {
-  switch (c.candidate) {
-    case 'action':
-      return c.action.action.replaceAll('_', ' ');
-    case 'player':
-      return `Seat ${c.player + 1}`;
-    case 'flag':
-      return flagLabels[c.flag];
-    case 'color':
-      return COLOR_NAMES[c.color];
-    case 'counter_kind': return counterName(c.counter);
-    case 'creature_type':
-    case 'card_type':
-      return c.kind;
-    case 'instruction':
-      return `Option ${c.index + 1}`;
-    case 'mana_bundle':
-      return c.symbols.join(' ');
-    // Core renders one label per selected mode bit (CR 700.2).
-    case 'modes':
-      return c.labels.length ? c.labels.join(' + ') : 'Modes';
-    case 'cost_term':
-      return `Order ${c.order.map((index) => index + 1).join(' → ')}`;
-    case 'stack':
-      return 'Stack item';
-    case 'replacement':
-      if (c.choice.kind === 'move') {
-        const destination = c.choice.destination.zone;
-        return c.choice.grants_play ? `Move to ${destination} with play permission` : `Move to ${destination}`;
-      }
-      return 'Replacement';
-    case 'object':
-    case 'trigger':
-    case 'mana_ability':
-    case 'additional_cost':
-    case 'hybrid_payment':
-      return c.candidate.replaceAll('_', ' ');
-    default:
-      return unreachable(c);
-  }
-}
 function unreachable(value: never): never {
   throw new Error(`Unhandled wire variant ${JSON.stringify(value)}`);
 }
@@ -232,11 +180,7 @@ export function candidateObject(c: Candidate | undefined): string | null {
   if (c.candidate === 'action' && 'card' in c.action) return c.action.card;
   return null;
 }
-/** One candidate's display: names come from the same permitted observation.
- * Core's candidate text never carries a handle (SDK-1), so it is shown as
- * given. A candidate with a permitted source (a trigger, replacement,
- * additional cost or mana ability) shows that source card's name and image
- * beside its text; `object` is the handle of the table object it names. */
+/** Format only the permitted label and typed symbols for this index. */
 export function candidateOption(
   request: Decision,
   labels: readonly Label[],
@@ -246,44 +190,19 @@ export function candidateOption(
   const c = request.candidates[index];
   const label = context?.candidates?.[index];
   const nameOf = (handle: string) => labels.find((l) => l.handle === handle)?.name ?? null;
-  const id = String(index);
-  if (c?.candidate === 'stack')
-    return { id, label: nameOf(c.stack) || label?.text || candidateFallback(c), detail: label?.source?.text ?? '', object: c.stack };
-  if (c?.candidate === 'object')
-    return { id, label: nameOf(c.object) || label?.text || 'Unidentified object', detail: c.object, object: c.object };
-  // Core words colours as letters and players by number; the table names
-  // a colour and a seat as its chip does.
-  if (c?.candidate === 'color') return { id, label: COLOR_NAMES[c.color], detail: '', color: c.color };
-  // CR 107.4e–f: one half of a hybrid or Phyrexian symbol, drawn as its symbol.
-  if (c?.candidate === 'hybrid_payment') return { id, label: label?.text || HYBRID_NAMES[c.payment], detail: '',
-    symbol: c.payment === 'pay_two_life' ? 'P' : c.payment === 'pay_two_generic' ? '2' : c.payment };
-  if (c?.candidate === 'player') return { id, label: nameOf(seatHandle(c.player)) || label?.text || candidateFallback(c), detail: '' };
-  const identity = candidateObject(c);
   const source = label?.source;
-  if (c && c.candidate !== 'action' && source) {
-    const object = source.object ?? identity;
-    // A granted trigger names the object it is on, beside its source.
-    const named = sourceName(labels, source);
-    const bearer = label.trigger_source ? nameOf(label.trigger_source.object) : null;
-    const from = [named, bearer && bearer !== named ? `on ${bearer}` : null, triggerSaw(label, nameOf)].filter(Boolean).join(' ');
-    return { id, label: label.text || candidateFallback(c), detail: from,
-      ...(object ? { object } : {}), oracle: source.oracle_id };
-  }
-  const object = identity ? labels.find((l): l is ObjectLabel => l.handle === identity) : undefined;
-  // Only the cast button names a hidden face. A target or event still
-  // names the object as the table shows it.
-  const name = c?.candidate === 'action' && c.action.action === 'cast' && object?.castName
-    ? object.castName : object?.name;
-  const isBackFaceAction =
-    c?.candidate === 'action' &&
-    (c.action.action === 'cast_back_face' || c.action.action === 'play_land_back_face');
+  const object = c?.candidate === 'stack' ? c.stack : candidateObject(c) ?? source?.object;
+  const seat = c?.candidate === 'player' ? nameOf(seatHandle(c.player)) : null;
+  const name = seat || label?.text || '';
+  const ordinal = label?.ordinal ? ` · ${label.ordinal}` : '';
+  const mana = label?.mana ? ` ${costText(label.mana)}` : '';
+  const bearer = label?.trigger_source ? nameOf(label.trigger_source.object) : null;
+  const detail = [bearer && bearer !== name ? `on ${bearer}` : null, triggerSaw(label, nameOf), source?.text].filter(Boolean).join(' ');
   return {
-    id,
-    label: [label?.text || (c ? candidateFallback(c) : 'Option'), isBackFaceAction && label?.text ? null : name && `(${name})`]
-      .filter(Boolean)
-      .join(' '),
-    detail: source?.text ?? identity ?? '',
-    ...(identity ? { object: identity } : {}),
+    id: String(index), label: name + ordinal + mana, detail,
+    ...(object ? { object } : {}), ...(source ? { oracle: source.oracle_id } : {}),
+    ...(c?.candidate === 'color' ? { color: c.color } : {}),
+    ...(c?.candidate === 'hybrid_payment' ? { symbol: c.payment === 'pay_two_life' ? 'P' : c.payment === 'pay_two_generic' ? '2' : c.payment } : {}),
   };
 }
 /** Spend field ids for restricted pool buckets, by index; colour ids are single letters. */
@@ -298,8 +217,8 @@ export function decisionSurface(
   const { shape } = request;
   const base = {
     shape,
-    title: decisionTitle(request),
-    description: context?.instruction?.text ?? context?.source?.text ?? '',
+    title: context?.prompt ?? '',
+    description: context?.detail ?? '',
   };
   const supported = (control: LocalControl): DecisionSurface => ({ status: 'supported', control });
   const option = (index: number): Option => candidateOption(request, labels, context, index);
@@ -311,7 +230,7 @@ export function decisionSurface(
           ...base,
           kind: 'counts',
           slots: shape.slots.map((s, i) => ({
-            label: s.subject == null ? `Choice ${i + 1}` : option(s.subject).label,
+            label: s.subject == null ? context?.slots?.[i]?.name ?? '' : option(s.subject).label,
             minimum: s.min,
             maximum: s.max,
             repeat: s.repeat,
@@ -329,12 +248,12 @@ export function decisionSurface(
         ...base,
         kind: 'mapping',
         rows: shape.slots.map((slot, i) => {
-          const subject = slot.subject == null ? { label: `Choice ${i + 1}`, detail: '' } : option(slot.subject);
+          const subject = slot.subject == null ? { label: context?.slots?.[i]?.name ?? '', detail: '' } : option(slot.subject);
           return {
             ...subject,
             id: String(i),
             options: [
-              ...(slot.min === 0 ? [{ id: 'unused', label: 'None', detail: '' }] : []),
+              ...(slot.min === 0 ? [{ id: 'unused', label: context?.slots?.[i]?.empty ?? '', detail: '' }] : []),
               ...slot.allowed.map(option),
             ],
           };
@@ -354,7 +273,7 @@ export function decisionSurface(
       const source = context?.source;
       const name = source ? sourceName(labels, source) : null;
       const subject: Option | null = source
-        ? { id: 'source', label: name || source.text, detail: name ? source.text : '', ...(source.object ? { object: source.object } : {}), oracle: source.oracle_id }
+        ? { id: 'source', label: name || context?.name || '', detail: name ? source.text : '', ...(source.object ? { object: source.object } : {}), oracle: source.oracle_id }
         : null;
       return supported({ ...base, kind: 'quantity', maxDigits: 65536, ...(subject ? { subject } : {}) });
     }

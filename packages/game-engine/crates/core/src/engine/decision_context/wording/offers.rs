@@ -614,8 +614,9 @@ pub(in crate::engine::decision_context) fn modes(
                 break;
             }
             let (_, label, _) = action_words(step);
-            if let Some(Verb::CreateTokens { count, .. }) = step.verb()
-                && let Some(n) = count.as_fixed()
+            if let Some(Verb::CreateTokens { parts: tokens, .. }) = step.verb()
+                && let [token] = tokens.as_slice()
+                && let Some(n) = token.count.as_fixed()
             {
                 parts.push(if n == &Quantity::from(1i64) {
                     "Create 1 token".into()

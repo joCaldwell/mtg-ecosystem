@@ -1,6 +1,5 @@
 import type { Answer, Decision } from '@multiverse/game-server-sdk';
 import { candidateObject, candidateOption, pickError, seatHandle, type DecisionContext, type Label, type Option } from './controls.ts';
-import { targetSpecName } from './titles.ts';
 
 export { seatHandle };
 
@@ -14,9 +13,7 @@ export interface TableOption {
   /** The full option text, as the decision context words it. */
   readonly label: string;
   readonly handle: string | null;
-  /** A source-backed candidate's permitted source card: its name, object
-   * handle and printed card, for the prompt button's text and thumbnail. */
-  readonly sourceName: string | null;
+  readonly detail: string;
   readonly object: string | null;
   readonly oracle: string | null;
   /** A colour candidate's colour, for its mana symbol. */
@@ -37,7 +34,7 @@ export interface TablePick {
   /** The card a one-slot choice is about, never itself a pick: its name
    * and the handle it lights on the table. */
   readonly subject: { readonly label: string; readonly handle: string | null } | null;
-  /** One click completes the answer: one slot, exactly one pick. */
+  /** One click completes the answer: one slot, one pick or a named empty answer. */
   readonly single: boolean;
   /** An `order` decision: clicks append to the order, confirmed as a whole. */
   readonly ordered: boolean;
@@ -77,31 +74,6 @@ export function candidateHandle(c: Candidate | undefined, context?: DecisionCont
   return context?.candidates?.[index]?.source?.object ?? null;
 }
 
-/** The verb on a lit object. Exhaustive over actions so a new wire action
- * fails typechecking instead of showing a guessed verb. */
-function verbFor(c: Candidate, target: boolean, actionLabel?: string): string {
-  if (c.candidate !== 'action') return target ? 'Target' : 'Choose';
-  switch (c.action.action) {
-    case 'pass': return 'Pass';
-    case 'play_land': return 'Play';
-    case 'play_land_back_face': return 'Play back face';
-    case 'cast': return 'Cast';
-    case 'cast_back_face': return 'Cast back face';
-    case 'cast_granted': return 'Cast';
-    case 'cast_face_down': return 'Cast face down';
-    case 'turn_face_up': return c.action.route === 'mana_cost' ? 'Turn face up for mana cost' : 'Turn face up';
-    case 'exile_from_hand': return actionLabel || 'Exile from hand';
-    case 'activate_mana': return 'Activate mana ability';
-    case 'activate_ability': return 'Activate';
-  }
-}
-
-/** Null when the table cannot offer the pick plainly, including when two
- * choices on one card (or two prompt buttons) would read the same even
- * with core's source text: the compact form then shows each in full. An
- * activated ability always carries its source text; a mana ability only on
- * a clash, since core describes a whole source there, not one ability.
- * Identical texts on different permitted source objects stay apart. */
 export function tablePick(request: Decision, labels: readonly Label[], context: DecisionContext | null | undefined): TablePick | null {
   const shape = tableShape(request);
   const ordered = request.shape.shape === 'order';
@@ -110,41 +82,20 @@ export function tablePick(request: Decision, labels: readonly Label[], context: 
   const only = shape.slots.length === 1 ? shape.slots[0]! : null;
   const about = only?.role.role === 'choice' && only.max === 1 && only.subject != null && request.candidates[only.subject]?.candidate === 'object' ? only.subject : null;
   if (about == null && shape.slots.some((slot) => slot.subject != null)) return null;
-  const targets = shape.slots.filter((slot) => slot.role.role === 'target').length;
-  const drafted = shape.slots.flatMap((slot, i) => slot.allowed.map((index) => {
-    const c = request.candidates[index];
+  const options: TableOption[] = shape.slots.flatMap((slot, i) => slot.allowed.map((index) => {
     const option = candidateOption(request, labels, context, index);
-    // Several target slots: each names its spec (CR 601.2c), "Creature you control".
-    const verb = ordered ? 'Order' : slot.role.role === 'target' && targets > 1 ? targetName(request, slot.role.spec) : c ? verbFor(c, slot.role.role === 'target', context?.candidates?.[index]?.text) : 'Choose';
-    const backed = option.oracle !== undefined;
-    // An ability names what it does: core's line for it, such as "{T}: Draw a card."
-    // Not a mana source: core offers one candidate per object and describes
-    // only its first ability, or its whole text when granted (decision_context.rs).
-    const ability = c?.candidate === 'action' && c.action.action === 'activate_ability';
-    return { index, slot: i, verb, label: option.label, ability,
-      handle: candidateHandle(c, context, index), source: context?.candidates?.[index]?.source?.text ?? null,
-      sourceName: backed && option.detail ? option.detail : null, object: option.object ?? null, oracle: option.oracle ?? null,
+    const label = context?.candidates?.[index];
+    const role = slot.role.role === 'target' && shape.slots.length > 1 ? context?.slots?.[i]?.name : null;
+    return { index, slot: i, verb: role ?? label?.verb ?? option.label, label: option.label,
+      handle: candidateHandle(request.candidates[index], context, index), detail: option.detail,
+      object: option.object ?? null, oracle: option.oracle ?? null,
       ...(option.color ? { color: option.color } : {}), ...(option.symbol ? { symbol: option.symbol } : {}) };
   }));
-  // The same candidate in two slots is one choice; only different candidates collide.
-  const clash = (list: readonly { index: number; handle: string | null; label: string }[]) => {
-    const seen = new Map<string, number>();
-    return new Set(list.filter((o) => {
-      const key = JSON.stringify([o.handle, o.label]);
-      const first = seen.get(key);
-      if (first === undefined) { seen.set(key, o.index); return false; }
-      return first !== o.index;
-    }).map((o) => JSON.stringify([o.handle, o.label])));
-  };
-  const first = clash(drafted);
-  const options: TableOption[] = drafted.map(({ source, ability, ...o }) =>
-    (ability || first.has(JSON.stringify([o.handle, o.label]))) && source ? { ...o, label: `${o.label}: ${source}` } : o);
-  if (clash(options).size) return null;
   const pass = options.find((option) => request.candidates[option.index]?.candidate === 'action'
     && (request.candidates[option.index] as Extract<Candidate, { candidate: 'action' }>).action.action === 'pass');
   const subject = about == null ? null
     : { label: candidateOption(request, labels, context, about).label, handle: candidateHandle(request.candidates[about], context, about) };
-  return { options, subject, single: !ordered && only !== null && only.min === 1 && only.max === 1, ordered, pass: pass?.index ?? null };
+  return { options, subject, single: !ordered && only !== null && only.max === 1 && (only.min === 1 || !!context?.empty), ordered, pass: pass?.index ?? null };
 }
 
 /** The pass a priority decision offers, read from the decision itself: a
@@ -168,12 +119,6 @@ export function onTableHandles(pick: TablePick, aliases: ReadonlyMap<string, str
   return { ...pick, options: pick.options.map((o) => ({ ...o, handle: at(o.handle) })), subject: pick.subject && { ...pick.subject, handle: at(pick.subject.handle) } };
 }
 
-/** An option's text in the row above the hand and in a card's hover list:
- * a source-backed candidate names its source card. */
-export function optionText(option: Pick<TableOption, 'label' | 'sourceName'>): string {
-  return option.sourceName ? `${option.label} — ${option.sourceName}` : option.label;
-}
-
 /** One action a card offers, as its hover list shows it. */
 export interface CardOffer {
   readonly label: string;
@@ -194,7 +139,7 @@ export function cardOffers(request: Decision, options: readonly TableOption[]): 
     const kind = action(option);
     if (kind === null || seen.has(option.index)) return [];
     seen.add(option.index);
-    return [{ label: optionText(option), mana: kind === 'activate_mana' }];
+    return [{ label: option.label, mana: kind === 'activate_mana' }];
   });
   const short = request.mana_hint?.kind === 'short_casts' ? request.mana_hint.candidates : [];
   return { quiet: request.reason.reason === 'priority' && options.length > 0 &&
@@ -327,13 +272,3 @@ export function hybridSlots(request: Decision, pick: TablePick): { slot: number;
   return shape.slots.map((slot, i) => ({ slot: i, index: slot.role.role === 'hybrid_symbol' ? slot.role.index : i,
     options: pick.options.filter((option) => option.slot === i) }));
 }
-
-/** A target slot's name: what its spec takes ("Creature you control"),
- * numbered when two specs read alike, else "Target N". */
-function targetName(request: Decision, spec: number): string {
-  const words = targetSpecName(request, spec);
-  if (!words || request.reason.reason !== 'targets') return `Target ${spec + 1}`;
-  const alike = request.reason.specs.filter((s) => targetSpecName(request, s.slot) === words);
-  return alike.length > 1 ? `${words} ${alike.findIndex((s) => s.slot === spec) + 1}` : words;
-}
-

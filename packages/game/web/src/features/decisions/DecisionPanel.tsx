@@ -51,7 +51,7 @@ export function DecisionPanel({ binding, request, labels, context, onComplete, l
     {!bound ? <><h2>Decision binding unavailable</h2><p>No draft can be completed for this seat or token.</p></>
       : surface.status === 'supported' ? <LocalControls blocked={check.blocked}
         feedback={feedback} showHandles={!live} media={media} sharedHeading={live && request.reason.reason === 'opening_hand'} quiet={live} validationKey={`${identity}:${fingerprint}`} control={surface.control} draft={draft} onChange={next => setState({ ...state, draft: next })}
-        confirmLabel={live ? 'Confirm choice' : 'Confirm local draft'}
+        confirmLabel={live ? context?.submit ?? '' : 'Confirm local draft'}
         readyText={live ? 'Ready to confirm. The table will check your choice.' : 'Draft shape complete. Core validation is still required.'}
         onComplete={() => { const response = completeDecision(request, labels, draft, context); if (response) onComplete({ binding: { ...binding }, response }); }} />
         : <><h2>{surface.title}</h2><p>{surface.reason}</p></>}
