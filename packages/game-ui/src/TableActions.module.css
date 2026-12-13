@@ -69,7 +69,7 @@
 }
 /* An answer on its way: the label keeps its room, hidden, under a spinner;
    the primary keeps its own colour while it waits. */
-.action[data-busy] { position: relative; color: transparent; }
+.action[data-tone][data-busy] { position: relative; color: transparent; }
 .action[data-busy] > * { visibility: hidden; }
 .action[data-tone="go"][data-busy]:disabled { background: var(--game-action-go); }
 .action[data-busy]::after {
