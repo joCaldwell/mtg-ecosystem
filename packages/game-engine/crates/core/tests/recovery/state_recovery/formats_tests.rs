@@ -1091,6 +1091,24 @@ fn spell_and_combat_games() -> (Vec<Game>, Game) {
         };
         let mut g = Game::new(b.libraries("Island", 2).prepare());
         Driver::cast(&mut g, CardId(0));
+        if convoke {
+            // Save each side of a reservation, including its pending answer.
+            let d = g.req();
+            let candidate = d.index(&Candidate::Object { object: g.obj(1) }).unwrap();
+            let tap = |picks| Answer::Pay {
+                pay: PayAnswer::Tap { picks },
+            };
+            g.reply(
+                &d,
+                tap(vec![TapPick {
+                    candidate,
+                    symbol: TapSymbol::Generic,
+                }]),
+            );
+            push_r(&mut out, g.fork());
+            ans(&mut g, tap(vec![]));
+            push_r(&mut out, g.fork());
+        }
         ans(&mut g, finish_pay(true));
         pick_obj(&mut g, 1);
         g.req();

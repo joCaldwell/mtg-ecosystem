@@ -512,6 +512,60 @@ fn delve_convoke_and_improvise_payments() {
         Some(ManaHint::Insufficient)
     );
 
+    // CR 601.2g–h, 702.51a: the Insect and both other creatures are
+    // reserved, so the Drum cannot tap one. Emmara triggers only at payment.
+    let mut g = setup(
+        &[
+            record!("e938ee4c-d5df-4d93-bd61-9e518fb1dc30"),
+            record!("123d2b6e-114e-4767-860d-50790382ca4a"),
+            record!("c65ba242-3369-48a9-864f-1b1f85238f67"),
+            BLAZE,
+            DRUM,
+        ],
+        "0H Conclave Tribunal; 0B Hornet Nest; 0B Emmara, Soul of the Accord; \
+         0B Plains; 0B Springleaf Drum; 0H Blaze; 0B Mountain*2; libs Island*2",
+    );
+    exec(&mut g, "play 5 x=1 t=1 pay=6,7; chk tok 0=1; cast 0");
+    let d = g.req();
+    let Shape::Pay {
+        step: PayStep::Produce { tap_payers, .. },
+        ..
+    } = &d.shape
+    else {
+        panic!()
+    };
+    assert!(
+        tap_payers
+            .iter()
+            .any(|p| p.pays.contains(&TapSymbol::Color(Color::W))
+                && p.pays.contains(&TapSymbol::Generic))
+    );
+    let picks = tap_payers
+        .iter()
+        .map(|p| TapPick {
+            candidate: p.candidate,
+            symbol: TapSymbol::Generic,
+        })
+        .collect();
+    g.reply(
+        &d,
+        Answer::Pay {
+            pay: PayAnswer::Tap { picks },
+        },
+    );
+    let d = g.req();
+    assert!(
+        matches!(d.shape, Shape::Pay { cost, step: PayStep::Produce { tap_payers, tapped, equivalent: false, .. }, .. }
+        if cost.generic == 0.into() && cost.colored == [Color::W] && tap_payers.is_empty() && tapped.len() == 3)
+    );
+    check(&g, "tap 1=n; tap 2=n; tap T0=n; can_mana 4=n; stack=1");
+    assert!(g.observe_seat(1).decision.is_none());
+    exec(&mut g, "recover; mana 3; finish; req");
+    check(
+        &g,
+        "reason=Priority; tap 1=y; tap 2=y; tap T0=y; tap 3=y; stack=2",
+    );
+
     // Convoke: Hour of Reckoning white+generic slots; Elf tapped for Springleaf Drum excluded.
     let mut g = setup(
         &[HOUR, DRUM],
@@ -526,10 +580,8 @@ fn delve_convoke_and_improvise_payments() {
     exec(&mut g, "cast 0; req");
     crate::payment_advice::assert_no_advice(&g, PlayerId(0));
     exec(&mut g, "mana 10; pickc 2; col G; req");
-    assert_eq!(
-        g.observe_seat(0).decision.unwrap().mana_hint,
-        Some(ManaHint::Convoke)
-    );
+    assert!(matches!(g.observe_seat(0).decision.unwrap().shape,
+        Shape::Pay { step: PayStep::Produce { tap_payers, .. }, .. } if tap_payers.len() == 6));
     for _ in 0..3 {
         let d = g.req();
         if let Shape::Pick { slots, .. } = &d.shape {
@@ -603,7 +655,10 @@ fn delve_convoke_and_improvise_payments() {
         } = &d.shape
         {
             assert!(saw && cost.generic == 0.into() && cost.colored == [Color::W, Color::W]);
-            crate::payment_advice::assert_no_advice(&g, d.player);
+            assert!(matches!(
+                mtg_core::mana_advice::payment_advice(&g.prepared.catalog, &g.observe_seat(0)),
+                Some(mtg_core::mana_advice::PaymentAdvice::Answer { .. })
+            ));
             assert_restorable(&g);
         }
         let ans = strat.choose_with_game(&g.observe_seat(0), &g).unwrap();

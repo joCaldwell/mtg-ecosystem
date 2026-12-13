@@ -50,14 +50,10 @@ pub(super) fn mana_hint(txn: &RulesTxn, d: &Decision<Rules>) -> Option<ManaHint>
             if txn.delve_decision(cast).ok()?.is_some() {
                 return Some(ManaHint::Delve);
             }
-            if txn.tap_payment_decision(cast).ok()?.is_some() {
-                return Some(if def.convoke {
-                    ManaHint::Convoke
-                } else {
-                    ManaHint::Improvise
-                });
-            }
-            Some((def, &entry.total_cost))
+            let Shape::Pay { cost, .. } = &d.shape else {
+                return None;
+            };
+            Some((def, cost))
         }
         (Reason::Priority, _) => None,
         _ => return None,

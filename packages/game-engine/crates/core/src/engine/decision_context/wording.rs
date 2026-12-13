@@ -694,6 +694,22 @@ pub(super) fn describe(txn: &RulesTxn, d: &Decision<Viewer>, ctx: &mut DecisionC
             _ => ("Mana", "Choose mana to add".into()),
         },
         Mana { .. } => {
+            if let Shape::Pay {
+                step:
+                    PayStep::Produce {
+                        tap_payers, tapped, ..
+                    },
+                ..
+            } = &d.shape
+                && (!tap_payers.is_empty() || !tapped.is_empty())
+            {
+                verb = Some(offers::tap_payment(txn).1);
+                if txn.quote_finish_spell_mana(viewer).unwrap_or(false) {
+                    commit = verb;
+                }
+            } else if d.mana_hint == Some(ManaHint::Delve) {
+                commit = Some("Delve");
+            }
             let prompt = match frame {
                 Frame::DeclarationPayment { .. } if txn.state.rules.active == Some(viewer) => {
                     "Pay the attack cost"

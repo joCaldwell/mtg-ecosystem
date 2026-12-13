@@ -339,7 +339,7 @@ test('auto-pay starts only from advice for the open decision and ends when the h
   const produce = (token: string, unrestricted: Record<string, string>, objects = ['land-a', 'lotus']): Decision => ({
     player: 0, token, reason: { reason: 'mana', source: null },
     candidates: objects.map((object) => ({ candidate: 'action', action: { action: 'activate_mana', object } })),
-    shape: { shape: 'pay', cost, pool: pool(unrestricted), step: { step: 'produce', sources: objects.map((_, i) => ({ candidate: i, options: [] })), equivalent: false } },
+    shape: { shape: 'pay', cost, pool: pool(unrestricted), step: { step: 'produce', tap_payers: [], tapped: [], sources: objects.map((_, i) => ({ candidate: i, options: [] })), equivalent: false } },
   });
   const common = (token: string, revision = '7') => ({ protocol_version: 2, revision, token });
   const plan = (token: string): PaymentAdviceResponse => ({ ...common(token), advice: { kind: 'plan', stack: 'stack-1', activations: [

@@ -62,8 +62,6 @@ pub struct Decision<S: Space> {
 pub enum ManaHint {
     ShortCasts { candidates: Vec<u32> },
     Insufficient,
-    Convoke,
-    Improvise,
     Delve,
 }
 

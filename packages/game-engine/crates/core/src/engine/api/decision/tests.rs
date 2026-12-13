@@ -41,6 +41,8 @@ fn picks_payments_and_viewer_schema_enforce_constraints() {
                 candidate: 3,
                 options: vec![],
             }],
+            tap_payers: vec![],
+            tapped: vec![],
             equivalent: false,
         },
     };
