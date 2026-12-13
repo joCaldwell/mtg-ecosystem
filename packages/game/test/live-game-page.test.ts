@@ -167,7 +167,8 @@ test("GameLaunch removes manual check, debounces and fences stale admission, and
     calls[1]!.d.resolve({ admission: { state: "unsupported", code: "deck", seat: 0, unplayable: [{ oracle_id: "o1", name: "Bad Card", reasons: ["unparsed"] }] } }); await flush();
     const refused = render("srv-b", 2);
     assert.equal(elements(refused).find(n => n.type === "Button")!.props.disabled, true);
-    assert.equal(elements(refused).some(n => n.type === "ErrorLine"), true); assert.match(text(refused), /Bad Card/);
+    assert.equal(elements(refused).some(n => n.type === "ErrorLine"), false);
+    assert.match(text(refused), /1 card is not playable yet.*Bad Card/);
     render("srv-b", 3); r.nextPoll();
     calls[2]!.d.resolve({ admission: { state: "supported", launch_ready: true, identity: {} } }); await flush();
     assert.equal(elements(render("srv-b", 3)).find(n => n.type === "Button")!.props.disabled, false);

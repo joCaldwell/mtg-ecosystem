@@ -33,10 +33,9 @@ export function GameLaunch({ seats, server, host, onLaunching, onConflict }: {
   const [launching, setLaunching] = useState(false);
   const selectionKey = JSON.stringify([server ?? null, seats]);
   const mounted = useRef(true), requestId = useRef<string | null>(null), launchInFlight = useRef(false);
-  const launchingRef = useRef(false), selectionKeyRef = useRef(selectionKey);
+  const launchingRef = useRef(false);
   const latest = useRef({ api, seats, server, onLaunching });
   launchingRef.current = launching;
-  selectionKeyRef.current = selectionKey;
   latest.current = { api, seats, server, onLaunching };
 
   useEffect(() => {
@@ -72,7 +71,6 @@ export function GameLaunch({ seats, server, host, onLaunching, onConflict }: {
 
   async function start() {
     if (launchInFlight.current) return;
-    const startedKey = selectionKeyRef.current;
     launchInFlight.current = true;
     setLaunchBusy(true);
     try {
@@ -80,7 +78,7 @@ export function GameLaunch({ seats, server, host, onLaunching, onConflict }: {
       launchingRef.current = true;
       setLaunching(true);
       const result: { admission: GameAdmission; game?: GameRecord; opening?: GameOpening } = await api.launchGame(seats, requestId.current, server);
-      if (!mounted.current || selectionKeyRef.current !== startedKey) return;
+      if (!mounted.current) return;
       setCheckError(null);
       setAdmission(result.admission);
       launchingRef.current = false;
@@ -93,9 +91,9 @@ export function GameLaunch({ seats, server, host, onLaunching, onConflict }: {
         requestId.current = null;
       }
     } catch (failure) {
-      if (!mounted.current || selectionKeyRef.current !== startedKey) return;
+      if (!mounted.current) return;
       const refusal = refusalMessage(failure);
-      const retry = { label: "Try again", onAction: () => { if (mounted.current && selectionKeyRef.current === startedKey) void start(); } };
+      const retry = { label: "Try again", onAction: () => { if (mounted.current) void start(); } };
       if (refusal === null) failed("We couldn't tell whether your game started.", retry);
       else {
         requestId.current = null;
@@ -103,7 +101,7 @@ export function GameLaunch({ seats, server, host, onLaunching, onConflict }: {
         setLaunching(false);
         const open = (failure as { status?: unknown }).status === 409 && onConflict
           ? await api.listGames().then(({ games }) => openGame(games) !== undefined, () => false) : false;
-        if (!mounted.current || selectionKeyRef.current !== startedKey) return;
+        if (!mounted.current) return;
         if (open) onConflict!();
         else failed(refusal, retry);
       }
@@ -116,7 +114,6 @@ export function GameLaunch({ seats, server, host, onLaunching, onConflict }: {
   const retryCheck = () => setCheckRetry(prev => ({ key: selectionKey, n: (prev?.key === selectionKey ? prev.n : 0) + 1 }));
   const checking = !checkError && admission.state === "checking";
   const ready = !checkError && admission.state === "supported" && admission.launch_ready && !game;
-  const refused = !checkError && !checking && !ready && !game;
 
   return <section className={styles.launch} aria-label="Game launch" aria-busy={checking || launchBusy}>
     <div className={styles.actions}>
@@ -124,7 +121,6 @@ export function GameLaunch({ seats, server, host, onLaunching, onConflict }: {
           {game.state === "active" ? "Your game is ready." : game.state === "completed" ? "Your game is complete." : "Your game is saved. Its session is currently paused."}
         </p>
         : checkError ? <ErrorLine id="game-admission" action={{ label: "Try again", onAction: retryCheck }}>{checkError}</ErrorLine>
-        : refused ? <ErrorLine id="game-admission" {...(admission.state === "unavailable" ? { action: { label: "Try again", onAction: retryCheck } } : {})}>{admissionMessage(admission)}</ErrorLine>
         : <p id="game-admission" className={styles.status} aria-live="polite">{admissionMessage(admission)}</p>}
       <Button variant="primary" disabled={launchBusy || !ready} aria-describedby="game-admission" onClick={() => void start()}>Start game</Button>
     </div>
