@@ -568,8 +568,13 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     p.plan.option === step.option && (p.plan.output ?? null) === (step.output ?? null)) ?? []);
   // Null means the untouched, dotted suggestion. The first manual pick
   // replaces it. Even an empty edit inhibits automatic payment.
-  const [edit, setEdit] = useState<{ key: string; picks: Production[] | null; chooser: string | null } | null>(null);
-  const edited = edit?.key === identity ? edit : null;
+  const [edit, setEdit] = useState<{ key: string; picks: Production[] | null; chooser: string | null; from?: string } | null>(null);
+  // Lands staged by hand stay staged across a tap reservation's new decision,
+  // less any source the reservation took.
+  const carryKey = payStack && produce ? `taps:${payStack}` : null;
+  if (edit?.from && edit.key === carryKey && identity && identity !== edit.from)
+    setEdit({ key: identity, picks: edit.picks?.filter(p => available.has(p.plan.source)) ?? null, chooser: null });
+  const edited = edit?.key === identity || (!!carryKey && edit?.key === carryKey) ? edit : null;
   const manual = edited?.picks ?? [];
   const chooser = edited?.chooser;
   const stage = (picks: Production[] | null, chooser: string | null = null) => setEdit({ key: identity, picks, chooser });
@@ -603,11 +608,35 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   // While core's own fill auto-pays, its projection is what's committed.
   const committed = staging && (running && !manual.length ? staging.projected ?? staging.paid : staging.paid);
   const hint = asked?.mana_hint?.kind;
+  // CR 702.51a, 702.126a: what core offers to tap for this cost and what is
+  // reserved so far, by handle. Core lists each payer's symbols colours
+  // first and keeps the remaining cost on the decision.
+  const objectAt = (candidate: number) => { const c = asked?.candidates[candidate]; return c?.candidate === 'object' ? c.object : null; };
+  const tapPayers = new Map(produce?.tap_payers.flatMap(p => { const id = objectAt(p.candidate); return id ? [[id, p] as const] : []; }));
+  const tapReserved = new Map(produce?.tapped.flatMap(p => { const id = objectAt(p.candidate); return id ? [[id, p] as const] : []; }));
+  const reserveTaps = (picks: NonNullable<typeof produce>['tapped']) => {
+    if (manual.length && carryKey) setEdit({ key: carryKey, picks: manual, chooser: null, from: identity });
+    respond({ answer: 'pay', pay: { step: 'tap', picks: [...picks] } });
+  };
+  /** A click on a payer reserves it for the first symbol core lists (a
+   * colour still due before generic); on a reserved one, takes it back. */
+  const tapFor = (id: string) => {
+    if (!ready || !produce) return;
+    const held = tapReserved.get(id), payer = tapPayers.get(id);
+    if (held) reserveTaps(produce.tapped.filter(p => p !== held));
+    else if (payer?.pays[0]) reserveTaps([...produce.tapped, { candidate: payer.candidate, symbol: payer.pays[0] }]);
+  };
+  // A source with mana abilities keeps its click for mana; tapping it for
+  // the cost is in its menu.
+  const tapsOnClick = (id: string) => (tapPayers.has(id) || tapReserved.has(id)) && !available.has(id);
   const payer = produce?.tap_payers[0] ?? produce?.tapped[0];
   const alternative = payer ? explanation?.candidates?.[payer.candidate]?.verb : explanation?.submit;
   const insufficient = hint === 'insufficient' && !paid?.covered && !suggested.length;
-  // With nothing staged, Undo takes back the cost announcement (CR 601.2b).
-  const undo = manual.length ? () => stage(manual.slice(0, -1)) : asked?.back ? () => respond({ answer: 'back' }) : null;
+  // With nothing staged, Undo takes back the last tap reserved, then the
+  // cost announcement (CR 601.2b).
+  const undo = manual.length ? () => stage(manual.slice(0, -1))
+    : produce?.tapped.length ? () => reserveTaps(produce.tapped.slice(0, -1))
+    : asked?.back ? () => respond({ answer: 'back' }) : null;
   const cancel = () => {
     if (asked?.cancel) respond({ answer: 'cancel' });
     else stage([]);
@@ -782,7 +811,10 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       // does: the playtester's card menu, limited to the legal choices.
       if (!declaring) {
         if (running) return [];
-        if (sources) return current && !insufficient && available.has(id) ? [{ id: 'mana', label: 'Choose mana', onSelect: () => chooseSource(id, true) }] : [];
+        if (sources) return current && !insufficient ? [
+          ...available.has(id) ? [{ id: 'mana', label: 'Choose mana', onSelect: () => chooseSource(id, true) }] : [],
+          ...tapPayers.has(id) || tapReserved.has(id) ? [{ id: 'tap', label: tapReserved.has(id) ? `Undo ${alternative ?? 'tap'}` : alternative ?? 'Tap', onSelect: () => tapFor(id) }] : [],
+        ] : [];
         if (!current || !pick || !asked) return [];
         const here = [...new Map(offered(id).map((option) => [option.index, option])).values()];
         return here.map((option): PlayMenuItem => {
@@ -848,6 +880,9 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       if (move?.to === 'lands' && move.id === id) return null;
       if (current && pairing && asked) return pairCandidate(pairing, asked, state, id);
       if (sources) {
+        if (!insufficient && tapsOnClick(id)) return tapReserved.has(id)
+          ? { label: `Undo ${alternative ?? 'tap'}`, grouped: true, quiet: true, picked: true }
+          : { label: alternative ?? 'Tap', grouped: true };
         if (insufficient || !available.has(id)) return null;
         const committed = staged.find(p => p.plan.source === id);
         if (committed) return { label: `Undo ${nameOf(id)} ${committed.mana.join(' ')}`, grouped: true, quiet: true, output: committed.mana, locked: !!committed.effect };
@@ -879,7 +914,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
         if (next) draftStep(next);
         return;
       }
-      if (sources) { chooseSource(id); return; }
+      if (sources) { if (tapsOnClick(id)) tapFor(id); else chooseSource(id); return; }
       if (follow === id) { setEdit(null); return; }
       if (!current || !pick || !asked) return;
       const here = offered(id);
@@ -1238,7 +1273,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const prompt = produce && shape && explanation && !equivalent ? <PaymentStrip name={explanation.name} prompt={explanation.prompt} cancelLabel={explanation.cancel}
     shape={shape} paid={paid} committed={committed} projected={projected} plan={plan} pool={model.player.pool}
     spell={spell} base={spell && view.objects.find(o => o.handle === spell.spell)?.characteristics}
-    tax={spell ? origin.tax : 0n} printed={spell?.spell ? cardAt(spell.spell)?.face.manaCost : null}
+    tax={spell ? origin.tax : 0n} taps={produce.tapped.length} printed={spell?.spell ? cardAt(spell.spell)?.face.manaCost : null}
     pay={payable ? pay : null} auto={answered && suggested.length ? () => stage(fill) : null}
     undo={undo} cancel={cancel} busy={!ready} alert={attention} retry={!insufficient && readNow === 'failed' ? () => { setAdviceRead(null); setRetries(n => n + 1); } : null}
     insufficient={insufficient} proceed={proceed ? {
@@ -1268,7 +1303,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   // Creatures or artifacts picked to tap for a cost show tapped, pending, as staged lands do.
   const costTaps = current && pick && asked?.reason.reason === 'chosen_object_cost' && asked.reason.action === 'tap'
     ? pick.options.flatMap((option) => option.handle && state.picks[option.slot]?.includes(option.index) ? [option.handle] : []) : [];
-  const shown = useMemo(() => withTapped(withMove(withSlotMarks(placed()), move), new Set([...staged.map(p => p.plan.source), ...costTaps]), payment?.tapped ?? null),
+  const shown = useMemo(() => withTapped(withMove(withSlotMarks(placed()), move), new Set([...staged.map(p => p.plan.source), ...costTaps, ...tapReserved.keys()]), payment?.tapped ?? null),
     [current, fronted, pairing, asked, state.picks, bottoming, pick, tapKey, move, payment, aliases, explanation]);
   /** Keep the announced target visible when the draft changes. A hit marks
    * its damaging object, never the source of the replacement effect. */
