@@ -76,19 +76,6 @@ export function TableAction({ tone = 'quiet', keys, keysIdle, badge, busy, class
   </button>;
 }
 
-/** One printed symbol's choices as one split control, such as a hybrid
- * {G/W}: the chosen part lit, a click on the other replaces it. */
-export function TableActionSplit({ label, parts, disabled }: {
-  label: string;
-  parts: readonly { readonly id: string; readonly label: string; readonly media: ReactNode; readonly pressed: boolean; readonly onSelect: () => void }[];
-  disabled?: boolean | undefined;
-}) {
-  return <span className={styles.split} role="group" aria-label={label}>
-    {parts.map((part) => <button key={part.id} type="button" aria-label={part.label} title={part.label} aria-pressed={part.pressed}
-      disabled={disabled} onClick={part.onSelect}>{part.media}</button>)}
-  </span>;
-}
-
 /** An exact amount from `min` to `max` (null: no bound) as −, the number
  * and +: typing keeps the last amount in range, never an error, and the
  * arrow keys step. `up`/`down` false holds a step back, such as + once

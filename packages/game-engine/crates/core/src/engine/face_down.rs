@@ -403,7 +403,7 @@ fn special_action_request(
 ) -> Result<Decision<Rules>, String> {
     if payment.stage == SpecialStage::Hybrid {
         let symbols = printed_hybrid(txn, payment.kind, payment.object)?;
-        return Ok(txn.hybrid_pick(payment.player, symbols));
+        return txn.hybrid_pick(payment.player, symbols);
     }
     txn.payment_decision(
         payment.player,
@@ -431,11 +431,9 @@ fn special_action_step(txn: &mut RulesTxn, mut payment: SpecialPayment) -> Resul
     }
     match (&input.answer, payment.stage) {
         (_, SpecialStage::Hybrid) => {
-            let colors = input.hybrid_colors()?;
-            stack_costs::validate_hybrid_choice(
-                printed_hybrid(txn, payment.kind, payment.object)?,
-                &colors,
-            )?;
+            let symbols = printed_hybrid(txn, payment.kind, payment.object)?;
+            let colors = input.hybrid_colors(symbols)?;
+            stack_costs::validate_hybrid_choice(symbols, &colors)?;
             payment.hybrid = colors;
             payment.stage = SpecialStage::Mana;
         }

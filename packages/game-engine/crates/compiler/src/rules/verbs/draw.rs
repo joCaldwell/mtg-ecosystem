@@ -26,9 +26,17 @@ pub(super) fn lower(cx: &mut StepCx<'_>, draw: &ast::EffectDraw) -> Result<Instr
         return Err(step("draw", "qualified"));
     }
     let player = pilot_player(cx, who)?;
-    let amount = match for_each {
-        Some(filter) => pilot_each_filter(cx, filter, amount, Some(&player))?,
-        None => pilot_amount_relative(cx, amount, Some(&player))?,
+    // CR 107.1c, 608.2d: "may draw up to N": the chooser names a count
+    // from zero to the fixed N.
+    let (amount, up_to) = match (amount.as_ref(), for_each) {
+        (ast::Amount::Chosen(chosen), None) => match (chosen.minimum, chosen.maximum.as_deref()) {
+            (0, Some(maximum @ ast::Amount::Fixed(_))) if optional.is_some() => {
+                (pilot_amount_relative(cx, maximum, Some(&player))?, true)
+            }
+            _ => return Err(operand("amount", "chosen")),
+        },
+        (_, Some(filter)) => (pilot_each_filter(cx, filter, amount, Some(&player))?, false),
+        (_, None) => (pilot_amount_relative(cx, amount, Some(&player))?, false),
     };
     let chooser = match decided_by.as_deref().unwrap_or(who) {
         ast::PlayerRef::You(_) => PlayerExpr::you(cx.context),
@@ -40,6 +48,7 @@ pub(super) fn lower(cx: &mut StepCx<'_>, draw: &ast::EffectDraw) -> Result<Instr
         Ok(Instruction::Kernel {
             node: kir::Node::Optional {
                 chooser,
+                up_to,
                 node: Box::new(kir::Node::Do(verb)),
             },
             source_block: cx.source_block,

@@ -18,7 +18,7 @@ fn step_result_pronouns_name_created_targeted_and_returned_objects() {
     let g = run(
         &[FRACTAL_SUMMONING, DOUBLING_SEASON],
         "any; 0H Fractal Summoning; 0B Doubling Season; 0B Forest*4; libs Island*4",
-        "cast 0; hyb G,G; x 2; pay 2,3,4,5; settle",
+        "cast 0; x 2; hyb G,G; pay 2,3,4,5; settle",
         "tok 0:Fractal Token=2",
     );
     for id in g.tokens(0, Some("Fractal Token")) {

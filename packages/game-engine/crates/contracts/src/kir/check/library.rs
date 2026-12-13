@@ -3,7 +3,7 @@
 //!
 //! A library is a hidden zone (CR 401.2). Only the player who searches,
 //! scries or surveils looks at its cards. Each player names its own library: "you", or the
-//! last-known controller of one filtered announced target (CR 608.2h), the
+//! last-known controller of one announced target (CR 608.2h), the
 //! player Path to Exile-style text calls "its controller".
 //!
 //! Pinned Comprehensive Rules 2026-11-06:
@@ -123,8 +123,8 @@ impl VerbDesc for Library {
 
 impl Walk<'_, '_> {
     /// A library operation acts on the controller's library, a target
-    /// player's (CR 115.1), or the last-known controller's of a filtered
-    /// target whose facts the frame captures (CR 608.2h). Returns true for
+    /// player's (CR 115.1), or the last-known controller's of a target
+    /// whose controller the frame records (CR 608.2h). Returns true for
     /// a targeted player or target controller.
     pub(super) fn library_player(&self, player: &PlayerExpr) -> Result<bool, KirError> {
         match player {
@@ -133,7 +133,7 @@ impl Walk<'_, '_> {
             } => Ok(false),
             PlayerExpr::ControllerOf {
                 object: Ref::Target { slot },
-            } if self.target_controller_facts(*slot) => Ok(true),
+            } if self.target_records_controller(*slot) => Ok(true),
             PlayerExpr::Is {
                 who: Ref::Target { slot },
             } if self.target_player(*slot) => Ok(true),
@@ -141,12 +141,12 @@ impl Walk<'_, '_> {
         }
     }
 
-    /// CR 608.2h: the last-known controller of a filtered target, the
+    /// CR 608.2h: the last-known controller of a target, the
     /// chooser Path to Exile-style text calls "its controller".
     pub(super) fn target_controller_chooser(&self, chooser: &PlayerExpr) -> bool {
         matches!(chooser, PlayerExpr::ControllerOf {
             object: Ref::Target { slot },
-        } if self.target_controller_facts(*slot))
+        } if self.target_records_controller(*slot))
     }
 
     /// CR 115.1: `slot` targets a player, whose library the player searches
@@ -167,18 +167,6 @@ impl Walk<'_, '_> {
             Node::Do(Verb::Search { player: p, .. } | Verb::Shuffle { player: p }) => p == player,
             _ => false,
         }
-    }
-
-    /// A filtered battlefield-permanent or stack-spell target, whose current
-    /// or last-known controller the resolving frame captures (CR 608.2h).
-    pub(super) fn target_controller_facts(&self, slot: u32) -> bool {
-        self.env.targets.get(slot as usize).is_some_and(|target| {
-            target.filter.is_some()
-                && matches!(
-                    target.domain,
-                    TargetDomain::BattlefieldPermanent | TargetDomain::Stack { .. }
-                )
-        })
     }
 
     /// CR 701.23a-e: a player searches their own library for up to
