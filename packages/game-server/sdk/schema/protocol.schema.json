@@ -26610,6 +26610,35 @@
             },
             "type": "array"
           },
+          "group": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/ChoiceGroup"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "mana": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/ManaCost"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ordinal": {
+            "format": "uint32",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "source": {
             "anyOf": [
               {
@@ -26625,6 +26654,12 @@
           },
           "trigger_source": {
             "$ref": "#/definitions/TriggerSourceRef"
+          },
+          "verb": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -27319,6 +27354,29 @@
             "type": "object"
           }
         ]
+      },
+      "ChoiceGroup": {
+        "additionalProperties": false,
+        "properties": {
+          "count": {
+            "format": "uint32",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "first": {
+            "description": "Candidate index of the first copy, never a substitute for a member's answer.",
+            "format": "uint32",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "first",
+          "count"
+        ],
+        "type": "object"
       },
       "Chooser": {
         "enum": [
@@ -29438,11 +29496,40 @@
       "DecisionContext": {
         "additionalProperties": false,
         "properties": {
+          "cancel": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "candidates": {
             "items": {
               "$ref": "#/definitions/CandidateLabel"
             },
             "type": "array"
+          },
+          "detail": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "direction": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/OrderDirection"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "empty": {
+            "description": "Label of the checked answer with every selection empty, distinct from Decline.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "instruction": {
             "anyOf": [
@@ -29454,6 +29541,18 @@
               }
             ]
           },
+          "name": {
+            "type": "string"
+          },
+          "prompt": {
+            "type": "string"
+          },
+          "slots": {
+            "items": {
+              "$ref": "#/definitions/SlotLabel"
+            },
+            "type": "array"
+          },
           "source": {
             "anyOf": [
               {
@@ -29463,8 +29562,18 @@
                 "type": "null"
               }
             ]
+          },
+          "submit": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
+        "required": [
+          "name",
+          "prompt"
+        ],
         "type": "object"
       },
       "DecisionInstruction": {
@@ -34563,6 +34672,16 @@
         ],
         "type": "object"
       },
+      "OrderDirection": {
+        "description": "Orientation of the submitted order, including complete cost permutations.",
+        "enum": [
+          "top_first",
+          "bottom_group_top_first",
+          "resolves_last_first",
+          "paid_first"
+        ],
+        "type": "string"
+      },
       "PayAnswer": {
         "oneOf": [
           {
@@ -38147,6 +38266,24 @@
           "min",
           "max",
           "repeat"
+        ],
+        "type": "object"
+      },
+      "SlotLabel": {
+        "additionalProperties": false,
+        "properties": {
+          "empty": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
         ],
         "type": "object"
       },
@@ -46731,6 +46868,35 @@
             },
             "type": "array"
           },
+          "group": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/ChoiceGroup"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "mana": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/ManaCost"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ordinal": {
+            "format": "uint32",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "source": {
             "anyOf": [
               {
@@ -46746,6 +46912,12 @@
           },
           "trigger_source": {
             "$ref": "#/definitions/TriggerSourceRef"
+          },
+          "verb": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -47440,6 +47612,29 @@
             "type": "object"
           }
         ]
+      },
+      "ChoiceGroup": {
+        "additionalProperties": false,
+        "properties": {
+          "count": {
+            "format": "uint32",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "first": {
+            "description": "Candidate index of the first copy, never a substitute for a member's answer.",
+            "format": "uint32",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "first",
+          "count"
+        ],
+        "type": "object"
       },
       "Chooser": {
         "enum": [
@@ -49559,11 +49754,40 @@
       "DecisionContext": {
         "additionalProperties": false,
         "properties": {
+          "cancel": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "candidates": {
             "items": {
               "$ref": "#/definitions/CandidateLabel"
             },
             "type": "array"
+          },
+          "detail": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "direction": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/OrderDirection"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "empty": {
+            "description": "Label of the checked answer with every selection empty, distinct from Decline.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "instruction": {
             "anyOf": [
@@ -49575,6 +49799,18 @@
               }
             ]
           },
+          "name": {
+            "type": "string"
+          },
+          "prompt": {
+            "type": "string"
+          },
+          "slots": {
+            "items": {
+              "$ref": "#/definitions/SlotLabel"
+            },
+            "type": "array"
+          },
           "source": {
             "anyOf": [
               {
@@ -49584,8 +49820,18 @@
                 "type": "null"
               }
             ]
+          },
+          "submit": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
+        "required": [
+          "name",
+          "prompt"
+        ],
         "type": "object"
       },
       "DecisionInstruction": {
@@ -54684,6 +54930,16 @@
         ],
         "type": "object"
       },
+      "OrderDirection": {
+        "description": "Orientation of the submitted order, including complete cost permutations.",
+        "enum": [
+          "top_first",
+          "bottom_group_top_first",
+          "resolves_last_first",
+          "paid_first"
+        ],
+        "type": "string"
+      },
       "PayAnswer": {
         "oneOf": [
           {
@@ -58322,6 +58578,24 @@
           "min",
           "max",
           "repeat"
+        ],
+        "type": "object"
+      },
+      "SlotLabel": {
+        "additionalProperties": false,
+        "properties": {
+          "empty": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
         ],
         "type": "object"
       },

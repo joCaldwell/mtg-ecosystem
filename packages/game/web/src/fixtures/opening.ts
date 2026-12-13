@@ -11,6 +11,7 @@ const resume = opening.resume as SeatResume;
 if (resume.state.status !== 'available' || !resume.state.observation.decision) throw new Error('Expected captured opening decision');
 export const decisionGalleryFixture = {
   request: resume.state.observation.decision,
+  context: resume.state.observation.decision_context,
   binding: { origin: 'fixture:foundations-opening', match: resume.match_id, seat: resume.viewer, incarnation: 0, revision: resume.next, token: resume.state.observation.decision.token },
   labels: fixtureTable.hand.map(card => ({ handle: card.inspectionId, name: card.name })),
   source: `${fixtureTable.sourceLabel} · native Worker seat-zero observation`,

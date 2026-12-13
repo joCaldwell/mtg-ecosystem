@@ -1,6 +1,7 @@
 //! Permitted descriptions copied from offline compiler labels and the current frame.
 //! Descriptions grant no legality, numeric bound, payment plan or rules permission.
 use super::*;
+mod wording;
 
 impl RulesTxn {
     /// `key`: the values the trigger came from (CR 113.7a, 712.15).
@@ -93,8 +94,8 @@ impl RulesTxn {
     }
 
     #[inline]
-    fn frame_context(&self, viewer: PlayerId, reason: &Reason<Viewer>) -> Option<DecisionContext> {
-        frame_context(self, viewer, reason)
+    fn frame_context(&self, viewer: PlayerId, decision: &Decision<Viewer>) -> DecisionContext {
+        frame_context(self, viewer, decision)
     }
 }
 
@@ -437,16 +438,19 @@ fn permitted_decision_context(
     viewer: PlayerId,
     request: Option<&Decision<Viewer>>,
 ) -> Option<DecisionContext> {
-    let decision = request?;
-    let mut context = txn
-        .frame_context(viewer, &decision.reason)
-        .unwrap_or_default();
+    let decision = request.filter(|d| d.player == viewer)?;
+    Some(txn.frame_context(viewer, decision))
+}
+
+fn frame_context(txn: &RulesTxn, viewer: PlayerId, decision: &Decision<Viewer>) -> DecisionContext {
+    let mut context = provenance(txn, viewer, &decision.reason).unwrap_or_default();
     context.candidates = decision
         .candidates
         .iter()
         .map(|c| txn.candidate_label(viewer, c))
         .collect();
-    Some(context)
+    wording::describe(txn, decision, &mut context);
+    context
 }
 
 fn identified_candidate_object(txn: &RulesTxn, viewer: PlayerId, id: ObjectId) -> Option<&Object> {
@@ -666,7 +670,10 @@ fn stack_candidate_label(
                 ..CandidateLabel::default()
             };
         }
-        _ => source_text(&source, "Ability on the stack"),
+        _ => source.as_ref().and_then(|s| s.object.as_ref()).map_or_else(
+            || "Ability on the stack".into(),
+            |handle| format!("{} · ability", object_candidate_text(txn, viewer, handle)),
+        ),
     };
     CandidateLabel {
         text,
@@ -675,11 +682,11 @@ fn stack_candidate_label(
     }
 }
 
-fn additional_cost_source(
+fn additional_cost_label(
     txn: &RulesTxn,
     viewer: PlayerId,
     candidate: &Candidate<Viewer>,
-) -> Option<DecisionSource> {
+) -> Option<CandidateLabel> {
     let Frame::AdditionalCosts { cast } = &txn.state.rules.frame else {
         return None;
     };
@@ -701,20 +708,28 @@ fn additional_cost_source(
             .as_ref()
                 == Ok(candidate)
         })?;
-    let text = txn
-        .stack_definition(entry)
-        .ok()?
-        .source_labels
-        .as_ref()?
-        .blocks
-        .get(cost.source_block as usize)?
-        .clone();
-    Some(DecisionSource {
-        kind: DecisionSourceKind::Spell,
-        oracle_id: txn.visible_ability_oracle_id(object).ok()?.into(),
-        object: Some(txn.handle_for(viewer, object).ok()?),
-        ability: None,
-        text,
+    let source = (|| {
+        let text = txn
+            .stack_definition(entry)
+            .ok()?
+            .source_labels
+            .as_ref()?
+            .blocks
+            .get(cost.source_block as usize)?
+            .clone();
+        Some(DecisionSource {
+            kind: DecisionSourceKind::Spell,
+            oracle_id: txn.visible_ability_oracle_id(object).ok()?.into(),
+            object: Some(txn.handle_for(viewer, object).ok()?),
+            ability: None,
+            text,
+        })
+    })();
+    Some(CandidateLabel {
+        text: wording::cost_name(cost),
+        mana: cost.mana_term().cloned(),
+        source,
+        ..Default::default()
     })
 }
 
@@ -734,12 +749,12 @@ fn candidate_label(
             .payment_order_label(order)
             .unwrap_or_else(|| "Choose payment order".into()),
         Candidate::Action { action } => match action {
-            Action::Pass => "Pass priority".into(),
+            Action::Pass => "Pass".into(),
             Action::PlayLand { .. } => "Play land".into(),
-            Action::CastGranted { .. } => "Cast using graveyard permission".into(),
+            Action::CastGranted { .. } => "Cast from graveyard".into(),
             Action::Cast { card } => {
                 source = describe(card, DecisionSourceKind::Spell, None);
-                "Cast spell".into()
+                format!("Cast {}", object_candidate_text(txn, viewer, card))
             }
             Action::PlayLandBackFace { object } | Action::CastBackFace { card: object } => {
                 let cast = matches!(action, Action::CastBackFace { .. });
@@ -764,60 +779,46 @@ fn candidate_label(
                     |d| format!("{verb} {}", d.name),
                 )
             }
-            Action::ActivateAbility {
-                ability: ActivatedAbilityIdentity::Granted { grant },
-                ..
-            } => {
-                let key = grant
+            Action::ActivateAbility { object, ability } => {
+                let id = txn
+                    .resolve_handle(viewer, object)
+                    .ok()
+                    .filter(|&id| identified_candidate_object(txn, viewer, id).is_some());
+                let key = ability
                     .clone()
                     .try_map_handles(
                         |grantor| txn.resolve_handle(viewer, &grantor),
                         |effect| txn.resolve_effect_handle(viewer, &effect),
                     )
                     .ok();
-                source = key.and_then(|key| {
-                    Some(DecisionSource {
+                source = id.zip(key).and_then(|(id, key)| match key {
+                    ActivatedAbilityIdentity::Granted { grant } => Some(DecisionSource {
                         kind: DecisionSourceKind::Activated,
-                        oracle_id: grant_oracle_id(txn, key, None)?,
-                        object: grant.grantor().cloned(),
+                        oracle_id: grant_oracle_id(txn, grant, None)?,
+                        object: grant
+                            .grantor()
+                            .and_then(|g| txn.handle_for(viewer, *g).ok()),
                         ability: None,
-                        text: txn.granted_line(key, None)?,
-                    })
+                        text: txn.granted_line(grant, None)?,
+                    }),
+                    // CR 707.9a: describe gained abilities from their printed face.
+                    _ => {
+                        let (face, printed) = txn.activated_origin(id, key).ok()?;
+                        txn.described_face_source(
+                            viewer,
+                            id,
+                            Some(txn.face_definition(face).ok()?),
+                            DecisionSourceKind::Activated,
+                            printed.printed_index(),
+                        )
+                    }
                 });
-                key.and_then(|key| live_grant_definition(txn, key))
+                id.zip(key)
+                    .and_then(|(id, key)| txn.object_activated(id, key).ok())
                     .map_or_else(
-                        || "Activate granted ability".into(),
-                        |d| format!("Activate ability granted by {}", d.name),
+                        || "Activate ability".into(),
+                        |ability| wording::activation(ability, source.as_ref()),
                     )
-            }
-            // CR 707.9a: a gained ability is described from the face it is
-            // printed on.
-            Action::ActivateAbility {
-                object,
-                ability: ActivatedAbilityIdentity::Gained { index },
-            } => {
-                source = txn.resolve_handle(viewer, object).ok().and_then(|id| {
-                    identified_candidate_object(txn, viewer, id)?;
-                    let (key, printed) = txn
-                        .activated_origin(id, ActivatedAbilityIdentity::Gained { index: *index })
-                        .ok()?;
-                    txn.described_face_source(
-                        viewer,
-                        id,
-                        Some(txn.face_definition(key).ok()?),
-                        DecisionSourceKind::Activated,
-                        printed.printed_index(),
-                    )
-                });
-                "Activate ability".into()
-            }
-            Action::ActivateAbility { object, ability } => {
-                source = describe(
-                    object,
-                    DecisionSourceKind::Activated,
-                    ability.printed_index(),
-                );
-                "Activate ability".into()
             }
             // CR 708.5: the controller may look at the card it casts or
             // turns face up; the label shows only its own viewer.
@@ -828,8 +829,8 @@ fn candidate_label(
             Action::TurnFaceUp { object, route } => {
                 source = describe(object, DecisionSourceKind::Spell, None);
                 match route {
-                    FaceUpRoute::Morph => "Turn face up",
-                    FaceUpRoute::ManaCost => "Turn face up for its mana cost",
+                    FaceUpRoute::Morph => "Turn up for morph",
+                    FaceUpRoute::ManaCost => "Turn up for mana",
                 }
                 .into()
             }
@@ -852,7 +853,7 @@ fn candidate_label(
             Action::ActivateMana { object } => {
                 // The source is described whole; its options name each ability.
                 source = describe(object, DecisionSourceKind::ManaAbility, None);
-                "Activate mana ability".into()
+                "Add mana".into()
             }
         },
         Candidate::Object { object } => object_candidate_text(txn, viewer, object),
@@ -860,7 +861,7 @@ fn candidate_label(
             choice: ReplacementOption::Source { object },
         } => {
             source = replacement_candidate_source(txn, viewer, object);
-            source_text(&source, "Replacement effect")
+            object_candidate_text(txn, viewer, object)
         }
         Candidate::Stack { stack } => {
             if let Some(entry) = txn
@@ -887,7 +888,11 @@ fn candidate_label(
                         .find(|row| row.id == id)
                 })
             {
-                return txn.trigger_option_label(viewer, row);
+                let mut label = txn.trigger_option_label(viewer, row);
+                if let Some(handle) = label.source.as_ref().and_then(|s| s.object.as_ref()) {
+                    label.text = object_candidate_text(txn, viewer, handle);
+                }
+                return label;
             }
             "Triggered ability".into()
         }
@@ -913,7 +918,9 @@ fn candidate_label(
                     DamageEffectKind::ProtectionFromColor => "Protection from a color",
                     DamageEffectKind::ShieldCounter => "Shield counter",
                 };
-                source_text(&source, row.label.as_deref().unwrap_or(fallback))
+                // Resolved shields can outlast their source. Keep the projected
+                // effect line even when no object remains to inspect.
+                row.label.unwrap_or_else(|| fallback.into())
             } else {
                 "Damage replacement effect".into()
             }
@@ -938,7 +945,7 @@ fn candidate_label(
                     grants_play,
                 },
         } => match (destination, grants_play) {
-            (Zone::Exile, true) => "Exile with permission to play".into(),
+            (Zone::Exile, true) => "Exile and play".into(),
             (Zone::Exile, false) => "Exile".into(),
             (Zone::Hand { .. }, _) => "Return to hand".into(),
             (Zone::Command { .. }, _) => "Put in the command zone".into(),
@@ -962,7 +969,7 @@ fn candidate_label(
         Candidate::Instruction { index } => txn
             .instruction_option_label(*index)
             .unwrap_or_else(|| format!("Option {}", u32::from(*index) + 1)),
-        Candidate::Color { color } => format!("{color:?}"),
+        Candidate::Color { color } => wording::colour(color).into(),
         Candidate::ManaBundle { symbols } => symbols
             .iter()
             .map(|color| format!("{{{color:?}}}"))
@@ -980,7 +987,7 @@ fn candidate_label(
                         Some(*index),
                     );
                 }
-                source_text(&source, "Mana ability")
+                format!("Mana ability {}", index + 1)
             }
             ManaAbilityIdentity::Granted { grant } => {
                 // Grants from two same-named grantors differ by their
@@ -1009,36 +1016,24 @@ fn candidate_label(
             }
         },
         Candidate::AdditionalCost { mana, .. } => {
-            source = additional_cost_source(txn, viewer, candidate);
-            source.as_ref().map_or_else(
-                || {
-                    let generic =
-                        (mana.generic != Quantity::zero()).then(|| format!("{{{}}}", mana.generic));
-                    let symbols: String = generic
-                        .into_iter()
-                        .chain(mana.colored.iter().map(|color| format!("{{{color:?}}}")))
-                        .collect();
-                    format!(
-                        "Pay an additional {}",
-                        if symbols.is_empty() { "{0}" } else { &symbols }
-                    )
-                },
-                |s| s.text.clone(),
-            )
+            return additional_cost_label(txn, viewer, candidate).unwrap_or_else(|| {
+                CandidateLabel {
+                    text: "Pay".into(),
+                    mana: Some(mana.clone()),
+                    ..Default::default()
+                }
+            });
         }
-        Candidate::Modes { labels, .. } => labels.join(" / "),
+        Candidate::Modes { labels, .. } => labels.join(" + "),
         Candidate::HybridPayment { payment } => match payment {
             HybridPayment::Mana(color) => format!("{{{color:?}}}"),
             HybridPayment::PayTwoLife => "Pay 2 life".into(),
             HybridPayment::PayTwoGeneric => "{2}".into(),
         },
         Candidate::Flag { flag } => match flag {
-            Flag::Accept => "Accept",
-            Flag::Decline => "Decline",
-            Flag::Keep => "Keep",
-            Flag::Mulligan => "Mulligan",
             Flag::CommandZone => "Command zone",
-            Flag::Destination => "Original destination",
+            // The frame supplies the outcome for each of these flags.
+            Flag::Accept | Flag::Decline | Flag::Destination | Flag::Keep | Flag::Mulligan => "",
         }
         .into(),
     };
@@ -1048,7 +1043,7 @@ fn candidate_label(
         ..CandidateLabel::default()
     }
 }
-fn frame_context(
+fn provenance(
     txn: &RulesTxn,
     viewer: PlayerId,
     reason: &Reason<Viewer>,
@@ -1090,7 +1085,7 @@ fn frame_context(
         return Some(DecisionContext {
             source: txn.stack_description(viewer, entry),
             instruction,
-            candidates: vec![],
+            ..Default::default()
         });
     }
 
@@ -1170,9 +1165,11 @@ fn frame_context(
         (Frame::SpecialAction { .. }, _) => return None,
         (
             _,
-            Reason::ManaCostChoices
+            Reason::AdditionalCosts
+            | Reason::ManaCostChoices
             | Reason::ChooseModes
             | Reason::AnnounceX
+            | Reason::Divide
             | Reason::CounterRemovalCost { .. }
             | Reason::Targets { .. }
             | Reason::Mana { .. }
@@ -1256,6 +1253,6 @@ fn effect_decision_context(
             text: text.clone(),
         }),
         instruction: Some(DecisionInstruction { source_block, text }),
-        candidates: vec![],
+        ..Default::default()
     })
 }
