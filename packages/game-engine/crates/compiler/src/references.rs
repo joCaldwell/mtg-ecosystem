@@ -68,7 +68,7 @@ struct Held {
     path: String,
     /// The account's answer, for an object or player node it resolved.
     answer: Option<Resolved>,
-    /// The owner of a filter's printed zone, at `/zone/owner`.
+    /// The printed zone owner of a filter or a library prefix.
     zone_owner: Option<Resolved>,
     /// The enclosing move's printed controller names this result's owner.
     moved_owner: bool,
@@ -258,16 +258,18 @@ pub(crate) fn install<'a>(ability: &'a ast::Ability, refs: &[RefEntry]) -> Insta
         .map(|entry| Resolved {
             entry: (*entry).clone(),
         });
-        let filter_entry = |field: &str| {
-            matches!(node, Node::Filter(_))
-                .then(|| by_path.get(format!("{path}/{field}").as_str()))
-                .flatten()
+        let child = |field: &str| {
+            by_path
+                .get(format!("{path}/{field}").as_str())
                 .map(|entry| Resolved {
                     entry: (*entry).clone(),
                 })
         };
-        let zone_owner = filter_entry("zone/owner");
-        let other = filter_entry("other");
+        let (zone_owner, other) = match node {
+            Node::Filter(_) => (child("zone/owner"), child("other")),
+            Node::Object(ast::ObjectRef::LibraryCards(_)) => (child("of/owner"), None),
+            _ => (None, None),
+        };
         let moved_owner = matches!(node, Node::Object(_))
             && path.strip_suffix("/what").is_some_and(|step| {
                 matches!(by_path.get(format!("{step}/controller").as_str()),
@@ -490,6 +492,18 @@ pub(crate) fn amount(node: &ast::Amount) -> Option<Resolved> {
 /// prints as "that player" in its `control` word.
 pub(crate) fn filter_control(node: &ast::ObjectFilter) -> Option<Resolved> {
     lookup(Node::Filter(node))
+}
+
+/// CR 401.2: the owner printed in "the top N cards of their library".
+pub(crate) fn library_owner(node: &ast::ObjectRef) -> Option<Resolved> {
+    BLOCK.with(|block| {
+        block
+            .borrow()
+            .as_ref()?
+            .held(Node::Object(node))?
+            .zone_owner
+            .clone()
+    })
 }
 
 /// The account's entry for the owner of a filter's printed zone.

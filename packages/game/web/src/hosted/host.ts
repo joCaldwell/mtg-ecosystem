@@ -1,5 +1,6 @@
 import type { ComponentType, ReactNode } from "react";
-import type { GameAdmission, GameLaunchResult, GameRecord, SeatChoice } from "../../../shared/contracts.ts";
+import type { GameAdmission, GameLaunchResult, GameOpening, GameRecord, HumanSeatResult, SeatChoice } from "../../../shared/contracts.ts";
+export type { GameOpening };
 /** Product navigation, HTTP and visual primitives; no product-private imports. */
 export interface GameBrowserHost {
   /** Share the hosted game proxy's requests with the product transport. */
@@ -14,12 +15,12 @@ export interface GameBrowserHost {
   api: {
     /** `server` names one of the owner's servers; omitted, the site's own host. */
     /** `seats`: the human's deck first, then the three bots'. */
-    gameAdmission(seats: SeatChoice[], server?: string): Promise<{ admission: GameAdmission }>;
+    gameAdmission(seats: SeatChoice[], server?: string, signal?: AbortSignal): Promise<{ admission: GameAdmission }>;
     launchGame(seats: SeatChoice[], requestId: string, server?: string): Promise<GameLaunchResult>;
     resumeGame(id: string): Promise<GameLaunchResult>;
     listGames(): Promise<{ games: GameRecord[] }>;
     getGame(id: string, signal: AbortSignal): Promise<{ game: GameRecord }>;
-    humanGameSeat(id: string, signal: AbortSignal): Promise<{ bootstrap_file: string }>;
+    humanGameSeat(id: string, signal: AbortSignal): Promise<HumanSeatResult>;
     /** The owner ends the game with no result. */
     endGame(id: string): Promise<{ game: GameRecord }>;
     /** The owner removes an ended game, its host's copy included. */
@@ -27,7 +28,10 @@ export interface GameBrowserHost {
   };
   ApiError: new (status: number, message: string) => Error & { status: number };
   gameHref(id: string): string;
-  navigateGame(id: string): void;
+  /** Navigate to the game; optional one-shot opening stays in memory only. */
+  navigateGame(id: string, opening?: GameOpening): void;
+  /** Consume and immediately delete any in-memory opening stashed for `id`. */
+  takeOpening?(id: string): GameOpening | undefined;
   backHref: string;
   /** Go to `backHref` in place; without it the page loads it. */
   navigateBack?(): void;
@@ -36,7 +40,7 @@ export interface GameBrowserHost {
     Button: ComponentType<{ children?: ReactNode; disabled?: boolean; onClick?: () => void; variant?: "primary" | "ghost"; size?: "sm"; "aria-describedby"?: string }>;
     ButtonLink: ComponentType<{ children?: ReactNode; href: string }>;
     /** Error form A: one quiet line, for a field, a button row or a dialog. */
-    ErrorLine: ComponentType<{ children: ReactNode; action?: { label: string; onAction(): void } }>;
+    ErrorLine: ComponentType<{ children: ReactNode; action?: { label: string; onAction(): void }; id?: string }>;
     /** Error form B: a neutral panel, for a page or section that cannot work. */
     ErrorPanel: ComponentType<{ title: ReactNode; children?: ReactNode; action?: ReactNode; onRetry?(): void }>;
     /** Error form C: a failed button press, as an error toast with its fix. */

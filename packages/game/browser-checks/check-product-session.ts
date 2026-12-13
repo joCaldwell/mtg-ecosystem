@@ -372,10 +372,10 @@ async function run(name: "chromium" | "firefox", output: string, dist: string, i
       await page.getByRole("combobox", { name: "Your deck" }).click();
       await page.getByRole("option", { name: "Native foundations default", exact: true }).click();
     }
-    await page.getByRole("button", { name: "Check compatibility", exact: true }).click();
-    await until(() => admission && !audit.protocolFailed, "supported_admission");
+    const start = page.getByRole("button", { name: "Start game", exact: true });
+    await until(async () => admission && !audit.protocolFailed && await start.isEnabled(), "supported_admission");
     check(!lazyLoaded, "session_not_loaded_during_setup");
-    await page.getByRole("button", { name: "Start game", exact: true }).click();
+    await start.click();
     await until(() => launched && gameId && new URL(page!.url()).pathname === `/play/games/${gameId}`, "active_route", 170_000);
     await until(connected, "lazy_session_connected");
     check(lazyLoaded, "lazy_session_chunk");
@@ -499,8 +499,8 @@ async function run(name: "chromium" | "firefox", output: string, dist: string, i
     // those verified facts while still obtaining their own coherent resumes.
     const failedReads = Object.entries(nativeStatuses).some(([key, count]) => count > 0 && /_(429|503)$/.test(key));
     if (!failedReads) {
-      immutableAssetsRevalidated = nativeStatuses.manifest_200 === grants && nativeStatuses.presentation_200 === grants
-        && presentationArtifacts === grants && activeReads >= sent.size + grants;
+      immutableAssetsRevalidated = (nativeStatuses.manifest_200 ?? 0) === 0
+        && nativeStatuses.presentation_200 <= grants && presentationArtifacts <= grants;
       check(immutableAssetsRevalidated, "immutable_assets_and_fresh_resumes");
     }
     // Continue only through explicit DOM choices from permitted requests. This

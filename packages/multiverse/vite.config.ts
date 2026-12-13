@@ -1,9 +1,14 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
-import { readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import { brotliCompress, constants as zlib, gzip } from "node:zlib";
 import { schemaSha256, trackedSchema } from "../game-server/sdk/scripts/protocol-schema.mjs";
+
+const brotliCompressAsync = promisify(brotliCompress);
+const gzipAsync = promisify(gzip);
 
 // DECKBUILDER_PORT moves the API server (scripts/dev.mjs passes it on), so the
 // proxy follows it rather than assuming 8787.
@@ -31,7 +36,38 @@ export default defineConfig({
         if (/[/\\]game[/\\]server[/\\]/.test(id) || id.startsWith("node:") || id.includes("browser-external")) throw new Error("Server runtime entered product browser bundle");
       }
     },
-  }],
+  }, (() => {
+    let outDir = "";
+    return {
+      name: "precompress-assets",
+      configResolved(config) {
+        outDir = resolve(config.root, config.build.outDir);
+      },
+      async closeBundle() {
+        const assetsDir = resolve(outDir, "assets");
+        if (!outDir || !existsSync(assetsDir)) return;
+        const files = readdirSync(assetsDir, { withFileTypes: true })
+          .filter(entry => entry.isFile() && /\.(?:js|css|svg)$/.test(entry.name))
+          .map(entry => resolve(assetsDir, entry.name));
+        await Promise.all(files.map(async full => {
+          const raw = readFileSync(full);
+          if (raw.length < 1024) return;
+          const [br, gz] = await Promise.all([
+            brotliCompressAsync(raw, {
+              params: {
+                [zlib.BROTLI_PARAM_MODE]: zlib.BROTLI_MODE_TEXT,
+                [zlib.BROTLI_PARAM_QUALITY]: 10,
+                [zlib.BROTLI_PARAM_SIZE_HINT]: raw.length,
+              },
+            }),
+            gzipAsync(raw, { level: 9 }),
+          ]);
+          if (br.length < raw.length) writeFileSync(`${full}.br`, br);
+          if (gz.length < raw.length) writeFileSync(`${full}.gz`, gz);
+        }));
+      },
+    };
+  })()],
   build: { outDir: "dist", manifest: true, rollupOptions: {
     // These barrels contain re-exports only (enforced by architecture tests).
     // Discard unused exports before following the editor's dependency graph.
