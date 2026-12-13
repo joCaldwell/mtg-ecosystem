@@ -243,8 +243,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   // Stops, rules and yields are the player's settings; the host's autopilot
   // alone decides every automatic pass and empty declaration by them. It
   // answers inside the host, so the client meets only the decisions it
-  // stopped at, held back (Ctrl, floating mana, stops changed while open)
-  // or could not answer; its status names those and what it passed.
+  // stopped at, held back (Ctrl, floating mana) or could not answer; its
+  // status names those and what it passed.
   const [yields, setYields] = useState<readonly PriorityYield[]>([]);
   const ruleList = useMemo(() => [...rules.game, ...rules.every], [rules]);
   // Full control: Ctrl held, or chosen for this turn. A decision met under
@@ -267,6 +267,12 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     speed: beats?.speed ?? 'instant', yours: request?.player === view.viewer ? requestKey : '', objects: model.objects });
   const latched = useRef(new Set<string>());
   if (full && requestKey) latched.current.add(requestKey);
+  // Stops changed while a decision is open govern later steps only: that
+  // decision stays the player's until they answer it.
+  const stopsText = JSON.stringify(stops);
+  const stopsAt = useRef({ key: requestKey, stops: stopsText });
+  if (stopsAt.current.stops !== stopsText && stopsAt.current.key === requestKey && requestKey) latched.current.add(requestKey);
+  stopsAt.current = { key: requestKey, stops: stopsText };
   // One exchange with the host at a time, in order; a newer one aborts a
   // status read still pending, as its own result carries the status too.
   const [pilotNow, setPilotNow] = useState<{ readonly seq: number; readonly status: PilotStatus } | null>(null);

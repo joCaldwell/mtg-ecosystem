@@ -307,16 +307,16 @@ test('Space on the next priority while the last pass is unanswered is sent when 
   await expect.poll(() => proof.commands.length).toBe(2);
 });
 
-test('turning off the current stop passes once, and without an account nothing is stored', async ({ page }) => {
+test('turning off the current stop leaves this decision open, and without an account nothing is stored', async ({ page }) => {
   const proof = await host(page, 'priority');
   const main = ownSteps(page).getByRole('button', { name: 'Main 1', exact: true });
   await main.click();
   await expect(main).toHaveAttribute('aria-pressed', 'false');
-  await expect.poll(() => proof.passed.length).toBe(1);
   // The standalone table has no product account: stops are per account, so this page keeps them in memory only.
   expect(await page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith('multiverse.game.')))).toEqual([]);
-  await page.waitForTimeout(200);
-  expect(proof.passed.length + proof.commands.length, 'one pass per decision token').toBe(1);
+  await page.waitForTimeout(300);
+  expect(proof.passed.length + proof.commands.length, 'stops govern later steps only').toBe(0);
+  await expect(page.getByRole('button', { name: /^Pass/ }).first()).toBeEnabled();
 });
 test('Settings edits every stop in one dialog: presets, cells and stop rules', async ({ page }) => {
   await host(page, 'priority');
