@@ -1184,19 +1184,44 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   // Pairs are drawn only while their decision is current.
   const fronted = useMemo(() => withAttackers(ordered, view, cards), [ordered, view, cards]);
   const shown = useMemo(() => withTapped(withMove(withSlotMarks(placed()), move), new Set(staged.map(p => p.plan.source)), payment?.tapped ?? null),
-    [current, fronted, pairing, asked, state.picks, bottoming, pick, tapKey, move, payment]);
-  /** Each card picked for one of several targets shows its slot's number. */
+    [current, fronted, pairing, asked, state.picks, bottoming, pick, tapKey, move, payment, aliases, explanation]);
+  /** Keep the announced target visible when the draft changes. A hit marks
+   * its damaging object, never the source of the replacement effect. */
   function withSlotMarks(table: PlayTableModel): PlayTableModel {
-    const slots = current && pick && asked ? targetSlots(asked, explanation) : null;
-    if (!slots || !pick) return table;
-    const marks = new Map<string, PlayBadge>();
-    slots.forEach(({ slot, name }, i) => {
+    if (!current || !pick || !asked || !explanation) return table;
+    const marks = new Map<string, PlayBadge[]>();
+    const mark = (id: string, badge: PlayBadge) => {
+      const handle = aliases.get(id) ?? id;
+      const list = marks.get(handle) ?? [];
+      if (!list.some((item) => item.key === badge.key)) list.push(badge);
+      marks.set(handle, list);
+    };
+    for (const { hit, text } of explanation.candidates ?? []) {
+      const id = hit?.damage_source.current;
+      if (id && hit?.source_ordinal) mark(id, { key: 'hit', short: String(hit.source_ordinal), label: text, tone: 'accent' });
+    }
+    explanation.slots?.forEach(({ original, name }, i) => {
+      if (!original) return;
+      const offered = pick.options.find((option) => option.slot === i && option.index === original.candidate);
+      const id = offered?.handle ?? original.object ?? original.stack;
+      if (id) mark(id, { key: `original-${i}`, short: `↩${i + 1}`, label: name, tone: 'neutral' });
+    });
+    targetSlots(asked, explanation)?.forEach(({ slot, name }, i) => {
       for (const index of state.picks[slot] ?? []) {
         const handle = pick.options.find((option) => option.index === index && option.slot === slot)?.handle;
-        if (handle) marks.set(handle, { key: 'slot', short: String(i + 1), label: name, tone: 'accent' });
+        if (handle) mark(handle, { key: `slot-${slot}`, short: String(i + 1), label: name, tone: 'accent' });
       }
     });
-    return marks.size ? mapCards(table, (card) => marks.has(card.id) ? { ...card, marks: [marks.get(card.id)!, ...(card.marks ?? [])] } : card) : table;
+    if (!marks.size) return table;
+    const marked = (card: PlayCard) => {
+      const rows = marks.get(card.id);
+      if (!rows) return card;
+      // Identical sources need separate badges even when normally piled.
+      const split = rows.some((row) => row.key.startsWith('original-') || row.key === 'hit');
+      return { ...card, ...(split ? { stackKey: null } : {}), marks: [...rows, ...(card.marks ?? [])] };
+    };
+    const next = mapCards(table, marked);
+    return table.stack ? { ...next, stack: { ...table.stack, cards: table.stack.cards.map(marked) } } : next;
   }
   function placed(): PlayTableModel {
     if (current && pairing && asked) return withPairs(fronted, pairing, asked, state.picks);

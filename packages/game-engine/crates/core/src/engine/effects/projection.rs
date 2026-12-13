@@ -706,7 +706,6 @@ fn visible_damage_effect_candidate(
             .ok_or("missing damage handle")?,
         kind,
         effect_source: origin.source,
-        effect_oracle_id: origin.oracle_id,
         effect_controller: origin.controller,
         damage_source: VisibleTarget {
             legal: None,
@@ -717,14 +716,8 @@ fn visible_damage_effect_candidate(
                 .into(),
             current: txn.handle_for(viewer, d.source.object).ok(),
         },
-        damage_oracle_id: txn
-            .state
-            .rules
-            .cards
-            .get(&d.source.object.card)
-            .ok_or("missing physical damage source")?
-            .oracle_id
-            .clone(),
+        // A physical card ID could identify a face-down damage source (CR 708.5).
+        source_ordinal: None,
         amount_before: a.before.clone(),
         amount_after: a.after,
         recipient_after: match a.recipient_after {

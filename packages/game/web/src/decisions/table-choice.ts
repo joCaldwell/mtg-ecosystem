@@ -73,7 +73,9 @@ export function candidateHandle(c: Candidate | undefined, context?: DecisionCont
   if (c.candidate === 'stack') return c.stack;
   const own = candidateObject(c);
   if (own || c.candidate === 'action' || c.candidate === 'additional_cost' || index === undefined) return own;
-  return context?.candidates?.[index]?.source?.object ?? null;
+  // Several hits may come from one source. Each pair keeps its own button.
+  const label = context?.candidates?.[index];
+  return label?.hit ? null : label?.source?.object ?? null;
 }
 
 export function tablePick(request: Decision, labels: readonly Label[], context: DecisionContext | null | undefined): TablePick | null {

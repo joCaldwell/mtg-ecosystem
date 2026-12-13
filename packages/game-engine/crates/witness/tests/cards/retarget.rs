@@ -52,6 +52,22 @@ fn spell_retargeting_modal_repeated_copy_ward_and_branch_switch() {
             && d.reason == Reason::ResolveEntityChoice
             && d.index(&Candidate::Object { object: g.obj(4) }).is_none()
     );
+    let seen = crate::checked_decision_labels(&g, &d);
+    let slots = seen.decision_context.unwrap().slots;
+    let player = slots[0].original.as_ref().unwrap();
+    let ring = slots[1].original.as_ref().unwrap();
+    assert_eq!(player.player, Some(PlayerId(0)));
+    assert_eq!(ring.object, Some(g.handle_for(d.player, g.obj(2)).unwrap()));
+    assert_eq!(
+        player.candidate,
+        d.index(&Candidate::Player {
+            player: PlayerId(0)
+        })
+    );
+    assert_eq!(
+        ring.candidate,
+        d.index(&Candidate::Object { object: g.obj(2) })
+    );
     exec(&mut g, "t p1,3; restore; req");
     assert!((g.top().unwrap().id, g.top().unwrap().mode_mask) == (aff, mask));
     exec(&mut g, "settle");
@@ -126,7 +142,11 @@ fn spell_retargeting_modal_repeated_copy_ward_and_branch_switch() {
     );
     assert_eq!(resolving(&mut g).reason, Reason::ResolveEntityChoice);
     exec(&mut g, "t 3");
-    assert_eq!(g.req().reason, Reason::ResolveEntityChoice);
+    let copy = g.req();
+    let seen = crate::checked_decision_labels(&g, &copy);
+    let slot = &seen.decision_context.unwrap().slots[0];
+    let original = slot.original.as_ref().unwrap();
+    assert!(original.candidate.is_none() && original.object.is_some() && slot.empty.is_some());
     exec(&mut g, "restore; t -; req; restore");
     let [orig, copy] = &g.state.rules.stack[..] else {
         panic!()

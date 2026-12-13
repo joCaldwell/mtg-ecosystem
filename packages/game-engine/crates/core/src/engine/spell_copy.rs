@@ -743,6 +743,35 @@ fn validate_copy_choice(
     }
     Ok(())
 }
+/// CR 115.7, 707.10. Use the same frozen tuple and cursor as the pending offer.
+/// An unconstrained copy asks for one occurrence at a time.
+pub(super) fn original_targets(
+    txn: &RulesTxn,
+    frame: &Resolving,
+    choice: &ResolutionChoice,
+) -> Result<Vec<Candidate<Rules>>, String> {
+    let targets = match choice {
+        ResolutionChoice::Retarget { affected } => {
+            let entry = txn.entry(*affected)?;
+            freeze_target_tuple(entry, txn.program_for(entry)?)?
+        }
+        ResolutionChoice::CopyTargets { progress } => {
+            let copy = txn.copy_plan(frame)?.ok_or("missing copy plan")?;
+            let targets = &copy.announcement.targets;
+            if !constrained(copy.program()?) || targets.len() <= 1 {
+                let slot = progress
+                    .selected
+                    .len()
+                    .checked_rem(targets.len())
+                    .ok_or("missing copy target")?;
+                return Ok(vec![targets[slot].candidate()]);
+            }
+            copy.announcement.targets
+        }
+    };
+    Ok(targets.iter().map(AnnouncedTarget::candidate).collect())
+}
+
 fn copy_target_request(
     txn: &RulesTxn,
     frame: &Resolving,

@@ -124,28 +124,22 @@ fn prevention_shields_and_affected_player_replacement_ordering() {
                 .decision_context
                 .unwrap()
                 .candidates;
-            for (cand, lbl) in d.candidates.iter().zip(lbls) {
-                let Candidate::Replacement {
-                    choice: ReplacementOption::Damage { effect, damage },
-                } = cand
-                else {
-                    panic!()
-                };
-                let p = g
-                    .visible_damage_effect_candidate(
-                        PlayerId(1),
-                        &DamageEffectCandidate {
-                            effect: *effect,
-                            damage: *damage,
-                        },
-                    )
-                    .unwrap();
-                assert!(p.effect_source.current.is_none());
-                assert_eq!(p.label.as_deref(), Some(lbl.text.as_str()));
-                assert!(lbl.source.is_none_or(|source| source.object.is_none()));
+            let hits: Vec<_> = lbls.iter().map(|l| l.hit.as_ref().unwrap()).collect();
+            assert_eq!(hits[0].effect, hits[1].effect);
+            assert_ne!(hits[0].damage, hits[1].damage);
+            assert_ne!(hits[0].damage_source.current, hits[1].damage_source.current);
+            for (i, hit) in hits.iter().enumerate() {
+                assert_eq!(hit.source_ordinal, Some(i as u32 + 1));
+                assert!(hit.effect_source.current.is_none() && hit.label.is_some());
+                assert_eq!(
+                    (&hit.amount_before, &hit.amount_after),
+                    (&Quantity::from(2), &Quantity::zero())
+                );
             }
-            let tx = g.pending_damage().unwrap();
-            d.candidates.iter().position(|c| matches!(c, Candidate::Replacement { choice: ReplacementOption::Damage { damage, .. } } if tx.entries[damage.0 as usize].source.object.card == CardId(2 + first))).unwrap()
+            let chosen = g.handle_for(d.player, g.obj(2 + first)).unwrap();
+            hits.iter()
+                .position(|hit| hit.damage_source.current.as_ref() == Some(&chosen))
+                .unwrap()
         });
         assert!(n == 1 && g.state.rules.effects.is_empty());
         check(&g, "life 1=39");
