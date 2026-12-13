@@ -23,10 +23,10 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
     : mode === 'payment' ? {...base,reason:{reason:'spend_mana',source:null},candidates:[],shape:{shape:'pay',cost:{generic:'9007199254740993',colored:['U']},pool:{unrestricted:{U:'1',C:'9007199254740993'}},step:{step:'spend',forced:{step:'spend',unrestricted:{U:'1',C:'9007199254740993'}}}}}
     // A spell's mana payment on its produce step: two offered sources on hand objects.
     : mode === 'produce' ? {...base,reason:{reason:'mana',source:null},candidates:hand.slice(0,2).map(object=>({candidate:'action' as const,action:{action:'activate_mana' as const,object:object.handle}})),
-      shape:{shape:'pay',cost:{generic:'1',colored:['G']},pool:{unrestricted:{}},step:{step:'produce',sources:[0,1].map(candidate=>({candidate,options:[{outputs:[[candidate ? 'G' : 'C']],reversible:true}]})),equivalent:!!options.equivalent}}}
+      shape:{shape:'pay',cost:{generic:'1',colored:['G']},pool:{unrestricted:{}},step:{step:'produce',tap_payers:[],tapped:[],sources:[0,1].map(candidate=>({candidate,options:[{outputs:[[candidate ? 'G' : 'C']],reversible:true}]})),equivalent:!!options.equivalent}}}
     // Paying from a board: Plains ×5 (one tapped before), a dual and a Talisman stand-in.
     : mode === 'board' ? {...base,cancel:true,reason:{reason:'mana',source:null},candidates:hand.slice(1).map(object=>({candidate:'action' as const,action:{action:'activate_mana' as const,object:object.handle}})),
-      shape:{shape:'pay',cost:{generic:'2',colored:['B']},pool:{unrestricted:{}},step:{step:'produce',sources:[0,1,2,3,4,5].map(candidate=>({candidate,
+      shape:{shape:'pay',cost:{generic:'2',colored:['B']},pool:{unrestricted:{}},step:{step:'produce',tap_payers:[],tapped:[],sources:[0,1,2,3,4,5].map(candidate=>({candidate,
         options: candidate === 5 ? [{outputs:[['C']],reversible:true}, {outputs:[['W'],['B']],effects:[{effect:'damage',amount:'1'}],reversible:false}]
           : [{outputs:candidate === 4 ? [['W'],['B']] : [['W']],reversible:true}]})),equivalent:false}}}
     : mode === 'land' ? {...base,reason:{reason:'priority'},shape:pick,candidates:[{candidate:'action',action:{action:'play_land',object:hand[0]!.handle}}]}
@@ -436,11 +436,14 @@ test('Esc takes back one pick without sending, and a refused answer keeps the pi
   expect(proof.commands).toEqual([{ answer: 'pick', picks: [[1, 2]] }]);
 });
 
-test('a library search opens its cards in a grid', async ({ page }) => {
+test('a library search submits the card chosen in the library panel', async ({ page }) => {
   const proof = await host(page, 'search');
-  const grid = page.getByRole('region', { name: 'Find up to 2 cards, 6 cards', exact: true });
-  await grid.getByRole('button', { name: /^Choosable: Find\b/ }).nth(1).click();
-  await grid.getByRole('button', { name: 'Find', exact: true }).click();
+  const bar = page.getByRole('region', { name: 'Library', exact: true });
+  await expect(bar.getByText('Find up to 2 cards', { exact: true })).toBeVisible();
+  const cards = page.getByRole('list', { name: 'Your library', exact: true }).getByRole('listitem');
+  await expect(cards).toHaveCount(6);
+  await cards.nth(1).click();
+  await bar.getByRole('button', { name: 'Done', exact: true }).click();
   await expect.poll(() => proof.commands).toEqual([{ answer: 'pick', picks: [[1]] }]);
 });
 

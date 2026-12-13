@@ -4,7 +4,8 @@
 # worktrees queue instead of swapping (one mtg_core compile peaks near 3 GB on a
 # 30 GiB host; 7 at once exhausted RAM and swap on 2026-12-12). A slot is held
 # for the whole Cargo process; Cargo started beneath a slot holder runs
-# directly. MTG_ENGINE_BUILD_SLOTS=0, or no flock(1), disables the wait.
+# directly, as does a server release (it sets MTG_ENGINE_BUILD_SLOT itself).
+# MTG_ENGINE_BUILD_SLOTS=0, or no flock(1), disables the wait.
 set -u
 real=${MTG_ENGINE_REAL_CARGO:?engine-env.sh sets MTG_ENGINE_REAL_CARGO}
 slots=${MTG_ENGINE_BUILD_SLOTS:-3}

@@ -244,12 +244,9 @@ fn mana_only_cast(
     entry: &VisibleStackEntry,
     work: &mut Work,
 ) -> Option<bool> {
-    // CR 702.66, 702.51, 702.126: the cast uses the cost alternatives on its
-    // stack definition. Checked continuous changes grant only battlefield
-    // abilities and the keyword union has no payment keyword to grant.
+    // CR 601.2g–h: the offer already excludes reserved tap payers and
+    // quotes the remainder. Delve still chooses after the mana window.
     if definition.delve
-        || definition.convoke
-        || definition.improvise
         || definition.retrace
         || definition.escape.is_some()
         || !definition.graveyard_costs.is_empty()

@@ -222,7 +222,7 @@ fn distinguish(txn: &RulesTxn, d: &Decision<Viewer>, labels: &mut [CandidateLabe
 }
 
 /// Direct picks and individual mana actions need no separate confirmation.
-fn needs_commit(d: &Decision<Viewer>, pairing: bool) -> bool {
+fn needs_commit(d: &Decision<Viewer>, pairing: bool, finish_offered: bool) -> bool {
     match &d.shape {
         Shape::Pick { slots, .. } => match slots.as_slice() {
             // Library choices are staged even when only one card can be picked.
@@ -240,7 +240,11 @@ fn needs_commit(d: &Decision<Viewer>, pairing: bool) -> bool {
             }
             _ => true,
         },
-        Shape::Pay { step, .. } => matches!(step, PayStep::Spend { .. }),
+        Shape::Pay { step, .. } => match step {
+            PayStep::Spend { .. } => true,
+            // A production window can offer a separate finish for an alternative payment.
+            PayStep::Produce { .. } => finish_offered,
+        },
         Shape::Number { .. }
         | Shape::Order { .. }
         | Shape::Distribute { .. }
@@ -729,11 +733,41 @@ pub(super) fn describe(
             _ => ("Mana", "Choose mana to add".into()),
         },
         Mana { .. } => {
-            let prompt = match frame {
-                Frame::DeclarationPayment { .. } if txn.state.rules.active == Some(viewer) => {
-                    "Pay the attack cost"
+            if let Shape::Pay {
+                step:
+                    PayStep::Produce {
+                        tap_payers, tapped, ..
+                    },
+                ..
+            } = &d.shape
+                && (!tap_payers.is_empty() || !tapped.is_empty())
+            {
+                verb = Some(offers::tap_payment(txn).1);
+                if txn.quote_finish_spell_mana(viewer).unwrap_or(false) {
+                    commit = verb;
                 }
-                Frame::DeclarationPayment { .. } => "Pay the block cost",
+            } else if d.mana_hint == Some(ManaHint::Delve) {
+                commit = Some("Delve");
+            }
+            let prompt = match frame {
+                Frame::DeclarationPayment { payment } => {
+                    // Only the committed pool and life count for Finish, never
+                    // the client's staged activation (CR 508.1i–j, 509.1e–f).
+                    ctx.production =
+                        payment
+                            .payable(txn)
+                            .ok()
+                            .map(|funded| DeclarationProduction {
+                                activate: "Activate".into(),
+                                finish: if funded { "Choose spend" } else { "Redeclare" }.into(),
+                                exit: !funded,
+                            });
+                    if txn.state.rules.active == Some(viewer) {
+                        "Pay the attack cost"
+                    } else {
+                        "Pay the block cost"
+                    }
+                }
                 Frame::SpecialAction { .. } => "Fund this special action",
                 Frame::ResolutionPayment { .. } => "Pay the resolution cost",
                 Frame::Mana { cast } if cast.origin.is_spell() => "Produce mana for this spell",
@@ -818,7 +852,7 @@ pub(super) fn describe(
     // when only one subject remains. A choice about a card is still direct.
     let pairing = one.is_some_and(|s| s.subject.is_some())
         && !subject.is_some_and(|i| matches!(d.candidates[i as usize], Candidate::Object { .. }));
-    if needs_commit(d, pairing) {
+    if needs_commit(d, pairing, commit.is_some()) {
         let label = commit
             .filter(|word| !word.trim().is_empty())
             .ok_or(QueryRejection::Invariant)?;
