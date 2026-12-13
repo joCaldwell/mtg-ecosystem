@@ -67,6 +67,26 @@
   box-shadow: none;
   cursor: default;
 }
+/* An answer on its way: the label keeps its room, hidden, under a spinner;
+   the primary keeps its own colour while it waits. */
+.action[data-tone][data-busy] { position: relative; color: transparent; }
+.action[data-busy] > * { visibility: hidden; }
+.action[data-tone="go"][data-busy]:disabled { background: var(--game-action-go); }
+.action[data-busy]::after {
+  content: '';
+  position: absolute;
+  inset: 50% auto auto 50%;
+  inline-size: 1rem;
+  block-size: 1rem;
+  margin: -.5rem 0 0 -.5rem;
+  border: 2px solid var(--game-action-go-ink);
+  border-inline-end-color: transparent;
+  border-radius: 50%;
+  animation: game-action-spin .7s linear infinite;
+}
+.action[data-tone="quiet"][data-busy]::after, .action[data-tone="plain"][data-busy]::after { border-color: var(--game-soft); border-inline-end-color: transparent; }
+@keyframes game-action-spin { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: reduce) { .action[data-busy]::after { animation-duration: 2s; } }
 /* The key that performs it, after the label. */
 .keys { display: inline-flex; gap: 3px; margin-inline-start: 2px; }
 .keys kbd {
@@ -133,6 +153,15 @@
     repeating-linear-gradient(45deg, #2a2016 0 6px, #241b12 6px 12px);
   box-shadow: 0 1px 2px rgb(0 0 0 / .5);
 }
+/* The same pile as a bar's progress mark: one small back and the count. */
+.asideMark { display: inline-flex; align-items: center; gap: 4px; block-size: 1.25em; vertical-align: top; }
+.asideMark > span {
+  inline-size: .5rem;
+  block-size: .6875rem;
+  border: 1.5px solid #120d08;
+  border-radius: 2px;
+  background: repeating-linear-gradient(45deg, #4a3826 0 2px, #2a2016 2px 4px);
+}
 
 /* A mark inside a button, such as its place in an order: the room stays
    when it is empty, so the button never changes width. */
@@ -190,6 +219,18 @@
   box-shadow: inset 0 0 0 1px rgb(255 255 255 / .07), 0 4px 14px rgb(0 0 0 / .45);
   color: var(--game-text);
 }
+/* Too narrow for L beside C and R: L spans a row above them. */
+.bar[data-stacked] {
+  grid-template-columns: minmax(0, 1fr) var(--game-bar-r);
+  row-gap: 6px;
+  block-size: auto;
+  padding-block: 8px 6px;
+}
+.bar[data-stacked] > .zl { grid-column: 1 / -1; }
+.bar[data-stacked] > .zc { padding-inline-start: 0; box-shadow: none; }
+.bar[data-stacked="3"] { grid-template-columns: minmax(0, 1fr); }
+.bar[data-stacked="3"] > .zc[data-empty] { display: none; }
+.bar[data-stacked="3"] > .zr { flex-wrap: wrap; row-gap: 6px; }
 /* Measuring: every zone at its natural width, never painted. */
 .bar[data-probe] { inline-size: max-content; max-inline-size: none; grid-template-columns: max-content max-content max-content; visibility: hidden; }
 .bar[data-probe] :is(.name, .prompt) { overflow: visible; }
@@ -226,6 +267,7 @@
 .tray > * { flex: none; max-inline-size: 100%; }
 /* A long option, such as a whole Confluence bundle, wraps in the tray. */
 .tray > .action { block-size: auto; min-block-size: 2.5rem; padding-block: 6px; white-space: normal; text-align: start; line-height: 1.25; }
+.tray > .action [role="img"] { flex-wrap: wrap; min-inline-size: 0; }
 .findSlot { display: inline-flex; }
 /* A section of options, such as one opponent's permanents. */
 .heading { color: var(--game-muted); font: 600 .6875rem/1 var(--game-sans); letter-spacing: .02em; text-transform: uppercase; white-space: nowrap; }

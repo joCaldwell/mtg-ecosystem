@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { type ReactNode, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { browserCommandSession, PROTOCOL_SCHEMA_SHA256, type BundledOpening } from '../session/effects/browser.ts';
 import { LiveSessionTable } from './LiveSessionTable.tsx';
 import { ownOriginImages } from '../presentation/live-play.ts';
@@ -6,6 +6,7 @@ import { TableBar } from '@multiverse/game-ui';
 import { LiveBackControl, type LiveBack } from '../features/live/LiveBar.tsx';
 
 export interface GameSessionProps {
+  readonly retryAction?: ReactNode;
   readonly gameId: string;
   /** Obtained by the host's authenticated coordinator. Memory only. */
   readonly bootstrapFile: File;
@@ -26,17 +27,17 @@ export interface GameSessionProps {
   /** The way out of the game, at the start of the table's bar and in its ⋯ menu. */
   readonly back?: LiveBack | undefined;
 }
-function OwnedGameSession({ gameId, bootstrapFile, opening, headingLevel = 2, stopped, requestFetch, cardImages, tokenPrintings, account, back }: GameSessionProps) {
+function OwnedGameSession({ retryAction, gameId, bootstrapFile, opening, headingLevel = 2, stopped, requestFetch, cardImages, tokenPrintings, account, back }: GameSessionProps) {
   const [session] = useState(() => browserCommandSession(PROTOCOL_SCHEMA_SHA256, {
     endpoint: `/api/games/${gameId}/native`, ...(requestFetch ? { requestFetch } : {}), ...(opening ? { opening } : {}), ...(cardImages ? { cardImages } : {}),
   }));
   const snapshot = useSyncExternalStore(session.subscribe, session.getSnapshot);
   const images = useMemo(() => cardImages ? ownOriginImages(cardImages) : undefined, [cardImages]);
   useEffect(() => { void session.join(bootstrapFile); return () => session.stop(); }, [session, bootstrapFile]);
-  return <LiveSessionTable session={session} snapshot={snapshot} headingLevel={headingLevel} stopped={stopped} {...(images ? { images } : {})} {...(tokenPrintings ? { tokenPrintings } : {})} {...(requestFetch ? { requestFetch } : {})} {...(account ? { account } : {})} back={back} />;
+  return <LiveSessionTable emptyActions={retryAction} session={session} snapshot={snapshot} headingLevel={headingLevel} stopped={stopped} {...(images ? { images } : {})} {...(tokenPrintings ? { tokenPrintings } : {})} {...(requestFetch ? { requestFetch } : {})} {...(account ? { account } : {})} back={back} />;
 }
 /** Router-free real session, separate from the harness fixtures. An imported
  * bootstrap never selects a proxy target; the host explicitly selects gameId. */
 export function GameSession(props: GameSessionProps) {
-  return /^[a-f0-9]{1,64}$/.test(props.gameId) ? <OwnedGameSession key={props.gameId} {...props} /> : <>{props.back && <TableBar start={<LiveBackControl back={props.back} />} />}<p role="alert">This game can’t be opened.</p></>;
+  return /^[a-f0-9]{1,64}$/.test(props.gameId) ? <OwnedGameSession key={props.gameId} {...props} /> : <>{props.back && <TableBar start={<LiveBackControl back={props.back} />} />}<p role="alert">This game link is invalid. Open the game from Saved games on Play.</p></>;
 }

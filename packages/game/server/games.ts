@@ -6,7 +6,14 @@ import { precon, precons } from "./precons.ts";
 import { collectOpening, validOpeningReads } from "./relay-protocol.ts";
 
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
-const sameIdentity = (a: GameIdentity, b: GameIdentity) => a.catalog_sha256 === b.catalog_sha256 && a.profile === b.profile && a.engine_build_id === b.engine_build_id && a.server_build_id === b.server_build_id;
+function identityMismatch(a: GameIdentity, b: GameIdentity) {
+  if (a.catalog_sha256 !== b.catalog_sha256) return "catalog_changed";
+  if (a.profile !== b.profile) return "profile_changed";
+  if (a.engine_build_id !== b.engine_build_id) return "engine_changed";
+  if (a.server_build_id !== b.server_build_id) return "server_changed";
+  return null;
+}
+const sameIdentity = (a: GameIdentity, b: GameIdentity) => identityMismatch(a, b) === null;
 const publicIdentity = (i: GameIdentity): GameIdentity => ({ catalog_sha256: i.catalog_sha256, profile: i.profile, engine_build_id: i.engine_build_id, server_build_id: i.server_build_id });
 const validIdentity = (i: GameIdentity) => i && /^[a-f0-9]{64}$/.test(i.catalog_sha256) && [i.profile, i.engine_build_id, i.server_build_id].every(v => typeof v === "string" && v.length > 0 && v.length <= 256);
 const unavailable = (reason: Extract<GameAdmission, { state: "unavailable" }>["reason"]): GameAdmission => ({ state: "unavailable", reason });
@@ -138,7 +145,7 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
    * host replaces; a game's recorded decks are already filled. */
   async function check(decks: readonly SeatDeck[], server: string | undefined, fill: boolean, useCache = false, caller?: AbortSignal): Promise<{ admission: GameAdmission; decks?: GameCards[] }> {
     const native = adapterFor({ server });
-    if (!native) return { admission: unavailable(server ? "native_unavailable" : "native_unconfigured") };
+    if (!native) return { admission: unavailable(server ? "server_offline" : "native_unconfigured") };
     if (!validIdentity(native.identity)) return { admission: unavailable("identity_mismatch") };
     const request = decks.map(deck => ({ cards: deck.cards, fill: fill && "precon" in deck }));
     const serverKey = server ?? "", cacheKey = admissionKey(server, native.identity, request);
@@ -418,12 +425,17 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
     const initial = await sql(() => read(actor, id));
     const native = adapterFor(initial);
     // A removed server's game ends here even if its removal never finished.
-    if (initial.server && !native && !closed) return { admission: unavailable("native_unavailable"), game: await run(initial) };
+    if (initial.server && !native && !closed) return { admission: unavailable("server_offline"), game: await run(initial) };
+    if (!initial.server && !native && !closed) return { admission: unavailable("native_unconfigured"), game: initial };
+    if (initial.server && options.servers?.status(initial.server).status === "update_required")
+      return { admission: unavailable("update_required"), game: initial };
     if (closed || !native?.lifecycle_qualified || !browserQualified(initial, native)) return { admission: unavailable("session_incomplete"), game: initial };
     // Reconcile the immutable game deck, never the mutable library deck.
     const { admission: admitted } = await check([initial.deck, ...initial.bots], initial.server, false, true);
     const game = await sql(() => read(actor, id));
-    if (admitted.state !== "supported" || !sameIdentity(game.identity, admitted.identity)) return { admission: unavailable("identity_mismatch"), game };
+    if (admitted.state !== "supported") return { admission: admitted, game };
+    const mismatch = identityMismatch(game.identity, admitted.identity);
+    if (mismatch) return { admission: unavailable(mismatch), game };
     let opening: GameOpening | undefined;
     let openingAdapter: NativeGameAdapter | undefined;
     const result = await run(game, actor, (bundled, adapter) => { opening = bundled; openingAdapter = adapter; });

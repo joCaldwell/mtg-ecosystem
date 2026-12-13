@@ -183,19 +183,31 @@ impl Shape {
         }
     }
 
-    /// A single source assigns lethal in bucket order then any excess to its defender.
+    /// Each bucket first takes its `min` (CR 601.2d: each divided target
+    /// receives at least one). A single source then assigns lethal in bucket
+    /// order and any excess to its defender; otherwise the rest fills buckets
+    /// in order, each up to its `max`.
     pub fn distribution(total: Quantity, buckets: Vec<Bucket>, gates: Vec<Gate>) -> Self {
-        let mut default_amounts = vec![Quantity::zero(); buckets.len()];
+        let mut default_amounts: Vec<Quantity> = buckets.iter().map(|b| b.min.clone()).collect();
         let mut remaining = total.clone();
+        for amount in &default_amounts {
+            remaining.subtract(amount);
+        }
         if let Some(gate) = gates.first() {
             for (index, required) in &gate.requires {
                 let amount = required.clone().min(remaining.clone());
                 remaining.subtract(&amount);
-                default_amounts[*index as usize] = amount;
+                default_amounts[*index as usize].add(&amount);
             }
-            default_amounts[gate.bucket as usize] = remaining;
-        } else if let Some(first) = default_amounts.first_mut() {
-            *first = remaining;
+            default_amounts[gate.bucket as usize].add(&remaining);
+        } else {
+            for (amount, bucket) in default_amounts.iter_mut().zip(&buckets) {
+                let mut room = bucket.max.clone();
+                room.subtract(amount);
+                let take = room.min(remaining.clone());
+                amount.add(&take);
+                remaining.subtract(&take);
+            }
         }
         Self::Distribute {
             total,

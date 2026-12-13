@@ -9,14 +9,17 @@ test.use({ trace: 'off', screenshot: 'off', video: 'off' });
 const catalog = JSON.parse(readFileSync(new URL('../../../game-engine/tests/fixtures/expected-match-ir.json', import.meta.url), 'utf8'));
 const deck = { commanders: [catalog.definitions[0].oracle_id], cards: [{ oracle_id: catalog.definitions[0].oracle_id, count: 99 }] };
 const identity = { protocol_version: 2, match_id: opening.resume.match_id, engine_build_id: opening.resume.engine_build_id, server_build_id: opening.resume.server_build_id, catalog_sha256: opening.resume.catalog_sha256 };
-async function host(page: Page, mode: 'discard' | 'payment' | 'produce' | 'board' | 'land' | 'number' | 'priority' | 'trigger' | 'glow' | 'attack' | 'block' | 'search' | 'type', options: { step?: string; aimed?: boolean; late?: boolean; floating?: boolean; equivalent?: boolean } = {}) {
+async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produce' | 'board' | 'land' | 'number' | 'priority' | 'trigger' | 'glow' | 'attack' | 'block' | 'search' | 'type', options: { step?: string; aimed?: boolean; late?: boolean; floating?: boolean; equivalent?: boolean; refuse?: boolean } = {}) {
   let read = structuredClone(opening.resume) as SeatResume;
   if (read.state.status !== 'available') throw Error('fixture');
   const hand = read.state.observation.view.objects.filter(object => object.zone.zone === 'hand' && object.owner === 0);
   const token = 'synthetic-current-decision';
   const base = {player:0,token};
   const pick = {shape:'pick',slots:[{role:{role:'choice'},subject:null,allowed:[0],min:1,max:1,repeat:false}],rules:[]} satisfies Decision['shape'];
-  const request: Decision = mode === 'discard' ? {...base,reason:{reason:'discard'},shape:pick,candidates:[{candidate:'object',object:hand[0]!.handle}]}
+  const asked = read.state.observation.decision!;
+  // The fixture's own opening hand, after one mulligan.
+  const request: Decision = mode === 'opening' ? {...asked,reason:{...asked.reason,mulligans_taken:1,bottom_if_mulligan:1} as never}
+    : mode === 'discard' ? {...base,reason:{reason:'discard'},shape:pick,candidates:[{candidate:'object',object:hand[0]!.handle}]}
     : mode === 'payment' ? {...base,reason:{reason:'spend_mana',source:null},candidates:[],shape:{shape:'pay',cost:{generic:'9007199254740993',colored:['U']},pool:{unrestricted:{U:'1',C:'9007199254740993'}},step:{step:'spend',forced:{step:'spend',unrestricted:{U:'1',C:'9007199254740993'}}}}}
     // A spell's mana payment on its produce step: two offered sources on hand objects.
     : mode === 'produce' ? {...base,reason:{reason:'mana',source:null},candidates:hand.slice(0,2).map(object=>({candidate:'action' as const,action:{action:'activate_mana' as const,object:object.handle}})),
@@ -54,7 +57,18 @@ async function host(page: Page, mode: 'discard' | 'payment' | 'produce' | 'board
   // `aimed`: it targets the viewer, so the safety valve stops for it.
   if (mode === 'trigger') read.state.observation.view.stack = [{ handle: 'synthetic-trigger', spell: null, controller: 1, cast_complete: true, targets: [], player_targets: options.aimed ? [0] : [],
     triggered: { handle: 'synthetic-trigger-t', oracle_id: hand[0]!.oracle_id, source: { announced: hand[0]!.handle, current: hand[0]!.handle }, ability: { origin: 'intrinsic', index: 0 } } }] as never;
-  read.state.observation.decision_context = null;
+  const name = mode === 'type' ? 'Creature type' : mode === 'search' ? 'Library' : 'Test';
+  const submit = mode === 'attack' ? 'Attack' : mode === 'block' ? 'Block' : mode === 'search' ? 'Find' : 'Pay';
+  const prompt = mode === 'type' ? 'Choose a creature type' : mode === 'search' ? 'Find up to 2 cards' : 'Choose';
+  // The opening hand keeps core's own words, as core writes them after one mulligan.
+  read.state.observation.decision_context = mode === 'opening' ? { ...read.state.observation.decision_context!, candidates: [{ text: 'Keep 7' }, { text: 'Mulligan −1' }] } : { name, prompt, submit,
+    ...(request.cancel ? { cancel: 'Cancel cast' } : {}),
+    ...(mode === 'search' ? { empty: 'Find nothing' } : mode === 'attack' ? { empty: 'No attacks' } : mode === 'block' ? { empty: 'No blocks' } : {}),
+    candidates: request.candidates.map((c, i) => ({
+      text: c.candidate === 'creature_type' ? c.kind : c.candidate === 'action' ? c.action.action : `Card ${i + 1}`,
+      verb: mode === 'search' ? 'Find' : mode === 'discard' ? 'Discard' : 'Choose',
+    })),
+  };
   read.state.observation.decision = request;
   if (options.floating) Object.assign(read.state.observation.view.players[0]!, { mana: { U: '1' }, emptying_mana: { U: '1' } });
   if (mode === 'board') {
@@ -90,7 +104,7 @@ async function host(page: Page, mode: 'discard' | 'payment' | 'produce' | 'board
     return { paid: progress(staged.length), fill, ...(fill.length && { projected: progress(fill.length) }), recommended };
   };
   const advised: unknown[] = [], consumed = new Set<string>();
-  if (mode === 'payment') read.state.observation.decision_context = { source: { kind: 'spell', oracle_id: 'synthetic-source', text: '' } };
+
   const commands: unknown[] = [], payments: unknown[] = [];
   // The seat's stops as this host holds them, and its answers for the seat.
   let stops: { full: boolean; own: string[]; yields?: { until: { kind: string } }[]; rules?: { key: unknown; whose: string }[] } | null = null;
@@ -149,6 +163,7 @@ async function host(page: Page, mode: 'discard' | 'payment' | 'produce' | 'board
       if (read.state.status !== 'available') throw Error('fixture');
       await expect.poll(saved).toContain(body); expect(command.expected_revision).toBe(read.next); expect(command.command.token).toBe(read.state.observation.decision?.token);
       commands.push(command.command.answer);
+      if (options.refuse) { await route.fulfill({ json: { status: 'rejected', reason: 'invalid_response', command_id: command.command_id } }); return; }
       if (options.late && commands.length === 1 && read.state.status === 'available') {
         consumed.add(command.command_id); read = structuredClone(read); read.next = String(BigInt(read.next) + BigInt(1));
         if (read.state.status === 'available') Object.assign(read.state.observation, { decision: { ...request, token: 'synthetic-next' } }).view.turn.step = 'postcombat_main' as never;
@@ -167,10 +182,24 @@ async function host(page: Page, mode: 'discard' | 'payment' | 'produce' | 'board
   return { commands, payments, advised, release, passed, handle: hand[0]!.handle, names: hand.map(object => object.handle) };
 }
 
+test('the opening hand after a mulligan fits one bar, its count in the progress slot, at 1280 and 375 px', async ({ page }) => {
+  await host(page, 'opening');
+  const bar = page.getByRole('region', { name: 'Opening hand', exact: true });
+  for (const width of [1280, 375]) {
+    await page.setViewportSize({ width, height: 800 });
+    await expect(bar.getByRole('img', { name: '1 mulligan' })).toBeVisible();
+    await expect(bar.getByRole('button', { name: 'Choices' })).toHaveCount(0);
+    await expect.poll(async () => {
+      const [box, keep] = [await bar.boundingBox(), await bar.getByRole('button', { name: /Keep/ }).boundingBox()];
+      return keep!.x >= box!.x && keep!.x + keep!.width <= box!.x + box!.width;
+    }).toBe(true);
+  }
+});
+
 test('live supplied discard submits its original context and journals exact bytes before sending', async ({ page }) => {
   const proof = await host(page, 'discard');
   // A plain pick lights exactly its supplied candidate; one click answers it.
-  const lit = page.getByRole('button', { name: /^Choosable: Choose\b/ });
+  const lit = page.getByRole('button', { name: /^Choosable: Discard\b/ });
   await expect(lit).toHaveCount(1);
   await lit.click();
   await expect.poll(() => proof.commands.length).toBe(1);
@@ -179,7 +208,7 @@ test('live supplied discard submits its original context and journals exact byte
 
 test('live source-bound mana payment preserves exact quantities beyond Number precision', async ({ page }) => {
   const proof = await host(page, 'payment');
-  await page.getByRole('button', { name: 'Spend 1 U, 9007199254740993 C', exact: true }).click();
+  await page.getByRole('button', { name: 'Pay', exact: true }).click();
   await expect.poll(() => proof.commands.length).toBe(1);
   expect(proof.commands[0]).toEqual({answer:'pay',pay:{step:'spend',unrestricted:{U:'1',C:'9007199254740993'}}});
 });
@@ -192,8 +221,8 @@ test('mana payment lights its offered sources, and auto-pay previews and starts 
   // Planned sources are suggested, not chosen.
   const lit = page.getByRole('button', { name: /^Choosable: .*auto-pay would use it for/ });
   await expect(lit).toHaveCount(2);
-  await expect(page.getByRole('img', { name: /^\{1\}\{G\}, covered by advice/ })).toHaveText('1G');
-  await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeDisabled();
+  await expect(page.getByRole('img', { name: /^\{1\}\{G\}, covered by advice/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeHidden();
   await page.getByRole("region", { name: "Live table", exact: true }).focus();
   await page.keyboard.press('Space');
   await expect.poll(() => proof.payments).toMatchObject([{ token: 'synthetic-current-decision', plan: [1,0].map(i => ({ source: proof.names[i], option: 0, output: 0 })) }]);
@@ -222,7 +251,7 @@ test('paying from stacked lands, a dual and a Talisman holds every land in place
   await page.keyboard.press('Escape');
   await talisman.click();
   await page.keyboard.press('b');
-  await expect(page.getByRole('button', { name: 'Pay · 1 damage' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Pay · 1 damage' })).toBeHidden();
   await page.getByRole('button', { name: /4 × .*, 3 of 4 untapped/ }).click({ position: { x: 10, y: 20 } });
   await expect(page.getByRole('button', { name: 'Pay · 1 damage' })).toBeEnabled();
   await page.keyboard.press('Control+z');
@@ -230,6 +259,9 @@ test('paying from stacked lands, a dual and a Talisman holds every land in place
   expect(proof.commands).toEqual([]);
   expect(proof.payments).toEqual([]);
   await page.keyboard.press('Escape');
+  await expect(page.getByRole('button', { name: 'Pay · 1 damage' })).toBeHidden();
+  expect(proof.commands).toEqual([]);
+  await page.getByRole('button', { name: 'Cancel cast', exact: true }).click();
   await expect.poll(() => proof.commands).toEqual([{ answer: 'cancel' }]);
 });
 test('a stop cannot discard floating mana, and dismissing returns priority', async ({ page }) => {
@@ -345,13 +377,13 @@ test('attackers pair by clicking a creature, then the player it attacks', async 
   await attackers.first().click();
   await page.getByRole('button', { name: /^Attack with .*: Seat 3$/ }).click();
   // A refused draft stays editable. Only confirmation waits for the next verdict.
-  await expect(page.getByRole('button', { name: 'Confirm', exact: true })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Attack', exact: true })).toBeDisabled();
   // The second creature pairs at once even if the shared read slots are busy.
   await page.route('**/draft-check', route => route.fulfill({ status: 429 }), { times: 1 });
   await page.getByRole('button', { name: /^Choosable: Attack\b/ }).first().click();
   await expect(page.getByRole('button', { name: /^Chosen: Attack\b/ })).toHaveCount(2);
   await expect(page.getByText('2 attackers', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Confirm', exact: true }).click();
+  await page.getByRole('button', { name: 'Attack', exact: true }).click();
   await expect.poll(() => proof.commands.length).toBe(1);
   expect(proof.commands[0]).toEqual({answer:'pick',picks:[[3],[3]]});
 });
@@ -367,22 +399,36 @@ test('a blocker with room for more blocks several attackers before confirming', 
   await expect(page.getByRole('button', { name: /^Chosen: Block\b/ })).toHaveCount(1);
   await expect(page.getByRole('button', { name: /^Choosable: Block with / })).toHaveCount(0);
   await expect(page.getByText('2 blocks', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Confirm', exact: true }).click();
+  await page.getByRole('button', { name: 'Block', exact: true }).click();
   await expect.poll(() => proof.commands.length).toBe(1);
   expect(proof.commands[0]).toEqual({answer:'pick',picks:[[1,2]]});
 });
 
+test('Esc takes back one pick without sending, and a refused answer keeps the picks', async ({ page }) => {
+  const proof = await host(page, 'block', { refuse: true });
+  await page.getByRole('button', { name: /^Choosable: Block\b/ }).click();
+  for (const _ of [0, 1]) await page.getByRole('button', { name: /^Choosable: Block with / }).first().click();
+  await expect(page.getByText('2 blocks', { exact: true })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByText('1 block', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: /^Choosable: Block with / }).first().click();
+  await page.getByRole('button', { name: 'Block', exact: true }).click();
+  await expect(page.getByText('Refused: not a legal answer')).toBeVisible();
+  await expect(page.getByText('2 blocks', { exact: true })).toBeVisible();
+  expect(proof.commands).toEqual([{ answer: 'pick', picks: [[1, 2]] }]);
+});
+
 test('a library search opens its cards in a grid', async ({ page }) => {
   const proof = await host(page, 'search');
-  const grid = page.getByRole('region', { name: 'Search your library, 6 cards' });
-  await grid.getByRole('button', { name: /^Choosable: Choose\b/ }).nth(1).click();
-  await grid.getByRole('button', { name: 'Confirm', exact: true }).click();
+  const grid = page.getByRole('region', { name: 'Find up to 2 cards, 6 cards', exact: true });
+  await grid.getByRole('button', { name: /^Choosable: Find\b/ }).nth(1).click();
+  await grid.getByRole('button', { name: 'Find', exact: true }).click();
   await expect.poll(() => proof.commands).toEqual([{ answer: 'pick', picks: [[1]] }]);
 });
 
 test('a long list of values finds by name', async ({ page }) => {
   const types = await host(page, 'type');
-  await page.getByRole('searchbox', { name: 'Find: Choose a creature type' }).fill('gob');
+  await page.getByRole('searchbox', { name: 'Find: Choose a creature type', exact: true }).fill('gob');
   await page.getByRole('button', { name: 'Goblin', exact: true }).click();
   await expect.poll(() => types.commands).toEqual([{ answer: 'pick', picks: [[1]] }]);
 });
