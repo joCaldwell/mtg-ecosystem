@@ -326,7 +326,7 @@
 .opening > .hand { flex: none; inline-size: 100%; }
 /* The choice row spans the column, so a decision bar measures the room it
    has (never its own width); its content is centred in it. */
-.openingPrompt { align-self: stretch; display: flex; flex-direction: column; align-items: center; min-inline-size: 0; position: relative; isolation: isolate; padding-inline: max(min(3rem, 5%), 1rem); }
+.openingPrompt { align-self: stretch; display: flex; flex-direction: column; align-items: center; min-inline-size: 0; position: relative; z-index: 9; padding-inline: max(min(3rem, 5%), 1rem); }
 .openingPrompt > * { max-inline-size: 100%; }
 
 /* One compact rail under the band: the command zone, then the piles. Life

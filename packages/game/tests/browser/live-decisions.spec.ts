@@ -279,8 +279,9 @@ test('paying from stacked lands, a dual and a Talisman holds every land in place
   const plains = page.getByRole('button', { name: /^Choosable: Activate mana ability, 4 × .*Plains$/ });
   // The table's entrance has finished; from here nothing may move, mid-animation included.
   await expect(plains).toBeVisible();
-  // A retargeted transition (Firefox, as the entrance fit settles) cancels its predecessor, so wait until none runs.
-  await page.evaluate(async () => { while (document.getAnimations().some(a => a.playState === 'running')) await Promise.allSettled(document.getAnimations().map(a => a.finished)); });
+  // A retargeted transition (Firefox, as the entrance fit settles) cancels its predecessor, so wait until none runs
+  // (the decision void's ambient loops never end and move nothing).
+  await page.evaluate(async () => { const ending = () => document.getAnimations().filter(a => a.effect?.getTiming().iterations !== Infinity); while (ending().some(a => a.playState === 'running')) await Promise.allSettled(ending().map(a => a.finished)); });
   const before = await boxes();
   await plains.click({ position: { x: 10, y: 20 } });
   // The tapped Plains stays in its stack, counted off.
