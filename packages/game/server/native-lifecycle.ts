@@ -45,7 +45,6 @@ export function createNativeLifecycle(options: NativeLifecycleOptions): NativeLi
     ? createNativeCatalogService({
       executable: options.executable,
       identity: options.identity,
-      cacheDirectory: join(options.directory, ".bulk-cache"),
       env: () => catalogEnvironment(),
     })
     : undefined;
@@ -132,16 +131,19 @@ export function createNativeLifecycle(options: NativeLifecycleOptions): NativeLi
               }
             } catch { /* fall back to lifecycle verification */ }
           } else {
-            const replyRaw = await catalogService.request(
-              JSON.stringify({ version: 1, operation: "prepare_match", directory, binding: bindingPayload }),
-              signal,
-              16_384,
-            );
-            const reply = JSON.parse(replyRaw) as { version?: unknown; status?: unknown; catalog_sha256?: unknown };
-            if (reply.version !== 1 || reply.status !== "prepared" || typeof reply.catalog_sha256 !== "string" || !/^[a-f0-9]{64}$/.test(reply.catalog_sha256)) {
-              throw unavailable();
+            try {
+              const replyRaw = await catalogService.request(
+                JSON.stringify({ version: 1, operation: "prepare_match", directory, binding: bindingPayload }),
+                signal,
+                16_384,
+              );
+              const reply = JSON.parse(replyRaw) as { version?: unknown; status?: unknown; catalog_sha256?: unknown };
+              if (reply.version === 1 && reply.status === "prepared" && typeof reply.catalog_sha256 === "string" && /^[a-f0-9]{64}$/.test(reply.catalog_sha256)) {
+                preparedCatalogSha = reply.catalog_sha256;
+              }
+            } catch {
+              if (signal.aborted) throw unavailable();
             }
-            preparedCatalogSha = reply.catalog_sha256;
           }
           if (signal.aborted || stoppingGames.has(game.id) || generation(directory) !== epoch) throw unavailable();
         }

@@ -79,14 +79,11 @@ fn write_line(stdout: &mut impl Write, value: &impl Serialize) -> Result<(), Str
     stdout.flush().map_err(|e| e.to_string())
 }
 
-pub fn run(cache_dir: Option<&Path>) -> Result<(), String> {
-    if let Some(dir) = cache_dir {
-        lifecycle::private_dir(dir)?;
-    }
+pub fn run() -> Result<(), String> {
     let catalog_dir = bulk::directory()?;
     let manifest_sha256 = bulk::manifest_sha256(&catalog_dir)?;
     let artifact = bulk::load(&catalog_dir, Some(&manifest_sha256))?;
-    let provenance = ProvenanceIndex::load_or_build(&catalog_dir, &artifact, cache_dir)?;
+    let provenance = ProvenanceIndex::build(&catalog_dir, &artifact)?;
 
     let mut stdout = std::io::stdout().lock();
     write_line(

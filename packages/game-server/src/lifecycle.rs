@@ -59,7 +59,7 @@ struct Status<'a> {
 fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
-pub(crate) fn private_dir(path: &Path) -> Result<(), String> {
+fn private_dir(path: &Path) -> Result<(), String> {
     private_dir_with_sync(path, |directory| {
         File::open(directory).and_then(|file| file.sync_all())
     })

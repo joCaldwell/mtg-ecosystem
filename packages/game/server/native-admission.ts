@@ -53,9 +53,10 @@ export function createNativeAdmission(executable: string, identity: GameIdentity
       if (service) {
         try {
           const reply = await service.request(input, signal, OUTPUT_LIMIT);
-          return parseAdmissionAnswer(reply, pins, native);
+          const parsed = parseAdmissionAnswer(reply, pins, native);
+          if (parsed.state !== "unavailable" || parsed.reason === "identity_mismatch") return parsed;
         } catch {
-          return unavailable();
+          if (signal.aborted) return unavailable();
         }
       }
       return new Promise<NativeAdmission>(resolve => {

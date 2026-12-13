@@ -1,11 +1,11 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { isAbsolute } from "node:path";
 import type { GameIdentity } from "../shared/contracts.ts";
-import { privateDirectory } from "./native-private.ts";
 
 const MAX_REQUEST_BYTES = 65_536;
 const DEFAULT_MAX_REPLY_BYTES = 1 << 20;
 const READY_TIMEOUT_MS = 60_000;
+const HARD_REQUEST_TIMEOUT_MS = 30_000;
 const BACKOFF_MS = [0, 200, 500, 1000] as const;
 
 class ServiceRestartError extends Error {
@@ -15,14 +15,13 @@ class ServiceRestartError extends Error {
 interface WorkerHandle {
   child: ChildProcess;
   joined: Promise<void>;
-  sendLine(line: string, maxReplyBytes: number, signal: AbortSignal): Promise<string>;
+  sendLine(line: string, maxReplyBytes: number): Promise<string>;
   stop(): Promise<void>;
 }
 
 export interface NativeCatalogServiceOptions {
   executable: string;
   identity: GameIdentity;
-  cacheDirectory: string;
   env: () => NodeJS.ProcessEnv;
 }
 
@@ -35,15 +34,16 @@ export interface NativeCatalogService {
 /** Resident per-build `mtg-server catalog-service` supervisor.
  * Starts eagerly in the background at server boot, restarts automatically on
  * crash while callers wait, verifies exact build/catalog identity on ready,
- * and drains cleanly on close (including self-update). */
+ * keeps NDJSON framing intact across caller aborts, and drains cleanly on
+ * close (including self-update). */
 export function createNativeCatalogService(options: NativeCatalogServiceOptions): NativeCatalogService {
-  if (!isAbsolute(options.executable) || !isAbsolute(options.cacheDirectory)) {
-    throw new Error("Native catalog service requires absolute paths");
+  if (!isAbsolute(options.executable)) {
+    throw new Error("Native catalog service requires an absolute executable path");
   }
-  privateDirectory(options.cacheDirectory);
 
   let closed = false;
   const closeController = new AbortController();
+  const liveChildren = new Set<ChildProcess>();
   let active: WorkerHandle | null = null;
   let starting: Promise<WorkerHandle> | null = null;
   let restartTimer: ReturnType<typeof setTimeout> | undefined;
@@ -54,7 +54,9 @@ export function createNativeCatalogService(options: NativeCatalogServiceOptions)
   const onProcessExit = () => {
     closed = true;
     if (restartTimer) { clearTimeout(restartTimer); restartTimer = undefined; }
-    active?.child.kill("SIGTERM");
+    for (const child of liveChildren) {
+      try { child.kill("SIGTERM"); } catch { /* ignore */ }
+    }
   };
   process.once("exit", onProcessExit);
 
@@ -75,15 +77,16 @@ export function createNativeCatalogService(options: NativeCatalogServiceOptions)
     if (restartTimer) { clearTimeout(restartTimer); restartTimer = undefined; }
 
     const promise = (async (): Promise<WorkerHandle> => {
-      const child = spawn(options.executable, ["catalog-service", options.cacheDirectory], {
+      const child = spawn(options.executable, ["catalog-service"], {
         stdio: ["pipe", "pipe", "ignore"],
         env: options.env(),
       });
+      liveChildren.add(child);
       child.stdin!.on("error", () => {});
 
       let exited = false;
       const joined = new Promise<void>(resolve => {
-        const done = () => { exited = true; resolve(); };
+        const done = () => { exited = true; liveChildren.delete(child); resolve(); };
         child.once("close", done);
         child.once("error", done);
       });
@@ -133,27 +136,39 @@ export function createNativeCatalogService(options: NativeCatalogServiceOptions)
         consume();
       });
 
-      const readOneLine = (maxBytes: number, signal?: AbortSignal): Promise<string> => new Promise<string>((resolve, reject) => {
+      const readOneLine = (maxBytes: number, timeoutMs: number, abortSignal?: AbortSignal): Promise<string> => new Promise<string>((resolve, reject) => {
         if (exited) return reject(new ServiceRestartError());
-        if (signal?.aborted) return reject(new Error("Aborted"));
+        if (abortSignal?.aborted) return reject(new Error("Catalog service closed"));
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const cleanup = () => {
+          if (timer) { clearTimeout(timer); timer = undefined; }
+          abortSignal?.removeEventListener("abort", onAbort);
+        };
         const onAbort = () => {
-          // Kill the service if a request is cancelled mid-flight so the NDJSON
-          // request/response stream can never desynchronize for the next caller.
           if (pending && pending.resolve === onResolve) {
+            cleanup();
             pending = null;
-            child.kill("SIGTERM");
-            reject(new Error("Aborted"));
+            reject(new Error("Catalog service closed"));
           }
         };
         const onResolve = (line: string) => {
-          signal?.removeEventListener("abort", onAbort);
+          cleanup();
           resolve(line);
         };
         const onReject = (err: Error) => {
-          signal?.removeEventListener("abort", onAbort);
+          cleanup();
           reject(err);
         };
-        signal?.addEventListener("abort", onAbort, { once: true });
+        timer = setTimeout(() => {
+          if (pending && pending.resolve === onResolve) {
+            cleanup();
+            pending = null;
+            child.kill("SIGKILL");
+            reject(new ServiceRestartError());
+          }
+        }, timeoutMs);
+        timer.unref();
+        abortSignal?.addEventListener("abort", onAbort, { once: true });
         pending = { maxBytes, chunks: [], bytes: 0, resolve: onResolve, reject: onReject };
         consume();
       });
@@ -171,10 +186,9 @@ export function createNativeCatalogService(options: NativeCatalogServiceOptions)
       const handle: WorkerHandle = {
         child,
         joined,
-        sendLine(line: string, maxReplyBytes: number, signal: AbortSignal) {
+        sendLine(line: string, maxReplyBytes: number) {
           if (exited || active !== handle) return Promise.reject(new ServiceRestartError());
-          if (signal.aborted) return Promise.reject(new Error("Aborted"));
-          const reply = readOneLine(maxReplyBytes, signal);
+          const reply = readOneLine(maxReplyBytes, HARD_REQUEST_TIMEOUT_MS);
           try { child.stdin!.write(line + "\n"); }
           catch {
             failPending(new ServiceRestartError());
@@ -196,7 +210,7 @@ export function createNativeCatalogService(options: NativeCatalogServiceOptions)
       });
 
       try {
-        const readyLine = await readOneLine(4096, AbortSignal.any([AbortSignal.timeout(READY_TIMEOUT_MS), closeController.signal]));
+        const readyLine = await readOneLine(4096, READY_TIMEOUT_MS, closeController.signal);
         const ready = JSON.parse(readyLine) as {
           version?: unknown; status?: unknown; profile?: unknown;
           engine_build_id?: unknown; server_build_id?: unknown; catalog_sha256?: unknown; rss_kb?: unknown;
@@ -248,8 +262,11 @@ export function createNativeCatalogService(options: NativeCatalogServiceOptions)
       if (Buffer.byteLength(payload) > MAX_REQUEST_BYTES || payload.includes("\n")) {
         throw new Error("Catalog service request exceeds bound");
       }
-      let result!: string;
-      const run = queue.then(async () => {
+      // Serialize writes/reads on the shared NDJSON stream. If a caller aborts
+      // after its request was written, the caller rejects immediately while
+      // `queue` drains that request's reply so the service finishes atomically
+      // (no torn registry staging dir) and stays in sync for later callers.
+      const run = queue.then(async (): Promise<string> => {
         for (let attempt = 0; attempt < 3; attempt++) {
           if (closed || signal.aborted) throw new Error("Catalog service unavailable");
           let worker: WorkerHandle;
@@ -259,22 +276,23 @@ export function createNativeCatalogService(options: NativeCatalogServiceOptions)
             await waitWithAbort(new Promise<void>(r => setTimeout(r, BACKOFF_MS[Math.min(attempt + 1, BACKOFF_MS.length - 1)]!)), signal);
             continue;
           }
+          if (closed || signal.aborted) throw new Error("Catalog service unavailable");
           try {
-            result = await worker.sendLine(payload, maxReplyBytes, signal);
+            const reply = await worker.sendLine(payload, maxReplyBytes);
             try {
-              const parsed = JSON.parse(result) as { rss_kb?: unknown };
+              const parsed = JSON.parse(reply) as { rss_kb?: unknown };
               if (typeof parsed.rss_kb === "number" && Number.isFinite(parsed.rss_kb)) lastRssKb = parsed.rss_kb;
             } catch { /* caller validates reply */ }
-            return;
+            return reply;
           } catch (err) {
             if (err instanceof ServiceRestartError && !closed && !signal.aborted && attempt < 2) continue;
             throw err;
           }
         }
+        throw new Error("Catalog service unavailable");
       });
-      queue = run.catch(() => {});
-      await run;
-      return result;
+      queue = run.then(() => {}, () => {});
+      return await waitWithAbort(run, signal);
     },
     async close(): Promise<void> {
       closed = true;

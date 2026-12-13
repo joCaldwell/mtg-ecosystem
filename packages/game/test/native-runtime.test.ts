@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdtemp, writeFile, chmod, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -77,18 +77,29 @@ test("native admission enforces exact process transport, role rejections, fail-c
   } finally { await hang.close(); }
 });
 
-test("resident catalog service verifies build identity, restarts across crashes while callers wait, and drains on close", async () => {
+test("resident catalog service verifies build identity, restarts across crashes, keeps aborts safe, and falls back when unavailable", async () => {
   const dir = await mkdtemp(join(tmpdir(), "native-catalog-svc-"));
-  const cacheDir = join(dir, "cache");
   const counterFile = join(dir, "starts");
   const executable = join(dir, "fake-catalog-service");
   // First start crashes on the first request; second start answers cleanly.
+  // Also handles `admit-client` fallback when catalog-service refuses/fails.
   const script = `#!${process.execPath}
 const fs = require("node:fs");
-const n = (fs.existsSync(${JSON.stringify(counterFile)}) ? Number(fs.readFileSync(${JSON.stringify(counterFile)}, "utf8")) : 0) + 1;
-fs.writeFileSync(${JSON.stringify(counterFile)}, String(n));
-if (process.argv[2] !== "catalog-service") process.exit(2);
 const id = ${JSON.stringify(identity)};
+const answer = req => JSON.stringify({ version: 1, status: "answered", ...id, seats: req.decks.map(d => ({ status: "admitted", deck: { commanders: d.commanders, cards: d.cards } })) });
+if (process.argv[2] === "admit-client") {
+  let raw = "";
+  process.stdin.setEncoding("utf8").on("data", c => { raw += c; }).on("end", () => {
+    const req = JSON.parse(raw);
+    if (req.engine_build_id !== id.engine_build_id) process.stdout.write(JSON.stringify({ version: 1, status: "rejected", reason: "identity" }) + "\\n");
+    else process.stdout.write(answer(req) + "\\n");
+  });
+  return;
+}
+if (process.argv[2] !== "catalog-service" || process.env.FAIL_SERVICE === "1") process.exit(2);
+const counter = process.env.COUNTER_FILE;
+const n = counter ? ((fs.existsSync(counter) ? Number(fs.readFileSync(counter, "utf8")) : 0) + 1) : 2;
+if (counter) fs.writeFileSync(counter, String(n));
 process.stdout.write(JSON.stringify({ version: 1, status: "ready", ...id, rss_kb: 12345 }) + "\\n");
 let buf = "";
 process.stdin.setEncoding("utf8").on("data", chunk => {
@@ -98,22 +109,30 @@ process.stdin.setEncoding("utf8").on("data", chunk => {
     const line = buf.slice(0, nl); buf = buf.slice(nl + 1);
     if (n === 1) process.exit(1);
     const req = JSON.parse(line);
-    process.stdout.write(JSON.stringify({ version: 1, status: "answered", ...id, seats: req.decks.map(d => ({ status: "admitted", deck: { commanders: d.commanders, cards: d.cards } })) }) + "\\n");
+    process.stdout.write(answer(req) + "\\n");
   }
 });
 `;
   await writeFile(executable, script); await chmod(executable, 0o700);
-  const service = createNativeCatalogService({ executable, identity, cacheDirectory: cacheDir, env: () => catalogEnvironment() });
+  const service = createNativeCatalogService({ executable, identity, env: () => ({ ...catalogEnvironment(), COUNTER_FILE: counterFile }) });
   const adapter = createNativeAdmission(executable, identity, service);
-  const wrongService = createNativeCatalogService({ executable, identity: { ...identity, engine_build_id: "other-build" }, cacheDirectory: cacheDir, env: () => catalogEnvironment() });
-  const wrongAdapter = createNativeAdmission(executable, { ...identity, engine_build_id: "other-build" }, wrongService);
+  let wrongService: ReturnType<typeof createNativeCatalogService> | undefined;
+  let brokenService: ReturnType<typeof createNativeCatalogService> | undefined;
   try {
     const res = await adapter.admit(decks, new AbortController().signal);
     assert.deepEqual(res, { state: "supported", identity, decks: decks.map(d => d.cards) });
     assert.equal(service.rssKb(), 12345);
+    assert.equal(Number(readFileSync(counterFile, "utf8")), 2);
+
+    wrongService = createNativeCatalogService({ executable, identity: { ...identity, engine_build_id: "other-build" }, env: () => catalogEnvironment() });
+    const wrongAdapter = createNativeAdmission(executable, { ...identity, engine_build_id: "other-build" }, wrongService);
     assert.equal((await wrongAdapter.admit(decks, AbortSignal.timeout(2_000))).state, "unavailable");
+
+    brokenService = createNativeCatalogService({ executable, identity, env: () => ({ ...catalogEnvironment(), FAIL_SERVICE: "1" }) });
+    const fallbackAdapter = createNativeAdmission(executable, identity, brokenService);
+    assert.deepEqual(await fallbackAdapter.admit(decks, AbortSignal.timeout(5_000)), { state: "supported", identity, decks: decks.map(d => d.cards) });
   } finally {
-    await Promise.all([service.close(), wrongService.close()]);
+    await Promise.all([service.close(), wrongService?.close(), brokenService?.close()]);
     await rm(dir, { recursive: true, force: true });
   }
 });

@@ -7,14 +7,14 @@ use mtg_contracts::{
         ARCHIVE_MAX_RECORDS, BulkArtifact, BulkManifest, MANIFEST_MAX_BYTES, ProvenanceText,
         read_bulk_file,
     },
-    sha256, strict_read,
+    strict_read,
 };
 use mtg_core::{DeckEntry, DeckRole, Decklist, DynamicDeckEntry, inspect_dynamic_deck};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs::{self, File, OpenOptions},
-    io::{Read, Write},
-    os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt, PermissionsExt},
+    fs::{self, File},
+    io::Read,
+    os::unix::fs::FileExt,
     path::{Path, PathBuf},
 };
 
@@ -161,7 +161,7 @@ pub fn projection(
     directory: &Path,
     decks: &[Decklist; 4],
 ) -> Result<Catalog, String> {
-    let index = ProvenanceIndex::load_or_build(directory, artifact, None)?;
+    let index = ProvenanceIndex::build(directory, artifact)?;
     projection_indexed(artifact, &index, directory, decks)
 }
 
@@ -195,9 +195,6 @@ pub fn projection_indexed(
     Ok(catalog)
 }
 
-const PIDX_MAGIC: &[u8; 8] = b"MTGPIDX1";
-const PIDX_HEADER_BYTES: usize = 8 + 64 * 4 + 8 + 4;
-const PIDX_TRAILER_BYTES: usize = 64;
 const MAX_PROVENANCE_ENTRY_BYTES: usize = 2 * 1024 * 1024;
 const READ_BUF_BYTES: usize = 64 * 1024;
 
@@ -205,20 +202,14 @@ const READ_BUF_BYTES: usize = 64 * 1024;
 /// Keeps ~200 KiB in RAM instead of deserializing the full ~106 MiB sidecar.
 #[derive(Clone, Debug)]
 pub struct ProvenanceIndex {
-    manifest_sha256: String,
-    provenance_sha256: String,
     provenance_bytes: u64,
     entries: Vec<(u64, u32)>,
 }
 
 impl ProvenanceIndex {
-    /// Load a verified derived offset cache for this exact build + manifest, or
-    /// build it in one streaming pass over `provenance.json`.
-    pub fn load_or_build(
-        directory: &Path,
-        artifact: &BulkArtifact,
-        cache_dir: Option<&Path>,
-    ) -> Result<Self, String> {
+    /// Build a verified offset index in one streaming pass over `provenance.json`
+    /// while checking the exact byte length and SHA-256 recorded in `manifest.json`.
+    pub fn build(directory: &Path, artifact: &BulkArtifact) -> Result<Self, String> {
         let (manifest, manifest_proof): (BulkManifest, _) =
             read_bulk_file(&directory.join("manifest.json"), MANIFEST_MAX_BYTES)?;
         if manifest_proof.sha256 != artifact.manifest_sha256() {
@@ -231,41 +222,16 @@ impl ProvenanceIndex {
         if !meta.is_file() || meta.len() != manifest.provenance.bytes {
             return Err("invalid bulk provenance file or byte length".into());
         }
-        let cache_path = cache_dir
-            .map(|dir| pidx_cache_path(dir, &manifest_proof.sha256))
-            .transpose()?;
-        if let Some(ref path) = cache_path
-            && let Some(cached) = try_read_pidx(
-                path,
-                &manifest_proof.sha256,
-                &manifest.provenance.sha256,
-                manifest.provenance.bytes,
-                expected_count,
-            )
-        {
-            verify_file_proof(
-                &prov_path,
-                manifest.provenance.bytes,
-                &manifest.provenance.sha256,
-            )?;
-            return Ok(cached);
-        }
         let entries = scan_provenance_offsets(
             &prov_path,
             manifest.provenance.bytes,
             &manifest.provenance.sha256,
             expected_count,
         )?;
-        let index = Self {
-            manifest_sha256: manifest_proof.sha256,
-            provenance_sha256: manifest.provenance.sha256,
+        Ok(Self {
             provenance_bytes: manifest.provenance.bytes,
             entries,
-        };
-        if let Some(ref path) = cache_path {
-            let _ = write_pidx(path, &index);
-        }
-        Ok(index)
+        })
     }
 
     pub fn entry_count(&self) -> usize {
@@ -328,34 +294,6 @@ impl ProvenanceIndex {
         }
         Ok(())
     }
-}
-
-fn verify_file_proof(
-    path: &Path,
-    expected_bytes: u64,
-    expected_sha256: &str,
-) -> Result<(), String> {
-    let mut file = File::open(path).map_err(|e| e.to_string())?;
-    let mut sink = Sha256Sink::new();
-    let mut buf = vec![0u8; READ_BUF_BYTES];
-    let mut total = 0u64;
-    loop {
-        let n = file.read(&mut buf).map_err(|e| e.to_string())?;
-        if n == 0 {
-            break;
-        }
-        total = total
-            .checked_add(u64::try_from(n).map_err(|_| "file byte overflow")?)
-            .ok_or("file byte overflow")?;
-        if total > expected_bytes {
-            return Err("bulk provenance byte length mismatch".into());
-        }
-        sink.update(&buf[..n]);
-    }
-    if total != expected_bytes || sink.finalize_hex() != expected_sha256 {
-        return Err("bulk provenance byte proof mismatch".into());
-    }
-    Ok(())
 }
 
 /// Streaming single-pass reader for `provenance.json`: computes the full byte
@@ -531,133 +469,16 @@ fn scan_provenance_offsets(
     Ok(entries)
 }
 
-fn pidx_cache_path(cache_dir: &Path, manifest_sha256: &str) -> Result<PathBuf, String> {
-    let meta = fs::symlink_metadata(cache_dir).map_err(|e| e.to_string())?;
-    let uid = fs::metadata("/proc/self").map_err(|e| e.to_string())?.uid();
-    if !meta.is_dir() || meta.uid() != uid || meta.permissions().mode() & 0o777 != 0o700 {
-        return Err("bulk cache directory must be 0700 and owned by current user".into());
-    }
-    let key = sha256(
-        format!(
-            "pidx-v1\0{}\0{}\0{manifest_sha256}",
-            crate::ENGINE_BUILD.id,
-            crate::SERVER_BUILD_ID.as_str()
-        )
-        .as_bytes(),
-    );
-    Ok(cache_dir.join(format!("{}.pidx", &key[..32])))
-}
-
-fn try_read_pidx(
-    path: &Path,
-    manifest_sha256: &str,
-    provenance_sha256: &str,
-    provenance_bytes: u64,
-    expected_count: usize,
-) -> Option<ProvenanceIndex> {
-    let meta = fs::symlink_metadata(path).ok()?;
-    let uid = fs::metadata("/proc/self").ok()?.uid();
-    if !meta.is_file() || meta.uid() != uid || meta.permissions().mode() & 0o777 != 0o600 {
-        return None;
-    }
-    let expected_size = PIDX_HEADER_BYTES
-        .checked_add(expected_count.checked_mul(12)?)?
-        .checked_add(PIDX_TRAILER_BYTES)?;
-    if meta.len() != u64::try_from(expected_size).ok()? {
-        return None;
-    }
-    let bytes = fs::read(path).ok()?;
-    if bytes.len() != expected_size {
-        return None;
-    }
-    let (body, trailer) = bytes.split_at(bytes.len() - PIDX_TRAILER_BYTES);
-    if sha256(body).as_bytes() != trailer {
-        return None;
-    }
-    if &body[0..8] != PIDX_MAGIC
-        || &body[8..72] != crate::ENGINE_BUILD.id.as_bytes()
-        || &body[72..136] != crate::SERVER_BUILD_ID.as_bytes()
-        || &body[136..200] != manifest_sha256.as_bytes()
-        || &body[200..264] != provenance_sha256.as_bytes()
-    {
-        return None;
-    }
-    let stored_bytes = u64::from_le_bytes(body[264..272].try_into().ok()?);
-    let count = u32::from_le_bytes(body[272..276].try_into().ok()?) as usize;
-    if stored_bytes != provenance_bytes || count != expected_count {
-        return None;
-    }
-    let mut entries = Vec::with_capacity(count);
-    let mut pos = PIDX_HEADER_BYTES;
-    for _ in 0..count {
-        let offset = u64::from_le_bytes(body[pos..pos + 8].try_into().ok()?);
-        let len = u32::from_le_bytes(body[pos + 8..pos + 12].try_into().ok()?);
-        let end = offset.checked_add(u64::from(len))?;
-        if end > provenance_bytes || (len as usize) > MAX_PROVENANCE_ENTRY_BYTES {
-            return None;
-        }
-        entries.push((offset, len));
-        pos += 12;
-    }
-    Some(ProvenanceIndex {
-        manifest_sha256: manifest_sha256.to_owned(),
-        provenance_sha256: provenance_sha256.to_owned(),
-        provenance_bytes,
-        entries,
-    })
-}
-
-fn write_pidx(path: &Path, index: &ProvenanceIndex) -> Result<(), String> {
-    let count = u32::try_from(index.entries.len()).map_err(|_| "provenance count overflow")?;
-    let mut bytes =
-        Vec::with_capacity(PIDX_HEADER_BYTES + index.entries.len() * 12 + PIDX_TRAILER_BYTES);
-    bytes.extend_from_slice(PIDX_MAGIC);
-    bytes.extend_from_slice(crate::ENGINE_BUILD.id.as_bytes());
-    bytes.extend_from_slice(crate::SERVER_BUILD_ID.as_bytes());
-    bytes.extend_from_slice(index.manifest_sha256.as_bytes());
-    bytes.extend_from_slice(index.provenance_sha256.as_bytes());
-    bytes.extend_from_slice(&index.provenance_bytes.to_le_bytes());
-    bytes.extend_from_slice(&count.to_le_bytes());
-    for &(offset, len) in &index.entries {
-        bytes.extend_from_slice(&offset.to_le_bytes());
-        bytes.extend_from_slice(&len.to_le_bytes());
-    }
-    let digest = sha256(&bytes);
-    bytes.extend_from_slice(digest.as_bytes());
-    let tmp = path.with_extension(format!("tmp-{}", std::process::id()));
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(&tmp)
-        .map_err(|e| e.to_string())?;
-    file.write_all(&bytes).map_err(|e| e.to_string())?;
-    file.sync_all().map_err(|e| e.to_string())?;
-    fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600)).map_err(|e| e.to_string())?;
-    fs::rename(&tmp, path).map_err(|e| e.to_string())?;
-    if let Some(parent) = path.parent()
-        && let Ok(entries) = fs::read_dir(parent)
-    {
-        for entry in entries.flatten() {
-            let candidate = entry.path();
-            if candidate != path && candidate.extension().and_then(|e| e.to_str()) == Some("pidx") {
-                let _ = fs::remove_file(candidate);
-            }
-        }
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mtg_contracts::bulk_catalog::{
-        BulkProvenance, write_detached_catalog_canonical, write_provenance_canonical,
+    use mtg_contracts::{
+        bulk_catalog::{BulkProvenance, write_provenance_canonical},
+        sha256,
     };
 
     #[test]
-    fn streaming_provenance_index_matches_bulk_attach_and_caches_per_build() {
+    fn streaming_provenance_index_matches_bulk_attach() {
         let full = Catalog::read(include_str!(
             "../../game-engine/tests/fixtures/expected-match-ir.json"
         ))
@@ -667,15 +488,11 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("mtg-pidx-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
-        fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
         let prov_path = dir.join("provenance.json");
         let mut prov_bytes = Vec::new();
         write_provenance_canonical(&full, &mut prov_bytes).unwrap();
         fs::write(&prov_path, &prov_bytes).unwrap();
         let prov_sha = sha256(&prov_bytes);
-        let mut detached_bytes = Vec::new();
-        write_detached_catalog_canonical(&full, &mut detached_bytes).unwrap();
-        let manifest_sha = sha256(&detached_bytes);
 
         let entries = scan_provenance_offsets(
             &prov_path,
@@ -685,12 +502,9 @@ mod tests {
         )
         .unwrap();
         let index = ProvenanceIndex {
-            manifest_sha256: manifest_sha.clone(),
-            provenance_sha256: prov_sha.clone(),
             provenance_bytes: prov_bytes.len() as u64,
             entries,
         };
-        // Projection of a subset attaches byte-for-byte identical provenance.
         let mut subset = Catalog {
             definitions: detached.definitions.iter().step_by(2).cloned().collect(),
             ..detached.clone()
@@ -702,33 +516,18 @@ mod tests {
             .unwrap();
         assert_eq!(subset, expected);
 
-        // Cache round trip verifies header/checksum and rejects wrong manifest or tamper.
-        let pidx = pidx_cache_path(&dir, &manifest_sha).unwrap();
-        write_pidx(&pidx, &index).unwrap();
-        assert!(
-            try_read_pidx(
-                &pidx,
-                &manifest_sha,
-                &prov_sha,
-                prov_bytes.len() as u64,
-                full.definitions.len()
-            )
-            .is_some()
-        );
-        assert!(
-            try_read_pidx(
-                &pidx,
-                &"0".repeat(64),
-                &prov_sha,
-                prov_bytes.len() as u64,
-                full.definitions.len()
-            )
-            .is_none()
-        );
         let mut bad = prov_bytes.clone();
         bad[0] = b' ';
         fs::write(&prov_path, &bad).unwrap();
-        assert!(verify_file_proof(&prov_path, prov_bytes.len() as u64, &prov_sha).is_err());
+        assert!(
+            scan_provenance_offsets(
+                &prov_path,
+                prov_bytes.len() as u64,
+                &prov_sha,
+                full.definitions.len()
+            )
+            .is_err()
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 }
