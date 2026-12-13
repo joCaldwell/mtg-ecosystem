@@ -15,9 +15,7 @@ export function seatHandle(player: number): string {
 export type View = Observation['view'];
 type VisibleObject = View['objects'][number];
 type ZoneName = VisibleObject['zone']['zone'];
-/** A printed card's faces: a match card from the producer, or a token
- * printing (`printedCards`). */
-export type Printed = Pick<PresentationArtifact['cards'][number], 'oracle_id' | 'faces'>;
+type Printed = Pick<PresentationArtifact['cards'][number], 'oracle_id' | 'faces'>;
 
 /** A token printing the deck-builder's `/api/token-printings` returns:
  * Scryfall Related Card Objects of a card, resolved by printing id
@@ -29,37 +27,51 @@ export interface TokenPrinting {
   readonly oracle_text: string;
   readonly power: string | null;
   readonly toughness: string | null;
+  readonly colors: string;
+  readonly keywords?: readonly string[];
   readonly image_normal: string | null;
 }
 /** Each creator card's token printings, by its oracle id. */
 export type TokenPrintings = ReadonlyMap<string, readonly TokenPrinting[]>;
 const NO_TOKENS: TokenPrintings = new Map();
-const tokenKey = (creator: string, name: string) => `token-printing:${creator}:${name}`;
+interface Printings {
+  readonly cards: ReadonlyMap<string, Printed>;
+  readonly tokens: TokenPrintings;
+}
 
-/** Index each creator's Related Card Objects by the exact names core can
- * report. TokenRecipe::token_name keeps explicit names. Where the printing
- * is named for its full subtype line, also index the engine spelling
- * ("Soldier Token"). Effects can change live subtypes and P/T, and recipe
- * keywords aren't full rules text, so none can break a tie. */
-export function printedCards(metadata: PresentationArtifact | null, tokens: TokenPrintings = NO_TOKENS): ReadonlyMap<string, Printed> {
-  const printed = new Map<string, Printed>(metadata?.cards.map((card) => [card.oracle_id, card]));
-  for (const [creator, printings] of tokens) {
-    const byName = new Map<string, TokenPrinting | null>();
-    const index = (name: string, t: TokenPrinting) => {
-      if (!byName.has(name)) byName.set(name, t);
-      else if (byName.get(name)?.oracle_id !== t.oracle_id) byName.set(name, null);
-    };
-    for (const t of printings) {
-      index(t.name, t);
-      if (t.type_line.endsWith(` — ${t.name}`)) index(`${t.name} Token`, t);
-    }
-    for (const [name, t] of byName) {
-      if (!t) continue;
-      printed.set(tokenKey(creator, name), { oracle_id: t.oracle_id, faces: [{ face_index: 0, name: t.name, oracle_text: t.oracle_text,
-        mana_cost: null, type_line: t.type_line, image_url: t.image_normal }] });
-    }
+export function printedCards(metadata: PresentationArtifact | null, tokens: TokenPrintings = NO_TOKENS): Printings {
+  return { cards: new Map(metadata?.cards.map((card) => [card.oracle_id, card])), tokens };
+}
+
+const keywordKey = (keywords: readonly string[]) => keywords.map((k) => k.toLowerCase().replaceAll('_', ' ')).sort().join(',');
+
+/** TokenRecipe::token_name keeps explicit names or joins the subtypes and
+ * "Token". A unique exact printing survives changes to live characteristics. */
+function tokenPrinting(object: VisibleObject, tokens: TokenPrintings): TokenPrinting | undefined {
+  const { token, characteristics: c } = object;
+  if (!token?.creator_oracle_id) return;
+  const related = tokens.get(token.creator_oracle_id);
+  if (!related) return;
+  const subtypeName = (t: TokenPrinting) => t.type_line.endsWith(` — ${t.name}`);
+  let candidates = related.filter((t) => t.name === token.name || (subtypeName(t) && `${t.name} Token` === token.name));
+  if (candidates.length === 1) return candidates[0];
+
+  // Some printings predate a subtype addition ("Wurm" for "Phyrexian
+  // Wurm Token"). Only consider whole trailing subtypes of a derived name.
+  if (!c || !token.keywords.length) return;
+  const subtypes = c.subtypes ?? [];
+  if (!candidates.length && token.name === `${subtypes.join(' ')} Token`) {
+    const names = subtypes.slice(1).map((_, i) => subtypes.slice(i + 1).join(' '));
+    candidates = related.filter((t) => subtypeName(t) && names.includes(t.name));
   }
-  return printed;
+  // Recipe keywords are stable. Current P/T and colours can veto a match,
+  // but must never break a tie or redirect art after a continuous effect.
+  if (candidates.some((t) => !t.keywords)) return;
+  const key = keywordKey(token.keywords);
+  const matches = candidates.filter((t) => keywordKey(t.keywords!) === key);
+  const t = matches[0];
+  if (matches.length === 1 && t && t.power === c.power && t.toughness === c.toughness
+      && [...t.colors].sort().join('') === [...c.colors].sort().join('')) return t;
 }
 
 /** Standalone inspection has no product session or image route. */
@@ -125,7 +137,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     .map(({ player }) => player);
   const name = (player: number) => player === view.viewer ? 'You' : `Seat ${player + 1}`;
   // Each player's commanders by their printed front face; the wire names no player.
-  const commanderName = (c: View['commanders'][number]) => printed.get(c.oracle_id)?.faces[0]?.name;
+  const commanderName = (c: View['commanders'][number]) => printed.cards.get(c.oracle_id)?.faces[0]?.name;
   const commander = (player: number) => {
     const names = view.commanders.filter((c) => c.history.owner === player).map(commanderName).filter((n): n is string => Boolean(n));
     return names.length ? { commander: names.join(' & ') } : {};
@@ -199,7 +211,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
       // CR 707.9a: the index identifies an activated ability, not a line
       // in Oracle text. Name its printed source without guessing its text.
       ...(object.gained_abilities ?? []).map(({ oracle_id, face }) => {
-        const source = printed.get(oracle_id)?.faces.find((f) => f.face_index === (face === 'back' ? 1 : 0));
+        const source = printed.cards.get(oracle_id)?.faces.find((f) => f.face_index === (face === 'back' ? 1 : 0));
         return source ? `Gained an activated ability from ${source.name}` : 'Gained an activated ability';
       }),
       now,
@@ -268,7 +280,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
   const zone = (id: string, label: string, objects: readonly VisibleObject[]): PlayZone => ({ id, label, cards: objects.map(card) });
   const command = (id: string, owner: number): PlayZone => {
     const emblems = (view.emblems ?? []).filter((e) => e.owner === owner).map((e, index) => ({
-      id: `emblem:${owner}:${index}`, name: e.name ?? printed.get(e.creator)?.faces[0]?.name ?? 'Unknown creator', text: e.abilities.join('\n'),
+      id: `emblem:${owner}:${index}`, name: e.name ?? printed.cards.get(e.creator)?.faces[0]?.name ?? 'Unknown creator', text: e.abilities.join('\n'),
     }));
     return { ...zone(id, 'Command', inZone('command', owner)), ...(emblems.length ? { emblems } : {}) };
   };
@@ -353,10 +365,10 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
   const names: EffectNames = {
     viewer: view.viewer, turn: view.turn.number, active: view.active, players: view.players.map((player) => player.player), player: name,
     object: (handle) => byHandle.has(handle) ? named(handle) : null,
-    oracle: (oracleId) => printed.get(oracleId)?.faces.map((f) => f.name).join(' // ') ?? null,
+    oracle: (oracleId) => printed.cards.get(oracleId)?.faces.map((f) => f.name).join(' // ') ?? null,
     source: (origin) => {
       const object = origin.source.current ? byHandle.get(origin.source.current) : undefined;
-      const print = printed.get(origin.oracle_id);
+      const print = printed.cards.get(origin.oracle_id);
       const single = print?.faces.length === 1 ? print.faces[0] : undefined;
       const face = object ? faceOf(object, printed, images) : null;
       const shown = object && (object.zone.zone === 'battlefield' || object.zone.zone === 'stack');
@@ -404,7 +416,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
 
 const words = (value: string) => value[0]!.toUpperCase() + value.slice(1).replaceAll('_', ' ');
 /** Keyword abilities as rules text: "Flying, first strike". */
-const keywordText = (keywords: readonly string[]) => keywords.length ? words(keywords.map((k) => k.replaceAll('_', ' ')).join(', ')) : null;
+export const keywordText = (keywords: readonly string[]) => keywords.length ? words(keywords.map((k) => k.replaceAll('_', ' ')).join(', ')) : null;
 /** Card types in the order type lines print them: "Artifact Creature". */
 const TYPE_ORDER = ['kindred', 'enchantment', 'artifact', 'land', 'creature', 'planeswalker', 'instant', 'sorcery'];
 const cardTypes = (c: NonNullable<VisibleObject['characteristics']>) =>
@@ -468,8 +480,8 @@ function counters(object: VisibleObject): PlayBadge[] {
  * that face (CR 707.10, 716.3c). An object core names as a copy of a
  * printed card (`copied_oracle_id`, CR 707.2) is drawn as that card, with the
  * face core names (CR 707.8a); a recipe token as its creator's unique
- * printing for its engine name (`printedCards`); other tokens stay bare. */
-export function faceOf(object: VisibleObject | undefined, printed: ReadonlyMap<string, Printed>, images: CardImages): PlayFace {
+ * printing (`tokenPrinting`); other tokens stay bare. */
+export function faceOf(object: VisibleObject | undefined, printed: Printings, images: CardImages): PlayFace {
   return facesOf(object, printed, images).face;
 }
 
@@ -477,7 +489,7 @@ export function faceOf(object: VisibleObject | undefined, printed: ReadonlyMap<s
  * to (game-ui facePair) and, for the viewer's own face-down card, the face
  * core lets its controller see (CR 708.5). A split card off the stack is
  * both halves (CR 709.4): both names, its front half shown first. */
-export function facesOf(object: VisibleObject | undefined, printed: ReadonlyMap<string, Printed>, images: CardImages): Pick<PlayCard, 'face' | 'otherFace' | 'hiddenFace'> {
+export function facesOf(object: VisibleObject | undefined, printed: Printings, images: CardImages): Pick<PlayCard, 'face' | 'otherFace' | 'hiddenFace'> {
   if (!object) return { face: { name: 'Unavailable object' } };
   const c = object.characteristics;
   // Only what core states: no characteristics leaves the face blank.
@@ -495,18 +507,20 @@ export function facesOf(object: VisibleObject | undefined, printed: ReadonlyMap<
     return { face, ...(hidden ? { hiddenFace: hidden } : {}) };
   }
   const copied = object.copied_oracle_id;
-  // A recipe token shows its creator's printing of that name, if exactly one.
-  const made = !copied && object.token?.creator_oracle_id ? printed.get(tokenKey(object.token.creator_oracle_id, object.token.name)) : undefined;
-  const card = made ?? printed.get(copied ?? object.oracle_id);
+  if (object.token && !copied) {
+    const t = tokenPrinting(object, printed.tokens);
+    return { face: { name: object.token.name, image: t?.image_normal ? images(t.image_normal, object.zone.zone) : null,
+      manaCost: null, typeLine: typeLine ?? t?.type_line ?? null, text: t?.oracle_text ?? keywordText(object.token.keywords), stats } };
+  }
+  const card = printed.cards.get(copied ?? object.oracle_id);
   const faces = object.faces ?? null;
   const active = faces ? (faces.active_face === 'back' ? faces.back_name : faces.front_name) : null;
   const named = card?.faces.filter((f) => object.names?.includes(f.name));
   const face = active !== null ? card?.faces.find((f) => f.name === active)
     : card?.faces.length === 1 ? card.faces[0] : named?.length === 1 ? named[0] : undefined;
-  const pictured = !object.token || !!copied || !!made;
   const shown = (f: Printed['faces'][number], own: boolean): PlayFace => ({
     name: own ? object.token?.name ?? f.name : f.name,
-    image: pictured && f.image_url ? images(f.image_url, object.zone.zone) : null,
+    image: f.image_url ? images(f.image_url, object.zone.zone) : null,
     manaCost: f.mana_cost ?? null,
     // CR 707.9b: the face a copy shows is worded from its published
     // characteristics once exceptions change them.
@@ -515,13 +529,12 @@ export function facesOf(object: VisibleObject | undefined, printed: ReadonlyMap<
     text: f.oracle_text != null ? exceptedText(f.oracle_text, object.copy_exceptions) : null,
     stats: own ? stats : null,
   });
-  // A token from a recipe has no printed card: its keywords are its text.
   const tokenText = object.token ? keywordText(object.token.keywords) : null;
   if (!face || !card) return { face: { name: object.token?.name ?? active ?? 'Unidentified card', image: null, manaCost: null, typeLine, text: tokenText, stats } };
   // Only a card core gives a face pair has another face to turn to; a copy
   // of one half of a split spell has only that half (CR 707.10).
   const at = card.faces.indexOf(face);
-  if (!faces || card.faces.length < 2 || !pictured) return { face: shown(face, true) };
+  if (!faces || card.faces.length < 2) return { face: shown(face, true) };
   const pair = facePair(card.faces.map((f, i) => shown(f, i === at)), at);
   const whole = faces.layout === 'split' && faces.active_face === null && object.zone.zone !== 'stack';
   return whole ? { ...pair, face: { ...pair.face, name: card.faces.map((f) => f.name).join(' // ') } } : pair;
@@ -615,7 +628,7 @@ function paidLine(verb: string, objects?: readonly VisiblePaidObject[]): string 
 }
 
 function stackCard(entry: View['stack'][number], index: number, cursor: string, byHandle: ReadonlyMap<string, VisibleObject>,
-  printed: ReadonlyMap<string, Printed>, images: CardImages, card: (object: VisibleObject) => PlayCard, info: Omit<PlayStackInfo, 'lines' | 'run'>): PlayCard {
+  printed: Printings, images: CardImages, card: (object: VisibleObject) => PlayCard, info: Omit<PlayStackInfo, 'lines' | 'run'>): PlayCard {
   const object = entry.spell ? byHandle.get(entry.spell) : undefined;
   const id = entry.handle ?? entry.spell ?? `stack:${cursor}:${index}`;
   // The earlier qualified client schema supplied only distinct-mode masks.
@@ -674,12 +687,12 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
  * names its active face; once it has gone, its printed card by Oracle
  * identity (all names of a several-faced card, with no text, since which
  * face it had is unknown). */
-function sourceFace(entry: View['stack'][number], byHandle: ReadonlyMap<string, VisibleObject>, printed: ReadonlyMap<string, Printed>, images: CardImages): PlayFace | null {
+function sourceFace(entry: View['stack'][number], byHandle: ReadonlyMap<string, VisibleObject>, printed: Printings, images: CardImages): PlayFace | null {
   const source = entry.ability ?? entry.triggered;
   const handle = entry.ability?.source.current ?? entry.triggered?.source?.current;
   const object = handle ? byHandle.get(handle) : undefined;
   if (object) return faceOf(object, printed, (url) => images(url, 'stack'));
-  const faces = source?.oracle_id ? printed.get(source.oracle_id)?.faces : undefined;
+  const faces = source?.oracle_id ? printed.cards.get(source.oracle_id)?.faces : undefined;
   const first = faces?.[0];
   if (!faces || !first) return null;
   return { name: faces.map((f) => f.name).join(' // '), image: first.image_url ? images(first.image_url, 'stack') : null, text: faces.length === 1 ? first.oracle_text : null };

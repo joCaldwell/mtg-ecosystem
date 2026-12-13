@@ -6,7 +6,7 @@ import type { PresentationArtifact } from '../generated/presentation.d.ts';
 import opening from '../fixtures/foundations-opening/opening-seat0.json' with { type: 'json' };
 import presentation from '../fixtures/foundations-opening/presentation.json' with { type: 'json' };
 import { decisionSurface } from '../web/src/decisions/controls.ts';
-import { decisionImage, facesOf, livePlayModel, ownOriginImages, printedSources, stackAliases } from '../web/src/presentation/live-play.ts';
+import { decisionImage, facesOf, livePlayModel, ownOriginImages, printedCards, printedSources, stackAliases } from '../web/src/presentation/live-play.ts';
 
 const resume = opening.resume as SeatResume;
 const metadata = presentation as PresentationArtifact;
@@ -100,7 +100,7 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   // CR 308.1: the execution type is primary, but Kindred prints first.
   const kindred = facesOf({ ...obj, oracle_id: '', characteristics: {
     ...obj.characteristics!, kind: 'enchantment', additional_types: ['kindred'], subtypes: ['Treefolk', 'Aura'], legendary: false, basic: false, snow: false,
-  } }, new Map(), route);
+  } }, printedCards(null), route);
   assert.equal(kindred.face.typeLine, 'Kindred Enchantment — Treefolk Aura');
   obj.face_down = true; obj.characteristics = null;
   const hidden = findCard(livePlayModel(fd, metadata, route)!);
@@ -137,12 +137,26 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   assert.deepEqual([spirit.face.name, spirit.face.text, spirit.phasedOut], ['Spirit', 'Flying, first strike', true]);
   // Emmara's Soldier under Glorious Anthem still shows the printed 1/1's art.
   const creator = 'c65ba242-3369-48a9-864f-1b1f85238f67', art = '/api/card-images/private/grid/front/1774c68a-3d76-4fe1-b741-e6acf6b9214c@1783916674';
-  const soldier = { oracle_id: 'a5ab7f2d-a434-4342-a178-754bdd0181b6', name: 'Soldier', type_line: 'Token Creature — Soldier', oracle_text: 'Lifelink', power: '1', toughness: '1', image_normal: art };
+  const soldier = { oracle_id: 'a5ab7f2d-a434-4342-a178-754bdd0181b6', name: 'Soldier', type_line: 'Token Creature — Soldier', oracle_text: 'Lifelink', power: '1', toughness: '1', colors: 'W', keywords: ['Lifelink'], image_normal: art };
   Object.assign(obj, { token: { name: 'Soldier Token', keywords: ['lifelink'], creator_oracle_id: creator }, keywords: ['lifelink'], copy_exceptions: [], phased_out: false,
     characteristics: { kind: 'creature', subtypes: ['Soldier'], power: '2', toughness: '2' } });
   const made = findCard(livePlayModel(fd, metadata, route, new Map([[creator, [soldier]]]))!).face;
   assert.deepEqual([made.name, made.image, made.text, made.stats], ['Soldier Token', art, 'Lifelink', '2/2']);
   assert.equal(findCard(livePlayModel(fd, metadata, route, new Map([[creator, [soldier, { ...soldier, oracle_id: 'other' }]]]))!).face.image, null);
+
+  // Wurmcoil's two Wurm printings from the locked default_cards. Recipe
+  // keywords distinguish them even when both gain the other's ability.
+  const engine = 'd1a60f44-7696-49ee-91fb-cab5b3102962';
+  const wurm = { name: 'Wurm', type_line: 'Token Artifact Creature — Wurm', colors: '', power: '3', toughness: '3' };
+  const lifelink = '/api/card-images/private/grid/front/a6ee0db9-ac89-4ab6-ac2e-8a7527d9ecbd@1783930224';
+  const deathtouch = '/api/card-images/private/grid/front/1f27a3e2-bfd6-4d01-aef1-0bdb09e41ee0@1783938791';
+  const prints = printedCards(null, new Map([[engine, [
+    { ...wurm, oracle_id: '1b9ccdd7-4935-45e2-bb16-b09870dd965d', keywords: ['Lifelink'], oracle_text: 'Lifelink', image_normal: lifelink },
+    { ...wurm, oracle_id: '5e3f41f7-9b42-437a-a9f9-f09250b083db', keywords: ['Deathtouch'], oracle_text: 'Deathtouch', image_normal: deathtouch },
+  ]]]));
+  Object.assign(obj, { keywords: ['deathtouch', 'lifelink'], characteristics: { kind: 'creature', subtypes: ['Phyrexian', 'Wurm'], colors: [], power: '3', toughness: '3' } });
+  assert.deepEqual((['deathtouch', 'lifelink'] as const).map((keyword) => facesOf({ ...obj,
+    token: { name: 'Phyrexian Wurm Token', keywords: [keyword], creator_oracle_id: engine } }, prints, route).face.image), [deathtouch, lifelink]);
 
   // Stack targets, X, repeated modes, flashback, back face, monarch trigger, aura attachment
   const st = structuredClone(resume);

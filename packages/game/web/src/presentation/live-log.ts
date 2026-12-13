@@ -2,7 +2,7 @@ import type { Observation, VisibleTableEvent } from '@multiverse/game-server-sdk
 import type { PlayFace, PlayLogCard, PlayLogCounts, PlayLogLine, PlayLogPart, PlayLogRun, PlayLogTurn } from '@multiverse/game-ui';
 import { facePair, rollLine } from '@multiverse/game-ui/badges';
 import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
-import { faceOf, printedCards, textOnlyImages, seatHandle, seatTones, type CardImages, type TokenPrintings, type View } from './live-play.ts';
+import { faceOf, keywordText, printedCards, textOnlyImages, seatHandle, seatTones, type CardImages, type TokenPrintings, type View } from './live-play.ts';
 
 /* The live table's log, read from the committed views this page saw. The wire
  * carries no event log (PermittedView), so each line is the difference between
@@ -125,11 +125,17 @@ class Lines {
 }
 /** Only collapse repeated names when the same printing can represent them. */
 const cardKey = (o: VisibleObject) => o.face_down ? `handle:${o.handle}` : o.token
-  ? JSON.stringify([o.copied_oracle_id, o.token.creator_oracle_id, o.token.name, o.token.keywords]) : o.copied_oracle_id ?? o.oracle_id;
+  ? JSON.stringify([o.copied_oracle_id, o.token.creator_oracle_id, o.token.name, o.token.keywords,
+    o.characteristics?.power, o.characteristics?.toughness, o.characteristics?.colors]) : o.copied_oracle_id ?? o.oracle_id;
 const sameCard = (a: VisibleObject, b: VisibleObject) => !a.face_down && !b.face_down && cardKey(a) === cardKey(b);
 const list = (objects: readonly VisibleObject[]): LogPart[] => {
   const shown = objects.slice(0, MAX_NAMES), more = objects.length - shown.length;
-  return [...shown.flatMap((object, i): LogPart[] => (i ? [', ', { object }] : [{ object }])), ...(more > 0 ? [` and ${more} more`] : [])];
+  return [...shown.flatMap((object, i): LogPart[] => {
+    const token = !object.face_down && object.token;
+    const detail = token && shown.some((o) => !o.face_down && o.token?.name === token.name && !sameCard(o, object))
+      ? keywordText(token.keywords) : null;
+    return [...(i ? [', '] : []), { object }, ...(detail ? [` (${detail})`] : [])];
+  }), ...(more > 0 ? [` and ${more} more`] : [])];
 };
 
 const turnOf = (view: View) => (view.setup ? 0 : view.turn.number);
@@ -553,7 +559,7 @@ export function liveLogPanel(log: LiveLog | null, view: View, metadata: Presenta
   // A several-faced card shows its first face, named by all of them, and
   // turns to the second in the preview.
   const named = (oracle_id: string): PlayLogCard => {
-    const faces = (printed.get(oracle_id)?.faces ?? []).map((f): PlayFace => ({
+    const faces = (printed.cards.get(oracle_id)?.faces ?? []).map((f): PlayFace => ({
       name: f.name, image: f.image_url ? images(f.image_url, 'hand') : null,
       manaCost: f.mana_cost ?? null, typeLine: f.type_line ?? null, text: f.oracle_text ?? null, stats: null,
     }));
