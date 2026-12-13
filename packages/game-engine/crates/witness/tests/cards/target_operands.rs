@@ -190,5 +190,22 @@ fn independent_target_domains() {
             "act 0; t p1,1; pay 2..=4; restore; settle",
             "ctrl 1=1",
         ),
+        (
+            "a divided share to an illegal target is not dealt",
+            &[
+                record!("07b222d7-24f2-4994-9004-ff6672ebe161"),
+                record!("6bc8fd7e-7616-484a-ac23-04d37c93733b"),
+            ],
+            "any; 0H Electrolyze; 0H Lightning Bolt; 1B Grizzly Bears; 0B Island; 0B Mountain*3; libs Island*3",
+            "cast 0; t 2,p2; pay 3..=5; cast 1; t 2; pay 6; settle",
+            "zone 2=G1; life 2=39; hand 0=1",
+        ),
+        (
+            "the trigger divides among two of its three targets",
+            &[record!("0ce47c8b-1e1f-463f-94f0-35ca00be89e6")],
+            "0H Inferno Titan; 1B Grizzly Bears; 0B Mountain*6",
+            "cast 0; pay 2..=7; choice; t 1,p2; div 1,1,p2; settle",
+            "zone 1=G1; life 2=39",
+        ),
     ]);
 }

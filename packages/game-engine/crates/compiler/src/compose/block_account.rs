@@ -1502,7 +1502,7 @@ fn relation(field: &str, word: &str, pregame: Pregame) -> Relation {
         // `whose`, which this account reads.
         ("during", "this-combat" | "this-turn" | "this-game" | "last-turn" | "turn")
         | ("owner", "all-opponents" | "all-players" | "any" | "each-player")
-        | ("to", "any" | "any-target" | "each" | "object" | "player" | "your")
+        | ("to", "any" | "any-target" | "each" | "object" | "player" | "your" | "divided")
         | ("turn", "next")
         | ("whose", "each-player") => Relation::Unrelated,
         // Any other word of a relation field names a player the account
@@ -4104,6 +4104,12 @@ impl<'a> Walker<'a> {
                 ast::DamageTarget::Object(_)
                 | ast::DamageTarget::Player(_)
                 | ast::DamageTarget::Each(_) => {}
+                // CR 601.2d: the targets a divided amount is dealt among are
+                // the counted occurrence its `among` operand announces.
+                ast::DamageTarget::Divided(to) if to.evenly.is_none() => {}
+                ast::DamageTarget::Divided(_) => {
+                    return Err(Decline("to:divided:evenly".into()));
+                }
                 _ => {
                     let to = tree.word(index, "to").unwrap_or_default();
                     return Err(Decline(format!("to:{to}")));

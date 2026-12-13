@@ -1296,6 +1296,9 @@ pub struct SpellProgram {
     /// Its one target specification applies to every distinct chosen member.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub variable_target_count: Option<kir::VariableTargetCount>,
+    /// CR 601.2d: the amount the sole target occurrence divides.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub division: Option<kir::Division>,
     pub targets: Vec<TargetSpec>,
     pub instructions: Vec<Instruction>,
 }

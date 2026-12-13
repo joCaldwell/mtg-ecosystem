@@ -1,0 +1,266 @@
+//! CR 601.2c-d, 603.3d and 608.2b: announced target counts and divisions.
+//! The selected objects fix the unique division of two counters: two on one
+//! creature, or one each on two distinct creatures. A program's divided
+//! amount is announced after its targets, at least one to each, and saved
+//! on the invocation; a share announced for no target is zero.
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+use super::*;
+
+impl RulesTxn {
+    #[inline]
+    pub(super) fn announced_target_count_valid(
+        &self,
+        program: &SpellProgram,
+        entry: &StackInstance,
+    ) -> Result<bool, String> {
+        announced_target_count_valid(self, program, entry)
+    }
+
+    #[inline]
+    pub(super) fn begin_division(&mut self, stack_id: StackId) -> Result<bool, String> {
+        begin_division(self, stack_id)
+    }
+
+    #[inline]
+    pub(super) fn division_decision(&self) -> Result<Decision<Rules>, String> {
+        division_decision(self)
+    }
+
+    #[inline]
+    pub(super) fn bind_division(&mut self, stack_id: StackId) -> Result<(), String> {
+        bind_division(self, stack_id)
+    }
+
+    #[inline]
+    pub(super) fn division_valid(
+        &self,
+        program: &SpellProgram,
+        entry: &StackInstance,
+    ) -> Result<bool, String> {
+        division_valid(self, program, entry)
+    }
+}
+
+/// CR 601.2d: the program's fixed divided total and its bound target count.
+fn division(
+    txn: &RulesTxn,
+    program: &SpellProgram,
+    entry: &StackInstance,
+) -> Result<Option<(Quantity, usize)>, String> {
+    let Some(division) = &program.division else {
+        return Ok(None);
+    };
+    let mtg_contracts::kir::Amount::Fixed { value } = &division.total else {
+        return Err("divided total is not fixed".into());
+    };
+    Ok(Some((value.clone(), txn.bound_target_count(entry))))
+}
+
+/// CR 601.2d: save the only possible division, or report that the
+/// controller announces one: all of it to a sole target, one to each of
+/// as many targets as the total.
+fn begin_division(txn: &mut RulesTxn, stack_id: StackId) -> Result<bool, String> {
+    let entry = txn.entry(stack_id)?;
+    let Some((total, count)) = division(txn, txn.program_for(entry)?, entry)? else {
+        return Ok(false);
+    };
+    let shares = match count {
+        0 => vec![],
+        1 => vec![total],
+        count if total == Quantity::from(count as i64) => vec![Quantity::from(1); count],
+        _ => return Ok(true),
+    };
+    store_division(txn, stack_id, shares)
+}
+
+fn store_division(
+    txn: &mut RulesTxn,
+    stack_id: StackId,
+    shares: Vec<Quantity>,
+) -> Result<bool, String> {
+    let entry = txn
+        .rules_mut()
+        .stack
+        .iter_mut()
+        .rfind(|entry| entry.id == stack_id)
+        .ok_or("missing divided invocation")?;
+    entry.divided = shares;
+    Ok(false)
+}
+
+/// CR 601.2d: each bound target receives at least one; the first takes
+/// what the others leave by default.
+fn division_decision(txn: &RulesTxn) -> Result<Decision<Rules>, String> {
+    let entry = txn.top()?;
+    let (total, count) =
+        division(txn, txn.program_for(entry)?, entry)?.ok_or("missing division")?;
+    let candidates = (0..count)
+        .map(|slot| match txn.bound_damage_target(entry, slot) {
+            Some(TargetEntity::Player { player }) => Ok(Candidate::Player { player: *player }),
+            Some(TargetEntity::Object { object }) => Ok(Candidate::Object { object: *object }),
+            None => Err("missing divided target".to_string()),
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut most = total.clone();
+    most.subtract(&Quantity::from(count as i64 - 1));
+    let buckets = (0..count as u32)
+        .map(|candidate| Bucket {
+            candidate,
+            min: Quantity::from(1),
+            max: most.clone(),
+        })
+        .collect();
+    let mut default_amounts = vec![Quantity::from(1); count];
+    default_amounts[0] = most;
+    Ok(txn.decision(
+        entry.controller,
+        Reason::Divide,
+        candidates,
+        Shape::Distribute {
+            total,
+            buckets,
+            gates: vec![],
+            default_amounts,
+        },
+    ))
+}
+
+/// CR 601.2d, 608.2d: save the announced share of each bound target.
+fn bind_division(txn: &mut RulesTxn, stack_id: StackId) -> Result<(), String> {
+    let input = txn
+        .rules_mut()
+        .pending
+        .take()
+        .ok_or("missing division input")?;
+    txn.validate_pending(&input)?;
+    let entry = txn.entry(stack_id)?;
+    let count = txn.bound_target_count(entry);
+    let mut shares = vec![None; count];
+    for (candidate, amount) in input.allocations()? {
+        let entity = match candidate {
+            Candidate::Player { player } => TargetEntity::Player { player: *player },
+            Candidate::Object { object } => TargetEntity::Object { object: *object },
+            _ => return Err("divided candidate is not a target".into()),
+        };
+        let slot = (0..count)
+            .find(|&slot| txn.bound_damage_target(entry, slot) == Some(&entity))
+            .ok_or("divided candidate is not bound")?;
+        shares[slot] = Some(amount);
+    }
+    let shares = shares
+        .into_iter()
+        .collect::<Option<Vec<_>>>()
+        .ok_or("missing divided share")?;
+    store_division(txn, stack_id, shares)?;
+    Ok(())
+}
+
+/// CR 601.2d: a saved division gives each bound target at least one and
+/// sums to the total; an undivided program saves none, and a divided one
+/// saves none only until its targets are announced and divided.
+fn division_valid(
+    txn: &RulesTxn,
+    program: &SpellProgram,
+    entry: &StackInstance,
+) -> Result<bool, String> {
+    let Some((total, count)) = division(txn, program, entry)? else {
+        return Ok(entry.divided.is_empty());
+    };
+    let dividing = match &txn.state.rules.frame {
+        Frame::Divide { cast } => cast.stack_id == entry.id,
+        Frame::TriggerDivide { stack_id, .. } => *stack_id == entry.id,
+        _ => false,
+    };
+    if entry.divided.is_empty() {
+        return Ok(count == 0 || dividing);
+    }
+    let one = Quantity::from(1);
+    let mut sum = Quantity::zero();
+    for share in &entry.divided {
+        sum.add(share);
+    }
+    Ok(entry.divided.len() == count
+        && entry.divided.iter().all(|share| *share >= one)
+        && sum == total)
+}
+
+fn announced_target_count_valid(
+    txn: &RulesTxn,
+    program: &SpellProgram,
+    entry: &StackInstance,
+) -> Result<bool, String> {
+    let count = txn.bound_target_count(entry);
+    // A trigger's X is its entering object's history read (CR 107.3m); a
+    // missing record is an invariant breach, not "no X".
+    let announced = match program.variable_target_count() {
+        Some(_) => txn.announced_x(entry)?,
+        None => None,
+    };
+    if !program
+        .target_count_bounds(u32::MAX, announced.as_ref())
+        .is_some_and(|(min, max)| (min as usize..=max as usize).contains(&count))
+    {
+        return Ok(false);
+    }
+    let original = (!txn.is_spell_copy(entry)).then_some(entry.copy_of.unwrap_or(entry.controller));
+    if !valid_target_players(program, count, &entry.target_players, original) {
+        return Ok(false);
+    }
+    if program.variable_target_count().is_some() {
+        return Ok(entry.targets.iter().collect::<BTreeSet<_>>().len() == count);
+    }
+    // CR 115.3: one counted occurrence names each object and player once.
+    // Independent slots require distinct objects only where their
+    // announcement says so.
+    Ok((program.target_group().is_none()
+        || entry.targets.iter().collect::<BTreeSet<_>>().len() == entry.targets.len()
+            && entry.entity_targets.iter().collect::<BTreeSet<_>>().len()
+                == entry.entity_targets.len())
+        && program
+            .targets
+            .iter()
+            .zip(&entry.targets)
+            .all(|(spec, object)| {
+                spec.announcement.distinct_from.iter().all(|&prior| {
+                    entry
+                        .targets
+                        .get(prior as usize)
+                        .is_some_and(|prior| prior != object)
+                })
+            }))
+}
+
+/// CR 601.2c, 800.4a: keep one distinct seat per pick, even after departure.
+/// Ability copies keep the original controller. A spell copy keeps the
+/// original targets but may have a different controller (CR 707.10, 707.10c).
+/// Without the original caster only seat range, length and distinctness
+/// can be checked, not membership or order.
+pub(super) fn valid_target_players(
+    program: &SpellProgram,
+    count: usize,
+    picks: &[PlayerId],
+    original: Option<PlayerId>,
+) -> bool {
+    let Some(players) = program.per_player_targets() else {
+        return picks.is_empty();
+    };
+    if picks.len() != count || picks.len() > 4 {
+        return false;
+    }
+    let mut last = None;
+    for (i, &player) in picks.iter().enumerate() {
+        if player.0 >= 4 || picks[..i].contains(&player) {
+            return false;
+        }
+        if let Some(controller) = original {
+            let Ok(Some(rank)) = staples::per_player_rank(controller, players, player) else {
+                return false;
+            };
+            if last.is_some_and(|previous| previous >= rank) {
+                return false;
+            }
+            last = Some(rank);
+        }
+    }
+    true
+}

@@ -772,8 +772,9 @@ impl Verb {
                 target_slots(&reads).is_empty()
             }
             // CR 120.3, 608.2f: one damage event, hit `k` dealing the shared
-            // amount to slot `k`; an illegal member's hit has no recipient.
-            // One hit is the one-target form its own slot rules decide.
+            // amount, or slot `k`'s announced share (CR 601.2d), to slot
+            // `k`; an illegal member's hit has no recipient. One hit is the
+            // one-target form its own slot rules decide.
             Self::Damage {
                 source: Ref::Source,
                 hits,
@@ -783,14 +784,21 @@ impl Verb {
                     DamageTo::Ref { who: Ref::Source },
                     amount.clone(),
                 ));
+                let share = |slot| Amount::Var {
+                    of: Ref::DividedShare { slot },
+                };
+                let divided = *amount == share(0);
                 hits.len() == count
                     && target_slots(&reads).is_empty()
                     && (0..count as u32).zip(hits).all(|(slot, hit)| {
-                        hit.amount == *amount
-                            && hit.to
-                                == [DamageTo::Ref {
-                                    who: Ref::Target { slot },
-                                }]
+                        (if divided {
+                            hit.amount == share(slot)
+                        } else {
+                            hit.amount == *amount
+                        }) && hit.to
+                            == [DamageTo::Ref {
+                                who: Ref::Target { slot },
+                            }]
                     })
             }),
             _ => false,

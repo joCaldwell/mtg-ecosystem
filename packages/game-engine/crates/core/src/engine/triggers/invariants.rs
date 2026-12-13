@@ -149,6 +149,15 @@ impl RulesTxn {
     }
 
     #[inline]
+    pub(super) fn place_entity_trigger(
+        &mut self,
+        placement: TriggerPlacement,
+        stack_id: StackId,
+    ) -> Result<(), String> {
+        place_entity_trigger(self, placement, stack_id)
+    }
+
+    #[inline]
     pub(in crate::engine) fn reject_trigger_placement(
         &mut self,
         placement: TriggerPlacement,
@@ -257,19 +266,31 @@ fn revalidate_trigger_departure(txn: &mut RulesTxn) -> Result<(), String> {
                 txn.rules_mut().pending = None;
             }
         }
-        Frame::TriggerTargets {
+        frame @ (Frame::TriggerTargets {
             placement,
             stack_id,
-        } => {
+        }
+        | Frame::TriggerDivide {
+            placement,
+            stack_id,
+        }) => {
+            let divide = matches!(frame, Frame::TriggerDivide { .. });
             let stack_id = *stack_id;
             let placement = revalidate(placement.clone(), txn);
             if !txn.state.rules.stack.iter().any(|s| s.id == stack_id) {
                 txn.rules_mut().pending = None;
                 txn.rules_mut().frame = Frame::TriggerOrder { placement };
             } else {
-                txn.rules_mut().frame = Frame::TriggerTargets {
-                    placement,
-                    stack_id,
+                txn.rules_mut().frame = if divide {
+                    Frame::TriggerDivide {
+                        placement,
+                        stack_id,
+                    }
+                } else {
+                    Frame::TriggerTargets {
+                        placement,
+                        stack_id,
+                    }
                 };
                 if txn
                     .state
@@ -2256,8 +2277,9 @@ fn validate_trigger_state(txn: &RulesTxn) -> Result<(), String> {
             )?;
         }
     }
-    if let Frame::TriggerOrder { placement } | Frame::TriggerTargets { placement, .. } =
-        &txn.state.rules.frame
+    if let Frame::TriggerOrder { placement }
+    | Frame::TriggerTargets { placement, .. }
+    | Frame::TriggerDivide { placement, .. } = &txn.state.rules.frame
     {
         if placement.before > txn.state.rules.next_trigger_id
             || placement.remaining.iter().any(|p| !txn.is_live(*p))
@@ -2274,12 +2296,15 @@ fn validate_trigger_state(txn: &RulesTxn) -> Result<(), String> {
         {
             return Err("snapshot APNAP placement invariant".into());
         }
-        if let Frame::TriggerTargets { stack_id, .. } = &txn.state.rules.frame {
+        if let Frame::TriggerTargets { stack_id, .. } | Frame::TriggerDivide { stack_id, .. } =
+            &txn.state.rules.frame
+        {
             let top = txn.top()?;
+            let divide = matches!(txn.state.rules.frame, Frame::TriggerDivide { .. });
             if top.id != *stack_id
                 || !matches!(top.kind, StackKind::Triggered { .. })
                 || top.paid.is_some()
-                || txn.bound_target_count(top) != 0
+                || (txn.bound_target_count(top) != 0) != divide
                 || Some(&top.controller) != placement.remaining.first()
             {
                 return Err("snapshot triggered target frame invariant".into());
@@ -2295,6 +2320,23 @@ fn bind_trigger_entity_targets(
     stack_id: StackId,
 ) -> Result<(), String> {
     spell_copy::store_entity_tuple(txn, stack_id)?;
+    // CR 603.3d, 601.2d: the division follows the targets.
+    if txn.begin_division(stack_id)? {
+        txn.rules_mut().frame = Frame::TriggerDivide {
+            placement,
+            stack_id,
+        };
+        return Ok(());
+    }
+    place_entity_trigger(txn, placement, stack_id)
+}
+
+/// CR 603.3d: the trigger with its targets and division is on the stack.
+fn place_entity_trigger(
+    txn: &mut RulesTxn,
+    placement: TriggerPlacement,
+    stack_id: StackId,
+) -> Result<(), String> {
     let top = txn
         .rules_mut()
         .stack

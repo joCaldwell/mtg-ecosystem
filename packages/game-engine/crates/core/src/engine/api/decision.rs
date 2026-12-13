@@ -113,6 +113,7 @@ fn frame_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
         | Frame::PlayerTargets { .. }
         | Frame::EntityTargets { .. }
         | Frame::StackTargets { .. } => txn.target_decision()?,
+        Frame::Divide { .. } | Frame::TriggerDivide { .. } => txn.division_decision()?,
         Frame::ChooseModes { .. } => return txn.mode_decision(),
         Frame::AdditionalCosts { .. } => {
             let entry = txn.top()?;

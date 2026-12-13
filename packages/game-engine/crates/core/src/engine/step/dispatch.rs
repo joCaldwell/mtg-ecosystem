@@ -252,8 +252,12 @@ fn step_frame(txn: &mut RulesTxn, frame: Frame) -> Result<(), RuleError> {
         }
         Frame::Payment { cast, order: None } => txn.payment_step(cast)?,
         Frame::SpendMana { cast } => txn.spend_mana_step(cast)?,
-        frame @ (Frame::TriggerOrder { .. } | Frame::TriggerTargets { .. }) => {
-            txn.trigger_step(frame)?
+        frame @ (Frame::TriggerOrder { .. }
+        | Frame::TriggerTargets { .. }
+        | Frame::TriggerDivide { .. }) => txn.trigger_step(frame)?,
+        Frame::Divide { cast } => {
+            txn.bind_division(cast.stack_id)?;
+            txn.after_entity_targets(cast)?;
         }
         frame @ (Frame::EntityTargets { .. }
         | Frame::PlayerTargets { .. }

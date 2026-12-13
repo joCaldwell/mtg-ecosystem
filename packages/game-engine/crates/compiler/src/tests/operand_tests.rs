@@ -146,11 +146,6 @@ fn targets_amounts_players_destinations_groups_and_bound_x() {
     assert!(
         (p.target_group(), p.has_optional_targets()) == (Some(2), false) && whole == [true, true]
     );
-    let dmg = serde_json::from_str(r#"{"steps":[{"effect":"damage","source":{"ref":"this","noun":"creature"},"amount":{"amount":"fixed","value":3},"to":{"to":"object","ref":{"ref":"target","filter":{"types":["creature"]},"count":{"amount":"fixed","value":2},"selectionId":"line:0:8"}}}]}"#).unwrap();
-    assert!(
-        code(run_s(dmg, Context::Triggered).unwrap_err()) == "operand:target:count:damage_source"
-    );
-
     let cr = r#"{"amount":"count","of":{"types":["creature"],"control":"you"}}"#;
     let draw = r#"{"effect":"draw","who":{"player":"you"},"amount":{"amount":"x"}}"#;
     let mill = r#"{"effect":"mill","who":{"player":"you"},"amount":{"amount":"x"}}"#;
