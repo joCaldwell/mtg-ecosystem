@@ -210,7 +210,7 @@ export interface GameServerAdapters {
    * False while the server is away. */
   restart(server: string): boolean;
   /** Notified on server hello, reconnect or disconnect so site caches drop stale entries. */
-  onServerChange?(listener: (server: string) => void): void;
+  onServerChange(listener: (server: string) => void): void;
 }
 /** `update_required`: connected, but this site cannot launch games on its build. */
 export type GameServerStatus = "online" | "offline" | "update_required";

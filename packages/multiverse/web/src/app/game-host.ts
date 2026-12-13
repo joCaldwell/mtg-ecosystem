@@ -1,5 +1,5 @@
 import type { GameBrowserHost, GameOpening } from "@multiverse/game/browser-host";
-import { useCallback, type ReactNode } from "react";
+import { useCallback, type ComponentType, type ReactNode } from "react";
 import { api, ApiError } from "../api/client.ts";
 import { useQuery } from "../api/useQuery.ts";
 import { href, navigate } from "./routes.ts";
@@ -23,6 +23,18 @@ function takeOpening(gameId: string): GameOpening | undefined {
   return opening;
 }
 
+// Resolve the lazy LiveGamePage module before changing route so React commits
+// the live table synchronously instead of triggering Suspense's 300 ms fallback
+// throttle on a chunk that is already cached or prefetched.
+type LiveGameComponent = ComponentType<{ gameId: string }>;
+let liveGamePage: LiveGameComponent | null = null;
+let liveGameLoader: (() => Promise<{ LiveGamePage: LiveGameComponent }>) | null = null;
+export function registerLiveGameLoader(loader: () => Promise<{ LiveGamePage: LiveGameComponent }>): void {
+  liveGameLoader = loader;
+}
+export function loadedLiveGamePage(): LiveGameComponent | null { return liveGamePage; }
+export function markLiveGamePage(page: LiveGameComponent): void { liveGamePage = page; }
+
 function useErrorToast() {
   const { toast } = useToast();
   return useCallback((message: ReactNode, action?: { label: string; onAction(): void }) => { toast(message, { tone: "error", ...(action ? { action } : {}) }); }, [toast]);
@@ -35,7 +47,17 @@ export const gameBrowserHost: GameBrowserHost = {
   // Signed-in token art by creator (deck-builder `deck/tokens.ts`).
   tokenPrintings: "/api/token-printings",
   gameHref: gameId => href({ page: "live-game", gameId }),
-  navigateGame: (gameId, opening) => { if (opening) stashOpening(gameId, opening); else clearPendingOpenings(); navigate({ page: "live-game", gameId }); },
+  navigateGame: (gameId, opening) => {
+    if (opening) stashOpening(gameId, opening); else clearPendingOpenings();
+    if (!liveGamePage && liveGameLoader) {
+      void liveGameLoader().then(
+        m => { liveGamePage = m.LiveGamePage; navigate({ page: "live-game", gameId }); },
+        () => navigate({ page: "live-game", gameId }),
+      );
+      return;
+    }
+    navigate({ page: "live-game", gameId });
+  },
   takeOpening,
   navigateBack: () => navigate({ page: "play" }),
   useSavedGames: () => useQuery(() => api.listGames(), []),

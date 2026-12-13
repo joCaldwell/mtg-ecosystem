@@ -41,7 +41,7 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
   // (never deck IDs), expired per server on hello/reconnect/disconnect.
   const MAX_ADMISSION_SERVERS = 64, MAX_ADMISSION_ENTRIES = 64;
   const admissionCache = new Map<string, Map<string, { adapter: NativeGameAdapter; decks: GameCards[] }>>();
-  options.servers?.onServerChange?.(server => { admissionCache.delete(server); });
+  options.servers?.onServerChange(server => { admissionCache.delete(server); });
   let closed = false, timer: ReturnType<typeof setInterval> | undefined, ticking: Promise<void> | undefined;
   const inflight = new Map<string, Promise<GameRecord>>();
   const owned = new Map<string, GameRecord>();

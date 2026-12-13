@@ -133,11 +133,12 @@ export async function collectOpening(adapter: NativeGameAdapter, game: GameRecor
   try { seat = parseSeatBootstrap(bootstrap_file); } catch { return { bootstrap_file }; }
   if (seat.viewer !== 0 || seat.match_id !== game.id) return { bootstrap_file };
   const authorization = `Bearer ${seat.capability}`;
+  const openingSignal = AbortSignal.any([signal, AbortSignal.timeout(1_500)]);
   try {
     const [configReply, resumeReply, presDescReply] = await Promise.all([
-      adapter.proxy(game, { method: "GET", path: "/client-config.json", body: "", authorization: "" }, signal),
-      adapter.proxy(game, { method: "GET", path: `/v1/matches/${game.id}/resume`, body: "", authorization }, signal),
-      adapter.proxy(game, { method: "GET", path: `/v1/matches/${game.id}/presentation`, body: "", authorization }, signal),
+      adapter.proxy(game, { method: "GET", path: "/client-config.json", body: "", authorization: "" }, openingSignal),
+      adapter.proxy(game, { method: "GET", path: `/v1/matches/${game.id}/resume`, body: "", authorization }, openingSignal),
+      adapter.proxy(game, { method: "GET", path: `/v1/matches/${game.id}/presentation`, body: "", authorization }, openingSignal),
     ]);
     if (configReply.status !== 200 || resumeReply.status !== 200) return { bootstrap_file };
     let presentation_descriptor: string | null = null;
@@ -145,7 +146,7 @@ export async function collectOpening(adapter: NativeGameAdapter, game: GameRecor
     if (presDescReply.status === 200) {
       const parsed = JSON.parse(presDescReply.body) as { path?: unknown };
       if (typeof parsed?.path !== "string" || !/^\/presentation\/[a-f0-9]{64}\.json$/.test(parsed.path)) return { bootstrap_file };
-      const bodyReply = await adapter.proxy(game, { method: "GET", path: parsed.path, body: "", authorization: "" }, signal);
+      const bodyReply = await adapter.proxy(game, { method: "GET", path: parsed.path, body: "", authorization: "" }, openingSignal);
       if (bodyReply.status !== 200) return { bootstrap_file };
       presentation_descriptor = presDescReply.body;
       presentation_body = bodyReply.body;
