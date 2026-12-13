@@ -372,10 +372,10 @@ async function run(name: "chromium" | "firefox", output: string, dist: string, i
       await page.getByRole("combobox", { name: "Your deck" }).click();
       await page.getByRole("option", { name: "Native foundations default", exact: true }).click();
     }
-    await page.getByRole("button", { name: "Check compatibility", exact: true }).click();
-    await until(() => admission && !audit.protocolFailed, "supported_admission");
+    const start = page.getByRole("button", { name: "Start game", exact: true });
+    await until(async () => admission && !audit.protocolFailed && await start.isEnabled(), "supported_admission");
     check(!lazyLoaded, "session_not_loaded_during_setup");
-    await page.getByRole("button", { name: "Start game", exact: true }).click();
+    await start.click();
     await until(() => launched && gameId && new URL(page!.url()).pathname === `/play/games/${gameId}`, "active_route", 170_000);
     await until(connected, "lazy_session_connected");
     check(lazyLoaded, "lazy_session_chunk");
