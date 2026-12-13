@@ -741,8 +741,7 @@ fn collect_triggers(
         for witness in witnesses {
             txn.collect_designation_trigger(&occurrence.id, &witness)?;
             txn.collect_delayed_triggers(before, &occurrence.id, &witness)?;
-            if witness.dies()
-                || witness.enters()
+            if witness.enters()
                 || matches!(
                     witness,
                     TriggerEventWitness::StepBegan { .. }
@@ -769,7 +768,7 @@ fn collect_triggers(
                         | TriggerEventWitness::CounterChanged { .. }
                 )
                 || witness.leaves()
-                || witness.moves_off_battlefield()
+                || witness.involves_graveyard()
             {
                 txn.collect_trigger_witness(
                     Some(ActualTriggerContext {
