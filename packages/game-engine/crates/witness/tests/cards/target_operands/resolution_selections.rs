@@ -38,6 +38,34 @@ fn chosen_permanents() {
     ]);
 }
 
+// CR 406.2, 508.5, 608.2c-d: the instructed player acts on their own objects.
+#[test]
+fn exile_by_named_player() {
+    mtg_witness::run_cases(&[
+        (
+            "the target chooses from their own graveyard",
+            &[record!("6a9c3401-570c-41cb-a605-75dfa57d6ab7")],
+            "0B Relic of Progenitus; 0G Island; 1G Plains; 1G Forest",
+            "use 0 t=p1 prio; choice; chk reason=1:ResolveCardChoice; chk offer_objs=2,3; recover; pickc 3; settle",
+            "zone 1=G0; zone 2=G1; zone 3=E",
+        ),
+        (
+            "the land's controller exiles two and the ability's controller draws two",
+            &[record!("ed6607f4-20ab-4d3f-a8af-bcc148423336")],
+            "1B Sire of Stagnation; 0H Forest; 0L Mountain*3; 1L Plains*2",
+            "land 1; settle",
+            "zone 2=E; zone 3=E; zone 4=L0; hand 1=2",
+        ),
+        (
+            "the defending player picks two permanents they control",
+            &[record!("38839894-1706-4e11-8310-5ea8dd8866d9")],
+            "0B Bane of Bala Ged; 1B Sol Ring; 1B Island; 1B Grizzly Bears; 0B Forest",
+            "atk 0->1; choice; chk reason=1:ResolveEntityChoice; chk offer_objs=1,2,3; pickc 1,3; settle",
+            "zone 1=E; zone 2=B; zone 3=E; zone 4=B",
+        ),
+    ]);
+}
+
 fn land_choice(g: &mut Game) -> Decision<Rules> {
     let d = g.next_choice();
     assert_eq!(

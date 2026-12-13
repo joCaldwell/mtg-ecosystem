@@ -3327,11 +3327,13 @@ pub(crate) struct ChosenCards {
     pub random: bool,
 }
 
-/// CR 608.2c-d, 400.1: "[up to] N <cards> from your hand" or "... from your
-/// graveyard": cards chosen as the instruction resolves, never targeted
+/// CR 608.2c-d, 400.1: choose from the proved player's hand or graveyard
+/// as the instruction resolves. These cards are never targeted
 /// (CR 115.10). `None` when `what` names no filtered card of either zone.
-pub(crate) fn chosen_cards(what: &ast::ObjectRef) -> Result<Option<ChosenCards>, Failure> {
-    use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
+pub(crate) fn chosen_cards(
+    what: &ast::ObjectRef,
+    owner: &ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner,
+) -> Result<Option<ChosenCards>, Failure> {
     let ast::ObjectRef::Filter(chosen) = what else {
         return Ok(None);
     };
@@ -3346,7 +3348,7 @@ pub(crate) fn chosen_cards(what: &ast::ObjectRef) -> Result<Option<ChosenCards>,
     let reject = |detail: &str| operand("chosen_cards", detail);
     if zone.position.is_some()
         || zone.depth.is_some()
-        || zone.owner.as_deref() != Some(&Owner::Your)
+        || zone.owner.as_deref() != Some(owner)
         || chosen.filter.cls != Some(ast::ObjectFilterCls::Card)
     {
         return Err(reject("zone"));

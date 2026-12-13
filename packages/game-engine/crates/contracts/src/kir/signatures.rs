@@ -60,6 +60,8 @@ pub enum OperandClass {
     PlayerDomain,
     Fixed,
     AnnouncedX,
+    /// CR 601.2d: a target slot's announced share of a divided amount.
+    DividedShare,
     Measure,
     StepResult,
     CostResult,
@@ -80,6 +82,7 @@ impl OperandClass {
             Ref::EventAmount => Self::EventAmount,
             Ref::BoundVar { .. } => Self::Bound,
             Ref::AnnouncedX => Self::AnnouncedX,
+            Ref::DividedShare { .. } => Self::DividedShare,
             Ref::StepResult { .. } => Self::StepResult,
             Ref::CostResult { .. } => Self::CostResult,
         })
@@ -266,6 +269,7 @@ const PLAYER_CLASSES: &[OperandClass] = &[
 const QUANTITY_CLASSES: &[OperandClass] = &[
     OperandClass::Fixed,
     OperandClass::AnnouncedX,
+    OperandClass::DividedShare,
     // CR 705.2, 706.2: a number an enclosing random choice bound.
     OperandClass::Bound,
     OperandClass::Measure,
@@ -734,8 +738,7 @@ pub enum Evaluated<'a> {
     },
     Tokens {
         controller: &'a PlayerExpr,
-        count: &'a Amount,
-        token: &'a TokenSpec,
+        parts: &'a [TokenPart],
         tapped: bool,
         attacking: Option<&'a AttackEntry>,
     },
@@ -792,13 +795,12 @@ pub enum Evaluated<'a> {
 
 impl<'a> Evaluated<'a> {
     /// The quantity read at step start, when the verb names one. Damage
-    /// names one per hit (`Damage::hits`) and counters one per part
-    /// (`Counters::parts`), so they have none here.
+    /// names one per hit. Counters and tokens each name one per part
+    /// and therefore have no single amount here.
     pub fn amount(&self) -> Option<&'a Amount> {
         match *self {
             Self::PlayerAmount { amount, .. }
             | Self::ExistingCounters { amount, .. }
-            | Self::Tokens { count: amount, .. }
             | Self::CopyCard { count: amount, .. }
             | Self::PartitionLibrary { amount, .. } => Some(amount),
             Self::Discard { amount, .. } | Self::Sacrifice { count: amount, .. } => amount,
@@ -813,6 +815,7 @@ impl<'a> Evaluated<'a> {
             | Self::GrantPlay { .. }
             | Self::Damage { .. }
             | Self::Counters { .. }
+            | Self::Tokens { .. }
             | Self::Play { .. } => None,
         }
     }
@@ -902,11 +905,14 @@ impl<'a> Evaluated<'a> {
                 (slot(2), OperandClass::amount(amount)),
             ],
             Self::Tokens {
-                controller, count, ..
-            } => vec![
-                (slot(0), OperandClass::player(controller)),
-                (slot(1), OperandClass::amount(count)),
-            ],
+                controller, parts, ..
+            } => std::iter::once((slot(0), OperandClass::player(controller)))
+                .chain(
+                    parts
+                        .iter()
+                        .map(|part| (slot(1), OperandClass::amount(&part.count))),
+                )
+                .collect(),
             Self::Move { what, to } => {
                 let mut out: Vec<_> = OperandClass::sets(what)
                     .into_iter()
@@ -1142,16 +1148,14 @@ impl Verb {
             )),
             Self::CreateTokens {
                 controller,
-                count,
-                token,
+                parts,
                 tapped,
                 attacking,
             } => Some((
                 &TOKENS,
                 Evaluated::Tokens {
                     controller,
-                    count,
-                    token,
+                    parts,
                     tapped: *tapped,
                     attacking: attacking.as_ref(),
                 },
@@ -1219,18 +1223,18 @@ pub fn distributes_player_actions(var: u32, body: &Node) -> bool {
                 // tokens attacking that member (CR 508.4).
                 Verb::CreateTokens {
                     controller,
-                    token: TokenSpec::Recipe(_),
+                    parts,
                     attacking,
                     ..
-                } => member(controller) || controller.is_you() && attacks_member(attacking),
-                Verb::CreateTokens { controller, token: TokenSpec::Copy { original: Ref::Source, .. }, attacking, .. } =>
+                } if parts.iter().all(|part| matches!(part.token, TokenSpec::Recipe(_))) => member(controller) || controller.is_you() && attacks_member(attacking),
+                Verb::CreateTokens { controller, parts, attacking, .. } if matches!(TokenPart::sole_copy(parts), Some(TokenSpec::Copy { original: Ref::Source, .. })) =>
                     controller.is_you() && (attacking.is_none() || matches!(attacking,
                         Some(AttackEntry::Chosen { player: Some(Ref::BoundVar { id }) }) if *id == var)),
                 // Only source copies report separate object sets by member.
                 // The ordinary projection walk also requires dominance.
                 Verb::RestrictCombat { .. } | Verb::Continuous { .. } =>
                     verb.member_result_step().and_then(|step| steps.get(step as usize)).is_some_and(|step|
-                        matches!(step, Node::Do(Verb::CreateTokens { token: TokenSpec::Copy { .. }, .. }))),
+                        matches!(step, Node::Do(Verb::CreateTokens { parts, .. }) if TokenPart::sole_copy(parts).is_some())),
                 // CR 121.2c, 608.2h: each member's count is read before
                 // the first draw; the members then draw in APNAP order.
                 Verb::Draw { player, amount } => {
@@ -1567,9 +1571,9 @@ pub fn optional_feasible(node: &Node) -> bool {
                 (
                     V::CreateTokens,
                     Evaluated::Tokens {
-                        controller, count, ..
+                        controller, parts, ..
                     },
-                ) => controller.is_you() && count.as_fixed().is_some(),
+                ) => controller.is_you() && parts.iter().all(|p| p.count.as_fixed().is_some()),
                 (V::ChangeFace, Evaluated::ChangeFace { what, change }) => {
                     *what == Ref::Source && change == FaceChange::OtherPrintedFace
                 }

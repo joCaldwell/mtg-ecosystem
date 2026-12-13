@@ -287,11 +287,16 @@
   font: 700 .75rem/1 var(--game-sans); font-variant-numeric: tabular-nums;
   text-align: center;
 }
+/* The prompt row spans its grid area, so a decision bar measures the room
+   it has; only its content takes the pointer, centred in it. */
 .prompt {
   grid-area: prompt;
-  justify-self: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
   min-inline-size: 0;
   max-inline-size: 100%;
+  pointer-events: none;
   /* Clear of the hand's fan, which rises 13px over the shelf's rim. A
      pointed-at hand card that rises further passes under the prompt, which
      stays above every table card so its text is always readable. */
@@ -299,6 +304,7 @@
   position: relative;
   z-index: 9;
 }
+.prompt > * { max-inline-size: 100%; pointer-events: auto; }
 
 /* Choosing an opening hand: the seven cards in the middle, the choice under them. */
 .opening {

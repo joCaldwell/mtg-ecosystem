@@ -484,6 +484,10 @@ pub struct StackInstance {
     pub selected_additional_costs: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub x: Option<Quantity>,
+    /// CR 601.2d, 608.2d: the announced share of each bound target, in
+    /// slot order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub divided: Vec<Quantity>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(in crate::engine) counter_removal: Option<CounterRemoval>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

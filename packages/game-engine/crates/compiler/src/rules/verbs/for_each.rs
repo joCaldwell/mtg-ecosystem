@@ -2,6 +2,15 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
+/// CR 608.2h: repeat each fixed quantity once per group member.
+fn scale(count: &mut Amount, size: &Amount) -> Option<()> {
+    *count = Amount::Times {
+        factor: count.as_fixed()?.clone(),
+        of: Box::new(size.clone()),
+    };
+    Some(())
+}
+
 /// CR 608.2f: an action taken on multiple objects is processed
 /// simultaneously. A body that never names the member performs the same
 /// action once per member, so it is that action's own "[N] for each
@@ -50,7 +59,7 @@ pub(super) fn lower(
             let Instruction::Kernel {
                 node:
                     kir::Node::Do(Verb::CreateTokens {
-                        controller, count, ..
+                        controller, parts, ..
                     }),
                 ..
             } = &mut instruction
@@ -61,21 +70,13 @@ pub(super) fn lower(
             {
                 return Err(step("for_each", "member_controller"));
             }
-            let factor = count
-                .as_fixed()
-                .ok_or_else(|| step("for_each", "member_quantity"))?
-                .clone();
             *controller = PlayerExpr::Is {
                 who: Ref::BoundVar { id: var },
             };
-            *count = Amount::Times {
-                factor,
-                of: Box::new(card_result::destroyed_by_controller(
-                    cx,
-                    &each.filter,
-                    controller.clone(),
-                )?),
-            };
+            let size = card_result::destroyed_by_controller(cx, &each.filter, controller.clone())?;
+            for part in parts {
+                scale(&mut part.count, &size).ok_or_else(|| step("for_each", "member_quantity"))?;
+            }
             Ok(instruction)
         });
     }
@@ -123,20 +124,17 @@ fn player_body(
             mut node,
             source_block,
         } = lower_step(cx, body)?;
-        let count = match &mut node {
-            kir::Node::Do(Verb::CreateTokens { count, .. }) => Some(count),
+        let size = Amount::CountPlayers { players };
+        let scaled = match &mut node {
+            kir::Node::Do(Verb::CreateTokens { parts, .. }) => parts
+                .iter_mut()
+                .all(|part| scale(&mut part.count, &size).is_some()),
             // CR 121.2: a draw of this many cards still makes one
             // individual draw attempt per card.
-            kir::Node::Do(Verb::Draw { amount, .. }) if reported => Some(amount),
-            _ => None,
+            kir::Node::Do(Verb::Draw { amount, .. }) if reported => scale(amount, &size).is_some(),
+            _ => false,
         };
-        if let Some(count) = count
-            && let Some(factor) = count.as_fixed()
-        {
-            *count = Amount::Times {
-                factor: factor.clone(),
-                of: Box::new(Amount::CountPlayers { players }),
-            };
+        if scaled {
             return Ok(Instruction::Kernel { node, source_block });
         }
         return Err(operand("for_each_body", body.tag()));

@@ -214,6 +214,7 @@ impl SpellProgram {
             resolution: SpellResolution::Instructions,
             functioning_zone: FunctioningZone::Stack,
             variable_target_count: None,
+            division: None,
             targets: vec![],
             instructions: vec![],
         }

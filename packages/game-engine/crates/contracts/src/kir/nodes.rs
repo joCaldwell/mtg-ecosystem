@@ -1194,6 +1194,17 @@ impl Node {
 /// at least none ("any number", "up to X"); a required `Any` slot at least
 /// one ("one or more"), a required `X` slot exactly X. Read through
 /// `SpellProgram::target_count_bounds`.
+/// CR 601.2d, 603.3d: the program's sole target occurrence divides
+/// `total` among its announced targets, at least one each, as it is put on
+/// the stack; [`Ref::DividedShare`] reads each slot's share. The division is
+/// not chosen again on resolution (CR 608.2d), and a copy keeps it (CR
+/// 707.10, 115.7f).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Division {
+    pub total: Amount,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum VariableTargetCount {

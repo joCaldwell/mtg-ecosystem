@@ -18,6 +18,11 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
+/// CR 111.1: a singular reference needs exactly one printed token.
+fn single_token(parts: &[kir::TokenPart]) -> bool {
+    matches!(parts, [part] if part.count.as_fixed() == Some(&Quantity::from(1)))
+}
+
 /// An unqualified mention of a card, with no characteristic or relation.
 pub(super) fn bare_card_filter(filter: &ast::ObjectFilter) -> bool {
     filter.cls == Some(ast::ObjectFilterCls::Card)
@@ -209,7 +214,7 @@ pub(super) fn battlefield_result(
         _ => return Ok(None),
     }
     let single = match verb {
-        Verb::CreateTokens { count, .. } => count.as_fixed() == Some(&Quantity::from(1)),
+        Verb::CreateTokens { parts, .. } => single_token(parts),
         _ => true,
     };
     let plural = match object {
@@ -529,10 +534,10 @@ impl Produced {
             Verb::Move { what, to } => (Read::Live(kir::move_result_zone(to)?), what),
             // CR 111.1: the tokens the step created, however many a
             // replacement made (CR 614.1).
-            Verb::CreateTokens { count, .. } => {
+            Verb::CreateTokens { parts, .. } => {
                 return Some(Self {
                     read: Read::Recorded,
-                    single: count.as_fixed() == Some(&Quantity::from(1)),
+                    single: single_token(parts),
                     slot: None,
                     selected: false,
                 });
@@ -1290,6 +1295,7 @@ pub(super) fn join_instructions(program: &mut SpellProgram, from: usize, instruc
 #[cfg(test)]
 mod tests {
     use super::*;
+
     use serde_json::{Value, json};
 
     #[test]

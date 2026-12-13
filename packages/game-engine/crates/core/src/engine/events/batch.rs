@@ -137,7 +137,11 @@ impl RulesTxn {
         before: PreEventFacts,
         out: &mut Vec<OccurrenceResult>,
         authority: BatchAuthority<'_>,
-        arg5: (&Self, Option<&Self>),
+        arg5: (
+            &Self,
+            Option<&Self>,
+            Option<replacement::QuantityApplication>,
+        ),
     ) -> Result<(), String> {
         apply_leaf(self, proposed, arg1, before, out, authority, arg5)
     }
@@ -259,7 +263,7 @@ fn exile_without_controller(
         before.clone(),
         &mut occurrences,
         BatchAuthority::Ordinary,
-        (&before_event, None),
+        (&before_event, None, None),
     )?;
     // CR 603.6c, 800.4a/c: collect the actual exile inside the same
     // rule transaction as controller reconciliation.
@@ -1007,169 +1011,15 @@ fn commit_batch_inner(
             }
         }
     }
-    if events.iter().any(|e| {
-        matches!(
-            e,
-            ProposedEvent::CreateTokens {
-                spec: TokenCreationSpec::Copy { .. },
-                ..
-            }
-        )
-    }) {
-        // CR 111.1, 707.2, 707.9: a copy is created only by a resolving
-        // instruction whose node holds a `Copy` recipe with this event's
-        // count, entry and exceptions, for its controller. CR 119.4,
-        // 614.12a: only the life its controller pays as it enters precedes
-        // it.
-        use mtg_contracts::kir::{Ref, TokenSpec, Verb};
-        let frame = txn.kernel_root()?;
-        let entry = txn.entry(frame.stack_id)?;
-        let (node, block) = txn.resolving_node(frame)?;
-        let source_id = entry.source_id()?;
-        let payments = events
-            .iter()
-            .take_while(|event| {
-                matches!(event,
-            ProposedEvent::LoseLife { player, .. } if *player == entry.controller)
-            })
-            .count();
-        let copies = &events[payments..];
-        let Some(ProposedEvent::CreateTokens {
-            count,
-            spec:
-                spec @ TokenCreationSpec::Copy {
-                    original,
-                    exceptions,
-                },
-            tapped,
-            ..
-        }) = copies.first()
-        else {
-            return Err("expected a copy creation".into());
-        };
-        let mut entrants = Vec::new();
-        for event in copies {
-            let ProposedEvent::CreateTokens {
-                controller,
-                source,
-                count: n,
-                spec: copy,
-                tapped: tap,
-                attacking,
-            } = event
-            else {
-                return Err("mixed token copy batch".into());
-            };
-            if *controller != entry.controller
-                || *source != source_id
-                || n != count
-                || copy != spec
-                || tap != tapped
-            {
-                return Err("unbound token copy event".into());
-            }
-            entrants.push((*controller, *attacking));
-        }
-        let proposed = Quantity::from(i64::from(*count));
-        if cause != txn.instruction_cause(frame, block)?
-            || !node.any_verb(&mut |verb| {
-                let Verb::CreateTokens {
-                    controller,
-                    count: amount,
-                    tapped: recipe_tapped,
-                    token:
-                        TokenSpec::Copy {
-                            original: reference,
-                            exceptions: recipe_exceptions,
-                        },
-                    attacking,
-                    ..
-                } = verb
-                else {
-                    return false;
-                };
-                txn.step_token_count(performing, amount)
-                    .is_ok_and(|value| value == proposed)
-                    && recipe_tapped == tapped
-                    && recipe_exceptions == exceptions
-                    && (*reference != Ref::Source
-                        || txn.source_facts(entry).is_ok_and(|f| f.object == *original))
-                    && match txn
-                        .member_entry_attacks(performing, (controller, amount, attacking.as_ref()))
-                    {
-                        Ok(Some(expected)) => expected == entrants,
-                        Ok(None) => {
-                            entrants.len() == 1
-                                && txn
-                                    .step_entry_attack(performing, attacking.as_ref())
-                                    .is_ok_and(|a| a == entrants[0].1)
-                        }
-                        Err(_) => false,
-                    }
-            })
-        {
-            return Err("copy creation requires a token copy recipe".into());
-        }
-    }
-
-    // CR 508.4, 506.3: recipe entrants attack exactly as the step creating
-    // them determines; a player action's members each give their own
-    // creations, compared as an exact multiset (CR 608.2c). A specified
-    // defender that is gone is the entry gate's to refuse, the same on
-    // every path.
-    let entrants: Vec<_> = events
+    if events
         .iter()
-        .filter_map(|event| match event {
-            ProposedEvent::CreateTokens {
-                controller,
-                spec: TokenCreationSpec::Recipe { .. },
-                attacking,
-                ..
-            } => Some((*controller, *attacking)),
-            _ => None,
-        })
-        .collect();
-    if !entrants.is_empty() {
-        let matches = match cause {
-            BatchCause::Instruction { .. } => {
-                let (node, _) = txn.resolving_node(txn.kernel_root()?)?;
-                let mut specified = false;
-                node.any_verb(&mut |verb| match verb {
-                    mtg_contracts::kir::Verb::CreateTokens {
-                        controller,
-                        count,
-                        token: mtg_contracts::kir::TokenSpec::Recipe(_),
-                        attacking: step,
-                        ..
-                    } => {
-                        specified |= step.is_some();
-                        match txn
-                            .member_entry_attacks(performing, (controller, count, step.as_ref()))
-                        {
-                            Ok(Some(mut expected)) => {
-                                entrants.len() == expected.len()
-                                    && entrants.iter().all(|entrant| {
-                                        expected
-                                            .iter()
-                                            .position(|made| made == entrant)
-                                            .map(|at| expected.swap_remove(at))
-                                            .is_some()
-                                    })
-                            }
-                            Ok(None) => txn
-                                .step_entry_attack(performing, step.as_ref())
-                                .is_ok_and(|a| entrants.iter().all(|(_, attack)| *attack == a)),
-                            Err(_) => false,
-                        }
-                    }
-                    _ => false,
-                }) || (!specified && entrants.iter().all(|(_, attack)| attack.is_none()))
-            }
-            _ => entrants.iter().all(|(_, attack)| attack.is_none()),
-        };
-        if !matches {
-            return Err("token entry attack differs from its step".into());
-        }
+        .any(|e| matches!(e, ProposedEvent::CreateTokens { .. }))
+    {
+        txn.validate_token_group(
+            performing.ok_or("creation outside a resolving step")?,
+            &cause,
+            &group,
+        )?;
     }
 
     let placing = matches!(&txn.state.rules.frame, Frame::CounterPlacement { transaction } if transaction.cause == cause);
@@ -1453,7 +1303,7 @@ fn apply_group(
                 before,
                 out,
                 authority,
-                (&before_event, None),
+                (&before_event, None, None),
             )?;
             txn.publish_actuals(
                 &before_event,
@@ -1483,19 +1333,27 @@ fn apply_group(
             let offset = out.len();
             let mut facts = vec![];
             let mut orders = BTreeMap::new();
+            // CR 614.5, 614.16: settle the complete list before allocating
+            // identities, even if multiple parts have the same creator.
+            let mut creations = if matches!(
+                occurrences.first(),
+                Some(ProposedEvent::CreateTokens { .. })
+            ) {
+                let quantities =
+                    txn.defer_replacement(replacement::token_quantities(&common, occurrences))?;
+                let requested = quantities.iter().fold(0u32, |sum, row| {
+                    sum.saturating_add(row.amount.to_u32().unwrap_or(u32::MAX))
+                });
+                txn.check_token_capacity(requested)?;
+                quantities.into_iter()
+            } else {
+                Vec::new().into_iter()
+            };
             for (index, event) in occurrences.iter().enumerate() {
                 let before = common.facts(&[event], authority)?;
-                // CR 111.1, 608.2f: a copy wave has one chooser. Validate it
-                // in the staged leaf pass below against the common pre-state.
-                // Independent trial forks would reuse the first entrant's ID
-                // for every member's choice, before replacement counts settle.
-                if matches!(
-                    event,
-                    ProposedEvent::CreateTokens {
-                        spec: TokenCreationSpec::Copy { .. },
-                        ..
-                    }
-                ) {
+                // CR 111.1, 608.2f: stage creations once below. Independent
+                // forks would reuse the first ID for every entry choice.
+                if matches!(event, ProposedEvent::CreateTokens { .. }) {
                     facts.push(before);
                     continue;
                 }
@@ -1539,7 +1397,7 @@ fn apply_group(
                     before,
                     out,
                     authority,
-                    (&common, Some(&common)),
+                    (&common, Some(&common), creations.next()),
                 )?;
                 path.pop();
             }
@@ -1574,7 +1432,11 @@ fn apply_leaf(
     before: PreEventFacts,
     out: &mut Vec<OccurrenceResult>,
     authority: BatchAuthority<'_>,
-    (prior, common): (&RulesTxn, Option<&RulesTxn>),
+    (prior, common, creation): (
+        &RulesTxn,
+        Option<&RulesTxn>,
+        Option<replacement::QuantityApplication>,
+    ),
 ) -> Result<(), String> {
     // A procedure outside a batch (setup) records no lineage.
     txn.quantity_log.clear();
@@ -1658,7 +1520,30 @@ fn apply_leaf(
     } else {
         None
     };
-    let replaced = if producer.is_some()
+    let replaced = if let ProposedEvent::CreateTokens {
+        controller,
+        source,
+        spec,
+        tapped,
+        attacking,
+        ..
+    } = proposed
+    {
+        let placed = creation.ok_or("missing token group settlement")?;
+        let count = placed
+            .amount
+            .to_u32()
+            .ok_or("token quantity out of range")?;
+        txn.record_quantity(placed);
+        Some(ProposedEvent::CreateTokens {
+            controller: *controller,
+            source: *source,
+            count,
+            spec: spec.clone(),
+            tapped: *tapped,
+            attacking: *attacking,
+        })
+    } else if producer.is_some()
         && let ProposedEvent::AddMana {
             player,
             source,

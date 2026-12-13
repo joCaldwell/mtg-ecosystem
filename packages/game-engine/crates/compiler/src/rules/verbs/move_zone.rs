@@ -432,7 +432,7 @@ pub(super) fn chosen(
         count,
         up_to,
         random,
-    }) = chosen_cards(what)?
+    }) = chosen_cards(what, &Owner::Your)?
     else {
         return Ok(None);
     };
@@ -582,12 +582,15 @@ mod tests {
                 "operand:chosen_cards:count",
             ),
         ] {
-            assert_eq!(chosen_cards(&what).unwrap_err().reason, code);
+            assert_eq!(chosen_cards(&what, &Owner::Your).unwrap_err().reason, code);
         }
-        let chosen = chosen_cards(&card(
-            json!({"zone": "hand", "owner": "your"}),
-            json!({"upTo": true, "count": {"amount": "fixed", "value": 2}}),
-        ))
+        let chosen = chosen_cards(
+            &card(
+                json!({"zone": "hand", "owner": "your"}),
+                json!({"upTo": true, "count": {"amount": "fixed", "value": 2}}),
+            ),
+            &Owner::Your,
+        )
         .unwrap()
         .unwrap();
         assert_eq!(

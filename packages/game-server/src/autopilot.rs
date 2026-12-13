@@ -15,7 +15,7 @@ use crate::protocol::{
 use mtg_contracts::Color;
 use mtg_core::mana_advice::{PaymentAdvice, payment_advice};
 use mtg_core::{
-    Action, Answer, Candidate, Decision, DecisionToken, GrantedAbilityId, ObjectHandle,
+    Action, Answer, Candidate, Decision, DecisionToken, GrantedAbilityId, ManaPool, ObjectHandle,
     Observation, PayAnswer, PayStep, PermittedView, PlayerId, Reason, Shape, StackHandle, TurnStep,
     Viewer, VisibleEntityTarget, VisibleStackEntry, VisibleTriggerAbility,
 };
@@ -47,6 +47,9 @@ pub struct Paying {
     /// Each step with the mana and reversibility its option showed when
     /// the run began, if offered then: a changed option hands back.
     plan: VecDeque<(PlannedMana, Option<Shown>)>,
+    /// The pool when the run began: the run spends the mana it produced
+    /// first and keeps this floating where it can.
+    kept: ManaPool,
 }
 impl Paying {
     pub fn new(stack: StackHandle, plan: Vec<PlannedMana>, observation: &Observation) -> Self {
@@ -57,11 +60,19 @@ impl Paying {
                 (step, shown)
             })
             .collect();
+        let kept = match decision.map(|decision| &decision.shape) {
+            Some(Shape::Pay { pool, .. }) => pool.clone(),
+            _ => ManaPool {
+                unrestricted: Default::default(),
+                restricted: vec![],
+            },
+        };
         Self {
             stack,
             casting: None,
             spent: false,
             plan,
+            kept,
         }
     }
 }
@@ -259,10 +270,11 @@ fn logged(observation: &Observation, why: PilotWhy) -> PilotPass {
     }
 }
 
-/// The decision this payment needs next: once the pool covers the cost
-/// at hand (the payment's or a planned source's own), finish and spend it;
-/// otherwise activate the next planned source with its chosen option and
-/// output. A cast or activation ends once its entry is on the stack; any
+/// The decision this payment needs next: once the mana the run produced
+/// covers the cost at hand (the whole pool, for a planned source's own
+/// cost or once the plan is done), finish and spend it, the run's mana
+/// first; otherwise activate the next planned source with its chosen
+/// option and output. A cast or activation ends once its entry is on the stack; any
 /// payment ends once it has spent, or when the plan no longer matches.
 fn pay(
     paying: &mut Paying,
@@ -284,22 +296,46 @@ fn pay(
     let Shape::Pay { cost, pool, step } = &decision.shape else {
         return None;
     };
-    if let Some(spend) = pool.spend(cost) {
-        let pay = match step {
-            PayStep::Produce { .. } => PayAnswer::Finish {
-                undo_on_failure: true,
-            },
-            PayStep::Spend { .. } => {
-                paying.spent = source.is_none();
-                spend
-            }
-        };
-        return Some(Answer::Pay { pay });
-    }
-    let PayStep::Produce { sources, .. } = step else {
-        return None;
+    // A mana ability's own cost (`source`) is paid the plain way; the
+    // entry's cost spends the run's mana before what floated at its start.
+    let covered = match source {
+        None => pool.since(&paying.kept).spend(cost).is_some(),
+        Some(_) => pool.spend(cost).is_some(),
     };
-    let (next, expected) = paying.plan.pop_front()?;
+    let finish = PayAnswer::Finish {
+        undo_on_failure: true,
+    };
+    let sources = match step {
+        PayStep::Spend { forced } => {
+            let spend = match (forced, source) {
+                (Some(forced), _) => forced.clone(),
+                (None, None) => pool.spend_keeping(cost, &paying.kept)?,
+                (None, Some(_)) => pool.spend(cost)?,
+            };
+            paying.spent = source.is_none();
+            // A source's own cost may take floating mana: what is left of
+            // it is all the run still keeps.
+            let (unrestricted, restricted) = match &spend {
+                PayAnswer::Spend { unrestricted } => (unrestricted.clone(), vec![]),
+                PayAnswer::SpendRestricted {
+                    unrestricted,
+                    restricted,
+                } => (unrestricted.clone(), restricted.clone()),
+                _ => Default::default(),
+            };
+            let spent = ManaPool {
+                unrestricted,
+                restricted,
+            };
+            paying.kept = paying.kept.since(&spent);
+            return Some(Answer::Pay { pay: spend });
+        }
+        PayStep::Produce { .. } if covered => return Some(Answer::Pay { pay: finish }),
+        PayStep::Produce { sources, .. } => sources,
+    };
+    let Some((next, expected)) = paying.plan.pop_front() else {
+        return pool.spend(cost).map(|_| Answer::Pay { pay: finish });
+    };
     let now = shown(decision, &next)?;
     if expected.is_some_and(|expected| expected != now) {
         return None;
