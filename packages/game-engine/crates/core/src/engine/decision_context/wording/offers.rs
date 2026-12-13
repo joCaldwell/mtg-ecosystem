@@ -265,6 +265,8 @@ pub(super) fn replacement(frame: &Frame) -> (&'static str, &'static str) {
             "Choose",
         ),
         Some(EntryCopy { .. }) => ("Choose what to copy", "Copy"),
+        // CR 616.1: regeneration or a shield counter replaces the destroy.
+        Some(Destroy { .. }) => ("Which effect replaces the destroy?", "Apply"),
         _ => ("Which effect applies first?", "Apply"),
     }
 }

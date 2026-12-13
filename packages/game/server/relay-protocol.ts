@@ -30,8 +30,8 @@ export const RELAY_LIMITS = {
 /** WebSocket close codes in the private 4000–4999 range (RFC 6455 §7.4.2). */
 /** `restart`: the owner asked the server to restart; it reconnects at once. */
 export const CLOSE = { protocol: 4400, revoked: 4401, replaced: 4409, limit: 4429, restart: 4503 } as const;
-export type RelayOperation = "admit" | "ensure" | "status" | "stop" | "proxy" | "bootstrap" | "open";
-export const OPERATIONS: readonly RelayOperation[] = ["admit", "ensure", "status", "stop", "proxy", "bootstrap", "open"];
+export type RelayOperation = "admit" | "ensure" | "claim" | "status" | "stop" | "proxy" | "bootstrap" | "open";
+export const OPERATIONS: readonly RelayOperation[] = ["admit", "ensure", "claim", "status", "stop", "proxy", "bootstrap", "open"];
 
 export interface Hello {
   type: "hello";

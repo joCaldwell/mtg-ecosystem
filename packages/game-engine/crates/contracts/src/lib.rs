@@ -610,6 +610,10 @@ pub enum Capability {
     KeywordCountersV1,
     /// CR 122.1d: stun counters replace untapping.
     StunCountersV1,
+    /// CR 122.1c: shield counters replace a destroy and prevent damage.
+    ShieldCountersV1,
+    /// CR 122.1h: finality counters exile instead of a graveyard.
+    FinalityCountersV1,
     SagaV1,
     /// CR 122.1: counters without rules meaning, read by their cards.
     NamedCountersV1,

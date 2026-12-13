@@ -1,54 +1,134 @@
-import type { GameBrowserHost, GameOpening } from "@multiverse/game/browser-host";
-import { useCallback, type ComponentType, type ReactNode } from "react";
-import { api, ApiError } from "../api/client.ts";
+import type { GameBrowserHost, GameOpening, StartingLaunch, StashedLaunch } from "@multiverse/game/browser-host";
+import { useCallback, useSyncExternalStore, type ComponentType, type ReactNode } from "react";
+import { api, ApiError, type GameRecord, type SeatChoice } from "../api/client.ts";
 import { useQuery } from "../api/useQuery.ts";
+import { PHONE_QUERY } from "./breakpoints.ts";
 import { href, navigate } from "./routes.ts";
 import { cancelDeckImagePrefetch, pauseDeckImagePrefetch } from "./deck-image-cache.ts";
 import { Button, ButtonLink, ConfirmDialog, ErrorLine, ErrorPanel, Loading, useToast } from "../ui/index.ts";
 
-/** Ephemeral in-memory handoff for one launch/resume opening bundle (never URL,
+/** Ephemeral in-memory handoff for one launch/resume bundle (never URL,
  * history.state, Web Storage, or logs; docs/game-client.md). */
-let pendingOpening: { gameId: string; opening: GameOpening; timer: ReturnType<typeof setTimeout> } | null = null;
-export function clearPendingOpenings(): void {
-  if (pendingOpening) { clearTimeout(pendingOpening.timer); pendingOpening = null; }
+let pendingLaunch: { gameId: string; launch: StashedLaunch; timer: ReturnType<typeof setTimeout> } | null = null;
+let sessionGen = 0;
+export function clearPendingLaunches(): void {
+  if (pendingLaunch) { clearTimeout(pendingLaunch.timer); pendingLaunch = null; }
 }
-function stashOpening(gameId: string, opening: GameOpening): void {
-  clearPendingOpenings();
-  const timer = setTimeout(clearPendingOpenings, 60_000);
-  pendingOpening = { gameId, opening, timer };
+export function clearSessionGameState(): void {
+  sessionGen++;
+  clearPendingLaunches();
+  cancelStartingLaunch();
 }
-function takeOpening(gameId: string): GameOpening | undefined {
-  if (!pendingOpening || pendingOpening.gameId !== gameId) return undefined;
-  const { opening } = pendingOpening;
-  clearPendingOpenings();
-  return opening;
+function stashLaunch(gameId: string, launch: StashedLaunch): void {
+  clearPendingLaunches();
+  const timer = setTimeout(clearPendingLaunches, 60_000);
+  pendingLaunch = { gameId, launch, timer };
+}
+function takeLaunch(gameId: string): StashedLaunch | undefined {
+  if (!pendingLaunch || pendingLaunch.gameId !== gameId) return undefined;
+  const { launch } = pendingLaunch;
+  clearPendingLaunches();
+  return launch;
+}
+
+// Saved-games refresh signal when a background or conflicted launch resolves.
+let savedGamesVersion = 0;
+const savedGamesListeners = new Set<() => void>();
+function bumpSavedGames(): void {
+  savedGamesVersion++;
+  for (const listener of savedGamesListeners) listener();
+}
+function subscribeSavedGames(listener: () => void): () => void {
+  savedGamesListeners.add(listener);
+  return () => { savedGamesListeners.delete(listener); };
+}
+
+// Ephemeral in-memory starting-launch state so clicking Start immediately shows
+// the fixed-layout table shell while `POST /api/games` runs.
+let startingLaunch: StartingLaunch | null = null;
+let markStartingCancelled: (() => void) | null = null;
+let startingSeq = 0;
+const startingListeners = new Set<() => void>();
+function setStartingLaunch(next: StartingLaunch | null): void {
+  startingLaunch = next;
+  for (const listener of startingListeners) listener();
+}
+function subscribeStartingLaunch(listener: () => void): () => void {
+  startingListeners.add(listener);
+  return () => { startingListeners.delete(listener); };
+}
+export function useStartingLaunch(): StartingLaunch | null {
+  return useSyncExternalStore(subscribeStartingLaunch, () => startingLaunch, () => null);
+}
+export function cancelStartingLaunch(): void {
+  markStartingCancelled?.();
+  markStartingCancelled = null;
+  if (startingLaunch) setStartingLaunch(null);
+}
+export function finishStartingLaunchOnConflict(): void {
+  markStartingCancelled = null;
+  setStartingLaunch(null);
+  bumpSavedGames();
 }
 
 // Resolve the lazy LiveGamePage module before changing route so React commits
 // the live table synchronously instead of triggering Suspense's 300 ms fallback
 // throttle on a chunk that is already cached or prefetched.
-type LiveGameComponent = ComponentType<{ gameId: string }>;
-let liveGamePage: LiveGameComponent | null = null;
-let liveGameLoader: (() => Promise<{ LiveGamePage: LiveGameComponent }>) | null = null;
-let liveGamePreload: Promise<LiveGameComponent | null> | null = null;
-export function registerLiveGameLoader(loader: () => Promise<{ LiveGamePage: LiveGameComponent }>): void {
+export interface LiveGameModule {
+  LiveGamePage: ComponentType<{ gameId: string }>;
+  LiveGameStarting: ComponentType<{ launch: StartingLaunch }>;
+}
+let liveGameModule: LiveGameModule | null = null;
+let liveGameLoader: (() => Promise<LiveGameModule>) | null = null;
+let liveGamePreload: Promise<LiveGameModule | null> | null = null;
+export function registerLiveGameLoader(loader: () => Promise<LiveGameModule>): void {
   liveGameLoader = loader;
 }
-export function loadedLiveGamePage(): LiveGameComponent | null { return liveGamePage; }
-export function markLiveGamePage(page: LiveGameComponent): void { liveGamePage = page; }
-/** Fetch and resolve the lazy LiveGamePage chunk ahead of navigation (e.g. while
+export function loadedLiveGameModule(): LiveGameModule | null { return liveGameModule; }
+export function markLiveGameModule(mod: LiveGameModule): void { liveGameModule = mod; }
+/** Fetch and resolve the lazy live-game chunk ahead of navigation (e.g. while
  * the start screen is idle) so clicking Start never waits for chunk download or
  * evaluation, nor trips React Suspense's fallback throttle. */
-export function preloadLiveGamePage(): Promise<LiveGameComponent | null> {
-  if (liveGamePage) return Promise.resolve(liveGamePage);
+export function preloadLiveGameModule(): Promise<LiveGameModule | null> {
+  if (liveGameModule) return Promise.resolve(liveGameModule);
   if (!liveGameLoader) return Promise.resolve(null);
   if (!liveGamePreload) {
     liveGamePreload = liveGameLoader().then(
-      m => { liveGamePage = m.LiveGamePage; return liveGamePage; },
+      mod => { liveGameModule = mod; return mod; },
       () => { liveGamePreload = null; return null; },
     );
   }
   return liveGamePreload;
+}
+
+async function launchGameWithPause(seats: SeatChoice[], requestId: string, server?: string) {
+  const release = pauseDeckImagePrefetch();
+  try {
+    const result = await api.launchGame(seats, requestId, server);
+    if (result.admission.state === "supported" && result.admission.launch_ready && result.game?.state === "active") cancelDeckImagePrefetch();
+    return result;
+  } finally {
+    release();
+  }
+}
+
+function beginLaunch(seats: SeatChoice[], requestId: string, server?: string): boolean {
+  if (typeof matchMedia === "function" && matchMedia(PHONE_QUERY).matches) return false;
+  markStartingCancelled?.();
+  const id = ++startingSeq;
+  const gen = sessionGen;
+  let cancelled = false;
+  markStartingCancelled = () => { cancelled = true; };
+  void preloadLiveGameModule();
+  const promise = launchGameWithPause(seats, requestId, server);
+  // If the user leaves the starting shell before launch completes, refresh
+  // Saved games once the server settles so any created open game surfaces.
+  void promise.then(
+    result => { if (cancelled && gen === sessionGen && result.game) bumpSavedGames(); },
+    () => {},
+  );
+  setStartingLaunch({ id, seats, server, requestId, promise });
+  return true;
 }
 
 function useErrorToast(durationMs?: number) {
@@ -61,16 +141,7 @@ function useErrorToast(durationMs?: number) {
 export const gameBrowserHost: GameBrowserHost = {
   api: {
     ...api,
-    launchGame: async (seats, requestId, server) => {
-      const release = pauseDeckImagePrefetch();
-      try {
-        const result = await api.launchGame(seats, requestId, server);
-        if (result.admission.state === "supported" && result.admission.launch_ready && result.game?.state === "active") cancelDeckImagePrefetch();
-        return result;
-      } finally {
-        release();
-      }
-    },
+    launchGame: launchGameWithPause,
     resumeGame: async id => {
       const release = pauseDeckImagePrefetch();
       try {
@@ -88,17 +159,27 @@ export const gameBrowserHost: GameBrowserHost = {
   // Signed-in token art by creator (deck-builder `deck/tokens.ts`).
   tokenPrintings: "/api/token-printings",
   gameHref: gameId => href({ page: "live-game", gameId }),
-  navigateGame: (gameId, opening) => {
+  beginLaunch,
+  navigateGame: (gameId: string, opening?: GameOpening, game?: GameRecord) => {
     cancelDeckImagePrefetch();
-    if (opening) stashOpening(gameId, opening); else clearPendingOpenings();
-    if (!liveGamePage && liveGameLoader) {
-      void preloadLiveGamePage().finally(() => navigate({ page: "live-game", gameId }));
+    if (opening || game) stashLaunch(gameId, { ...(opening ? { opening } : {}), ...(game ? { game } : {}) });
+    else clearPendingLaunches();
+    markStartingCancelled = null;
+    // Leave `startingLaunch` intact until the route commit leaves `/play`
+    // (SignedIn clears it in its route effect), so useSyncExternalStore never
+    // commits an intermediate `/play` render that remounts PlayPage.
+    const go = () => navigate({ page: "live-game", gameId });
+    if (!liveGameModule && liveGameLoader) {
+      void preloadLiveGameModule().finally(go);
       return;
     }
-    navigate({ page: "live-game", gameId });
+    go();
   },
-  takeOpening,
+  takeLaunch,
   navigateBack: () => navigate({ page: "play" }),
-  useSavedGames: () => useQuery(() => api.listGames(), []),
+  useSavedGames: () => {
+    const version = useSyncExternalStore(subscribeSavedGames, () => savedGamesVersion, () => 0);
+    return useQuery(() => api.listGames(), [version]);
+  },
   ui: { Button, ButtonLink, ErrorLine, ErrorPanel, useErrorToast, Loading, ConfirmDialog },
 };
