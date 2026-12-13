@@ -27,7 +27,7 @@ export interface ServerBuildIdentity extends ProductSessionIdentity {
 // `browser-checks/self-hosted-witness.ts --server <unpacked download>`
 // (docs/self-hosted-server.md).
 const approvedServerBuilds: readonly ServerBuildIdentity[] = [
-  // Build 19ceeb75ac39 (release 1797197878), archive sha256 bd6224c30ad440bb589b4101794d5e2ecb0a46eccd4d3a419a405d8834d352a5.
+  // Build 67f3ed56941c (release 1797199567), archive sha256 87adabfa5b8789f403e8c5ade6982c8f5f5e15d3c1b79297344586dedf5dc4b3.
   {
     profile: "commander-dynamic",
     catalog_sha256: "09a7993ee1430ad1c48a90ebf6a52d2287e2b15dbe53bc018bdc53bcbcc2a505",
