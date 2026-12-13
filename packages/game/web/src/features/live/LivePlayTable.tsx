@@ -1124,8 +1124,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       // One off-stack activation per answer. Finish sees only committed
       // mana, so Redeclare never sends a staged source, even on a full pip.
       const staged = manual[0];
-      // Keep the same slots even after the last source taps. Space only
-      // activates a staged source and never abandons a declaration.
+      // Keep the same slots even after the last source taps. Space can
+      // advance to spending, but never abandon a declaration.
       const commits: RowAction[] = [
         { id: 'undo', label: 'Undo', disabled: !undo, onSelect: () => undo?.() },
         { id: 'finish', label: production.finish, disabled: !production.exit && !!staged,
@@ -1134,6 +1134,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
           onSelect: () => { if (staged) activate(staged.plan); } },
       ];
       return { ...words, options: [], commits, busy: !ready, primary: 'activate',
+        ...(!production.exit && { keyed: ['finish'], space: staged ? 'activate' : 'finish' }),
         name: staged?.effect || words.name, about: payLine(shape.cost, shape.pool),
         content: <PaymentCost shape={shape} paid={paid} committed={committed} projected={projected} /> };
     }
