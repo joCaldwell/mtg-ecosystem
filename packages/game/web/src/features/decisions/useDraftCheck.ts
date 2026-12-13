@@ -3,8 +3,8 @@ import { bindingKey, type DecisionBinding } from '../../decisions/controls.ts';
 import type { CheckDraft, CombatDraft, DraftCheckResponse } from '../../session/controller.ts';
 
 /** Keep the last verdict visible while editing. Only an exact match can enable Confirm.
- * A refused check (a stale binding) settles with no verdict until the next
- * binding; only a failed one offers a retry. */
+ * A check answered with no verdict (a stale binding, a run no longer current)
+ * settles so until the binding or draft changes; only a failed one offers a retry. */
 export function useDraftCheck(check: CheckDraft | undefined, binding: DecisionBinding | null, draft: CombatDraft | null) {
   const [attempt, retry] = useState(0);
   const [read, setRead] = useState<{ decision: string; key: string; result: DraftCheckResponse | null; failed?: boolean } | null>(null);
