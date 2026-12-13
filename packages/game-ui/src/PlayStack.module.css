@@ -126,15 +126,44 @@
 .orderRow[data-dragging] { z-index: 1; cursor: grabbing; background: var(--game-raised); box-shadow: 0 .375rem 1rem rgb(0 0 0 / .5); }
 
 /* Target arrows over the whole table: 2px in the controller's colour over a
-   5px dark halo, dashed to a gone target. */
-.arrows { position: absolute; inset: 0; z-index: 25; inline-size: 100%; block-size: 100%; overflow: visible; pointer-events: none; animation: fade 160ms ease-out; }
+   5px dark halo, ending in a haloed head; dashed to a gone or illegal target.
+   A solid line draws in from the stack, then its head, ring and tag settle. */
+.arrows { position: absolute; inset: 0; z-index: 25; pointer-events: none; }
+.arrows > svg { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; overflow: visible; }
 .arrows path, .arrows rect { fill: none; stroke-linecap: round; stroke-linejoin: round; }
 .halo { stroke: rgb(0 0 0 / .7); stroke-width: 5px; }
 .line, .ring { stroke: var(--game-seat); stroke-width: 2px; }
-.end { fill: var(--game-seat); stroke: rgb(0 0 0 / .7); stroke-width: 1.5px; }
+.arrows .head { fill: var(--game-seat); stroke: rgb(0 0 0 / .7); stroke-width: 1.5px; paint-order: stroke; }
 [data-gone] > .line, [data-illegal] > .line, [data-illegal] > .ring { stroke-dasharray: 5 4; }
+.draw[pathLength] { stroke-dasharray: 1; animation: draw 260ms cubic-bezier(.2, .7, .3, 1) backwards; }
+.settle { animation: fade 160ms 200ms ease-out backwards; }
+@keyframes draw { from { stroke-dashoffset: 1; } }
 @keyframes fade { from { opacity: 0; } }
+/* A card on a board not shown: its name on a tag hung under its seat's chip,
+   a card glyph first so it never reads as the player. */
+.cardTag {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: .3125rem;
+  max-inline-size: 13rem;
+  block-size: 18px;
+  padding-inline: .375rem .5rem;
+  transform: translate(-100%, -50%);
+  border: 1px solid var(--game-seat);
+  border-radius: 6px;
+  background: rgb(14 14 14 / .94);
+  box-shadow: 0 0 0 2px rgb(0 0 0 / .45);
+  color: var(--game-text);
+  font-size: var(--game-text-small);
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+}
+.cardTag::before { content: ''; flex: none; inline-size: 7px; block-size: 10px; border: 1.5px solid var(--game-seat); border-radius: 2px; }
+.cardTag > span { overflow: hidden; text-overflow: ellipsis; }
+.cardTag[data-illegal] { border-style: dashed; }
 @media (prefers-reduced-motion: reduce) {
-  .arrows, .tag, .pass[data-holding], .pass[data-hosted][data-passed] { animation: none; }
+  .draw[pathLength], .settle, .tag, .pass[data-holding], .pass[data-hosted][data-passed] { animation: none; }
   .pass::after { transition: none; }
 }

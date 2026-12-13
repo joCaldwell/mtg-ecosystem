@@ -185,11 +185,7 @@ pub(crate) fn triggered_effects(
     {
         return Err(trigger_field("mana-production", "immediate-body"));
     }
-    if let Some(instruction) =
-        source_dies_nonland_destroy::instruction(condition, effects, intervening, block_id)
-    {
-        program.instructions.push(instruction);
-    } else if *condition.pattern() == EventPattern::self_enters()
+    if *condition.pattern() == EventPattern::self_enters()
         && intervening == Some(&kir::HistoryQuery::own_cast().compare(kir::Cmp::AtLeast, 1.into()))
         && let [
             ast::Sentence {

@@ -42,6 +42,7 @@ fn viewer_decision(txn: &RulesTxn, viewer: PlayerId) -> Result<Option<Decision<V
     let Some(decision) = txn.decision_for(viewer)? else {
         return Ok(None);
     };
+    let mana_hint = super::hints::mana_hint(txn, &decision);
     let reason = txn.viewer_reason(viewer, decision.reason)?;
     let candidates = decision
         .candidates
@@ -55,6 +56,7 @@ fn viewer_decision(txn: &RulesTxn, viewer: PlayerId) -> Result<Option<Decision<V
         candidates,
         shape: decision.shape,
         cancel: decision.cancel,
+        mana_hint,
     }))
 }
 fn viewer_reason(
@@ -70,6 +72,7 @@ fn viewer_reason(
     };
     Ok(match reason {
         Reason::Priority => Reason::Priority,
+        Reason::Divide => Reason::Divide,
         Reason::Targets { specs } => Reason::Targets { specs },
         Reason::Mana { source } => Reason::Mana {
             source: current(source)?,

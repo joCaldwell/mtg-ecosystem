@@ -1,0 +1,97 @@
+//! Viewer-only hints. An announcement is still legal before its payment
+//! is known (CR 601.2). An unknown source or quote leaves the card alone.
+use super::*;
+
+// An upper bound: a flexible source counts toward every colour it offers.
+// Overlap (including a creature also making mana) can only hide a hint.
+fn short(
+    txn: &RulesTxn,
+    player: PlayerId,
+    def: &Definition,
+    cost: &ManaCost,
+    (total, mut colors): (usize, [usize; 6]),
+) -> Option<bool> {
+    let taps = payments::tap_candidates_for(txn, player, def).ok()?;
+    for (_, choices) in &taps {
+        for color in choices {
+            colors[*color as usize] = colors[*color as usize].saturating_add(1);
+        }
+    }
+    let grave = if def.delve {
+        txn.state
+            .rules
+            .objects
+            .values()
+            .filter(|o| o.zone == (Zone::Graveyard { owner: player }))
+            .count()
+    } else {
+        0
+    };
+    let generic = cost.generic.to_usize()?.saturating_sub(grave);
+    Some(
+        generic.saturating_add(cost.colored.len()) > total.saturating_add(taps.len())
+            || cost.colored.iter().any(|c| {
+                let n = &mut colors[*c as usize];
+                if *n == 0 {
+                    return true;
+                }
+                *n -= 1;
+                false
+            }),
+    )
+}
+
+pub(super) fn mana_hint(txn: &RulesTxn, d: &Decision<Rules>) -> Option<ManaHint> {
+    let player = d.player;
+    let spell = match (&d.reason, &txn.state.rules.frame) {
+        (Reason::Mana { source: None }, Frame::Mana { cast }) if cast.origin.is_spell() => {
+            let entry = txn.top().ok()?;
+            let def = txn.stack_definition(entry).ok()?;
+            if txn.delve_decision(cast).ok()?.is_some() {
+                return Some(ManaHint::Delve);
+            }
+            if txn.tap_payment_decision(cast).ok()?.is_some() {
+                return Some(if def.convoke {
+                    ManaHint::Convoke
+                } else {
+                    ManaHint::Improvise
+                });
+            }
+            Some((def, &entry.total_cost))
+        }
+        (Reason::Priority, _) => None,
+        _ => return None,
+    };
+    let mana = chosen_cost::mana_ceiling(txn, player)?;
+    if let Some((def, cost)) = spell {
+        return short(txn, player, def, cost, mana)?.then_some(ManaHint::Insufficient);
+    }
+    let candidates: Vec<_> = d
+        .candidates
+        .iter()
+        .enumerate()
+        .filter_map(|(i, c)| {
+            let Candidate::Action {
+                action: Action::Cast { card },
+            } = c
+            else {
+                return None;
+            };
+            if txn.current(*card).ok()?.zone != (Zone::Hand { owner: player }) {
+                return None;
+            }
+            let def = txn.proposal_definition(*card, false).ok()?;
+            if !def.characteristics.hybrid_mana.is_empty()
+                || def.alternative_spell.is_some()
+                || def.alternative_cost.is_some()
+            {
+                return None;
+            }
+            let cost = txn
+                .quote_cast_cost(player, &txn.handle_for(player, *card).ok()?, None)
+                .ok()?;
+            short(txn, player, def, &cost, mana)?.then_some(i as u32)
+        })
+        .collect();
+    (!candidates.is_empty()).then_some(ManaHint::ShortCasts { candidates })
+}

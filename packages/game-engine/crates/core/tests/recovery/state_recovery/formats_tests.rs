@@ -1207,7 +1207,7 @@ fn spell_and_combat_games() -> (Vec<Game>, Game) {
     let mut cat = W.get().clone();
     let shock = r#"{"functioning_zone":"battlefield","effect":{"pay_life_or_enter_tapped":{"amount":"2"}}}"#;
     let cp_t = r#"[{"slot":0,"selection_id":"line:0:7","chooser":"controller","stage":"announcement","domain":"battlefield_permanent","filter":{"types":["land"],"non_types":[],"non_colors":[],"opponent":false}}]"#;
-    let cp_i = r#"[{"op":"kernel","source_block":0,"node":{"do":{"verb":"create_tokens","controller":{"player":"is","who":{"ref":"controller","role":"spell_controller"}},"count":{"amount":"fixed","value":"2"},"token":{"token":"copy","original":{"ref":"target","slot":0}}}}}]"#;
+    let cp_i = r#"[{"op":"kernel","source_block":0,"node":{"do":{"verb":"create_tokens","controller":{"player":"is","who":{"ref":"controller","role":"spell_controller"}},"parts":[{"count":{"amount":"fixed","value":"2"},"token":{"token":"copy","original":{"ref":"target","slot":0}}}]}}}]"#;
     patch_def(&mut cat, "Swamp", |l| l.static_abilities.push(j(shock)));
     patch_def(&mut cat, "Unsummon", |s| {
         let p = s.spell.as_mut().unwrap();

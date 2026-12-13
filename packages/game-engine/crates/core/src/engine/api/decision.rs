@@ -1,5 +1,6 @@
 //! The pending decision and the validation of a proposed answer.
 mod build;
+mod hints;
 pub(in crate::engine) use build::candidate_index;
 #[cfg(any(test, feature = "testkit"))]
 mod intent;
@@ -113,6 +114,7 @@ fn frame_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
         | Frame::PlayerTargets { .. }
         | Frame::EntityTargets { .. }
         | Frame::StackTargets { .. } => txn.target_decision()?,
+        Frame::Divide { .. } | Frame::TriggerDivide { .. } => txn.division_decision()?,
         Frame::ChooseModes { .. } => return txn.mode_decision(),
         Frame::AdditionalCosts { .. } => {
             let entry = txn.top()?;

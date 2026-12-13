@@ -356,6 +356,24 @@ pub enum PlayerCounterKind {
     Energy,
 }
 
+/// CR 111.1, 111.4: one quantity and its own token characteristics.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TokenPart {
+    pub count: Amount,
+    pub token: TokenSpec,
+}
+
+impl TokenPart {
+    /// CR 707.2, 707.9: only a sole copy has an original and copy exceptions.
+    pub fn sole_copy(parts: &[Self]) -> Option<&TokenSpec> {
+        match parts {
+            [part] if matches!(part.token, TokenSpec::Copy { .. }) => Some(&part.token),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "token", rename_all = "snake_case", deny_unknown_fields)]
 pub enum TokenSpec {
@@ -776,8 +794,9 @@ impl Verb {
                 target_slots(&reads).is_empty()
             }
             // CR 120.3, 608.2f: one damage event, hit `k` dealing the shared
-            // amount to slot `k`; an illegal member's hit has no recipient.
-            // One hit is the one-target form its own slot rules decide.
+            // amount, or slot `k`'s announced share (CR 601.2d), to slot
+            // `k`; an illegal member's hit has no recipient. One hit is the
+            // one-target form its own slot rules decide.
             Self::Damage {
                 source: Ref::Source,
                 hits,
@@ -787,14 +806,21 @@ impl Verb {
                     DamageTo::Ref { who: Ref::Source },
                     amount.clone(),
                 ));
+                let share = |slot| Amount::Var {
+                    of: Ref::DividedShare { slot },
+                };
+                let divided = *amount == share(0);
                 hits.len() == count
                     && target_slots(&reads).is_empty()
                     && (0..count as u32).zip(hits).all(|(slot, hit)| {
-                        hit.amount == *amount
-                            && hit.to
-                                == [DamageTo::Ref {
-                                    who: Ref::Target { slot },
-                                }]
+                        (if divided {
+                            hit.amount == share(slot)
+                        } else {
+                            hit.amount == *amount
+                        }) && hit.to
+                            == [DamageTo::Ref {
+                                who: Ref::Target { slot },
+                            }]
                     })
             }),
             _ => false,
@@ -1433,11 +1459,10 @@ pub enum Verb {
         counter: CounterKind,
         amount: Quantity,
     },
-    /// CR 111.
+    /// CR 111.1, 701.7a: one simultaneous creation, in printed order.
     CreateTokens {
         controller: PlayerExpr,
-        count: Amount,
-        token: TokenSpec,
+        parts: Vec<TokenPart>,
         /// CR 111.1, 614.1c: the tokens enter tapped.
         #[serde(default, skip_serializing_if = "is_false")]
         tapped: bool,

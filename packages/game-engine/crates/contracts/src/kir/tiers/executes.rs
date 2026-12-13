@@ -275,6 +275,52 @@ fn is_entry_effect_move(instruction: &Instruction) -> bool {
     )
 }
 
+/// CR 601.2d: a fixed total of at least one divided among the sole target
+/// occurrence of objects or any targets, its slots at most the total (each
+/// target receives at least one), each slot's share dealt by exactly one
+/// damage hit to that slot.
+fn validate_division(p: &SpellProgram, division: &kir::Division) -> Result<(), String> {
+    let total = match &division.total {
+        kir::Amount::Fixed { value } => value.to_u32().filter(|total| *total >= 1),
+        _ => None,
+    };
+    let Some(total) = total else {
+        return cell("division", "total");
+    };
+    let slots = p.targets.len();
+    if p.variable_target_count().is_some()
+        || slots == 0
+        || (slots > 1 && p.target_group() != Some(slots))
+        || slots as u32 > total
+        || p.minimum_target_count() > slots
+    {
+        return cell("division", "occurrence");
+    }
+    if !matches!(p.targets[0].route(), Some(Route::Entity | Route::Object)) {
+        return cell("division", "route");
+    }
+    let mut read = vec![0u32; slots];
+    for Instruction::Kernel { node, .. } in &p.instructions {
+        kir::visit_verbs(node, &mut |verb| {
+            if let kir::Verb::Damage { hits, .. } = verb {
+                for hit in hits {
+                    if let kir::Amount::Var {
+                        of: kir::Ref::DividedShare { slot },
+                    } = hit.amount
+                        && let Some(count) = read.get_mut(slot as usize)
+                    {
+                        *count += 1;
+                    }
+                }
+            }
+        });
+    }
+    if read.iter().any(|count| *count != 1) {
+        return cell("division", "shares");
+    }
+    Ok(())
+}
+
 /// One ordinary instruction program of any context.
 fn program(
     p: &SpellProgram,
@@ -372,6 +418,9 @@ fn validate_program(
     if matches!(p.variable_target_count(), Some(kir::VariableTargetCount::X)) && !announced_x {
         return cell("target", "variable_group_requires_announced_x");
     }
+    if let Some(division) = &p.division {
+        validate_division(p, division)?;
+    }
     validate_target_bindings(p, Some(context), modal, event)?;
     let env = kir::Env {
         linked_costs,
@@ -383,6 +432,7 @@ fn validate_program(
         targets: &p.targets,
         event,
         announced_x,
+        divided: p.division.is_some(),
         single_cost_object,
         exiles_graveyard_source,
         chosen_counter_removal,
@@ -778,9 +828,16 @@ fn validate_target_bindings(
                 )
             )
         };
+        // CR 120.3: damage dealt to several any-target members is one
+        // event over the legal members.
+        let any_target = p.targets[0].domain == TargetDomain::AnyDamageTarget;
         let whole = |node: &kir::Node| {
             (battlefield || graveyard) && (2..=7).contains(&count) && batch_group_node(node, count)
                 || placement(node)
+                || any_target
+                    && (2..=7).contains(&count)
+                    && matches!(node, kir::Node::Do(verb @ kir::Verb::Damage { .. })
+                        if verb.batches_targets(count))
         };
         let batch = targeted.split_last().is_some_and(|(_, before)| {
             before.iter().all(|node| keeps(node)) && targeted.iter().all(|node| whole(node))

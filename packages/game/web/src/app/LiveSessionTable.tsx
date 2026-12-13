@@ -59,7 +59,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   const [log, setLog] = useState<LiveLog | null>(null);
   useEffect(() => { if (coinScope) setLog((was) => observeLog(was, coinScope, snapshot.trail)); }, [snapshot.trail, coinScope]);
   const view = observation?.view;
-  const tokens = useTokenPrintings(tokenPrintings, view, requestFetch);
+  const tokens = useTokenPrintings(tokenPrintings, snapshot.trail, requestFetch);
   const logPanel = useMemo(() => view ? liveLogPanel(log?.scope === coinScope ? log : null, view, snapshot.metadata, images, tokens) : null,
     [log, coinScope, view, snapshot.metadata, images, tokens]);
   function dismissCoin(id: number) {
@@ -124,7 +124,8 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
     // Only a connection problem shows on a table: the brief re-verify after
     // each choice ('authenticating', 'pending') would blink on every move.
     over === null && TROUBLE.has(snapshot.connection) && <TableActionNote key="connection" className={styles.note}><b>{connectionLabel(snapshot)}</b></TableActionNote>,
-    commandMessage(snapshot.command, connected, true) !== null && <CommandStatus key="command" table command={snapshot.command} connected={connected} onRetry={onRetry} />,
+    // A refused choice shows on the table itself, in its bar's prompt.
+    snapshot.command.phase !== 'ready' && commandMessage(snapshot.command, connected, true) !== null && <CommandStatus key="command" table command={snapshot.command} connected={connected} onRetry={onRetry} />,
   ].filter(Boolean);
   const menuNote = <>
     {connectionLabel(snapshot)}

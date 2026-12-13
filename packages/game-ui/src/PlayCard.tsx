@@ -317,7 +317,7 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
     {children}
     {offerList && <span id={offersId} hidden>{offerList}</span>}
     <div className={styles.card} data-play-card="" data-play-id={card.id} data-selected={selected || undefined} data-text={showText || undefined}
-      data-candidate={candidate?.picked ? 'picked' : candidate && !candidate.quiet ? '' : undefined} data-suggested={suggest.length ? '' : undefined}
+      data-quiet={candidate?.quiet || undefined} data-candidate={candidate?.picked ? 'picked' : candidate && !candidate.quiet ? '' : undefined} data-suggested={suggest.length ? '' : undefined}
       data-counting={counting || undefined} data-lit={lit} data-current={card.current || undefined} ref={cardRef}
       {...drop.state} {...drop.handlers}
       role="button" tabIndex={0} aria-label={cardLabel(card, selected, ids.length, attacks, candidate, spent, suggest)}
@@ -357,10 +357,10 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
       {staged.map(({ id, output, locked, label }) => <button type="button" key={id} aria-label={label} title={label}
         onClick={() => play.adapter.choose?.(id)}>
         {locked && <PlayIcon name="lock" />}
-        {output!.map((color, i) => <PlayManaSymbol key={i} color={color} />)}
+        {output!.map((color, i) => <PlayManaSymbol key={i} symbol={color} />)}
       </button>)}
       {offers.some(o => o?.locked && o.suggest) && <PlayIcon name="lock" />}
-      {suggest.map((color, i) => <PlayManaSymbol key={i} color={color} />)}
+      {suggest.map((color, i) => <PlayManaSymbol key={i} symbol={color} />)}
     </span>}
     {/* What is attached, counted in the host's top-right corner. */}
     {tucked.length > 0 && <span className={styles.chain} title={`${tucked.length} attached`} aria-hidden="true">

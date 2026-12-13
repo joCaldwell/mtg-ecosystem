@@ -41,6 +41,8 @@ export interface Option {
   readonly oracle?: string;
   /** A colour candidate's colour, for its mana symbol. */
   readonly color?: keyof typeof COLOR_NAMES;
+  /** A hybrid payment's mana symbol (`G`, `2`, or `P` for 2 life). */
+  readonly symbol?: string;
 }
 export interface ChoiceRow extends Option {
   readonly options: readonly Option[];
@@ -173,6 +175,7 @@ const flagLabels = {
   command_zone: 'Command zone',
   destination: 'Destination',
 } as const satisfies Record<Extract<Candidate, { candidate: 'flag' }>['flag'], string>;
+const HYBRID_NAMES = { ...COLOR_NAMES, pay_two_generic: 'Two generic', pay_two_life: 'Two life' } as const satisfies Record<Extract<Candidate, { candidate: 'hybrid_payment' }>['payment'], string>;
 /** Label used only when core supplies no context text. Exhaustive so a new
  * wire candidate fails typechecking instead of rendering a guessed label. */
 function candidateFallback(c: Candidate): string {
@@ -251,6 +254,9 @@ export function candidateOption(
   // Core words colours as letters and players by number; the table names
   // a colour and a seat as its chip does.
   if (c?.candidate === 'color') return { id, label: COLOR_NAMES[c.color], detail: '', color: c.color };
+  // CR 107.4e–f: one half of a hybrid or Phyrexian symbol, drawn as its symbol.
+  if (c?.candidate === 'hybrid_payment') return { id, label: label?.text || HYBRID_NAMES[c.payment], detail: '',
+    symbol: c.payment === 'pay_two_life' ? 'P' : c.payment === 'pay_two_generic' ? '2' : c.payment };
   if (c?.candidate === 'player') return { id, label: nameOf(seatHandle(c.player)) || label?.text || candidateFallback(c), detail: '' };
   const identity = candidateObject(c);
   const source = label?.source;

@@ -614,7 +614,6 @@ enum FactKey {
     ManaAbilityUse(CardId),
     ActivationUse(CardId),
     TokenAllocation,
-    TokenCreation(PlayerId),
     Stack(StackId),
     Turn,
     Object(CardId),
@@ -1228,18 +1227,11 @@ fn collect<'a>(
                     .all(|event| matches!(event, ProposedEvent::PutOnTopOwnerLibrary { .. }));
             if !independent_footprints(occurrences.iter().map(|event| {
                 let (mut reads, mut writes) = access(event, game, entries);
-                if creation_wave
-                    && let ProposedEvent::CreateTokens {
-                        controller, spec, ..
-                    } = event
-                {
+                // CR 111.1: batch validation proves every part in order.
+                // Only this pure wave may share the allocation cursor.
+                if creation_wave {
                     reads.remove(&FactKey::TokenAllocation);
                     writes.remove(&FactKey::TokenAllocation);
-                    // Recipe creators are distinct. For copies, batch validation
-                    // proves the exact ordered members of the one creator.
-                    if matches!(spec, TokenCreationSpec::Recipe { .. }) {
-                        writes.insert(FactKey::TokenCreation(*controller));
-                    }
                 }
                 // CR 701.17a: in a pure mill group, a member changes only its
                 // own prefix. Any other kind of library operation retains the

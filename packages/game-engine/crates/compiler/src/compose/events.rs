@@ -882,14 +882,15 @@ pub(super) fn pattern(
             });
             tiers(None, typed, &none)
         }
-        // CR 603.2: "put into a graveyard from anywhere other than the
-        // battlefield" is a move the battlefield events don't own.
+        // CR 603.6c: "from anywhere" uses the destination even when the
+        // card came from the battlefield. An explicit exclusion narrows it.
         T::PutIntoGraveyard(put)
             if put.not_from.is_some()
                 || matches!(*put.from, ast::TriggerPutIntoGraveyardFrom::Anywhere) =>
         {
             tiers(None, Err(unbound()), &|| {
                 let not_from = match put.not_from.as_deref() {
+                    None => None,
                     Some(ast::ZoneRef {
                         zone: ast::Zone::Battlefield,
                         position: None,
@@ -901,16 +902,26 @@ pub(super) fn pattern(
                 if !matches!(*put.from, ast::TriggerPutIntoGraveyardFrom::Anywhere) {
                     return moves_reject("from");
                 }
-                let to = rules::cast_origin(&put.to).filter(|to| to.is_graveyard());
-                if to.is_none() {
-                    return moves_reject("to");
-                }
                 let unread = trigger.first_unread_field(&["what", "from", "to", "notFrom"]);
+                let mut object = moved_card(&put.what, unread)?;
+                // CR 400.3: the graveyard belongs to the card's owner,
+                // even if another player controlled the permanent.
+                use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
+                let mut destination = put.to.as_ref().clone();
+                if matches!(destination.owner.as_deref(), Some(Owner::AnOpponent)) {
+                    destination.owner = None;
+                    object.0.push(Atom::OwnedBy {
+                        player: PlayerExpr::opponents(Context::Triggered),
+                    });
+                }
+                let Some(to) = rules::cast_origin(&destination).filter(|to| to.is_graveyard()) else {
+                    return moves_reject("to");
+                };
                 Ok(Some(EventPattern::Moves {
-                    object: moved_card(&put.what, unread)?,
+                    object,
                     from: None,
                     not_from,
-                    to,
+                    to: Some(to),
                 }))
             })
         }
@@ -1512,10 +1523,8 @@ fn moves_reject<T>(detail: &str) -> Result<T, Failure> {
     ))
 }
 
-/// CR 603.2, 603.10a: the card a move between zones other than the
-/// battlefield names, matched on its printed card filter; `unread` is the
-/// first printed field the move does not read. A source card names no move
-/// here (CR 603.6c, 702.29c own those).
+/// CR 108.2, 111.6–8, 704.5d–e: a token or copy can reach a graveyard
+/// before state-based actions. Only a card matches, in every alternative.
 fn moved_card(what: &ast::ObjectRef, unread: Option<&str>) -> Result<kir::Pred, Failure> {
     if let Some(field) = unread {
         return moves_reject(field);
@@ -1523,7 +1532,10 @@ fn moved_card(what: &ast::ObjectRef, unread: Option<&str>) -> Result<kir::Pred, 
     let Some(filter) = one(what).and_then(card_filter) else {
         return moves_reject("what");
     };
-    lower_event_filter(&filter)
+    // Preserve the card class consumed by card_filter across the whole predicate.
+    let mut object = lower_event_filter(&filter)?;
+    object.0.push(Atom::NotToken);
+    Ok(object)
 }
 
 /// CR 701.9a, 702.29a: "[player] discards [a filtered card]" (`cycled`

@@ -1716,12 +1716,11 @@ impl TriggerEventWitness {
     pub(super) fn leaves_graveyard(&self) -> bool {
         matches!(self, Self::ZoneChange { change: m, .. } if matches!(m.from, Zone::Graveyard { .. }))
     }
-    /// CR 603.2: a move only [`kir::EventPattern::Moves`] observes: out of a
-    /// graveyard, or into one from anywhere but the battlefield.
-    pub(super) fn moves_off_battlefield(&self) -> bool {
+    /// CR 603.6c, 603.10a: a move into or out of a graveyard.
+    pub(super) fn involves_graveyard(&self) -> bool {
         self.leaves_graveyard()
             || matches!(self, Self::ZoneChange { change: m, .. }
-                if m.from != Zone::Battlefield && matches!(m.destination, Zone::Graveyard { .. }))
+                if matches!(m.destination, Zone::Graveyard { .. }))
     }
     pub(super) fn dies(&self) -> bool {
         matches!(self, Self::ZoneChange { change: m, .. } if m.from == Zone::Battlefield && matches!(m.destination, Zone::Graveyard { .. }))

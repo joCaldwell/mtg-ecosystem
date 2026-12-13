@@ -1676,27 +1676,25 @@ fn lower_control(control: &ast::ObjectFilterControl, you: &PlayerExpr) -> Result
 /// comparisons, their conjunctions ("all of") and alternatives ("any of").
 /// A card has no controller, status or permanent keywords in a library.
 pub(crate) fn lower_card_filter(filter: &ast::ObjectFilter) -> Result<Pred, Failure> {
-    lower_printed_filter(filter, None, false)
+    lower_printed_filter(filter, PrintedSite::Card)
 }
 
 /// CR 607.2d: a card filter a triggered ability reads at resolution, where
 /// "the chosen type" is its source's linked entry choice. A quoted (granted)
 /// ability has no linked choice of its own.
 pub(crate) fn lower_linked_card_filter(filter: &ast::ObjectFilter) -> Result<Pred, Failure> {
-    lower_printed_filter(filter, None, !crate::references::in_quoted())
+    lower_printed_filter(filter, PrintedSite::LinkedCard)
 }
 
-/// CR 601.2i: the cast pattern supplies the stack zone. Its spell filter
-/// reads only frozen characteristics and fixed stack mana value comparisons;
-/// "multicolored" is two or more of those frozen colours (CR 105.2b).
+/// CR 601.2i, 607.2d, 707.10: cast and copy triggers read frozen
+/// spell characteristics and the observing source's linked choice.
 pub(crate) fn lower_cast_filter(filter: &ast::ObjectFilter) -> Result<Pred, Failure> {
-    lower_printed_filter(filter, Some((0, CAST_SITE)), false)
+    lower_printed_filter(filter, PrintedSite::Cast)
 }
 
-/// CR 115.1, 202.3e, 608.2b: a spell target's filter is the cast filter's
-/// characteristics and fixed stack mana value, read as the target is chosen
-/// and again on resolution. CR 109.5: "you control" reads the spell's
-/// controller against `you`; other controllers are not read yet.
+/// CR 115.1, 202.3e, 608.2b: a spell target reads printed characteristics
+/// and fixed stack mana value at choice and resolution. CR 109.5: "you
+/// control" compares the spell's controller with `you`.
 pub(crate) fn lower_stack_spell_filter(
     filter: &ast::ObjectFilter,
     you: &PlayerExpr,
@@ -1704,7 +1702,7 @@ pub(crate) fn lower_stack_spell_filter(
     let mut spell = filter.clone();
     spell.single_target = None;
     let control = lower_stack_control(spell.control.take(), you)?;
-    let mut pred = lower_printed_filter(&spell, Some((0, STACK_TARGET_SITE)), false)?;
+    let mut pred = lower_printed_filter(&spell, PrintedSite::StackTarget)?;
     pred.0.extend(control);
     Ok(pred)
 }
@@ -1721,39 +1719,66 @@ pub(crate) fn lower_stack_control(
             lower_control(&ast::ObjectFilterControl::You, you).map(Some)
         }
         Some(other) => Err(unsupported(
-            STACK_TARGET_SITE.0,
+            "effects.steps",
             format!("verb:stack-target:control:{}", variant(&other)),
         )),
     }
 }
 
-/// The located rejection for a spell filter field a site does not read.
-type SpellSite = (&'static str, &'static str);
-const CAST_SITE: SpellSite = ("abilities.trigger", "trigger:cast:what");
-const STACK_TARGET_SITE: SpellSite = (
-    "effects.steps",
-    "verb:stack-target:object classes or spell characteristics",
-);
+/// Which characteristics and linked answers the reader can supply.
+#[derive(Clone, Copy)]
+enum PrintedSite {
+    Card,
+    LinkedCard,
+    Cast,
+    StackTarget,
+}
 
-fn lower_printed_filter(
+fn lower_printed_filter(filter: &ast::ObjectFilter, site: PrintedSite) -> Result<Pred, Failure> {
+    let (pred, needs_creature) = printed_terms(filter, site, 0)?;
+    if needs_creature {
+        return Err(trigger_field("cast", "what"));
+    }
+    Ok(pred)
+}
+
+/// CR 208.3: noncreature spells can have printed stats, but the event
+/// matcher reads them only on creatures. Carry a comparison's outstanding
+/// constraint up to its enclosing conjunction, including across alternatives.
+fn printed_terms(
     filter: &ast::ObjectFilter,
-    spell: Option<(usize, SpellSite)>,
-    source_choice: bool,
-) -> Result<Pred, Failure> {
-    let spell_depth = spell.map(|(depth, _)| depth);
-    if let Some((depth, (family, reason))) = spell {
-        let error = || unsupported(family, reason);
+    site: PrintedSite,
+    depth: usize,
+) -> Result<(Pred, bool), Failure> {
+    use ast::PropertyConstraintProperty::{ManaValue, Power, Toughness};
+    let source_choice = matches!(site, PrintedSite::LinkedCard | PrintedSite::Cast)
+        && !crate::references::in_quoted();
+    let spell = matches!(site, PrintedSite::Cast | PrintedSite::StackTarget);
+    let mut needs_creature = false;
+    if spell {
+        let error = || match site {
+            PrintedSite::Cast => trigger_field("cast", "what"),
+            _ => unsupported(
+                "effects.steps",
+                "verb:stack-target:object classes or spell characteristics",
+            ),
+        };
+        for property in filter.properties.iter().flatten() {
+            match property.property {
+                ManaValue => {}
+                Power | Toughness if matches!(site, PrintedSite::Cast) => needs_creature = true,
+                _ => return Err(error()),
+            }
+        }
         if depth > 8
             || (depth == 0 && filter.cls != Some(ast::ObjectFilterCls::Spell))
             || filter
                 .cls
                 .is_some_and(|class| class != ast::ObjectFilterCls::Spell)
-            || filter
-                .properties
-                .iter()
-                .flatten()
-                .any(|property| property.property != ast::PropertyConstraintProperty::ManaValue)
             || present_fields(filter).into_iter().any(|field| {
+                if field == "chosen_type" {
+                    return !source_choice;
+                }
                 !matches!(
                     field,
                     "cls"
@@ -1786,7 +1811,7 @@ fn lower_printed_filter(
     };
     match plain.cls.take() {
         None | Some(ast::ObjectFilterCls::Card) => {}
-        Some(ast::ObjectFilterCls::Spell) if spell_depth.is_some() => {}
+        Some(ast::ObjectFilterCls::Spell) if spell => {}
         Some(other) => return Err(operand("filter", format!("cls:{}", variant(&other)))),
     }
     if let Some(field) = present_fields(&plain).into_iter().find(|field| {
@@ -1798,24 +1823,22 @@ fn lower_printed_filter(
         return Err(operand("filter", format!("library_card:{field}")));
     }
     // Context only names "you" for a control atom, which is rejected above.
-    let site = FilterSite {
+    let terms = FilterSite {
         source_choice,
         ..FilterSite::new(PlayerExpr::you(Context::Spell))
     };
-    let mut pred = lower_filter_for(&plain, &site)?;
+    let mut pred = lower_filter_for(&plain, &terms)?;
     pred.0.extend(permanent);
     pred.0.extend(mana_cost_x);
-    if spell_depth.is_some() {
+    if spell {
         // Keep the established cast predicate order for existing definitions.
         pred.0
             .sort_by_key(|atom| !matches!(atom, Atom::Subtype { .. }));
     }
-    let nested = |child: &ast::ObjectFilter| {
-        lower_printed_filter(
-            child,
-            spell.map(|(depth, site)| (depth + 1, site)),
-            source_choice,
-        )
+    let mut nested = |child: &ast::ObjectFilter| {
+        let (pred, needs) = printed_terms(child, site, depth + 1)?;
+        needs_creature |= needs;
+        Ok::<_, Failure>(pred)
     };
     if let Some(children) = each {
         if children.is_empty() {
@@ -1832,7 +1855,8 @@ fn lower_printed_filter(
         let alternatives = children.iter().map(nested).collect::<Result<_, _>>()?;
         pred.0.push(Atom::AnyOf { alternatives });
     }
-    Ok(pred)
+    let needs_creature = needs_creature && !pred.only_creatures();
+    Ok((pred, needs_creature))
 }
 
 /// The chosen-cost action supplies the zone and controller (CR 118.1).

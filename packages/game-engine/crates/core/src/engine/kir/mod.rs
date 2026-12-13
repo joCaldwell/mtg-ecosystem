@@ -731,6 +731,15 @@ fn kernel_amount(txn: &RulesTxn, frame: &Resolving, amount: &Amount) -> Result<Q
         } => txn
             .announced_x(txn.entry(frame.stack_id)?)?
             .ok_or("missing announced X".into()),
+        // CR 601.2d, 608.2b: a slot announced for no target has no share.
+        Amount::Var {
+            of: Ref::DividedShare { slot },
+        } => Ok(txn
+            .entry(frame.stack_id)?
+            .divided
+            .get(*slot as usize)
+            .cloned()
+            .unwrap_or_default()),
         // CR 404.2, 608.2h: all graveyard cards, through the same layers
         // as a characteristic-defining count, before applying this pump.
         Amount::Distinct {

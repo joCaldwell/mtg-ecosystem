@@ -1,16 +1,5 @@
 use super::*;
 
-/// Each token creation a player-action step makes: creator and entry attack.
-type MemberCreations = Vec<(PlayerId, Option<EntryAttack>)>;
-
-/// The creation proposal and the iteration of the member that supplied it.
-pub(super) struct Creation {
-    pub creator: PlayerId,
-    pub count: Quantity,
-    pub attacking: Option<EntryAttack>,
-    pub member: Option<u32>,
-}
-
 impl RulesTxn {
     #[inline]
     pub(in crate::engine::kir::control) fn step_instance(
@@ -158,44 +147,6 @@ impl RulesTxn {
         attack: Option<&mtg_contracts::kir::AttackEntry>,
     ) -> Result<Option<EntryAttack>, String> {
         evaluated_entry_attack(self, task, attack)
-    }
-
-    /// CR 508.4, 506.3: the attack the resolving step's `attack` gives an
-    /// entrant, read through the same evaluation as its performance, so a
-    /// committed event is checked against its step and never trusted.
-    #[inline]
-    pub(in crate::engine) fn step_entry_attack(
-        &self,
-        performing: Option<&Task>,
-        attack: Option<&mtg_contracts::kir::AttackEntry>,
-    ) -> Result<Option<EntryAttack>, String> {
-        step_entry_attack(self, performing, attack)
-    }
-
-    /// CR 608.2h: verify the proposed count in the performing or resumed frame.
-    #[inline]
-    pub(in crate::engine) fn step_token_count(
-        &self,
-        performing: Option<&Task>,
-        amount: &Amount,
-    ) -> Result<Quantity, String> {
-        step_token_count(self, performing, amount)
-    }
-
-    /// CR 608.2c, 508.4: for a player action, each creation its members
-    /// make (creator and defender, in seat order), from the same list its
-    /// performance builds; `None` outside a player action.
-    #[inline]
-    pub(in crate::engine) fn member_entry_attacks(
-        &self,
-        performing: Option<&Task>,
-        step: (
-            &PlayerExpr,
-            &Amount,
-            Option<&mtg_contracts::kir::AttackEntry>,
-        ),
-    ) -> Result<Option<MemberCreations>, String> {
-        member_entry_attacks(self, performing, step)
     }
 
     /// The object a reference names: the exact incarnation, never a new one
@@ -868,13 +819,6 @@ fn evaluated_entry_attack(
     task: &Task,
     attack: Option<&mtg_contracts::kir::AttackEntry>,
 ) -> Result<Option<EntryAttack>, String> {
-    entry_attack(txn, Some(task), attack)
-}
-fn entry_attack(
-    txn: &RulesTxn,
-    task: Option<&Task>,
-    attack: Option<&mtg_contracts::kir::AttackEntry>,
-) -> Result<Option<EntryAttack>, String> {
     use mtg_contracts::kir::AttackEntry;
     let defender = |defender| Some(EntryAttack::Defender { defender });
     Ok(match attack {
@@ -882,14 +826,14 @@ fn entry_attack(
         Some(AttackEntry::Chosen { player: None }) => Some(EntryAttack::Chosen { player: None }),
         Some(AttackEntry::Chosen {
             player: Some(player),
-        }) => match measured_player_in(txn, task, &PlayerExpr::Is { who: *player })? {
+        }) => match measured_player(txn, task, &PlayerExpr::Is { who: *player })? {
             Resolved::Present(player) => Some(EntryAttack::Chosen {
                 player: Some(player),
             }),
             Resolved::Absent(_) => None,
         },
         Some(AttackEntry::Player { player }) => {
-            match measured_player_in(txn, task, &PlayerExpr::Is { who: *player })? {
+            match measured_player(txn, task, &PlayerExpr::Is { who: *player })? {
                 Resolved::Present(player) => defender(AttackDefender {
                     player,
                     planeswalker: None,
@@ -908,110 +852,12 @@ fn entry_attack(
         Some(AttackEntry::SameAs { .. }) => return Err("unaudited attack-like object".into()),
     })
 }
-/// CR 111.1, 608.2c, 508.4: each member's creations, in seat order: every
-/// creator the member's step names, the count it reads and the defender its
-/// tokens enter attacking. A member whose count or creator is absent
-/// creates nothing.
-fn member_token_creations(
-    txn: &RulesTxn,
-    members: &[(PlayerId, Task)],
-    controller: &PlayerExpr,
-    count: &Amount,
-    attacking: Option<&mtg_contracts::kir::AttackEntry>,
-) -> Result<Vec<Creation>, String> {
-    let mut creations = Vec::new();
-    for (_, member) in members {
-        let Resolved::Present(count) = txn.evaluated_amount(member, count)? else {
-            continue;
-        };
-        let Resolved::Present(creators) = txn.evaluated_players(member, controller)? else {
-            continue;
-        };
-        // CR 508.4, 608.2c: "attacking that player" is this member.
-        let attacking = txn.evaluated_entry_attack(member, attacking)?;
-        creations.extend(creators.into_iter().map(|creator| Creation {
-            creator,
-            count: count.clone(),
-            attacking,
-            member: member.iterations.last().copied(),
-        }));
-    }
-    Ok(creations)
-}
-/// A performing step passes its task; a paused batch resumes the saved
-/// one. Without it, only a binding read fails.
-fn step_task<'txn>(
-    txn: &'txn RulesTxn,
-    performing: Option<&'txn Task>,
-) -> Result<Option<&'txn Task>, String> {
-    Ok(match performing.or_else(|| txn.active_kernel_task()) {
-        Some(task) => Some(task),
-        None => match txn.specialist_resume(&txn.state.rules.frame) {
-            Some(resume) => match txn.saved_frame(resume)? {
-                Frame::Kernel { task } => Some(task.as_ref()),
-                _ => None,
-            },
-            None => None,
-        },
-    })
-}
-fn step_token_count(
-    txn: &RulesTxn,
-    performing: Option<&Task>,
-    amount: &Amount,
-) -> Result<Quantity, String> {
-    if let Some(task) = step_task(txn, performing)? {
-        match txn.evaluated_amount(task, amount)? {
-            Resolved::Present(n) => Ok(n),
-            Resolved::Absent(_) => Err("token creation has no count".into()),
-        }
-    } else {
-        txn.kernel_amount(txn.kernel_root()?, amount)
-    }
-}
-fn step_entry_attack(
-    txn: &RulesTxn,
-    performing: Option<&Task>,
-    attack: Option<&mtg_contracts::kir::AttackEntry>,
-) -> Result<Option<EntryAttack>, String> {
-    entry_attack(txn, step_task(txn, performing)?, attack)
-}
-fn member_entry_attacks(
-    txn: &RulesTxn,
-    performing: Option<&Task>,
-    (controller, count, attack): (
-        &PlayerExpr,
-        &Amount,
-        Option<&mtg_contracts::kir::AttackEntry>,
-    ),
-) -> Result<Option<MemberCreations>, String> {
-    let Some(task) = step_task(txn, performing)? else {
-        return Ok(None);
-    };
-    let Some(members) = txn.player_action_members(task)? else {
-        return Ok(None);
-    };
-    Ok(Some(
-        member_token_creations(txn, &members, controller, count, attack)?
-            .into_iter()
-            .filter(|c| c.count > Quantity::zero())
-            .map(|c| (c.creator, c.attacking))
-            .collect(),
-    ))
-}
 fn measured_player(
     txn: &RulesTxn,
     task: &Task,
     player: &PlayerExpr,
 ) -> Result<Resolved<PlayerId>, String> {
-    measured_player_in(txn, Some(task), player)
-}
-fn measured_player_in(
-    txn: &RulesTxn,
-    task: Option<&Task>,
-    player: &PlayerExpr,
-) -> Result<Resolved<PlayerId>, String> {
-    match denoted_players_in_frame(txn, txn.kernel_root()?, task, player)? {
+    match denoted_players_in_frame(txn, txn.kernel_root()?, Some(task), player)? {
         Resolved::Present(players) => match players.as_slice() {
             [player] => Ok(Resolved::Present(*player)),
             [] => Ok(Resolved::Absent(AbsentReason::NoMatchingPlayer)),
@@ -2050,10 +1896,9 @@ fn evaluated_performable(txn: &RulesTxn, task: &Task, verb: &Verb) -> Result<boo
                     })
                 })
         }
-        Evaluated::PlayerAmount { player, .. }
-        | Evaluated::Tokens {
-            controller: player, ..
-        } => {
+        Evaluated::Tokens { .. } => super::perform::token_creations(txn, task, operands)?
+            .is_some_and(|wave| !wave.events.is_empty()),
+        Evaluated::PlayerAmount { player, .. } => {
             matches!(txn.evaluated_players(task, player)?, Resolved::Present(players) if !players.is_empty())
         }
         Evaluated::Damage { .. } => unreachable!("damage returns early"),
@@ -2148,17 +1993,8 @@ fn evaluate_step(txn: &mut RulesTxn, task: Task, verb: &Verb, block: u32) -> Res
         }
         return txn.schedule(task.resume, staged.into_iter());
     }
-    if let Evaluated::Tokens {
-        controller,
-        count,
-        token,
-        tapped,
-        attacking,
-    } = operands
-        && let Some(members) = txn.player_action_members(&task)?
-    {
-        let quantities = member_token_creations(txn, &members, controller, count, attacking)?;
-        return super::perform::perform_tokens(txn, &task, quantities, token, tapped, block);
+    if let Evaluated::Tokens { .. } = operands {
+        return super::perform::perform_tokens(txn, &task, operands, block);
     }
     if let Evaluated::PartitionLibrary {
         player,

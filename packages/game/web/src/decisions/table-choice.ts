@@ -21,15 +21,22 @@ export interface TableOption {
   readonly oracle: string | null;
   /** A colour candidate's colour, for its mana symbol. */
   readonly color?: Option['color'];
+  /** A hybrid payment's mana symbol. */
+  readonly symbol?: string;
 }
 
 /** A pick the table answers by clicking: every slot is a plain choice or
- * target list without a subject. Subject pairings such as attackers and
- * their defenders, and other shapes, use the compact form. Legality is
- * core's: the table offers exactly the supplied candidates and follows only
- * the supplied slot counts, repeat policy and joint rules. */
+ * target list without a subject, or one choice of at most one candidate
+ * about a subject, such as what an entering land's controller reveals or
+ * pays (CR 614.12). Subject pairings such as attackers and their defenders,
+ * and other shapes, use the compact form. Legality is core's: the table
+ * offers exactly the supplied candidates and follows only the supplied slot
+ * counts, repeat policy and joint rules. */
 export interface TablePick {
   readonly options: readonly TableOption[];
+  /** The card a one-slot choice is about, never itself a pick: its name
+   * and the handle it lights on the table. */
+  readonly subject: { readonly label: string; readonly handle: string | null } | null;
   /** One click completes the answer: one slot, exactly one pick. */
   readonly single: boolean;
   /** An `order` decision: clicks append to the order, confirmed as a whole. */
@@ -98,7 +105,11 @@ function verbFor(c: Candidate, target: boolean, actionLabel?: string): string {
 export function tablePick(request: Decision, labels: readonly Label[], context: DecisionContext | null | undefined): TablePick | null {
   const shape = tableShape(request);
   const ordered = request.shape.shape === 'order';
-  if (!shape || shape.slots.length === 0 || shape.slots.some((slot) => slot.subject != null)) return null;
+  if (!shape || shape.slots.length === 0) return null;
+  // Only a card is a subject here; a colour subject (a convoke tap) stays a pairing.
+  const only = shape.slots.length === 1 ? shape.slots[0]! : null;
+  const about = only?.role.role === 'choice' && only.max === 1 && only.subject != null && request.candidates[only.subject]?.candidate === 'object' ? only.subject : null;
+  if (about == null && shape.slots.some((slot) => slot.subject != null)) return null;
   const targets = shape.slots.filter((slot) => slot.role.role === 'target').length;
   const drafted = shape.slots.flatMap((slot, i) => slot.allowed.map((index) => {
     const c = request.candidates[index];
@@ -113,7 +124,7 @@ export function tablePick(request: Decision, labels: readonly Label[], context: 
     return { index, slot: i, verb, label: option.label, ability,
       handle: candidateHandle(c, context, index), source: context?.candidates?.[index]?.source?.text ?? null,
       sourceName: backed && option.detail ? option.detail : null, object: option.object ?? null, oracle: option.oracle ?? null,
-      ...(option.color ? { color: option.color } : {}) };
+      ...(option.color ? { color: option.color } : {}), ...(option.symbol ? { symbol: option.symbol } : {}) };
   }));
   // The same candidate in two slots is one choice; only different candidates collide.
   const clash = (list: readonly { index: number; handle: string | null; label: string }[]) => {
@@ -129,10 +140,11 @@ export function tablePick(request: Decision, labels: readonly Label[], context: 
   const options: TableOption[] = drafted.map(({ source, ability, ...o }) =>
     (ability || first.has(JSON.stringify([o.handle, o.label]))) && source ? { ...o, label: `${o.label}: ${source}` } : o);
   if (clash(options).size) return null;
-  const only = shape.slots.length === 1 ? shape.slots[0]! : null;
   const pass = options.find((option) => request.candidates[option.index]?.candidate === 'action'
     && (request.candidates[option.index] as Extract<Candidate, { candidate: 'action' }>).action.action === 'pass');
-  return { options, single: !ordered && only !== null && only.min === 1 && only.max === 1, ordered, pass: pass?.index ?? null };
+  const subject = about == null ? null
+    : { label: candidateOption(request, labels, context, about).label, handle: candidateHandle(request.candidates[about], context, about) };
+  return { options, subject, single: !ordered && only !== null && only.min === 1 && only.max === 1, ordered, pass: pass?.index ?? null };
 }
 
 /** The pass a priority decision offers, read from the decision itself: a
@@ -152,7 +164,8 @@ export function offeredPass(request: Decision): number | null {
 /** The pick with each option's handle mapped to the card the table shows
  * for it: a spell's object handle to its stack entry's card. */
 export function onTableHandles(pick: TablePick, aliases: ReadonlyMap<string, string>): TablePick {
-  return { ...pick, options: pick.options.map((o) => o.handle && aliases.has(o.handle) ? { ...o, handle: aliases.get(o.handle)! } : o) };
+  const at = (handle: string | null) => handle && aliases.has(handle) ? aliases.get(handle)! : handle;
+  return { ...pick, options: pick.options.map((o) => ({ ...o, handle: at(o.handle) })), subject: pick.subject && { ...pick.subject, handle: at(pick.subject.handle) } };
 }
 
 /** An option's text in the row above the hand and in a card's hover list:
@@ -168,13 +181,9 @@ export interface CardOffer {
   readonly mana: boolean;
 }
 
-/** What a card's options say before it is clicked. `quiet` when, while
- * holding priority, every option on it activates a mana ability: core
- * offers those as their own `activate_mana` action (CR 605.1a, 605.3a),
- * apart from `activate_ability`, so a land that only taps for mana does
- * not glow, while one with any other action does. A click still activates
- * it. `offers` lists each distinct action candidate (a cast, a play, an
- * ability), mana abilities last; a target or other choice lists none. */
+/** During priority, a mana ability or a cast short on mana stays clickable
+ * without a glow. Any other action keeps the card lit. Mana abilities come
+ * last in the preview (CR 605.1a, 605.3a). */
 export function cardOffers(request: Decision, options: readonly TableOption[]): { quiet: boolean; offers: CardOffer[] } {
   const action = (option: TableOption) => {
     const c = request.candidates[option.index];
@@ -187,7 +196,9 @@ export function cardOffers(request: Decision, options: readonly TableOption[]): 
     seen.add(option.index);
     return [{ label: optionText(option), mana: kind === 'activate_mana' }];
   });
-  return { quiet: request.reason.reason === 'priority' && options.length > 0 && options.every((option) => action(option) === 'activate_mana'),
+  const short = request.mana_hint?.kind === 'short_casts' ? request.mana_hint.candidates : [];
+  return { quiet: request.reason.reason === 'priority' && options.length > 0 &&
+      options.every(option => action(option) === 'activate_mana' || short.includes(option.index)),
     offers: [...offers.filter((offer) => !offer.mana), ...offers.filter((offer) => offer.mana)] };
 }
 
@@ -267,17 +278,9 @@ export function chooseTablePick(request: Decision, draft: TableDraft, options: r
   return removeTablePick(all, held.slot, all[held.slot]!.lastIndexOf(held.index));
 }
 
-/** Drops the pick at `position` in `slot`: the prompt bar's remove chip. */
-export function removeTablePick(draft: TableDraft, slot: number, position: number): TableDraft {
+/** Drops the pick at `position` in `slot`. */
+function removeTablePick(draft: TableDraft, slot: number, position: number): TableDraft {
   return draft.map((picks, i) => i === slot ? picks.filter((_, at) => at !== position) : picks);
-}
-
-/** Each drafted pick, for its remove chip. */
-export function draftedTablePicks(pick: TablePick, draft: TableDraft): { slot: number; position: number; option: TableOption }[] {
-  return draft.flatMap((picks, slot) => picks.flatMap((index, position) => {
-    const option = pick.options.find((o) => o.slot === slot && o.index === index);
-    return option ? [{ slot, position, option }] : [];
-  }));
 }
 
 /** Choices the prompt bar offers as buttons: every candidate that names
@@ -287,9 +290,42 @@ export function promptTableOptions(pick: TablePick, reachable: (handle: string) 
   return pick.options.filter((option) => option.handle === null || !reachable(option.handle));
 }
 
-export function tableDraftError(request: Decision, draft: TableDraft): string | null {
+/** Whether a draft is a complete answer for the supplied shape; an
+ * unfinished draft is never an error, only not yet complete. */
+export function tableDraftComplete(request: Decision, draft: TableDraft): boolean {
   const shape = tableShape(request);
-  return shape ? pickError(shape, draft) : 'This choice uses the form.';
+  return !!shape && pickError(shape, draft) === null;
+}
+
+/** The most picks the shape takes in all: core's total rule, else the
+ * slots' maxima summed. */
+export function tableMost(request: Decision): number {
+  const shape = tableShape(request);
+  if (!shape) return 0;
+  const total = shape.rules.find((rule) => rule.rule === 'total');
+  return total?.rule === 'total' ? total.max : shape.slots.reduce((n, slot) => n + slot.max, 0);
+}
+
+/** The draft's progress for the bar's reserved slot: filled slots of
+ * several one-pick slots ("1 of 2"), else picks of the most the shape
+ * takes, or a plain count when that is open-ended. */
+export function tableProgress(request: Decision, draft: TableDraft): string {
+  const shape = tableShape(request);
+  const slots = shape?.slots ?? [];
+  if (slots.length > 1 && slots.every((slot) => slot.max === 1))
+    return `${slots.filter((_, i) => (draft[i]?.length ?? 0) > 0).length} of ${slots.length}`;
+  const chosen = draft.reduce((n, picks) => n + picks.length, 0), most = tableMost(request);
+  return most > 99 ? `${chosen} chosen` : `${chosen} of ${most}`;
+}
+
+/** Each printed hybrid or Phyrexian symbol of a cost choice (CR 107.4e–f),
+ * by the slot's supplied symbol index, with its candidates in the order
+ * core gives them; null unless every slot is one such symbol. */
+export function hybridSlots(request: Decision, pick: TablePick): { slot: number; index: number; options: TableOption[] }[] | null {
+  const shape = tableShape(request);
+  if (!shape?.slots.length || !shape.slots.every((slot) => slot.role.role === 'hybrid_symbol' && slot.min === 1 && slot.max === 1)) return null;
+  return shape.slots.map((slot, i) => ({ slot: i, index: slot.role.role === 'hybrid_symbol' ? slot.role.index : i,
+    options: pick.options.filter((option) => option.slot === i) }));
 }
 
 /** A target slot's name: what its spec takes ("Creature you control"),
@@ -301,30 +337,3 @@ function targetName(request: Decision, spec: number): string {
   return alike.length > 1 ? `${words} ${alike.findIndex((s) => s.slot === spec) + 1}` : words;
 }
 
-/** A target pick's per-slot prompt: what to choose next, what each slot
- * holds, how many slots hold a target (`progress`, as "1 of 2") and each
- * target slot's name by slot index. */
-export function targetPrompt(request: Decision, pick: TablePick, draft: TableDraft): {
-  next: string | null; slots: string[]; progress: string; total: number; names: Record<number, string>;
-} | null {
-  const shape = tableShape(request);
-  if (!shape) return null;
-  const slots = shape.slots.flatMap((slot, i) => slot.role.role === 'target' ? [{ slot, i, spec: slot.role.spec }] : []);
-  if (!slots.length) return null;
-  const many = slots.length > 1;
-  const name = (spec: number) => many ? targetName(request, spec) : 'Target';
-  const count = (min: number, max: number) => min === max ? `${min}` : min === 0 ? `up to ${max}` : `${min} to ${max}`;
-  const held = slots.map(({ slot, i, spec }) => {
-    const picks = (draft[i] ?? []).map((index) => pick.options.find((o) => o.slot === i && o.index === index)?.label ?? 'Chosen');
-    return { slot, i, spec, picks };
-  });
-  // The same order a click fills in.
-  const nextSlot = tableSlotOrder(request, draft).find((i) => shape.slots[i]?.role.role === 'target');
-  const open = held.find((h) => h.i === nextSlot);
-  const position = open ? held.indexOf(open) + 1 : 0;
-  const named = open && targetSpecName(request, open.spec) !== null;
-  const next = open ? `${!many ? 'Choose a target' : named ? `Target ${position} of ${slots.length}, ${name(open.spec).toLowerCase()}` : `Choose ${name(open.spec).toLowerCase()} of ${slots.length}`}: ${count(open.slot.min, open.slot.max)}.` : null;
-  return { next, slots: held.map(({ spec, picks }) => `${name(spec)}: ${picks.length ? picks.join(', ') : 'none yet'}`),
-    progress: `${held.filter((h) => h.picks.length).length} of ${slots.length}`, total: slots.length,
-    names: Object.fromEntries(held.map(({ i, spec }) => [i, name(spec)])) };
-}

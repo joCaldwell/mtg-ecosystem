@@ -21,7 +21,7 @@ const GUILDGATE: &str = record!("ad1712d8-809f-410c-8b91-ffe6fb8a69a1");
 fn eval_tokens(d: &Definition) -> bool {
     crate::has_verb(
         d,
-        |v| matches!(v, Verb::CreateTokens { count, .. } if count.as_fixed().is_none()),
+        |v| matches!(v, Verb::CreateTokens { parts, .. } if parts.iter().any(|p| p.count.as_fixed().is_none())),
     )
 }
 

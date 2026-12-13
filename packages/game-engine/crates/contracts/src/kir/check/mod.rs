@@ -54,6 +54,9 @@ pub struct Env<'a> {
     pub chosen_counter_removal: bool,
     /// CR 107.3: the object has {X} in its cost.
     pub announced_x: bool,
+    /// CR 601.2d: the program divides an amount among its targets, so a
+    /// damage hit to slot `k` may read [`Ref::DividedShare`] `k`.
+    pub divided: bool,
     /// CR 113.10a, 201.5a: the program is an activated ability a static
     /// grants in quotes, so `Ref::Grantor` names the granting object.
     pub granted: bool,
@@ -630,6 +633,7 @@ fn scan_env() -> Env<'static> {
         targets: &[],
         event: None,
         announced_x: false,
+        divided: false,
         single_cost_object: false,
         exiles_graveyard_source: false,
         chosen_counter_removal: false,
@@ -698,6 +702,8 @@ struct Walk<'a, 'e> {
     step_reads: BTreeSet<u32>,
     /// Variables bound by enclosing `ForEach`/`Choose` nodes, with their kind.
     bound: Vec<(u32, RefKind)>,
+    /// CR 601.2d: the slot whose damage hit amount is being checked.
+    divided_hit: Option<u32>,
     bound_reads: BTreeSet<u32>,
     action: Option<(u32, Ref)>,
     /// CR 701.54c: the node is one half of an adjacent named command-zone
@@ -973,6 +979,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             event_subject: None,
             event_reads: None,
             bound: vec![],
+            divided_hit: None,
             bound_reads: BTreeSet::new(),
             action: None,
             tempting: false,
@@ -1010,6 +1017,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             event_subject,
             event_reads: None,
             bound: vec![],
+            divided_hit: None,
             bound_reads: BTreeSet::new(),
             action: None,
             tempting: false,
@@ -1167,6 +1175,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                         | Ref::Controller { .. }
                         | Ref::ActivePlayer
                         | Ref::AnnouncedX
+                        | Ref::DividedShare { .. }
                 ) {
                     reads.insert(AbsentRead::Ref(*reference));
                 }
@@ -1198,6 +1207,15 @@ impl<'a, 'e> Walk<'a, 'e> {
             // Read only through a per-player slot's filter (`audit_target_predicate`).
             Ref::PickPlayer => return scope("pick player outside a per-player target filter"),
             Ref::ActivePlayer => RefKind::Player,
+            // CR 601.2d, 608.2d: a slot's announced share, read only as the
+            // amount of the damage hit dealt to that slot's target.
+            Ref::DividedShare { slot } => {
+                self.domain(*slot)?;
+                if !self.env.divided || self.divided_hit != Some(*slot) {
+                    return scope("divided share outside its slot's damage hit");
+                }
+                RefKind::Number
+            }
             Ref::Controller { role } => {
                 if *role != self.env.context.controller_role() {
                     return scope(format!(
@@ -4301,6 +4319,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             targets: &program.targets,
             event,
             announced_x: false,
+            divided: program.division.is_some(),
             single_cost_object: false,
             exiles_graveyard_source: false,
             chosen_counter_removal: false,
