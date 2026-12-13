@@ -26,6 +26,9 @@
   max-inline-size: 100%;
   min-inline-size: 0;
 }
+/* A decision bar whose prompt wraps grows upward, over the table's edge,
+   never over the hand. */
+.band > section:has(> [data-zone]) { align-self: flex-end; margin-block-end: calc((3.5rem - 3.25rem) / 2); }
 /* A status pill in it when no decision is open (connection, a yield);
    with a decision open it floats above the decision bar, never in its flow. */
 .row {
@@ -46,9 +49,6 @@
 .row.over { position: absolute; inset-block-end: calc(100% + .5rem); inset-inline-start: 50%; translate: -50% 0; block-size: 2.5rem; }
 /* The decision bar inside an open card grid's footer, under its cards. */
 .inGrid { background: none; box-shadow: none; }
-/* The opening hand's buttons share one width, so "Mulligan free" and
-   "Mulligan −1" leave Keep where it was from one hand to the next. */
-.opening [data-zone="r"] > button { min-inline-size: 7.5rem; justify-content: center; }
 /* A card in a bar button: one fixed width, so art never changes a button's width. */
 .band > section :is(button, [role="group"]) > .thumb, .inGrid :is(button, [role="group"]) > .thumb { inline-size: calc(1.75rem * 488 / 680); block-size: 1.75rem; margin: 0 2px 0 -6px; }
 

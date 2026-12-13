@@ -211,6 +211,31 @@ test('the opening hand after the setup row keeps its prompt clear of Mulligan, i
   }
 });
 
+// The bar holds still by reserving room, never by cutting text or drawing one part over another;
+// only the opening hand's bar has a phone-width layout.
+for (const mode of ['opening', 'discard', 'attack', 'block', 'number', 'type', 'search'] as const) {
+  test(`the ${mode} bar shows every part whole and apart`, async ({ page }) => {
+    await host(page, mode);
+    const bar = page.locator('section:has(> [data-zone="l"])');
+    for (const width of mode === 'opening' ? [1280, 375] : [1280]) {
+      await page.setViewportSize({ width, height: 800 });
+      await expect.poll(() => bar.evaluate((section) => {
+        const box = (e: Element) => e.getBoundingClientRect(), outer = box(section);
+        const parts = [...section.querySelectorAll('[data-zone="l"] > span, [data-zone] button')].filter((e) => box(e).width > 0);
+        const name = (e: Element) => e.textContent!.trim().slice(0, 24);
+        const cut = [section, ...section.querySelectorAll('*')].filter((e) => getComputedStyle(e).overflowX !== 'visible' && !e.matches('[data-zone="l"] > :first-child')
+          && (e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + 1)).map((e) => `cut ${name(e)}`);
+        const out = parts.filter((e) => box(e).left < outer.left - .5 || box(e).right > outer.right + .5).map((e) => `out ${name(e)}`);
+        const over = parts.flatMap((a, i) => parts.slice(i + 1).filter((b) => !a.contains(b) && !b.contains(a)).filter((b) => {
+          const p = box(a), q = box(b);
+          return Math.min(p.right, q.right) - Math.max(p.left, q.left) > .5 && Math.min(p.bottom, q.bottom) - Math.max(p.top, q.top) > .5;
+        }).map((b) => `${name(a)} over ${name(b)}`));
+        return [...cut, ...out, ...over];
+      })).toEqual([]);
+    }
+  });
+}
+
 test('live supplied discard submits its original context and journals exact bytes before sending', async ({ page }) => {
   const proof = await host(page, 'discard');
   // A plain pick lights exactly its supplied candidate; one click answers it.

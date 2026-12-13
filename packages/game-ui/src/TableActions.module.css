@@ -6,6 +6,10 @@
   --game-action-go-ink: #eaf3df;
   --game-action-go-line: rgb(169 196 143 / .45);
   --game-action-alert: #f27d78;
+  /* The bar's corner and the inset from its edge to its buttons; a button's
+     corner is the bar's less the inset, so the two stay concentric. */
+  --game-bar-radius: .875rem;
+  --game-bar-inset: 6px;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -16,12 +20,13 @@
 .action {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
   block-size: 2.5rem;
   padding: 0 16px;
   border: 0;
-  border-radius: .5625rem;
-  font: 600 .875rem/1 var(--game-sans); font-variant-numeric: tabular-nums;
+  border-radius: calc(var(--game-bar-radius) - var(--game-bar-inset));
+  font: 600 .875rem/1.25 var(--game-sans); font-variant-numeric: tabular-nums;
   white-space: nowrap;
   cursor: pointer;
   transition: background-color var(--game-fast), box-shadow var(--game-fast);
@@ -36,7 +41,7 @@
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-.action small { font: 500 .75rem/1 var(--game-sans); font-variant-numeric: tabular-nums; opacity: .7; }
+.action small { font: 500 var(--game-text-body)/1.25 var(--game-sans); font-variant-numeric: tabular-nums; opacity: .7; }
 .action[data-tone="quiet"] {
   background: var(--game-control-bg);
   color: var(--game-soft);
@@ -87,22 +92,22 @@
 .action[data-tone="quiet"][data-busy]::after, .action[data-tone="plain"][data-busy]::after { border-color: var(--game-soft); border-inline-end-color: transparent; }
 @keyframes game-action-spin { to { transform: rotate(1turn); } }
 @media (prefers-reduced-motion: reduce) { .action[data-busy]::after { animation-duration: 2s; } }
-/* The key that performs it, after the label. */
+/* The key that performs it, after the label: a quiet key cap at the
+   design system's key size, dimmed while another button holds the key. */
 .keys { display: inline-flex; gap: 3px; margin-inline-start: 2px; }
-.keysIdle { visibility: hidden; }
 .keys kbd {
   display: inline-grid;
   place-items: center;
   min-inline-size: 16px;
-  block-size: 18px;
-  padding: 0 5px;
+  padding: 1px 5px;
   border-radius: 4px;
-  background: rgb(0 0 0 / .22);
+  background: rgb(0 0 0 / .18);
   color: inherit;
-  font: 650 10.5px/1 var(--game-sans); font-variant-numeric: tabular-nums;
-  opacity: .8;
+  font: 500 .6875rem/1.2 var(--game-sans); font-variant-numeric: tabular-nums;
+  opacity: .7;
 }
-.note { display: inline-flex; align-items: center; gap: .3em; color: var(--game-muted); font: 500 .8125rem/1 var(--game-sans); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.keysIdle kbd { opacity: .35; }
+.note { display: inline-flex; align-items: center; gap: .3em; color: var(--game-muted); font: 500 .8125rem/1.3 var(--game-sans); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .note b { color: var(--game-text); font-weight: 650; }
 .note[data-alert] b { color: var(--game-action-alert); }
 .group { display: inline-flex; align-items: center; }
@@ -114,17 +119,17 @@
   inline-size: 11rem;
   block-size: 2rem;
   padding-inline: 10px;
-  border-radius: .5625rem;
+  border-radius: calc(var(--game-bar-radius) - var(--game-bar-inset));
   background: var(--game-control-bg);
   color: var(--game-faint);
-  font: 500 .8125rem/1 var(--game-sans);
+  font: 500 .8125rem/1.3 var(--game-sans);
 }
 .find:focus-within { box-shadow: inset 0 0 0 1px var(--game-accent); color: var(--game-muted); }
 .find svg { flex: none; inline-size: .875rem; block-size: .875rem; }
 .find input { flex: 1; min-inline-size: 0; padding: 0; border: 0; background: none; color: var(--game-text); font: inherit; outline: none; }
 .find input::placeholder { color: var(--game-faint); }
 .find input::-webkit-search-cancel-button { display: none; }
-.find small { font-variant-numeric: tabular-nums; }
+.find small { font-size: inherit; font-variant-numeric: tabular-nums; }
 /* A thin rule after a note or group, before the buttons. */
 .row > .divided::after {
   content: "";
@@ -175,34 +180,37 @@
   border-radius: 999px;
   background: #6f9a55;
   color: #0d140a;
-  font: 700 .6875rem/1 var(--game-sans); font-variant-numeric: tabular-nums;
+  font: 700 .6875rem/1.2 var(--game-sans); font-variant-numeric: tabular-nums;
 }
 .badge[data-empty] { background: none; box-shadow: inset 0 0 0 1px rgb(255 255 255 / .14); }
 
-/* The decision bar (TableDecisionBar): L · C · R at widths fixed when the
-   decision opens; nothing inside it wraps, scrolls or changes size. */
+/* The decision bar (TableDecisionBar): L · C · R. The widths measured when
+   the decision opens are floors, so nothing moves while it is open, and
+   content the measure missed widens its zone rather than being cut or
+   drawn over a neighbour. A prompt wider than L wraps to a second line. */
 .bar {
   position: relative;
   box-sizing: border-box;
   display: grid;
-  grid-template-columns: var(--game-bar-l) var(--game-bar-c) var(--game-bar-r);
+  grid-template-columns: var(--game-bar-l) minmax(var(--game-bar-c), max-content) minmax(var(--game-bar-r), max-content);
   column-gap: 12px;
   align-items: center;
-  inline-size: var(--game-bar-w);
+  inline-size: max-content;
+  min-inline-size: min(var(--game-bar-w), 100%);
   max-inline-size: 100%;
-  block-size: 3.25rem;
-  padding: 0 6px 0 14px;
-  border-radius: .875rem;
+  min-block-size: 3.25rem;
+  padding: var(--game-bar-inset) var(--game-bar-inset) var(--game-bar-inset) 14px;
+  border-radius: var(--game-bar-radius);
   background: var(--game-dialog);
   box-shadow: inset 0 0 0 1px rgb(255 255 255 / .07), 0 4px 14px rgb(0 0 0 / .45);
   color: var(--game-text);
 }
 /* Too narrow for L beside C and R: L spans a row above them. */
 .bar[data-stacked] {
-  grid-template-columns: minmax(0, 1fr) var(--game-bar-r);
+  grid-template-columns: minmax(0, 1fr) minmax(var(--game-bar-r), max-content);
   row-gap: 6px;
-  block-size: auto;
-  padding-block: 8px 6px;
+  inline-size: var(--game-bar-w);
+  padding-block-start: 8px;
 }
 .bar[data-stacked] > .zl { grid-column: 1 / -1; }
 .bar[data-stacked] > .zc { padding-inline-start: 0; box-shadow: none; }
@@ -210,17 +218,18 @@
 .bar[data-stacked="3"] > .zc[data-empty] { display: none; }
 .bar[data-stacked="3"] > .zr { flex-wrap: wrap; row-gap: 6px; }
 /* Measuring: every zone at its natural width, never painted. */
-.bar[data-probe] { inline-size: max-content; max-inline-size: none; grid-template-columns: max-content max-content max-content; visibility: hidden; }
-.bar[data-probe] :is(.name, .prompt) { overflow: visible; }
-.zl { display: grid; grid-template-columns: minmax(0, 1fr) 3.5rem; row-gap: 2px; min-inline-size: 0; }
-.bar[data-probe] .zl { grid-template-columns: max-content 3.5rem; }
-.name { grid-column: 1; min-inline-size: 0; overflow: hidden; color: var(--game-muted); font: 500 .75rem/1.25 var(--game-sans); white-space: nowrap; text-overflow: ellipsis; }
-.progress { grid-column: 2; grid-row: 1; color: var(--game-text); font: 600 .75rem/1.25 var(--game-sans); font-variant-numeric: tabular-nums; text-align: end; white-space: nowrap; }
-.prompt { grid-column: 1 / span 2; min-inline-size: 0; overflow: hidden; font: 600 .875rem/1.3 var(--game-sans); white-space: nowrap; text-overflow: ellipsis; }
+.bar[data-probe] { inline-size: max-content; min-inline-size: 0; max-inline-size: none; grid-template-columns: max-content max-content max-content; visibility: hidden; }
+.bar[data-probe] :is(.name, .prompt) { overflow: visible; white-space: nowrap; }
+/* L: the name (only a long card name shortens) and the progress at its
+   own width, the prompt under them. */
+.zl { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px; row-gap: 2px; min-inline-size: 0; }
+.bar[data-probe] .zl { grid-template-columns: max-content auto; }
+.name { grid-column: 1; min-inline-size: 0; overflow: hidden; color: var(--game-muted); font: 500 var(--game-text-body)/1.3 var(--game-sans); white-space: nowrap; text-overflow: ellipsis; }
+.progress { grid-column: 2; grid-row: 1; color: var(--game-text); font: 600 var(--game-text-body)/1.3 var(--game-sans); font-variant-numeric: tabular-nums; text-align: end; white-space: nowrap; }
+.prompt { grid-column: 1 / span 2; min-inline-size: 0; font: 600 .875rem/1.3 var(--game-sans); overflow-wrap: break-word; text-wrap: balance; }
 .prompt[data-alert] { color: var(--game-action-alert); }
-.zc { display: flex; align-items: center; gap: 8px; min-inline-size: 0; block-size: 2.5rem; padding-inline-start: 12px; overflow: hidden; box-shadow: inset 1px 0 0 rgb(255 255 255 / .08); }
+.zc { display: flex; align-items: center; gap: 8px; block-size: 2.5rem; padding-inline-start: 12px; box-shadow: inset 1px 0 0 rgb(255 255 255 / .08); }
 .zc[data-empty] { padding: 0; box-shadow: none; }
-.bar[data-probe] .zc { overflow: visible; }
 .zr { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
 .zc > *, .zr > * { flex: none; }
 .toggleProbe { position: absolute; inset-block-start: 0; inset-inline-start: 0; }
@@ -236,9 +245,9 @@
   align-content: flex-start;
   gap: 6px;
   max-block-size: min(40vh, 18rem);
-  padding: 6px;
+  padding: var(--game-bar-inset);
   overflow: auto;
-  border-radius: .875rem;
+  border-radius: var(--game-bar-radius);
   background: var(--game-dialog);
   box-shadow: inset 0 0 0 1px rgb(255 255 255 / .07), 0 8px 24px rgb(0 0 0 / .5);
 }
@@ -248,7 +257,7 @@
 .tray > .action [role="img"] { flex-wrap: wrap; min-inline-size: 0; }
 .findSlot { display: inline-flex; }
 /* A section of options, such as one opponent's permanents. */
-.heading { color: var(--game-muted); font: 600 .6875rem/1 var(--game-sans); letter-spacing: .02em; text-transform: uppercase; white-space: nowrap; }
+.heading { color: var(--game-muted); font: 600 var(--game-text-body)/1.3 var(--game-sans); white-space: nowrap; }
 .tray > .heading { flex-basis: 100%; padding: 6px 4px 0; }
 /* The slot a click fills next, such as the second of two targets. */
 .action[aria-current="true"] { box-shadow: inset 0 0 0 2px rgb(255 255 255 / .6); }
@@ -260,13 +269,13 @@
   gap: 4px;
   block-size: 2.5rem;
   padding-inline: 8px 4px;
-  border-radius: .5625rem;
+  border-radius: calc(var(--game-bar-radius) - var(--game-bar-inset));
   background: var(--game-control-bg);
   color: var(--game-soft);
-  font: 500 .8125rem/1 var(--game-sans);
+  font: 500 .8125rem/1.3 var(--game-sans);
   white-space: nowrap;
 }
-.stepLabel { max-inline-size: 11rem; overflow: hidden; text-overflow: ellipsis; margin-inline-end: 4px; }
+.stepLabel { margin-inline-end: 4px; }
 .stepper > button {
   display: inline-grid;
   place-items: center;
@@ -277,7 +286,7 @@
   border-radius: .4375rem;
   background: rgb(255 255 255 / .06);
   color: var(--game-text);
-  font: 600 1rem/1 var(--game-sans);
+  font: 600 var(--game-text-lg)/1.25 var(--game-sans);
   cursor: pointer;
 }
 .stepper > button:hover:not(:disabled) { background: var(--game-control-hover); }
@@ -291,7 +300,7 @@
   border-radius: .375rem;
   background: rgb(0 0 0 / .25);
   color: var(--game-text);
-  font: 650 .875rem/1 var(--game-sans); font-variant-numeric: tabular-nums;
+  font: 650 .875rem/1.25 var(--game-sans); font-variant-numeric: tabular-nums;
   text-align: center;
 }
 .stepper img { flex: none; }

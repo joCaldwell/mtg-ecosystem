@@ -56,8 +56,8 @@ export function TableActionFind({ label, value, count, onChange }: {
 
 /** One button of the row: `quiet` (Mulligan), `go` (Keep, the felt's own
  * green, never the accent) or `plain` (a menu that leads the row). `keys`
- * names the key that performs it, such as Space; `keysIdle` keeps their
- * room but hides them while another button takes the key. `busy`: its
+ * names the key that performs it, such as Space; `keysIdle` dims them
+ * while another button takes the key. `busy`: its
  * answer is on the way; a spinner covers the label in place, at the same width. */
 export function TableAction({ tone = 'quiet', keys, keysIdle, badge, busy, className, children, ...props }: ComponentPropsWithoutRef<'button'> & {
   tone?: 'quiet' | 'go' | 'plain' | undefined;
@@ -188,11 +188,14 @@ export function TableDecisionBar({ label, layoutKey, name, progress, prompt, pro
     const zone = (z: string) => element.querySelector<HTMLElement>(`[data-zone="${z}"]`)?.getBoundingClientRect().width ?? 0;
     const room = roomOf(element)?.clientWidth || Infinity;
     const l = zone('l'), c = zone('c'), r = zone('r'), found = zone('find');
-    const toggle = zone('toggle') + (found ? found + 8 : 0);
+    // The toggle, measured outside C, stands in for C with C's padding.
+    const zc = element.querySelector<HTMLElement>('[data-zone="c"]');
+    const toggle = zone('toggle') + (found ? found + 8 : 0) + (zc ? parseFloat(getComputedStyle(zc).paddingInlineStart) || 0 : 0);
     const chrome = element.getBoundingClientRect().width - l - c - r;
     const gap = parseFloat(getComputedStyle(element).columnGap) || 0;
-    // L takes 200–380 px, in a tight room down to its own width (140 at
-    // least); with no options it may take what R leaves.
+    // L keeps 200 px beside the options (380 before they tray), in a tight
+    // room down to its own width (140 at least), and then takes the room C
+    // and R leave; a prompt wider than that wraps to a second line.
     const low = Math.min(200, Math.max(l, 140));
     const least = c ? trayed ? toggle : Math.min(c, toggle) : 0;
     const most = Math.max(low, room - chrome - r - least);
@@ -208,9 +211,10 @@ export function TableDecisionBar({ label, layoutKey, name, progress, prompt, pro
       setFit({ key: layoutKey, room, width: Math.min(room, pad + Math.max(l, shared ? wc + gap + r : Math.max(wc, r))),
         l, c: wc, r: shared ? r : Math.max(0, Math.min(r, room - pad)), tray, stacked: shared ? 2 : 3 });
     } else {
-      const wl = Math.min(Math.max(l, 200), c ? Math.min(380, most) : most);
-      const tray = c > 0 && (!!trayed || chrome + wl + c + r > room);
+      const want = Math.min(Math.max(l, 200), c ? Math.min(380, most) : most);
+      const tray = c > 0 && (!!trayed || chrome + want + c + r > room);
       const wc = tray ? toggle : c;
+      const wl = Math.max(low, Math.min(Math.max(l, 200), room - chrome - wc - r));
       setFit({ key: layoutKey, room, width: Math.min(room, chrome + wl + wc + r), l: wl, c: wc, r, tray, stacked: null });
     }
     setOpen(layoutKey);

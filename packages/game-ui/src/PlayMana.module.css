@@ -131,6 +131,8 @@ button.slot:hover, button.slot:focus-visible { background: rgb(255 255 255 / .08
 .symbol[data-state='owed'] { opacity: .42; }
 .symbol[data-state='no'] { opacity: .28; filter: grayscale(1); }
 .text { display: inline-flex; align-items: center; gap: .125rem; }
+.text > [data-before] { margin-inline-start: .25em; }
+.text > [data-after] { margin-inline-end: .25em; }
 .chooser {
   --game-mana-size: 1.25rem;
   display: grid;
