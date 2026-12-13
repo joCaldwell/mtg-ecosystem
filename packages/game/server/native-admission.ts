@@ -1,13 +1,37 @@
 import { spawn } from "node:child_process";
 import { isAbsolute } from "node:path";
 import type { AdmissionDeck, GameCards, GameIdentity, NativeAdmission, NativeGameAdapter, UnplayableCard } from "../shared/contracts.ts";
+import type { NativeCatalogService } from "./native-catalog-service.ts";
 
 const unavailable = (): NativeAdmission => ({ state: "unavailable", reason: "native_unavailable" });
 type NativeDeck = { commanders: string[]; cards: { oracle_id: string; count: number }[] };
+
+function parseAdmissionAnswer(raw: string, pins: GameIdentity, native: readonly (NativeDeck & { fill: boolean })[]): NativeAdmission {
+  try {
+    const answer = JSON.parse(raw);
+    if (answer.version !== 1) return unavailable();
+    if (answer.status === "rejected") {
+      return answer.reason === "identity" ? { state: "unavailable", reason: "identity_mismatch" } : answer.reason === "profile" ? { state: "unsupported", code: "catalog", seat: 0 } : unavailable();
+    }
+    if (answer.status !== "answered" || answer.profile !== pins.profile || answer.engine_build_id !== pins.engine_build_id || answer.server_build_id !== pins.server_build_id || answer.catalog_sha256 !== pins.catalog_sha256 || !Array.isArray(answer.seats) || answer.seats.length !== 4) {
+      return { state: "unavailable", reason: "identity_mismatch" };
+    }
+    const admitted: GameCards[] = [];
+    for (const [index, seat] of (answer.seats as { status?: unknown; deck?: unknown; inspection?: unknown }[]).entries()) {
+      if (seat?.status === "rejected") return { state: "unsupported", code: "deck", seat: index as 0 | 1 | 2 | 3, ...gaps(seat.inspection) };
+      const cards = seat?.status === "admitted" ? gameCards(seat.deck, native[index]) : null;
+      if (!cards) return { state: "unavailable", reason: "identity_mismatch" };
+      admitted.push(cards);
+    }
+    return { state: "supported", identity: pins, decks: admitted };
+  } catch { return unavailable(); }
+}
+
 /** Admission-only real native CLI adapter. No shell, inherited secrets, catalog
  * secrets, seeds, registry mutation, or pretend provisioning. Rust admit-client
- * is authoritative for the profile, its catalog and each seat's deck. */
-export function createNativeAdmission(executable: string, identity: GameIdentity): NativeGameAdapter {
+ * (or the resident catalog-service of the same build) is authoritative for the
+ * profile, its catalog and each seat's deck. */
+export function createNativeAdmission(executable: string, identity: GameIdentity, service?: NativeCatalogService): NativeGameAdapter {
   if (!isAbsolute(executable)) throw new Error("Native executable must be an absolute path");
   const pins = { catalog_sha256: identity.catalog_sha256, profile: identity.profile, engine_build_id: identity.engine_build_id, server_build_id: identity.server_build_id };
   return {
@@ -26,6 +50,14 @@ export function createNativeAdmission(executable: string, identity: GameIdentity
       }
       const input = JSON.stringify({ version: 1, operation: "admit", profile: pins.profile, engine_build_id: pins.engine_build_id, server_build_id: pins.server_build_id, catalog_sha256: pins.catalog_sha256, decks: native });
       if (Buffer.byteLength(input) > 65_536 || signal.aborted) return unavailable();
+      if (service) {
+        try {
+          const reply = await service.request(input, signal, OUTPUT_LIMIT);
+          return parseAdmissionAnswer(reply, pins, native);
+        } catch {
+          return unavailable();
+        }
+      }
       return new Promise<NativeAdmission>(resolve => {
         let child: ReturnType<typeof spawn>;
         try { child = spawn(executable, ["admit-client"], { stdio: ["pipe", "pipe", "ignore"], env: catalogEnvironment(), signal, timeout: 10_000, killSignal: "SIGKILL" }); }
@@ -39,23 +71,7 @@ export function createNativeAdmission(executable: string, identity: GameIdentity
         child.on("error", () => resolve(unavailable()));
         child.on("close", code => {
           if (code !== 0 || overflow || signal.aborted) { resolve(unavailable()); return; }
-          try {
-            const answer = JSON.parse(Buffer.concat(chunks).toString("utf8"));
-            if (answer.version !== 1) { resolve(unavailable()); return; }
-            if (answer.status === "rejected") {
-              resolve(answer.reason === "identity" ? { state: "unavailable", reason: "identity_mismatch" } : answer.reason === "profile" ? { state: "unsupported", code: "catalog", seat: 0 } : unavailable());
-              return;
-            }
-            if (answer.status !== "answered" || answer.profile !== pins.profile || answer.engine_build_id !== pins.engine_build_id || answer.server_build_id !== pins.server_build_id || answer.catalog_sha256 !== pins.catalog_sha256 || !Array.isArray(answer.seats) || answer.seats.length !== 4) { resolve({ state: "unavailable", reason: "identity_mismatch" }); return; }
-            const admitted: GameCards[] = [];
-            for (const [index, seat] of (answer.seats as { status?: unknown; deck?: unknown; inspection?: unknown }[]).entries()) {
-              if (seat?.status === "rejected") { resolve({ state: "unsupported", code: "deck", seat: index as 0 | 1 | 2 | 3, ...gaps(seat.inspection) }); return; }
-              const cards = seat?.status === "admitted" ? gameCards(seat.deck, native[index]) : null;
-              if (!cards) { resolve({ state: "unavailable", reason: "identity_mismatch" }); return; }
-              admitted.push(cards);
-            }
-            resolve({ state: "supported", identity: pins, decks: admitted });
-          } catch { resolve(unavailable()); }
+          resolve(parseAdmissionAnswer(Buffer.concat(chunks).toString("utf8"), pins, native));
         });
         child.stdin!.end(input);
       });

@@ -184,6 +184,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Some("lifecycle-join") if args.len()==2=>mtg_server::lifecycle::join(Path::new(&args[1])).map_err(Into::into),
         Some("lifecycle-stop") if args.len()==2=>mtg_server::lifecycle::stop(Path::new(&args[1])).map_err(Into::into),
         Some("admit-client") if args.len()==1=>mtg_server::admission::run(),
+        Some("catalog-service") if (1..=2).contains(&args.len())=>mtg_server::catalog_service::run(args.get(1).map(Path::new)).map_err(Into::into),
         Some("playable") if args.len()==1=>mtg_server::admission::playable(),
         Some("client-config-schema") if args.len()==1=>{println!("{}",serde_json::to_string(&mtg_server::protocol::client_config_schema())?);Ok(())},
         Some("native-info") if args.len()==1=>native_info(),

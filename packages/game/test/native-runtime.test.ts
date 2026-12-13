@@ -12,7 +12,8 @@ import { DatabaseSync } from "node:sqlite";
 import { createHost } from "@mtg-ecosystem/deck-builder/host";
 import { parseSeatBootstrap, parseClientConfig, GameClient, PROTOCOL_VERSION } from "@multiverse/game-server-sdk";
 import { gameApplication } from "../server/index.ts";
-import { createNativeAdmission, nativeAdmissionFromEnvironment } from "../server/native-admission.ts";
+import { catalogEnvironment, createNativeAdmission, nativeAdmissionFromEnvironment } from "../server/native-admission.ts";
+import { createNativeCatalogService } from "../server/native-catalog-service.ts";
 import { createNativeLifecycle } from "../server/native-lifecycle.ts";
 import type { GameDeck, GameIdentity, GameRecord } from "../shared/contracts.ts";
 
@@ -74,6 +75,47 @@ test("native admission enforces exact process transport, role rejections, fail-c
     assert.throws(() => nativeAdmissionFromEnvironment({ MULTIVERSE_NATIVE_EXECUTABLE: "/bin/native" }), /incomplete/);
     assert.throws(() => createNativeAdmission("relative", identity), /absolute/);
   } finally { await hang.close(); }
+});
+
+test("resident catalog service verifies build identity, restarts across crashes while callers wait, and drains on close", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "native-catalog-svc-"));
+  const cacheDir = join(dir, "cache");
+  const counterFile = join(dir, "starts");
+  const executable = join(dir, "fake-catalog-service");
+  // First start crashes on the first request; second start answers cleanly.
+  const script = `#!${process.execPath}
+const fs = require("node:fs");
+const n = (fs.existsSync(${JSON.stringify(counterFile)}) ? Number(fs.readFileSync(${JSON.stringify(counterFile)}, "utf8")) : 0) + 1;
+fs.writeFileSync(${JSON.stringify(counterFile)}, String(n));
+if (process.argv[2] !== "catalog-service") process.exit(2);
+const id = ${JSON.stringify(identity)};
+process.stdout.write(JSON.stringify({ version: 1, status: "ready", ...id, rss_kb: 12345 }) + "\\n");
+let buf = "";
+process.stdin.setEncoding("utf8").on("data", chunk => {
+  buf += chunk;
+  let nl;
+  while ((nl = buf.indexOf("\\n")) !== -1) {
+    const line = buf.slice(0, nl); buf = buf.slice(nl + 1);
+    if (n === 1) process.exit(1);
+    const req = JSON.parse(line);
+    process.stdout.write(JSON.stringify({ version: 1, status: "answered", ...id, seats: req.decks.map(d => ({ status: "admitted", deck: { commanders: d.commanders, cards: d.cards } })) }) + "\\n");
+  }
+});
+`;
+  await writeFile(executable, script); await chmod(executable, 0o700);
+  const service = createNativeCatalogService({ executable, identity, cacheDirectory: cacheDir, env: () => catalogEnvironment() });
+  const adapter = createNativeAdmission(executable, identity, service);
+  const wrongService = createNativeCatalogService({ executable, identity: { ...identity, engine_build_id: "other-build" }, cacheDirectory: cacheDir, env: () => catalogEnvironment() });
+  const wrongAdapter = createNativeAdmission(executable, { ...identity, engine_build_id: "other-build" }, wrongService);
+  try {
+    const res = await adapter.admit(decks, new AbortController().signal);
+    assert.deepEqual(res, { state: "supported", identity, decks: decks.map(d => d.cards) });
+    assert.equal(service.rssKb(), 12345);
+    assert.equal((await wrongAdapter.admit(decks, AbortSignal.timeout(2_000))).state, "unavailable");
+  } finally {
+    await Promise.all([service.close(), wrongService.close()]);
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 // ---- Opt-in real native binary lifecycle witnesses (skipped without MULTIVERSE_TEST_NATIVE_EXECUTABLE) ----
 

@@ -2,13 +2,14 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { isAbsolute, join } from "node:path";
 import { existsSync, rmSync } from "node:fs";
 import { timingSafeEqual } from "node:crypto";
-import { producePresentation } from "@multiverse/game-server-sdk/presentation-producer";
+import { producePresentation, producePresentationFromCatalogBytes } from "@multiverse/game-server-sdk/presentation-producer";
 import { GameClient, parseSeatBootstrap } from "@multiverse/game-server-sdk";
 import type { GameIdentity, GameRecord, GameStopTarget, NativeGameAdapter, GameDiagnosticSink } from "../shared/contracts.ts";
 import { nativeDiagnostics, nativeFailureCause, type NativeDiagnosticCause, type NativeFileDetail } from "./native-diagnostics.ts";
 import { readNativeBootstrap } from "./native-bootstrap.ts";
 import { nativeStatus } from "./native-status.ts";
-import { createNativeAdmission } from "./native-admission.ts";
+import { catalogEnvironment, createNativeAdmission } from "./native-admission.ts";
+import { createNativeCatalogService, type NativeCatalogService } from "./native-catalog-service.ts";
 import { privateDirectory, readPrivate, writePrivate, type NativeFileObserver } from "./native-private.ts";
 
 interface Running {
@@ -28,17 +29,36 @@ interface Running {
 export interface NativeLifecycleOptions {
   executable: string; identity: GameIdentity; directory: string; humanOrigin: string; diagnostic?: GameDiagnosticSink;
 }
+export type NativeLifecycleAdapter = NativeGameAdapter & { close(): Promise<void>; catalogServiceRssKb(): number | null };
+const MAX_PRESENTATION_CACHE = 16;
 const same = (a: GameIdentity, b: GameIdentity) => ["catalog_sha256", "profile", "engine_build_id", "server_build_id"].every(key => a[key as keyof GameIdentity] === b[key as keyof GameIdentity]);
 const unavailable = () => new Error("Native lifecycle unavailable");
 /** Actual offline registry/native process bridge. Default browser qualification
  * remains false in composition. Foundations supplies the finite launch policy. */
-export function createNativeLifecycle(options: NativeLifecycleOptions): NativeGameAdapter {
+export function createNativeLifecycle(options: NativeLifecycleOptions): NativeLifecycleAdapter {
   if (!isAbsolute(options.executable) || !isAbsolute(options.directory)) throw new Error("Native lifecycle requires absolute paths");
   const publicOrigin = new URL(options.humanOrigin);
   if (publicOrigin.protocol !== "http:" || !["127.0.0.1", "[::1]"].includes(publicOrigin.hostname) || `http://${publicOrigin.hostname}:${publicOrigin.port || "80"}` !== options.humanOrigin) throw new Error("Native human origin must be configured numeric loopback");
   privateDirectory(options.directory);
   const diagnostic = nativeDiagnostics(options.diagnostic);
-  const admission = createNativeAdmission(options.executable, options.identity);
+  const catalogService: NativeCatalogService | undefined = options.identity.profile === "commander-dynamic"
+    ? createNativeCatalogService({
+      executable: options.executable,
+      identity: options.identity,
+      cacheDirectory: join(options.directory, ".bulk-cache"),
+      env: () => catalogEnvironment(),
+    })
+    : undefined;
+  const admission = createNativeAdmission(options.executable, options.identity, catalogService);
+  const presentationCache = new Map<string, NonNullable<Running["presentation"]>>();
+  const cachePresentation = (catalogSha: string, value: NonNullable<Running["presentation"]>) => {
+    presentationCache.delete(catalogSha);
+    presentationCache.set(catalogSha, value);
+    if (presentationCache.size > MAX_PRESENTATION_CACHE) {
+      const oldest = presentationCache.keys().next().value;
+      if (oldest !== undefined) presentationCache.delete(oldest);
+    }
+  };
   const running = new Map<string, Running>();
   const stoppingGames = new Set<string>();
   const nativeEnvironment = (): NodeJS.ProcessEnv => ({ PATH: "/usr/bin:/bin", ...(process.env.XDG_RUNTIME_DIR ? { XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR } : {}), ...(process.env.DBUS_SESSION_BUS_ADDRESS ? { DBUS_SESSION_BUS_ADDRESS: process.env.DBUS_SESSION_BUS_ADDRESS } : {}), ...(process.env.LD_LIBRARY_PATH ? { LD_LIBRARY_PATH: process.env.LD_LIBRARY_PATH } : {}), ...(process.env.MULTIVERSE_BOT_PACE_MS ? { MULTIVERSE_BOT_PACE_MS: process.env.MULTIVERSE_BOT_PACE_MS } : {}), ...(process.env.MULTIVERSE_CATALOG_DIR ? { MULTIVERSE_CATALOG_DIR: process.env.MULTIVERSE_CATALOG_DIR } : {}) });
@@ -100,6 +120,31 @@ export function createNativeLifecycle(options: NativeLifecycleOptions): NativeGa
           return { commanders: commanders.map(c => c.oracle_id), cards: deck.cards.map(c => ({ oracle_id: c.oracle_id, count: c.quantity })) };
         });
         cause = "startup_failure";
+        const bindingPayload = { version: 1, generation: epoch, id: game.id, ...game.identity, deck_sha256: game.deck.sha256, human_origin: options.humanOrigin, decks: native };
+        let preparedCatalogSha: string | undefined;
+        if (catalogService) {
+          const recordPath = join(directory, "registry", "matches", game.id, "record.json");
+          if (existsSync(recordPath)) {
+            try {
+              const rec = JSON.parse(readPrivate(recordPath, 65_536)) as { catalog_sha256?: unknown };
+              if (typeof rec.catalog_sha256 === "string" && /^[a-f0-9]{64}$/.test(rec.catalog_sha256)) {
+                preparedCatalogSha = rec.catalog_sha256;
+              }
+            } catch { /* fall back to lifecycle verification */ }
+          } else {
+            const replyRaw = await catalogService.request(
+              JSON.stringify({ version: 1, operation: "prepare_match", directory, binding: bindingPayload }),
+              signal,
+              16_384,
+            );
+            const reply = JSON.parse(replyRaw) as { version?: unknown; status?: unknown; catalog_sha256?: unknown };
+            if (reply.version !== 1 || reply.status !== "prepared" || typeof reply.catalog_sha256 !== "string" || !/^[a-f0-9]{64}$/.test(reply.catalog_sha256)) {
+              throw unavailable();
+            }
+            preparedCatalogSha = reply.catalog_sha256;
+          }
+          if (signal.aborted || stoppingGames.has(game.id) || generation(directory) !== epoch) throw unavailable();
+        }
         const child = spawn(options.executable, ["lifecycle", directory], { stdio: ["pipe", "pipe", "ignore"], env: nativeEnvironment() });
         child.stdin!.on("error", () => {});
         const joined = new Promise<void>(resolve => { child.once("close", () => resolve()); child.once("error", () => resolve()); });
@@ -112,6 +157,26 @@ export function createNativeLifecycle(options: NativeLifecycleOptions): NativeGa
         child.once("error", () => diagnostic(game.id, "child", "child_error"));
         const abort = () => { void stopRunning(state); };
         signal.addEventListener("abort", abort, { once: true });
+        child.stdin!.write(JSON.stringify(bindingPayload) + "\n");
+
+        // Overlap cold presentation build with Rust lifecycle + worker startup.
+        let speculativePresentation: Promise<NonNullable<Running["presentation"]>> | undefined;
+        if (preparedCatalogSha) {
+          const cached = presentationCache.get(preparedCatalogSha);
+          if (cached) {
+            speculativePresentation = Promise.resolve(cached);
+          } else {
+            const targetSha = preparedCatalogSha;
+            const catalogPath = join(directory, "registry", "matches", game.id, "catalog.json");
+            speculativePresentation = Promise.resolve().then(async () => {
+              const catalogBytes = readPrivate(catalogPath, 8 * 1024 * 1024);
+              const produced = await producePresentationFromCatalogBytes(catalogBytes, targetSha);
+              return { descriptor: produced.descriptor, body: new TextDecoder("utf-8", { fatal: true }).decode(produced.bytes) };
+            });
+            speculativePresentation.catch(() => {});
+          }
+        }
+
         state.ready = (async () => {
           try {
             const ready = await new Promise<{ origin: string; session: string; catalog_sha256: string }>((resolve, reject) => {
@@ -132,14 +197,27 @@ export function createNativeLifecycle(options: NativeLifecycleOptions): NativeGa
             state.origin = ready.origin; state.session = ready.session; state.catalog = ready.catalog_sha256;
             cause = "private_file";
             if (!validate(bootstrap(game, detail => { fileDetail = detail; }), game)) { cause = "identity_failure"; throw unavailable(); }
-            const human = parseSeatBootstrap(bootstrap(game, detail => { fileDetail = detail; }));
-            const sdk = new GameClient({ baseURL: state.origin, matchId: game.id, capability: human.capability });
-            cause = "adapter_failure";
-            const manifest = await sdk.manifest({ signal });
-            cause = "presentation_failure";
-            const produced = await producePresentation(manifest, { match_id: game.id, ...game.identity, catalog_sha256: ready.catalog_sha256 });
+            let pres: NonNullable<Running["presentation"]>;
+            if (speculativePresentation && preparedCatalogSha === ready.catalog_sha256) {
+              cause = "presentation_failure";
+              pres = await speculativePresentation;
+            } else {
+              const cached = presentationCache.get(ready.catalog_sha256);
+              if (cached) {
+                pres = cached;
+              } else {
+                const human = parseSeatBootstrap(bootstrap(game, detail => { fileDetail = detail; }));
+                const sdk = new GameClient({ baseURL: state.origin, matchId: game.id, capability: human.capability });
+                cause = "adapter_failure";
+                const manifest = await sdk.manifest({ signal });
+                cause = "presentation_failure";
+                const produced = await producePresentation(manifest, { match_id: game.id, ...game.identity, catalog_sha256: ready.catalog_sha256 });
+                pres = { descriptor: produced.descriptor, body: new TextDecoder("utf-8", { fatal: true }).decode(produced.bytes) };
+              }
+            }
             if (signal.aborted || state.stopping || generation(directory) !== epoch || !same(game.identity, options.identity)) throw unavailable();
-            state.presentation = { descriptor: produced.descriptor, body: new TextDecoder("utf-8", { fatal: true }).decode(produced.bytes) };
+            cachePresentation(ready.catalog_sha256, pres);
+            state.presentation = pres;
             state.live = true;
           } catch (error) {
             reported = true;
@@ -151,7 +229,6 @@ export function createNativeLifecycle(options: NativeLifecycleOptions): NativeGa
           }
           finally { signal.removeEventListener("abort", abort); }
         })();
-        child.stdin!.write(JSON.stringify({ version: 1, generation: epoch, id: game.id, ...game.identity, deck_sha256: game.deck.sha256, human_origin: options.humanOrigin, decks: native }) + "\n");
         await state.ready;
       } catch (error) {
         if (!reported) diagnostic(game.id, "ensure", nativeFailureCause(error, signal, cause), undefined, fileDetail);
@@ -242,6 +319,8 @@ export function createNativeLifecycle(options: NativeLifecycleOptions): NativeGa
     },
     async humanBootstrap(game, signal) { signal.throwIfAborted(); const bytes = bootstrap(game); if (!validate(bytes, game)) throw unavailable(); return bytes; },
     validateHumanBootstrap: validate,
+    async close() { await catalogService?.close(); },
+    catalogServiceRssKb: () => catalogService?.rssKb() ?? null,
   };
 }
 
