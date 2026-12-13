@@ -1246,7 +1246,9 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       onSelect: plan.length && !finishing ? pay : () => respond(finishAnswer(true)),
     } : null} /> : row ? <>
     <TableDecisionBar className={gridOpen ? styles.inGrid : model.handReveal === 'full' ? styles.opening : undefined} label={row.name} busy={row.busy}
-      layoutKey={`${requestKey}:${state.focus ?? ''}:${gridOpen}:${row.layout ?? ''}`}
+      // A row of other commits under the same request, as the opening hand's
+      // after the setup row its draft was not ready for, measures again.
+      layoutKey={`${requestKey}:${state.focus ?? ''}:${gridOpen}:${row.layout ?? ''}:${commits.map((action) => action.id).join()}`}
       name={row.name} progress={row.aside ? <TableSetAsideMark count={row.aside} /> : row.progress} prompt={row.prompt ? <>{row.taps && <span className={styles.taps}>
         {row.taps.paid.map((symbol, i) => <PlayManaSymbol key={i} symbol={symbol} state="on" />)}
         <span className={styles.room}>{Array.from({ length: row.taps.room - row.taps.paid.length }, (_, i) => <PlayManaSymbol key={i} symbol="1" />)}</span>
