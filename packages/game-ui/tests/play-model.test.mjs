@@ -143,12 +143,14 @@ test("a payload mixing cards the viewer may and may not act on is refused, and a
 test("Space takes the prompt's primary action only inside the table, bare and with no dialog open", async () => {
   const { takesPrimaryKey } = await import("../src/prompt-key.ts");
   const doc = { open: false, querySelector: (q) => (q === "dialog[open]" && doc.open ? {} : null) };
-  const el = (inside, control = false, wraps = false) => ({ closest: () => (control ? {} : null), contains: () => wraps, inside });
-  const scope = { ownerDocument: doc, isConnected: true, contains: (t) => !!t.inside };
+  const el = (inside, control = false, wraps = false, tabIndex = 0) => ({ closest: () => (control ? {} : null), contains: () => wraps, inside, tabIndex });
+  const main = { contains: (t) => t.tabIndex !== undefined };
+  const scope = { ownerDocument: doc, isConnected: true, contains: (t) => !!t.inside, closest: () => main };
   const press = (target, extra = {}) => ({ key: " ", repeat: false, defaultPrevented: false, altKey: false, ctrlKey: false, metaKey: false, shiftKey: false, target, ...extra });
   assert.equal(takesPrimaryKey(press(el(true)), scope), true);
   assert.equal(takesPrimaryKey(press(el(false)), scope), false, "focus elsewhere on the page");
   assert.equal(takesPrimaryKey(press(el(false, false, true)), scope), true, "focus around the table: the body, or a route's focused main");
+  assert.equal(takesPrimaryKey(press(el(false, false, false, -1)), scope), true, "a route's focused heading beside the table");
   assert.equal(takesPrimaryKey(press(el(true, true)), scope), false, "a button or field answers Space itself");
   for (const mod of ["shiftKey", "altKey", "ctrlKey", "metaKey", "repeat", "defaultPrevented"])
     assert.equal(takesPrimaryKey(press(el(true), { [mod]: true }), scope), false, mod);
