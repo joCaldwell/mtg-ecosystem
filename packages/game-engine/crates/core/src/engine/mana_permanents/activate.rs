@@ -210,7 +210,10 @@ impl RulesTxn {
 
 /// CR 601.2g–h: mana abilities must leave enough objects for the
 /// enclosing payment. Tap costs also need those objects untapped.
+#[derive(Default)]
 struct PaymentBudget {
+    staged: BTreeSet<ObjectId>,
+    conflict: bool,
     needs_untapped: bool,
     eligible: Vec<ObjectId>,
     required: usize,
@@ -218,12 +221,17 @@ struct PaymentBudget {
 
 impl PaymentBudget {
     fn consumes(&self, action: ChosenCostAction, id: ObjectId) -> bool {
-        (action == ChosenCostAction::Sacrifice
-            || (self.needs_untapped && action == ChosenCostAction::Tap))
+        (matches!(
+            action,
+            ChosenCostAction::Sacrifice
+                | ChosenCostAction::ReturnToHand
+                | ChosenCostAction::EXILE_FROM_BATTLEFIELD
+        ) || (self.needs_untapped && action == ChosenCostAction::Tap))
             && self.eligible.binary_search(&id).is_ok()
     }
 
     fn reserve(&mut self, action: ChosenCostAction, id: ObjectId) {
+        self.conflict |= self.staged.contains(&id);
         if self.consumes(action, id)
             && let Ok(index) = self.eligible.binary_search(&id)
         {
@@ -231,17 +239,20 @@ impl PaymentBudget {
         }
     }
 
-    fn reserve_source(&mut self, source: ObjectId, tap: bool, sacrifice: bool) {
-        if tap {
-            self.reserve(ChosenCostAction::Tap, source);
-        }
-        if sacrifice {
-            self.reserve(ChosenCostAction::Sacrifice, source);
+    fn reserve_source(&mut self, source: ObjectId, terms: &ActivationCost) {
+        for term in &terms.0 {
+            match term {
+                mtg_contracts::CostTerm::TapSource => self.reserve(ChosenCostAction::Tap, source),
+                mtg_contracts::CostTerm::Object {
+                    cost: mtg_contracts::ObjectCost::Source { action },
+                } => self.reserve(*action, source),
+                _ => {}
+            }
         }
     }
 
     fn available(&self) -> bool {
-        self.eligible.len() >= self.required
+        !self.conflict && self.eligible.len() >= self.required
     }
 }
 
@@ -251,14 +262,20 @@ fn outer_payment_budget(txn: &RulesTxn, frame: &Frame) -> Result<Option<PaymentB
     };
     let entry = txn.top()?;
     let mut budget = if cast.origin.is_spell() {
-        let Some((cost, eligible)) = txn.mode_payment_objects(entry)? else {
-            return Ok(None);
-        };
-        PaymentBudget {
-            needs_untapped: cost.action == ChosenCostAction::Tap,
-            eligible,
-            required: cost.count as usize,
+        // CR 601.2g–h: staged payers stay available until payment even
+        // when this spell has no separate cost for choosing modes.
+        let mut budget = PaymentBudget::default();
+        if let Some(picks) = &cast.tap_payment {
+            budget.staged.extend(picks.iter().map(|(id, _)| *id));
         }
+        if let Some((cost, eligible)) = txn.mode_payment_objects(entry)? {
+            budget.needs_untapped = cost.action == ChosenCostAction::Tap;
+            budget.eligible = eligible;
+            budget.required = cost.count as usize;
+        } else if budget.staged.is_empty() {
+            return Ok(None);
+        }
+        budget
     } else {
         // CR 601.2g–h, 602.2b: even another mana ability's chosen
         // sacrifice must leave the exact source available for exile.
@@ -273,6 +290,7 @@ fn outer_payment_budget(txn: &RulesTxn, frame: &Frame) -> Result<Option<PaymentB
             needs_untapped: terms.taps_source(),
             eligible: vec![entry.source_id()?],
             required: 1,
+            ..Default::default()
         }
     };
     // A nested mana payment must also leave the payers already committed
@@ -283,11 +301,7 @@ fn outer_payment_budget(txn: &RulesTxn, frame: &Frame) -> Result<Option<PaymentB
             Frame::ManaAbility { activation } => {
                 if activation.paid.is_none() {
                     let terms = &activation.ability.costs;
-                    budget.reserve_source(
-                        activation.source,
-                        terms.taps_source(),
-                        terms.has_source_object_cost(ChosenCostAction::Sacrifice),
-                    );
+                    budget.reserve_source(activation.source, terms);
                     if let Some(cost) = terms.chosen() {
                         for &id in &activation.chosen_prefix {
                             budget.reserve(cost.action, id);
@@ -428,11 +442,7 @@ fn remaining_payment_budget(
     terms: &ActivationCost,
 ) -> Result<Option<PaymentBudget>, String> {
     Ok(outer_payment_budget(txn, frame)?.map(|mut budget| {
-        budget.reserve_source(
-            source,
-            terms.taps_source(),
-            terms.has_source_object_cost(ChosenCostAction::Sacrifice),
-        );
+        budget.reserve_source(source, terms);
         budget
     }))
 }
@@ -443,19 +453,26 @@ fn can_finish_mana_cohort(
     eligible: &[ObjectId],
     prefix: &[ObjectId],
 ) -> bool {
+    if prefix.iter().any(|id| budget.staged.contains(id)) {
+        return false;
+    }
     let remaining_budget = budget.eligible.len().saturating_sub(budget.required);
     let spent = prefix
         .iter()
         .filter(|&&id| budget.consumes(cost.action, id))
         .count();
-    let free_suffix = eligible
-        .iter()
-        .filter(|&&id| {
-            prefix.last().is_none_or(|last| id > *last) && !budget.consumes(cost.action, id)
-        })
-        .count();
-    let still_needed = (cost.count as usize).saturating_sub(prefix.len());
-    spent + still_needed.saturating_sub(free_suffix) <= remaining_budget
+    let mut suffix = 0;
+    let mut free = 0;
+    for &id in eligible {
+        if prefix.last().is_none_or(|last| id > *last) && !budget.staged.contains(&id) {
+            suffix += 1;
+            if !budget.consumes(cost.action, id) {
+                free += 1;
+            }
+        }
+    }
+    let needed = (cost.count as usize).saturating_sub(prefix.len());
+    suffix >= needed && spent + needed.saturating_sub(free) <= remaining_budget
 }
 
 fn next_mana_cost_objects(
