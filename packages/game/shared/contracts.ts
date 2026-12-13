@@ -42,7 +42,7 @@ export interface UnplayableCard { oracle_id: string; name?: string; reasons: str
 export type GameAdmission =
   | { state: "checking" }
   | { state: "stale_revision"; current_revision: number }
-  | { state: "unavailable"; reason: "native_unconfigured" | "native_unavailable" | "identity_mismatch" | "session_incomplete" }
+  | { state: "unavailable"; reason: "native_unconfigured" | "native_unavailable" | "identity_mismatch" | "session_incomplete" | "server_offline" | "update_required" | "catalog_changed" | "profile_changed" | "engine_changed" | "server_changed" }
   | { state: "unsupported"; code: "deck" | "companion" | "catalog"; seat: 0 | 1 | 2 | 3; unplayable?: UnplayableCard[]; deck_issues?: string[] }
   | { state: "supported"; identity: GameIdentity; launch_ready: boolean };
 export type GameOutcome = { kind: "win"; winner: 0 | 1 | 2 | 3 } | { kind: "draw" };
