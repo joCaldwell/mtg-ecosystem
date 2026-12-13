@@ -689,6 +689,29 @@ fn visible_damage_effect_candidate(
             .effect_decision_context(viewer, &pair.effect)
             .and_then(|c| c.instruction.map(|i| i.text)),
     };
+    // Handles can survive a zone change. A badge needs a live incarnation,
+    // while the name of a departed source comes from its damage-time face.
+    let current = txn
+        .current(d.source.object)
+        .ok()
+        .and_then(|_| txn.handle_for(viewer, d.source.object).ok());
+    let last_known_name = if current.is_none() {
+        let facts = txn.damage_source_appearance(d)?;
+        let prior = facts.restored_object();
+        if !txn.visible_to(viewer, &prior) || facts.exiled_face_down.is_some() {
+            None
+        } else if facts.face_down.is_some() && matches!(facts.zone, Zone::Battlefield | Zone::Stack)
+        {
+            // CR 708.9: a face-down spell or permanent is revealed when leaving.
+            txn.physical_definition(facts.object.card)
+                .ok()
+                .map(|d| d.name.clone())
+        } else {
+            txn.fact_definition(&facts).ok().map(|d| d.name.clone())
+        }
+    } else {
+        None
+    };
     Ok(VisibleDamageEffectCandidate {
         label,
         effect: txn.effect_handle(viewer, &pair.effect)?,
@@ -706,7 +729,6 @@ fn visible_damage_effect_candidate(
             .ok_or("missing damage handle")?,
         kind,
         effect_source: origin.source,
-        effect_oracle_id: origin.oracle_id,
         effect_controller: origin.controller,
         damage_source: VisibleTarget {
             legal: None,
@@ -715,16 +737,11 @@ fn visible_damage_effect_candidate(
                 .get(viewer.0 as usize)
                 .ok_or("missing damage source reference")?
                 .into(),
-            current: txn.handle_for(viewer, d.source.object).ok(),
+            current,
         },
-        damage_oracle_id: txn
-            .state
-            .rules
-            .cards
-            .get(&d.source.object.card)
-            .ok_or("missing physical damage source")?
-            .oracle_id
-            .clone(),
+        last_known_name,
+        // A physical card ID could identify a face-down damage source (CR 708.5).
+        source_ordinal: None,
         amount_before: a.before.clone(),
         amount_after: a.after,
         recipient_after: match a.recipient_after {
