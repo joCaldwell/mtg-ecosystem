@@ -241,6 +241,9 @@ test('paying from stacked lands, a dual and a Talisman holds every land in place
   expect(proof.commands).toEqual([]);
   expect(proof.payments).toEqual([]);
   await page.keyboard.press('Escape');
+  await expect(page.getByRole('button', { name: 'Pay · 1 damage' })).toBeHidden();
+  expect(proof.commands).toEqual([]);
+  await page.getByRole('button', { name: 'Cancel cast', exact: true }).click();
   await expect.poll(() => proof.commands).toEqual([{ answer: 'cancel' }]);
 });
 test('a stop cannot discard floating mana, and dismissing returns priority', async ({ page }) => {
