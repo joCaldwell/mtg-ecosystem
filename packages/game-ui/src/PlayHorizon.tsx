@@ -48,7 +48,7 @@ export function PlayHorizon({ band, layoutKey }: { band: RefObject<HTMLElement |
     let onScreen = true;
     const update = () => setSeen(onScreen && page.visibilityState !== 'hidden');
     const view = typeof IntersectionObserver === 'undefined' ? null
-      : new IntersectionObserver(([entry]) => { onScreen = entry?.isIntersecting ?? true; update(); });
+      : new IntersectionObserver((entries) => { onScreen = entries.at(-1)?.isIntersecting ?? true; update(); });
     view?.observe(host);
     page.addEventListener('visibilitychange', update);
     return () => { view?.disconnect(); page.removeEventListener('visibilitychange', update); };
@@ -59,7 +59,6 @@ export function PlayHorizon({ band, layoutKey }: { band: RefObject<HTMLElement |
       <defs>
         <linearGradient id={`${id}rim`}><stop stopColor="#895b36" /><stop offset=".5" stopColor="#d19355" /><stop offset="1" stopColor="#895b36" /></linearGradient>
       </defs>
-      <path className={styles.shade} d={`${WAVE} V0 H0 Z`} />
       <path className={styles.wave} d={WAVE} stroke={`url(#${id}rim)`} />
     </svg>
     {pulse?.edge && <svg className={styles.hot} viewBox={`0 0 ${W} 14`} preserveAspectRatio="none" data-still={still}>

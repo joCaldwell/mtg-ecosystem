@@ -111,7 +111,8 @@
 .add:hover { color: var(--game-text); background: rgb(255 255 255 / .08); }
 
 /* Life, large, in a fixed box so no total moves the chip; SEAT_LIFE in
-   PlaySeat.tsx sets when it is low. Three digits overhang the box evenly. */
+   PlaySeat.tsx sets when it is low. Up to three characters fill the box;
+   longer totals (data-long) take a smaller face in the same box. */
 .life { position: relative; flex: none; display: grid; place-items: center; inline-size: 2.75rem; block-size: 2.75rem; }
 .lifeValue, .lifeInput {
   position: relative;
@@ -127,6 +128,8 @@
   justify-self: center;
   overflow: visible;
 }
+.life[data-long] .lifeValue { font-size: 1.125rem; }
+.life[data-long='5'] .lifeValue { font-size: .875rem; }
 button.lifeValue:not(:disabled) { cursor: text; }
 /* A read-only total keeps its colour over the host page's disabled grey. */
 button.lifeValue:disabled { opacity: 1; color: var(--game-life, var(--game-text)); cursor: default; }
@@ -140,8 +143,9 @@ button.lifeValue:disabled { opacity: 1; color: var(--game-life, var(--game-text)
 
 /* The name over the seat's counters. */
 /* Nothing paints outside the chip: the name keeps room, and a long
-   choice label ellipsizes rather than pushing past the edge. */
-.id { flex: 1 1 0; display: grid; align-content: center; gap: .1875rem; min-inline-size: 0; overflow: clip; overflow-clip-margin: 2px; }
+   choice label ellipsizes rather than pushing past the edge. The clip
+   reaches back over the gap before it for the turn dot. */
+.id { flex: 1 1 0; display: grid; align-content: center; gap: .1875rem; min-inline-size: 0; clip-path: inset(-2px -2px -2px -.75rem); }
 .top { display: flex; align-items: center; gap: .25rem; min-inline-size: 0; }
 .name {
   flex: 0 1 auto;
@@ -162,18 +166,22 @@ button.lifeValue:disabled { opacity: 1; color: var(--game-life, var(--game-text)
 .seat button.name { min-block-size: 0; padding: 0; border: 0; background: none; text-align: start; cursor: pointer; }
 .commander { margin-inline-start: .35em; color: var(--game-muted); font-weight: 500; }
 button.name:hover, button.name:focus-visible { color: var(--game-text); text-decoration: underline; text-underline-offset: 3px; }
-/* The player taking the turn: an amber dot before the name. Every live
-   seat keeps the dot's room, so no name moves as the turn passes. */
-.seat:not([data-out]) .name::before {
+/* The player taking the turn: an amber dot in the gap before the name
+   (the life box's .75rem end margin), so it costs no name room and no
+   name moves as the turn passes. */
+.top { position: relative; }
+.seat[aria-current]:not([data-out]) .top::before {
   content: '';
-  display: inline-block;
+  position: absolute;
+  inset-inline-start: -.4375rem;
+  inset-block-start: 50%;
   inline-size: .75rem;
   block-size: .75rem;
-  margin-inline: -.125rem .3125rem;
+  translate: -50% -50%;
   border-radius: 50%;
-  vertical-align: -1px;
+  background: radial-gradient(circle, #ffc26e 0 3px, rgb(255 165 0 / .28) 3.6px, transparent 6px);
+  pointer-events: none;
 }
-.name[data-active]::before { background: radial-gradient(circle, #ffc26e 0 3px, rgb(255 165 0 / .28) 3.6px, transparent 6px); }
 /* A mark that does not fit wraps whole onto a hidden second line rather
    than showing a sliver. */
 .chips {
@@ -263,15 +271,16 @@ button.designation:disabled { cursor: default; }
 @media (prefers-reduced-motion: reduce) {
   .seat, .step, .more, .add { transition: none; }
 }
-/* Effect marks on a player sit on a 1.28125rem circle round the total,
-   each centred on a spot of its own: lower right first, then upper
-   right, lower left, upper left, then the sides and the bottom and top. */
+/* Effect marks on a player sit on a 1.5rem circle round the total, clear
+   of its numerals, each centred on a spot of its own: lower right first,
+   then upper right, lower left, upper left, then the sides and the bottom
+   and top. */
 .lifeMarks { position: absolute; inset: 0; z-index: 1; pointer-events: none; }
 .lifeMarks > * {
   --game-ring-at: 45deg;
   position: absolute;
-  inset-inline-start: calc(50% + 1.28125rem * cos(var(--game-ring-at)));
-  inset-block-start: calc(50% + 1.28125rem * sin(var(--game-ring-at)));
+  inset-inline-start: calc(50% + 1.5rem * cos(var(--game-ring-at)));
+  inset-block-start: calc(50% + 1.5rem * sin(var(--game-ring-at)));
   translate: -50% -50%;
 }
 .lifeMarks > :nth-child(2) { --game-ring-at: -45deg; }

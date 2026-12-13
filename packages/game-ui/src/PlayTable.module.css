@@ -87,14 +87,17 @@
   align-items: flex-start;
   gap: .375rem;
   min-inline-size: 0;
-  /* One black band out to the table's edges (.layout's padding), its seats
-     where one unit's inset puts them; PlayHorizon draws its lower edge. */
+  /* One black band out to the table's edges (.layout's padding). Its foot
+     unit sits on top, so the last row's chips (and the turn glow) reach the
+     band's bottom, where PlayHorizon draws the edge astride it. */
   margin: -.75rem -.75rem 0;
-  padding: 1.125rem 1.125rem .375rem;
+  padding: 1.5rem 1.125rem 0;
   background: linear-gradient(#040505, #050604 88%, #0e0d09);
 }
-/* Narrower than one seat's floor, the band scrolls inside itself; the page never does. */
-.seats[data-scroll] { flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain; }
+/* Rows that would leave the board no room keep one row that scrolls inside
+   the band; the page never does. Its foot unit goes back under the chips as
+   a border, so the scrollbar sits above the edge rather than under it. */
+.seats[data-scroll] { flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain; padding-block-start: 1.125rem; border-block-end: .375rem solid transparent; scrollbar-width: thin; }
 .layout[data-seats] .field { padding-block-start: .25rem; }
 
 .field {

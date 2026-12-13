@@ -137,8 +137,8 @@ export function PlaySeatView({ seat, width, lit = false, self = false, shown: sh
         {onShow ? <button type="button" className={styles.name} aria-pressed={showing}
           aria-label={self ? `Show your board` : `Show ${seat.name}'s board`}
           title={[seat.commander && `${seat.name} (${seat.commander})`, seat.hint ? `Show board (${seat.hint})` : 'Show board'].filter(Boolean).join('\n')}
-          onClick={onShow} data-active={seat.active || undefined}>{named}</button>
-          : <span className={styles.name} title={seat.commander && `${seat.name} (${seat.commander})`} data-active={seat.active || undefined}>{named}</span>}
+          onClick={onShow}>{named}</button>
+          : <span className={styles.name} title={seat.commander && `${seat.name} (${seat.commander})`}>{named}</span>}
         {attackers > 0 && <span className={styles.hidden}>{attackers} attacking</span>}
         {candidate && <button type="button" className={styles.choose} title={candidate.label} aria-pressed={candidate.picked ?? false}
           aria-label={`${candidate.label}: ${seat.name}`} onClick={() => host.choose?.(seat.id)}>{candidate.label}</button>}
@@ -188,7 +188,9 @@ export function PlaySeatView({ seat, width, lit = false, self = false, shown: sh
  * a whole number is shown as given. Effect marks sit around the box. */
 function LifeTotal({ life, out = false, children }: { life: PlaySeat['life']; out?: boolean; children: ReactNode }) {
   const total = typeof life === 'number' ? life : /^-?\d+$/.test(life) ? Number(life) : NaN;
-  return <span className={styles.life} data-low={(!out && Number.isFinite(total) && total <= SEAT_LIFE.low) || undefined} data-out={out || undefined}>
+  const chars = String(life).length;
+  return <span className={styles.life} data-low={(!out && Number.isFinite(total) && total <= SEAT_LIFE.low) || undefined} data-out={out || undefined}
+    data-long={chars > 4 ? '5' : chars > 3 ? '4' : undefined}>
     {children}
   </span>;
 }
