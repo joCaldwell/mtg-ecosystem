@@ -1,18 +1,22 @@
-/* The seat band's lower edge: in the band's grid area, astride the band's
-   bottom (where the last row's chips end) and out to the table's sides
-   (.layout's padding). Only its strokes paint, and it adds no height, so
-   nothing below it moves. */
+/* The seat band's lower edge: in the band's grid area, its top line on the
+   band's bottom (where the last row's chips end) and out to the table's
+   sides (.layout's padding). Below that line it paints only the band's black
+   down to the wave and the wave's glow, and it adds no height, so nothing
+   below it moves. */
 .horizon {
   grid-area: seats;
   align-self: end;
   position: relative;
   z-index: 1;
   block-size: .875rem;
-  margin: 0 -.75rem -.4375rem;
+  margin: 0 -.75rem -.5rem;
   pointer-events: none;
 }
-.rim, .hot { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; overflow: visible; }
+.fill, .rim, .hot { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; overflow: visible; }
+.fill { fill: var(--game-horizon-band); }
 .wave { fill: none; vector-effect: non-scaling-stroke; }
+/* The wave glows softly into the band and onto the felt alike. */
+.rim { filter: drop-shadow(0 0 3px rgb(209 147 85 / .55)); }
 /* The turn's pulse: brightens and dims on the shared horizon period; still
    under reduced motion, paused off screen. Only opacity moves. */
 .hot, .line {

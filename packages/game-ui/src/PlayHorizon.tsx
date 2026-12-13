@@ -3,6 +3,8 @@ import styles from './PlayHorizon.module.css';
 
 // The band's uneven lower edge (Josh's approved horizon study,
 // agent-state/seat-mocks/horizon-players.html), stretched to the band's width.
+// Its highest point (y 6) is the band's straight bottom; the band's black
+// fills down to the wave, so the wave alone divides band from felt.
 const W = 720;
 const WAVE = 'M0 6 Q75 9 139 6 T276 7 T430 6 T580 8 T720 6';
 
@@ -55,6 +57,7 @@ export function PlayHorizon({ band, layoutKey }: { band: RefObject<HTMLElement |
   }, []);
   const still = seen ? undefined : '';
   return <div ref={root} className={styles.horizon} aria-hidden="true" data-play-horizon="">
+    <svg className={styles.fill} viewBox={`0 0 ${W} 14`} preserveAspectRatio="none"><path d={`${WAVE}Z`} /></svg>
     <svg className={styles.rim} viewBox={`0 0 ${W} 14`} preserveAspectRatio="none">
       <defs>
         <linearGradient id={`${id}rim`}><stop stopColor="#895b36" /><stop offset=".5" stopColor="#d19355" /><stop offset="1" stopColor="#895b36" /></linearGradient>

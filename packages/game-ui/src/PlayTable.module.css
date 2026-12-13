@@ -89,10 +89,10 @@
   min-inline-size: 0;
   /* One black band out to the table's edges (.layout's padding). Its foot
      unit sits on top, so the last row's chips (and the turn glow) reach the
-     band's bottom, where PlayHorizon draws the edge astride it. */
+     band's bottom, where PlayHorizon carries its black down to the wave. */
   margin: -.75rem -.75rem 0;
   padding: 1.5rem 1.125rem 0;
-  background: linear-gradient(#040505, #050604 88%, #0e0d09);
+  background: linear-gradient(#040505, var(--game-horizon-band) 88%);
 }
 /* Rows that would leave the board no room keep one row that scrolls inside
    the band; the page never does. Its foot unit goes back under the chips as

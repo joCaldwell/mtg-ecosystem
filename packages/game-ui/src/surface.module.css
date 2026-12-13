@@ -75,6 +75,7 @@
   --game-seat-5: oklch(.73 .11 40);
   /* The horizon family (the seat band's edge, the decision bar's void):
      one amber for the turn's player and one breathing period. */
+  --game-horizon-band: #050604;
   --game-horizon-amber: #ffcf8e;
   --game-horizon-pulse: 3.8s;
 }
