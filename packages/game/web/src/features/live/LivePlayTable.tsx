@@ -758,6 +758,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     },
     openPile: (id) => { if (pileCards.has(id)) setViewing((open) => open === id ? null : id); },
     candidate: (id) => {
+      // The hand's Play offer must not split the preview out of its land stack.
+      if (move?.to === 'lands' && move.id === id) return null;
       if (current && pairing && asked) return pairCandidate(pairing, asked, state, id);
       if (sources) {
         if (insufficient || !available.has(id)) return null;
@@ -1421,8 +1423,8 @@ interface Payment {
 type Move = { readonly token: string; readonly to: 'lands' | 'stack' | 'pass'; readonly id: string };
 const MOVES: Partial<Record<string, Move['to']>> = { play_land: 'lands', cast: 'stack', cast_granted: 'stack', pass: 'pass' };
 
-/** The table as a move from the hand leaves it: a land at the end of the
- * lands row, a spell on top of the stack. Display only. */
+/** The table as a move from the hand leaves it: a land in its matching
+ * stack or a new slot, a spell on top of the stack. Display only. */
 function withMove(model: PlayTableModel, move: Move | null): PlayTableModel {
   const card = move && move.to !== 'pass' ? model.hand.cards.find((c) => c.id === move.id) : undefined;
   if (!move || !card) return model;
