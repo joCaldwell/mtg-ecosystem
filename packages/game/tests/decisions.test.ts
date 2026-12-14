@@ -119,6 +119,16 @@ test('decision surface labels replacements, sources, stack items, modes, costs, 
   const backFace: Decision = { token: 'original', player: 0, reason: { reason: 'priority' },
     candidates: [{ candidate: 'action', action: { action: 'cast_back_face', card: 'h1' } }, { candidate: 'action', action: { action: 'play_land_back_face', object: 'h2' } }],
     shape: { shape: 'pick', slots: [{ role: { role: 'choice' }, subject: null, allowed: [0, 1], min: 1, max: 1, repeat: false }], rules: [] } };
+  const graveyard: Decision = { ...backFace, candidates: [
+    { candidate: 'action', action: { action: 'cast', card: 'g1' } },
+    { candidate: 'action', action: { action: 'cast_granted', card: 'g2', face: 'front' } },
+  ] };
+  const offers = decisionSurface(graveyard, [{ oracle_id: 'self', name: 'Aura' }, { oracle_id: 'grant', name: 'Wizard' }], { ...words, candidates: [
+    { text: 'Cast Aura', source: { kind: 'spell', oracle_id: 'self', text: '' }, permission_oracle_id: 'self', mana: { generic: '1', colored: ['B'] }, terms: ['Pay 3 life', 'Discard a card'] },
+    { text: 'Flashback', permission_oracle_id: 'grant', mana: { generic: '1', colored: ['U'] } },
+  ] });
+  assert.ok(offers.status === 'supported' && offers.control.kind === 'choice');
+  assert.deepEqual(offers.control.options.map((o) => o.label), ['Cast Aura {1}{B} · Pay 3 life, Discard a card', 'Flashback (Wizard) {1}{U}']);
   const bfLabels = [{ handle: 'h1', name: 'Front Spell' }, { handle: 'h2', name: 'Front Land' }];
   const bfCtx = { ...words, candidates: [{ text: 'Cast Back Spell' }, { text: 'Play Back Land' }] };
   const bfSurface = decisionSurface(backFace, bfLabels, bfCtx);

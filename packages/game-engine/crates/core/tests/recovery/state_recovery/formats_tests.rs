@@ -1798,6 +1798,8 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
     let grant = json!({"static": {"source": obj, "key": {"card": obj.card}}});
     ex["state"]["play_permission_uses"] = json!([[{"permission": grant, "count": 1}], [], [], []]);
     ex["state"]["stack"][0]["play_permission"] = grant;
+    ex["state"]["visibility"][0]["last_view"]["stack"][0]["permission_oracle_id"] =
+        json!(B.get().definitions[0].oracle_id);
     ex["state"]["stack"][0]["play_permission"]["static"]["selection"] =
         json!({"chosen": "creature_type", "kind": "Bear"});
     (ex["state"]["monarch"], ex["state"]["stack"][0]["copy_of"]) = (json!(0), json!(0));

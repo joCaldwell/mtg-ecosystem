@@ -4685,6 +4685,7 @@ $.state.visibility[].last_view.stack[] {cast_complete,chosen_mode_labels,chosen_
 $.state.visibility[].last_view.stack[] {cast_complete,chosen_mode_labels,chosen_modes,controller,entity_targets,handle,mode_mask,spell,targets}
 $.state.visibility[].last_view.stack[] {cast_complete,controller,entity_targets,handle,spell,targets}
 $.state.visibility[].last_view.stack[] {cast_complete,controller,flashback,handle,spell,targets}
+$.state.visibility[].last_view.stack[] {cast_complete,controller,handle,permission_oracle_id,player_targets,spell,targets}
 $.state.visibility[].last_view.stack[] {cast_complete,controller,handle,player_targets,spell,targets}
 $.state.visibility[].last_view.stack[] {cast_complete,controller,handle,selected_additional_costs,spell,targets}
 $.state.visibility[].last_view.stack[] {cast_complete,controller,handle,spell,stack_targets,targets}
@@ -4709,6 +4710,7 @@ $.state.visibility[].last_view.stack[].entity_targets[].player: number
 $.state.visibility[].last_view.stack[].flashback: bool
 $.state.visibility[].last_view.stack[].handle: string
 $.state.visibility[].last_view.stack[].mode_mask: number
+$.state.visibility[].last_view.stack[].permission_oracle_id: string
 $.state.visibility[].last_view.stack[].player_targets[]: number
 $.state.visibility[].last_view.stack[].selected_additional_costs[] {id,mana,text}
 $.state.visibility[].last_view.stack[].selected_additional_costs[].id: string
