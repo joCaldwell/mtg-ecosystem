@@ -105,7 +105,8 @@ fn object_target_legal(
         None => (slot, None),
         Some(
             mtg_contracts::kir::VariableTargetCount::Any
-            | mtg_contracts::kir::VariableTargetCount::X,
+            | mtg_contracts::kir::VariableTargetCount::X
+            | mtg_contracts::kir::VariableTargetCount::Computed { .. },
         ) => (0, None),
         Some(mtg_contracts::kir::VariableTargetCount::PerPlayer { .. }) => {
             match entry.target_players.get(slot) {
