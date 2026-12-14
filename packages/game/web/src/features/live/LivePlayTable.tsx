@@ -696,6 +696,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     else setClicked({ key: identity, id });
   };
   const choices: PlayManaChoice[] = [];
+  let manaAmount: string | undefined;
   const reason = asked?.reason;
   const follow = pick?.single && (reason?.reason === 'mana_ability' || reason?.reason === 'mana_color') ? reason.source : null;
   if (chooser && shape) {
@@ -707,6 +708,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
         !p.mana.length && 'Choose on activation'].filter(Boolean).join(' · '),
       choose: () => commit(p) });
   } else if (follow && pick && asked && !edited) {
+    // Bundles already show every symbol in the output.
+    if (reason?.reason === 'mana_color' && pick.options.every(o => o.color)) manaAmount = reason.amount ?? undefined;
     for (const o of pick.options) {
       const c = asked.candidates[o.index];
       const mana = c?.candidate === 'mana_bundle' ? c.symbols : o.color ? [o.color] : [];
@@ -1562,7 +1565,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   // One overlay at a time: the attack count beside its seat, else a pile's cards beside it.
   // The panel takes most of the board's height, its cards readable.
   const overlay = choices.length && ready ? {
-    overlay: <PlayManaChooser choices={choices} />, overlayPlacement: 'card' as const, overlayAnchor: chooser ?? follow,
+    overlay: <PlayManaChooser choices={choices} amount={manaAmount} />, overlayPlacement: 'card' as const, overlayAnchor: chooser ?? follow,
     onOverlayDismiss: () => { if (follow && asked?.cancel) cancel(); else if (follow || edited?.picks) stage(manual); else setEdit(null); },
   } : splitting && attacking && splitting.identity === identity ? {
     overlay: <CountPrompt title={`Attack ${chipNames.get(splitting.seat) ?? 'that seat'}`} verb="Attack" max={splitting.ids.length}

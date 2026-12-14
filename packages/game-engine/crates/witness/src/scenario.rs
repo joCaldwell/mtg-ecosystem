@@ -1405,13 +1405,10 @@ fn check_one(g: &Game, raw: &str) {
         }
         "reason" => {
             let d = g.next_test_decision();
-            let (seat, kind) = match rhs.split_once(':') {
-                Some((s, k)) => (Some(PlayerId(parse_u8(s))), k.trim()),
-                None => (None, rhs),
-            };
-            if let Some(s) = seat {
-                assert_eq!(d.player, s, "{raw}: {d:?}");
-            }
+            let kind = rhs.split_once(':').map_or(rhs, |(seat, kind)| {
+                assert_eq!(d.player, PlayerId(parse_u8(seat)), "{raw}: {d:?}");
+                kind.trim()
+            });
             let ok = match kind {
                 "Priority" => matches!(d.reason, Reason::Priority),
                 "Attackers" => matches!(d.reason, Reason::Attackers),
@@ -1445,7 +1442,8 @@ fn check_one(g: &Game, raw: &str) {
                 ),
                 "OrderLibraryTop" => matches!(d.reason, Reason::OrderLibraryTop),
                 "OrderLibraryBottom" => matches!(d.reason, Reason::OrderLibraryBottom),
-                "ManaColor" => matches!(d.reason, Reason::ManaColor { .. }),
+                "ManaColor" => matches!(&d.reason, Reason::ManaColor { amount, .. }
+                    if arg.is_empty() || *amount == (arg != "-").then(|| Quantity::from(parse_i64(arg)))),
                 "AnnounceX" => matches!(d.reason, Reason::AnnounceX),
                 "Mana" => matches!(d.reason, Reason::Mana { .. }),
                 "ManaCostChoices" => matches!(d.reason, Reason::ManaCostChoices),
