@@ -580,7 +580,7 @@ pub(super) fn counter_removal(
                     Some(amount) => std::cmp::min(have, amount.clone()),
                     None => have,
                 };
-                (take > Quantity::zero()).then(|| CounterAmount {
+                (take > Quantity::zero()).then_some(CounterAmount {
                     counter: kind,
                     amount: take,
                 })
