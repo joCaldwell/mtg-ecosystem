@@ -136,7 +136,7 @@ export function PlayPanelCard({ name, image, art, bare, ...rest }: {
 } & Omit<HTMLAttributes<HTMLSpanElement>, 'children' | 'className'>) {
   if (bare) return <span className={styles.name} {...rest}>{name}</span>;
   return <span className={styles.chip} {...rest}>
-    {art ?? (image ? <img src={image} alt="" decoding="async" loading="lazy" /> : <span className={styles.noArt} />)}
+    {art ?? (image && <img src={image} alt="" decoding="async" loading="lazy" />)}
     <span className={styles.chipName}>{name}</span>
   </span>;
 }
