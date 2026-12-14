@@ -74,7 +74,7 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
   if (mode === 'attack' || mode === 'split') hand[0]!.zone = { zone: 'battlefield' } as never;
   if (mode === 'divide') for (const object of hand.slice(0, 2)) object.zone = { zone: 'battlefield' } as never;
   if (mode === 'keep') for (const object of hand.slice(1, 3)) Object.assign(object, { zone: { zone: 'battlefield' }, controller: 1 });
-  if (mode === 'keep') read.state.observation.view.choosing = { chooser: 0, member: 1, picks: [[1, hand[1]!.handle]] };
+  if (mode === 'keep') read.state.observation.view.choosing = { chooser: 0, member: 1, picks: [[1, hand[1]!.handle]], fate: 'kept' };
   if (mode === 'aim') read.state.observation.view.stack = hand.slice(1, 3).map(object => (object.zone = { zone: 'stack' } as never, { handle: object.handle, spell: object.handle, controller: 1, cast_complete: true, targets: [] })) as never;
   // Another seat's triggered ability on top of the stack, from a hand object's card.
   // `aimed`: it targets the viewer, so the safety valve stops for it.

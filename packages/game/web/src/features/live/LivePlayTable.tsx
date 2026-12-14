@@ -1619,12 +1619,15 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
         if (handle) mark(handle, { key: `slot-${slot}`, short: String(i + 1), label: name, tone: 'accent' });
       }
     });
-    // A set kept one pick at a time: core's earlier picks show where they sit,
-    // so a card kept for one slot does not read as fresh for the next.
-    if (asked.reason.reason === 'choose_for_each') {
+    // A set chosen one pick at a time: core's earlier picks show where they
+    // sit and the fate core names for them, so a card kept for one slot does
+    // not read as fresh for the next.
+    const fate = view.choosing?.fate;
+    if (fate) {
+      const [short, by] = fate === 'kept' ? ['Kept', 'for'] : ['Sacrificed', 'by'];
       for (const [member, handle] of view.choosing?.picks ?? []) {
         const whose = member === view.viewer ? 'you' : chipNames.get(seatHandle(member)) ?? `Seat ${member + 1}`;
-        mark(handle, { key: 'kept', short: 'Kept', label: `Kept for ${whose}`, tone: 'neutral' });
+        mark(handle, { key: 'fate', short, label: `${short} ${by} ${whose}`, tone: 'neutral' });
       }
     }
     if (!marks.size) return table;
@@ -1632,7 +1635,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       const rows = marks.get(card.id);
       if (!rows) return card;
       // Identical sources need separate badges even when normally piled.
-      const split = rows.some((row) => row.key.startsWith('original-') || row.key === 'hit' || row.key === 'kept');
+      const split = rows.some((row) => row.key.startsWith('original-') || row.key === 'hit' || row.key === 'fate');
       return { ...card, ...(split ? { stackKey: null } : {}), marks: [...rows, ...(card.marks ?? [])] };
     };
     const next = mapCards(table, marked);

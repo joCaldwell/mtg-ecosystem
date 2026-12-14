@@ -359,7 +359,7 @@ fn begin_discard(
             remaining: players,
             chosen: vec![],
             count,
-            private: true,
+            shown: None,
         }
     });
     txn.install_kernel(task);

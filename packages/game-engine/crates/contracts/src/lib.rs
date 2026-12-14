@@ -700,6 +700,16 @@ pub enum Chooser {
 pub enum EvaluationStage {
     Announcement,
 }
+/// CR 101.4c, 400.2: what the effect that follows does to an announced pick
+/// among public objects, named by the stage that collects it. `Kept` is
+/// excluded from that effect, which is not always sacrifice. A new public
+/// stage (exile, return, tap, counters) adds its own variant.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PickFate {
+    Kept,
+    Sacrificed,
+}
 /// CR 112.1, 113.1c, 115.1: the sorts of objects that may be targets on the
 /// stack. An activated mana ability never becomes a stack object (CR 605.3b).
 #[derive(

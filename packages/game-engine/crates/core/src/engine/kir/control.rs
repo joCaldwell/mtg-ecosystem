@@ -672,15 +672,18 @@ impl Task {
         })
     }
     /// CR 101.4, 101.4b, 608.2d: an open APNAP choice among public objects:
-    /// the chooser, the player it is made for, and the announced picks.
-    pub(in crate::engine) fn public_choice(&self) -> Option<(PlayerId, PlayerId, &[Pick])> {
+    /// the chooser, the player it is made for, the announced picks and what
+    /// the effect that follows does to them. A keep's picks are kept.
+    pub(in crate::engine) fn public_choice(
+        &self,
+    ) -> Option<(PlayerId, PlayerId, &[Pick], mtg_contracts::PickFate)> {
         match &self.stage {
             Stage::Step(StepProgress::Collect {
                 remaining,
                 chosen,
-                private: false,
+                shown: Some(fate),
                 ..
-            }) => remaining.first().map(|&p| (p, p, chosen.as_slice())),
+            }) => remaining.first().map(|&p| (p, p, chosen.as_slice(), *fate)),
             Stage::Ask(AskKind::Each {
                 decider,
                 remaining,
@@ -688,7 +691,8 @@ impl Task {
                 ..
             }) => {
                 let member = *remaining.first()?;
-                Some((decider.unwrap_or(member), member, picks.as_slice()))
+                let fate = mtg_contracts::PickFate::Kept;
+                Some((decider.unwrap_or(member), member, picks.as_slice(), fate))
             }
             _ => None,
         }
