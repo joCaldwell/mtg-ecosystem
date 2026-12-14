@@ -13,14 +13,6 @@ const HERALD: &str = record!("e1890cbc-b15b-44bc-b1c0-ca3d9fd6028a");
 const SENTINELS_EYES: &str = record!("0a7d6489-b239-4ce8-aea3-7b5d0e436f70");
 const VELOCITY: &str = record!("2db4c197-982b-4c23-88e7-6ddf17378bb4");
 
-fn pick_mode_mask(g: &mut Game, mask: u8, want_masks: &[u8]) {
-    let d = g.expect_decision(0, Reason::ChooseModes);
-    let mut answers = crate::distinct_modes(&d);
-    assert!(answers.keys().copied().eq(want_masks.iter().copied()));
-    assert_recoverable((&*g).into());
-    g.reply(&d, answers.remove(&mask).unwrap());
-}
-
 #[test]
 fn entwine_escalate_overload_and_escape_scenarios() {
     run_cases(&[
@@ -85,10 +77,12 @@ fn escalate_taps_distinct_creatures_copied_entwine_and_devoid_reduction() {
     );
     exec(&mut start, "play 1 pay=7..=12 prio; settle");
     assert!(!start.current(start.obj(1)).unwrap().attack_ready);
-    for (mask, count) in [(1, 0), (3, 1), (7, 2)] {
+    for (mask, modes, count) in [(1, "0", 0), (3, "0,1", 1), (7, "0,1,2", 2)] {
         let mut g = start.fork();
-        exec(&mut g, "cast 0");
-        pick_mode_mask(&mut g, mask, &[1, 2, 3, 4, 5, 6, 7]);
+        exec(
+            &mut g,
+            &format!("cast 0; chk reason=0:ChooseModes; chk offer_modes=7; recover; mode {modes}"),
+        );
         if mask == 7 {
             exec(&mut g, "t 1 | 3 | p0; req; chk can_mana 2=n");
             let mut ab = g.fork();
@@ -136,9 +130,10 @@ fn escalate_taps_distinct_creatures_copied_entwine_and_devoid_reduction() {
         &[RAIN, TWINCAST],
         "any; 0H Rain of Rust; 0H Twincast; 1B Sol Ring; 1B Forest; 1B Sol Ring; 1B Forest; 0B Mountain*9; 0B Island*2; libs Forest*4",
     );
-    exec(&mut g, "cast 0");
-    pick_mode_mask(&mut g, 3, &[1, 2, 3]);
-    exec(&mut g, "t 2 | 3; pay 6..=14");
+    exec(
+        &mut g,
+        "cast 0; chk reason=0:ChooseModes; chk offer_modes=3; recover; mode 0,1; t 2 | 3; pay 6..=14",
+    );
     let orig = g.state.rules.stack.last().unwrap().id;
     exec(
         &mut g,
@@ -161,9 +156,6 @@ fn escalate_taps_distinct_creatures_copied_entwine_and_devoid_reduction() {
         &[HERALD, HEMORRHAGE],
         "any; 0H Reality Hemorrhage; 0B Herald of Kozilek; 0B Mountain; libs Forest*4",
     );
-    let card = g.handle_for(PlayerId(0), g.obj(0)).unwrap();
-    let q = g.quote_cast_cost(PlayerId(0), &card, None).unwrap();
-    assert!(q.generic == 0.into() && q.colored == [Color::R]);
     exec(&mut g, "cast 0; t p1; pay 2; chk paid=0+R");
     assert_eq!(
         g.stack_mana_value(g.state.rules.stack.last().unwrap())

@@ -1,5 +1,6 @@
 //! CR 118.12: decision records survive recovery, depart-to-unable, and reject tampered/illegal reads.
 use super::*;
+use crate::support::{gy, pick_flag};
 use mtg_contracts::kir::{Context, KirError, Node, StepDecision as SD};
 
 fn prep_spell(node: Node, hand: &[&str]) -> Prepared {
@@ -143,15 +144,7 @@ fn another_players_decision_and_their_departure_records_cannot() {
             bd = bd.permanent_or_hand(n, 1, 1, false);
         }
         let mut g = Game::new(bd.libraries("Forest", 4).prepare());
-        while g.state.rules.stack.is_empty() {
-            let d = g.req();
-            let a = match d.reason {
-                Reason::Attackers => d.attack(vec![]),
-                Reason::Priority => d.pass(),
-                r => panic!("{r:?}"),
-            };
-            g.reply(&d, a);
-        }
+        g.pass_until(|g, _| !g.state.rules.stack.is_empty());
         assert_eq!(g.state.rules.active, Some(PlayerId(1)));
         let departs = exp == SD::Unable && (optional || !bf.is_empty());
         if departs {
@@ -182,10 +175,7 @@ fn another_players_decision_and_their_departure_records_cannot() {
         };
         assert_eq!(g.life(0), plus(&before, delta), "case {idx}: {exp:?}");
         if !departs && !optional {
-            assert_eq!(
-                count_zone(&g, Zone::Graveyard { owner: PlayerId(1) }),
-                bf.len()
-            );
+            assert_eq!(count_zone(&g, gy(1)), bf.len());
         }
         assert_recoverable((&g).into());
     }

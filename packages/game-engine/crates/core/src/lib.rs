@@ -31,6 +31,7 @@ pub mod testkit;
 // The public API is this explicit list. Engine internals are `pub` only where
 // external test binaries need them; they stay unreachable unless `testkit`
 // re-exports them (see testkit.rs).
+pub use engine::decision_context::requirement_reason;
 pub use engine::history_query::{HistoryFact, HistoryId, HistoryRecord};
 #[allow(unused_imports)]
 pub(crate) use engine::*;

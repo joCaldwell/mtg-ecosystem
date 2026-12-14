@@ -67,9 +67,10 @@ impl PlayerSession<'_> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "testkit"))]
 mod tests {
     use super::*;
+    use crate::testkit::FixtureCatalog;
 
     fn finish(s: &PlayerSession<'_>, mut r: QueryResult) -> QueryValue {
         loop {
@@ -83,10 +84,7 @@ mod tests {
 
     #[test]
     fn sessions_enforce_privacy_purity_and_token_boundaries() {
-        let raw = include_str!("../../../../tests/fixtures/expected-ir.json");
-        let g = Game::new(
-            Prepared::admit(Catalog::read(raw).unwrap(), ScenarioConfig::land_return()).unwrap(),
-        );
+        let g = Game::new(FixtureCatalog::Base.admit(ScenarioConfig::land_return()));
         let (before, pass) = (
             g.snapshot().unwrap(),
             Answer::Pick {

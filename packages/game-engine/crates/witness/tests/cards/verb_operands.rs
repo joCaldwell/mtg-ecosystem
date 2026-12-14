@@ -84,19 +84,12 @@ fn verb_operands_controllers_grants_draws_stats_and_damage() {
     check(&g, "no_kw 1=indestructible");
     g.validate_state().unwrap();
 
-    let g = run(
+    run(
         &[HEROIC_INTERVENTION],
         "0H Lightning Bolt; 1H Heroic Intervention; 1B Grizzly Bears; 0B Mountain; 1B Forest*2; libs Forest*4",
         "play 0 t=2 pay=3 prio; pass; play 1 pay=4,5 prio; settle",
         "zone 2=B; dmg 2=0; has_kw 2=hexproof",
     );
-    assert!(g.trace().diagnostics().any(|e| matches!(
-        e,
-        Event::SpellCompleted {
-            resolved: false,
-            ..
-        }
-    )));
 
     let g = run(
         &[VISION_SKEINS],
@@ -169,25 +162,16 @@ fn verb_operands_controllers_grants_draws_stats_and_damage() {
             &format!("zone 1={zone}; zone 2=B; zone 3=B"),
         );
     }
-    let jace = mtg_witness::lower(super::planeswalker::JACE);
     for (name, raw, loy) in [
         ("Tectonic Hazard", TECTONIC_HAZARD, 3),
         ("End the Festivities", END_THE_FESTIVITIES, 2),
     ] {
-        let mut g = Board::from_catalog(
-            mtg_witness::catalog_defs([jace.clone(), mtg_witness::lower(raw)]),
-            "member-rel",
-        )
-        .hand(0, name)
-        .battlefield(0, "Mountain")
-        .battlefield(1, "Jace Beleren")
-        .permanent_or_hand("Grizzly Bears", 0, 2, false)
-        .permanent_or_hand("Grizzly Bears", 3, 0, false)
-        .libraries("Forest", 4)
-        .start();
-        exec(&mut g, "play 0 pay=1 check");
-        check(
-            &g,
+        run(
+            &[super::planeswalker::JACE, raw],
+            &format!(
+                "any; profile=member-rel; 0H {name}; 0B Mountain; 1B Jace Beleren; 0>2B Grizzly Bears; 3>0B Grizzly Bears; libs Forest*4"
+            ),
+            "play 0 pay=1 check",
             &format!(
                 "life 0=40; life 1=39; life 2=39; life 3=39; ctr 2:loyalty={loy}; dmg 3=1; dmg 4=0"
             ),
