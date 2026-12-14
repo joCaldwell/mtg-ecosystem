@@ -22,6 +22,7 @@ fn trig_env(a: &mtg_contracts::TriggeredAbility) -> kir::Env<'_> {
         in_combat: a.condition.only_in_combat(),
         linked_costs: &[],
         linked_type: false,
+        aura: false,
         granted: false,
         targets: &[],
         event: Some(&a.condition),
