@@ -3384,6 +3384,20 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 400.7, 508.1, 509.1, 608.2i: distinct objects declared by one\nplayer, counting a participant only once across repeated combats.",
+            "properties": {
+              "aggregate": {
+                "const": "distinct_participants",
+                "type": "string"
+              }
+            },
+            "required": [
+              "aggregate"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 105.1, 105.2c, 601.2h, 702.44a: \"the number of colors of mana\nspent\": the colours among the mana paid on the matched casts.\nColorless is not a colour.",
             "properties": {
               "aggregate": {
@@ -3398,7 +3412,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 119.3, 800.4i: the greatest total over the players the occurrences\nare keyed to, departed players included. With no field each matched\noccurrence weighs one; with a field it weighs that recorded value.",
+            "description": "CR 119.3, 120.4, 800.4i: the greatest total over the players the occurrences\nare keyed to, departed players included. With no field each matched\noccurrence weighs one; with a field it weighs that recorded value.",
             "properties": {
               "aggregate": {
                 "const": "max_per_player",
@@ -4882,6 +4896,11 @@
           {
             "const": "stack",
             "description": "CR 400.7h: the spell a casting effect put onto the stack.",
+            "type": "string"
+          },
+          {
+            "const": "mill_destination",
+            "description": "CR 701.17c, 400.7j: each card a mill moved, in the public zone its\nown move reached (its owner's graveyard, or exile when a replacement\nsent it there, CR 614.1a), while it is still that object there.",
             "type": "string"
           }
         ]
@@ -12437,6 +12456,20 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 400.7, 508.1, 509.1, 608.2i: distinct objects declared by one\nplayer, counting a participant only once across repeated combats.",
+            "properties": {
+              "aggregate": {
+                "const": "distinct_participants",
+                "type": "string"
+              }
+            },
+            "required": [
+              "aggregate"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 105.1, 105.2c, 601.2h, 702.44a: \"the number of colors of mana\nspent\": the colours among the mana paid on the matched casts.\nColorless is not a colour.",
             "properties": {
               "aggregate": {
@@ -12451,7 +12484,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 119.3, 800.4i: the greatest total over the players the occurrences\nare keyed to, departed players included. With no field each matched\noccurrence weighs one; with a field it weighs that recorded value.",
+            "description": "CR 119.3, 120.4, 800.4i: the greatest total over the players the occurrences\nare keyed to, departed players included. With no field each matched\noccurrence weighs one; with a field it weighs that recorded value.",
             "properties": {
               "aggregate": {
                 "const": "max_per_player",
@@ -16038,6 +16071,11 @@
           {
             "const": "stack",
             "description": "CR 400.7h: the spell a casting effect put onto the stack.",
+            "type": "string"
+          },
+          {
+            "const": "mill_destination",
+            "description": "CR 701.17c, 400.7j: each card a mill moved, in the public zone its\nown move reached (its owner's graveyard, or exile when a replacement\nsent it there, CR 614.1a), while it is still that object there.",
             "type": "string"
           }
         ]
@@ -22117,6 +22155,20 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 400.7, 508.1, 509.1, 608.2i: distinct objects declared by one\nplayer, counting a participant only once across repeated combats.",
+            "properties": {
+              "aggregate": {
+                "const": "distinct_participants",
+                "type": "string"
+              }
+            },
+            "required": [
+              "aggregate"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 105.1, 105.2c, 601.2h, 702.44a: \"the number of colors of mana\nspent\": the colours among the mana paid on the matched casts.\nColorless is not a colour.",
             "properties": {
               "aggregate": {
@@ -22131,7 +22183,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 119.3, 800.4i: the greatest total over the players the occurrences\nare keyed to, departed players included. With no field each matched\noccurrence weighs one; with a field it weighs that recorded value.",
+            "description": "CR 119.3, 120.4, 800.4i: the greatest total over the players the occurrences\nare keyed to, departed players included. With no field each matched\noccurrence weighs one; with a field it weighs that recorded value.",
             "properties": {
               "aggregate": {
                 "const": "max_per_player",
@@ -23885,6 +23937,11 @@
           {
             "const": "stack",
             "description": "CR 400.7h: the spell a casting effect put onto the stack.",
+            "type": "string"
+          },
+          {
+            "const": "mill_destination",
+            "description": "CR 701.17c, 400.7j: each card a mill moved, in the public zone its\nown move reached (its owner's graveyard, or exile when a replacement\nsent it there, CR 614.1a), while it is still that object there.",
             "type": "string"
           }
         ]
@@ -32254,6 +32311,20 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 400.7, 508.1, 509.1, 608.2i: distinct objects declared by one\nplayer, counting a participant only once across repeated combats.",
+            "properties": {
+              "aggregate": {
+                "const": "distinct_participants",
+                "type": "string"
+              }
+            },
+            "required": [
+              "aggregate"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 105.1, 105.2c, 601.2h, 702.44a: \"the number of colors of mana\nspent\": the colours among the mana paid on the matched casts.\nColorless is not a colour.",
             "properties": {
               "aggregate": {
@@ -32268,7 +32339,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 119.3, 800.4i: the greatest total over the players the occurrences\nare keyed to, departed players included. With no field each matched\noccurrence weighs one; with a field it weighs that recorded value.",
+            "description": "CR 119.3, 120.4, 800.4i: the greatest total over the players the occurrences\nare keyed to, departed players included. With no field each matched\noccurrence weighs one; with a field it weighs that recorded value.",
             "properties": {
               "aggregate": {
                 "const": "max_per_player",
@@ -38149,6 +38220,11 @@
           {
             "const": "stack",
             "description": "CR 400.7h: the spell a casting effect put onto the stack.",
+            "type": "string"
+          },
+          {
+            "const": "mill_destination",
+            "description": "CR 701.17c, 400.7j: each card a mill moved, in the public zone its\nown move reached (its owner's graveyard, or exile when a replacement\nsent it there, CR 614.1a), while it is still that object there.",
             "type": "string"
           }
         ]
@@ -53034,6 +53110,20 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 400.7, 508.1, 509.1, 608.2i: distinct objects declared by one\nplayer, counting a participant only once across repeated combats.",
+            "properties": {
+              "aggregate": {
+                "const": "distinct_participants",
+                "type": "string"
+              }
+            },
+            "required": [
+              "aggregate"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 105.1, 105.2c, 601.2h, 702.44a: \"the number of colors of mana\nspent\": the colours among the mana paid on the matched casts.\nColorless is not a colour.",
             "properties": {
               "aggregate": {
@@ -53048,7 +53138,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 119.3, 800.4i: the greatest total over the players the occurrences\nare keyed to, departed players included. With no field each matched\noccurrence weighs one; with a field it weighs that recorded value.",
+            "description": "CR 119.3, 120.4, 800.4i: the greatest total over the players the occurrences\nare keyed to, departed players included. With no field each matched\noccurrence weighs one; with a field it weighs that recorded value.",
             "properties": {
               "aggregate": {
                 "const": "max_per_player",
@@ -59024,6 +59114,11 @@
           {
             "const": "stack",
             "description": "CR 400.7h: the spell a casting effect put onto the stack.",
+            "type": "string"
+          },
+          {
+            "const": "mill_destination",
+            "description": "CR 701.17c, 400.7j: each card a mill moved, in the public zone its\nown move reached (its owner's graveyard, or exile when a replacement\nsent it there, CR 614.1a), while it is still that object there.",
             "type": "string"
           }
         ]

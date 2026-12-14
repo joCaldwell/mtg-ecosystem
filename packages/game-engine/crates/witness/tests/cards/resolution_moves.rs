@@ -10,6 +10,8 @@ const ANOTHER_CHANCE: &str = record!("df9cdc11-cb92-46ce-a83d-eb26e3cd004a");
 const HAUNTED_FENGRAF: &str = record!("7c6143f3-ad2c-4d7f-9041-aa59f01d8fb7");
 const KONA: &str = record!("76372327-41ec-4516-abff-3b612e073629");
 const PACIFISM: &str = record!("5f5e0b10-c8cf-450c-bfd3-bcb0528ec330");
+const SEED_OF_HOPE: &str = record!("863d6607-912b-4186-9874-87d5473ec481");
+const REST_IN_PEACE: &str = record!("087f9ad7-e74f-40e2-8102-1ed2925d0418");
 
 fn card_choice(g: &mut Game, offered: &[u32], min: u32, max: u32) {
     let d = g.next_choice();
@@ -89,6 +91,27 @@ fn resolution_moves_privacy_commander_aura_and_random_selection() {
         check(&g, "zone 3=G0");
         exec(&mut g, &format!("recover; {cmd}"));
         check(&g, expect);
+    }
+
+    // Seed of Hope: one pick among only the milled cards, not the Bears already there,
+    // in whichever public zone each reached (Rest in Peace exiles them, CR 614.1a).
+    for (rip, milled) in [("", "G0"), ("; 0B Rest in Peace", "E")] {
+        let mut g = setup(
+            &[SEED_OF_HOPE, REST_IN_PEACE],
+            &format!(
+                "seed=11; empty; 0H Seed of Hope; 0B Forest; 0G Grizzly Bears; 0L Forest; 0L Island; 1L Island{rip}"
+            ),
+        );
+        exec(&mut g, "play 0 pay=1 prio; choice");
+        check(
+            &g,
+            "reason=0:ResolveEntityChoice; offer_objs=4,3; offer_slot 0=0..1",
+        );
+        exec(&mut g, "pickc 4; settle");
+        check(
+            &g,
+            &format!("zone 2=G0; zone 3={milled}; zone 4=H0; life 0=42"),
+        );
     }
 
     // Another Chance: decline mill, return 2 / 1 / 0 creatures (Forest excluded).

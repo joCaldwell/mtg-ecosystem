@@ -168,11 +168,14 @@ pub enum HistoryAggregate {
         field: HistoryField,
     },
     DistinctDefenders {},
+    /// CR 400.7, 508.1, 509.1, 608.2i: distinct objects declared by one
+    /// player, counting a participant only once across repeated combats.
+    DistinctParticipants {},
     /// CR 105.1, 105.2c, 601.2h, 702.44a: "the number of colors of mana
     /// spent": the colours among the mana paid on the matched casts.
     /// Colorless is not a colour.
     Colors {},
-    /// CR 119.3, 800.4i: the greatest total over the players the occurrences
+    /// CR 119.3, 120.4, 800.4i: the greatest total over the players the occurrences
     /// are keyed to, departed players included. With no field each matched
     /// occurrence weighs one; with a field it weighs that recorded value.
     MaxPerPlayer {
@@ -573,22 +576,35 @@ impl HistoryQuery {
                 Cast { .. },
             ) if self.window != CastInProgress
                 || matches!(self.aggregate, Count {} | Exists {}) => {}
-            // CR 119.3: one player's settled life change, in points. Only a
-            // trigger condition's reader is witnessed for it.
+            // A sample starts at precombat main (CR 505.1a). Earlier turns
+            // can have detached public appearances without an identity.
+            (DistinctParticipants {}, CombatDeclaration { .. }) => {
+                if !matches!(self.window, Turn | Combat)
+                    || !matches!(
+                        self.player,
+                        HistoryPlayer::Controller
+                            | HistoryPlayer::CandidateController
+                            | HistoryPlayer::BoundVar { .. }
+                    )
+                {
+                    return Err(error(
+                        "distinct participants require one player this turn or combat",
+                    ));
+                }
+            }
+            // CR 119.3, 120.4: a single player's settled points. Only
+            // damage also has a resolving condition reader.
             (
                 MaxPerPlayer {
                     field: Some(HistoryField::Amount {}),
                 },
-                Life { .. },
-            ) if self.window != CastInProgress => {
-                if reader != HistoryReader::Trigger {
-                    return Err(error(
-                        "weighted per-player maximum is read only by a trigger",
-                    ));
-                }
-            }
+                Life { .. } | Damage { .. },
+            ) if reader == HistoryReader::Trigger
+                || (reader == HistoryReader::Shared && matches!(self.event, Damage { .. })) => {}
             (MaxPerPlayer { field: Some(_) }, _) => {
-                return Err(error("per-player maximum weighs only life amounts"));
+                return Err(error(
+                    "per-player amount unavailable for this event or reader",
+                ));
             }
             _ => return Err(error("aggregate field is unavailable for occurrence")),
         }

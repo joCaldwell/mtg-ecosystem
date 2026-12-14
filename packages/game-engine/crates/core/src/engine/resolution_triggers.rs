@@ -2306,7 +2306,7 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
                 };
                 let expected = RulesTxn::result_zone(
                     kir::move_result_zone(to).ok_or("reflexive movement without a result zone")?,
-                );
+                )?;
                 let matching_subject = match object {
                     Ref::Source => movement.previous == row.card_source()?,
                     Ref::EventObject {

@@ -35,7 +35,7 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(in crate::engine) fn result_zone(zone: ResultZone) -> Zone {
+    pub(in crate::engine) fn result_zone(zone: ResultZone) -> Result<Zone, String> {
         result_zone(zone)
     }
 
@@ -390,7 +390,7 @@ fn collect_reflexive_step(txn: &mut RulesTxn, task: &Task, step: u32) -> Result<
     let to = match verb {
         Verb::Move { to, .. } => Some(RulesTxn::result_zone(
             kir::move_result_zone(to).ok_or("reflexive movement without a result zone")?,
-        )),
+        )?),
         _ => None,
     };
     let Some(result) = txn.read_step_result(task, step)? else {
@@ -432,11 +432,27 @@ fn collect_reflexive_step(txn: &mut RulesTxn, task: &Task, step: u32) -> Result<
     txn.collect_reflexive_performed(event, Some(actual))
 }
 
-fn result_zone(zone: ResultZone) -> Zone {
+/// The one zone a fixed result zone names. A mill's cards have none: each
+/// is wherever its own move put it (CR 701.17c).
+fn result_zone(zone: ResultZone) -> Result<Zone, String> {
     match zone {
-        ResultZone::Battlefield => Zone::Battlefield,
-        ResultZone::Exile => Zone::Exile,
-        ResultZone::Stack => Zone::Stack,
+        ResultZone::Battlefield => Ok(Zone::Battlefield),
+        ResultZone::Exile => Ok(Zone::Exile),
+        ResultZone::Stack => Ok(Zone::Stack),
+        ResultZone::MillDestination => Err("a mill result has no single zone".into()),
+    }
+}
+
+/// CR 400.7: whether an object at `at` may be a `zone` result's member. A
+/// milled card is found only in a public zone, its owner's graveyard or
+/// exile under a replacement (CR 701.17c, 614.1a), never face down.
+fn in_result_zone(zone: ResultZone, object: &Object) -> bool {
+    match zone {
+        ResultZone::MillDestination => {
+            matches!(object.zone, Zone::Graveyard { .. })
+                || (object.zone == Zone::Exile && object.exiled_face_down.is_none())
+        }
+        fixed => result_zone(fixed).is_ok_and(|expected| object.zone == expected),
     }
 }
 
@@ -1191,7 +1207,7 @@ fn nested_continuous_kind(
     targets.retain(|target| {
         txn.current(*target).is_ok_and(|o| match what {
             SetExpr::LiveResult { zone, .. } => {
-                o.zone == RulesTxn::result_zone(*zone) && o.exiled_face_down.is_none()
+                in_result_zone(*zone, o) && o.exiled_face_down.is_none()
             }
             _ => {
                 o.present_on_battlefield()
@@ -1418,7 +1434,6 @@ fn live_result(
         return Ok(Resolved::Present(vec![]));
     };
     let you = txn.entry(txn.kernel_root()?.stack_id)?.controller;
-    let expected = RulesTxn::result_zone(zone);
     Ok(Resolved::Present(
         result
             .objects
@@ -1426,17 +1441,21 @@ fn live_result(
             // CR 111.1, 400.7: a step that moved nothing (a token's
             // creation) names the objects it acted on, live while each is
             // still that same object; a moved member is its successor in
-            // the expected zone.
+            // the expected zone, a milled card in the zone its own move
+            // reached (CR 701.17c).
             .filter_map(|member| match member.destination {
-                None => Some(member.prior),
-                Some(zone) => (zone == expected).then_some(member.successor).flatten(),
+                None => Some((member.prior, None)),
+                Some(at) => member.successor.map(|id| (id, Some(at))),
             })
-            .filter(|id| {
+            .filter(|(id, reached)| {
                 txn.current(*id).is_ok_and(|object| {
-                    object.zone == expected
+                    in_result_zone(zone, object)
+                        && reached.is_none_or(|at| object.zone == at)
                         && match zone {
                             ResultZone::Battlefield => object.present_on_battlefield(),
-                            ResultZone::Exile => !txn.state.rules.tokens.contains_key(&id.card),
+                            ResultZone::Exile | ResultZone::MillDestination => {
+                                !txn.state.rules.tokens.contains_key(&id.card)
+                            }
                             // CR 400.7h: the spell the cast card became.
                             ResultZone::Stack => true,
                         }
@@ -1445,6 +1464,7 @@ fn live_result(
                                 .is_yes())
                 })
             })
+            .map(|(id, _)| id)
             .collect(),
     ))
 }

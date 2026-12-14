@@ -4051,6 +4051,16 @@ impl<'a> Walker<'a> {
                         step_result(&exile, StepResultRole::Objects),
                     );
                 }
+                Reference::Object(ObjectRef::Related(related))
+                    if matches!(related.relation.as_ref(), ast::ObjectRelation::EventResult(event)
+                            if event.event == ast::ObjectRelationEventResultEvent::Mill
+                                && event.period.is_none() && event.who.is_none()) =>
+                {
+                    let mill = self.earlier_step(path, "ref:related", |effect| {
+                        matches!(effect, ast::Effect::Mill(_))
+                    })?;
+                    self.refer(path.to_owned(), step_result(&mill, StepResultRole::Objects));
+                }
                 _ => return Err(Decline(format!("ref:{}", printed_ref.unwrap_or("object")))),
             }
         } else if printed_ref == Some("affected-object")

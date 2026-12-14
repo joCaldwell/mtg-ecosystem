@@ -34,6 +34,8 @@ const GALLERY_FROM = 5;
 const FIND_FROM = 10;
 /** Live cards are chosen through core's candidates, never selected. */
 const NONE: ReadonlySet<string> = new Set();
+/** Zones whose cards a small pick shows on the centred stage. */
+const PILED: ReadonlySet<string> = new Set(['library', 'graveyard', 'exile']);
 
 /** The live game on the shared table under one top bar. Core supplies
  * every choice: the table lights exactly the candidates it offers, a click
@@ -202,7 +204,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   // Library arrangements (scry, surveil, ordering) are answered in the
   // library panel or on the stage, never by table clicks.
   const handKey = handIds.join(' ');
-  const library = useMemo(() => asked ? libraryLayout(asked, (h) => !!cardAt(h), (h) => handIds.includes(h)) : null, [asked, cards, aliases, handKey]);
+  const library = useMemo(() => asked ? libraryLayout(asked, (h) => !!cardAt(h), (h) => handIds.includes(h),
+    (h) => PILED.has(view.objects.find((o) => o.handle === h)?.zone.zone ?? '')) : null, [asked, cards, aliases, handKey, view]);
   const pick = useMemo(() => {
     const found = asked && !library ? tablePick(asked, labels, explanation) : null;
     return found && onTableHandles(found, aliases);
@@ -1132,7 +1135,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       return { ...words, ...counted ? { name: stageAs.title, prompt: stageSource } : { prompt: null },
         progress: moves ? null : onStage.mode === 'arrange' ? onStage.progress(shelved.placement) : onStage.progress(shelved.chosen), busy: !current || !!carried,
         primary: moves ? moves[0]!.id : 'done', options: [view],
-        commits: moves ?? [{ id: 'done', ...counted ? { label: 'Confirm' } : libraryLabel(explanation.submit!, explanation.empty, shelfDraft.every((slot) => !slot.length)), disabled: !current || !tableDraftComplete(asked, shelfDraft) || !!carried, onSelect: () => libraryDone() }] };
+        commits: moves ?? [{ id: 'done', ...counted ? { label: 'Confirm' } : libraryLabel(explanation.submit, explanation.empty, shelfDraft.every((slot) => !slot.length)), disabled: !current || !tableDraftComplete(asked, shelfDraft) || !!carried, onSelect: () => libraryDone() }] };
     }
     if (asked.shape.shape === 'pay') return payRow();
     if (pick && asked.reason.reason === 'opening_hand') return openingRow(asked.reason, pick);
@@ -1747,8 +1750,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
 /** The library panel's commit: core's empty answer label while nothing is
  * picked ("Find nothing"), else its commit ("Find"), which core always sends
  * for every library pick. */
-function libraryLabel(submit: string, empty: string | null | undefined, none: boolean): { label: string } {
-  return { label: none && empty ? empty : submit };
+function libraryLabel(submit: string | null | undefined, empty: string | null | undefined, none: boolean): { label: string } {
+  return { label: none && empty ? empty : submit ?? 'Confirm' };
 }
 
 /** The bar's way between the Gallery and the table. */
