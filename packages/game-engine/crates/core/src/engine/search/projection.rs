@@ -273,6 +273,7 @@ impl SampledWorldProjection {
                         }
                     }),
                     exiling_instruction: None,
+                    state_based: false,
                 },
                 ProjectedHistoryFact::Declared {
                     role,

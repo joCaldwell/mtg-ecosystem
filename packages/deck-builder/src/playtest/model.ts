@@ -92,7 +92,11 @@ export interface TableObject {
   blocking?: string[];
   /** Damage marked on it (CR 120.6), until the player clears it; absent is none. */
   damage?: number;
+  /** What the player says it targets, in the order picked: objects in public
+   * zones by id, players by seat. Recorded, never checked; only on the stack. */
+  targets?: StackTarget[];
 }
+export type StackTarget = { id: string } | { seat: number };
 /** The most opponents a table seats. */
 export const MAX_OPPONENTS = 5;
 /** A player's opening hand, while it is chosen and once it is kept. */
@@ -277,7 +281,7 @@ export const LOG_KINDS = [
   "draw", "mill", "reveal", "look", "land", "cast", "resolve", "move", "token", "shuffle", "face-down", "face-up", "foretell", "phase-out", "phase-in",
   "counter", "proliferate", "player-counter", "life", "designation", "day-night", "top-revealed", "mulligan", "keep",
   "opponents", "attack", "commander-damage", "control", "defeat", "deck", "effect", "ability", "roll",
-  "block", "damage", "ring-bearer",
+  "block", "damage", "ring-bearer", "target",
 ] as const;
 export type PlaytestLogKind = (typeof LOG_KINDS)[number];
 /** One thing that happened, as data; the client words it. Cards are oracle
@@ -306,7 +310,8 @@ export interface PlaytestLogEntry {
   state?: DayNight;
   private?: boolean;
   /** What every player calls private face-down permanents at that moment,
-   * such as "Face-down 1" (CR 708.5–6), in `cards` order. */
+   * such as "Face-down 1" (CR 708.5–6), in `cards` order; on a `target`
+   * entry, what its one card targets, as named then. */
   labels?: string[];
   /** The other seat the entry acted on: a defender, a new controller, the
    * player whose life or counters changed. Absent means seat 0, you. */
@@ -372,6 +377,7 @@ const PAST_BOUND = "That would take a value past what the table can track";
 export const UNREADABLE = "The saved playtest cannot be read. It was preserved; explicitly start a new session to replace it.";
 // "__proto__" is the one name a JSON object cannot keep as a plain key.
 const counterName = z.string().trim().min(1).max(60).refine((name) => name !== "__proto__", "Choose another counter name");
+const stackTarget = z.union([z.object({ id: z.string().min(1) }).strict(), z.object({ seat }).strict()]);
 const moveObject = z.object({
   type: z.literal("move"),
   ids,
@@ -560,6 +566,7 @@ export const actionSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("effect-remove"), ids }),
   z.object({ type: z.literal("ability"), source: z.string().min(1), kind: z.enum(["activated", "triggered"]), text: z.string().trim().min(1).max(500) }),
   z.object({ type: z.literal("effect-clear") }),
+  z.object({ type: z.literal("targets"), id: z.string().min(1), targets: z.array(stackTarget).max(100) }),
   batchAction,
 ]);
 export type PlaytestAction = z.infer<typeof actionSchema>;
@@ -858,6 +865,25 @@ function leave(frame: Frame, seat: number) {
     if (obj.attached_player === seat) delete obj.attached_player;
   }
 }
+/** Whether every player can tell which object a target is: in a public
+ * zone, and face up unless it is a face-down permanent (CR 708.5). */
+function targetable(f: Frame, id: string): boolean {
+  const zone = zoneOf(f, id);
+  return PUBLIC_ZONES.has(zone) && (!f.objects[id]!.face_down || zone === "battlefield");
+}
+/** Recorded targets live on the stack: an object that leaves it keeps none,
+ * and a target that left the table, went out of sight or left the game
+ * drops out. */
+function tidyTargets(f: Frame) {
+  const stack = new Set(f.zones.stack);
+  for (const obj of Object.values(f.objects)) {
+    if (!obj.targets) continue;
+    if (stack.has(obj.id)) obj.targets = obj.targets.filter((t) => "id" in t
+      ? f.objects[t.id] && targetable(f, t.id)
+      : t.seat === 0 || (f.opponents[t.seat - 1] && f.opponents[t.seat - 1]!.defeated_turn === null));
+    if (!stack.has(obj.id) || !obj.targets.length) delete obj.targets;
+  }
+}
 /** Block marks and marked damage live on the battlefield: a permanent that
  * leaves loses both (CR 400.7), a block on an attacker that left or stopped
  * attacking goes, and an attacker blocks nothing. A permanent no longer
@@ -919,6 +945,7 @@ export function applyAction(
     for (const one of action.actions) perform(session, one, undefined, entries);
   else perform(session, action, tokenCard, entries, deck, next);
   tidyCombat(session.frame);
+  tidyTargets(session.frame);
   if (action.type !== "reveal") session.frame.revealed = null;
   const stats = session.frame.stats;
   for (const entry of entries) {
@@ -1619,6 +1646,27 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       log.push({ kind: "ability", cards: [obj.oracle_id], count: 1, name: action.kind, on: true, ...(source.ability ? { from: "stack" as const } : {}), ...(obj.controller ? { seat: obj.controller } : {}) });
       break;
     }
+    case "targets": {
+      // The player records what a stack object targets; the table checks only
+      // that each is a public object or a player still in the game. Which
+      // targets are legal is the engine's to judge (CR 115.1, 601.2c).
+      const obj = object(f, action.id);
+      if (zoneOf(f, obj.id) !== "stack") throw new ServiceError("Only an object on the stack has targets");
+      for (const t of action.targets) {
+        if ("seat" in t) livePlayer(f, t.seat);
+        else if (t.id === obj.id || !targetable(f, t.id)) throw new ServiceError("Choose a card on the table or a player");
+      }
+      const keys = action.targets.map((t) => "id" in t ? t.id : `seat:${t.seat}`);
+      if (new Set(keys).size !== keys.length) throw new ServiceError("Choose each target once");
+      if (JSON.stringify(obj.targets ?? []) === JSON.stringify(action.targets)) break;
+      if (action.targets.length) obj.targets = action.targets.map((t) => ({ ...t }));
+      else delete obj.targets;
+      const labels = action.targets.map((t) => "seat" in t ? (t.seat ? f.opponents[t.seat - 1]!.name : "you")
+        : object(f, t.id).face_down && zoneOf(f, t.id) === "battlefield" ? faceDownLabels(f, [t.id])![0]! : faceOf(session, object(f, t.id)).name.slice(0, 60));
+      log.push({ kind: "target", cards: [obj.oracle_id], count: 1, ...(labels.length ? { labels } : { on: false }),
+        ...(obj.ability ? { name: obj.ability.kind } : {}), ...(obj.controller ? { seat: obj.controller } : {}) });
+      break;
+    }
     case "remove-token": {
       for (const id of action.ids)
         if (!object(f, id).token)
@@ -1712,6 +1760,7 @@ const objectSchema = z.object({
   entered: z.object({ turn: z.number().int().min(0), seat: z.number().int().min(0).max(MAX_OPPONENTS) }).optional(),
   blocking: z.array(z.string()).min(1).max(1000).optional(),
   damage: z.number().int().min(1).max(COUNTER_LIMIT).optional(),
+  targets: z.array(stackTarget).min(1).max(100).optional(),
   row: z.enum(ROWS),
   // Names that differ only by case or spelling merge into one kind. A merged
   // value the table cannot store fails the parse, which takes the explicit
