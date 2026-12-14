@@ -161,7 +161,8 @@ impl Walk<'_, '_> {
                 }
                 _ => return unaudited("counted mana zone"),
             },
-            Amount::Count { .. } => {}
+            // Core reads an immediate count only over a matching set.
+            Amount::Count { .. } if immediate.is_none() => {}
             Amount::CountersOn {
                 object: Ref::Source,
                 counter: Some(counter),
@@ -396,7 +397,7 @@ pub(crate) fn check_printed_mana(d: &Definition, a: &ManaAbility) -> Result<(), 
         && (!matches!(
             cost.action,
             ChosenCostAction::Tap | ChosenCostAction::Sacrifice
-        ) || cost.action == ChosenCostAction::Sacrifice && cost.count != 1
+        ) || cost.action == ChosenCostAction::Sacrifice && cost.fixed_count() != Some(1)
             || !match &a.production {
                 ManaProduction::Fixed { .. } | ManaProduction::AnyColor => true,
                 ManaProduction::Combination { count, .. } => count.as_fixed().is_some(),
@@ -499,27 +500,15 @@ pub fn mana_ability_tiers(a: &ManaAbility) -> Result<Tiers, KirError> {
             colors: symbols,
             count,
         } => {
-            let env = Env {
-                in_combat: false,
-                linked_costs: &[],
-                linked_type: false,
-                aura: false,
-                granted: false,
-                context: Context::Activated,
-                source_zone: FunctioningZone::Battlefield,
-                targets: &[],
-                event: None,
-                announced_x: false,
-                divided: false,
-                single_cost_object: false,
-                exiles_graveyard_source: false,
-                chosen_counter_removal,
-            };
-            let mut walk = Walk::new(&env);
-            Walk::amount(&mut walk, count)?;
-            if !chosen_counter_removal {
-                walk.mana_count(symbols, count, Some(a))?;
-            }
+            counted_mana(a, symbols, count, chosen_counter_removal)?;
+            false
+        }
+        ManaProduction::Choose {
+            colors,
+            amount,
+            source_chosen: false,
+        } if amount.as_fixed().is_none() && !chosen_counter_removal => {
+            counted_mana(a, colors, amount, false)?;
             false
         }
         ManaProduction::Instead { original, .. } => {
@@ -528,8 +517,8 @@ pub fn mana_ability_tiers(a: &ManaAbility) -> Result<Tiers, KirError> {
             }
             matches!(original.as_ref(), ManaProduction::Fixed { .. })
         }
-        // CR 608.2h: a one-color amount other than a fixed one is only the
-        // count of this activation's paid counters.
+        // CR 608.2h: any other counted one-color amount is only the count
+        // of this activation's paid counters.
         ManaProduction::Choose { amount, .. }
             if amount.as_fixed().is_none()
                 && (!chosen_counter_removal || a.production.counter_removal_colors().is_none()) =>
@@ -557,6 +546,37 @@ pub fn mana_ability_tiers(a: &ManaAbility) -> Result<Tiers, KirError> {
             Tiers::EXECUTES
         },
     )
+}
+
+/// Audit an activation's counted amount, read once as it resolves.
+fn counted_mana(
+    a: &ManaAbility,
+    symbols: &[Color],
+    count: &Amount,
+    chosen_counter_removal: bool,
+) -> Result<(), KirError> {
+    let env = Env {
+        in_combat: false,
+        linked_costs: &[],
+        linked_type: false,
+        aura: false,
+        granted: false,
+        context: Context::Activated,
+        source_zone: FunctioningZone::Battlefield,
+        targets: &[],
+        event: None,
+        announced_x: false,
+        divided: false,
+        single_cost_object: false,
+        exiles_graveyard_source: false,
+        chosen_counter_removal,
+    };
+    let mut walk = Walk::new(&env);
+    Walk::amount(&mut walk, count)?;
+    if !chosen_counter_removal {
+        walk.mana_count(symbols, count, Some(a))?;
+    }
+    Ok(())
 }
 
 /// CR 614.15: a tap ability may replace its fixed bundle or its amount of
@@ -588,7 +608,8 @@ pub(crate) fn mana_replacement(a: &ManaAbility) -> bool {
             crate::Color::R,
             crate::Color::G,
         ]),
-        Choose { colors, .. } => Some(colors.clone()),
+        // A counted amount inside a replacement is not audited.
+        Choose { colors, amount, .. } if amount.as_fixed().is_some() => Some(colors.clone()),
         _ => None,
     };
     condition_supported

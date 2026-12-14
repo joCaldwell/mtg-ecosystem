@@ -786,6 +786,14 @@ fn published_effect_keys(txn: &RulesTxn) -> Vec<EffectKey> {
     ids.sort();
     ids.into_iter()
         .map(|id| EffectKey::Resolved { id })
+        .chain(
+            txn.pending_delayed_triggers()
+                .into_iter()
+                .map(|key| EffectKey::Delayed {
+                    creator: key.creator,
+                    cursor: key.cursor,
+                }),
+        )
         .collect()
 }
 

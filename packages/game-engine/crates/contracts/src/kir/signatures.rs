@@ -1238,6 +1238,8 @@ pub fn distributes_player_actions(var: u32, body: &Node) -> bool {
                 Verb::RestrictCombat { .. } | Verb::Continuous { .. } =>
                     verb.member_result_step().and_then(|step| steps.get(step as usize)).is_some_and(|step|
                         matches!(step, Node::Do(Verb::CreateTokens { parts, .. }) if TokenPart::sole_copy(parts).is_some())),
+                // CR 702.144a, 707.10: the member copies the spell.
+                Verb::CopyStackObject { copier, .. } => member(copier),
                 // CR 121.2c, 608.2h: each member's count is read before
                 // the first draw; the members then draw in APNAP order.
                 Verb::Draw { player, amount } => {
@@ -1284,17 +1286,36 @@ pub fn distributes_player_actions(var: u32, body: &Node) -> bool {
             <= 1
 }
 
-/// CR 120.3, 608.2h: the object bodies the executor performs as one
-/// simultaneous event with one source per member: damage the member deals,
-/// each hit's amount fixed or read from that member. Every other object
+/// CR 120.3, 608.2f, 608.2h: the object bodies the executor performs as
+/// one simultaneous event with one reader per member: damage the member
+/// deals, each hit's amount fixed or read from that member; or your fixed
+/// number of token copies of the member (CR 707.2). Every other object
 /// body is performed member by member.
 pub fn distributes_object_actions(var: u32, body: &Node) -> bool {
-    matches!(body, Node::Do(Verb::Damage { source: Ref::BoundVar { id }, hits })
-    if *id == var
-        && !hits.is_empty()
-        && hits.iter().all(|hit| {
-            hit.amount.as_fixed().is_some() || super::check::member_amount(var, &hit.amount)
-        }))
+    let member = |original: &Ref| matches!(original, Ref::BoundVar { id } if *id == var);
+    match body {
+        Node::Do(Verb::Damage {
+            source: Ref::BoundVar { id },
+            hits,
+        }) => {
+            *id == var
+                && !hits.is_empty()
+                && hits.iter().all(|hit| {
+                    hit.amount.as_fixed().is_some() || super::check::member_amount(var, &hit.amount)
+                })
+        }
+        Node::Do(Verb::CreateTokens {
+            controller,
+            parts,
+            tapped: false,
+            attacking: None,
+        }) => {
+            controller.is_you()
+                && matches!(parts.as_slice(), [TokenPart { count, token: TokenSpec::Copy { original, .. } }]
+                    if count.as_fixed().is_some() && member(original))
+        }
+        _ => false,
+    }
 }
 
 /// A damage recipient that is the member bound as `var`, or the
@@ -1625,8 +1646,13 @@ pub fn optional_feasible(node: &Node) -> bool {
         }
         // CR 707.10: the copier is live and the copied object is present.
         Node::Do(Verb::CopyStackObject { .. }) => true,
-        // CR 608.2d: removal requires the chosen object to have the counters.
-        Node::Do(Verb::RemoveCounters { .. }) => true,
+        // CR 608.2d: removal requires the chosen object to have the counters;
+        // only a counted removal from one object is optional.
+        Node::Do(Verb::RemoveCounters {
+            from: SetExpr::One { .. },
+            counter: Some(_),
+            amount: Some(_),
+        }) => true,
         // CR 608.2d: a value is chosen from a domain the checker keeps
         // nonempty, so the choice is always possible.
         Node::Choose {

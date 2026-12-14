@@ -507,11 +507,9 @@ pub fn available_tap(object: &VisibleObject) -> bool {
 }
 
 fn usable_printed(ability: &ManaAbility, object: &VisibleObject, life: &Quantity) -> bool {
-    ability
-        .costs
-        .chosen()
-        .is_none_or(|cost| cost.action == mtg_contracts::ChosenCostAction::Tap && cost.count == 1)
-        && ability.costs.life().is_none_or(|n| life >= n)
+    ability.costs.chosen().is_none_or(|cost| {
+        cost.action == mtg_contracts::ChosenCostAction::Tap && cost.single_object()
+    }) && ability.costs.life().is_none_or(|n| life >= n)
         && (!ability.taps_source() || available_tap(object))
         && ability
             .costs

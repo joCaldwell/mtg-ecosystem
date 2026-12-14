@@ -290,6 +290,7 @@ pub(super) fn object_cost_event(
     player: PlayerId,
     object: ObjectId,
     action: ChosenCostAction,
+    source: Option<ObjectId>,
 ) -> Result<ProposedEvent, String> {
     Ok(match action {
         ChosenCostAction::Discard => ProposedEvent::DiscardCard { object, player },
@@ -316,6 +317,7 @@ pub(super) fn object_cost_event(
         ChosenCostAction::Reveal => ProposedEvent::RevealFound {
             player,
             objects: vec![object],
+            source,
         },
     })
 }
@@ -423,7 +425,7 @@ impl BoundCostTerm {
             CostTerm::TapSource => ProposedEvent::Tap { object: source },
             CostTerm::Object {
                 cost: ObjectCost::Source { action },
-            } => object_cost_event(txn, player, source, *action)?,
+            } => object_cost_event(txn, player, source, *action, Some(source))?,
             CostTerm::Object {
                 cost: ObjectCost::Chosen(cost),
             } => {
@@ -431,7 +433,7 @@ impl BoundCostTerm {
                     occurrences: self
                         .selected
                         .iter()
-                        .map(|&o| object_cost_event(txn, player, o, cost.action))
+                        .map(|&o| object_cost_event(txn, player, o, cost.action, Some(source)))
                         .collect::<Result<_, _>>()?,
                 });
             }
@@ -858,9 +860,11 @@ fn stack_activation_payment(
     let StackKind::Activated { ability, .. } = stack.kind else {
         return Err("activation payment requires a stack ability".into());
     };
+    // CR 601.2f, 602.2b: an X count pays the announced X.
     let terms = txn
         .stack_cost_terms(stack)
-        .ok_or("missing activation terms")?;
+        .ok_or("missing activation terms")?
+        .locked(stack.x.as_ref())?;
     let player = stack.controller;
     let source = stack.source_id()?;
     if stack.id != cast.stack_id || stack.paid.is_some() || cast.origin.is_spell() {
@@ -877,7 +881,7 @@ fn stack_activation_payment(
         txn,
         player,
         source,
-        terms,
+        &terms,
         announcement.map(|removal| &removal.count),
     ) else {
         return Ok(None);

@@ -49,7 +49,7 @@ pub(super) mod resolution_triggers;
 mod sagas;
 #[cfg(test)]
 mod tests;
-mod turn_facts;
+pub(crate) mod turn_facts;
 pub(crate) use turn_facts::{history_amount, player_history, reads_player_history};
 pub(crate) mod vars;
 #[cfg(test)]
@@ -132,6 +132,14 @@ fn ability_word<'a>(word: &Option<String>, line: &'a str) -> Result<&'a str, Fai
         .ok_or_else(|| unsupported("abilities.abilityWord", "empty or unprinted annotation"))
 }
 
+/// CR 207.2c: the ability word a player sees for an ability that functions
+/// from hand or graveyard, the only zones it names an ability in.
+fn shown_name(word: &Option<String>, zone: FunctioningZone) -> Option<String> {
+    matches!(zone, FunctioningZone::Hand | FunctioningZone::Graveyard)
+        .then(|| word.clone())
+        .flatten()
+}
+
 /// A typed ability can carry additional fields that the block tables do
 /// not consume; keep their rejection at the ability header.
 fn check_block_fields(fields: &[(&str, bool)]) -> Result<(), Failure> {
@@ -185,9 +193,16 @@ thread_local! {
 /// The block's resolving quoted grants while it lowers; dropped with it.
 struct ResolvingQuotes;
 
+fn quoted_abilities(grants: &[ast::GainedAbility]) -> impl Iterator<Item = &ast::Ability> {
+    grants.iter().filter_map(|grant| match grant {
+        ast::GainedAbility::Quoted(quoted) => Some(&*quoted.ability),
+        _ => None,
+    })
+}
+
 impl ResolvingQuotes {
-    /// Lowers each quoted ability a resolving "gains" step of the block
-    /// grants, or a token it creates has (CR 111.3), innermost first, so a
+    /// Lowers each quoted ability a resolving "gains" or "becomes … with"
+    /// step of the block grants, or a token it creates has (CR 111.3), innermost first, so a
     /// quote's own resolving grants are lowered before it. Two equal quotes
     /// in one block are refused by name: a copy could not tell which one it
     /// reads.
@@ -197,6 +212,15 @@ impl ResolvingQuotes {
             let grants = match effect {
                 ast::Effect::GainAbilities(e) => &e.abilities,
                 ast::Effect::GetEmblem(e) => &e.abilities,
+                ast::Effect::ModifyCharacteristics(e) => {
+                    use ast::ResolvingCharacteristicModifier as M;
+                    for m in &e.modifiers {
+                        if let M::Abilities(m) = m {
+                            quotes.extend(quoted_abilities(&m.abilities));
+                        }
+                    }
+                    return;
+                }
                 ast::Effect::CreateToken(e) => match &*e.token {
                     ast::TokenSpec::SpecifiedTokenSpec(spec) => match &spec.abilities {
                         Some(abilities) => abilities,
@@ -206,10 +230,7 @@ impl ResolvingQuotes {
                 },
                 _ => return,
             };
-            quotes.extend(grants.iter().filter_map(|grant| match grant {
-                ast::GainedAbility::Quoted(quoted) => Some(&*quoted.ability),
-                _ => None,
-            }));
+            quotes.extend(quoted_abilities(grants));
         });
         RESOLVING.with(|lowered| lowered.borrow_mut().clear());
         for ability in quotes.into_iter().rev() {
@@ -506,9 +527,9 @@ fn quoted_trigger(
     );
     env.granted = true;
     control::admitted(&peeled, &lowered.program.instructions, &env)?;
-    // CR 603.7, 603.12: a delayed or reflexive trigger's creator is read
-    // from a printed ability; a granted creator has no such row.
-    if mtg_contracts::kir::granted_program_creates_trigger(&lowered.program) {
+    // CR 603.7c, 603.12: a granted creator makes only a delayed trigger
+    // that captures nothing or its own tokens.
+    if mtg_contracts::kir::granted_creator_refused(&lowered.program) {
         return Err(reject("delayed"));
     }
     Ok(lowered)
@@ -626,7 +647,7 @@ fn direct_sentences(effects: &[ast::Sentence]) -> Result<(), Failure> {
                     crate::rules::reveal::tests_revealed(&effects[previous], sentence)
                 });
             if paired {
-                check_steps(&sentence.steps)
+                Ok(())
             } else {
                 direct_sentence(sentence)
             }
@@ -639,12 +660,11 @@ fn direct_sentence(sentence: &ast::Sentence) -> Result<(), Failure> {
         condition: _,
         condition_kind: _,
         condition_position,
-        steps,
+        steps: _,
         otherwise,
         bindings: _,
         after_conditional,
     } = sentence;
-    check_steps(steps)?;
     let field = if after_conditional.is_some() {
         "afterConditional"
     } else if condition_position.is_some() {
@@ -662,24 +682,10 @@ fn direct_sentence(sentence: &ast::Sentence) -> Result<(), Failure> {
     ))
 }
 
-fn check_steps(steps: &[ast::Effect]) -> Result<(), Failure> {
-    if steps.iter().any(|step| {
-        matches!(step, ast::Effect::ChooseObject(choice)
-        if choice.per_permanent_type.as_ref().is_some_and(|each| each.types.is_some()))
-    }) {
-        return Err(unsupported(
-            "compose.step",
-            "per-player choice for listed permanent types needs APNAP selection and complement",
-        ));
-    }
-    Ok(())
-}
-
 fn core_sentence(
     steps: Vec<ast::Effect>,
     bindings: Option<Vec<ast::SentenceBindingsItem>>,
 ) -> Result<ast::Sentence, Failure> {
-    check_steps(&steps)?;
     Ok(ast::Sentence {
         condition: None,
         condition_kind: None,
@@ -812,6 +818,7 @@ fn activation_header(
     };
     Ok(ActivatedAbility {
         keyword: None,
+        name: None,
         x_mana,
         hybrid_mana,
         modal: None,
@@ -1269,8 +1276,9 @@ fn compose_card(
     Ok(front)
 }
 
-/// The normalized source must be exactly the parsed blocks, and each line
-/// must carry the same AST as the aggregate; nothing may be unaccounted.
+/// The normalized source must be the parsed blocks' text (blocks may group
+/// its lines differently), and each line must carry the same AST as the
+/// aggregate; nothing may be unaccounted.
 /// Checked before the account reads either.
 fn printed_lines(source: &SourceFace, result: &ParseResult, verified: bool) -> Result<(), Failure> {
     let normalized = source_lines(&source.oracle_text, &source.name, &source.type_line)?;
@@ -1279,25 +1287,25 @@ fn printed_lines(source: &SourceFace, result: &ParseResult, verified: bool) -> R
         .iter()
         .map(|l| normalization::literal_spelling(&l.text))
         .collect();
-    if normalized != parsed {
-        // The same printed lines grouped into different blocks (the parser
-        // keeps a rider line such as an ability-word "instead" with the block
-        // it modifies) are accounted for, but outside the block mirror.
-        return Err(if normalized.join("\n") == parsed.join("\n") {
-            unsupported("lines", "parsed block grouping outside the block mirror")
-        } else if normalization::differs_only_in_self_names(
-            &normalized,
-            &parsed,
-            &source.name,
-            &source.type_line,
-        ) {
-            unsupported("lines", "self name spelled differently from the parse")
-        } else {
-            invalid(
-                "lines",
-                "source contains unaccounted or mismatched normalized blocks",
-            )
-        });
+    // The same printed lines grouped into different blocks (the parser keeps
+    // a rider line such as an ability-word "instead" with the block it
+    // modifies) pass on; the account decides each block's extra lines.
+    if normalized != parsed && normalized.join("\n") != parsed.join("\n") {
+        return Err(
+            if normalization::differs_only_in_self_names(
+                &normalized,
+                &parsed,
+                &source.name,
+                &source.type_line,
+            ) {
+                unsupported("lines", "self name spelled differently from the parse")
+            } else {
+                invalid(
+                    "lines",
+                    "source contains unaccounted or mismatched normalized blocks",
+                )
+            },
+        );
     }
     if verified {
         // P6 already proved the aggregate and its blocks are the same AST.
@@ -1884,7 +1892,7 @@ fn compose_face(
                                 cost: ObjectCost::Chosen(ChosenObjectCost {
                                     action: ChosenCostAction::Discard,
                                     filter: Pred::default(),
-                                    count: 1,
+                                    count: CostQuantity::fixed(1),
                                     minimum_power: None,
                                     another: false,
                                 }),
@@ -2241,6 +2249,7 @@ fn compose_face(
                     )?;
                     definition.activated.push(ActivatedAbility {
                         keyword: None,
+                        name: None,
                         x_mana: 0,
                         hybrid_mana: vec![],
                         modal: None,
@@ -2338,6 +2347,7 @@ fn compose_face(
                             ));
                         }
                         ability.restriction = restriction;
+                        ability.name = shown_name(word, ability.functioning_zone);
                         ability.modal = Some(modal);
                         labels.activated.push(label);
                         definition.activated.push(ability);
@@ -2442,6 +2452,7 @@ fn compose_face(
                             ));
                         }
                         ability.restriction = restriction;
+                        ability.name = shown_name(word, ability.functioning_zone);
                         ability.cost_changes = cost_changes;
                         let site = control::Site {
                             resolution,

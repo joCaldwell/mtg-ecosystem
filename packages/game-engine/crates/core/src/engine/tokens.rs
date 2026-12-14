@@ -884,7 +884,19 @@ fn create_evaluated_tokens(
             match trial.commit_step_batch(cause.clone(), group.clone(), task) {
                 Ok(batch) => {
                     let (payments, reveals) = token_entry_payments(txn, &trial, &batch)?;
-                    for (player, cards) in reveals {
+                    for (player, shown) in reveals {
+                        let cards: Vec<_> = shown.iter().map(|(_, card)| *card).collect();
+                        for (entrant, card) in shown {
+                            let hand = Zone::Hand { owner: player };
+                            publish::table_events::push_reveal(
+                                txn,
+                                kir::Shown::All,
+                                player,
+                                hand,
+                                &[card],
+                                Some(entrant),
+                            )?;
+                        }
                         txn.remember_revealed_hand_cards(player, &cards)?;
                     }
                     if !payments.is_empty() {
@@ -948,15 +960,22 @@ fn created_tokens(batch: &CommittedBatch) -> Vec<ObjectId> {
         .collect()
 }
 /// The life each created copy's controller pays (CR 119.4) and the cards
-/// each reveals (CR 701.20a), from the answers its trial creation gave.
+/// each reveals with its entrant (CR 701.20a), from the answers its trial
+/// creation gave.
 #[allow(clippy::type_complexity)]
 fn token_entry_payments(
     txn: &RulesTxn,
     trial: &RulesTxn,
     batch: &CommittedBatch,
-) -> Result<(Vec<(PlayerId, Quantity)>, BTreeMap<PlayerId, Vec<ObjectId>>), String> {
+) -> Result<
+    (
+        Vec<(PlayerId, Quantity)>,
+        BTreeMap<PlayerId, Vec<(ObjectId, ObjectId)>>,
+    ),
+    String,
+> {
     let mut payments = vec![];
-    let mut reveals = BTreeMap::<PlayerId, Vec<ObjectId>>::new();
+    let mut reveals = BTreeMap::<PlayerId, Vec<(ObjectId, ObjectId)>>::new();
     for creation in batch
         .occurrences
         .iter()
@@ -991,7 +1010,7 @@ fn token_entry_payments(
                     if let Some(kir::EntryAnswer::Reveal { card: Some(card) }) =
                         txn.recorded_token_entry_answer(object, player, question)
                     {
-                        reveals.entry(player).or_default().push(card);
+                        reveals.entry(player).or_default().push((object, card));
                     }
                 }
                 None => {}
@@ -1250,6 +1269,9 @@ fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
                             || !creator_program_holds(txn, t.origin.as_ref(), &mut |program| {
                                 // CR 707.2: a sibling instruction's copy does
                                 // not establish the origin of this one.
+                                origin_copy(program, origin).is_some()
+                            })? && !granted_creates(&|program: &SpellProgram| {
+                                // CR 113.10, 603.7e: or a static grant's.
                                 origin_copy(program, origin).is_some()
                             })?
                         {

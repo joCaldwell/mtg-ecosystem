@@ -571,6 +571,12 @@ pub(super) fn token_creations(
         for (_, member) in &members {
             read(member, true)?;
         }
+    } else if let Some(members) = txn.object_action_members(task)? {
+        // CR 608.2f, 707.2: each object member's copy joins the one event;
+        // a member that has left is copied by nobody.
+        for (_, member) in &members {
+            read(member, false)?;
+        }
     } else if !read(task, false)? {
         return Ok(None);
     }

@@ -873,6 +873,20 @@ impl Walk<'_, '_> {
                             .all(|amount| amount.as_fixed().is_some()),
                     }
                 }
+                // CR 613.1f: a quoted grant beside the setter's other parts,
+                // admitted as the resolving grant check admits it.
+                Change::GrantAbility { ability } => {
+                    grants = true;
+                    match ability {
+                        GrantedAbility::Activated(a) => {
+                            super::super::statics::granted_activated_supported(&Scope::Source, a)
+                        }
+                        GrantedAbility::Triggered(a) => {
+                            super::super::statics::granted_triggered_supported(None, a)
+                        }
+                        GrantedAbility::Mana(_) => false,
+                    }
+                }
                 // CR 113.10, 613.1f: a recipient loses every ability.
                 Change::RemoveAllAbilities {
                     except_own_grants: false,
@@ -1234,10 +1248,17 @@ impl Walk<'_, '_> {
             ) => Ok(()),
             // CR 611.2c, 109.5: a class read at each declaration, its "you"
             // the saved controller; it names no source object.
-            (CombatProhibitionScope::Matching { filter }, R::CantBlock)
-                if !filter.0.is_empty()
-                    && super::super::statics::declaration_pred_valid(filter)
-                    && !names_object(filter) =>
+            (
+                CombatProhibitionScope::Matching { filter },
+                R::CantAttack
+                | R::CantBlock
+                | R::CantAttackOrBlock
+                | R::CantBeBlocked
+                | R::AttackEachCombat
+                | R::AttackAsThoughNoDefender,
+            ) if !filter.0.is_empty()
+                && super::super::statics::declaration_pred_valid(filter)
+                && !names_object(filter) =>
             {
                 Ok(())
             }

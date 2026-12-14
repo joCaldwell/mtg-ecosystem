@@ -3,6 +3,7 @@ import { PlayIcon } from './PlayIcon.tsx';
 import { TableKeys } from './TableBar.tsx';
 import { takesPrimaryKey, type SpaceOptions } from './prompt-key.ts';
 import { useTableVoid } from './TableVoid.tsx';
+import { useBarFlow } from './bar-flow.ts';
 import styles from './TableActions.module.css';
 
 /** A callback ref, such as `useTableMenu().trigger.ref`. */
@@ -22,6 +23,7 @@ export function TableActions({ label, busy, backdrop, className, children }: {
 }) {
   const row = useRef<HTMLElement>(null);
   const voided = useTableVoid(row, !!backdrop);
+  useBarFlow(row);
   // A row that scrolls sideways scrolls with a mouse's vertical wheel too.
   useEffect(() => {
     const element = row.current!;
@@ -39,7 +41,7 @@ export function TableActions({ label, busy, backdrop, className, children }: {
   }, []);
   return <section ref={row} className={`${styles.row} ${className ?? ''}`} aria-label={label} aria-busy={busy || undefined} data-play-keep=""
     data-void={voided || undefined}>
-    {children}
+    <div className={styles.flow} data-flow="">{children}</div>
   </section>;
 }
 
@@ -68,15 +70,14 @@ export function TableAction({ tone = 'quiet', keys, keysIdle, badge, busy, class
   tone?: 'quiet' | 'go' | 'plain' | undefined;
   keys?: readonly string[] | undefined;
   keysIdle?: boolean | undefined;
-  /** A mark inside the button, such as its place in an order; null keeps
-   * the mark's room empty so the button never changes width. */
+  /** A mark inside the button, such as its place in an order. */
   badge?: ReactNode | undefined;
   busy?: boolean | undefined;
   ref?: ButtonRef;
 }) {
   return <button type="button" className={`${styles.action} ${className ?? ''}`} data-tone={tone} data-busy={busy || undefined} aria-busy={busy || undefined}
     aria-keyshortcuts={keys?.length && !keysIdle ? keys.join(' ') : undefined} {...props}>
-    {children}{badge !== undefined && <span className={styles.badge} data-empty={badge === null || undefined}>{badge}</span>}
+    {children}{badge != null && <span className={styles.badge}>{badge}</span>}
     {keys && keys.length > 0 && <TableKeys keys={keys} className={`${styles.keys} ${keysIdle ? styles.keysIdle : ''}`} />}
   </button>;
 }
@@ -165,6 +166,9 @@ export function TableActionHeading({ children }: { children: ReactNode }) {
   return <span className={styles.heading}>{children}</span>;
 }
 
+/** A node that draws something: never an empty slot kept for it. */
+const shown = (node: ReactNode) => node !== null && node !== undefined && node !== false && node !== '';
+
 /** The box a decision bar may fill: the table's prompt row, else its parent. */
 function roomOf(bar: HTMLElement): HTMLElement | null {
   return bar.closest<HTMLElement>('[data-play-prompt]') ?? bar.parentElement;
@@ -179,10 +183,10 @@ interface BarFit {
   readonly key: string;
   /** The room the bar had when measured. */
   readonly room: number;
+  /** The bar's width at open: the stacked bar's, and its tray's, so a
+   * pick never rewraps the options under the pointer. A bar in one row
+   * hugs its content. */
   readonly width: number;
-  readonly l: number;
-  readonly c: number;
-  readonly r: number;
   /** The options did not fit: they open in a tray above the bar. */
   readonly tray: boolean;
   /** L with C and R beside it did not fit (`stack` only): 2, L takes a
@@ -191,23 +195,21 @@ interface BarFit {
   readonly stacked: 2 | 3 | null;
 }
 
-/** A decision in one bar of three zones that never move while it is open
- * (PLAYBAR-AUDIT §3): L the name, a reserved progress slot and the prompt
- * (or `alert`, red, for an answer the host refused); C the options, pinned
- * left in a fixed order; R the commit group pinned right, primary last.
- * Every zone's width is measured once from all of its content when the
- * decision opens (`layoutKey`), so pressed states, badges and progress
- * never move a button; callers keep every button from open to close,
- * disabling rather than removing. Options too wide for the room move, all
- * together, to a tray that opens upward at the bar's width; `trayed` sends
- * them there from open, as for more than three amounts. `find` stays in C
- * before them, so a long list filters in its tray. `reason`, the host's
- * words for why a pressed answer falls short, opens above the bar at its
- * width (in the tray, when open), so the bar never changes its outline
- * for it. A prompt wider than
- * the room L is left wraps, and the bar grows taller. With `stack`, a room
- * too narrow for L beside C and R, as on a phone, puts L in a row above
- * them, and C and R in rows of their own if they still do not fit. */
+/** A decision in one bar of three zones: L the name, the progress and the
+ * prompt (or `alert`, red, for an answer the host refused); C the options
+ * in a fixed order; R the commit group, primary last. The bar hugs its
+ * content, and as that changes it resizes and its controls glide, come and
+ * go smoothly (useBarFlow). When the decision opens (`layoutKey`) its
+ * zones are measured once to choose its shape: options too wide for the
+ * room move, all together, to a tray that opens upward at the bar's width;
+ * `trayed` sends them there from open, as for more than three amounts;
+ * the tray keeps the bar's width at open, centred over it.
+ * `find` stays in C before them, so a long list filters in its tray.
+ * `reason`, the host's words for why a pressed answer falls short, opens
+ * above the bar at its width (in the tray, when open). A prompt wider than
+ * the room L is left wraps, and the bar grows upward. With `stack`, a room
+ * too narrow for L beside C and R puts L in a row above them, and C and R
+ * in rows of their own if they still do not fit. */
 export function TableDecisionBar({ label, layoutKey, name, progress, prompt, promptTitle, alert, reason, find, options, trayed, commits, busy, stack, trayLabel = 'Choices', className }: {
   label: string;
   layoutKey: string;
@@ -229,6 +231,7 @@ export function TableDecisionBar({ label, layoutKey, name, progress, prompt, pro
 }) {
   const bar = useRef<HTMLElement>(null);
   const voided = useTableVoid(bar);
+  useBarFlow(bar);
   const [fit, setFit] = useState<BarFit | null>(null);
   const [open, setOpen] = useState<string | null>(layoutKey);
   const probing = fit?.key !== layoutKey;
@@ -242,14 +245,12 @@ export function TableDecisionBar({ label, layoutKey, name, progress, prompt, pro
     const zc = element.querySelector<HTMLElement>('[data-zone="c"]'), zs = zc && getComputedStyle(zc);
     const toggle = zone('toggle') + (zs && parseFloat(zs.paddingInlineStart) || 0) + (found ? found + (zs && parseFloat(zs.columnGap) || 0) : 0);
     const chrome = element.getBoundingClientRect().width - l - c - r;
-    const gap = parseFloat(getComputedStyle(element).columnGap) || 0;
-    // L keeps 200 px beside the options (380 before they tray), in a tight
-    // room down to its own width (140 at least), and then takes the room C
-    // and R leave; a prompt wider than that wraps to a second line.
-    const low = Math.min(200, Math.max(l, 140));
+    const gap = parseFloat(getComputedStyle(element.querySelector<HTMLElement>('[data-flow]')!).columnGap) || 0;
+    // Options stay in the bar while the prompt keeps its own width beside
+    // them, up to 380 px (a longer one wraps); stacked, L goes above them
+    // once it would narrow below 140.
     const least = c ? trayed ? toggle : Math.min(c, toggle) : 0;
-    const most = Math.max(low, room - chrome - r - least);
-    if (stack && chrome + low + least + r > room) {
+    if (stack && chrome + Math.min(l, 140) + least + r > room) {
       // L spans the bar; C (or its toggle) and R share the row under it,
       // or, too wide together, take a row each.
       const pad = chrome - 2 * gap;
@@ -258,21 +259,10 @@ export function TableDecisionBar({ label, layoutKey, name, progress, prompt, pro
       const tray = c > 0 && (!!trayed || (!beside(c) && (beside(toggle) || pad + c > room)));
       const wc = tray ? toggle : c;
       const shared = beside(wc);
-      setFit({ key: layoutKey, room, width: Math.min(room, pad + Math.max(l, shared ? wc + gap + r : Math.max(wc, r))),
-        l, c: wc, r: shared ? r : Math.max(0, Math.min(r, room - pad)), tray, stacked: shared ? 2 : 3 });
+      setFit({ key: layoutKey, room, width: Math.min(room, pad + Math.max(l, shared ? wc + gap + r : Math.max(wc, r))), tray, stacked: shared ? 2 : 3 });
     } else {
-      const want = Math.min(Math.max(l, 200), c ? Math.min(380, most) : most);
-      const tray = c > 0 && (!!trayed || chrome + want + c + r > room);
-      const wc = tray ? toggle : c;
-      const wl = Math.max(low, Math.min(Math.max(l, 200), room - chrome - wc - r));
-      // Each zone then grows to a 2rem grid while the room allows, so
-      // decisions whose words differ a little, such as attackers and then
-      // blockers, open in one outline: R first, then L, then C.
-      const grid = 2 * (parseFloat(getComputedStyle(element.ownerDocument.documentElement).fontSize) || 16);
-      let spare = room - chrome - wl - wc - r;
-      const grow = (w: number) => { const g = Math.max(0, Math.min(Math.ceil(w / grid - 0.01) * grid - w, spare)); spare -= g; return w + g; };
-      const gr = grow(r), gl = grow(wl), gc = wc && grow(wc);
-      setFit({ key: layoutKey, room, width: Math.min(room, chrome + gl + gc + gr), l: gl, c: gc, r: gr, tray, stacked: null });
+      const tray = c > 0 && (!!trayed || chrome + Math.min(l, 380) + c + r > room);
+      setFit({ key: layoutKey, room, width: Math.min(room, chrome + l + (tray ? toggle : c) + r), tray, stacked: null });
     }
     setOpen(layoutKey);
   });
@@ -284,26 +274,29 @@ export function TableDecisionBar({ label, layoutKey, name, progress, prompt, pro
     watch.observe(element);
     return () => watch.disconnect();
   }, []);
-  const style = fit && !probing ? { '--game-bar-w': `${fit.width}px`, '--game-bar-l': `${fit.l}px`, '--game-bar-c': `${fit.c}px`, '--game-bar-r': `${fit.r}px` } as CSSProperties : undefined;
+  const stacked = !probing && fit?.stacked || undefined;
+  const style = fit && !probing ? { '--game-bar-w': `${fit.width}px` } as CSSProperties : undefined;
   const tray = !probing && !!fit?.tray;
   const trayOpen = tray && open === layoutKey;
   // One node from shown to cleared, through a measure or the tray, so it is announced once.
   const why = reason ? <p className={styles.reason} role="alert">{reason}</p> : null;
   return <section ref={bar} className={`${styles.bar} ${className ?? ''}`} aria-label={label} aria-busy={busy || undefined}
-    data-play-keep="" data-void={voided || undefined} data-probe={probing || undefined} data-stacked={!probing && fit?.stacked || undefined} style={style}>
-    <div className={styles.zl} data-zone="l">
-      <span className={styles.name}>{name}</span>
-      <span className={styles.progress} role="status" aria-live="polite">{progress}</span>
-      <span className={styles.prompt} data-alert={alert ? '' : undefined} title={alert ?? promptTitle ?? undefined}
-        role={alert ? 'alert' : undefined}>{alert ?? prompt}</span>
+    data-play-keep="" data-void={voided || undefined} data-probe={probing || undefined} data-stacked={stacked} style={style}>
+    <div className={styles.flow} data-flow="">
+      <div className={styles.zl} data-zone="l">
+        {shown(name) && <span className={styles.name}>{name}</span>}
+        {shown(progress) && <span className={styles.progress} role="status" aria-live="polite">{progress}</span>}
+        <span className={styles.prompt} data-alert={alert ? '' : undefined} title={alert ?? promptTitle ?? undefined}
+          role={alert ? 'alert' : undefined}>{alert ?? prompt}</span>
+      </div>
+      <div className={styles.zc} data-zone="c" data-empty={!options && !find || undefined}>
+        {find && <span className={styles.findSlot} data-zone="find">{find}</span>}
+        {tray ? <TableAction aria-expanded={trayOpen} onClick={() => setOpen(trayOpen ? null : layoutKey)}>
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d={trayOpen ? 'm4 6 4 4 4-4' : 'm4 10 4-4 4 4'} /></svg>{trayLabel}
+        </TableAction> : options}
+      </div>
+      <div className={styles.zr} data-zone="r">{commits}</div>
     </div>
-    <div className={styles.zc} data-zone="c" data-empty={!options && !find || undefined}>
-      {find && <span className={styles.findSlot} data-zone="find">{find}</span>}
-      {tray ? <TableAction aria-expanded={trayOpen} onClick={() => setOpen(trayOpen ? null : layoutKey)}>
-        <svg viewBox="0 0 16 16" aria-hidden="true"><path d={trayOpen ? 'm4 6 4 4 4-4' : 'm4 10 4-4 4 4'} /></svg>{trayLabel}
-      </TableAction> : options}
-    </div>
-    <div className={styles.zr} data-zone="r">{commits}</div>
     {probing && options && <span className={styles.toggleProbe} data-zone="toggle" aria-hidden="true">
       <TableAction tabIndex={-1}><svg viewBox="0 0 16 16" /> {trayLabel}</TableAction>
     </span>}

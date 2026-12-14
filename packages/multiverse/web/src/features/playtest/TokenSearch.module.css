@@ -7,13 +7,19 @@
   grid-template-rows: auto minmax(0, 1fr);
   inline-size: 26rem;
   max-inline-size: 100%;
-  padding: var(--s-2);
-  border: 1px solid var(--control-line);
-  border-radius: var(--r-lg);
-  background: var(--overlay);
-  box-shadow: var(--elevation-1);
+  padding: .5rem;
+  border: 0;
+  /* The table's Float surface (game-ui FloatPanel.module.css). */
+  border-radius: .9375rem;
+  background: linear-gradient(130deg, rgb(36 37 34 / .93), rgb(12 13 11 / .97) 80%);
+  box-shadow: 0 .75rem 1.875rem rgb(0 0 0 / .6), inset 0 0 0 1px rgb(255 255 255 / .07), 0 0 0 1px rgb(0 0 0 / .25);
+  -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(18px);
 }
+.field { display: flex; align-items: center; gap: var(--s-2); }
 .input {
+  flex: 1;
+  min-inline-size: 0;
   block-size: 2rem;
   padding: 0 var(--s-3);
   border: 1px solid var(--control-line);

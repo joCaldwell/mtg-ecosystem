@@ -1,4 +1,4 @@
-import type { PlayAdapter, PlayMenuItem, PlayPlace } from "@multiverse/game-ui";
+import type { PlayAdapter, PlayManaChoice, PlayMenuItem, PlayPlace } from "@multiverse/game-ui";
 import type { PlaytestAction, PlaytestView, TableRow, TokenPrinting, Zone } from "../../api/client.ts";
 import type { LibraryAction } from "./LibraryPanel.tsx";
 import { damageBadge } from "@multiverse/game-ui/badges";
@@ -23,6 +23,26 @@ export function printedAbilities(text: string | null | undefined): { activated: 
     activated: lines.filter((line) => /^[^"]*?:/.test(body(line))),
     triggered: lines.filter((line) => /^(When|Whenever|At)\b/.test(body(line))),
   };
+}
+type ManaColor = PlayManaChoice["mana"][number];
+const MANA: readonly ManaColor[] = ["W", "U", "B", "R", "G", "C"];
+const COUNTS = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
+/** A face's printed mana productions, reminder text included (a basic land's
+ * only text): each "Add" option of an activated ability (CR 605.1a), with its
+ * cost, and a written count "in any combination of colors" (CR 106.1a) as
+ * `combination`. A display hint only; the chooser offers every colour as well. */
+export function printedMana(text: string | null | undefined): { mana: ManaColor[]; cost: string; combination?: number }[] {
+  return (text ?? "").split("\n").flatMap((raw) => {
+    const line = raw.trim().replace(/^\((.*)\)$/, "$1"), colon = line.indexOf(":");
+    const cost = line.slice(0, colon).replace(/^[A-Z][\w' ,-]* — /, "").trim(), effect = line.slice(colon + 1);
+    // A quoted ability is granted to other permanents, not this one's.
+    if (colon < 0 || line.slice(0, colon).includes("\"") || !/\bAdd\b/.test(effect)) return [];
+    const combination = COUNTS.indexOf(/\bAdd (\w+) mana in any combination of colors/.exec(effect)?.[1] ?? "") + 1;
+    if (combination) return [{ mana: [], cost, combination }];
+    const any = /any (color|type)/.test(effect) ? MANA.filter((c) => c !== "C" || /any type/.test(effect)).map((c) => [c]) : [];
+    const parts = any.length ? any : effect.split(/,? or |, /).map((part) => [...part.matchAll(/\{([WUBRGC])\}/g)].map((m) => m[1] as ManaColor));
+    return parts.filter((mana) => mana.length).map((mana) => ({ mana, cost }));
+  });
 }
 export type Destination = Zone | "library-bottom";
 type Move = Extract<PlaytestAction, { type: "move" }>;
@@ -56,10 +76,10 @@ export type LateAction = (latest: PlaytestView) => PlaytestAction | null;
 /** Table panels the adapter opens in the host. */
 export interface TableHost {
   tapAttackers: boolean;
-  /** The pile whose viewer is open: a zone, or another seat's `zone:seat`. */
-  viewing?: string | null;
-  /** Opens or closes a pile's viewer; `search` opens the library's. */
-  openViewer(pile: string, search?: boolean): void;
+  /** The pile browsed in the Gallery: a zone, or another seat's `zone:seat`. */
+  browsing?: string | null;
+  /** Opens a pile's Gallery, or closes it while it shows. */
+  openGallery(pile: string): void;
   /** Opens or closes the library panel. */
   openLibrary(): void;
   /** Opens the token search for a seat (0 is you). */
@@ -76,10 +96,27 @@ export interface TableHost {
   tokensOf?(oracleId: string): readonly TokenPrinting[] | undefined;
   /** Opens the dialog that records an effect on these permanents and players. */
   addEffect?(cards: readonly string[], seats: readonly number[]): void;
-  /** The stack object whose targets the player is picking on the table. */
-  targeting?: string | null;
-  /** Starts picking a stack object's targets, or ends picking with null. */
-  target?(id: string | null): void;
+  /** What the player is picking on the table: a stack object's targets, a
+   * host for a permanent, or a seat to give permanents to. */
+  picking?: PlaytestPick | null;
+  /** Starts a pick, or ends it with null. */
+  pick?(next: PlaytestPick | null): void;
+  /** Opens the stage that puts these hand cards back on the library. */
+  putBack?(ids: readonly string[]): void;
+  /** Opens the mana chooser on a permanent. */
+  addMana?(id: string): void;
+}
+
+/** A pick on the table, started from a menu. */
+export type PlaytestPick = { readonly kind: "targets" | "attach"; readonly id: string } | { readonly kind: "control"; readonly ids: readonly string[] };
+
+/** A pick whose source is still where it started: a stack object's targets
+ * while it is on the stack, the rest while a source is on the battlefield. */
+export function livePick(view: PlaytestView, pick: PlaytestPick | null | undefined): PlaytestPick | null {
+  const { zones } = view.session.frame;
+  if (!pick) return null;
+  if (pick.kind === "control") return pick.ids.some((id) => zones.battlefield.includes(id)) ? pick : null;
+  return (pick.kind === "targets" ? zones.stack : zones.battlefield).includes(pick.id) ? pick : null;
 }
 
 /** `shown` is the seat whose board the table shows (0, yours): its seat menu
@@ -297,6 +334,11 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
     const single = ids.length === 1 ? objs[0] : null;
     const card = single ? s.cards[single.oracle_id] : null;
     const items: PlayMenuItem[] = [];
+    // Relevance, not rules: a row the card's printed data makes unlikely
+    // (Foretell without foretell, Ring-bearer on a noncreature, mana from a
+    // nonland without a mana ability) waits under More.
+    const more: PlayMenuItem[] = [];
+    const printedText = (id: string) => { const c = s.cards[f.objects[id].oracle_id]; return [c?.oracle_text, ...(c?.faces ?? []).map((x) => x.oracle_text)].join("\n"); };
     const flipItem = (): PlayMenuItem | null => single && card && card.faces.length > 1 && !(single.face_down && zone === "battlefield")
       ? { id: "flip", label: `Turn to ${faceOf(card, (single.face + 1) % card.faces.length).name}`, hint: "F", onSelect: () => flip([single.id]) }
       : null;
@@ -311,7 +353,7 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
     if (single && ability) return [
       { id: "resolve", label: "Resolve", onSelect: () => resolve(ids) },
       ...targetItems(single.id),
-      { id: "copy-ability", label: "Copy", onSelect: () => act({ type: "ability", source: single.id, ...ability }) },
+      { id: "copy-ability", label: "Copy", onSelect: () => act({ type: "ability", source: single.id, kind: ability.kind, text: ability.text }) },
       { id: "remove-ability", label: "Remove from the stack", tone: "cut", separated: true, onSelect: () => moveTo(ids, "graveyard") },
     ];
     const zones = new Set(ids.map(zoneOf));
@@ -319,6 +361,8 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
     if (onField) {
       const tapped = objs.every((o) => o.tapped);
       items.push({ id: "tap", label: tapped ? "Untap" : "Tap", hint: "T", onSelect: () => toggleTap(ids) });
+      if (single && host.addMana) (single.face_down || kindOf(single.id) === "land" || (card && printedMana(faceOf(card, single.face).oracle_text).length) ? items : more)
+        .push({ id: "mana", label: "Add mana", onSelect: () => host.addMana!(single.id) });
     }
     const kinds = new Set(ids.map(kindOf));
     const castLabel = kinds.size === 1 && kinds.has("land") ? (zone === "hand" ? "Play land" : "Put onto battlefield")
@@ -329,13 +373,16 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
       if (kinds.has("permanent") && !kinds.has("land")) items.push({ id: "cast-stack", label: "Cast onto the stack", onSelect: () => moveTo(ids, "stack", undefined, undefined, "cast") });
       if (zone === "hand" || zone === "command") items.push({ id: "put", label: "Put onto battlefield", hint: "B", onSelect: () => moveTo(ids, "battlefield") });
       if (zone === "hand") items.push({ id: "put-down", label: "Put onto battlefield face down", onSelect: () => moveTo(ids, "battlefield", undefined, undefined, undefined, true) });
-      if (zone === "hand") items.push({ id: "foretell", label: "Foretell",
+      if (zone === "hand" && host.putBack) items.push({ id: "put-back", label: "Put back on library", onSelect: () => host.putBack!(inTableOrder(ids)) });
+      if (zone === "hand") items.push({ id: "reveal", label: "Reveal", onSelect: () => act({ type: "reveal", ids: inTableOrder(ids), ...mine }) });
+      if (zone === "hand") (ids.every((id) => /\bForetell\b/.test(printedText(id))) ? items : more).push({ id: "foretell", label: "Foretell",
         onSelect: () => moveTo(ids, "exile", undefined, undefined, "foretell") });
     }
     if (zone === "stack") items.push({ id: "resolve", label: kinds.size === 1 && kinds.has("spell") ? "Resolve to graveyard" : kinds.has("spell") ? "Resolve" : "Resolve to battlefield",
       onSelect: () => resolve(ids) });
     if (zone === "stack") items.push({ id: "counter", label: "Counter to graveyard", onSelect: () => moveTo(ids, "graveyard") });
-    if (single && zone === "stack") items.push(...targetItems(single.id));
+    if (single && zone === "stack") items.push(...targetItems(single.id),
+      { id: "copy-spell", label: "Copy", onSelect: () => act({ type: "copy", id: single.id }) });
     if (onField) {
       // One home for counter editing: the table's stepper panel.
       items.push({ id: "counters", label: "Counters…", opens: "counters" });
@@ -343,7 +390,7 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
         onSelect: () => act({ type: "proliferate", ids: ids.filter((id) => Object.keys(f.objects[id].counters).length), player: false }) });
       if (single) {
         const bearer = players.find(({ seat }) => playerState(view, seat).ring_bearer === single.id);
-        items.push({ id: "ring-bearer", label: bearer ? "Clear Ring-bearer" : "Ring-bearer",
+        (bearer || looksCreature(single.id) ? items : more).push({ id: "ring-bearer", label: bearer ? "Clear Ring-bearer" : "Ring-bearer",
           onSelect: () => act({ type: "ring-bearer", seat: bearer?.seat ?? shown, id: bearer ? null : single.id }) });
         const manual = single.power != null || single.toughness != null;
         items.push({ id: "pt", label: "Set power/toughness", input: {
@@ -368,17 +415,23 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
     if (onField) {
       const attacking = objs.some((o) => o.attacking !== null);
       const targets = players.filter(({ seat }) => objs.every((o) => o.controller !== seat));
+      // Ordering only, no restriction: players, each opponent's permanents
+      // in seat order, then the attackers' own side's under one submenu.
       const permanents = f.zones.battlefield.filter((id) => !ids.includes(id));
+      const own = (id: string) => objs.some((o) => o.controller === f.objects[id].controller);
+      const at = (id: string, i: number, own: boolean): PlayMenuItem => {
+        const seat = f.objects[id].controller;
+        const marked = ids.every((a) => attacksAt(a, seat, id));
+        return { id: `attack-${id}`, separated: i === 0, label: own ? name(id) : `${name(id)} (${seatName(view, seat)})`,
+          detail: marked ? "Attacking" : undefined, disabled: marked, onSelect: () => attack(ids, seat, id) };
+      };
+      const mine = permanents.filter(own);
       if (targets.length || permanents.length || attacking) items.push({ id: "attack", label: "Attack", items: [
         ...targets.map(({ seat, name: who }): PlayMenuItem => ({ id: `attack-${seat}`, label: who,
           detail: ids.every((id) => attacksAt(id, seat)) ? "Attacking" : undefined,
           disabled: ids.every((id) => attacksAt(id, seat)), onSelect: () => attack(ids, seat) })),
-        ...permanents.map((id, i): PlayMenuItem => {
-          const seat = f.objects[id].controller;
-          const marked = ids.every((a) => attacksAt(a, seat, id));
-          return { id: `attack-${id}`, separated: i === 0, label: `${name(id)} (${seatName(view, seat)})`,
-            detail: marked ? "Attacking" : undefined, disabled: marked, onSelect: () => attack(ids, seat, id) };
-        }),
+        ...players.flatMap(({ seat }) => permanents.filter((id) => !own(id) && f.objects[id].controller === seat).map((id, i) => at(id, i, false))),
+        ...(mine.length ? [{ id: "attack-own", label: "Your permanents", separated: true, items: mine.map((id) => at(id, 1, true)) }] : []),
         ...(attacking ? [{ id: "attack-none", label: "Remove from combat", separated: true, onSelect: () => attack(ids, null) }] : []),
       ] });
       // Blocks are marked per attacker: each toggles in or out of the first card's blocks.
@@ -390,22 +443,11 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
         ...(objs.some((o) => o.blocking) ? [{ id: "block-none", label: "Stop blocking", separated: true, onSelect: () => block(ids, null) }] : []),
       ] });
       const others = players.filter(({ seat }) => seat !== side && objs.some((o) => o.controller !== seat));
-      if (others.length) items.push({ id: "control", label: "Give control to", items: others.map(({ seat, name: who }) => ({
-        id: `control-${seat}`, label: who, onSelect: () => giveControl(ids, seat) })) });
+      if (others.length && host.pick) items.push({ id: "control", label: "Give control to…", onSelect: () => host.pick!({ kind: "control", ids }) });
       if (objs.some((o) => o.controller !== side)) items.push({ id: "take-control", label: "Take control", onSelect: () => giveControl(ids, side) });
     }
     if (onField && single) {
-      const hosts = f.zones.battlefield.filter((id) => id !== single.id && f.objects[id].attached_to !== single.id);
-      const seen = new Map<string, number>();
-      items.push({ id: "attach", label: "Attach to", disabled: !hosts.length, items: hosts.map((id) => {
-        const label = name(id), n = (seen.get(label) ?? 0) + 1;
-        seen.set(label, n);
-        return { id: `host-${id}`, label: n > 1 ? `${label} (${n})` : label, detail: single.attached_to === id ? "Attached" : undefined,
-          disabled: single.attached_to === id, onSelect: () => act({ type: "attach", id: single.id, host: id }) };
-      }) });
-      items.push({ id: "attach-player", label: "Attach to player", items: players.map(({ seat, name: who }) => ({
-        id: `attach-player-${seat}`, label: who, detail: single.attached_player === seat ? "Attached" : undefined,
-        disabled: single.attached_player === seat, onSelect: () => act({ type: "attach", id: single.id, host: null, player: seat }) })) });
+      if (host.pick) items.push({ id: "attach", label: "Attach to…", onSelect: () => host.pick!({ kind: "attach", id: single.id }) });
       if (single.attached_to || single.attached_player !== undefined)
         items.push({ id: "detach", label: "Detach", onSelect: () => act({ type: "attach", id: single.id, host: null }) });
     }
@@ -437,7 +479,7 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
       const printed = printedAbilities(faceOf(card, single.face).oracle_text);
       for (const kind of ["activated", "triggered"] as const) items.push({ id: kind, label: kind === "activated" ? "Activate" : "Trigger",
         separated: kind === "activated", items: [
-          ...printed[kind].map((text, i) => ({ id: `${kind}-${i}`, label: text.length > 60 ? `${text.slice(0, 59)}…` : text,
+          ...printed[kind].map((text, i) => ({ id: `${kind}-${i}`, label: text,
             onSelect: () => act({ type: "ability", source: single.id, kind, text }) })),
           { id: `${kind}-other`, label: printed[kind].length ? "Other…" : "Ability…", separated: printed[kind].length > 0,
             input: { placeholder: "Its text", submitLabel: "Put on stack", onSubmit: (value) => {
@@ -456,23 +498,28 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
           ? `${t.name} (${t.keywords.join(", ")})` : t.name,
         detail: t.power != null && t.toughness != null ? `${t.power}/${t.toughness}` : undefined,
         onSelect: () => act({ type: "token", oracle_id: t.oracle_id, ...(maker ? { for: maker } : {}) }) })) });
+    if (more.length) items.push({ id: "more", label: "More", separated: true, items: more });
     if (objs.every((o) => o.token)) items.push({ id: "remove-token", label: "Remove token", tone: "cut", separated: !(single && onField) && !made.length,
       onSelect: () => act({ type: "remove-token", ids }) });
     return items;
   }
 
-  /** Picking a stack object's targets happens on the table: the menu starts
-   * it, a click on a permanent, another stack object, a seat or a card in an
-   * open graveyard or exile panel toggles one in, and the list is recorded as
-   * picked, never checked. */
-  const picking = host.targeting && f.zones.stack.includes(host.targeting) ? host.targeting : null;
+  /** Picks happen on the table, recorded as picked, never checked. A stack
+   * object's targets: the menu starts it, a click on a permanent, another
+   * stack object, a seat or a card in an open graveyard or exile panel
+   * toggles one in. A host: one click on any other permanent (not one
+   * attached to the source) or a seat attaches. Control: one click on a seat
+   * gives it the permanents. Esc or a click on the source ends a pick. */
+  const pick = livePick(view, host.picking);
+  const picking = pick?.kind === "targets" ? pick.id : null;
+  const sources = !pick ? [] : pick.kind === "control" ? pick.ids : [pick.id];
   function targetItems(id: string): PlayMenuItem[] {
-    if (!host.target) return [];
+    if (!host.pick) return [];
     return [
-      picking === id ? { id: "target-done", label: "Done targeting", onSelect: () => host.target!(null) }
-        : { id: "target", label: "Target…", onSelect: () => host.target!(id) },
+      picking === id ? { id: "target-done", label: "Done targeting", onSelect: () => host.pick!(null) }
+        : { id: "target", label: "Target…", onSelect: () => host.pick!({ kind: "targets", id }) },
       ...(f.objects[id].targets ? [{ id: "target-clear", label: "Clear targets", onSelect: () => {
-        if (picking === id) host.target!(null);
+        if (picking === id) host.pick!(null);
         act({ type: "targets", id, targets: [] });
       } }] : []),
     ];
@@ -488,16 +535,38 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
     return handle !== picking && (zone === "battlefield" || zone === "stack" || zone === "graveyard" || (zone === "exile" && !f.objects[handle]!.face_down))
       ? { id: handle } : null;
   };
+  /** A table handle as a place that changes something for an attach or
+   * control pick: not where the source already is, and no host that hangs
+   * from the source (a cycle). */
+  const placeOf = (handle: string): Target | null => {
+    if (!pick || pick.kind === "targets") return null;
+    const seat = seatOf(handle);
+    if (pick.kind === "control") return seat !== null && inGame(seat) && pick.ids.some((id) => onBattlefield(id) && f.objects[id].controller !== seat) ? { seat } : null;
+    const source = f.objects[pick.id]!;
+    if (seat !== null) return inGame(seat) && source.attached_player !== seat ? { seat } : null;
+    if (zoneOf(handle) !== "battlefield" || handle === source.attached_to) return null;
+    for (let at: string | null | undefined = handle; at; at = f.objects[at]?.attached_to) if (at === pick.id) return null;
+    return { id: handle };
+  };
   const same = (a: Target, b: Target) => "id" in a ? "id" in b && a.id === b.id : "seat" in b && a.seat === b.seat;
 
   const adapter: PlayAdapter = {
     candidate(handle) {
+      if (pick && pick.kind !== "targets") return placeOf(handle) ? { label: pick.kind === "attach" ? "Attach" : "Give control", picked: false } : null;
       const t = picking ? targetOf(handle) : null;
       if (!t) return null;
       const picked = (f.objects[picking!].targets ?? []).some((x) => same(x, t));
       return { label: picked ? "Untarget" : "Target", picked };
     },
     choose(handle) {
+      if (pick && pick.kind !== "targets") {
+        const place = placeOf(handle);
+        if (!place) return;
+        host.pick!(null);
+        if (pick.kind === "control") { if ("seat" in place) giveControl(pick.ids, place.seat); }
+        else act("seat" in place ? { type: "attach", id: pick.id, host: null, player: place.seat } : { type: "attach", id: pick.id, host: place.id });
+        return;
+      }
       const t = picking ? targetOf(handle) : null, id = picking;
       if (!t || !id) return;
       later((frame) => {
@@ -508,8 +577,8 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
     },
     activate(id, zone, gesture, primary) {
       if (!exists(id)) return true;
-      // A click on the object being targeted ends picking.
-      if (id === picking) { host.target?.(null); return true; }
+      // A click on a pick's source ends the pick.
+      if (sources.includes(id)) { host.pick?.(null); return true; }
       // The single/double setting is the battlefield's tap gesture only.
       if (zone === "battlefield") {
         if (primary) { toggleTap([id]); return true; }
@@ -554,9 +623,10 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
       const board = place.seat === undefined ? side : seatOf(place.seat);
       if (place.zone === "battlefield" && (board === null || !inGame(board))) return false;
       if (!TABLE_ZONES.includes(place.zone as Zone) || !reachable(place.zone as Zone)) return false;
-      // A pile or zone without an order is no destination for cards already in it.
+      // A pile or zone without an order is no destination for cards already
+      // in it; in the Gallery a drag reorders its zone.
       const zone = place.zone as Zone;
-      return zone === "battlefield" || zone === "hand" || !moving.every((id) => f.zones[zone].includes(id));
+      return zone === "battlefield" || zone === "hand" || !!place.ordered || !moving.every((id) => f.zones[zone].includes(id));
     },
     seatMenu(handle: string): PlayMenuItem[] {
       const seat = seatOf(handle);
@@ -632,7 +702,8 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
       }
       const index = indexBefore(zone, place.before, moving);
       if (index === "same") return;
-      const at = zone === "library" ? 0 : index;
+      // Onto the library pile a card goes on top; in the Gallery it lands where dropped.
+      const at = zone === "library" && !place.ordered ? 0 : index;
       routed(moving, (id) => {
         const intent = dragIntent(id, zone);
         return { zone, ...(row ? { row } : {}), ...(at !== undefined ? { index: at } : {}), ...(intent ? { intent } : {}) };
@@ -640,9 +711,9 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
     },
     openPile(id) {
       // The library opens its panel (a click or a right-click);
-      // its search viewer closes like any other.
-      if (id === "library" && host.viewing !== "library") host.openLibrary();
-      else host.openViewer(id);
+      // its Gallery closes like any other.
+      if (id === "library" && host.browsing !== "library") host.openLibrary();
+      else host.openGallery(id);
     },
     // The card's own counters first, then the common kinds; the rest are
     // suggested under "Other counter".
@@ -698,12 +769,39 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
   function setDayNight(value: DayNight) {
     later((lf) => (lf.day_night ?? "neither") === value ? null : { type: "day-night", value });
   }
+  /** A permanent's mana options: its printed productions, then every other
+   * colour, since the table records any mana. One with {T} in its cost also
+   * taps the permanent, in the same step. A combination opens `combine` with
+   * its count; `recordMana` then records the split. */
+  function manaChoices(id: string, done: () => void, combine: (total: number, cost: string) => void): PlayManaChoice[] {
+    const obj = f.objects[id];
+    if (!obj) return [];
+    const printed = obj.face_down ? [] : printedMana(faceOf(s.cards[obj.oracle_id], obj.face).oracle_text);
+    const plain = new Set(printed.flatMap((p) => p.mana.length === 1 && p.cost === "{T}" ? p.mana : []));
+    return [...printed, ...MANA.filter((c) => !plain.has(c)).map((c): ReturnType<typeof printedMana>[number] => ({ mana: [c], cost: "" }))].map(({ mana, cost, combination }) => ({
+      mana, label: [cost !== "{T}" && cost, combination && `Any combination · ${combination}`].filter(Boolean).join(" · "),
+      choose: () => {
+        if (combination) { combine(combination, cost); return; }
+        const delta: Partial<Record<ManaColor, number>> = {};
+        for (const c of mana) delta[c] = (delta[c] ?? 0) + 1;
+        recordMana(id, delta, cost);
+        done();
+      },
+    }));
+  }
+  /** Records mana a permanent adds, tapping it when its cost has {T}. */
+  function recordMana(id: string, delta: Partial<Record<ManaColor, number>>, cost: string) {
+    const obj = f.objects[id];
+    if (!obj) return;
+    batch([{ type: "mana", delta, ...(obj.controller ? { seat: obj.controller } : {}) },
+      ...(cost.includes("{T}") && !obj.tapped ? [{ type: "tap" as const, ids: [id], tapped: true }] : [])]);
+  }
   /** The library panel's one-click actions. */
   function libraryActions(): LibraryAction[] {
     const empty = !own("library").length;
     const revealing = (frame: Frame) => !!(side ? frame.opponents?.[side - 1]?.top_revealed : frame.player?.top_revealed);
     return [
-      { id: "search", label: "Search the library", onSelect: () => host.openViewer("library", true) },
+      { id: "search", label: "Search the library", onSelect: () => host.openGallery("library") },
       { id: "shuffle", label: "Shuffle", hint: "Ctrl+S", onSelect: () => act({ type: "shuffle", ...mine }) },
       { id: "draw-bottom", label: "Draw from the bottom", disabled: empty, onSelect: () => act({ type: "draw", count: 1, bottom: true, ...mine }) },
       { id: "reveal", label: "Reveal the top card", disabled: empty, onSelect: () => act({ type: "reveal", ...mine }) },
@@ -711,6 +809,6 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
         onSelect: () => later((lf) => ({ type: "top-revealed", value: !revealing(lf), ...mine })) },
     ];
   }
-  return { adapter, moveTo, libraryActions, cast, resolve, toggleTap, flip, faceDown, stepCounter, tokenCopy, setDayNight, attack, giveControl,
+  return { adapter, moveTo, libraryActions, manaChoices, recordMana, cast, resolve, toggleTap, flip, faceDown, stepCounter, tokenCopy, setDayNight, attack, giveControl,
     setOpponents, exists, zoneOf };
 }

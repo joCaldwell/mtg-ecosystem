@@ -968,6 +968,8 @@ pub(crate) fn lower_mana_ability(
     if bound_x.is_some()
         && !matches!(&*added.mana, ast::ManaProduction::Combination(combination)
             if matches!(*combination.amount, ast::Amount::X(_)))
+        && !matches!(&*added.mana, ast::ManaProduction::AnyOneColor(any)
+            if matches!(*any.amount, ast::Amount::X(_)))
     {
         return Err(outside());
     }

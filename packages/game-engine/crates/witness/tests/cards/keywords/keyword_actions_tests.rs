@@ -40,6 +40,26 @@ fn object_keyword_actions() {
             "pt 4=3/3; pt 5=3/3; hand 0=1",
         ),
         (
+            "bolster offers only the creatures tied for least toughness",
+            &[
+                record!("87e6aabb-41f5-41d2-b662-cd09ad61a1c8"),
+                record!("fb084141-cb80-479e-b5d4-114c1f31eb6c"),
+            ],
+            "any; 0H Honor's Reward; 0B Plains*3; 0B Grizzly Bears*2; 0B Generous Patron; libs Plains*8",
+            "cast 0; pay 1..=3; choice; chk offer_objs=4,5; recover; pickc 5; settle",
+            "pt 4=2/2; pt 5=4/4; pt 6=1/4; life 0=44",
+        ),
+        (
+            "bolster with one least-toughness creature puts the counters without asking",
+            &[
+                record!("87e6aabb-41f5-41d2-b662-cd09ad61a1c8"),
+                record!("fb084141-cb80-479e-b5d4-114c1f31eb6c"),
+            ],
+            "any; 0H Honor's Reward; 0B Plains*3; 0B Grizzly Bears; 0B Generous Patron; libs Plains*8",
+            "cast 0; pay 1..=3; settle",
+            "pt 4=4/4; pt 5=1/4; life 0=44",
+        ),
+        (
             "explore shows the nonland until the choice and completes once",
             &[
                 record!("52714c3c-6821-44dd-88ba-813554df9914"),
@@ -161,7 +181,7 @@ fn populate_copies_token_values_and_double_faced_transform_and_rejects_forgeries
     );
     exec(
         &mut g,
-        "play 1 pay=6; chk tok 0=0; cast 0; pay 7..=10; choice; chk reason=ResolveObjectChoice; chk offer_objs=T0; recover; pickc T0; settle_stack; chk tok 0=2",
+        "play 1 pay=6; chk tok 0=0; cast 0; pay 7..=10; recover; settle_stack; chk tok 0=2",
     );
     exec(
         &mut g,
@@ -210,10 +230,7 @@ fn populate_copies_token_values_and_double_faced_transform_and_rejects_forgeries
         faces(&g, 0),
         (CardFace::Front, front.clone(), front.clone(), back.clone())
     );
-    exec(
-        &mut g,
-        "cast 2; pay 7; choice; chk offer_count=1; pickc T0; settle_stack; chk tok 0=2",
-    );
+    exec(&mut g, "cast 2; pay 7; settle_stack; chk tok 0=2");
     assert_eq!(faces(&g, 1).0, CardFace::Front);
     exec(&mut g, "act T0; pay 8..=13; settle_stack");
     assert_eq!(

@@ -654,7 +654,18 @@ pub(crate) fn lower_static(
         S::ActivationTiming(_) => return Err(gap("activation-timing")),
         S::TargetingAsThough(_) => return Err(gap("targeting-as-though")),
         S::ManaSpending(_) => return Err(gap("mana-spending")),
-        S::PlayRevealed(_) => return Err(gap("play-revealed")),
+        S::PlayRevealed(x) => {
+            if x.what == ast::StaticEffectPlayRevealedWhat::Hand {
+                return Err(gap("play-revealed:hand"));
+            }
+            if !matches!(
+                *x.who,
+                ast::PlayerRef::You(_) | ast::PlayerRef::EachPlayer(_)
+            ) {
+                return Err(gap("play-revealed:player"));
+            }
+            library_top_look(player(&x.who)?, kir::LookAudience::AllPlayers)
+        }
         S::RevealFirstDraw(_) => return Err(gap("reveal-first-draw")),
         // CR 903.3a, 113.6n: "[This card] can be your commander" modifies
         // deck construction and functions only before the game begins, so it
@@ -729,23 +740,30 @@ pub(crate) fn lower_static(
                 (Some(clause), Some(ast::SentenceConditionKind::If))
                     if x.multiplier.is_none() && matches!(&*x.count, ast::Amount::Fixed(_)) =>
                 {
-                    let (test, negate) = match clause {
-                        ast::Condition::Not(not) => (not.of.as_ref(), true),
-                        _ => (clause, false),
-                    };
-                    if !matches!(test, ast::Condition::WasCast(cast) if crate::compose::condition::own_hand_cast(cast))
+                    // CR 702.33d, 702.138c: "escapes with" / "if it was kicked, it enters with".
+                    if let Some((what, query)) = crate::compose::turn_facts::paid_cost_read(clause)
+                        && what.is_none_or(crate::references::names_source)
                     {
-                        return Err(gap("enters-with-counters:condition"));
-                    }
-                    let cast = kir::HistoryQuery::own_cast_from(HistoryZone::OwnHand)
-                        .compare(kir::Cmp::AtLeast, 1.into());
-                    Some(if negate {
-                        Cond::Not {
-                            condition: Box::new(cast),
-                        }
+                        Some(query.compare(kir::Cmp::AtLeast, 1.into()))
                     } else {
-                        cast
-                    })
+                        let (test, negate) = match clause {
+                            ast::Condition::Not(not) => (not.of.as_ref(), true),
+                            _ => (clause, false),
+                        };
+                        if !matches!(test, ast::Condition::WasCast(cast) if crate::compose::condition::own_hand_cast(cast))
+                        {
+                            return Err(gap("enters-with-counters:condition"));
+                        }
+                        let cast = kir::HistoryQuery::own_cast_from(HistoryZone::OwnHand)
+                            .compare(kir::Cmp::AtLeast, 1.into());
+                        Some(if negate {
+                            Cond::Not {
+                                condition: Box::new(cast),
+                            }
+                        } else {
+                            cast
+                        })
+                    }
                 }
                 _ => return Err(gap("enters-with-counters:condition")),
             };
@@ -914,6 +932,7 @@ fn entry_choice(effects: &[ast::Sentence]) -> Option<kir::EntryChoiceSpec> {
                 duration: None,
                 per_permanent_type: None,
                 secret: None,
+                r#for: None,
             } = value.as_ref()
             else {
                 return None;
@@ -2759,13 +2778,18 @@ fn look_permission(permission: &ast::LookPermission) -> Result<StaticAbility, Fa
     {
         return Err(gap("look-permission:library-top"));
     }
-    Ok(rule(
-        FunctioningZone::Battlefield,
-        StaticRule::LookPermission {
-            player: PlayerExpr::static_controller(),
-        },
-        None,
+    Ok(library_top_look(
+        PlayerExpr::static_controller(),
+        kir::LookAudience::Holder,
     ))
+}
+
+fn library_top_look(player: PlayerExpr, audience: kir::LookAudience) -> StaticAbility {
+    rule(
+        FunctioningZone::Battlefield,
+        StaticRule::LookPermission { player, audience },
+        None,
+    )
 }
 
 fn cast_permission(permission: &ast::CardPlayInstruction) -> Result<StaticAbility, Failure> {
@@ -2987,6 +3011,8 @@ fn activation_cost(
         Some(ast::Amount::Fixed(n)) if n.value == 1 => true,
         Some(_) => return Err(gap("cost-modification:qualifier")),
     };
+    // Only a reduction may wait on chosen targets, so a quoted activation
+    // total never understates a target-dependent increase.
     let SpellCostChange::Reduce { mana, .. } = cost_change(&x.change)? else {
         return Err(gap("cost-modification:activation:increase"));
     };

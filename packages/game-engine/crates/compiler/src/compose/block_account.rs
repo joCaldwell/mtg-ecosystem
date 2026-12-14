@@ -133,6 +133,7 @@ use crate::resolution::{
 };
 use crate::rules::{each_other_player, listed_player_group};
 
+mod copy_retarget;
 mod discourse;
 mod groups;
 use groups::{SpellMention, spell_mentions};
@@ -211,9 +212,10 @@ fn face_account(
     if !face.ok || face.lines.iter().any(|line| !line.ok) {
         return Ok(Err(no("face:unparsed")));
     }
-    let Some(typed) = typed else {
+    let Some(mut typed) = typed else {
         return Ok(Err(no("face:abilities")));
     };
+    copy_retarget::join_copy_retargets(&mut typed);
     kept_unit_rule(&typed)?;
     if typed.len() != face.lines.len() {
         return Ok(Err(no("face:line-count")));
@@ -221,11 +223,14 @@ fn face_account(
     let permanent = permanent(&source.type_line);
     let entry_choices = entry_choices(&typed);
     let cost_object = cost_object(&typed);
-    // CR 107.3a: X is announced for the mana cost or a required "pay X life".
+    // CR 107.3a: X is announced for the mana cost, a required "pay X
+    // life" or a required "X [objects]" term.
     let x_cost = source.mana_cost.contains("{X}")
         || typed.iter().any(|ability| {
             matches!(ability, ast::Ability::AdditionalCost(cost)
-                if cost.optional.is_none() && cost.costs.iter().any(crate::rules::pays_x_life))
+            if cost.optional.is_none() && cost.costs.iter().any(|cost| {
+                crate::rules::pays_x_life(cost) || super::costs::counts_x(cost)
+            }))
         });
     let linked_reads: Vec<_> = (0..typed.len())
         .map(|block| linked_exile::read_operands(&typed, block))
@@ -666,6 +671,24 @@ fn created_token(sentence: &ast::Sentence) -> Option<usize> {
     one_step(sentence, |step| matches!(step, ast::Effect::CreateToken(_)))
 }
 
+/// CR 707.10c: a trailing retarget sentence continues the copy, even
+/// when that instruction ends the body of a delayed trigger.
+fn optional_retarget(mut sentence: &ast::Sentence) -> bool {
+    while let [ast::Effect::CreateDelayedTrigger(delayed)] = sentence.steps.as_slice() {
+        let Some(last) = delayed.effects.last() else {
+            return false;
+        };
+        sentence = last;
+    }
+    one_step(sentence, |step| {
+        matches!(step, ast::Effect::CopyStackObject(copy)
+        if copy.retarget.as_ref().is_some_and(|choice| {
+            choice.optional.is_some() && matches!(choice.who.as_ref(), ast::PlayerRef::You(_))
+        }))
+    })
+    .is_some()
+}
+
 fn one_step(sentence: &ast::Sentence, predicate: impl Fn(&ast::Effect) -> bool) -> Option<usize> {
     let mut matching = sentence
         .steps
@@ -946,7 +969,10 @@ fn admitted_node(tree: &Tree<'_>, path: &str, node: &ast::AbilityNode<'_>) -> Pr
         N::Ability(ability) if !admitted_ability(ability) => return Err(tag("kind")),
         N::Effect(effect) => {
             instruction_position(tree, path)?;
-            if !admitted_effect(effect) && !hand_choice(tree, path, effect) {
+            if !admitted_effect(effect)
+                && !hand_choice(tree, path, effect)
+                && !kept_choice(tree, path, effect)
+            {
                 return Err(match effect {
                     // A secret choice is hidden until revealed; the public
                     // choice never stands in for it.
@@ -1055,7 +1081,9 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
     match effect {
         E::Variant76(e) => matches!(
             e.effect,
-            ast::EffectVariant76Effect::Support | ast::EffectVariant76Effect::Monstrosity
+            ast::EffectVariant76Effect::Support
+                | ast::EffectVariant76Effect::Monstrosity
+                | ast::EffectVariant76Effect::Bolster
         ),
         E::Variant25(change) => matches!(change.effect, ast::EffectVariant25Effect::Transform),
         E::CreateReplacement(replacement) => crate::rules::move_exile(replacement).is_ok(),
@@ -1187,6 +1215,66 @@ fn hand_choice(tree: &Tree<'_>, path: &str, effect: &ast::Effect) -> bool {
     })
 }
 
+/// CR 101.4, 608.2c: a public choice of a kept set for each player (or by
+/// you, `for` each player) that the next step, or the first step of the
+/// next sentence, reads as "sacrifice the rest" (`rules::verbs::choose_object::keep`).
+fn kept_choice(tree: &Tree<'_>, path: &str, effect: &ast::Effect) -> bool {
+    let ast::Effect::ChooseObject(choice) = effect else {
+        return false;
+    };
+    if choice.secret.is_some()
+        || (matches!(choice.who.as_ref(), ast::PlayerRef::You(_)) && choice.r#for.is_none())
+    {
+        return false;
+    }
+    let Some((sentence, step)) = path.rsplit_once("/steps/") else {
+        return false;
+    };
+    let Ok(step) = step.parse::<usize>() else {
+        return false;
+    };
+    let next_sentence = sentence.rsplit_once('/').and_then(|(list, index)| {
+        Some(format!(
+            "{list}/{}/steps/0",
+            index.parse::<usize>().ok()? + 1
+        ))
+    });
+    let next_step = format!("{sentence}/steps/{}", step + 1);
+    let reader = if tree.nodes.contains_key(&next_step) {
+        next_step
+    } else {
+        let Some(next_sentence) = next_sentence else {
+            return false;
+        };
+        next_sentence
+    };
+    tree.nodes.get(&reader).is_some_and(|nodes| {
+        nodes.iter().any(|node| {
+            matches!(node, ast::AbilityNode::Effect(ast::Effect::Sacrifice(sacrifice))
+                if matches!(sacrifice.what.as_ref(), ast::ObjectRef::Rest(_)))
+        })
+    })
+}
+
+/// The kept-set choice ([`kept_choice`]) whose "rest" the step `step`
+/// sacrifices: the step before it, or the last step of the sentence before.
+fn kept_choice_of(paths: &AbilityPaths<'_>, step: &str) -> Option<String> {
+    let choice = match previous_step(step) {
+        Some(previous) => previous,
+        None => {
+            let (sentence, _) = step.rsplit_once("/steps/")?;
+            let prior = prior_sentence(sentence)?;
+            if paths.effect(&format!("{prior}/steps/1")).is_some() {
+                return None;
+            }
+            format!("{prior}/steps/0")
+        }
+    };
+    matches!(paths.effect(&choice), Some(ast::Effect::ChooseObject(c))
+        if !matches!(c.who.as_ref(), ast::PlayerRef::You(_)) || c.r#for.is_some())
+    .then_some(choice)
+}
+
 /// The instruction list and (sentence, step) position of a step path.
 fn step_position(path: &str) -> Option<(&str, (u32, u32))> {
     let (list, rest) = path.rsplit_once("/effects/")?;
@@ -1221,6 +1309,7 @@ fn admitted_static(effect: &ast::StaticEffect) -> bool {
             | S::Group(_)
             | S::Modify(_)
             | S::LookPermission(_)
+            | S::PlayRevealed(_)
             | S::PlayPermission(_)
             | S::PlayerAbilities(_)
             | S::PlayerCombatRule(_)
@@ -1295,6 +1384,9 @@ fn admitted_trigger(trigger: &ast::Trigger) -> bool {
 
 fn admitted_condition(condition: &ast::Condition) -> bool {
     use ast::Condition as C;
+    if super::turn_facts::paid_cost_read(condition).is_some() {
+        return true;
+    }
     matches!(
         condition,
         C::Attacked(_)
@@ -1700,6 +1792,8 @@ struct Walker<'a> {
     kind: &'a str,
     /// The trigger, whose discriminant is the role of its event object.
     trigger: Option<&'a ast::Trigger>,
+    /// False in a quoted grant or a reflexive trigger's own scope.
+    printed_block: bool,
     /// The trigger matches one or more objects at once.
     grouped: bool,
     /// CR 608.2c: each accounted node's printed start (`None` when the
@@ -2234,11 +2328,14 @@ fn refs(
     };
     let x_announced = match kind {
         "spell" | "additional-cost" => x_cost,
-        "activated" => evidence.x_symbols.iter().any(|carrier| {
-            carrier
-                .strip_prefix("/costs/")
-                .is_some_and(|cost| cost.parse::<usize>().is_ok())
-        }),
+        "activated" => {
+            evidence.x_symbols.iter().any(|carrier| {
+                carrier
+                    .strip_prefix("/costs/")
+                    .is_some_and(|cost| cost.parse::<usize>().is_ok())
+            }) || matches!(typed, ast::Ability::Activated(block)
+                if block.costs.iter().any(super::costs::counts_x))
+        }
         "static" => permanent && x_cost && static_effect.is_some_and(enters_replacement),
         "triggered" => match trigger {
             Some(ast::Trigger::Enters(_)) => self_event && x_cost && permanent,
@@ -2296,6 +2393,7 @@ fn refs(
         tree,
         kind,
         trigger,
+        printed_block: printed,
         grouped: trigger.is_some_and(ast::Trigger::grouped),
         starts,
         player_rows: match typed {
@@ -2871,6 +2969,7 @@ impl<'a> Walker<'a> {
                 return Err(no("scope:nested-ability"));
             }
             let mut body = self.clone();
+            body.printed_block = false;
             body.slots.clear();
             body.player_rows.clear();
             body.player_anaphors.clear();
@@ -3376,14 +3475,36 @@ impl<'a> Walker<'a> {
         }
     }
 
+    /// The object named directly by this trigger, outside any nested event.
+    fn trigger_subject_role(&self) -> Option<EventObjectRole> {
+        Self::subject_role(&self.event_objects)
+    }
+
+    fn subject_role(mentions: &[(String, EventObjectRole)]) -> Option<EventObjectRole> {
+        mentions
+            .iter()
+            .find(|(path, _)| path == "/trigger/what")
+            .map(|(_, role)| *role)
+    }
+
+    /// CR 603.7: the innermost delayed event shadows the printed trigger.
+    fn cast_subject(&self, path: &str) -> bool {
+        let delayed;
+        let (trigger, mentions) = if let Some((_, body)) = self.delayed_body(path) {
+            delayed = trigger_object_mentions(&body.trigger, "/trigger");
+            (Some(body.trigger.as_ref()), &delayed)
+        } else {
+            (self.trigger, &self.event_objects)
+        };
+        matches!(trigger, Some(ast::Trigger::Cast(_)))
+            && Self::subject_role(mentions) == Some(EventObjectRole::CastSpell)
+    }
+
     fn source_event_role(&self) -> Option<EventObjectRole> {
         if !self.source_event {
             return None;
         }
-        self.event_objects
-            .iter()
-            .find(|(path, _)| path == "/trigger/what")
-            .map(|(_, role)| *role)
+        self.trigger_subject_role()
     }
 
     fn is_event_source(&self, event: &ResolvedRefEventObject) -> bool {
@@ -3671,19 +3792,13 @@ impl<'a> Walker<'a> {
                         self.refer(path.to_owned(), source());
                     }
                 }
-                // CR 601.2i, 707.10: the explicit cast-event operand of
-                // "copy it" names this spell's stack invocation. Permanent
-                // spells have separate copy resolution rules (CR 707.10f).
+                // CR 601.2i, 603.7, 707.10f: the cast event names the spell
+                // on the stack, including a permanent spell. A delayed
+                // trigger's body has its own event.
                 Reference::Object(ObjectRef::TriggerEventObject(object))
-                    if !self.permanent
-                        && object.event == ast::ObjectRefTriggerEventObjectEvent::Cast
-                        && matches!(self.trigger, Some(ast::Trigger::Cast(_)))
-                        && self.source_event_role() == Some(EventObjectRole::CastSpell)
-                        && matches!(
-                            path.strip_suffix("/what")
-                                .and_then(|step| self.paths.effect(step)),
-                            Some(ast::Effect::CopyStackObject(_))
-                        ) =>
+                    if object.event == ast::ObjectRefTriggerEventObjectEvent::Cast
+                        && self.printed_block
+                        && self.cast_subject(path) =>
                 {
                     self.refer(path.to_owned(), event_object(EventObjectRole::CastSpell));
                 }
@@ -3838,6 +3953,13 @@ impl<'a> Walker<'a> {
                     names_source = matches!(named, ResolvedRef::Source(_))
                         || matches!(&named, ResolvedRef::EventObject(event) if self.is_event_source(event));
                     self.refer(path.to_owned(), named);
+                }
+                // CR 101.4, 608.2c: "the rest" ("all other [pool]") of a
+                // kept set chosen for each player.
+                Reference::Object(ObjectRef::Rest(_))
+                    if let Some(choice) = step_of(path).and_then(|step| kept_choice_of(self.paths, step)) =>
+                {
+                    self.refer(path.to_owned(), step_result(choice, StepResultRole::Remainder));
                 }
                 // CR 608.2c: "the rest" are the objects of the one group a
                 // selection was drawn from that the selection left, as the
@@ -4019,6 +4141,16 @@ impl<'a> Walker<'a> {
                         step_result(&exile, StepResultRole::Objects),
                     );
                 }
+                Reference::Object(ObjectRef::Related(related))
+                    if matches!(related.relation.as_ref(), ast::ObjectRelation::EventResult(event)
+                            if event.event == ast::ObjectRelationEventResultEvent::Mill
+                                && event.period.is_none() && event.who.is_none()) =>
+                {
+                    let mill = self.earlier_step(path, "ref:related", |effect| {
+                        matches!(effect, ast::Effect::Mill(_))
+                    })?;
+                    self.refer(path.to_owned(), step_result(&mill, StepResultRole::Objects));
+                }
                 _ => return Err(Decline(format!("ref:{}", printed_ref.unwrap_or("object")))),
             }
         } else if printed_ref == Some("affected-object")
@@ -4131,6 +4263,15 @@ impl<'a> Walker<'a> {
                 }
                 // CR 608.2c: resolved once every mention is recorded.
                 P::They(_) => self.player_anaphor(path, Pronoun::Personal),
+                // CR 608.2c: "that player" in the pool of a choice `for`
+                // each player is the member it is made for.
+                P::ThatPlayer(_)
+                    if let Some(step) = step_of(path)
+                        && matches!(self.paths.effect(step),
+                            Some(ast::Effect::ChooseObject(choice)) if choice.r#for.is_some()) =>
+                {
+                    self.refer(path.to_owned(), bound_var(&format!("{step}/for")));
+                }
                 P::ThatPlayer(_) | P::ThePlayer(_) => {
                     self.player_anaphor(path, Pronoun::Demonstrative);
                 }
@@ -4613,18 +4754,21 @@ impl<'a> Walker<'a> {
 }
 
 /// The one self-replacement step of a sentence's effect.
-fn self_replacement(sentence: &ast::Sentence) -> Option<String> {
+fn self_replacement(sentence: &ast::Sentence) -> Option<(String, &ast::EffectSelfReplacement)> {
     let mut paths = sentence
         .steps
         .iter()
         .enumerate()
         .filter_map(|(j, step)| match step {
-            ast::Effect::SelfReplacement(_) => Some(format!("steps/{j}")),
+            ast::Effect::SelfReplacement(rider) => Some((format!("steps/{j}"), &**rider)),
             ast::Effect::CreateReflexiveTrigger(trigger)
                 if let [body] = trigger.effects.as_slice() =>
             {
                 let k = one_step(body, |step| matches!(step, ast::Effect::SelfReplacement(_)))?;
-                Some(format!("steps/{j}/effects/0/steps/{k}"))
+                let ast::Effect::SelfReplacement(rider) = &body.steps[k] else {
+                    return None;
+                };
+                Some((format!("steps/{j}/effects/0/steps/{k}"), &**rider))
             }
             _ => None,
         });
@@ -4920,16 +5064,7 @@ fn spans(
                         "You may choose new targets for the copy."
                             | "You may choose new targets for the copies."
                             | "You may choose a new target for the copy."
-                    ) && effects.get(kept_len - 1).is_some_and(|before| {
-                        one_step(before, |step| {
-                            matches!(step, ast::Effect::CopyStackObject(copy)
-                            if copy.retarget.as_ref().is_some_and(|choice| {
-                                choice.optional.is_some()
-                                    && matches!(choice.who.as_ref(), ast::PlayerRef::You(_))
-                            }))
-                        })
-                        .is_some()
-                    })
+                    ) && effects.get(kept_len - 1).is_some_and(optional_retarget)
                 }) {
                     // CR 707.10c: a printed retarget sentence can continue
                     // the preceding instruction's copy.
@@ -4974,7 +5109,7 @@ fn spans(
                     .len()
                     .checked_sub(1)
                     .filter(|_| sentence.contains(" instead"))
-                    .and_then(|i| self_replacement(effects.get(i)?))
+                    .and_then(|i| Some(self_replacement(effects.get(i)?)?.0))
                 {
                     // CR 614.1a, 614.6: "... instead" completes the
                     // self-replacement step of the sentence before it.
@@ -5107,6 +5242,23 @@ fn spans(
             );
             base += line.len() + 1;
         }
+    } else if let [line] = options.as_slice()
+        && let Some(effects) = fields.block.effects
+        && let Some(i) = effects.len().checked_sub(1)
+        && let Some((step, rider)) = self_replacement(&effects[i])
+        && let Some(label) = rider.ability_word.as_deref()
+        && let Some(rest) = line.strip_prefix(&format!("{label} — "))
+        && rest.contains(" instead")
+    {
+        // CR 207.2c, 614.1a: one "<ability word> — ... instead" line prints
+        // the self-replacement of the block's last sentence, the label its
+        // `abilityWord`.
+        let base = header.len() + 1;
+        add(
+            base,
+            base + line.trim_end().len(),
+            Owner::Fields(vec![format!("/effects/{i}/{step}")]),
+        );
     } else if !options.is_empty() {
         if options
             .iter()

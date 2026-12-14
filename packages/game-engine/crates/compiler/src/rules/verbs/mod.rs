@@ -1500,7 +1500,7 @@ pub(crate) fn append_spell_effects(
                 continue;
             }
             // CR 608.2c-d, 706.2: a resolution choice ("choose a <type>", a
-            // roll without a table, a random pick) and the one step that
+            // roll without a table, a random pick, a kept set) and the one step that
             // reads what it binds. Every other chosen value rejects in the
             // step table.
             let choice = match s {
@@ -1571,6 +1571,18 @@ pub(crate) fn append_spell_effects(
                             domain,
                             crate::operands::Chosen::Pool(pool),
                         ))
+                    }
+                    // CR 101.4: a kept set chosen for each player, read by
+                    // "sacrifice the rest".
+                    ast::Effect::ChooseObject(_) => {
+                        choose_object::keep(&mut cx, s)?.map(|(chooser, domain, pool)| {
+                            (
+                                "choose-object",
+                                chooser,
+                                domain,
+                                crate::operands::Chosen::Pool(pool),
+                            )
+                        })
                     }
                     _ => None,
                 },
@@ -1947,6 +1959,10 @@ fn lower_action(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Fai
         E::Variant76(e) if e.effect == ast::EffectVariant76Effect::Support => {
             reads_only(s, &["amount"])?;
             keyword_actions::support(cx, &e.amount)
+        }
+        E::Variant76(e) if e.effect == ast::EffectVariant76Effect::Bolster => {
+            reads_only(s, &["amount"])?;
+            keyword_actions::bolster(cx, &e.amount)
         }
         E::Variant52(e) => {
             reads_only(s, &["action", "who", "times"])?;

@@ -10,13 +10,18 @@
      corner is the bar's less the inset, so the two stay concentric. */
   --game-bar-radius: .875rem;
   --game-bar-inset: 6px;
+  position: relative;
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  justify-content: center;
-  gap: 8px 12px;
+  justify-content: safe center;
   min-block-size: 2.75rem;
 }
+/* The content's frame (useBarFlow): the box hugs it, and while the box
+   resizes the frame keeps its new size, centred, so nothing reflows. */
+.flow { flex: 0 1 auto; min-inline-size: 0; }
+.row > .flow { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px 12px; }
+.row[data-flowing], .bar[data-flowing] { justify-content: unsafe center; overflow: visible; }
+[data-flowing] > .flow { flex-shrink: 0; }
 .action {
   display: inline-flex;
   align-items: center;
@@ -132,7 +137,7 @@
 .find input::-webkit-search-cancel-button { display: none; }
 .find small { font-size: inherit; font-variant-numeric: tabular-nums; }
 /* A thin rule after a note or group, before the buttons. */
-.row > .divided::after {
+.row > .flow > .divided::after {
   content: "";
   inline-size: 1px;
   block-size: 1.625rem;
@@ -170,8 +175,7 @@
   background: repeating-linear-gradient(45deg, #4a3826 0 2px, #2a2016 2px 4px);
 }
 
-/* A mark inside a button, such as its place in an order: the room stays
-   when it is empty, so the button never changes width. */
+/* A mark inside a button, such as its place in an order. */
 .badge {
   display: inline-grid;
   place-items: center;
@@ -183,21 +187,13 @@
   color: #0d140a;
   font: 700 .6875rem/1.2 var(--game-sans); font-variant-numeric: tabular-nums;
 }
-.badge[data-empty] { background: none; box-shadow: inset 0 0 0 1px rgb(255 255 255 / .14); }
 
-/* The decision bar (TableDecisionBar): L · C · R. The widths measured when
-   the decision opens are floors, so nothing moves while it is open, and
-   content the measure missed widens its zone rather than being cut or
-   drawn over a neighbour. A prompt wider than L wraps to a second line. */
+/* The decision bar (TableDecisionBar): L · C · R in a frame the bar hugs.
+   A prompt wider than the room L is left wraps, and the bar grows upward. */
 .bar {
-  position: relative;
   box-sizing: border-box;
-  display: grid;
-  grid-template-columns: var(--game-bar-l) minmax(var(--game-bar-c), max-content) minmax(var(--game-bar-r), max-content);
-  column-gap: 12px;
-  align-items: center;
+  align-items: flex-end;
   inline-size: max-content;
-  min-inline-size: min(var(--game-bar-w), 100%);
   max-inline-size: 100%;
   min-block-size: 3.25rem;
   padding: var(--game-bar-inset) var(--game-bar-inset) var(--game-bar-inset) 14px;
@@ -206,7 +202,7 @@
   box-shadow: inset 0 0 0 1px rgb(255 255 255 / .07), 0 4px 14px rgb(0 0 0 / .45);
   color: var(--game-text);
 }
-/* Too narrow for L beside C and R: L spans a row above them. */
+.bar > .flow { display: grid; grid-template-columns: minmax(0, max-content) max-content max-content; column-gap: 12px; align-items: center; }
 /* With the void behind it (TableVoid) a bar has no plate of its own, and
    its buttons' radius (the radius less the inset) follows the void's caps.
    Tripled to beat a host's own plate, such as the payment strip's. */
@@ -219,19 +215,17 @@
 }
 /* One line fills the band (3.5rem); the rim, not the box, is its edge. */
 .bar[data-void][data-void] { min-block-size: 3.5rem; padding-block: .5rem; }
-.bar[data-stacked] {
-  grid-template-columns: minmax(0, 1fr) minmax(var(--game-bar-r), max-content);
-  row-gap: 6px;
-  inline-size: var(--game-bar-w);
-  padding-block-start: 8px;
-}
-.bar[data-stacked] > .zl { grid-column: 1 / -1; }
-.bar[data-stacked] > .zc { padding-inline-start: 0; box-shadow: none; }
-.bar[data-stacked="3"] { grid-template-columns: minmax(0, 1fr); }
-.bar[data-stacked="3"] > .zc[data-empty] { display: none; }
-.bar[data-stacked="3"] > .zr { flex-wrap: wrap; row-gap: 6px; }
+/* Too narrow for L beside C and R: L spans a row above them. */
+.bar[data-stacked] { inline-size: var(--game-bar-w); padding-block-start: 8px; }
+.bar[data-stacked] > .flow { flex: 1 1 auto; grid-template-columns: minmax(0, 1fr) max-content; row-gap: 6px; }
+.bar[data-stacked] > .flow > .zl { grid-column: 1 / -1; }
+.bar[data-stacked] > .flow > .zc { padding-inline-start: 0; box-shadow: none; }
+.bar[data-stacked="3"] > .flow { grid-template-columns: minmax(0, 1fr); }
+.bar[data-stacked="3"] > .flow > .zc[data-empty] { display: none; }
+.bar[data-stacked="3"] > .flow > .zr { flex-wrap: wrap; row-gap: 6px; }
 /* Measuring: every zone at its natural width, never painted. */
-.bar[data-probe] { inline-size: max-content; min-inline-size: max-content; max-inline-size: none; grid-template-columns: max-content max-content max-content; visibility: hidden; }
+.bar[data-probe] { inline-size: max-content; max-inline-size: none; visibility: hidden; }
+.bar[data-probe] > .flow { flex: none; grid-template-columns: max-content max-content max-content; }
 .bar[data-probe] :is(.name, .prompt) { overflow: visible; white-space: nowrap; }
 /* L: the name (only a long card name shortens) and the progress at its
    own width, the prompt under them. */
@@ -246,15 +240,18 @@
 .zr { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
 .zc > *, .zr > * { flex: none; }
 /* A prompt that wraps grows the bar upward; C and R stay on its bottom line. */
-.bar:not([data-stacked]) > :is(.zc, .zr) { align-self: end; }
+.bar:not([data-stacked]) > .flow > :is(.zc, .zr) { align-self: end; }
 .toggleProbe { position: absolute; inset-block-start: 0; inset-inline-start: 0; }
-/* Options too wide for the bar: one tray above it at its width, over the
+/* Options too wide for the bar: one tray above it at its width at open, over the
    table (it never moves a card), even a raised hovered or focused hand card.
    Long lists scroll inside it. */
 .tray {
   position: absolute;
   inset-block-end: calc(100% + .5rem);
-  inset-inline: 0;
+  inset-inline-start: 50%;
+  inline-size: var(--game-bar-w, 100%);
+  box-sizing: border-box;
+  translate: -50% 0;
   z-index: 9;
   display: flex;
   flex-wrap: wrap;

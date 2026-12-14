@@ -133,7 +133,8 @@ fn mana_flare_and_multiplicative_replacements() {
             (
                 PlayerId(0),
                 &Reason::ManaColor {
-                    source: Some(flare)
+                    source: Some(flare),
+                    amount: Some(Quantity::from(1)),
                 }
             )
         );
@@ -339,6 +340,8 @@ fn mana_events_reverse_bundled_children_through_nested_payment() {
 const LUMBERJACK: &str = record!("383e3fe4-8558-4561-8632-6eadb5d5963c");
 const CRUCIBLE: &str = record!("ecfbebc9-7fc7-474e-8c59-8ede800e082e");
 const AXEBANE: &str = record!("060e0378-e335-4b3d-82aa-ae36639339f6");
+const SANCTUM_WEAVER: &str = record!("acfe7ec0-0606-4d5e-b1fa-25f0c7aeec47");
+const LOTUS_BLOSSOM: &str = record!("32e66ea0-5f35-4df8-8d00-580403c51bb5");
 
 /// CR 106.1a, 605.3b: a combination's count is split among its listed colors.
 #[test]
@@ -357,6 +360,21 @@ fn mana_in_any_combination_splits_as_it_resolves() {
             "any; profile=mana-production; 0B Axebane Guardian*2",
             "mana 0; cols W,W; req",
             "mana 0=W:2",
+        ),
+        (
+            "sanctum weaver adds one chosen color per enchantment",
+            &[SANCTUM_WEAVER, MANA_REFLECTION],
+            "any; profile=mana-production; 0B Sanctum Weaver*2; 0H Mana Reflection; 0B Forest*4",
+            "mana 0; chk reason 2=ManaColor; col G; req; chk mana 0=G:2; play 2 pay=3..=6; mana 1; chk reason -=ManaColor; col G; req",
+            "mana 0=G:6",
+        ),
+        (
+            // CR 608.2h: the sacrificed Blossom's petals are last known.
+            "lotus blossom counts its petals after the sacrifice",
+            &[LOTUS_BLOSSOM],
+            "any; profile=mana-production; 0B Lotus Blossom",
+            "to_choice; chk reason=0:OptionalEffect; opt y; settle; to_main 0; mana 0; recover; col U; req",
+            "zone 0=G0; mana 0=U:1",
         ),
     ]);
 

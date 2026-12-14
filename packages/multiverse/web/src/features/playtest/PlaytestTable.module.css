@@ -13,7 +13,7 @@
 .emptyMat { flex: 1; display: grid; place-items: center; }
 /* The table takes every pixel under the bar. */
 .area {
-  /* Leave the tray's footprint clear even if it's closed mid-throw. */
+  /* Coins leave the tray's footprint clear even if it's closed mid-throw. */
   --game-throw-inset: min(21rem, 43%);
   flex: 1;
   min-height: 0;
@@ -33,10 +33,3 @@
   color: var(--muted);
   font-size: var(--text-sm);
 }
-/* A scry's bar: a button keeps its longer label's room, and the zones one
-   size for every count, so the rim holds still from open to exit. */
-.labels { display: inline-grid; justify-items: center; }
-.labels > * { grid-area: 1 / 1; }
-.labels > [aria-hidden] { visibility: hidden; }
-.stageBar [data-zone="l"] { min-inline-size: 12rem; }
-.stageBar [data-zone="r"] { min-inline-size: 21rem; justify-content: flex-end; }

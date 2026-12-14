@@ -1,9 +1,36 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent as KeyEvent, type PointerEvent } from 'react';
-import type { LibraryPlacement, LibraryRow } from './LibraryView.tsx';
+import { FLOW_EASE, FLOW_MS } from './bar-flow.ts';
 import { PlayFaceView } from './PlayCard.tsx';
 import { usePlay } from './play-context.ts';
 import type { PlayCard } from './play-model.ts';
+import { TableBarIcon } from './TableBar.tsx';
+import { TableMenu, useTableMenu } from './TableMenu.tsx';
 import styles from './CenterStage.module.css';
+
+/** A labelled destination on the stage. Ordered rows number their cards
+ * and name their first ("Next draw"); `max` caps how many cards it takes:
+ * the decision's own count, never a rule. */
+export interface LibraryRow {
+  readonly id: string;
+  readonly label: string;
+  /** The pick's word: "Bottom", "Top". */
+  readonly short: string;
+  /** Its move key, lower case. */
+  readonly key: string;
+  readonly ordered: boolean;
+  readonly first?: string | undefined;
+  readonly last?: string | undefined;
+  readonly max?: number | undefined;
+  /** A lone card's move into this row, as a bar action: "Put on bottom". */
+  readonly put?: string | undefined;
+}
+/** Each row's cards, in order. */
+export type LibraryPlacement = Readonly<Record<string, readonly string[]>>;
+
+/** A slide cut short starts its next one already moving, so it never pauses. */
+const CARRY_EASE = 'cubic-bezier(.3,.6,0,1)';
+/** Cards slide unless the reader asked for less motion. */
+const moves = (el: HTMLElement) => typeof el.animate === 'function' && !el.ownerDocument.defaultView?.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
 /** Px a press travels before it drags rather than inspects. */
 const DRAG_FROM = 5;
@@ -21,27 +48,47 @@ interface Drag {
   readonly moved?: { readonly slots: readonly number[]; readonly dx: number; readonly dy: number };
 }
 
+/** Cards to choose among, up to `max`; at most one swaps the choice. */
+export interface StageChoose {
+  readonly ids: readonly string[];
+  readonly max: number;
+  readonly chosen: readonly string[];
+  readonly onChoose: (chosen: readonly string[]) => void;
+}
+
+const NO_ROWS: readonly LibraryRow[] = [];
+const NOWHERE: LibraryPlacement = {};
+/** Rows past this many pick from a menu, not a row of buttons. */
+const PICK_BUTTONS = 3;
+
 /** A decision's cards centred over the table (PlayTable's `stage`), in
  * the rows the host gives (the decision's own destinations, counts and
- * order). One card shows large with its source; several show each with
- * its place ("Next draw", "Bottom 2") and a pick of row. A card in an
- * ordered row reorders within it by drag or, focused, by ←/→, and a
- * row's key moves it there; each move is announced. A click inspects the
- * card in the table's preview. It holds no rules and sends nothing: the
- * host answers from the placement. */
-export function CenterStage({ title, source, card, rows, placement, onChange, busy }: {
+ * order), or, with `choose`, each with a Choose toggle. One card shows
+ * large with its source, moved from the bar when every row has a `put`;
+ * otherwise each card shows its place ("Next draw", "Bottom 2") and a
+ * pick of row. A card in an ordered row reorders within
+ * it by drag or, focused, by ←/→, and a row's key moves it there; each
+ * move is announced. A click inspects the card in the table's preview.
+ * It holds no rules and sends nothing: the host answers from the
+ * placement or the chosen cards. */
+export function CenterStage({ title, source, card, rows = NO_ROWS, placement = NOWHERE, onChange = () => {}, choose, busy }: {
   readonly title: string;
   /** What is asking, such as the trigger's card. */
   readonly source?: string | null | undefined;
   readonly card: (id: string) => PlayCard;
+  readonly busy?: boolean | undefined;
+} & ({
   readonly rows: readonly LibraryRow[];
   readonly placement: LibraryPlacement;
   readonly onChange: (next: LibraryPlacement) => void;
-  readonly busy?: boolean | undefined;
-}) {
+  readonly choose?: undefined;
+} | { readonly choose: StageChoose; readonly rows?: undefined; readonly placement?: undefined; readonly onChange?: undefined })) {
   const play = usePlay();
   const listed = rows.map((row) => [row, placement[row.id] ?? []] as const);
-  const single = listed.reduce((n, [, ids]) => n + ids.length, 0) === 1;
+  const count = choose ? choose.ids.length : listed.reduce((n, [, ids]) => n + ids.length, 0);
+  const single = count === 1;
+  // One card whose every row is a move on the bar: the stage only shows it.
+  const fixed = single && rows.every((row) => !!row.put);
   const box = useRef<HTMLDivElement>(null);
   const [drag, setDrag] = useState<Drag | null>(null);
   const dragRef = useRef(drag);
@@ -51,20 +98,46 @@ export function CenterStage({ title, source, card, rows, placement, onChange, bu
 
   // Opening puts focus on the first card, so the keys work at once.
   useEffect(() => { box.current?.querySelector<HTMLElement>('[data-face]')?.focus({ preventScroll: true }); }, []);
-  // Each card slides from where it was (FLIP), except the one in hand.
-  const was = useRef(new Map<string, number>());
+  // Each card slides from where it was painted (FLIP), a slide under way
+  // included, so a second move never restarts from the first's end; a card
+  // let go slides from where its drag left it. Read during render, as the
+  // cards stood before this commit moves them. Only a change of order moves
+  // them: the stage settling in or resizing does not.
+  const painted = useRef<{ cards: Map<string, DOMRect>; ghost: { id: string; rect: DOMRect } | null } | null>(null);
+  const order = choose ? choose.ids.join() : listed.map(([row, ids]) => `${row.id}:${ids.join()}`).join('|');
+  const ordered = useRef(order);
+  const element = box.current;
+  if (element && moves(element)) {
+    const cards = new Map<string, DOMRect>();
+    for (const item of element.querySelectorAll<HTMLElement>('[data-stage-card]')) cards.set(item.dataset.stageCard!, item.getBoundingClientRect());
+    const held = element.querySelector<HTMLElement>('[data-ghost]');
+    painted.current = { cards, ghost: held ? { id: held.dataset.ghost!, rect: held.getBoundingClientRect() } : null };
+  }
   useLayoutEffect(() => {
     const el = box.current;
     if (!el) return;
-    const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const now = new Map<string, number>();
-    for (const item of el.querySelectorAll<HTMLElement>('[data-stage-card]')) {
-      const id = item.dataset.stageCard!, x = item.offsetLeft, from = was.current.get(id);
-      now.set(id, x);
-      if (from !== undefined && from !== x && !still && dragRef.current?.id !== id && typeof item.animate === 'function')
-        item.animate([{ transform: `translateX(${from - x}px)` }, { transform: 'none' }], { duration: 170, easing: 'ease-out' });
+    const was = painted.current;
+    painted.current = null;
+    const dropped = was?.ghost && !el.querySelector('[data-ghost]') ? was.ghost : null;
+    if (order !== ordered.current || dropped) {
+      ordered.current = order;
+      if (was && moves(el)) for (const item of el.querySelectorAll<HTMLElement>('[data-stage-card]')) {
+        const id = item.dataset.stageCard!;
+        let carried = false;
+        for (const a of item.getAnimations()) if (a.id === 'stage-flow') { carried ||= a.playState === 'running'; a.cancel(); }
+        // Centre to centre: the drag tilts and scales its copy.
+        const face = dropped?.id === id ? item.querySelector('[data-face]')?.getBoundingClientRect() : null;
+        const from = face ? dropped!.rect : was.cards.get(id), to = face ?? item.getBoundingClientRect();
+        if (!from) continue;
+        const dx = from.left + from.width / 2 - (to.left + to.width / 2), dy = from.top + from.height / 2 - (to.top + to.height / 2);
+        if (Math.abs(dx) > .5 || Math.abs(dy) > .5)
+          item.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'none' }], { duration: FLOW_MS, easing: carried ? CARRY_EASE : FLOW_EASE, id: 'stage-flow' });
+      }
     }
-    was.current = now;
+    // A reorder moves the held card's node, which drops its pointer capture:
+    // take it back, or a release off every card never ends the drag.
+    const held = dragRef.current, hand = held && el.querySelector<HTMLElement>(`[data-stage-card="${CSS.escape(held.id)}"] [data-face]`);
+    if (held && hand?.setPointerCapture && !hand.hasPointerCapture(held.pointer)) try { hand.setPointerCapture(held.pointer); } catch { /* the pointer is gone */ }
     const id = refocus.current;
     refocus.current = null;
     if (id) el.querySelector<HTMLElement>(`[data-stage-card="${CSS.escape(id)}"] [data-face]`)?.focus({ preventScroll: true });
@@ -87,8 +160,17 @@ export function CenterStage({ title, source, card, rows, placement, onChange, bu
     announce(next, id);
   }
 
+  function toggle(id: string) {
+    if (!choose || busy) return;
+    const on = choose.chosen.includes(id);
+    const next = on ? choose.chosen.filter((x) => x !== id) : choose.max === 1 ? [id] : choose.chosen.length < choose.max ? [...choose.chosen, id] : null;
+    if (!next) return;
+    choose.onChoose(next);
+    setSaid(`${card(id).face.name}, ${on ? 'not chosen' : 'chosen'}`);
+  }
+
   function key(e: KeyEvent<HTMLElement>, id: string) {
-    if (single || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (fixed || choose || e.ctrlKey || e.metaKey || e.altKey) return;
     const row = rowOf(id), list = placement[row.id]!, at = list.indexOf(id);
     const step = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0;
     const to = rows.find((r) => r.key === e.key.toLowerCase());
@@ -103,7 +185,7 @@ export function CenterStage({ title, source, card, rows, placement, onChange, bu
   const dragged = useRef(false);
   function down(e: PointerEvent<HTMLElement>, id: string) {
     const row = rowOf(id);
-    if (e.button !== 0 || single || busy || drag || !row.ordered || (placement[row.id]?.length ?? 0) < 2) return;
+    if (e.button !== 0 || single || choose || busy || drag || !row.ordered || (placement[row.id]?.length ?? 0) < 2) return;
     dragged.current = false;
     e.currentTarget.setPointerCapture?.(e.pointerId);
     setDrag({ id, row: row.id, pointer: e.pointerId, x: e.clientX, y: e.clientY, box: e.currentTarget.getBoundingClientRect(), start: placement });
@@ -151,36 +233,64 @@ export function CenterStage({ title, source, card, rows, placement, onChange, bu
     return () => removeEventListener('keydown', esc, true);
   }, [moving]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const item = (id: string, row: LibraryRow, index: number, lower: boolean, split: boolean) => {
-    const shown = card(id), ordered = row.ordered && !single;
+  const item = (id: string, row: LibraryRow | null, index: number, lower: boolean, split: boolean) => {
+    const shown = card(id), ordered = !!row?.ordered && !single, picks = row && !fixed && rows.length > 1;
+    const chosen = !!choose?.chosen.includes(id);
     return <div key={id} className={styles.item} data-stage-card={id} data-lower={lower || undefined} data-split={split || undefined}
       data-dragging={drag?.moved && drag.id === id || undefined}>
-      {!single && <span className={styles.place}>{place(row, index)}</span>}
-      <button type="button" className={styles.card} data-face="" aria-label={single ? shown.face.name : `${shown.face.name}, ${place(row, index)}`}
+      {row && !fixed && <span className={styles.place}>{place(row, index)}</span>}
+      <button type="button" className={styles.card} data-face="" data-chosen={chosen || undefined}
+        aria-label={!row || fixed ? shown.face.name : `${shown.face.name}, ${place(row, index)}`}
         aria-roledescription={ordered ? 'reorderable card' : undefined}
-        aria-keyshortcuts={single ? undefined : [...ordered ? ['ArrowLeft', 'ArrowRight'] : [], ...rows.map((r) => r.key.toUpperCase())].join(' ')}
+        aria-keyshortcuts={!row || fixed ? undefined : [...ordered ? ['ArrowLeft', 'ArrowRight'] : [], ...rows.length > 1 ? rows.map((r) => r.key.toUpperCase()) : []].join(' ') || undefined}
         onPointerEnter={(e) => { if (!drag) play.hover(shown, e.currentTarget); }} onPointerLeave={() => play.hover(null, null)}
         onPointerDown={(e) => down(e, id)} onPointerMove={travel} onPointerUp={up} onPointerCancel={cancel}
         onClick={(e) => { if (!dragged.current && !drag?.moved) play.inspect(shown, e.currentTarget); dragged.current = false; }} onKeyDown={(e) => key(e, id)}>
         <PlayFaceView face={shown.face} textOnly={play.settings.textCards || !shown.face.image} priority="high" />
       </button>
-      {!single && <span className={styles.pick} role="group" aria-label={`${shown.face.name}: put on`}>
+      {picks && rows.length > PICK_BUTTONS && <RowMenu name={shown.face.name} row={row} rows={rows.filter((to) => room(to, id))} busy={busy}
+        onPick={(to) => { if (to !== row) put(id, to); }} />}
+      {picks && rows.length <= PICK_BUTTONS && <span className={styles.pick} role="group" aria-label={`${shown.face.name}: put on`}>
         {rows.map((to) => <button key={to.id} type="button" aria-pressed={to === row} disabled={busy || !room(to, id)}
           onClick={() => { if (to !== row) put(id, to); }}>{to.short}</button>)}
+      </span>}
+      {choose && <span className={styles.pick}>
+        <button type="button" aria-pressed={chosen} aria-label={`Choose ${shown.face.name}`}
+          disabled={busy || (!chosen && choose.max !== 1 && choose.chosen.length >= choose.max)} onClick={() => toggle(id)}>Choose</button>
       </span>}
     </div>;
   };
 
   const ghost = drag?.moved ? { face: card(drag.id).face, at: drag.moved } : null;
-  return <div ref={box} className={styles.stage} data-single={single || undefined} aria-busy={busy || undefined}>
+  return <div ref={box} className={styles.stage} data-single={single || undefined} aria-busy={busy || undefined}
+    style={{ '--game-stage-n': count } as CSSProperties}>
     <h2 className={styles.title}><b>{title}</b>{source && <span>{source}</span>}</h2>
     <div className={styles.row} role="group" aria-label={title}>
-      {listed.flatMap(([row, ids], r) => ids.map((id, i) => item(id, row, i, r > 0, r > 0 && i === 0 && listed.slice(0, r).some(([, before]) => before.length > 0))))}
+      {choose ? choose.ids.map((id) => item(id, null, 0, false, false)) : listed.flatMap(([row, ids], r) => ids.map((id, i) => item(id, row, i, r > 0, r > 0 && i === 0 && listed.slice(0, r).some(([, before]) => before.length > 0))))}
     </div>
     <span className={styles.said} role="status" aria-live="polite">{said}</span>
-    {ghost && drag && <span className={`${styles.card} ${styles.ghost}`} aria-hidden="true"
+    {ghost && drag && <span className={`${styles.card} ${styles.ghost}`} aria-hidden="true" data-ghost={drag.id}
       style={{ left: drag.box.left + ghost.at.dx, top: drag.box.top + ghost.at.dy, inlineSize: drag.box.width } as CSSProperties}>
       <PlayFaceView face={ghost.face} textOnly={play.settings.textCards || !ghost.face.image} />
     </span>}
   </div>;
+}
+
+/** A card's pick of row as one button showing its row, opening a menu of
+ * the rows, for stages with more rows than fit under a card. */
+function RowMenu({ name, row, rows, busy, onPick }: {
+  readonly name: string;
+  readonly row: LibraryRow;
+  readonly rows: readonly LibraryRow[];
+  readonly busy?: boolean | undefined;
+  readonly onPick: (to: LibraryRow) => void;
+}) {
+  const { trigger, menu } = useTableMenu();
+  return <span className={styles.pick}>
+    <button type="button" className={styles.menu} {...trigger} disabled={busy} aria-label={`${name}: put on, ${row.short}`}>
+      {row.short}<TableBarIcon name="down" className={styles.chevron} />
+    </button>
+    <TableMenu label={`${name}: put on`} narrow align="start" {...menu}
+      items={rows.map((to) => ({ kind: 'choice' as const, id: to.id, label: to.short, checked: to === row, onSelect: () => onPick(to) }))} />
+  </span>;
 }

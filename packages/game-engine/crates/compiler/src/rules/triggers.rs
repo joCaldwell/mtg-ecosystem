@@ -29,9 +29,12 @@ pub(crate) fn cast_operands(cast: &ast::TriggerCast) -> Result<Pred, Failure> {
 }
 
 /// CR 601.2i: the event of a reviewed `cast` trigger.
-pub(crate) fn cast_trigger(cast: &ast::TriggerCast) -> Result<EventPattern, Failure> {
+pub(crate) fn cast_trigger(
+    cast: &ast::TriggerCast,
+    context: Context,
+) -> Result<EventPattern, Failure> {
     let spell = cast_operands(cast)?;
-    let caster = event_caster(&cast.who)?;
+    let caster = event_caster(&cast.who, context)?;
     // CR 601.2a: "your" zones are the ability controller's, whoever casts.
     let zone = |zone: &Option<Box<ast::ZoneRef>>, field| {
         zone.as_deref()
@@ -81,7 +84,7 @@ pub(crate) fn plays_trigger(plays: &ast::TriggerPlays) -> Result<EventPattern, F
     if from.is_some() && not_from.is_some() {
         return Err(field("notFrom"));
     }
-    let player = event_caster(&plays.who)?;
+    let player = event_caster(&plays.who, Context::Triggered)?;
     if !card {
         return Ok(EventPattern::LandPlayed {
             player,
@@ -131,21 +134,21 @@ pub(crate) fn cast_origin(zone: &ast::ZoneRef) -> Option<kir::HistoryZone> {
 /// of a spell matching the cast filter onto the stack.
 pub(crate) fn copy_trigger(copy: &ast::TriggerCopy) -> Result<EventPattern, Failure> {
     Ok(EventPattern::Copy {
-        copier: event_caster(&copy.who)?,
+        copier: event_caster(&copy.who, Context::Triggered)?,
         spell: lower_cast_filter(&copy.what)?,
     })
 }
 
 /// CR 601.2, 707.10, 305.1: "you", "a player" or "an opponent" who casts
 /// or copies the spell, or plays the land.
-fn event_caster(who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {
+fn event_caster(who: &ast::PlayerRef, context: Context) -> Result<PlayerExpr, Failure> {
     if selector(who) == Some(true) {
         return Err(unsupported("trigger.who", "unsupported caster qualifier"));
     }
     match who {
-        ast::PlayerRef::You(_) => Ok(PlayerExpr::you(Context::Triggered)),
+        ast::PlayerRef::You(_) => Ok(PlayerExpr::you(context)),
         ast::PlayerRef::APlayer(_) => Ok(PlayerExpr::EachPlayer),
-        ast::PlayerRef::AnOpponent(_) => Ok(PlayerExpr::opponents(Context::Triggered)),
+        ast::PlayerRef::AnOpponent(_) => Ok(PlayerExpr::opponents(context)),
         _ => Err(unsupported("trigger.who", "unsupported caster relation")),
     }
 }

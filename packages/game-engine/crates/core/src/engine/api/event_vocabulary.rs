@@ -73,6 +73,8 @@ pub enum ProposedEvent {
     RevealFound {
         player: PlayerId,
         objects: Vec<ObjectId>,
+        /// The object whose ability or cost reveals them.
+        source: Option<ObjectId>,
     },
 
     Attach {

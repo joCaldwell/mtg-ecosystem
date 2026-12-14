@@ -111,6 +111,7 @@ fn modal_triggered_and_activated_abilities_selection_validation_and_removal() {
     let trig = def.triggered.remove(0);
     def.activated.push(ActivatedAbility {
         keyword: None,
+        name: None,
         functioning_zone: FunctioningZone::Battlefield,
         x_mana: 0,
         hybrid_mana: vec![],

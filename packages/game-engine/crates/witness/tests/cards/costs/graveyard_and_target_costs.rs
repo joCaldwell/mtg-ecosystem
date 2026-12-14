@@ -6,7 +6,7 @@ const BLACKBLADE: &str = r7!("dca51281-fb21-45b6-beb4-1f13397caee2");
 const ARMOR: &str = r7!("abc3f55e-5fc6-44b3-a2f5-b8f49d93249f");
 const HERO: &str = r7!("fc8ee6e1-a2e1-4033-a164-7968fc79dd27");
 const ANALYSIS: &str = r7!("579cbd92-797f-4cdf-91ed-fca7a523eae5");
-const HARVEST: &str = r7!("6aeba615-2d37-4eb8-a377-41a517e95aa3");
+const DEVOTION: &str = r7!("7a5ff4d4-27b7-47d4-ba88-970c63c4e3fb");
 const RETURN: &str = r7!("352b64d2-2ae5-44ee-a64f-94932ef545d3");
 const INSIGHT: &str = r7!("a2cb30d7-c0a9-4f79-bc19-fc88c4986725");
 const CALL: &str = r7!("cfb1b64b-bf78-4015-ac29-cdcdf2adaa02");
@@ -14,65 +14,47 @@ const EXHALATION: &str = r7!("9e0c66e9-7d2b-46bd-890e-886d0c029d1d");
 
 #[test]
 fn flashback_and_jump_start_graveyard_costs() {
-    // Flashback with life + mana (Deep Analysis targeted, Acorn Harvest untargeted): reverses at 2 life, pays at 5.
-    for (rec, name, land, targeted) in [
-        (ANALYSIS, "Deep Analysis", "Island", true),
-        (HARVEST, "Acorn Harvest", "Forest", false),
-    ] {
-        for life in [2, 5] {
-            let mut g = setup(
-                &[rec],
-                &format!("any; life 0={life}; 0G {name}; 0B {land}*2; libs Island*4"),
+    // Flashback with life + mana (Deep Analysis): reverses at 2 life, pays at 5.
+    for life in [2, 5] {
+        let mut g = setup(
+            &[ANALYSIS],
+            &format!("any; life 0={life}; 0G Deep Analysis; 0B Island*2; libs Island*4"),
+        );
+        let o = g.observe_seat(0);
+        let h = o
+            .view
+            .objects
+            .iter()
+            .find(|o| o.zone == Zone::Graveyard { owner: PlayerId(0) })
+            .unwrap()
+            .handle
+            .clone();
+        assert_eq!(g.quote_cast_cost(PlayerId(0), &h, None).is_ok(), life >= 3);
+        exec(&mut g, "cast 0; req; chk reason=Targets; t p0");
+        exec(
+            &mut g,
+            &format!("req; chk reason=Pay; restore; chk life 0={life}; pay 1..=2"),
+        );
+        if life < 3 {
+            check(
+                &g,
+                &format!("stack=0; zone 0=G0; life 0={life}; tap 1=n; tap 2=n"),
             );
-            let o = g.observe_seat(0);
-            let h = o
-                .view
-                .objects
-                .iter()
-                .find(|o| o.zone == Zone::Graveyard { owner: PlayerId(0) })
-                .unwrap()
-                .handle
-                .clone();
-            assert_eq!(g.quote_cast_cost(PlayerId(0), &h, None).is_ok(), life >= 3);
+        } else {
             exec(
                 &mut g,
-                if targeted {
-                    "cast 0; req; chk reason=Targets; t p0"
-                } else {
-                    "cast 0"
-                },
+                "chk life 0=2; settle; recover; chk zone 0=E; chk hand 0=2",
             );
-            exec(
-                &mut g,
-                &format!("req; chk reason=Pay; restore; chk life 0={life}; pay 1..=2"),
-            );
-            if life < 3 {
-                check(
-                    &g,
-                    &format!("stack=0; zone 0=G0; life 0={life}; tap 1=n; tap 2=n"),
-                );
-            } else {
-                exec(&mut g, "chk life 0=2; settle; recover; chk zone 0=E");
-                if targeted {
-                    check(&g, "hand 0=2");
-                } else {
-                    assert_eq!(
-                        g.observe_seat(0)
-                            .view
-                            .objects
-                            .iter()
-                            .filter(|o| o
-                                .characteristics
-                                .as_ref()
-                                .is_some_and(|c| c.has_subtype("Squirrel")))
-                            .count(),
-                        2
-                    );
-                }
-            }
-            assert_restorable(&g);
         }
+        assert_restorable(&g);
     }
+    // CR 601.2a: Increasing Devotion's hand cast makes five, its flashback cast ten.
+    let mut g = setup(&[DEVOTION], "empty; 0H Increasing Devotion; 0B Plains*14");
+    exec(
+        &mut g,
+        "cast 0; pay 1..=5; settle; cast 0; pay 6..=14; settle",
+    );
+    check(&g, "tok 0=15; zone 0=E");
 
     // Dread Return: flashback sacrifices 3 controlled creatures after target.
     let mut g = setup(

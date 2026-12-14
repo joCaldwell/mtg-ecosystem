@@ -1,4 +1,5 @@
-import { useState, type ComponentPropsWithoutRef, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
+import { useCallback, useRef, useState, type ComponentPropsWithoutRef, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
+import { useBarFlow } from './bar-flow.ts';
 import styles from './TableBar.module.css';
 
 /** A callback ref, such as `useTableMenu().trigger.ref`. */
@@ -170,11 +171,14 @@ export interface TableStepMenu {
  * does is the host's (`onStep`); a step with parts shows them over the track
  * as one tray, named by `partsLabel` (or a string label), while the other
  * steps keep their places hidden under it. Each step keeps the room of its
- * widest label, bold or not, so the track never changes width. */
-export function TableSteps({ label, steps, onStep }: {
+ * widest label, bold or not, so the track never changes width. Given
+ * `chip`, the collapsed track (≤80rem) shows the current step as that menu's
+ * trigger, with a chevron, in place of the step itself. */
+export function TableSteps({ label, steps, onStep, chip }: {
   label: string;
   steps: readonly TableStep[];
   onStep: (id: string) => void;
+  chip?: TableStepMenu | undefined;
 }) {
   const text = (x: TableStep) => <span className={styles.stepText}>
     <span>{x.label}</span><span className={styles.stepRoom} aria-hidden="true">{x.label}</span>
@@ -209,6 +213,13 @@ export function TableSteps({ label, steps, onStep }: {
       <div className={styles.trackRow} inert={!!open} aria-hidden={open ? true : undefined}>
         {steps.map((x) => x === open ? shape(x) : button(x))}
       </div>
+      {chip && !open && (() => {
+        const { label: chipLabel, ...trigger } = chip, now = steps.find((x) => x.current);
+        // Named by the step it shows; the menu's name is its tooltip.
+        return <button type="button" className={`${styles.step} ${styles.stepNow}`} title={chipLabel} {...trigger}>
+          {now && text(now)}<TableBarIcon name="down" className={styles.stepChevron} />
+        </button>;
+      })()}
       {trays.map((x) => <div key={x.id} className={styles.trayBox}>
         <span className={`${styles.substeps} ${styles.trayRoom}`} aria-hidden="true">
           {(x.partsRoom ?? x.parts)!.map(shape)}{x.menu && <span className={`${styles.step} ${styles.stepMore}`}>
@@ -224,12 +235,16 @@ export function TableSteps({ label, steps, onStep }: {
 /** The bar's one primary command, such as Next turn or Pass, with its keys.
  * `cue` pulses it once as it becomes the viewer's move (a colour change
  * under reduced motion); remount it to cue again. `tone` `warn` rings it,
- * such as while every stop holds. */
-export function TableBarPrimary({ keys, cue, tone, children, className, ...props }: ComponentPropsWithoutRef<'button'> & {
+ * such as while every stop holds. It hugs its words and, like the status
+ * in its place, resizes from the last one's size (useBarFlow). */
+export function TableBarPrimary({ keys, cue, tone, children, className, ref, ...props }: ComponentPropsWithoutRef<'button'> & {
   keys?: readonly string[] | undefined; ref?: ButtonRef; cue?: boolean | undefined; tone?: 'warn' | undefined;
 }) {
-  return <button type="button" className={`${styles.go} ${className ?? ''}`} data-cue={cue || undefined} data-tone={tone} {...props}>
-    <span className={styles.goText}>{children}</span>{keys && <TableKeys keys={keys} />}
+  const box = useRef<HTMLButtonElement | null>(null);
+  useBarFlow(box);
+  const own = useCallback((element: HTMLButtonElement | null) => { box.current = element; ref?.(element); }, [ref]);
+  return <button ref={own} type="button" className={`${styles.go} ${className ?? ''}`} data-cue={cue || undefined} data-tone={tone} {...props}>
+    <span className={styles.goFrame} data-flow=""><span className={styles.goText}>{children}</span>{keys && <TableKeys keys={keys} />}</span>
   </button>;
 }
 
@@ -238,7 +253,7 @@ export function TableBarPrimary({ keys, cue, tone, children, className, ...props
 export function TableBarPrimaryMore({ label, title, tone, className, ...props }: Omit<ComponentPropsWithoutRef<'button'>, 'children'> & {
   label: string; ref?: ButtonRef; tone?: 'warn' | undefined;
 }) {
-  return <button type="button" className={`${styles.go} ${styles.goMore} ${className ?? ''}`} data-tone={tone} aria-label={label} title={title ?? label} {...props}>
+  return <button type="button" className={`${styles.go} ${styles.goMore} ${className ?? ''}`} data-tone={tone} data-flow-tail="" aria-label={label} title={title ?? label} {...props}>
     <TableBarIcon name="down" />
   </button>;
 }
@@ -270,9 +285,11 @@ export function TableBarStatus({ tone, seat, busy, cue, title, action, children 
   action?: ReactNode;
   children: ReactNode;
 }) {
-  return <span className={styles.status} role="status" title={title} data-tone={tone} data-seat={seat || undefined} data-busy={busy || undefined}
+  const box = useRef<HTMLSpanElement | null>(null);
+  useBarFlow(box);
+  return <span ref={box} className={styles.status} role="status" title={title} data-tone={tone} data-seat={seat || undefined} data-busy={busy || undefined}
     data-cue={cue || undefined}>
-    <span className={styles.statusText}>{children}</span>{action}
+    <span className={styles.statusFrame} data-flow=""><span className={styles.statusText}>{children}</span>{action}</span>
   </span>;
 }
 

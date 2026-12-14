@@ -110,7 +110,7 @@ export function PlaySeatView({ seat, width, cells, rowStart, peeking = false, li
       ?? table?.querySelector<HTMLElement>('[data-play-rail] [data-play-pile][data-candidates] > button') ?? table)?.focus());
   }
   function openMenu(element: HTMLElement, x: number, y: number) { setPanel(null); setMenu({ x, y, element }); }
-  const step = (delta: 1 | -1) => setLife && <button type="button" className={styles.step} aria-label={`${seat.name} ${delta < 0 ? 'loses' : 'gains'} one life`}
+  const step = (delta: 1 | -1) => setLife && <button type="button" className={styles.step} aria-label={`${seat.name}: ${delta < 0 ? 'lose' : 'gain'} one life`}
     onClick={() => setLife(Number(seat.life) + delta, handle)}><PlayIcon name={delta < 0 ? 'minus' : 'plus'} /></button>;
   const marks = shown.length > 0 || active.length > 0 || poolHeld(seat.pool);
   // The commander follows the name, quieter; the line ellipsizes as one.
@@ -154,7 +154,7 @@ export function PlaySeatView({ seat, width, cells, rowStart, peeking = false, li
           : <span className={styles.name} title={whole}>{named}</span>}
         {attackers > 0 && <span className={styles.hidden}>{attackers} attacking</span>}
         {candidate && <button type="button" className={styles.choose} title={candidate.label} aria-pressed={candidate.picked ?? false}
-          aria-label={`${candidate.label}: ${seat.name}`} onClick={() => host.choose?.(seat.id)}>{candidate.label}</button>}
+          aria-label={`${candidate.label}: ${seat.name}`} onClick={() => host.choose?.(seat.id)}>{candidate.short ?? candidate.label}</button>}
         {choices > 0 && <button type="button" className={styles.choices} title={`${choices} to choose on this board: show it`}
           aria-label={`${choices} to choose on ${self ? 'your' : `${seat.name}'s`} board. Show it`} onClick={showChoices}>
           <PlayIcon name="target" />{choices}

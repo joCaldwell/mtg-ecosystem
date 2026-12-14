@@ -26,33 +26,20 @@ fn replacement(g: &Game) -> VisibleEffect {
 #[test]
 fn installed_move_replacements_exile_lethal_commander_sacrifice_and_track_incarnation() {
     // Lethal creature (Magma Spray) & zero-loyalty planeswalker (Scorching Dragonfire) are exiled with exact handle provenance.
-    for (cards, board, script, name) in [
+    for (cards, board, script) in [
         (
             &[MAGMA_SPRAY][..],
             "any; 0H Magma Spray; 1B Grizzly Bears; 0B Mountain",
             "play 0 t=1 pay=2 check",
-            "Grizzly Bears",
         ),
         (
             &[DRAGONFIRE, JACE],
             "any; 0H Scorching Dragonfire; 1B Jace Beleren; 0B Mountain*2",
             "play 0 t=1 pay=2..=3 check",
-            "Jace Beleren",
         ),
     ] {
         let mut g = setup(cards, board);
-        let announced = g
-            .observe_seat(0)
-            .view
-            .objects
-            .into_iter()
-            .find(|r| {
-                r.names
-                    .as_ref()
-                    .is_some_and(|n| n.iter().any(|s| s == name))
-            })
-            .unwrap()
-            .handle;
+        let announced = g.handle_for(PlayerId(0), g.obj(1)).unwrap();
         exec(&mut g, script);
         check(&g, "zone 1=E");
         let VisibleEffect::MoveReplacement {
@@ -137,6 +124,7 @@ fn installed_move_replacements_exile_lethal_commander_sacrifice_and_track_incarn
 
 #[test]
 fn move_filters_and_private_library_top_permissions() {
+    const FUTURE_SIGHT: &str = record!("93a0e938-b916-47ec-9803-369e885e253c");
     run_cases(&[
         (
             "CR 611.2c: opponent control is read at death, even after a control change",
@@ -160,7 +148,7 @@ fn move_filters_and_private_library_top_permissions() {
             &[record!("994bc16d-fdc6-475c-96df-beeb4d5aa03e")],
             "any; 0B Mystic Forge; 0L Sol Ring; 0L Grizzly Bears; 0B Forest*2",
             "chk private 0=1; chk can_cast 1=y; cast 1; req; restore; chk private 0=0; pay 3; settle",
-            "private 0=1; can_cast 2=n; zone 1=B",
+            "private 0=1; can_cast 2=n; zone 1=B; known 0=0/0:1; known 1=0/",
         ),
         (
             "CR 601.2e-g: sacrificing the grantor ends look but preserves its chosen type for this cast",
@@ -173,11 +161,21 @@ fn move_filters_and_private_library_top_permissions() {
             "zone 0=G0; zone 1=B; private 0=0",
         ),
         (
-            "CR 305.1: the permission applies to the top land only",
-            &[record!("927fb139-0493-48be-8cc4-2c7d854d6a55")],
-            "any; 0B Radha, Heart of Keld; 0L Forest; 0L Island",
-            "chk can_land 1=y; chk can_land 2=n; land 1; req",
-            "zone 1=B; private 0=1; can_land 2=n",
+            "CR 305.1, 401.5: reveal only your top and play both lands and spells from there",
+            &[FUTURE_SIGHT],
+            "any; 0B Future Sight; 0L Forest; 0L Grizzly Bears; 0L Island; 0B Forest*2; 1L Mountain",
+            "chk known 1=0/0:1; chk can_land 1=y; chk can_land 3=n; land 1; req; chk known 1=0/0:1; cast 2; req; chk known 1=0/; pay 4..=5; settle",
+            "zone 1=B; zone 2=B; can_land 3=n; lib_order 0=3; known 0=0/0:1; known 1=0/0:1",
+        ),
+        (
+            "CR 401.5: only the changed top stays hidden through payment and restore",
+            &[
+                FUTURE_SIGHT,
+                record!("2ac4aca3-d5d6-4027-9f09-8b5f20e2438b"),
+            ],
+            "any; 1B Wizened Snitches; 0B Future Sight; 0L Grizzly Bears; 0L Island; 1L Mountain; 0B Forest*2",
+            "cast 2; mana 5; req; restore; chk known 1=0/1:1,2:1,3:1; chk known 0=0/1:1,2:1,3:1; pay 6; settle",
+            "zone 2=B; lib_order 0=3; known 0=0/0:1,1:1,2:1,3:1; known 1=0/0:1,1:1,2:1,3:1",
         ),
         (
             "CR 702.37c, 708.4: evaluate the colorless face-down spell for the top-card permission",

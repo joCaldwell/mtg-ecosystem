@@ -1729,6 +1729,18 @@ impl TriggerEventWitness {
         matches!(self, Self::TokenEntered { .. } | Self::Entered { .. })
             || matches!(self, Self::ZoneChange { change: m, .. } if m.destination == Zone::Battlefield && m.from != Zone::Battlefield)
     }
+
+    /// CR 603.6a, 400.7: read the move's origin even for a face-down entry
+    /// from exile. A permanent cast from a graveyard enters from the stack.
+    fn entry_from_holds(&self, from: Option<kir::HistoryZone>, you: PlayerId) -> bool {
+        let Some(zone) = from else { return true };
+        let origin = match self {
+            Self::ZoneChange { change, .. } => Some(change.from),
+            Self::Entered { movement, .. } => movement.as_ref().map(|m| m.from),
+            _ => None,
+        };
+        origin.is_some_and(|origin| cast_zone_holds(Some(zone), None, origin, you))
+    }
 }
 /// CR 603.10: the facts an event froze for its object, read as the object
 /// was at that moment: the entering permanent, the declared attacker, the
@@ -1744,6 +1756,10 @@ pub(super) struct Frozen<'a> {
 impl ObjectFacts for Frozen<'_> {
     fn zone(&self) -> Zone {
         self.facts.zone
+    }
+    // CR 122.1, 603.2, 608.2h: use the recorded appearance even if the object has changed.
+    fn counters(&self, kind: Option<&kir::CounterKind>) -> Option<Quantity> {
+        Some(self.facts.counter_balance(kind))
     }
     fn owner(&self) -> Option<PlayerId> {
         Some(self.facts.owner)
@@ -1889,15 +1905,27 @@ fn tap_payment_holds<'a>(
 
 /// CR 601.2i, 202.3e, 708.2: use the spell's frozen appearance and the
 /// mana value of the committed cast, including announced X.
-fn cast_spell_holds(
+pub(super) fn cast_spell_holds(
     txn: &RulesTxn,
-    spell: &Pred,
+    pattern: &EventPattern,
     cast: &CastOccurrence,
     you: PlayerId,
     live: bool,
     identity: &impl Fn(&Ref) -> Option<ObjectId>,
 ) -> bool {
-    cast_facts_hold(txn, spell, cast.stack_id, &cast.spell, you, live, identity)
+    let EventPattern::Cast {
+        caster,
+        spell,
+        from,
+        not_from,
+        ..
+    } = pattern
+    else {
+        return false;
+    };
+    player_in(caster, Some(cast.caster), you)
+        && cast_zone_holds(*from, *not_from, cast.cast_from, you)
+        && cast_facts_hold(txn, spell, cast.stack_id, &cast.spell, you, live, identity)
 }
 
 /// [`cast_spell_holds`] for the spell `facts` cast as `stack_id`.

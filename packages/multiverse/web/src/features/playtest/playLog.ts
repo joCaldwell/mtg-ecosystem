@@ -78,7 +78,8 @@ function subject(session: Session, entry: LogEntry, bare = false): { inline: Log
       return card?.power != null && card.toughness != null
         ? `a nameless ${card.power}/${card.toughness} ${(card.type_line || "card").toLowerCase()}` : "a card";
     });
-    if (chips.length === 1 && n <= 1) return { inline: chips, list: [], listed: false };
+    // One card made several times reads as its chip and a count: "Warrior ×3".
+    if (chips.length === 1) return { inline: n > 1 ? [chips[0]!, ` ×${n}`] : chips, list: [], listed: false };
     const shown = chips.slice(0, MAX_NAMES), more = chips.length - shown.length;
     const list = shown.flatMap((chip, i) => (i ? [", ", chip] : [chip]));
     return { inline: [bare ? String(n) : `${n} cards`], list: more > 0 ? [...list, ` and ${more} more`] : list, listed: true };
@@ -144,7 +145,7 @@ function sentence(session: Session, raw: LogEntry): LogPart[] {
   switch (entry.kind) {
     case "draw": return line("Drew ", entry.position === "bottom" ? " from the bottom" : "", true);
     case "mill": return line("Milled ", "", true);
-    case "reveal": return line("Revealed ", "", true);
+    case "reveal": return line("Revealed ", entry.from === "hand" ? from : "", true);
     case "look": return [`Looked at the top ${n === 1 ? "card" : `${n} cards`}`];
     case "top-revealed": return [entry.on ? "Started playing with the top card revealed" : "Stopped revealing the top card"];
     case "land": return line("Played ");
@@ -158,6 +159,7 @@ function sentence(session: Session, raw: LogEntry): LogPart[] {
       if (entry.to === "hand" && entry.from && entry.from !== "library") return line("Returned ", ` to ${the("hand", their)}${from}`);
       return line("Put ", ` ${into(entry, their)}${from}`);
     case "token": return line("Created ", who ? ` for ${who}` : "");
+    case "copy": return line("Copied ");
     case "shuffle": return ["Shuffled the library"];
     case "face-down": return line("Turned ", " face down");
     case "face-up": return line("Turned ", " face up");

@@ -26,6 +26,45 @@ pub(in crate::engine) enum Beat {
     Counters(CounterChange),
     Draw(PlayerId),
     Life(LifeChange),
+    Reveal(Reveal),
+}
+
+pub(in crate::engine) struct Reveal {
+    audience: kir::Shown,
+    player: PlayerId,
+    from: Zone,
+    cards: Vec<String>,
+    source: Option<ObjectId>,
+}
+
+/// CR 701.20a, 701.20e, 708.9: queue one reveal action of `player`'s
+/// `cards` from `from`, in rules order, for the seats `audience` names. The
+/// only constructor of [`Beat::Reveal`]; knowledge writes stay with callers.
+pub(in crate::engine) fn push_reveal(
+    txn: &mut RulesTxn,
+    audience: kir::Shown,
+    player: PlayerId,
+    from: Zone,
+    cards: &[ObjectId],
+    source: Option<ObjectId>,
+) -> Result<(), String> {
+    if txn.table_events.is_none() || cards.is_empty() || audience == kir::Shown::Nobody {
+        return Ok(());
+    }
+    let cards = cards
+        .iter()
+        .map(|id| Ok(txn.card_definition(id.card)?.oracle_id.clone()))
+        .collect::<Result<_, String>>()?;
+    if let Some(events) = &mut txn.table_events {
+        events.pending.push(Beat::Reveal(Reveal {
+            audience,
+            player,
+            from,
+            cards,
+            source,
+        }));
+    }
+    Ok(())
 }
 
 impl TableEvents {
@@ -60,6 +99,8 @@ impl TableEvents {
             cause,
             BatchCause::Instruction { .. }
                 | BatchCause::InstructionDraw { .. }
+                // CR 504.1: the draw step's turn-based draw.
+                | BatchCause::DrawStep { .. }
                 | BatchCause::SpellCompletion { .. }
                 | BatchCause::CommanderReturn
                 | BatchCause::StateBased
@@ -279,6 +320,31 @@ impl Beat {
                 previous: l.previous.clone(),
                 current: l.current.clone(),
             },
+            Self::Reveal(ref r) => {
+                if r.audience != kir::Shown::All && r.audience != kir::Shown::Only(seat) {
+                    return None;
+                }
+                // A source is named by its handle outside a hidden zone: its
+                // current object after the advance, else the object as it
+                // stood before it. Never a hand or library handle.
+                let public = |txn: &RulesTxn, id| {
+                    txn.zone(id).is_some_and(|zone| {
+                        !matches!(zone, Zone::Hand { .. } | Zone::Library { .. })
+                    })
+                };
+                let source = r.source.and_then(|src| match after.object_id(src.card) {
+                    Some(cur) if public(after, cur) => new(cur),
+                    _ if public(before, src) => old(src),
+                    _ => None,
+                });
+                Event::Revealed {
+                    player: r.player,
+                    from: r.from,
+                    cards: r.cards.clone(),
+                    source,
+                    looked: matches!(r.audience, kir::Shown::Only(_)),
+                }
+            }
         })
     }
 }

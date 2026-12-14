@@ -2,7 +2,7 @@
 //! Descriptions grant no legality, numeric bound, payment plan or rules permission.
 use super::*;
 mod wording;
-pub use wording::requirement_reason;
+pub use wording::{PickRoute, requirement_reason};
 
 impl RulesTxn {
     /// A replacement effect's source object, when this viewer can see it.
@@ -468,8 +468,9 @@ fn identified_candidate_object(txn: &RulesTxn, viewer: PlayerId, id: ObjectId) -
         .then_some(object)
 }
 
+/// The one name core text gives a player: the seat it sits in.
 fn player_name(player: PlayerId) -> String {
-    format!("Player {}", player.0 + 1)
+    format!("Seat {}", player.0 + 1)
 }
 
 fn source_text(source: &Option<DecisionSource>, fallback: &str) -> String {
@@ -558,7 +559,8 @@ fn effect_candidate_source(
         }
         EffectKey::IntrinsicProtectionFromEverything { .. }
         | EffectKey::IntrinsicProtectionFromColor { .. }
-        | EffectKey::ShieldCounter { .. } => return None,
+        | EffectKey::ShieldCounter { .. }
+        | EffectKey::Delayed { .. } => return None,
     };
     identified_candidate_object(txn, viewer, object)?;
     Some(DecisionSource {
@@ -797,6 +799,44 @@ fn additional_cost_label(txn: &RulesTxn, viewer: PlayerId, id: &str) -> Option<C
     })
 }
 
+/// CR 601.2b, f: label a visible priority cast by the route it will take.
+/// A target-dependent reduction makes the pre-target quote a ceiling.
+fn zone_cast_offer(
+    txn: &RulesTxn,
+    viewer: PlayerId,
+    action: &Action<Viewer>,
+) -> Option<(Option<&'static str>, Option<ManaCost>)> {
+    let (card, face) = match action {
+        Action::Cast { card } => (card, CardFace::Front),
+        Action::CastBackFace { card } => (card, CardFace::Back),
+        Action::CastGranted { card, face, .. } => (card, *face),
+        _ => return None,
+    };
+    let id = txn.resolve_handle(viewer, card).ok()?;
+    let object = identified_candidate_object(txn, viewer, id)?;
+    if matches!(object.zone, Zone::Hand { .. } | Zone::Command { .. }) {
+        return None;
+    }
+    let (name, quote) = if let Action::CastGranted { source, .. } = action {
+        (
+            None,
+            txn.quote_granted_cast_cost(viewer, card, face, source.as_ref()),
+        )
+    } else {
+        let (route, quote) = txn.cast_route_quote(viewer, card, face, None).ok()?;
+        (wording::cast_route(route), quote)
+    };
+    // No selected X or hybrid payments are available at priority. The
+    // ordinary quote may still return a total with these parts left out.
+    let mana = quote.ok().filter(|cost| {
+        txn.proposal_definition(ObjectId { face, ..id }, false)
+            .is_ok_and(|d| !d.cost_announces_x() && d.characteristics.hybrid_mana.is_empty())
+            && txn.cast_cost_reduced_by_targets(viewer, card, face) == Ok(false)
+            && !mana_symbols(cost).is_empty()
+    });
+    Some((name, mana))
+}
+
 fn candidate_label(
     txn: &RulesTxn,
     viewer: PlayerId,
@@ -809,7 +849,8 @@ fn candidate_label(
     };
     let mut source = None;
     let mut hit = None;
-    let text = match candidate {
+    let mut mana = None;
+    let mut text = match candidate {
         Candidate::CostTerm { order } => txn
             .payment_order_label(order)
             .unwrap_or_else(|| "Choose payment order".into()),
@@ -881,12 +922,26 @@ fn candidate_label(
                         )
                     }
                 });
-                id.zip(key)
-                    .and_then(|(id, key)| txn.object_activated(id, key).ok())
-                    .map_or_else(
-                        || "Activate ability".into(),
-                        |ability| wording::activation(ability, source.as_ref()),
-                    )
+                let ability = id
+                    .zip(key)
+                    .and_then(|(id, key)| Some((id, txn.object_activated(id, key).ok()?)));
+                match ability {
+                    None => "Activate ability".into(),
+                    // CR 207.2c, 602.2b: an ability that works from hand or
+                    // graveyard shows its ability word and the mana it would
+                    // cost now.
+                    Some((id, ability)) => match &ability.name {
+                        Some(name) => {
+                            mana = txn
+                                .activation_quote(id, viewer, ability)
+                                .ok()
+                                .flatten()
+                                .filter(|quote| !mana_symbols(quote).is_empty());
+                            name.clone()
+                        }
+                        None => wording::activation(ability, source.as_ref()),
+                    },
+                }
             }
             // CR 708.5: the controller may look at the card it casts or
             // turns face up; the label shows only its own viewer.
@@ -1018,7 +1073,7 @@ fn candidate_label(
         } => match (destination, grants_play) {
             (Zone::Exile, true) => "Exile and play".into(),
             (Zone::Exile, false) => "Exile".into(),
-            (Zone::Hand { .. }, _) => "Return to hand".into(),
+            (Zone::Hand { .. }, _) => "Put into hand".into(),
             (Zone::Command { .. }, _) => "Put in the command zone".into(),
             (Zone::Library { .. }, _) => "Put in the library".into(),
             (Zone::Graveyard { .. }, _) => "Put in the graveyard".into(),
@@ -1108,10 +1163,20 @@ fn candidate_label(
         }
         .into(),
     };
+    if let Candidate::Action { action } = candidate
+        && matches!(txn.state.rules.frame, Frame::Priority)
+        && let Some((keyword, quote)) = zone_cast_offer(txn, viewer, action)
+    {
+        if let Some(word) = keyword {
+            text = word.into();
+        }
+        mana = quote;
+    }
     CandidateLabel {
         text,
         source,
         hit,
+        mana,
         ..CandidateLabel::default()
     }
 }
@@ -1126,7 +1191,7 @@ fn provenance(
         }
         let entry = txn.entry(txn.kernel_root().ok()?.stack_id).ok()?;
         let (source_block, candidate) = txn.kernel_choice_context(task).ok()?;
-        let labels = txn.stack_definition(entry).ok()?.source_labels.as_ref();
+        let labels = txn.program_labels(entry);
         if task.has_library_choice() && labels.is_none() {
             return None;
         }
@@ -1196,6 +1261,7 @@ fn provenance(
             }
             let Reason::ManaColor {
                 source: Some(source),
+                ..
             } = decision.reason
             else {
                 return None;
@@ -1256,7 +1322,9 @@ fn provenance(
         source: txn.stack_description(viewer, entry),
         ..Default::default()
     };
-    let labels = txn.stack_definition(entry).ok()?.source_labels.as_ref()?;
+    let Some(labels) = txn.program_labels(entry) else {
+        return Some(context);
+    };
     let block = match &txn.state.rules.frame {
         Frame::ResolutionPayment { frame, .. } | Frame::ResolutionChoice { frame, .. } => {
             // source_block is a typed instruction provenance index, not text parsing.
@@ -1302,12 +1370,13 @@ fn effect_decision_context(
         EffectKey::IntrinsicProtectionFromEverything { .. }
         | EffectKey::IntrinsicProtectionFromColor { .. }
         | EffectKey::ShieldCounter { .. }
-        | EffectKey::StaticAbility { .. } => return None,
+        | EffectKey::StaticAbility { .. }
+        | EffectKey::Delayed { .. } => return None,
         EffectKey::Resolved { id } => {
             let effect = txn.state.rules.effects.iter().find(|e| e.id == *id)?;
             (
                 effect.origin.source,
-                effect.origin.source_key,
+                effect.origin.face_key(),
                 effect.origin.source_block,
             )
         }

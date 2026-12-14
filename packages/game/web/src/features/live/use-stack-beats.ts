@@ -69,7 +69,7 @@ export function useStackBeats({ scope, trail, stackAt, view, tones, speed, yours
   let now = state;
   if (last !== state.seen) {
     const from = trail.findIndex((step) => step.cursor === state.seen);
-    // A gap or a full view has no events: the table snaps to it, and so
+    // A gap (a resume read) has no events: the table snaps to it, and so
     // does Instant.
     const snap = from < 0 || speed === 'instant';
     const beats = snap ? [] : trail.slice(from + 1).flatMap((step, i) => {

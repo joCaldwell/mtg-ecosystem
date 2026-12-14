@@ -1749,4 +1749,19 @@ pub enum VisibleTableEvent {
         previous: Quantity,
         current: Quantity,
     },
+    /// CR 701.20a, 701.20c, 701.20e, 708.9: `player`'s cards shown from
+    /// `from`, named only by oracle id, once per reveal action, again on a
+    /// repeat. Every seat gets a reveal; a look at another player's hand or
+    /// library reaches the looker alone (`looked`, 701.20e). A player's own
+    /// private looks emit nothing. Like every event it is absent from resume
+    /// reads, from seats whose view did not change, from replayed rows and
+    /// from a view too large to carry it, so no reveal is guaranteed here.
+    Revealed {
+        player: PlayerId,
+        from: Zone,
+        cards: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source: Option<ObjectHandle>,
+        looked: bool,
+    },
 }

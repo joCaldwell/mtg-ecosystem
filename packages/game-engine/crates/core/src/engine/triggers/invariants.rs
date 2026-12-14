@@ -72,7 +72,10 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(super) fn valid_cast_facts(&self, cast: &CastOccurrence) -> Result<bool, String> {
+    pub(in crate::engine) fn valid_cast_facts(
+        &self,
+        cast: &CastOccurrence,
+    ) -> Result<bool, String> {
         valid_cast_facts(self, cast)
     }
 
@@ -1350,16 +1353,14 @@ fn validate_trigger_branch(
                     }
                     _ => {
                         cast.comparison_types.is_empty()
-                            && matches!(pattern, EventPattern::Cast { caster, spell, targets_source, target, from, not_from }
-                        if player_in(caster, Some(cast.caster), controller)
-                            && cast_zone_holds(*from, *not_from, cast.cast_from, controller)
-                            && (!*targets_source || source.is_some_and(|id| cast.targets.contains(&id)))
+                            && matches!(pattern, EventPattern::Cast { targets_source, target, .. }
+                        if (!*targets_source || source.is_some_and(|id| cast.targets.contains(&id)))
                             && (target.is_empty() || cast.target_facts.iter().any(|f| {
                                 f.zone == Zone::Battlefield
                                     && holds(target, Some(&frozen(f)), controller, f.object,
                                         &identity(f.object))
                             }))
-                            && cast_spell_holds(txn, spell, cast, controller, true, &identity(cast.spell.object)))
+                            && cast_spell_holds(txn, pattern, cast, controller, true, &identity(cast.spell.object)))
                     }
                 }
                 && death_controller.is_none()
@@ -1391,8 +1392,9 @@ fn validate_trigger_branch(
                 .get(&object.card)
                 .is_some_and(|t| t.form() == tokens::IdentityForm::Token)
                 && object.incarnation == 0
-                && matches!(pattern, EventPattern::Enters { object: pred }
-                        if !pred.reads_characteristics() && !binds_object
+                && matches!(pattern, EventPattern::Enters { object: pred, from }
+                        if witness.entry_from_holds(*from, controller)
+                            && !pred.reads_characteristics() && !binds_object
                             && identity_holds(pred, *object, &identity(*object)))
                 && death_controller.is_none()
         }
@@ -1466,8 +1468,9 @@ fn validate_trigger_branch(
             death_controller.is_none()
                 && txn.valid_entry_subject(entrant, movement.as_ref())?
                 && entrant.zone == Zone::Battlefield
-                && matches!(pattern, EventPattern::Enters { object: pred }
-                        if (pred.reads_characteristics() || binds_object)
+                && matches!(pattern, EventPattern::Enters { object: pred, from }
+                        if witness.entry_from_holds(*from, controller)
+                            && (pred.reads_characteristics() || binds_object)
                             && (Some(entrant.object) != source || entrant.controller == controller)
                             && holds(pred, Some(&frozen(entrant)), controller, entrant.object,
                                 &identity(entrant.object)))
@@ -1549,8 +1552,9 @@ fn validate_trigger_branch(
                     }
                     // An entry whose pattern read characteristics
                     // retains them as `Entered`.
-                    EventPattern::Enters { object: pred } => {
+                    EventPattern::Enters { object: pred, from } => {
                         witness.enters()
+                            && witness.entry_from_holds(*from, controller)
                             && !pred.reads_characteristics()
                             && !binds_object
                             && identity_holds(pred, subject, &identity(subject))

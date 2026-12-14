@@ -346,6 +346,9 @@
   overflow: hidden auto;
   scrollbar-width: thin;
 }
+/* Under the band, a stack target's arrows run across the rail's top padding
+   (play-arrows.ts LANE), clear of its first label. */
+.layout[data-seats] > .rail { padding-block-start: .875rem; }
 /* Every stack is a 1rem label and gap over a card, .75rem from the next;
    each command card after the first adds a 1.125rem title bar. The cards
    take what is left: PlayTable sets the stack and title counts. */
@@ -518,6 +521,12 @@
   pointer-events: none;
 }
 .layout:has(> .scrim) > .rail { position: relative; z-index: 15; }
+/* A stack's arrows (PlayStack .arrows, 25) lie with the board under an open
+   pile's scrim or a stage's blur, never over the panel; a target picked in
+   it shows its own ring. */
+.table:has(> .layout > .scrim) > [data-play-arrows] { z-index: 13; }
+.table > [data-play-arrows] { transition: filter .36s; }
+.table:has(> .layout[data-stage="open"]) > [data-play-arrows] { filter: blur(2.6px) brightness(.52); }
 /* A stage (CenterStage) centred over the board: everything but the prompt
    row blurs and darkens under a veil and stops taking the pointer; closed,
    the table clears again (scry-studies/scry-motion.html). The bar never
@@ -554,12 +563,17 @@
   transition: opacity .3s .08s, transform .4s cubic-bezier(.2, .82, .23, 1);
 }
 @starting-style { .stage[data-open] { opacity: 0; transform: translateY(18px) scale(.96); } }
+/* A stage opened from a pile (the Gallery) grows out of it and goes back
+   into it (gallery-studies/unified-gallery.html). */
+.stage[data-from] { transform: scale(.22); transform-origin: var(--game-stage-from, 100% 40%); transition: transform .34s cubic-bezier(.18, .78, .21, 1), opacity .24s; }
+.stage[data-from][data-open] { transform: none; transition: transform .34s cubic-bezier(.18, .78, .21, 1), opacity .24s; }
+@starting-style { .stage[data-from][data-open] { opacity: 0; transform: scale(.22); } }
 /* A host without a prompt row floats the stage's bar where the row would
    sit, at the battlefield's foot, so the board keeps its size. The row spans
    the field, so the bar's leaving void stays put. */
 .stageBar { grid-area: field; justify-content: flex-end; }
 @media (prefers-reduced-motion: reduce) {
-  .layout[data-stage] > *, .stage, .stage[data-open] { transition: none; transform: none; }
+  .layout[data-stage] > *, .stage, .stage[data-open], .stage[data-from], .table > [data-play-arrows] { transition: none; transform: none; }
 }
 .overlay {
   position: absolute;

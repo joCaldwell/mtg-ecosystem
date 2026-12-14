@@ -389,7 +389,7 @@ fn mana_receipt_tap_matches(
     let Some(cost) = chosen else {
         return receipt.written_taps.is_empty();
     };
-    u32::try_from(receipt.written_taps.len()) == Ok(cost.count)
+    u32::try_from(receipt.written_taps.len()).ok() == cost.fixed_count()
         && receipt.written_taps.iter().all(|tap| {
             let before = if tap.object == receipt.source.object {
                 if ability.taps_source() || cost.another || tap.before.is_some() {

@@ -2,6 +2,9 @@
 use super::*;
 use mtg_contracts::kir::CounterKind;
 
+/// One published `Revealed` table event: `(player, from, cards, source, looked)`.
+pub type Reveal = (PlayerId, Zone, Vec<String>, Option<ObjectHandle>, bool);
+
 /// Return `base` offset by `delta` without mutating `base`.
 pub fn plus(base: &Quantity, delta: i64) -> Quantity {
     let mut value = base.clone();
@@ -101,6 +104,25 @@ impl Game {
     #[track_caller]
     pub fn reply(&mut self, decision: &Decision<Rules>, answer: Answer) {
         self.respond(decision.player, decision.id, answer).unwrap();
+    }
+    /// Advance to the next decision, keeping each seat's published `Revealed`
+    /// table events as `(player, from, cards, source, looked)`.
+    pub fn advance_reveals(&mut self) -> [Vec<Reveal>; 4] {
+        let (_, events) = self.advance_with_table_events(Budget::unlimited());
+        events.map(|seat| {
+            seat.into_iter()
+                .filter_map(|event| match event {
+                    VisibleTableEvent::Revealed {
+                        player,
+                        from,
+                        cards,
+                        source,
+                        looked,
+                    } => Some((player, from, cards, source, looked)),
+                    _ => None,
+                })
+                .collect()
+        })
     }
     /// Request the next decision, assert `(seat, reason)`, and verify restorability.
     #[track_caller]

@@ -184,6 +184,11 @@ pub enum Atom {
     },
 }
 
+/// CR 122.1: a nonnegative threshold for a supported kind or for all counters.
+pub(super) fn counter_test_valid(kind: Option<&CounterKind>, value: &Quantity) -> bool {
+    !value.is_negative() && kind.is_none_or(CounterKind::admitted)
+}
+
 impl Atom {
     /// An attacking test no object reader answers
     /// ([`AttackDefenderTest::filter_readable`]); every admission rejects it.
@@ -443,6 +448,10 @@ pub enum ResultZone {
     Exile,
     /// CR 400.7h: the spell a casting effect put onto the stack.
     Stack,
+    /// CR 701.17c, 400.7j: each card a mill moved, in the public zone its
+    /// own move reached (its owner's graveyard, or exile when a replacement
+    /// sent it there, CR 614.1a), while it is still that object there.
+    MillDestination,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]

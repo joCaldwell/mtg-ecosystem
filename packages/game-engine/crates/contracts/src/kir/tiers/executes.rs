@@ -152,7 +152,10 @@ fn spell_costs(p: &SpellProgram, context: Context) -> bool {
                     CostQuantity::Fixed(n) => *n > Quantity::zero(),
                     CostQuantity::X => true,
                 }) || term.chosen_object().is_some_and(|cost| {
-                    cost.count == 1 && !cost.another && cost.minimum_power.is_none() && cost.valid()
+                    (cost.fixed_count() == Some(1) || cost.announces_x())
+                        && !cost.another
+                        && cost.minimum_power.is_none()
+                        && cost.valid_counting_x()
                 })
             })
             && p.optional_additional_costs
@@ -308,18 +311,6 @@ fn cost_conditions<'a>(
     })
 }
 
-fn is_entry_effect_move(instruction: &Instruction) -> bool {
-    matches!(
-        instruction.verb(),
-        Some(kir::Verb::Move {
-            what: kir::SetExpr::One {
-                object: kir::Ref::Source
-            },
-            to: kir::Destination::BattlefieldWithEffects { .. },
-        })
-    )
-}
-
 /// CR 601.2d: a fixed total of at least one divided among the sole target
 /// occurrence of objects or any targets, its slots at most the total (each
 /// target receives at least one), each slot's share dealt by exactly one
@@ -426,11 +417,14 @@ fn validate_program(
     for Instruction::Kernel { node, .. } in &p.instructions {
         cost_conditions(node, &announced, &mut paid)?;
     }
-    if paid.iter().any(|id| {
-        !p.optional_additional_costs
-            .iter()
-            .any(|c| c.identity == **id)
-    }) {
+    // CR 702.33d: a triggered program reads its card's costs; `triggered` checks those.
+    if context != Context::Triggered
+        && paid.iter().any(|id| {
+            !p.optional_additional_costs
+                .iter()
+                .any(|c| c.identity == **id)
+        })
+    {
         return cell("program", "undeclared_cost_condition");
     }
     let bit = match context {
@@ -525,10 +519,8 @@ fn validate_program(
         })
         .collect();
     if let [(offset, node, body, source_block)] = followups.as_slice() {
-        // CR 400.7, 603.7c: the capture names the objects the immediately
-        // preceding instruction of the same block moved to a proved zone:
-        // the source an activated entry effect returned, every token a
-        // creation made, or the one announced permanent exiled (CR 111.1, 614.16).
+        // CR 400.7, 603.7c: only a plain battlefield move may have
+        // intervening continuous effects. Other captures stay adjacent.
         if let kir::Node::Delayed {
             capture_from: Some(producer),
             ..
@@ -547,18 +539,23 @@ fn validate_program(
             );
             let returns = matches!(body.instructions.as_slice(),
                 [Instruction::Kernel { node, .. }] if node.returns_captured_members());
-            let admitted = producer.checked_add(1) == Some(*offset)
-                && p.instructions.get(producer).is_some_and(|instruction| {
-                    instruction.source_block() == *source_block
-                        && (if returns {
-                            instruction.battlefield_exile_target(&p.targets).is_some()
-                        } else {
-                            (is_entry_effect_move(instruction)
-                                && context == Context::Activated
-                                && exiles)
-                                || instruction.controller_creation().is_some()
-                        })
-                });
+            let admitted = p.instructions.get(producer..*offset).is_some_and(|range| {
+                if !returns && Instruction::captures_battlefield_move(range, *source_block) {
+                    return true;
+                }
+                let [instruction] = range else {
+                    return false;
+                };
+                instruction.source_block() == *source_block
+                    && (if returns {
+                        instruction.battlefield_exile_target(&p.targets).is_some()
+                    } else {
+                        (instruction.is_entry_effect_move()
+                            && context == Context::Activated
+                            && exiles)
+                            || instruction.controller_creation().is_some()
+                    })
+            });
             if !admitted {
                 return cell("program", "delayed_capture_requires_preceding_move");
             }
@@ -624,6 +621,7 @@ fn normalize_group_amount(amount: &mut kir::Amount) -> bool {
     match amount {
         Amount::Count { .. }
         | Amount::Greatest { .. }
+        | Amount::Least { .. }
         | Amount::Devotion { .. }
         | Amount::SpellTargets { .. } => return false,
         // These amounts have no evaluator in a standalone group leaf.
@@ -1196,7 +1194,7 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
     if !a.cost.validate_terms(a.functioning_zone, false)
         || a.cost
             .has_source_object_cost(ChosenCostAction::EXILE_FROM_BATTLEFIELD)
-            && (a.x_mana != 0
+            && (a.announces_x()
                 || !a.hybrid_mana.is_empty()
                 || !a.cost_changes.is_empty()
                 || a.modal.is_some()
@@ -1240,11 +1238,15 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
     }
     // CR 107.3a, 107.4e-f, 602.2b: a battlefield ability's X and hybrid or
     // Phyrexian symbols are announced before its targets and paid in its
-    // mana window; a modal ability or another zone has no announcement.
+    // mana window; a modal ability or another zone has no announcement. An
+    // X of chosen objects is announced the same way (CR 601.2b).
+    if (a.announces_x() || !a.hybrid_mana.is_empty())
+        && (a.functioning_zone != FunctioningZone::Battlefield || a.modal.is_some())
+    {
+        return cell("activated", "announced_mana");
+    }
     if (a.x_mana > 0 || !a.hybrid_mana.is_empty())
-        && (a.functioning_zone != FunctioningZone::Battlefield
-            || a.modal.is_some()
-            || a.cost.energy().is_some()
+        && (a.cost.energy().is_some()
             || a.cost.mana().is_none()
             || !a.hybrid_mana.iter().all(hybrid_symbol)
             // CR 119.4, 601.2h: a Phyrexian life payment beside a printed
@@ -1368,7 +1370,11 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
     }
     // CR 702.29a/e, 602.2a: cycling and typecycling use fixed mana and the
     // exact hand card, then draw one or search, reveal and shuffle.
-    if a.program.instructions.iter().any(is_entry_effect_move) {
+    if a.program
+        .instructions
+        .iter()
+        .any(Instruction::is_entry_effect_move)
+    {
         return cell("activated", "entry_effect_move_requires_graveyard_source");
     }
     if a.functioning_zone == FunctioningZone::Hand && hand_discard_activation(a) {
@@ -1417,7 +1423,7 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
                 Context::Activated,
                 a.functioning_zone,
                 None,
-                a.x_mana > 0,
+                a.announces_x(),
                 false,
                 super::activation_cost_object(a),
                 false,
@@ -1636,13 +1642,7 @@ fn triggered(d: &Definition, a: &TriggeredAbility) -> Result<(), String> {
         if *pattern == kir::EventPattern::self_enters() {
             let mut paid = Vec::new();
             paid_cost_reads(condition, &mut paid);
-            if paid.iter().any(|id| {
-                !d.spell
-                    .iter()
-                    .flat_map(|spell| &spell.optional_additional_costs)
-                    .chain(&d.alternative_cost)
-                    .any(|cost| cost.identity == *id)
-            }) {
+            if paid.iter().any(|id| !d.declares_paid_cost(id)) {
                 return cell("trigger", "undeclared_cost_condition");
             }
         }
@@ -1696,6 +1696,14 @@ fn triggered(d: &Definition, a: &TriggeredAbility) -> Result<(), String> {
         modal_shape(&a.program, modal, true)?;
     }
     for p in a.programs() {
+        // CR 702.138b: a step "if"/"unless" reads a cost this card declares.
+        let mut paid = vec![];
+        for Instruction::Kernel { node, .. } in &p.instructions {
+            cost_conditions(node, &BTreeSet::new(), &mut paid).ok();
+        }
+        if paid.iter().any(|id| !d.declares_paid_cost(id)) {
+            return cell("program", "undeclared_cost_condition");
+        }
         if a.modal.as_ref().and_then(|m| m.selections.get(&0)) != Some(p) {
             attachment_source(d, p)?;
             validate_program(
@@ -2095,19 +2103,25 @@ fn reads_linked(condition: &kir::Cond) -> bool {
 /// earns no tier, regardless of its capability and execution reviews.
 pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
     let c = &d.characteristics;
-    if d.static_abilities
+    // Static grants share a source key. Only independent, unlimited
+    // permissions from the library top can share it without a use ledger.
+    let mut permissions = d
+        .static_abilities
         .iter()
-        .filter(|ability| {
-            matches!(
-                ability.effect,
-                kir::StaticEffect::Rule {
-                    rule: kir::StaticRule::PlayPermission { .. },
-                    ..
-                }
-            )
+        .filter_map(|ability| match &ability.effect {
+            kir::StaticEffect::Rule {
+                rule:
+                    kir::StaticRule::PlayPermission {
+                        zone, use_limit, ..
+                    },
+                condition,
+            } => Some((*zone, use_limit, condition)),
+            _ => None,
+        });
+    if permissions.clone().nth(1).is_some()
+        && !permissions.all(|(zone, limit, condition)| {
+            zone == kir::PlayZone::OwnLibraryTop && limit.is_none() && condition.is_none()
         })
-        .count()
-        > 1
     {
         return cell("static", "multiple_static_play_permissions");
     }
@@ -2482,7 +2496,9 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
                     && match cost.action {
                         ChosenCostAction::Sacrifice => d.flashback.is_some(),
                         ChosenCostAction::Discard => {
-                            d.has_graveyard_discard() && cost.count == 1 && cost.filter.is_empty()
+                            d.has_graveyard_discard()
+                                && cost.fixed_count() == Some(1)
+                                && cost.filter.is_empty()
                         }
                         _ => false,
                     }
