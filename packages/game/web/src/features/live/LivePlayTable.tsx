@@ -1591,11 +1591,10 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const costTaps = current && pick && asked?.reason.reason === 'chosen_object_cost' && asked.reason.action === 'tap'
     ? pick.options.flatMap((option) => option.handle && state.picks[option.slot]?.includes(option.index) ? [option.handle] : []) : [];
   const shown = useMemo(() => withTapped(withMove(withSlotMarks(placed()), move), new Set([...staged.map(p => p.plan.source), ...costTaps, ...tapReserved.keys()]), payment?.tapped ?? null),
-    [current, fronted, pairing, asked, state.picks, bottoming, pick, tapKey, move, payment, aliases, explanation, chipNames, view.choosing]);
+    [current, fronted, pairing, asked, state.picks, bottoming, pick, tapKey, move, payment, aliases, explanation, chipNames, view.choosing, tones, request]);
   /** Keep the announced target visible when the draft changes. A hit marks
    * its damaging object, never the source of the replacement effect. */
   function withSlotMarks(table: PlayTableModel): PlayTableModel {
-    if (!current || !pick || !asked || !explanation) return table;
     const marks = new Map<string, PlayBadge[]>();
     const mark = (id: string, badge: PlayBadge) => {
       const handle = aliases.get(id) ?? id;
@@ -1603,36 +1602,41 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       if (!list.some((item) => item.key === badge.key)) list.push(badge);
       marks.set(handle, list);
     };
-    for (const { hit, text } of explanation.candidates ?? []) {
-      const id = hit?.damage_source.current;
-      if (id && hit?.source_ordinal) mark(id, { key: 'hit', short: String(hit.source_ordinal), label: text, tone: 'accent' });
+    // Core's announced picks. A set kept one pick at a time marks them for its
+    // keeper, even before the next draft binds, so a card kept for one slot
+    // does not read as fresh for the next. Every other view gets a neutral
+    // mark that never guesses what a pick does (the prompt says), in the
+    // colour of the player whose set it is.
+    const keeping = view.choosing?.chooser === view.viewer && request?.player === view.viewer && request.reason.reason === 'choose_for_each';
+    for (const [member, handle] of view.choosing?.picks ?? []) {
+      const whose = member === view.viewer ? 'you' : chipNames.get(seatHandle(member)) ?? `Seat ${member + 1}`;
+      mark(handle, keeping ? { key: 'kept', short: 'Kept', label: `Kept for ${whose}`, tone: 'neutral' }
+        : { key: 'chosen', short: 'Chosen', label: `Chosen for ${whose}`, seat: tones.get(member) ?? 0 });
     }
-    explanation.slots?.forEach(({ original, name }, i) => {
-      if (!original) return;
-      const offered = pick.options.find((option) => option.slot === i && option.index === original.candidate);
-      const id = offered?.handle ?? original.object ?? original.stack;
-      if (id) mark(id, { key: `original-${i}`, short: `↩${i + 1}`, label: name, tone: 'neutral' });
-    });
-    targetSlots(asked, explanation)?.forEach(({ slot, name }, i) => {
-      for (const index of state.picks[slot] ?? []) {
-        const handle = pick.options.find((option) => option.index === index && option.slot === slot)?.handle;
-        if (handle) mark(handle, { key: `slot-${slot}`, short: String(i + 1), label: name, tone: 'accent' });
+    if (current && pick && asked && explanation) {
+      for (const { hit, text } of explanation.candidates ?? []) {
+        const id = hit?.damage_source.current;
+        if (id && hit?.source_ordinal) mark(id, { key: 'hit', short: String(hit.source_ordinal), label: text, tone: 'accent' });
       }
-    });
-    // A set kept one pick at a time: core's earlier picks show where they sit,
-    // so a card kept for one slot does not read as fresh for the next.
-    if (asked.reason.reason === 'choose_for_each') {
-      for (const [member, handle] of view.choosing?.picks ?? []) {
-        const whose = member === view.viewer ? 'you' : chipNames.get(seatHandle(member)) ?? `Seat ${member + 1}`;
-        mark(handle, { key: 'kept', short: 'Kept', label: `Kept for ${whose}`, tone: 'neutral' });
-      }
+      explanation.slots?.forEach(({ original, name }, i) => {
+        if (!original) return;
+        const offered = pick.options.find((option) => option.slot === i && option.index === original.candidate);
+        const id = offered?.handle ?? original.object ?? original.stack;
+        if (id) mark(id, { key: `original-${i}`, short: `↩${i + 1}`, label: name, tone: 'neutral' });
+      });
+      targetSlots(asked, explanation)?.forEach(({ slot, name }, i) => {
+        for (const index of state.picks[slot] ?? []) {
+          const handle = pick.options.find((option) => option.index === index && option.slot === slot)?.handle;
+          if (handle) mark(handle, { key: `slot-${slot}`, short: String(i + 1), label: name, tone: 'accent' });
+        }
+      });
     }
     if (!marks.size) return table;
     const marked = (card: PlayCard) => {
       const rows = marks.get(card.id);
       if (!rows) return card;
       // Identical sources need separate badges even when normally piled.
-      const split = rows.some((row) => row.key.startsWith('original-') || row.key === 'hit' || row.key === 'kept');
+      const split = rows.some((row) => row.key.startsWith('original-') || row.key === 'hit' || row.key === 'kept' || row.key === 'chosen');
       return { ...card, ...(split ? { stackKey: null } : {}), marks: [...rows, ...(card.marks ?? [])] };
     };
     const next = mapCards(table, marked);
