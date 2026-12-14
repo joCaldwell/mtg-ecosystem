@@ -1425,15 +1425,14 @@ fn constrained(program: &SpellProgram) -> bool {
             .any(|spec| !spec.announcement.distinct_from.is_empty())
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "testkit"))]
 mod tuple_tests {
     use super::*;
+    use crate::testkit::FixtureCatalog;
 
     #[test]
     fn copy_tuple_does_not_authenticate_a_foreign_graveyard_card() {
-        let raw = include_str!("../../../../tests/fixtures/expected-ir.json");
-        let prep =
-            Prepared::admit(Catalog::read(raw).unwrap(), ScenarioConfig::land_return()).unwrap();
+        let prep = FixtureCatalog::Base.admit(ScenarioConfig::land_return());
         let mut txn = RulesTxn::new(prep);
         let source = txn.state.rules.objects[&CardId(1)].id;
         let mut entry: StackInstance = serde_json::from_str(r#"{"id":1,"source":null,"controller":0,"kind":{"entry":"spell"},"targets":[],"announced_targets":[[],[],[],[]],"total_cost":{"generic":"0","colored":[]},"cast_from":{"zone":"hand","owner":0}}"#).unwrap();

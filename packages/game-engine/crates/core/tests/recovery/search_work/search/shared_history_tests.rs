@@ -142,21 +142,10 @@ fn face_down_root_rejects_without_exporting_the_card_identity() {
     m.req();
     Driver::pay(&mut m, &[4]);
     assert!(m.current(perm).unwrap().face_down.is_none());
-    for _ in 0..200 {
-        let d = m.req();
+    m.pass_until(|m, d| {
         let at5 = m.turn().number >= 5 && m.turn().step == TurnStep::PrecombatMain;
-        if at5 && d.player == PlayerId(0) && d.reason == Reason::Priority {
-            break;
-        }
-        let a = match d.reason {
-            Reason::Priority => d.pass(),
-            Reason::Attackers => d.attack(vec![]),
-            Reason::Blockers => d.block(vec![]),
-            Reason::Discard => d.pick_objects(d.objects_offered()[..d.required_count()].to_vec()),
-            o => panic!("unexpected {o:?}"),
-        };
-        m.reply(&d, a);
-    }
+        at5 && d.player == PlayerId(0) && d.reason == Reason::Priority
+    });
     assert_eq!(m.turn().number, 5);
     let sc = m.search_context(PlayerId(0), "fd".into(), Budget::unlimited());
     let QueryResult::Complete(QueryValue::SearchContext(ctx)) = sc else {

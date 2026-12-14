@@ -2,10 +2,6 @@ use super::*;
 use Color::*;
 use payments::{AnnouncementCompleted, AnnouncementPayment};
 
-fn sr_game() -> Game {
-    let prep = FixtureCatalog::Base.admit(ScenarioConfig::stack_response());
-    Game::with_trace(prep, TraceMode::Detailed)
-}
 fn step_mana(g: &mut Game, s: u8, a: Answer) {
     ans(g, Some(s), a);
     let d = g.req();
@@ -55,7 +51,7 @@ fn casting_mana_stages_rejections_forgeries_and_m3_foundation_contracts() {
     let d = g.next_test_decision();
     for (s, a) in [
         (1, finish_pay(true)),
-        (0, pass_ans()),
+        (0, pick(0)),
         (0, d.cast(sr_spell(0))),
         (0, d.activate_mana(g.obj(sr_land(1).0))),
         (0, d.activate_mana(oid(sr_land(0).0, 1))),
@@ -140,7 +136,7 @@ fn failed_payment_can_undo_or_keep_casting_mana_without_undoing_floated_mana() {
         activate(&mut g, 0, sr_land(0));
         ans(&mut g, Some(0), finish_pay(true));
         assert_eq!(g.req().reason, Reason::Priority);
-        ans(&mut g, Some(0), pass_ans());
+        ans(&mut g, Some(0), pick(0));
         let tap = g.req().activate_mana(g.obj(extra.0));
         ans(&mut g, Some(1), tap);
         g.req();
@@ -184,7 +180,7 @@ fn mana_response_queries_reject_priority_target_and_foreign_handle_actions() {
     let action = Action::Cast { card: land.clone() };
     let cast_land = vd.select(Candidate::Action { action });
     for (s, a) in [
-        (0, pass_ans()),
+        (0, pick(0)),
         (0, cast_land),
         (0, vd.targets(vec![land])),
         (0, vd.activate_mana(ObjectHandle("v1-o0".into()))),
