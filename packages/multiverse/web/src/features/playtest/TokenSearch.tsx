@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { TableActionStepper } from "@multiverse/game-ui";
 import type { CardData } from "../../api/client.ts";
 import { useCardSearch } from "../../api/useCardSearch.ts";
 import { CardResult, ColorIdentity } from "../../mtg/index.ts";
@@ -10,15 +11,17 @@ import styles from "./TokenSearch.module.css";
  * dropdown of fixed width under that seat's token button, so typing,
  * loading and hovering never move it: the arrows move through the
  * results, Enter or a click creates the token for that seat (who owns and
- * controls it, CR 111.2). Keys typed here stay here; Escape and a press
+ * controls it, CR 111.2), as many as the count beside the field (1–20,
+ * one step). Keys typed here stay here; Escape and a press
  * outside close it, except on a seat's token button, which toggles it. */
 export function TokenSearch({ label, onCreate, onClose }: {
   label: string;
-  onCreate: (oracleId: string) => void;
+  onCreate: (oracleId: string, count: number) => void;
   onClose: (escaped: boolean) => void;
 }) {
   const [query, setQuery] = useState("");
   const [index, setIndex] = useState(0);
+  const [count, setCount] = useState(1);
   const { results, error, loading } = useCardSearch(query, { filterIdentity: false, tokens: true, debounceMs: 200 });
   const rows = results ?? [];
   const highlighted = Math.min(index, Math.max(rows.length - 1, 0));
@@ -57,7 +60,7 @@ export function TokenSearch({ label, onCreate, onClose }: {
       setIndex((highlighted + (e.key === "ArrowDown" ? 1 : -1) + rows.length) % rows.length);
     } else if (e.key === "Enter") {
       e.preventDefault();
-      onCreate(rows[highlighted]!.oracle_id);
+      onCreate(rows[highlighted]!.oracle_id, count);
     }
   }
   const pt = (card: CardData) => card.power != null && card.toughness != null
@@ -69,11 +72,14 @@ export function TokenSearch({ label, onCreate, onClose }: {
         e.stopPropagation();
         if (e.key === "Escape" && !e.nativeEvent.isComposing) { e.preventDefault(); onClose(true); }
       }}>
+      <div className={styles.field}>
       <input className={styles.input} autoFocus value={query} placeholder="Card or token, or Scryfall syntax"
         autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} enterKeyHint="go"
         role="combobox" aria-label="Find a card or token" aria-autocomplete="list" aria-expanded={open}
         aria-controls={open ? listId : undefined} aria-activedescendant={open ? `${listId}-${highlighted}` : undefined}
         onChange={(e) => setQuery(e.target.value)} onKeyDown={onKeyDown} />
+      <TableActionStepper label="How many" value={String(count)} min="1" max="20" onChange={(n) => setCount(Number(n))}>×</TableActionStepper>
+      </div>
       {(loading || error || results) && <div ref={list} id={listId} className={styles.results} role={open ? "listbox" : undefined}
         aria-label={open ? "Cards and tokens" : undefined}
         // A press on a result must not pull focus out of the field.
@@ -82,7 +88,7 @@ export function TokenSearch({ label, onCreate, onClose }: {
           : error ? <ErrorLine className={styles.none}>Couldn't search cards. {error}</ErrorLine>
           : !open ? <Text role="status" tone="muted" as="div" className={styles.none}>No cards or tokens match.</Text>
           : rows.map((card, i) => <CardResult key={card.oracle_id} id={`${listId}-${i}`} card={card} compact
-            highlighted={i === highlighted} onHighlight={() => setIndex(i)} onPick={() => onCreate(card.oracle_id)}
+            highlighted={i === highlighted} onHighlight={() => setIndex(i)} onPick={() => onCreate(card.oracle_id, count)}
             end={<>{card.token && <ColorIdentity colors={card.color_identity} label="Colour" />}{pt(card)}</>} />)}
       </div>}
     </div>

@@ -24,6 +24,40 @@ fn duplicate() -> Failure {
 /// "N [filter]": a fixed positive number of chosen objects, with no "up
 /// to", group constraint or random choice (CR 107.1a, 701.21a).
 pub(super) fn chosen_objects(what: &ast::ObjectRef) -> Option<(&ast::ObjectFilter, u32)> {
+    let (filter, count) = chosen_ref(what)?;
+    Some((filter, fixed_count(count).filter(|n| *n > 0)?))
+}
+
+/// CR 107.3a, 601.2b: "N [filter]" or "X [filter]", X being announced.
+pub(super) fn chosen_quantity(what: &ast::ObjectRef) -> Option<(&ast::ObjectFilter, CostQuantity)> {
+    let (filter, count) = chosen_ref(what)?;
+    match count {
+        ast::Amount::X(_) => Some((filter, CostQuantity::X)),
+        _ => Some((
+            filter,
+            CostQuantity::fixed(fixed_count(count).filter(|n| *n > 0)?),
+        )),
+    }
+}
+
+/// CR 107.3a: a chosen-object cost term whose count is the announced X.
+pub(crate) fn counts_x(cost: &ast::Cost) -> bool {
+    let what = match cost {
+        ast::Cost::Sacrifice(c) => &*c.what,
+        ast::Cost::TapObjects(c) => &*c.what,
+        ast::Cost::Exile(c) => &*c.what,
+        ast::Cost::Return(c) => &*c.what,
+        ast::Cost::Reveal(c) => &*c.what,
+        ast::Cost::Discard(c) => match &*c.what {
+            ast::CostDiscardWhat::ObjectRef(what) => &**what,
+            _ => return false,
+        },
+        _ => return false,
+    };
+    matches!(chosen_quantity(what), Some((_, CostQuantity::X)))
+}
+
+fn chosen_ref(what: &ast::ObjectRef) -> Option<(&ast::ObjectFilter, &ast::Amount)> {
     let ast::ObjectRef::Filter(what) = what else {
         return None;
     };
@@ -37,7 +71,7 @@ pub(super) fn chosen_objects(what: &ast::ObjectRef) -> Option<(&ast::ObjectFilte
     else {
         return None;
     };
-    Some((filter, fixed_count(count).filter(|n| *n > 0)?))
+    Some((filter, count))
 }
 
 /// "your graveyard" (CR 404.1), with no position or depth.
@@ -421,7 +455,7 @@ pub(super) fn spell_additional(
         return Err(reject("printed"));
     }
     let cost = chosen::lower(cost).map_err(|_| reject(&format!("{}-filter", variant(cost))))?;
-    if cost.count != 1 || cost.another {
+    if !(cost.fixed_count() == Some(1) || cost.announces_x()) || cost.another {
         return Err(reject("chosen_count"));
     }
     spell.additional_costs.push(CostTerm::Object {

@@ -271,7 +271,7 @@ fn outer_payment_budget(txn: &RulesTxn, frame: &Frame) -> Result<Option<PaymentB
         if let Some((cost, eligible)) = txn.mode_payment_objects(entry)? {
             budget.needs_untapped = cost.action == ChosenCostAction::Tap;
             budget.eligible = eligible;
-            budget.required = cost.count as usize;
+            budget.required = cost.least_count();
         } else if budget.staged.is_empty() {
             return Ok(None);
         }
@@ -472,7 +472,7 @@ fn can_finish_mana_cohort(
             }
         }
     }
-    let needed = (cost.count as usize).saturating_sub(prefix.len());
+    let needed = cost.least_count().saturating_sub(prefix.len());
     suffix >= needed && spent + needed.saturating_sub(free) <= remaining_budget
 }
 
