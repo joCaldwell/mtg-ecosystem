@@ -1019,6 +1019,12 @@ impl Worker {
     ) -> Result<SubmissionResult, String> {
         let busy = Instant::now();
         let result = self.submit_inner(seat, request, now);
+        // Another seat's accepted answer ends an automated seat's run.
+        if let Ok(SubmissionResult::Accepted { .. }) = result
+            && self.streak.is_some_and(|((s, ..), _)| s != seat)
+        {
+            self.streak = None;
+        }
         let duration = busy.elapsed();
         if let Some(anchor) = self.last_sample {
             self.last_sample = Some(

@@ -40,7 +40,7 @@ pub trait SeatPolicy: Send {
 /// must be chumped, and points targets and choices at opponents. It skips
 /// casts core's hint marks short, and each priority action is tried once a
 /// turn, so a cast whose payment rewinds is never offered again in a loop.
-/// A payment still open after [`PAY_FINISHES`] finishes is cancelled.
+/// After [`PAY_FINISHES`] failed finishes a payment is cancelled.
 /// Anything it can't answer goes to [`fallback`].
 #[derive(Default)]
 pub struct Scripted {
@@ -51,12 +51,13 @@ pub struct Scripted {
     tried: Vec<String>,
     /// Colors the payment in progress still lacks, for a mana color choice.
     needed: Vec<Color>,
-    /// Finishes answered since the seat's last priority decision.
+    /// Finishes with nothing left to pay since the last priority decision.
     finishes: u32,
 }
-/// A payment, nested mana-ability payments included, that is still open
-/// after this many finishes is cancelled (CR 734.1). A source whose own
-/// cost can't be met otherwise rewinds and is offered again forever.
+/// After this many finishes with nothing left to pay, nested mana-ability
+/// payments included, a payment is cancelled (CR 734.1) and an attack or
+/// block is cut to its minimum. A source whose own cost can't be met
+/// otherwise rewinds and is offered again forever.
 pub const PAY_FINISHES: u32 = 8;
 impl SeatPolicy for Scripted {
     fn decide(&mut self, input: &PolicyInput<'_>) -> Result<Answer, String> {
@@ -93,6 +94,11 @@ impl SeatPolicy for Scripted {
                 if d.index(&Candidate::Flag { flag: Flag::Accept }).is_some() =>
             {
                 d.pick_one(&Candidate::Flag { flag: Flag::Accept })
+            }
+            // A declaration whose cost keeps failing can't be cancelled:
+            // declare as little as allowed.
+            (Reason::Attackers | Reason::Blockers, _) if self.finishes >= PAY_FINISHES => {
+                minimum_pick(&d.shape)
             }
             (Reason::Attackers, Shape::Pick { slots, rules }) => {
                 Ok(attack(&table, d, slots, rules))
@@ -290,7 +296,6 @@ impl Scripted {
             return Ok(Answer::Pay { pay });
         };
         if pool.spend(cost).is_some() || self.finishes >= PAY_FINISHES {
-            self.finishes += 1;
             return Ok(finish);
         }
         let mut available = pool.available();
