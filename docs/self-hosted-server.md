@@ -93,8 +93,19 @@ list the deck builder shows no marks.
 
 Every release ships with the site deploy that approves it, so the site's table
 client and the offered server speak one protocol (`PROTOCOL_SCHEMA_SHA256`, the
-hash of the tracked schema snapshot). One
-command does it for a main commit (default `origin/main`; `--dry-run` stops
+hash of the tracked schema snapshot). Pushing to main releases nothing. To
+release, move `ship` fast-forward (`git push origin origin/main:ship` or
+`<main sha>:ship`); at 21:00 `ship-advance.timer` fast-forwards it to main
+when main changed outside the approval files. Every 2 minutes
+`ship-watch.timer` runs `scripts/ship-watch.sh` in the detached worktree
+`agent-state/coordinator/ship-runner`: when `ship` differs from release's
+build it ships that commit, then `engine:bin-fill`; a failed commit waits for
+`ship` to move. Logs: `agent-state/coordinator/ship-<sha9>.log`, one line per
+run in `ships.log`. Install after `git worktree add --detach <ship-runner> origin/main`:
+`cp scripts/systemd/ship-* ~/.config/systemd/user/ && systemctl --user daemon-reload && systemctl --user enable --now ship-watch.timer ship-advance.timer`;
+stop with `systemctl --user disable --now ship-watch.timer ship-advance.timer`.
+Staging deploys main, so it may offer a server whose protocol differs from its site.
+Manual equivalent (default `origin/main`; `--dry-run` stops
 before publish/approve/snapshot/deploy and prints per-step timings):
 
 ```sh
@@ -111,10 +122,10 @@ the first failure:
    with the pre-promotion DB snapshot (deck-builder `OPERATIONS.md`) and a draft
    GitHub release `server-<commit12>` with `playable.json` and `SHA256SUMS`
    (deleted on failure);
-3. publishes the draft release, verifies `origin/main` shares
-   that protocol, commits only `qualification.ts` and
-   `server/release.json` directly onto `origin/main`, merges that exact tree
-   onto `origin/release`, and pushes both atomically (never force-push);
+3. publishes the draft release, commits only `qualification.ts` and
+   `server/release.json` onto the shipped commit, merges that approval into
+   `origin/release` (exact tree) and `origin/main`, and pushes both
+   atomically (never force-push);
 4. polls Railway every 3 s until `SUCCESS`, falling back after 90 s or
    `SKIPPED` to `railway up --no-gitignore` on Docker-relevant files (`FAILED`,
    `CRASHED`, `REMOVED` fail);
