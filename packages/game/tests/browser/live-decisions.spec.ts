@@ -334,6 +334,13 @@ test('a yield answers only the offered priority pass, and cancelling it is one c
   const main = ownSteps(page).getByRole('button', { name: 'Main 1', exact: true });
   await expect(main).toHaveAttribute('aria-pressed', 'true');
   await expect(main).toHaveAttribute('aria-current', 'step');
+  // From 1280 px down the track keeps only the current step.
+  const upkeep = ownSteps(page).getByRole('button', { name: 'Upkeep', exact: true });
+  await page.setViewportSize({ width: 1440, height: 720 });
+  await expect(upkeep).toBeVisible();
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await expect(upkeep).toBeHidden();
+  await expect(main).toBeVisible();
   // Standard stops in Main 1: nothing is sent until the player acts.
   await page.waitForTimeout(200);
   expect(proof.commands).toEqual([]);

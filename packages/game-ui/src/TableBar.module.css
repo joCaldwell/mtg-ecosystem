@@ -484,11 +484,14 @@ button.chip:hover, button.chip[aria-expanded="true"] { background: rgb(255 255 2
   .step { padding-inline: 7px; }
   .step .keys { display: none; }
 }
-/* Narrower windows keep the current step, in a fixed room, and the primary button. */
-@media (max-width: 75rem) {
-  .track { width: 6.75rem; }
+/* From 1280 px down the track keeps only the current step, with combat's ▾,
+   in a fixed room sized for "First strike ▾", so the steps it frees widen the
+   primary's fixed room; the Steps menus still reach every step. */
+@media (max-width: 80rem) {
+  .track { width: 7rem; }
   .trayBox { justify-items: center; }
   .trayRoom { display: none; }
   .step:not([aria-current]) { display: none; }
+  .substeps > .stepMore { display: inline-flex; }
   .substeps:not(:has([aria-current])) { display: none; }
 }
