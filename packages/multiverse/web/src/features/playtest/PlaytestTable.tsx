@@ -15,7 +15,7 @@ import {
   PLAYER_SEAT, buildModel, cardMaker, openingOf, opponentsOf, ownedIds, playsDeck, seatId, seatName, seatOf, type ModelOptions,
 } from "./playModel.ts";
 import { PlaytestBar, RuleMenu, type TableDrawer, type TableSettings } from "./PlaytestBar.tsx";
-import { PlaytestLog } from "./PlaytestLog.tsx";
+import { logCard, PlaytestLog } from "./PlaytestLog.tsx";
 import { PlaytestNotes } from "./PlaytestNotes.tsx";
 import { ProliferateDialog } from "./ProliferateDialog.tsx";
 import { RollTray, type TableRoll } from "./RollTray.tsx";
@@ -390,6 +390,21 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   }, { enabled: scry === null });
 
   const current = rolls[0];
+  // A revealed top card shows beside its seat's chip for a beat, as a live
+  // reveal does; the log already open when the table mounts replays nothing.
+  const [reveal, setReveal] = useState<{ id: number; seat: number; cards: readonly string[] } | null>(null);
+  const logSeen = useRef<number | null>(null);
+  useEffect(() => {
+    const last = s.log.at(-1)?.step ?? -1, seen = logSeen.current;
+    logSeen.current = last;
+    const shown = seen === null ? undefined : [...s.log].reverse().find((e) => e.step > seen && e.kind === "reveal" && e.cards?.length);
+    if (shown) setReveal({ id: shown.step, seat: shown.seat, cards: shown.cards! });
+  }, [s.log]);
+  const revealNotice = reveal ? {
+    reveal: { id: reveal.id, seat: seatId(reveal.seat), player: seatName(v, reveal.seat), zone: ZONE_LABELS.library,
+      cards: reveal.cards.map((oracle) => logCard(v, oracle, s.cards[oracle]?.name ?? "")) },
+    onDone: (id: number) => setReveal((was) => (was?.id === id ? null : was)),
+  } : null;
   const rollNotice = current && throwState && current.kind !== "number" ? {
     outcome: current.kind === "coin" ? current : { ...current, coins: [] },
     early: false,
@@ -487,6 +502,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
           stackTurn={`${f.turn}:${f.active}`}
           stackAction={f.zones.stack.length ? <TableAction disabled={busy} onClick={() => play.resolve([f.zones.stack.at(-1)!])}>Resolve top</TableAction> : undefined}
           rollNotice={rollNotice}
+          revealNotice={revealNotice}
           model={model}
           adapter={play.adapter}
           settings={settings}
