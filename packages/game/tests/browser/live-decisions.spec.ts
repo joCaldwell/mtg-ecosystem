@@ -144,8 +144,9 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
   // The first answer commits the next view: Main 2's priority, or with
   // `announce` core asking for X, a decision of another kind.
   let moved = false;
-  const commit = async () => {
+  const commit = async (command?: string) => {
     if (moved || read.state.status !== 'available') return;
+    if (command) consumed.add(command);
     moved = true; read = structuredClone(read); read.next = String(BigInt(read.next) + BigInt(1));
     if (read.state.status === 'available') Object.assign(read.state.observation, { decision: { ...options.announce ? announce : request, token: 'synthetic-next' } }).view.turn.step = 'postcombat_main' as never;
     if (options.announce && read.state.status === 'available') read.state.observation.decision_context!.candidates = [];
@@ -207,7 +208,7 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
       await expect.poll(saved).toContain(body); expect(command.expected_revision).toBe(read.next); expect(command.command.token).toBe(read.state.observation.decision?.token);
       commands.push(command.command.answer);
       if (options.refuse) { await route.fulfill({ json: { status: 'rejected', reason: 'invalid_response', command_id: command.command_id } }); return; }
-      if (options.late && commands.length === 1) { consumed.add(command.command_id); await commit(); }
+      if (options.late && commands.length === 1) await commit(command.command_id);
       await route.fulfill({ json: { status: 'accepted', command_id: command.command_id } }); return;
     }
     if (/\/commands\/[a-f0-9]{32}$/.test(path)) { const id = path.split('/').at(-1)!; await route.fulfill({ json: { command_id: id, status: { status: consumed.has(id) ? 'consumed_by_rules' : 'pending' } } }); return; }
@@ -340,7 +341,7 @@ test('the bar resizes and its controls glide as a pick changes it', async ({ pag
 test('a decision of another kind grows the bar from the last one', async ({ page }) => {
   const proof = await host(page, 'produce', { late: true, announce: true });
   proof.release();
-  // The payment strip's finish answers it; core's X announcement replaces the strip.
+  // The strip's Pay hands the plan to the host; core's X announcement replaces the strip.
   expect(await glide(page, page.getByRole('button', { name: 'Pay', exact: true }).first())).toBeGreaterThan(8);
   await expect(page.getByRole('textbox', { name: 'Choose', exact: true })).toHaveValue('1');
 });
