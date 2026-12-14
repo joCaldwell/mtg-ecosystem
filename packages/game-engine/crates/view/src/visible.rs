@@ -1328,12 +1328,28 @@ pub struct DecisionContext {
     pub instruction: Option<DecisionInstruction>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub candidates: Vec<CandidateLabel>,
+    /// CR 601.2h: a multi-object cost step, counted for the deciding seat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress: Option<DecisionProgress>,
+}
+/// Objects chosen so far of a cost's fixed total, never their identities.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DecisionProgress {
+    pub chosen: u32,
+    pub total: u32,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VisibleToken {
     pub name: String,
     pub keywords: Vec<KeywordAbility>,
+    /// CR 111.3, 111.10, 613.1f: a face-up battlefield recipe token
+    /// whose printed abilities still match and have no static or triggered
+    /// rows. Keywords are separate (`keywords`), as are granted abilities.
+    /// Absence gives no proof.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub quiet: bool,
     /// Identifies the checked predefined template (CR 111.10) when the token's whole
     /// recipe is the template's, all active printed abilities equal it, including
     /// costs and output, and it prints a mana ability. Omitted means unproved. This identifies

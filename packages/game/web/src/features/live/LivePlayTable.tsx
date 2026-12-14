@@ -1313,7 +1313,9 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     ];
     // A priority decision answered from the table and the bar needs no row.
     if (barPass && !options.length && !stepNote && !refusal) return null;
-    const progress = ballots ?? (back || pick.single || !most ? null : tableProgress(asked, state.picks));
+    // Core counts a multi-object cost's steps (CR 601.2h): "1 of 2", then "2 of 2".
+    const costStep = explanation.progress && `${explanation.progress.chosen + 1} of ${explanation.progress.total}`;
+    const progress = ballots ?? (back ? null : costStep ?? (pick.single || !most ? null : tableProgress(asked, state.picks)));
     const primary = back ? null : passOption ? 'pass' : confirmLabel ? 'confirm' : !pick.options.length ? 'none' : null;
     return { ...words, progress, ...(unpayable ? { alert: "Can't pay any cost" } : {}),
       ...(choices ? { content: choices, trayed: true, trayLabel: asked.reason.reason === 'choose_modes' ? explanation.slots?.[0]?.name ?? 'Modes' : 'Costs' } : {}),

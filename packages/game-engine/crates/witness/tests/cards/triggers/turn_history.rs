@@ -72,10 +72,7 @@ fn trigger_turn_history_ordinals_once_per_turn_draws_and_sacrifices() {
         "0B Mazirek, Kraul Death Priest; 0B Grizzly Bears; 1B Grizzly Bears; \
          0H Innocent Blood; 0B Swamp; libs Island*6",
     );
-    exec(
-        &mut g,
-        "play 3 pay=4 prio; choice; pickc 1; choice; pickc 2; req",
-    );
+    exec(&mut g, "play 3 pay=4 prio; choice; pickc 1; req");
     check(&g, "stack=2");
     exec(&mut g, "restore; settle");
     check(&g, "ctr 0:+1=2");
