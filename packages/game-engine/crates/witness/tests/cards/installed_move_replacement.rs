@@ -164,7 +164,7 @@ fn move_filters_and_private_library_top_permissions() {
             "CR 305.1, 401.5: reveal only your top and play both lands and spells from there",
             &[FUTURE_SIGHT],
             "any; 0B Future Sight; 0L Forest; 0L Grizzly Bears; 0L Island; 0B Forest*2; 1L Mountain",
-            "chk known 1=0/0:1; chk can_land 1=y; chk can_land 3=n; land 1; req; chk known 1=0/0:1; cast 2; req; chk known 1=0/; pay 4..=5; settle",
+            "chk known 1=0/0:1; chk can_land 1=y; chk can_land 3=n; land 1; req; chk known 1=0/0:1; chk can_cast 2=Cast Grizzly Bears from the top of your library=1+G; cast 2; req; chk known 1=0/; pay 4..=5; settle",
             "zone 1=B; zone 2=B; can_land 3=n; lib_order 0=3; known 0=0/0:1; known 1=0/0:1",
         ),
         (
@@ -174,7 +174,7 @@ fn move_filters_and_private_library_top_permissions() {
                 record!("aece819e-3678-48bc-9677-d06ebfa58b4e"),
             ],
             "any; 0B Icetill Explorer; 0B Verge Rangers; 0G Forest; 0L Forest*2; 0B Forest; 1B Mountain*2",
-            "chk can_land 3=y; land 2; req; settle",
+            "chk can_land 2=Play Forest from your graveyard=-; chk can_land 3=Play Forest from the top of your library=-; land 2; req; settle",
             "zone 2=B; zone 3=G0; can_land 3=y; can_land 4=n",
         ),
         (

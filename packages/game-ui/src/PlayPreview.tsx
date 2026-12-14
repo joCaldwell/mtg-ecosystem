@@ -11,11 +11,46 @@ export const PREVIEW_W = 320;
  * attachment chips, reserved for every card so the size never changes. */
 export const PREVIEW_STRIPS = 40 + 24 + 40;
 
+/** The least size, in px, a preview's rules text steps down to before the face grows taller. */
+const TEXT_FLOOR = 11;
+/** A text face's font is this share of its width (PlayCard .text). */
+const TEXT_SHARE = .085;
+
+/** Fits a text face's whole rules text on the preview's `card`, `width` px
+ * wide: its font steps down from the card's own toward TEXT_FLOOR, then the
+ * face grows taller than the print. Art faces show the print and are left be. */
+function fitText(card: HTMLElement, width: number) {
+  card.style.removeProperty('--game-text-w');
+  card.style.removeProperty('--game-preview-h');
+  delete card.dataset.grow;
+  const text = card.querySelector<HTMLElement>('[data-play-rules]')?.parentElement;
+  const over = () => Boolean(text && text.scrollHeight > text.clientHeight + 1);
+  if (!text || !over()) return;
+  const size = (font: number) => card.style.setProperty('--game-text-w', `${font / TEXT_SHARE}px`);
+  let fits = Math.min(TEXT_FLOOR, width * TEXT_SHARE), cuts = width * TEXT_SHARE;
+  size(fits);
+  if (over()) {
+    card.dataset.grow = '';
+    // The live stats' room grows with the face (PlayPreview .card), so settle on a height that holds both.
+    for (let step = 0; step < 3 && over(); step++) card.style.setProperty('--game-preview-h', `${text.scrollHeight}px`);
+    return;
+  }
+  // The largest size that fits, to a few hundredths of a px.
+  for (let step = 0; step < 6; step++) {
+    const middle = (fits + cuts) / 2;
+    size(middle);
+    if (over()) cuts = middle; else fits = middle;
+  }
+  size(fits);
+}
+
 /** Where the preview docks inside the table, in px from its top left. */
 export interface PreviewDock {
   readonly left: number;
   readonly top: number;
   readonly width: number;
+  /** Over the decision bar: the face grew past the room above it. */
+  readonly above?: boolean;
 }
 
 /** A large, readable view of the hovered or focused card, placed by PlayTable
@@ -52,12 +87,22 @@ export function PlayPreview({ card, dock, alternate, textOnly, effects, offers, 
   // (CR 708.5), otherwise its back; either way marked, with whatever stats the host states.
   const down = current.faceDown;
   const real = down ? current.hiddenFace : face;
-  const frame = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => { if (!focus && frame.current) onMeasure?.(frame.current.offsetHeight); });
-  return <div className={styles.preview} aria-hidden="true" data-play-popup=""
+  const frame = useRef<HTMLDivElement>(null), faceBox = useRef<HTMLDivElement>(null);
+  // Fitted before the frame is measured, so the dock places its final height,
+  // and measured again as the art arrives or fails and the face changes size.
+  useLayoutEffect(() => {
+    if (faceBox.current) fitText(faceBox.current, dock.width);
+    const element = frame.current;
+    if (focus || !element) return;
+    onMeasure?.(element.offsetHeight);
+    const observer = new ResizeObserver(() => onMeasure?.(element.offsetHeight));
+    observer.observe(element);
+    return () => observer.disconnect();
+  });
+  return <div className={styles.preview} aria-hidden="true" data-play-popup="" data-above={dock.above || undefined}
     style={{ left: dock.left, top: dock.top, '--game-preview-w': `${dock.width}px` } as CSSProperties}>
     <div ref={frame} className={styles.frame}>
-      <div className={styles.card} data-tapped={current.tapped || undefined}>
+      <div ref={faceBox} className={styles.card} data-tapped={current.tapped || undefined}>
         {real ? <PlayFaceView face={real} textOnly={textOnly || !real.image} className={styles.face} priority="high" />
           : <span className={styles.back} />}
         {down && <span className={styles.downMark}>Face-down</span>}

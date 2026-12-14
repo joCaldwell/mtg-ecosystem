@@ -181,6 +181,15 @@ pub(in crate::engine) fn grant_face_key(
     }
 }
 
+/// CR 113.7: the object that granted the live grant `grant`: a static's
+/// grantor, or the source of the effect that grants it while it lasts.
+pub(in crate::engine) fn grant_source(txn: &RulesTxn, grant: GrantKey) -> Option<ObjectId> {
+    match grant {
+        GrantKey::Static { grantor, .. } => Some(grantor),
+        GrantKey::Effect { effect, .. } => Some(grant_effect(txn, effect).ok()?.origin.source),
+    }
+}
+
 /// Order a published list of grants that already survived layer 6. The
 /// timestamp and APNAP rank come from the rules layer. A seat's handle
 /// breaks ties only when presenting the surviving abilities (CR 613.7m).
