@@ -1152,7 +1152,7 @@ pub(super) fn trigger_cast(
     }
 }
 
-/// CR 702.33d, 702.137c, 702.138b: the paid-cost read of a "kicked",
+/// CR 702.33d, 702.137a, 702.138b: the paid-cost read of a "kicked",
 /// "[keyword] cost was paid" or "escaped" condition, and the object it names.
 pub(crate) fn paid_cost_read(
     clause: &ast::Condition,

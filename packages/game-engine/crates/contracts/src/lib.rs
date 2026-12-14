@@ -2616,7 +2616,7 @@ pub struct Definition {
     pub provenance: SourceProvenance,
 }
 impl Definition {
-    /// CR 702.33d, 702.137c, 702.138b: a paid-cost identity this card's own casts can record.
+    /// CR 702.33d, 702.137a, 702.138b: a paid-cost identity this card's own casts can record.
     pub fn declares_paid_cost(&self, id: &str) -> bool {
         self.spell
             .iter()
