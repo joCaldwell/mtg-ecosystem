@@ -208,6 +208,8 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   const looking = look !== null;
   const options: ModelOptions = { drawn, looking, side };
   const targeting = targetingId && f.zones.stack.includes(targetingId) ? targetingId : null;
+  // Picking ends for good once its object leaves the stack: an undo that brings it back does not resume it.
+  useEffect(() => { if (targetingId && !targeting) setTargeting(null); }, [targetingId, targeting]);
   const built = useMemo(() => buildModel(v, options), [v, drawn, looking, side]); // eslint-disable-line react-hooks/exhaustive-deps
   // The object being targeted wears the accent ring while its targets are picked.
   const model = useMemo(() => !targeting || !built.stack ? built
@@ -413,7 +415,11 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
         onDrawSeveral={() => askCount("draw")} onCreateToken={() => openToken(side)}
         onOpponents={play.setOpponents} onDayNight={play.setDayNight} />
       {/* Escape ends picking targets before the table's own Escape (selection, stack list). */}
-      <div className={styles.area} onKeyDownCapture={(e) => { if (targeting && e.key === "Escape") { e.preventDefault(); setTargeting(null); } }}>
+      <div className={styles.area} onKeyDownCapture={(e) => {
+        if (!targeting || e.key !== "Escape" || (e.target as HTMLElement).closest('input, textarea, [role="dialog"], [data-play-overlay]')) return;
+        e.preventDefault();
+        setTargeting(null);
+      }}>
         <PlayTable key={game}
           label="Playtest table"
           stackTurn={`${f.turn}:${f.active}`}

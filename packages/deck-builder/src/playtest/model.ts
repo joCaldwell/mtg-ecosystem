@@ -865,15 +865,21 @@ function leave(frame: Frame, seat: number) {
     if (obj.attached_player === seat) delete obj.attached_player;
   }
 }
+/** Whether every player can tell which object a target is: in a public
+ * zone, and face up unless it is a face-down permanent (CR 708.5). */
+function targetable(f: Frame, id: string): boolean {
+  const zone = zoneOf(f, id);
+  return PUBLIC_ZONES.has(zone) && (!f.objects[id]!.face_down || zone === "battlefield");
+}
 /** Recorded targets live on the stack: an object that leaves it keeps none,
- * and a target that left the table, went to a hidden zone or left the game
+ * and a target that left the table, went out of sight or left the game
  * drops out. */
 function tidyTargets(f: Frame) {
   const stack = new Set(f.zones.stack);
   for (const obj of Object.values(f.objects)) {
     if (!obj.targets) continue;
     if (stack.has(obj.id)) obj.targets = obj.targets.filter((t) => "id" in t
-      ? f.objects[t.id] && PUBLIC_ZONES.has(zoneOf(f, t.id))
+      ? f.objects[t.id] && targetable(f, t.id)
       : t.seat === 0 || (f.opponents[t.seat - 1] && f.opponents[t.seat - 1]!.defeated_turn === null));
     if (!stack.has(obj.id) || !obj.targets.length) delete obj.targets;
   }
@@ -1648,7 +1654,7 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       if (zoneOf(f, obj.id) !== "stack") throw new ServiceError("Only an object on the stack has targets");
       for (const t of action.targets) {
         if ("seat" in t) livePlayer(f, t.seat);
-        else if (t.id === obj.id || !PUBLIC_ZONES.has(zoneOf(f, t.id))) throw new ServiceError("Choose a card on the table or a player");
+        else if (t.id === obj.id || !targetable(f, t.id)) throw new ServiceError("Choose a card on the table or a player");
       }
       const keys = action.targets.map((t) => "id" in t ? t.id : `seat:${t.seat}`);
       if (new Set(keys).size !== keys.length) throw new ServiceError("Choose each target once");

@@ -46,9 +46,10 @@ export function checkFrame(s: Pick<PlaytestSession, "cards">, f: Frame): void {
       // A blocker is on the battlefield, not attacking, and blocks attackers there.
       (o.blocking !== undefined && (!onField || o.attacking !== null ||
         o.blocking.some((a) => !f.zones.battlefield.includes(a) || f.objects[a]?.attacking == null))) ||
-      // Recorded targets sit on a stack object and name public objects or live seats.
+      // Recorded targets sit on a stack object and name objects in sight or live seats.
       (o.targets !== undefined && (!f.zones.stack.includes(id) || o.targets.some((t) => "id" in t
-        ? t.id === id || !f.objects[t.id] || f.zones.library.includes(t.id) || f.zones.hand.includes(t.id)
+        ? t.id === id || !f.objects[t.id] || f.zones.library.includes(t.id) || f.zones.hand.includes(t.id) ||
+          (f.objects[t.id]!.face_down && !f.zones.battlefield.includes(t.id))
         : t.seat > seats || (t.seat > 0 && f.opponents[t.seat - 1]!.defeated_turn !== null)))) ||
       // An ability is on the stack, its controller's; any seat may have one.
       (o.ability && (!f.zones.stack.includes(id) || o.token || o.controller !== o.owner || o.control.length > 0)) ||
