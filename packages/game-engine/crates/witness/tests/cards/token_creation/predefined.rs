@@ -243,16 +243,12 @@ fn predefined_tokens_mana_template_blood_privacy_replacements_and_food() {
         finish_discard(g, 1);
     });
     check(&g, "zone 1=G0");
-    // CR 701.9a, 400.2: a discard paid as a cost publishes its move; only the
-    // owner, who saw the card in hand, gets the hand handle.
-    let (hand, yard) = (
-        Zone::Hand { owner: PlayerId(0) },
-        Zone::Graveyard { owner: PlayerId(0) },
-    );
-    assert!(
-        moves[0] == [(hand, yard, true, true)] && moves[1] == [(hand, yard, false, true)],
-        "{moves:?}"
-    );
+    // CR 701.9a, 400.2: a cost discard's move; only the owner gets the hand handle.
+    let hand = Zone::Hand { owner: PlayerId(0) };
+    let yard = Zone::Graveyard { owner: PlayerId(0) };
+    let own = vec![(hand, yard, true, true)];
+    let other = vec![(hand, yard, false, true)];
+    assert_eq!(moves[..2], [own, other]);
     exec(&mut g, "settle");
     let [food]: [ObjectId; 1] = g.tokens(0, Some("Food Token")).try_into().unwrap();
     assert_tok(&g, food, PredefinedToken::Food);

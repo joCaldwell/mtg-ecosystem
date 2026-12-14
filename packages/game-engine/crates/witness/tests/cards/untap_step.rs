@@ -49,8 +49,7 @@ fn untap_step_statics_join_limits_and_skips() {
     exec(&mut g, "play 0 t=1 pay=2,6,7; settle_stack");
     check(&g, "tap 1=y");
     let events = g.capture_table_events(|g| exec(g, "atk 3->1,4->1; to_main 1"));
-    // CR 120.3a, 504.1: combat damage is one public LifeChanged and seat 1's
-    // draw-step draw one public Drawn, in every stream (CR 402.3).
+    // CR 120.3a, 504.1, 402.3: combat damage and the draw-step draw, public in every stream.
     for seat in events {
         use VisibleTableEvent::{Drawn, LifeChanged};
         let kept: Vec<_> = seat
