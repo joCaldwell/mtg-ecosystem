@@ -192,14 +192,15 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
   }
 
   /** A recorded target as the stack's arrows draw it: a stack object, a card
-   * on its controller's board, in the shown side's graveyard or exile pile
-   * (else under its owner's chip), or a player. */
+   * on its controller's board, in its owner's graveyard or exile pile while
+   * the rail shows it (else under its owner's chip), or a player. */
   function stackTarget(t: NonNullable<TableObject["targets"]>[number]): PlayStackTarget {
     if ("seat" in t) return { label: seatName(view, t.seat), seat: seatId(t.seat) };
     const zone = zoneOf.get(t.id), obj = f.objects[t.id]!;
     if (zone === "stack") return { label: nameOf(t.id), stack: t.id };
-    const piled = (zone === "graveyard" || zone === "exile") && obj.owner === (options.side ?? 0);
-    return { label: nameOf(t.id), card: t.id, seat: seatId(zone === "battlefield" ? obj.controller : obj.owner), ...(piled ? { pile: zone } : {}) };
+    const piled = zone === "graveyard" || zone === "exile";
+    const pile = obj.owner === (options.side ?? 0) ? zone : `${zone}:${seatId(obj.owner)}`;
+    return { label: nameOf(t.id), card: t.id, seat: seatId(zone === "battlefield" ? obj.controller : obj.owner), ...(piled ? { pile } : {}) };
   }
   function card(id: string): PlayCard {
     const obj = f.objects[id], tc = s.cards[obj.oracle_id], zone = zoneOf.get(id)!;
@@ -416,6 +417,25 @@ export function buildModel(view: PlaytestView, options: ModelOptions): PlayTable
       return { id: `${zone}${suffix}`, label: zone === "command" ? "Command" : "Companion", cards, ...(emblems.length ? { emblems } : {}) };
     });
   const attackersOn = (seat: number) => f.zones.battlefield.filter((id) => f.objects[id].attacking === seat).length;
+  // A seat's graveyard, exile and library. The library's top card is public
+  // while played revealed or just revealed (the server retires a one-off
+  // reveal on the next action); a look in progress at the shown side's shows
+  // the back, since those cards are out in the strip. Another seat's pile ids
+  // carry its seat, as its command zone's do.
+  const pilesOf = (seat: number, suffix: string): PlayPile[] => {
+    const owned = (zone: Zone) => ownedIds(view, zone, seat);
+    const top = (zone: Zone) => { const ids = owned(zone); return ids.length ? card(ids[ids.length - 1]!) : null; };
+    const library = owned("library"), looking = seat === side && options.looking;
+    const revealed = !looking && !!library.length && (playerState(view, seat).top_revealed || f.revealed === library[0]);
+    return ([
+      // Graveyard and exile above the library, which sits nearest the hand.
+      { id: `graveyard${suffix}`, label: "Graveyard", count: owned("graveyard").length, top: top("graveyard"), ids: owned("graveyard") },
+      { id: `exile${suffix}`, label: "Exile", count: owned("exile").length, top: top("exile"), ids: owned("exile") },
+      { id: `library${suffix}`, label: "Library", count: library.length,
+        top: revealed ? card(library[0]!) : null, revealed,
+        dragId: !looking ? library[0] ?? null : null },
+    ] satisfies PlayPile[]).map((pile) => (seat ? { ...pile, seat: seatId(seat) } : pile));
+  };
   // Every other player, you among them while another seat's side shows.
   const others = [0, ...opponentsOf(view).map((_, i) => i + 1)].filter((seat) => seat !== side);
   const opponents: PlaySeat[] = others.map((seat) => {
@@ -434,7 +454,7 @@ export function buildModel(view: PlaytestView, options: ModelOptions): PlayTable
       cards: roots.filter((id) => f.objects[id].controller === seat).map(card),
       // Another board can be shown at full size: its battlefield, and its own
       // command zones in the rail (public, CR 408.2; ids no drop accepts).
-      battlefield: lanes(seat), zones: smallZones(seat, `:${seatId(seat)}`),
+      battlefield: lanes(seat), zones: smallZones(seat, `:${seatId(seat)}`), piles: pilesOf(seat, `:${seatId(seat)}`),
       hint: String(seat),
       attackers: attackersOn(seat),
       out: p.defeated_turn === null ? null
@@ -444,17 +464,7 @@ export function buildModel(view: PlaytestView, options: ModelOptions): PlayTable
   });
   const battlefield = lanes(side);
   const mine = (zone: Zone) => ownedIds(view, zone, side);
-  const top = (zone: Zone) => {
-    const ids = mine(zone);
-    return ids.length ? card(ids[ids.length - 1]) : null;
-  };
   const me = playerState(view, side);
-  const library = mine("library");
-  // The top card is public while played revealed or just revealed (the
-  // server retires a one-off reveal on the next action); a look in progress
-  // shows the back, since those cards are out in the strip.
-  const revealed = !options.looking && !!library.length &&
-    (me.top_revealed || f.revealed === library[0]);
   return withPlayerAttachments({
     player: {
       id: seatId(side),
@@ -480,14 +490,7 @@ export function buildModel(view: PlaytestView, options: ModelOptions): PlayTable
     battlefield,
     // Another seat's hand names its seat: a viewer who may not act for it sees backs.
     hand: { id: "hand", label: "Hand", cards: mine("hand").map(card), ...(side ? { seat: seatId(side) } : {}) },
-    piles: ([
-      // Graveyard and exile above the library, which sits nearest the hand.
-      { id: "graveyard", label: "Graveyard", count: mine("graveyard").length, top: top("graveyard") },
-      { id: "exile", label: "Exile", count: mine("exile").length, top: top("exile") },
-      { id: "library", label: "Library", count: library.length,
-        top: revealed ? card(library[0]!) : null, revealed,
-        dragId: !options.looking ? library[0] ?? null : null },
-    ] satisfies PlayPile[]).map((pile) => (side ? { ...pile, seat: seatId(side) } : pile)),
+    piles: pilesOf(side, ""),
     stack: { id: "stack", label: "Stack", cards: f.zones.stack.map(card) },
     ...(f.effects?.length ? { effects: effectsOf(view) } : {}),
   });

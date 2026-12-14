@@ -286,7 +286,8 @@ fn payment_objects_for_mode(
     let Some(cost) = cost else {
         return Ok(None);
     };
-    let eligible = txn.eligible_cost_objects(entry.controller, entry.source_id()?, &cost, false)?;
+    let eligible =
+        txn.eligible_cost_objects(entry.controller, entry.source_id()?, &cost, false, true)?;
     Ok(Some((cost, eligible)))
 }
 

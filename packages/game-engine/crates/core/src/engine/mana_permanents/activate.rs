@@ -426,7 +426,8 @@ fn validate_permanent_mana_costs(
             return Err("mana source would consume a reserved payer".into());
         }
         if let Some(cost) = a.costs.chosen() {
-            let eligible = txn.eligible_cost_objects(player, source, cost, a.taps_source())?;
+            let eligible =
+                txn.eligible_cost_objects(player, source, cost, a.taps_source(), true)?;
             if !can_finish_mana_cohort(&budget, cost, &eligible, &[]) {
                 return Err("mana cost would consume a reserved payer".into());
             }
@@ -497,7 +498,7 @@ fn next_mana_cost_objects(
         remaining_payment_budget(txn, resume, activation.source, &activation.ability.costs)?
     {
         let eligible =
-            txn.eligible_cost_objects(activation.player, activation.source, cost, tap)?;
+            txn.eligible_cost_objects(activation.player, activation.source, cost, tap, true)?;
         let mut prefix = activation.chosen_prefix.clone();
         candidates.retain(|&id| {
             prefix.push(id);

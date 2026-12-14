@@ -140,7 +140,6 @@ pub(super) fn remove(
     counter: &ast::ObjectFilterCounterConstraintsItemCounter,
     count: &ast::CostRemoveCountersCount,
 ) -> Result<Instruction, Failure> {
-    uncounted(cx)?;
     let reject = || step("remove-counters", "counter_kind_or_amount");
     let ast::ObjectFilterCounterConstraintsItemCounter::CounterSpec(counter) = counter else {
         return Err(reject());
@@ -173,7 +172,6 @@ pub(super) fn transfer(
 ) -> Result<Instruction, Failure> {
     use ast::ObjectFilterCounterConstraintsItemCounter as Kind;
     use kir::{CounterSelection, Node};
-    uncounted(cx)?;
     let ast::CostRemoveCountersCount::Amount(count) = &*e.count else {
         return Err(step("move-counters", "count"));
     };

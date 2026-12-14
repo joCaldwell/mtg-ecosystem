@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { usePlay } from './play-context.ts';
 import { useDrop } from './play-drop.tsx';
-import { amountIsZero, candidateCount, readOnlyAdapter, type PlayMenuItem, type PlaySeat } from './play-model.ts';
+import { amountIsZero, candidateCount, pileCandidates, readOnlyAdapter, type PlayMenuItem, type PlaySeat } from './play-model.ts';
 import { PlayBadgeView } from './PlayCard.tsx';
 import { PlayCounterPanel } from './PlayCounters.tsx';
 import { FIT, seatForm } from './play-fit.ts';
@@ -82,8 +82,8 @@ export function PlaySeatView({ seat, width, cells, rowStart, peeking = false, li
   const attackers = seat.attackers ?? 0;
   // The host's offer, such as this player as a target; the viewer's own act.
   const candidate = host.candidate?.(seat.id) ?? null;
-  // Candidates on a board the field does not show: the chip shows it.
-  const choices = onShow && !showing ? candidateCount(seat.cards, host) : 0;
+  // Candidates on a board, or in piles, the field does not show: the chip shows it.
+  const choices = onShow && !showing ? candidateCount(seat.cards, host) + pileCandidates(seat.piles, host) : 0;
   // A narrow seat gives its life steps' room to its name (beside the peek),
   // choices and keywords. The total still edits on click.
   // A name beside the peek may still be cut short: its title holds it whole.
@@ -101,11 +101,13 @@ export function PlaySeatView({ seat, width, cells, rowStart, peeking = false, li
       onSelect: () => { if (opened.current) setPanel(opened.current); } },
   ];
   // The count leaves once its board shows: focus that board's first
-  // candidate, or the table, rather than dropping focus to the page.
+  // candidate, else a pile holding one, or the table, rather than dropping
+  // focus to the page.
   function showChoices() {
     const table = drop.ref.current?.closest<HTMLElement>('[data-play-table]');
     onShow?.();
-    requestAnimationFrame(() => (table?.querySelector<HTMLElement>('[data-play-field] [data-play-card][data-candidate]') ?? table)?.focus());
+    requestAnimationFrame(() => (table?.querySelector<HTMLElement>('[data-play-field] [data-play-card][data-candidate]')
+      ?? table?.querySelector<HTMLElement>('[data-play-rail] [data-play-pile][data-candidates] > button') ?? table)?.focus());
   }
   function openMenu(element: HTMLElement, x: number, y: number) { setPanel(null); setMenu({ x, y, element }); }
   const step = (delta: 1 | -1) => setLife && <button type="button" className={styles.step} aria-label={`${seat.name} ${delta < 0 ? 'loses' : 'gains'} one life`}

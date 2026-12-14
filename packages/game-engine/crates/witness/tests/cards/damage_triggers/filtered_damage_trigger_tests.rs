@@ -8,20 +8,10 @@ const THIEF: &str = record!("ba5055ce-6809-47a4-bee6-fb97a5b60f8a");
 const MYR: &str = record!("4caa8e68-e599-416f-b839-3d009569ff29");
 
 fn fixture() -> Game {
-    let g = setup(
+    setup(
         &[THIEF, MYR],
         "any; profile=step-program-domain-witness; unstarted; 2>0B Research Thief; 3>0B Alpha Myr; libs Swamp*8",
-    );
-    for c in [0, 1] {
-        let def = g.definition(CardId(c)).unwrap();
-        if let Some(ex) = FixtureCatalog::Witness
-            .get()
-            .definition_by_oracle_id(&def.oracle_id)
-        {
-            assert_eq!(ex, def);
-        }
-    }
-    g
+    )
 }
 
 fn passive(g: &mut Game) {

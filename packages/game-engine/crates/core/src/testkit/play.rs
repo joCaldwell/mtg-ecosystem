@@ -9,12 +9,15 @@ pub fn plus(base: &Quantity, delta: i64) -> Quantity {
     value
 }
 
-/// Answer routine priority, combat, and discard decisions with defaults.
+/// Answer routine priority, combat, discard and trigger-order decisions with defaults.
 pub fn default_answer(decision: &Decision<Rules>) -> Answer {
     match decision.reason {
         Reason::Priority => decision.pass(),
         Reason::Attackers => decision.attack(vec![]),
         Reason::Blockers => decision.block(vec![]),
+        Reason::OrderTriggers => Answer::Order {
+            order: (0..decision.candidates.len() as u32).collect(),
+        },
         Reason::Discard => {
             let n = decision.required_count();
             decision.pick_objects(decision.objects_offered().into_iter().take(n).collect())

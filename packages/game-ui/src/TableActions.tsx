@@ -201,11 +201,14 @@ interface BarFit {
  * disabling rather than removing. Options too wide for the room move, all
  * together, to a tray that opens upward at the bar's width; `trayed` sends
  * them there from open, as for more than three amounts. `find` stays in C
- * before them, so a long list filters in its tray. A prompt wider than
+ * before them, so a long list filters in its tray. `reason`, the host's
+ * words for why a pressed answer falls short, opens above the bar at its
+ * width (in the tray, when open), so the bar never changes its outline
+ * for it. A prompt wider than
  * the room L is left wraps, and the bar grows taller. With `stack`, a room
  * too narrow for L beside C and R, as on a phone, puts L in a row above
  * them, and C and R in rows of their own if they still do not fit. */
-export function TableDecisionBar({ label, layoutKey, name, progress, prompt, promptTitle, alert, find, options, trayed, commits, busy, stack, trayLabel = 'Choices', className }: {
+export function TableDecisionBar({ label, layoutKey, name, progress, prompt, promptTitle, alert, reason, find, options, trayed, commits, busy, stack, trayLabel = 'Choices', className }: {
   label: string;
   layoutKey: string;
   name?: ReactNode;
@@ -214,6 +217,7 @@ export function TableDecisionBar({ label, layoutKey, name, progress, prompt, pro
   /** The prompt in full, on hover. */
   promptTitle?: string | null | undefined;
   alert?: string | null | undefined;
+  reason?: string | null | undefined;
   find?: ReactNode;
   options?: ReactNode;
   trayed?: boolean | undefined;
@@ -261,7 +265,14 @@ export function TableDecisionBar({ label, layoutKey, name, progress, prompt, pro
       const tray = c > 0 && (!!trayed || chrome + want + c + r > room);
       const wc = tray ? toggle : c;
       const wl = Math.max(low, Math.min(Math.max(l, 200), room - chrome - wc - r));
-      setFit({ key: layoutKey, room, width: Math.min(room, chrome + wl + wc + r), l: wl, c: wc, r, tray, stacked: null });
+      // Each zone then grows to a 2rem grid while the room allows, so
+      // decisions whose words differ a little, such as attackers and then
+      // blockers, open in one outline: R first, then L, then C.
+      const grid = 2 * (parseFloat(getComputedStyle(element.ownerDocument.documentElement).fontSize) || 16);
+      let spare = room - chrome - wl - wc - r;
+      const grow = (w: number) => { const g = Math.max(0, Math.min(Math.ceil(w / grid - 0.01) * grid - w, spare)); spare -= g; return w + g; };
+      const gr = grow(r), gl = grow(wl), gc = wc && grow(wc);
+      setFit({ key: layoutKey, room, width: Math.min(room, chrome + gl + gc + gr), l: gl, c: gc, r: gr, tray, stacked: null });
     }
     setOpen(layoutKey);
   });
@@ -276,6 +287,8 @@ export function TableDecisionBar({ label, layoutKey, name, progress, prompt, pro
   const style = fit && !probing ? { '--game-bar-w': `${fit.width}px`, '--game-bar-l': `${fit.l}px`, '--game-bar-c': `${fit.c}px`, '--game-bar-r': `${fit.r}px` } as CSSProperties : undefined;
   const tray = !probing && !!fit?.tray;
   const trayOpen = tray && open === layoutKey;
+  // One node from shown to cleared, through a measure or the tray, so it is announced once.
+  const why = reason ? <p className={styles.reason} role="alert">{reason}</p> : null;
   return <section ref={bar} className={`${styles.bar} ${className ?? ''}`} aria-label={label} aria-busy={busy || undefined}
     data-play-keep="" data-void={voided || undefined} data-probe={probing || undefined} data-stacked={!probing && fit?.stacked || undefined} style={style}>
     <div className={styles.zl} data-zone="l">
@@ -294,7 +307,7 @@ export function TableDecisionBar({ label, layoutKey, name, progress, prompt, pro
     {probing && options && <span className={styles.toggleProbe} data-zone="toggle" aria-hidden="true">
       <TableAction tabIndex={-1}><svg viewBox="0 0 16 16" /> {trayLabel}</TableAction>
     </span>}
-    {trayOpen && <div className={styles.tray} role="group" aria-label={trayLabel}>{options}</div>}
+    {(trayOpen || why) && <div className={styles.tray} role={trayOpen ? 'group' : undefined} aria-label={trayOpen ? trayLabel : undefined}>{why}{trayOpen && options}</div>}
   </section>;
 }
 

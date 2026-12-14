@@ -5,6 +5,7 @@ import { handBadge } from '@multiverse/game-ui/badges';
 import type { PlayCard, PlayLogPart } from '@multiverse/game-ui';
 import type { PresentationArtifact } from '../generated/presentation.d.ts';
 import { decisionBudget, heldSeat, owedBy, stepBeats, withArrivals } from '../web/src/presentation/live-beats.ts';
+import { dismissReveal, observeReveals } from '../web/src/presentation/reveal-feed.ts';
 import { liveLogPanel, observeLog, voteProgress, type LiveLog, type LogStep } from '../web/src/presentation/live-log.ts';
 import type { View } from '../web/src/presentation/live-play.ts';
 import opening from './current-opening.ts';
@@ -79,6 +80,21 @@ test('a card revealed from an opening hand is logged for its owner by Oracle ide
   });
   const log = read(setup([]), setup([[1, 'bear']]), setup([[1, 'bear'], [1, 'relic'], [0, 'bear']]), view({ turn: 1, step: 'upkeep', known_searched_hand: [[1, 'bear'], [1, 'relic'], [0, 'bear']] }));
   assert.deepEqual(lines(log), ['You: Kept 7', 'Seat 2: Kept 7', 'Seat 2: Revealed [Bear]', 'Seat 2: Revealed [Relic]', 'You: Revealed [Bear]']);
+});
+
+test('an in-game hand reveal is logged and shown once; a returning cast or the viewer\'s own look is not', () => {
+  const known = (...rows: [number, string][]) => view({ known_searched_hand: rows });
+  const casting = view({ known_searched_hand: [[1, 'bear']], objects: [card('s1', 'relic', stack, 1)], stack: [spell('s1', 1, { cast_complete: false })] });
+  const mine = view({ known_searched_hand: [[1, 'bear'], [0, 'bear']], stack: [spell('s9', 0)] });
+  // Seat 2 reveals a Bear, then Relic leaves its hand to be cast and the cast reverses; you reveal; your spell shows you Seat 2's Alpha.
+  const trail = steps(known(), known([1, 'bear']), casting, known([1, 'bear'], [1, 'relic']), mine, view({ known_searched_hand: [[1, 'bear'], [0, 'bear'], [1, 'alpha']] }));
+  assert.deepEqual(lines(observeLog(null, 'match', trail)), ['Seat 2: Revealed [Bear]', 'You: Revealed [Bear]']);
+  const feed = observeReveals(null, 'match', trail);
+  assert.deepEqual(feed.queue.map(({ player, from, cards }) => ({ player, from, cards })),
+    [{ player: 1, from: 'hand', cards: ['bear'] }, { player: 0, from: 'hand', cards: ['bear'] }]);
+  assert.deepEqual(dismissReveal(feed, 0).queue.map((r) => r.player), [0]);
+  // Across a resume gap another player's new row may be your private look: nothing shows.
+  assert.deepEqual(observeReveals(null, 'match', [trail[0]!, { ...trail[1]!, cursor: String(BigInt(trail[1]!.cursor) + 2n) }]).queue, []);
 });
 
 test('your draws name their cards; another player\'s draws are a count, never a card', () => {
