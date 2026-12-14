@@ -451,6 +451,8 @@ function arrowMarks(root: HTMLElement, cards: readonly PlayCard[]): Mark[] {
   // The chip band's boxes; chip routes run under its lowest chip.
   const chips = [...root.querySelectorAll<HTMLElement>('[data-play-seat]')].map((c) => local(c.getBoundingClientRect())).filter((c) => c.width > 0);
   const lane = Math.max(...chips.map((c) => c.y + c.height)) + LANE;
+  // Shares already on each seat chip: the next one sits left of them.
+  const onChip = new Map<string, number>();
   const rail = root.querySelector('[data-play-rail]')?.getBoundingClientRect(), drawer = stack.closest('aside')?.getBoundingClientRect();
   for (const card of cards) {
     const from = find(stack, card.id);
@@ -459,7 +461,7 @@ function arrowMarks(root: HTMLElement, cards: readonly PlayCard[]): Mark[] {
     const tone = card.onStack?.tone ?? 0;
     for (const [i, target] of (card.onStack?.targets ?? []).entries()) {
       const base = { key: `${card.id}>${i}`, tone, gone: target.gone, illegal: target.legal === false };
-      const share = (ring: Box) => target.share ? { share: { x: ring.x + ring.width, y: ring.y, text: target.share } } : {};
+      const share = (ring: Box, left = 0) => target.share ? { share: { x: ring.x + ring.width - left, y: ring.y, text: target.share } } : {};
       const onStack = target.stack ? find(stack, target.stack) : null;
       if (onStack) {
         marks.push({ ...base, ...toStackObject(start, local(onStack)) });
@@ -483,8 +485,10 @@ function arrowMarks(root: HTMLElement, cards: readonly PlayCard[]): Mark[] {
       // A player, or a card on a board not shown: up into the seat's chip,
       // threading a gap between the chips of a lower row when the band wraps.
       const route = toSeat(start, chip, lane, riseAt(chip, chips.filter((c) => c.y >= chip.y + chip.height)));
-      const ring = grow(chip, RING);
-      if (route) marks.push({ ...base, ...route, ring: target.gone ? undefined : ring, ...share(ring) });
+      if (!route) continue;
+      const ring = grow(chip, RING), n = target.share ? onChip.get(target.seat!) ?? 0 : 0;
+      if (target.share) onChip.set(target.seat!, n + 1);
+      marks.push({ ...base, ...route, ring: target.gone ? undefined : ring, ...share(ring, n * 28) });
     }
   }
   return marks;
