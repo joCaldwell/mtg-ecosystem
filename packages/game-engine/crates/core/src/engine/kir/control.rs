@@ -279,7 +279,7 @@ enum AskKind {
         payer: PlayerId,
     },
     /// CR 101.4, 101.4c: the members still to choose, in APNAP order, the
-    /// current member's slot, and every pick so far (public, CR 101.4b).
+    /// current member's slot, and every object kept so far, once (CR 101.4b).
     /// A `decider` answers for every member.
     #[serde(rename = "choose_for_each")]
     Each {
