@@ -137,6 +137,8 @@ function useTrack(p: TableBarProps & { seat: number }) {
     setAt({ x: e.clientX, y: e.clientY });
   }
   const step = (to: typeof phase) => { const action = stepTo(phase, to, t); if (action) p.act(action); };
+  // The collapsed track's chip opens the same menu under it, the steps first.
+  const chip = useTableMenu();
   const items: TableMenuItem[] = [
     { kind: "action", id: "next", label: "Next step", keys: ["Space"], disabled: p.busy, onSelect: () => p.act(stepForward(phase, t)) },
     { kind: "action", id: "previous", label: "Previous step", keys: ["⇧", "Space"], disabled: p.busy || !stepBack(phase, t),
@@ -154,7 +156,7 @@ function useTrack(p: TableBarProps & { seat: number }) {
       <TableBarLabel>{f.turn ? <>Turn <b>{f.turn}</b></> : <b>Opening hand</b>}</TableBarLabel>
     </div>,
     center: <div className={styles.turnRow} onContextMenu={openMenu}>
-      <TableSteps label="Steps of the turn" onStep={(id) => step(id as typeof phase)} steps={STEPS.map((x) => ({
+      <TableSteps label="Steps of the turn" onStep={(id) => step(id as typeof phase)} chip={{ label: "Steps", ...chip.trigger }} steps={STEPS.map((x) => ({
         id: x.id, label: x.label, key: x.key, current: x.id === phase, passed: passed(x.id, phase),
         skipped: t.skip && (x.id === "upkeep" || x.id === "end"), disabled: p.busy && x.id !== phase,
       }))} />
@@ -165,6 +167,9 @@ function useTrack(p: TableBarProps & { seat: number }) {
       <span ref={point} className={styles.point} style={at ? { left: at.x, top: at.y } : undefined} />
       <TableMenu label="Steps" items={items} open={at !== null} anchor={at ? point.current : null} enter={enter} align="start"
         onClose={() => setAt(null)} restore={() => opener.current} />
+      <TableMenu label="Steps" {...chip.menu} align="start" items={[
+        ...STEPS.map((x): TableMenuItem => ({ kind: "choice", id: `to-${x.id}`, label: x.label, checked: x.id === phase, onSelect: () => step(x.id) })),
+        { kind: "separator", id: "steps" }, ...items]} />
     </div>,
   };
 }
@@ -301,7 +306,6 @@ function GameMenu(p: TableBarProps & { disabled: boolean; mine: { seat?: number 
     <TableBarButton icon="more" label="Game" {...m.trigger} />
     {m.point}
     <TableMenu label="Game" {...m.menu} items={[
-      { kind: "action", id: "restart", label: "New game", keys: ["⇧", "N"], disabled: p.busy, onSelect: p.onNewGame },
       { kind: "radio", id: "opponents", label: "Opponents", value: count, disabled: p.busy,
         options: SEAT_COUNTS.map((n) => ({ value: n, label: n })), onChange: (n) => p.onOpponents(Number(n)) },
       { kind: "separator", id: "rule" },
@@ -315,6 +319,9 @@ function GameMenu(p: TableBarProps & { disabled: boolean; mine: { seat?: number 
       { kind: "action", id: "draw", label: "Draw several…", keys: ["⇧", "D"], disabled: p.disabled || !p.library, onSelect: p.onDrawSeveral },
       { kind: "action", id: "shuffle", label: "Shuffle library", keys: ["Ctrl", "S"], disabled: p.disabled,
         onSelect: () => p.act({ type: "shuffle", ...p.mine }) },
+      // Last, apart: a focused menu button's Space never lands on it (Z undoes it).
+      { kind: "separator", id: "rule-restart" },
+      { kind: "action", id: "restart", label: "New game", keys: ["⇧", "N"], disabled: p.busy, onSelect: p.onNewGame },
     ]} />
   </>;
 }

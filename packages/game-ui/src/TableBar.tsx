@@ -171,11 +171,14 @@ export interface TableStepMenu {
  * does is the host's (`onStep`); a step with parts shows them over the track
  * as one tray, named by `partsLabel` (or a string label), while the other
  * steps keep their places hidden under it. Each step keeps the room of its
- * widest label, bold or not, so the track never changes width. */
-export function TableSteps({ label, steps, onStep }: {
+ * widest label, bold or not, so the track never changes width. Given
+ * `chip`, the collapsed track (≤80rem) shows the current step as that menu's
+ * trigger, with a chevron, in place of the step itself. */
+export function TableSteps({ label, steps, onStep, chip }: {
   label: string;
   steps: readonly TableStep[];
   onStep: (id: string) => void;
+  chip?: TableStepMenu | undefined;
 }) {
   const text = (x: TableStep) => <span className={styles.stepText}>
     <span>{x.label}</span><span className={styles.stepRoom} aria-hidden="true">{x.label}</span>
@@ -210,6 +213,12 @@ export function TableSteps({ label, steps, onStep }: {
       <div className={styles.trackRow} inert={!!open} aria-hidden={open ? true : undefined}>
         {steps.map((x) => x === open ? shape(x) : button(x))}
       </div>
+      {chip && !open && (() => {
+        const { label: chipLabel, ...trigger } = chip, now = steps.find((x) => x.current);
+        return <button type="button" className={`${styles.step} ${styles.stepNow}`} aria-label={chipLabel} title={chipLabel} {...trigger}>
+          {now && text(now)}<TableBarIcon name="down" className={styles.stepChevron} />
+        </button>;
+      })()}
       {trays.map((x) => <div key={x.id} className={styles.trayBox}>
         <span className={`${styles.substeps} ${styles.trayRoom}`} aria-hidden="true">
           {(x.partsRoom ?? x.parts)!.map(shape)}{x.menu && <span className={`${styles.step} ${styles.stepMore}`}>
