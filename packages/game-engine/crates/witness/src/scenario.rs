@@ -750,16 +750,12 @@ fn run_cmd(g: &mut Game, raw: &str) {
         }
         "hyb" => {
             let d = next_checked(g);
-            let picks: Vec<Vec<u32>> = items(rest)
-                .map(|tok| {
-                    let payment = match tok {
-                        "life" | "P" => HybridPayment::PayTwoLife,
-                        "2" => HybridPayment::PayTwoGeneric,
-                        c => HybridPayment::Mana(parse_color(c)),
-                    };
-                    vec![d.index(&Candidate::HybridPayment { payment }).unwrap()]
-                })
-                .collect();
+            let payments = items(rest).map(|tok| match tok {
+                "life" | "P" => HybridPayment::PayTwoLife,
+                "2" => HybridPayment::PayTwoGeneric,
+                c => HybridPayment::Mana(parse_color(c)),
+            });
+            let picks = vec![vec![crate::outcome_at(&d, payments.collect())]];
             g.reply(&d, Answer::Pick { picks });
         }
         // `div T,T,..` divides among targets (CR 601.2d).
@@ -1406,26 +1402,14 @@ fn check_one(g: &Game, raw: &str) {
                 .is_some();
             assert_eq!(offered, parse_bool(rhs), "{raw}");
         }
-        "cost" => {
-            let got = &g
-                .state
-                .rules
-                .stack
-                .last()
-                .expect("empty stack for cost")
-                .total_cost;
-            assert_eq!(got, &parse_mana_cost(rhs), "{raw}");
-        }
-        "paid" => {
-            let got = &g
-                .state
-                .rules
-                .stack
-                .last()
-                .expect("empty stack for paid")
-                .paid;
-            let want = (rhs != "-").then(|| parse_mana_cost(rhs));
-            assert_eq!(got, &want, "{raw}");
+        "cost" | "paid" => {
+            let entry = g.state.rules.stack.last().expect("empty stack for cost");
+            if key == "cost" {
+                assert_eq!(entry.total_cost, parse_mana_cost(rhs), "{raw}");
+            } else {
+                let want = (rhs != "-").then(|| parse_mana_cost(rhs));
+                assert_eq!(entry.paid, want, "{raw}");
+            }
         }
         "reason" => {
             let d = g.next_test_decision();
@@ -1499,6 +1483,24 @@ fn check_one(g: &Game, raw: &str) {
         "offer_count" => {
             let d = g.next_test_decision();
             assert_eq!(d.candidates.len(), parse_u32(rhs) as usize, "{raw}");
+        }
+        "chosen_costs" => {
+            let mut next = g.fork();
+            next.req();
+            let view = next.observe_seat(parse_u8(arg)).view;
+            let entry = view.stack.last().expect("empty stack for chosen costs");
+            let chosen = entry.selected_additional_costs.as_deref().unwrap();
+            assert_eq!(
+                chosen.iter().map(|c| c.text.as_str()).collect::<Vec<_>>(),
+                rhs.split('|').collect::<Vec<_>>(),
+                "{raw}"
+            );
+        }
+        "offer_submit" => {
+            let mut next = g.fork();
+            let player = next.req().player;
+            let ctx = next.observe_seat(player.0).decision_context.unwrap();
+            assert_eq!(ctx.submit.is_some(), parse_bool(rhs), "{raw}");
         }
         "offer_cost" => {
             let mut next = g.fork();

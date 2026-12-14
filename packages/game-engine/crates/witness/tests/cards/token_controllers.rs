@@ -16,17 +16,8 @@ pub(crate) fn aggression(g: &mut Game, card: u32, object: ObjectId, lands: &[u32
         let d = g.req();
         let answer = match d.reason {
             Reason::ManaCostChoices => {
-                let Shape::Pick { slots, .. } = &d.shape else {
-                    panic!("expected pick: {d:?}");
-                };
-                let red = d
-                    .index(&Candidate::HybridPayment {
-                        payment: HybridPayment::Mana(Color::R),
-                    })
-                    .unwrap();
-                Answer::Pick {
-                    picks: slots.iter().map(|_| vec![red]).collect(),
-                }
+                let red = HybridPayment::Mana(Color::R);
+                d.pick_one(&mtg_witness::outcome(&[red, red])).unwrap()
             }
             Reason::Targets { .. } => d.pick_one(&Candidate::Object { object }).unwrap(),
             _ => break,

@@ -275,7 +275,7 @@ fn rampant_growth_offers_basic_lands_and_always_shuffles() {
         );
         exec(
             &mut g,
-            "play 0 pay=1,2 prio; choice; chk reason=0:SearchLibrary; chk offer_objs=4,6; chk offer_slot 0=0..1; chk private 0=4",
+            "play 0 pay=1,2 prio; choice; chk reason=0:SearchLibrary; chk offer_objs=4,6; chk offer_slot 0=0..1; chk offer_submit=yes; chk private 0=4",
         );
         let rows: Vec<_> = g
             .observe_seat(0)

@@ -48,7 +48,7 @@ for (const fn of ['decisionSurface', 'answerFor']) {
   const cases = dispatch?.caseBlock.clauses.map((clause) => clause.expression?.text).sort();
   if (JSON.stringify(cases) !== JSON.stringify(shapes)) throw Error('Incomplete shape dispatch in ' + fn);
 }
-// Cancel is offered alongside a shape, never as a shape of its own.
-const expectedAnswers = ['cancel', ...new Set(shapes.map(shape => shape === 'combat_distribute' ? 'distribute' : shape))].sort();
+// Cancel and Back are offered alongside a shape, never as shapes of their own.
+const expectedAnswers = ['back', 'cancel', ...new Set(shapes.map(shape => shape === 'combat_distribute' ? 'distribute' : shape))].sort();
 if (JSON.stringify(expectedAnswers) !== JSON.stringify(answers)) throw Error('Shape and answer families differ');
 console.log('Qualified inventory: ' + shapes.length + ' shapes, ' + answers.length + ' answers');

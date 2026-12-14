@@ -1,9 +1,10 @@
-/* One seat in the band above the battlefield: a frameless 3.75rem chip
-   (FIT.seatStrip), every seat alike. Seats fill the band's width; PlayTable
-   sets each one's from play-fit.ts, which mirrors these lengths. */
+/* One seat in the black band above the battlefield: a frameless 3.75rem
+   chip (FIT.seatStrip), every seat alike. Seats fill the band's width;
+   PlayTable sets each one's from play-fit.ts, which mirrors these lengths.
+   Two cues, independent of each other, can sit on any seat: the turn's
+   player glows amber from beneath (PlayHorizon pulses the edge under it),
+   and the shown board's seat carries a line of its colour along its top. */
 .seat {
-  --game-seat-arc: var(--game-accent);
-  --game-seat-track: rgb(255 255 255 / .13);
   position: relative;
   flex: 1 1 17rem; /* until measured; then its share of the row */
   min-inline-size: 0;
@@ -12,10 +13,10 @@
   block-size: 3.75rem; /* FIT.seatStrip */
   padding: 0 .375rem 0 .625rem;
   border-radius: .625rem;
-  transition: background var(--game-fast), box-shadow var(--game-fast);
+  transition: background-color var(--game-fast), box-shadow var(--game-fast);
 }
 .seat[data-show] { cursor: pointer; }
-.seat:hover:not([data-shown], [data-target], [data-lit]) { background: rgb(255 255 255 / .045); }
+.seat:hover:not([data-target], [data-lit]) { background-color: rgb(255 255 255 / .045); }
 /* A hairline between neighbouring frameless chips, centred in the gap; it
    steps aside next to any chip that draws its own surface. */
 .seat + .seat::before {
@@ -26,15 +27,26 @@
   inline-size: 1px;
   background: rgb(255 255 255 / .08);
 }
-.seat:is([data-shown], [data-target], [data-lit], :hover)::before,
-.seat:is([data-shown], [data-target], [data-lit], :hover) + .seat::before { opacity: 0; }
-/* The seat whose board is shown is the only one in its colour: a flat
-   wash, a hairline of the same hue, and the ring and total. */
-.seat[data-shown] {
-  --game-seat-arc: var(--game-seat);
-  --game-seat-track: color-mix(in srgb, var(--game-seat) 24%, transparent);
-  background: color-mix(in srgb, var(--game-seat) 10%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--game-seat) 26%, transparent);
+.seat[data-break]::before,
+.seat:is([data-target], [data-lit], :hover)::before,
+.seat:is([data-target], [data-lit], :hover) + .seat::before { opacity: 0; }
+/* The turn's player: a soft amber glow rising from the band's edge. */
+.seat[aria-current] { background-image: radial-gradient(ellipse at 50% 106%, #dc651c47, transparent 69%); }
+/* The shown board's seat: a thin line of its colour along the top over a
+   faint wash of it; with the turn's glow both show. */
+.seat[data-shown] { background-image: radial-gradient(ellipse at 50% 0%, color-mix(in srgb, var(--game-seat) 14%, transparent), transparent 68%); }
+.seat[data-shown][aria-current] {
+  background-image: radial-gradient(ellipse at 50% 0%, color-mix(in srgb, var(--game-seat) 14%, transparent), transparent 68%),
+    radial-gradient(ellipse at 50% 106%, #dc651c47, transparent 69%);
+}
+.seat[data-shown]::after {
+  content: '';
+  position: absolute;
+  inset: 0 12% auto;
+  block-size: 2px;
+  background: linear-gradient(90deg, transparent, var(--game-seat), transparent);
+  opacity: .72;
+  pointer-events: none;
 }
 /* The seat the table waits on: a hairline of its colour and an Acting tag. */
 .seat[data-acting] { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--game-seat) 55%, transparent); }
@@ -46,15 +58,15 @@
 /* A drag outlines the seats that take the drop and fills the one under the
    pointer; a pointed-at attacker lights the seat it attacks. Never a seat hue. */
 .seat[data-eligible] { box-shadow: inset 0 0 0 1px rgb(255 255 255 / .22); }
-.seat:is([data-target], [data-lit]) { background: rgb(255 255 255 / .06); box-shadow: inset 0 0 0 1.5px rgb(255 255 255 / .4); }
+.seat:is([data-target], [data-lit]) { background-color: rgb(255 255 255 / .06); box-shadow: inset 0 0 0 1.5px rgb(255 255 255 / .4); }
 /* The rules host offers this player for its current choice, such as a
    target; or its candidates wait on this seat's board, which the field does
    not show: the chip lights and counts them, and the count shows the board. */
 .seat:is([data-candidate], [data-choices]) { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--game-good) 60%, transparent); }
 /* Lit and waiting at once: both rings show, the green one inside. */
 .seat[data-lit]:is([data-candidate], [data-choices]) { box-shadow: inset 0 0 0 1.5px rgb(255 255 255 / .4), inset 0 0 0 3px color-mix(in srgb, var(--game-good) 60%, transparent); }
-/* A seat that left the game: a narrower faded chip whose dashed ring and
-   label open its final totals. */
+/* A seat that left the game: a narrower faded chip whose total and label
+   open its final totals. */
 .seat[data-out] { opacity: .5; padding-inline-end: .625rem; }
 .final {
   display: flex;
@@ -85,52 +97,56 @@
 .step { inline-size: 1.875rem; block-size: 1.875rem; background: rgb(255 255 255 / .045); }
 .seat:is(:hover, :focus-within) .step { color: var(--game-soft); background: rgb(255 255 255 / .07); }
 .seat .step:is(:hover, :focus-visible) { color: var(--game-text); background: rgb(255 255 255 / .13); }
-.ring + .step { margin-inline: .375rem .75rem; }
-.step:has(+ .ring) { margin-inline-end: .375rem; }
+.life + .step { margin-inline: .375rem .75rem; }
+.step:has(+ .life) { margin-inline-end: .375rem; }
 .more { inline-size: 1.5rem; block-size: 1.5rem; margin-inline-start: .25rem; }
 .seat:is(:hover, :focus-within) .more, .more[aria-expanded='true'] { color: var(--game-text); }
 .more:hover, .more[aria-expanded='true'] { background: rgb(255 255 255 / .1); }
 /* The seat drops its steps only below the fit for the choice or keyword row. */
 .seat[data-tight] .step { display: none; }
-/* Without a + step after it (read-only life, or a tight seat) the ring keeps
+/* Without a + step after it (read-only life, or a tight seat) the total keeps
    the same gap before the name. */
-.ring:not(:has(+ .step)), .seat[data-tight] .ring { margin-inline-end: .75rem; }
+.life:not(:has(+ .step)), .seat[data-tight] .life { margin-inline-end: .75rem; }
 .add { display: none; inline-size: 1.25rem; block-size: 1.25rem; border-radius: .3125rem; }
 .seat:is(:hover, :has(:focus-visible)) .add, .add[aria-expanded="true"] { display: grid; }
 .add:hover { color: var(--game-text); background: rgb(255 255 255 / .08); }
 
-/* Life in its ring: SEAT_LIFE in PlaySeat.tsx sets the arc and when it is low. */
-.ring { position: relative; flex: none; display: grid; place-items: center; inline-size: 2.75rem; block-size: 2.75rem; }
-/* Only the ring's own drawing: an icon in a mark on it stays upright in its pill. */
-.ring > svg { position: absolute; inset: 0; rotate: -90deg; overflow: visible; }
-.track, .arc { fill: none; stroke-width: 3; }
-.track { stroke: var(--game-seat-track); }
-.arc { stroke: var(--game-seat-arc); stroke-linecap: round; transition: stroke var(--game-fast); }
+/* Life, large, in a fixed box so no total moves the chip; SEAT_LIFE in
+   PlaySeat.tsx sets when it is low. Up to three characters fill the box;
+   longer totals (data-long) take a smaller face in the same box. */
+.life { position: relative; flex: none; display: grid; place-items: center; inline-size: 2.75rem; block-size: 2.75rem; }
 .lifeValue, .lifeInput {
   position: relative;
-  inline-size: 2.5rem;
+  inline-size: 2.75rem;
   padding: 0;
   border: 0;
   background: transparent;
-  color: var(--game-text);
-  font: 700 1.0625rem/1 var(--game-sans); font-variant-numeric: tabular-nums;
-  letter-spacing: -.02em;
+  color: var(--game-life, var(--game-text));
+  font: 700 1.625rem/1 var(--game-sans); font-variant-numeric: tabular-nums;
+  letter-spacing: -.04em;
   text-align: center;
+  white-space: nowrap;
+  justify-self: center;
+  overflow: visible;
 }
+.life[data-long] .lifeValue { font-size: 1.125rem; }
+.life[data-long='5'] .lifeValue { font-size: .875rem; }
 button.lifeValue:not(:disabled) { cursor: text; }
-button.lifeValue:disabled { opacity: 1; cursor: default; }
-.seat[data-shown] .lifeValue { color: var(--game-seat); }
-.lifeInput { border-radius: .3125rem; background: #050505; outline: 1px solid var(--game-accent); font-size: 1rem; appearance: textfield; }
-/* No stepper arrows: the ring's - and + already step, and arrow keys still do. */
+/* A read-only total keeps its colour over the host page's disabled grey. */
+button.lifeValue:disabled { opacity: 1; color: var(--game-life, var(--game-text)); cursor: default; }
+.seat[aria-current] .life { --game-life: var(--game-horizon-amber); }
+.lifeInput { border-radius: .3125rem; background: #050505; outline: 1px solid var(--game-accent); font-size: 1.125rem; appearance: textfield; }
+/* No stepper arrows: the seat's - and + already step, and arrow keys still do. */
 .lifeInput::-webkit-inner-spin-button, .lifeInput::-webkit-outer-spin-button { appearance: none; margin: 0; }
-.ring[data-low] .lifeValue { color: var(--game-bad); }
-.ring[data-out] .track { stroke: rgb(255 255 255 / .2); stroke-dasharray: 2.5 3.2; stroke-linecap: round; }
-.ring[data-out] .lifeValue { color: var(--game-disabled); }
+/* Low life stays red on the turn's player too. */
+.seat .life[data-low] { --game-life: var(--game-bad); }
+.life[data-out] { --game-life: var(--game-disabled); }
 
 /* The name over the seat's counters. */
 /* Nothing paints outside the chip: the name keeps room, and a long
-   choice label ellipsizes rather than pushing past the edge. */
-.id { flex: 1 1 0; display: grid; align-content: center; gap: .1875rem; min-inline-size: 0; overflow: clip; overflow-clip-margin: 2px; }
+   choice label ellipsizes rather than pushing past the edge. The clip
+   reaches back over the gap before it for the turn dot. */
+.id { flex: 1 1 0; display: grid; align-content: center; gap: .1875rem; min-inline-size: 0; clip-path: inset(-2px -2px -2px -.75rem); }
 .top { display: flex; align-items: center; gap: .25rem; min-inline-size: 0; }
 .name {
   flex: 0 1 auto;
@@ -143,21 +159,29 @@ button.lifeValue:disabled { opacity: 1; cursor: default; }
   font: 500 .8125rem/1.125rem var(--game-sans); font-variant-numeric: tabular-nums;
 }
 .seat[data-self] .name { color: var(--game-soft); }
-.seat[data-shown] .name { color: var(--game-text); font-weight: 600; }
+.seat[data-shown] .name { color: var(--game-text); }
+.seat[aria-current] .name { color: var(--game-horizon-amber); }
 .seat[data-out] .name { color: var(--game-muted); }
-button.name { padding: 0; border: 0; background: none; text-align: start; cursor: pointer; }
+/* As a button the name keeps the span's height, whatever the host page sets
+   for buttons, so showing a board moves nothing (the chip still takes clicks). */
+.seat button.name { min-block-size: 0; padding: 0; border: 0; background: none; text-align: start; cursor: pointer; }
 .commander { margin-inline-start: .35em; color: var(--game-muted); font-weight: 500; }
 button.name:hover, button.name:focus-visible { color: var(--game-text); text-decoration: underline; text-underline-offset: 3px; }
-/* The player taking the turn: a dot before the name. */
-.name[data-active]::before {
+/* The player taking the turn: an amber dot in the gap before the name
+   (the life box's .75rem end margin), so it costs no name room and no
+   name moves as the turn passes. */
+.top { position: relative; }
+.seat[aria-current]:not([data-out]) .top::before {
   content: '';
-  display: inline-block;
+  position: absolute;
+  inset-inline-start: -.4375rem;
+  inset-block-start: 50%;
   inline-size: .75rem;
   block-size: .75rem;
-  margin-inline: -.125rem .3125rem;
+  translate: -50% -50%;
   border-radius: 50%;
-  background: radial-gradient(circle, var(--game-text) 0 3px, rgb(255 255 255 / .16) 3.6px 6px, transparent 6.4px);
-  vertical-align: -1px;
+  background: radial-gradient(circle, #ffc26e 0 3px, rgb(255 165 0 / .28) 3.6px, transparent 6px);
+  pointer-events: none;
 }
 /* A mark that does not fit wraps whole onto a hidden second line rather
    than showing a sliver. */
@@ -246,17 +270,18 @@ button.designation:disabled { cursor: default; }
   white-space: nowrap;
 }
 @media (prefers-reduced-motion: reduce) {
-  .seat, .step, .more, .add, .arc { transition: none; }
+  .seat, .step, .more, .add { transition: none; }
 }
-/* Effect marks on a player sit on the ring's stroke (its 1.28125rem
-   radius), each centred on a spot of its own: lower right first, then upper
-   right, lower left, upper left, then the sides and the bottom and top. */
+/* Effect marks on a player sit on a 1.5rem circle round the total, clear
+   of its numerals, each centred on a spot of its own: lower right first,
+   then upper right, lower left, upper left, then the sides and the bottom
+   and top. */
 .lifeMarks { position: absolute; inset: 0; z-index: 1; pointer-events: none; }
 .lifeMarks > * {
   --game-ring-at: 45deg;
   position: absolute;
-  inset-inline-start: calc(50% + 1.28125rem * cos(var(--game-ring-at)));
-  inset-block-start: calc(50% + 1.28125rem * sin(var(--game-ring-at)));
+  inset-inline-start: calc(50% + 1.5rem * cos(var(--game-ring-at)));
+  inset-block-start: calc(50% + 1.5rem * sin(var(--game-ring-at)));
   translate: -50% -50%;
 }
 .lifeMarks > :nth-child(2) { --game-ring-at: -45deg; }
@@ -266,3 +291,34 @@ button.designation:disabled { cursor: default; }
 .lifeMarks > :nth-child(6) { --game-ring-at: 180deg; }
 .lifeMarks > :nth-child(7) { --game-ring-at: 90deg; }
 .lifeMarks > :nth-child(8) { --game-ring-at: -90deg; }
+
+/* Compact cells (play-fit's seatForm), for a band too narrow for full
+   seats: no life steps (the total still edits on click). From
+   FIT.seatSide the total, name and menu stay side by side; narrower, the
+   cell stacks three fixed 1.25rem lines (total, name, chips) that fill
+   FIT.seatStrip exactly, the menu in its corner, so tags and chips coming
+   and going move nothing. Keywords stay in the panel. */
+.seat[data-form] .step { display: none; }
+.seat[data-form] .life { margin-inline-end: .75rem; }
+.seat[data-form='stack'] { flex-direction: column; justify-content: flex-start; padding: 0 .25rem; }
+.seat[data-form='stack'] .life { inline-size: 100%; block-size: 1.25rem; margin: 0; }
+.seat[data-form='stack'] .lifeValue, .seat[data-form='stack'] .lifeInput { min-block-size: 0; block-size: 1.25rem; font-size: 1.375rem; line-height: 1.25rem; }
+/* Host pages' touch-size buttons would push the stack past its strip; the
+   whole cell still takes a tap (it shows the board). */
+.seat[data-form='stack'] :is(.more, .top > button) { min-block-size: 0; }
+.seat[data-form='stack'] .life[data-long] .lifeValue { font-size: 1rem; }
+.seat[data-form='stack'] .life[data-long='5'] .lifeValue { font-size: .8125rem; }
+.seat[data-form='stack'] .lifeInput { font-size: 1rem; }
+.seat[data-form='stack'] .id { flex: none; inline-size: 100%; grid-template-rows: 1.25rem 1.25rem; gap: 0; align-content: start; justify-items: center; }
+.seat[data-form='stack'] .top { max-inline-size: 100%; block-size: 1.25rem; gap: .125rem; }
+.seat[data-form='stack'] .name { min-inline-size: 0; font-size: .75rem; line-height: 1rem; }
+.seat[data-form='stack'] .commander, .seat[data-form='stack'] .keywords { display: none; }
+.seat[data-form='stack'] .chips { justify-content: center; }
+.seat[data-form='stack'] .more { position: absolute; inset-block-start: 0; inset-inline-end: .125rem; inline-size: 1.25rem; block-size: 1.25rem; margin: 0; }
+/* Effect marks sit either side of the shorter total. */
+.seat[data-form='stack'] .lifeMarks > * {
+  inset-inline-start: calc(50% + 2rem * cos(var(--game-ring-at)));
+  inset-block-start: calc(50% + .25rem * sin(var(--game-ring-at)));
+}
+.seat[data-form='stack'][data-out] { padding: 0 .25rem; }
+.seat[data-form='stack'] .final { flex-direction: column; gap: 0; inline-size: 100%; }

@@ -33,10 +33,12 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
+import { fileURLToPath } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 import {
   cachePreflight,
   clientTypecheck,
+  digest,
   engineCheckPlans,
   expectedTestTargets,
   measuredCommand,
@@ -48,12 +50,126 @@ import {
 
 // Every path a Rust build, test, lint or `review-diff` reads: the workspace,
 // the fixtures and parser sources Rust tests load, and the scripts they run.
+// Pure TS/docs paths under packages/game-server/sdk/{src,scripts} are excluded
+// so SDK-only edits run client-typecheck + sdk-qualification without compiling Rust.
 export const RUST_AREA = [
   "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "rustfmt.toml", ".cargo",
-  "packages/game-engine", "packages/game-server", "packages/oracle-parser",
+  "packages/game-engine",
+  "packages/game-server/Cargo.toml", "packages/game-server/build.rs",
+  "packages/game-server/src", "packages/game-server/tests",
+  "packages/game-server/examples", "packages/game-server/tools",
+  "packages/game-server/sdk/schema",
+  "packages/oracle-parser",
   "scripts", "package.json", "package-lock.json", "inputs.lock.json",
 ] as const;
 const RUST_PHASES = new Set(["workspace-tests", "clippy", "doc-tests", "review-diff"]);
+const GATE_CACHE_KEEP = 200;
+
+function gateCacheDir(env: NodeJS.ProcessEnv): string {
+  if (env.MTG_ENGINE_GATE_CACHE_DIR) return path.resolve(env.MTG_ENGINE_GATE_CACHE_DIR);
+  const base = env.XDG_CACHE_HOME || path.join(os.homedir(), ".cache");
+  return path.join(base, "mtg-ecosystem", "gate-cache");
+}
+
+/**
+ * Exact content key covering every file in RUST_AREA, rustc/clippy versions,
+ * gate driver scripts and relevant Cargo/test environment overrides. Returns
+ * null when caching is disabled (MTG_ENGINE_GATE_NO_CACHE=1) or probing fails.
+ */
+export function rustGateCacheKey(root: string, env: NodeJS.ProcessEnv): string | null {
+  if (env.MTG_ENGINE_GATE_NO_CACHE === "1") return null;
+  const git = (...args: string[]) => {
+    const r = spawnSync("git", ["--no-optional-locks", ...args], { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+    return r.status === 0 ? r.stdout : null;
+  };
+  const rustc = spawnSync("rustc", ["-vV"], { cwd: root, env, encoding: "utf8" });
+  const clippy = spawnSync("cargo-clippy", ["--version"], { cwd: root, env, encoding: "utf8" });
+  if (rustc.status !== 0 || !rustc.stdout.includes("rustc ") || clippy.status !== 0) return null;
+  const area = [...RUST_AREA];
+  const tree = git("ls-tree", "-r", "-z", "HEAD", "--", ...area);
+  const rawStatus = git("status", "--porcelain=v1", "-z", "--untracked-files=all", "--", ...area);
+  const stagedDiff = git("diff", "--cached", "--raw", "-z", "--", ...area);
+  const lsFiles = git("ls-files", "-v", "-z", "--", ...area);
+  if (tree === null || rawStatus === null || stagedDiff === null || lsFiles === null) return null;
+  const dirty: string[] = [];
+  for (const entry of lsFiles.split("\0")) {
+    const tag = entry.slice(0, 1);
+    if (entry && (tag === "S" || tag !== tag.toUpperCase())) dirty.push(entry.slice(2));
+  }
+  const entries = rawStatus.split("\0");
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i];
+    if (!entry) continue;
+    const xy = entry.slice(0, 2);
+    const file = entry.slice(3);
+    if (file) dirty.push(file);
+    if (xy.includes("R") || xy.includes("C")) {
+      const original = entries[++i];
+      if (original) dirty.push(original);
+    }
+  }
+  const dirtyInventory = [...new Set(dirty)].sort().map(name => {
+    const filename = path.join(root, name);
+    let stat: fs.Stats;
+    try { stat = fs.lstatSync(filename); } catch { return [name, "missing"]; }
+    if (stat.isSymbolicLink()) return [name, "symlink", stat.mode & 0o777, digest(fs.readlinkSync(filename))];
+    if (stat.isDirectory()) return [name, "dir", stat.mode & 0o777, ""];
+    return [name, "file", stat.mode & 0o777, digest(fs.readFileSync(filename))];
+  });
+  const envSnapshot = Object.keys(env)
+    .filter(k => k === "MTG_RECOVERY" || k === "UPDATE_FORMATS" || k === "RUSTFLAGS" || k === "CARGO_ENCODED_RUSTFLAGS" || k === "CARGO_BUILD_RUSTFLAGS" || k === "RUSTC_WRAPPER" || k.startsWith("CARGO_PROFILE_"))
+    .sort()
+    .map(k => [k, env[k] ?? ""]);
+  const scripts = ["check-engine-driver.ts", "check-engine-fast-gate.ts"].map(name => {
+    const p = fileURLToPath(new URL(name, import.meta.url));
+    return fs.existsSync(p) ? digest(fs.readFileSync(p)) : "";
+  });
+  return digest(JSON.stringify({
+    version: "rust-gate-v1",
+    rustc: rustc.stdout.trim(),
+    clippy: clippy.stdout.trim(),
+    scripts,
+    env: envSnapshot,
+    tree,
+    rawStatus,
+    stagedDiff,
+    dirty: dirtyInventory,
+  }));
+}
+
+function readRustGateCache(cacheDir: string, key: string): boolean {
+  const file = path.join(cacheDir, `${key}.json`);
+  try {
+    const record = JSON.parse(fs.readFileSync(file, "utf8"));
+    if (record?.key !== key) return false;
+    const now = new Date();
+    try { fs.utimesSync(file, now, now); } catch { /* best effort LRU */ }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function writeRustGateCache(cacheDir: string, key: string): void {
+  try {
+    fs.mkdirSync(cacheDir, { recursive: true });
+    const file = path.join(cacheDir, `${key}.json`);
+    const tmp = path.join(cacheDir, `.tmp-${key.slice(0, 16)}-${process.pid}.json`);
+    fs.writeFileSync(tmp, JSON.stringify({ key, passed_at: new Date().toISOString() }) + "\n");
+    fs.renameSync(tmp, file);
+    const entries = fs.readdirSync(cacheDir)
+      .filter(name => name.endsWith(".json") && !name.startsWith("."))
+      .map(name => {
+        const p = path.join(cacheDir, name);
+        try { return { p, mtime: fs.statSync(p).mtimeMs }; } catch { return null; }
+      })
+      .filter((e): e is { p: string; mtime: number } => e !== null)
+      .sort((a, b) => b.mtime - a.mtime);
+    for (const stale of entries.slice(GATE_CACHE_KEEP)) {
+      fs.rmSync(stale.p, { force: true });
+    }
+  } catch { /* caching is best-effort; never fail a passing gate */ }
+}
 
 // The repo inputs of each selectable non-Cargo phase. A phase absent from this
 // map (the live guards, `format`) always runs.
@@ -111,7 +227,6 @@ export function gateSelection(changed: readonly string[] | null) {
 const HARNESS_PRIORITY: Record<string, number> = {
   cards: 100,
   mtg_sim: 90,
-  "mtg-sim": 85,
   recovery: 80,
   mtg_core: 75,
   rules: 70,
@@ -547,6 +662,24 @@ export async function runFastGate(
       return finish(nonCargoResult.code, nonCargoResult.failed);
     }
 
+    const cacheDir = gateCacheDir(env);
+    const preRustKey = rustGateCacheKey(options.cwd, env);
+    if (preRustKey && readRustGateCache(cacheDir, preRustKey)) {
+      options.record({ kind: "rust-gate-cache", hit: true, key: preRustKey });
+      console.error(`rust-gate-cache: unchanged Rust inputs ${preRustKey.slice(0, 16)} passed before; reused (MTG_ENGINE_GATE_NO_CACHE=1 to force)`);
+      const cachedDiffArgs = reviewDiff.args.map(arg => arg === "--built" ? "--cached" : arg);
+      const [nonCargoResult, diffRes] = await Promise.all([
+        runNonCargoLane(),
+        measuredCommand(reviewDiff.label, reviewDiff.command, cachedDiffArgs, { ...stage0, env: phaseEnv(reviewDiff) }),
+      ]);
+      if (isCancelled()) return finish(cancelledCode(), "cancelled");
+      if (nonCargoResult.code !== 0) return finish(nonCargoResult.code, nonCargoResult.failed);
+      if (diffRes.code !== 0) return finish(diffRes.code ?? 1, reviewDiff.label);
+      completed.push("workspace-tests", "clippy", "doc-tests", reviewDiff.label);
+      return finish(0, null);
+    }
+    if (preRustKey) options.record({ kind: "rust-gate-cache", hit: false, key: preRustKey });
+
     const [buildResult, nonCargoResult] = await Promise.all([
       buildTestBinaries(phase("workspace-tests"), stage0),
       runNonCargoLane(),
@@ -584,6 +717,9 @@ export async function runFastGate(
     if (testResult.code !== 0) return finish(testResult.code, testResult.failed);
     completed.push("workspace-tests");
     if (checkResult.code !== 0) return finish(checkResult.code, checkResult.failed);
+    if (preRustKey && rustGateCacheKey(options.cwd, env) === preRustKey) {
+      writeRustGateCache(cacheDir, preRustKey);
+    }
     if (diffCode !== 0) return finish(diffCode, reviewDiff.label);
     completed.push(reviewDiff.label);
     return finish(0, null);

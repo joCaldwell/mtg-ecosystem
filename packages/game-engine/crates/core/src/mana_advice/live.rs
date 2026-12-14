@@ -244,12 +244,9 @@ fn mana_only_cast(
     entry: &VisibleStackEntry,
     work: &mut Work,
 ) -> Option<bool> {
-    // CR 702.66, 702.51, 702.126: the cast uses the cost alternatives on its
-    // stack definition. Checked continuous changes grant only battlefield
-    // abilities and the keyword union has no payment keyword to grant.
+    // CR 601.2g–h: the offer already excludes reserved tap payers and
+    // quotes the remainder. Delve still chooses after the mana window.
     if definition.delve
-        || definition.convoke
-        || definition.improvise
         || definition.retrace
         || definition.escape.is_some()
         || !definition.graveyard_costs.is_empty()
@@ -294,13 +291,14 @@ fn mana_only_cast(
         work.charge(1 + program.additional_costs.len())?;
         if let Some(selected) = &entry.selected_additional_costs {
             work.charge(selected.len() * program.optional_additional_costs.len())?;
+            let chosen = |id: &str| selected.iter().any(|row| row.id == id);
             if program
                 .optional_additional_costs
                 .iter()
-                .any(|cost| selected.contains(&cost.identity) && cost.mana_only().is_none())
+                .any(|cost| chosen(&cost.identity) && cost.mana_only().is_none())
                 // CR 118.9: an announced alternative's life or objects.
                 || definition.alternative_cost.as_ref().is_some_and(|cost| {
-                    selected.contains(&cost.identity)
+                    chosen(&cost.identity)
                         && cost
                             .terms
                             .iter()

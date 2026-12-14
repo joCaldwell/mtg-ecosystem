@@ -41,8 +41,6 @@ export interface Option {
   readonly oracle?: string;
   /** A colour candidate's colour, for its mana symbol. */
   readonly color?: Extract<Candidate, { candidate: 'color' }>['color'];
-  /** A hybrid payment's mana symbol (`G`, `2`, or `P` for 2 life). */
-  readonly symbol?: string;
 }
 export interface ChoiceRow extends Option {
   readonly options: readonly Option[];
@@ -200,7 +198,6 @@ export function candidateOption(
     id: String(index), label: name + ordinal + mana, detail: detail || (c?.candidate === 'object' ? c.object : ''),
     ...(object ? { object } : {}), ...(source && !label?.hit ? { oracle: source.oracle_id } : {}),
     ...(c?.candidate === 'color' ? { color: c.color } : {}),
-    ...(c?.candidate === 'hybrid_payment' ? { symbol: c.payment === 'pay_two_life' ? 'P' : c.payment === 'pay_two_generic' ? '2' : c.payment } : {}),
   };
 }
 /** Spend field ids for restricted pool buckets, by index; colour ids are single letters. */
@@ -302,8 +299,12 @@ export function decisionSurface(
           kind: 'choice',
           options: [
             ...shape.step.sources.map((source) => option(source.candidate)),
-            { id: 'finish-undo', label: 'Finish', detail: 'Undo the mana if the payment fails' },
-            { id: 'finish', label: 'Finish, keep mana', detail: 'Keep the mana if the payment fails' },
+            ...(context?.production
+              ? [{ id: 'finish-undo', label: context.production.finish, detail: '' }]
+              : [
+                { id: 'finish-undo', label: 'Finish', detail: 'Undo the mana if the payment fails' },
+                { id: 'finish', label: 'Finish, keep mana', detail: 'Keep the mana if the payment fails' },
+              ]),
           ],
         });
       return supported({

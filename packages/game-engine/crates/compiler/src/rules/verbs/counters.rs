@@ -85,6 +85,8 @@ pub(super) fn lower(
         SetExpr::One { object }
     } else if let Some((set, _)) = card_result::step_result(cx, on)? {
         set
+    } else if let Some(set) = card_result::acted_selection(cx, on)? {
+        set
     } else if let Some(set) = referent::target_group(cx, on)? {
         set
     } else if let Some(set) = referent::event_members(on)? {

@@ -121,7 +121,7 @@ pub(super) fn as_long_as(
         resolved: None,
         event_pattern: None,
         set: &|_, _| Err(reject()),
-        amount: &|_| Err(reject()),
+        amount: &|_, _| Err(reject()),
         reject: &|_| reject(),
         object: recipient.is_some().then_some(&object),
         at: crate::compose::condition::ReadAt::Duration,
@@ -142,6 +142,9 @@ fn objects(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<SetExpr, Failur
         return Ok(SetExpr::One { object });
     }
     if let Some(set) = card_result::battlefield_result(cx, what)? {
+        return Ok(set);
+    }
+    if let Some(set) = card_result::acted_selection(cx, what)? {
         return Ok(set);
     }
     if let Some(set) = referent::pronoun(cx, what)? {

@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ComponentPropsWithou
 import { PlayIcon } from './PlayIcon.tsx';
 import { TableKeys } from './TableBar.tsx';
 import { takesPrimaryKey, type SpaceOptions } from './prompt-key.ts';
+import { useTableVoid } from './TableVoid.tsx';
 import styles from './TableActions.module.css';
 
 /** A callback ref, such as `useTableMenu().trigger.ref`. */
@@ -10,14 +11,17 @@ type ButtonRef = ((element: HTMLButtonElement | null) => void) | undefined;
 /** The table's choices in one quiet row, as `PlayTable`'s `prompt`: under
  * the opening hand, or above the hand in play. The playtester's Keep and
  * Mulligan and every live decision use it alike. */
-export function TableActions({ label, busy, className, children }: {
+export function TableActions({ label, busy, backdrop, className, children }: {
   label: string;
+  /** The row is the slot's decision, with the void behind it. */
+  backdrop?: boolean | undefined;
   /** An answer is on its way. */
   busy?: boolean | undefined;
   className?: string | undefined;
   children: ReactNode;
 }) {
   const row = useRef<HTMLElement>(null);
+  const voided = useTableVoid(row, !!backdrop);
   // A row that scrolls sideways scrolls with a mouse's vertical wheel too.
   useEffect(() => {
     const element = row.current!;
@@ -33,7 +37,8 @@ export function TableActions({ label, busy, className, children }: {
     element.addEventListener('wheel', wheel, { passive: false });
     return () => element.removeEventListener('wheel', wheel);
   }, []);
-  return <section ref={row} className={`${styles.row} ${className ?? ''}`} aria-label={label} aria-busy={busy || undefined} data-play-keep="">
+  return <section ref={row} className={`${styles.row} ${className ?? ''}`} aria-label={label} aria-busy={busy || undefined} data-play-keep=""
+    data-void={voided || undefined}>
     {children}
   </section>;
 }
@@ -56,8 +61,8 @@ export function TableActionFind({ label, value, count, onChange }: {
 
 /** One button of the row: `quiet` (Mulligan), `go` (Keep, the felt's own
  * green, never the accent) or `plain` (a menu that leads the row). `keys`
- * names the key that performs it, such as Space; `keysIdle` keeps their
- * room but hides them while another button takes the key. `busy`: its
+ * names the key that performs it, such as Space; `keysIdle` dims them
+ * while another button takes the key. `busy`: its
  * answer is on the way; a spinner covers the label in place, at the same width. */
 export function TableAction({ tone = 'quiet', keys, keysIdle, badge, busy, className, children, ...props }: ComponentPropsWithoutRef<'button'> & {
   tone?: 'quiet' | 'go' | 'plain' | undefined;
@@ -74,19 +79,6 @@ export function TableAction({ tone = 'quiet', keys, keysIdle, badge, busy, class
     {children}{badge !== undefined && <span className={styles.badge} data-empty={badge === null || undefined}>{badge}</span>}
     {keys && keys.length > 0 && <TableKeys keys={keys} className={`${styles.keys} ${keysIdle ? styles.keysIdle : ''}`} />}
   </button>;
-}
-
-/** One printed symbol's choices as one split control, such as a hybrid
- * {G/W}: the chosen part lit, a click on the other replaces it. */
-export function TableActionSplit({ label, parts, disabled }: {
-  label: string;
-  parts: readonly { readonly id: string; readonly label: string; readonly media: ReactNode; readonly pressed: boolean; readonly onSelect: () => void }[];
-  disabled?: boolean | undefined;
-}) {
-  return <span className={styles.split} role="group" aria-label={label}>
-    {parts.map((part) => <button key={part.id} type="button" aria-label={part.label} title={part.label} aria-pressed={part.pressed}
-      disabled={disabled} onClick={part.onSelect}>{part.media}</button>)}
-  </span>;
 }
 
 /** An exact amount from `min` to `max` (null: no bound) as −, the number
@@ -132,6 +124,41 @@ export function TableActionStepper({ label, media, value, min, max, up = true, d
   </span>;
 }
 
+/** One printed choice as a full-width row of the decision tray, such as a
+ * mode or an additional cost: its lead control, its printed `children`
+ * (wrapping) and its `cost` at the end. The lead is a box, ticked while
+ * `pressed`, the whole row toggling it; `locked` shows a required term,
+ * taken and fixed; with `count`, − n + for a choice taken more than once
+ * (a repeatable mode, multikicker), each step allowed only when the host
+ * says (`up`/`down`). The host supplies every bound. */
+export function TableChoiceRow({ label, pressed, locked, count, cost, disabled, onToggle, children }: {
+  label: string;
+  pressed?: boolean | undefined;
+  locked?: boolean | undefined;
+  count?: { readonly value: number; readonly up: boolean; readonly down: boolean; readonly onChange: (value: number) => void } | undefined;
+  cost?: ReactNode;
+  disabled?: boolean | undefined;
+  onToggle?: (() => void) | undefined;
+  children: ReactNode;
+}) {
+  // A step held back stays focusable (aria-disabled), so focus never drops to the page.
+  const step = (allowed: boolean, by: 1 | -1) => ({ 'aria-disabled': disabled || !allowed || undefined,
+    onClick: () => { if (!disabled && allowed && count) count.onChange(count.value + by); } });
+  const body = <><span className={styles.choiceText}>{children}</span>{cost && <span className={styles.choiceCost}>{cost}</span>}</>;
+  if (count) return <span className={styles.choice} role="group" aria-label={label} data-pressed={count.value > 0 || undefined}>
+    <span className={styles.choiceCount}>
+      <button type="button" aria-label={`Fewer: ${label}`} {...step(count.down, -1)}>−</button>
+      <output aria-label={label}>{count.value}</output>
+      <button type="button" aria-label={`More: ${label}`} {...step(count.up, 1)}>+</button>
+    </span>{body}
+  </span>;
+  return <button type="button" className={styles.choice} aria-pressed={locked || !!pressed} disabled={disabled || locked} data-locked={locked || undefined}
+    title={locked ? 'Required' : undefined} onClick={onToggle}>
+    <span className={styles.choiceBox} aria-hidden="true">{locked ? <PlayIcon name="lock" />
+      : <svg viewBox="0 0 16 16"><path d="m3.5 8.5 3 3 6-7" /></svg>}</span>{body}
+  </button>;
+}
+
 /** A heading among the options, such as an opponent's seat or a source's
  * share: inline in the bar, a full-width section heading in its tray. */
 export function TableActionHeading({ children }: { children: ReactNode }) {
@@ -141,6 +168,11 @@ export function TableActionHeading({ children }: { children: ReactNode }) {
 /** The box a decision bar may fill: the table's prompt row, else its parent. */
 function roomOf(bar: HTMLElement): HTMLElement | null {
   return bar.closest<HTMLElement>('[data-play-prompt]') ?? bar.parentElement;
+}
+/** The width inside that box's padding (the void's ends sit in the padding). */
+function roomWidth(room: HTMLElement): number {
+  const style = getComputedStyle(room);
+  return room.clientWidth - (parseFloat(style.paddingLeft) || 0) - (parseFloat(style.paddingRight) || 0);
 }
 
 interface BarFit {
@@ -169,10 +201,10 @@ interface BarFit {
  * disabling rather than removing. Options too wide for the room move, all
  * together, to a tray that opens upward at the bar's width; `trayed` sends
  * them there from open, as for more than three amounts. `find` stays in C
- * before them, so a long list filters in its tray. With `stack`, a bar
- * free to grow taller (the opening hand's, not the band's in play), a
- * room too narrow for L beside C and R, as on a phone, puts L in a row
- * above them, and C and R in rows of their own if they still do not fit. */
+ * before them, so a long list filters in its tray. A prompt wider than
+ * the room L is left wraps, and the bar grows taller. With `stack`, a room
+ * too narrow for L beside C and R, as on a phone, puts L in a row above
+ * them, and C and R in rows of their own if they still do not fit. */
 export function TableDecisionBar({ label, layoutKey, name, progress, prompt, promptTitle, alert, find, options, trayed, commits, busy, stack, trayLabel = 'Choices', className }: {
   label: string;
   layoutKey: string;
@@ -192,6 +224,7 @@ export function TableDecisionBar({ label, layoutKey, name, progress, prompt, pro
   className?: string | undefined;
 }) {
   const bar = useRef<HTMLElement>(null);
+  const voided = useTableVoid(bar);
   const [fit, setFit] = useState<BarFit | null>(null);
   const [open, setOpen] = useState<string | null>(layoutKey);
   const probing = fit?.key !== layoutKey;
@@ -199,13 +232,16 @@ export function TableDecisionBar({ label, layoutKey, name, progress, prompt, pro
     const element = bar.current;
     if (!probing || !element) return;
     const zone = (z: string) => element.querySelector<HTMLElement>(`[data-zone="${z}"]`)?.getBoundingClientRect().width ?? 0;
-    const room = roomOf(element)?.clientWidth || Infinity;
+    const host = roomOf(element), room = (host && roomWidth(host)) || Infinity;
     const l = zone('l'), c = zone('c'), r = zone('r'), found = zone('find');
-    const toggle = zone('toggle') + (found ? found + 8 : 0);
+    // The trayed C zone: its inset and the find box beside the toggle.
+    const zc = element.querySelector<HTMLElement>('[data-zone="c"]'), zs = zc && getComputedStyle(zc);
+    const toggle = zone('toggle') + (zs && parseFloat(zs.paddingInlineStart) || 0) + (found ? found + (zs && parseFloat(zs.columnGap) || 0) : 0);
     const chrome = element.getBoundingClientRect().width - l - c - r;
     const gap = parseFloat(getComputedStyle(element).columnGap) || 0;
-    // L takes 200–380 px, in a tight room down to its own width (140 at
-    // least); with no options it may take what R leaves.
+    // L keeps 200 px beside the options (380 before they tray), in a tight
+    // room down to its own width (140 at least), and then takes the room C
+    // and R leave; a prompt wider than that wraps to a second line.
     const low = Math.min(200, Math.max(l, 140));
     const least = c ? trayed ? toggle : Math.min(c, toggle) : 0;
     const most = Math.max(low, room - chrome - r - least);
@@ -221,9 +257,10 @@ export function TableDecisionBar({ label, layoutKey, name, progress, prompt, pro
       setFit({ key: layoutKey, room, width: Math.min(room, pad + Math.max(l, shared ? wc + gap + r : Math.max(wc, r))),
         l, c: wc, r: shared ? r : Math.max(0, Math.min(r, room - pad)), tray, stacked: shared ? 2 : 3 });
     } else {
-      const wl = Math.min(Math.max(l, 200), c ? Math.min(380, most) : most);
-      const tray = c > 0 && (!!trayed || chrome + wl + c + r > room);
+      const want = Math.min(Math.max(l, 200), c ? Math.min(380, most) : most);
+      const tray = c > 0 && (!!trayed || chrome + want + c + r > room);
       const wc = tray ? toggle : c;
+      const wl = Math.max(low, Math.min(Math.max(l, 200), room - chrome - wc - r));
       setFit({ key: layoutKey, room, width: Math.min(room, chrome + wl + wc + r), l: wl, c: wc, r, tray, stacked: null });
     }
     setOpen(layoutKey);
@@ -232,7 +269,7 @@ export function TableDecisionBar({ label, layoutKey, name, progress, prompt, pro
   useEffect(() => {
     const element = bar.current && roomOf(bar.current);
     if (!element || typeof ResizeObserver === 'undefined') return;
-    const watch = new ResizeObserver(() => setFit((was) => was && Math.abs(element.clientWidth - was.room) > 1 ? null : was));
+    const watch = new ResizeObserver(() => setFit((was) => was && Math.abs(roomWidth(element) - was.room) > 1 ? null : was));
     watch.observe(element);
     return () => watch.disconnect();
   }, []);
@@ -240,7 +277,7 @@ export function TableDecisionBar({ label, layoutKey, name, progress, prompt, pro
   const tray = !probing && !!fit?.tray;
   const trayOpen = tray && open === layoutKey;
   return <section ref={bar} className={`${styles.bar} ${className ?? ''}`} aria-label={label} aria-busy={busy || undefined}
-    data-play-keep="" data-probe={probing || undefined} data-stacked={!probing && fit?.stacked || undefined} style={style}>
+    data-play-keep="" data-void={voided || undefined} data-probe={probing || undefined} data-stacked={!probing && fit?.stacked || undefined} style={style}>
     <div className={styles.zl} data-zone="l">
       <span className={styles.name}>{name}</span>
       <span className={styles.progress} role="status" aria-live="polite">{progress}</span>
