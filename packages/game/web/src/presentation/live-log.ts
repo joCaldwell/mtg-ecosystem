@@ -141,12 +141,12 @@ function alike(entries: LogEntry[], entry: LogEntry): LogEntry[] {
     || now.object.handle === was.object.handle || !sameCard(was.object, now.object) || shape(prev) !== shape(entry)) return [...entries, entry];
   const n = Number(COUNT.exec(String(prev.parts[was.at + 1]))?.[1] ?? 1) + 1;
   const lights = [...prev.lights ?? [], ...entry.lights ?? []];
-  return [...entries.slice(0, -1), { ...prev, parts: [...prev.parts.slice(0, was.at + 1), ` ×${n}`, ...entry.parts.slice(now.at + 1)], ...(lights.length ? { lights } : {}) }];
+  return [...entries.slice(0, -1), { ...prev, parts: [...prev.parts.slice(0, was.at + 1), ` ×${n}`, ...entry.parts.slice(now.at + 1).map((p, i) => (i || typeof p !== 'string' ? p : p.replace(/^ was /, ' were ')))], ...(lights.length ? { lights } : {}) }];
 }
 const COUNT = /^ ×(\d+)$/;
 const MERGEABLE = new Set(['key', 'turn', 'player', 'parts', 'lights']);
 /** A line's words with its card as a slot and any count dropped. */
-const shape = (entry: LogEntry) => JSON.stringify(entry.parts.flatMap((p): unknown[] => typeof p === 'string' ? (COUNT.test(p) ? [] : [p]) : 'object' in p ? [0] : [p]));
+const shape = (entry: LogEntry) => JSON.stringify(entry.parts.flatMap((p): unknown[] => typeof p === 'string' ? (COUNT.test(p) ? [] : [p.replace(/^ were /, ' was ')]) : 'object' in p ? [0] : [p]));
 /** A line's only card, when it names exactly one and carries no more than lights. */
 function soleCard(entry: LogEntry): { readonly at: number; readonly object: VisibleObject } | null {
   if (!Object.keys(entry).every((k) => MERGEABLE.has(k))) return null;
@@ -409,8 +409,10 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
   for (const m of moves) {
     const { from, to } = m, source = m.source;
     const pushed = to?.zone.zone === 'stack' ? spellEntry(view, to.handle)?.handle : undefined;
-    lines.at = eventAt(events, (e) => e.kind === 'moved' ? (!!to && e.successor === to.handle) || (!!from && e.previous === from.handle)
-      : e.kind === 'pushed' && !!pushed && e.handle === pushed);
+    // Like cards pair by guess, so the arrival's own event comes first.
+    lines.at = eventAt(events, (e) => e.kind === 'moved' && !!to && e.successor === to.handle)
+      ?? eventAt(events, (e) => e.kind === 'moved' && !!from && e.previous === from.handle)
+      ?? eventAt(events, (e) => e.kind === 'pushed' && !!pushed && e.handle === pushed);
     const words = source && !m.guessed ? ` from ${ZONE_WORDS[source]}` : '';
     const why = instead(hop(m), [view, before]);
     if (from && source === 'stack' && from.handle in casting) { delete casting[from.handle]; continue; }
@@ -510,8 +512,9 @@ function departures(lines: Lines, before: View, events: readonly VisibleTableEve
   for (const [i, e] of events.entries()) {
     if (e.kind !== 'departed') continue;
     // An outcome heads what its resolution did; a counter's, its counterspell's.
+    // A resolution begun in an earlier view (a choice paused it) heads this one.
     const cause = e.outcome.result === 'countered' ? e.outcome.by : e.handle;
-    lines.at = eventAt(events, (r) => r.kind === 'resolving' && r.handle === cause) ?? i;
+    lines.at = eventAt(events, (r) => r.kind === 'resolving' && r.handle === cause) ?? (e.outcome.result === 'removed' ? i : -1);
     const entry = before.stack.find((s) => s.handle === e.handle);
     // A cast or activation backed out before it finished was never logged.
     if (!entry?.cast_complete) continue;
