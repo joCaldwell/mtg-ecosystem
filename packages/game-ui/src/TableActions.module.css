@@ -274,17 +274,22 @@
   overscroll-behavior: contain;
   scroll-padding-block: var(--game-tray-fade);
   border-radius: inherit;
-  mask:
-    linear-gradient(black, black) no-clip subtract,
-    linear-gradient(to bottom, black, transparent) 0 0 / 100% var(--game-tray-fade-start) no-repeat no-clip,
-    linear-gradient(to bottom, transparent, black) 0 100% / 100% var(--game-tray-fade-end) no-repeat no-clip;
-  /* Longhands: the build writes a shorthand's duration as 0s, which stops a scroll timeline. */
-  animation-name: tray-fade-start, tray-fade-end;
-  animation-duration: auto;
-  animation-timing-function: linear;
-  animation-fill-mode: both;
-  animation-timeline: scroll(self block);
-  animation-range: 0 var(--game-tray-fade), calc(100% - var(--game-tray-fade)) 100%;
+}
+/* Without a scroll timeline the fade would stay at full size: no fade there. */
+@supports (animation-timeline: scroll()) {
+  .trayList {
+    mask:
+      linear-gradient(black, black) no-clip subtract,
+      linear-gradient(to bottom, black, transparent) 0 0 / 100% var(--game-tray-fade-start) no-repeat no-clip,
+      linear-gradient(to bottom, transparent, black) 0 100% / 100% var(--game-tray-fade-end) no-repeat no-clip;
+    /* Longhands: the build writes a shorthand's duration as 0s, which stops a scroll timeline. */
+    animation-name: tray-fade-start, tray-fade-end;
+    animation-duration: auto;
+    animation-timing-function: linear;
+    animation-fill-mode: both;
+    animation-timeline: scroll(self block);
+    animation-range: 0 var(--game-tray-fade), calc(100% - var(--game-tray-fade)) 100%;
+  }
 }
 @keyframes tray-fade-start { to { --game-tray-fade-start: var(--game-tray-fade); } }
 @keyframes tray-fade-end { from { --game-tray-fade-end: var(--game-tray-fade); } }
