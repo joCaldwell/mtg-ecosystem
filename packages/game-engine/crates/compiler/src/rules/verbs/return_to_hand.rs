@@ -38,7 +38,6 @@ pub(super) fn lower(
         if to != "your" {
             return Err(step("return-to-hand", "from"));
         }
-        uncounted(cx)?;
         return super::move_zone::own_graveyard_card(
             cx,
             what,
@@ -48,7 +47,6 @@ pub(super) fn lower(
             "return-to-hand",
         );
     }
-    uncounted(cx)?;
     if to == "your" {
         let what = what.as_ref();
         // CR 400.3: a card put into a hand goes to its owner's hand.
@@ -91,7 +89,7 @@ pub(super) fn lower(
                 _ => Err(step("return-to-hand", "optional")),
             };
         }
-        let slot = bind_graveyard_target(cx.program, cx.slots, what, true)?;
+        let slot = bind_graveyard_target(cx.program, cx.slots, what, true, cx.x.is_none())?;
         let movement = Instruction::move_target(slot, Destination::OwnerHand, cx.source_block);
         return match optional {
             None => Ok(movement),
@@ -162,7 +160,13 @@ pub(super) fn lower(
         }));
     }
     let what = if matches!(what, ast::ObjectRef::Target(t) if t.filter.zone.is_some()) {
-        SetExpr::target(bind_graveyard_target(cx.program, cx.slots, what, false)?)
+        SetExpr::target(bind_graveyard_target(
+            cx.program,
+            cx.slots,
+            what,
+            false,
+            cx.x.is_none(),
+        )?)
     } else {
         printed_set(cx, what, TargetRequirement::SpellOrPermanent(cx.context))?
     };

@@ -269,7 +269,11 @@ fn variable_batch(
         _ => return Ok(None),
     };
     // CR 601.2c, 115.6: the slot is optional when the occurrence may be
-    // empty ("any number", "up to X"); "one or more" needs one.
+    // empty ("any number", "up to X"); "one or more" needs one. Its X is
+    // the announced X; a count a sentence binds is not announced.
+    if cx.x.is_some() && matches!(&*target.count, ast::Amount::X(_)) {
+        return Err(unsupported("bindings", "bound X as a target count"));
+    }
     let (variable, optional) = match (&*target.count, target.up_to) {
         (ast::Amount::X(_), None) => (X, false),
         (ast::Amount::X(_), Some(true)) => (X, true),
