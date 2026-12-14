@@ -59,7 +59,7 @@ fn alternative_cost_and_graveyard_scenarios() {
             "granted flashback casts for the mana cost and exiles",
             &[LIER],
             "0B Lier, Disciple of the Drowned; 0G Lightning Bolt; 0B Mountain",
-            "cast_grant 1@0; t p1; pay 2; settle",
+            "cast 1; t p1; pay 2; settle",
             "zone 1=E; life 1=37",
         ),
         (

@@ -2054,21 +2054,23 @@ fn graveyard_cast_choices(
     face: CardFace,
 ) -> Result<Vec<Option<ObjectId>>, String> {
     let mut choices = Vec::new();
-    if txn
-        .priority_spell_with_grant(player, object.id.card, face, false, GrantChoice::Printed)
-        .is_ok()
+    let unlimited = txn
+        .priority_spell_with_grant(player, object.id.card, face, false, GrantChoice::Unlimited)
+        .is_ok();
+    if unlimited
         && txn
-            .priority_spell_with_grant(player, object.id.card, face, false, GrantChoice::Unlimited)
+            .priority_spell_with_grant(player, object.id.card, face, false, GrantChoice::Printed)
             .is_ok()
     {
         choices.push(None);
     }
-    // CR 601.2b: a limited or costed permission is named by its source.
+    // CR 601.2b: a limited permission is named by its source, and so is
+    // every permission when unnamed ones differ in cost.
     for (id, limit) in txn.play_permissions(player, object, face, false)? {
         let PlayPermissionId::Static { source, .. } = id else {
             continue;
         };
-        if (limit.is_some() || txn.permission_cost(id).is_some())
+        if (limit.is_some() || !unlimited)
             && !choices.contains(&Some(source))
             && txn
                 .priority_spell_with_grant(
