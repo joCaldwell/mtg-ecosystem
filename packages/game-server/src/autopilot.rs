@@ -576,15 +576,22 @@ fn priority(
     stop_or_idle(StopWhy::Stop)
 }
 
+/// Only passing, mana abilities, or casts core's hint says the seat can't
+/// pay for (`ManaHint::ShortCasts`, read as sent) are offered.
 fn only_pass_offered(decision: &Decision<Viewer>) -> bool {
-    decision.candidates.iter().all(|c| {
-        matches!(
-            c,
-            Candidate::ManaAbility { .. }
-                | Candidate::Action {
-                    action: Action::Pass | Action::ActivateMana { .. }
-                }
-        )
+    let short = match &decision.mana_hint {
+        Some(ManaHint::ShortCasts { candidates }) => candidates.as_slice(),
+        _ => &[],
+    };
+    decision.candidates.iter().enumerate().all(|(i, c)| {
+        short.contains(&(i as u32))
+            || matches!(
+                c,
+                Candidate::ManaAbility { .. }
+                    | Candidate::Action {
+                        action: Action::Pass | Action::ActivateMana { .. }
+                    }
+            )
     })
 }
 
@@ -839,6 +846,19 @@ mod tests {
             stops.yields = serde_json::from_value(case["yields"].clone()).unwrap_or_default();
             stops.rules = serde_json::from_value(case["rules"].clone()).unwrap_or_default();
             let pass = case["pass"].as_bool().unwrap();
+            // A cast in hand core marks short (CR 601.2g-h) is nothing to play.
+            let opened = observation.decision.as_mut().unwrap();
+            opened.mana_hint = (case["short_cast"] == true).then(|| ManaHint::ShortCasts {
+                candidates: vec![2],
+            });
+            opened.candidates.truncate(2);
+            if opened.mana_hint.is_some() {
+                opened.candidates.push(Candidate::Action {
+                    action: Action::Cast {
+                        card: ObjectHandle("bolt".into()),
+                    },
+                });
+            }
             let mut pilot = Autopilot {
                 stops: Some(stops),
                 ..Autopilot::default()
