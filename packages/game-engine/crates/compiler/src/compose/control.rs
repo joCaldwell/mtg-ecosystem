@@ -2818,6 +2818,7 @@ fn may_move(node: &Node) -> bool {
             | ResolutionCost::RemovePlayerCounters { .. }
             | ResolutionCost::RemoveSourceCounters { .. }
             | ResolutionCost::PlaceCounters { .. }
+            | ResolutionCost::RemoveChosenCounters { .. }
             | ResolutionCost::Loyalty { .. } => false,
         },
         _ => false,

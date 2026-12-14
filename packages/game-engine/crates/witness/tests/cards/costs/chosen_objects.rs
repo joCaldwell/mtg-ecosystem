@@ -45,7 +45,7 @@ fn chosen_discard_costs_stay_private_until_completion_and_reject_forged_order() 
         exec(&mut g, "act 0");
         let d = g.expect_decision(0, reason(ChosenCostAction::Discard));
         assert!(
-            offered_objects(&d) == [discard] && g.observe_seat(1).decision.is_none() && !shown(&g)
+            d.objects_offered() == [discard] && g.observe_seat(1).decision.is_none() && !shown(&g)
         );
         let ans = d.pick_one(&Candidate::Object { object: discard }).unwrap();
         assert!(g.respond(PlayerId(1), d.id, ans.clone()).is_err());

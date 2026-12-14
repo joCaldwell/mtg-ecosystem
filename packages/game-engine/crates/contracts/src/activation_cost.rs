@@ -171,6 +171,15 @@ pub enum CostTerm<M = ManaCost, A = Quantity> {
         counter: CounterKind,
         amount: Quantity,
     },
+    /// CR 118.3, 601.2h, 602.2b: remove counters from one permanent you
+    /// control, chosen as the cost is paid. No kind: one counter of any
+    /// kind on it, which the payer chooses.
+    RemoveChosenCounters {
+        filter: Pred,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        counter: Option<CounterKind>,
+        amount: Quantity,
+    },
     /// CR 606.4: add or remove the printed loyalty from the source.
     Loyalty {
         change: Quantity,
@@ -203,6 +212,15 @@ impl<M: Clone, A> CostTerm<M, A> {
                 counter: counter.clone(),
                 amount: amount.clone(),
             },
+            Self::RemoveChosenCounters {
+                filter,
+                counter,
+                amount,
+            } => CostTerm::RemoveChosenCounters {
+                filter: filter.clone(),
+                counter: counter.clone(),
+                amount: amount.clone(),
+            },
             Self::Loyalty { change } => CostTerm::Loyalty {
                 change: change.clone(),
             },
@@ -224,6 +242,14 @@ impl<M, A> CostTerm<M, A> {
         match self {
             Self::PayLife { amount } => Some(amount),
             _ => None,
+        }
+    }
+
+    /// CR 601.2h: the filter of a counter cost whose permanent is chosen.
+    pub fn chosen_counter_subject(&self) -> Option<&Pred> {
+        match self {
+            Self::RemoveChosenCounters { filter, .. } => Some(filter),
+            _ => self.chosen_counter_placement().map(|(filter, ..)| filter),
         }
     }
 
@@ -251,10 +277,31 @@ impl ActivationCost {
         }
     }
 
+    /// A chosen removal may spend counters on the source itself. Do not
+    /// admit a second term that can change that same balance (CR 601.2h).
+    pub(crate) fn competing_counter_cost(&self) -> Option<&'static str> {
+        if !self
+            .0
+            .iter()
+            .any(|term| matches!(term, CostTerm::RemoveChosenCounters { .. }))
+        {
+            return None;
+        }
+        self.0.iter().find_map(|term| match term {
+            CostTerm::RemoveSourceCounters { .. } => Some("remove_chosen_and_source_counters"),
+            CostTerm::Loyalty { .. } => Some("remove_chosen_counters_and_loyalty"),
+            CostTerm::PlaceCounters {
+                subject: CounterPlacementSubject::Source,
+                ..
+            } => Some("remove_chosen_and_place_source_counters"),
+            _ => None,
+        })
+    }
+
     /// A finite activation has at most one term for each payment slot.
     /// CR 601.2h: a source and a selected cohort have separate subject slots.
     pub(crate) fn validate_terms(&self, zone: FunctioningZone, immediate: bool) -> bool {
-        if self.0.is_empty() {
+        if self.0.is_empty() || self.competing_counter_cost().is_some() {
             return false;
         }
         let battlefield = zone == FunctioningZone::Battlefield;
@@ -337,6 +384,20 @@ impl ActivationCost {
                             || self.0.len() == 2 && (self.taps_source() || self.mana().is_some())),
                 ),
                 CostTerm::Loyalty { .. } => (6, battlefield && !immediate && self.0.len() == 1),
+                CostTerm::RemoveChosenCounters {
+                    filter,
+                    counter,
+                    amount,
+                } => (
+                    3,
+                    battlefield
+                        && !immediate
+                        && cost_characteristic_predicate(filter, true)
+                        && match counter {
+                            Some(counter) => counter.admitted() && *amount > Quantity::zero(),
+                            None => *amount == Quantity::from(1),
+                        },
+                ),
                 CostTerm::PlaceCounters {
                     subject,
                     counter,
