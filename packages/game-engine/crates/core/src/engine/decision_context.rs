@@ -523,6 +523,25 @@ fn source_text(source: &Option<DecisionSource>, fallback: &str) -> String {
         .map_or_else(|| fallback.to_owned(), |s| s.text.clone())
 }
 
+/// CR 116.2a, 601.2a, 903.8: name a priority play's origin only for an
+/// identified card. The only library offer is the viewer's top card (CR 401.2).
+fn zone_words(txn: &RulesTxn, viewer: PlayerId, handle: &ObjectHandle) -> &'static str {
+    if !matches!(txn.state.rules.frame, Frame::Priority) {
+        return "";
+    }
+    let object = txn
+        .resolve_handle(viewer, handle)
+        .ok()
+        .and_then(|id| identified_candidate_object(txn, viewer, id));
+    match object.map(|o| o.zone) {
+        Some(Zone::Graveyard { .. }) => " from your graveyard",
+        Some(Zone::Library { .. }) => " from the top of your library",
+        Some(Zone::Exile) => " from exile",
+        Some(Zone::Command { .. }) => " from the command zone",
+        _ => "",
+    }
+}
+
 fn object_candidate_text(
     txn: &RulesTxn,
     viewer: PlayerId,
@@ -878,6 +897,10 @@ fn candidate_label(
         identified_candidate_object(txn, viewer, id)?;
         txn.described_source(viewer, id, kind, ability)
     };
+    let play_text = |verb: &str, object: &ObjectHandle, back| {
+        let name = object_candidate_text(txn, viewer, object, back);
+        format!("{verb} {name}{}", zone_words(txn, viewer, object))
+    };
     let mut source = None;
     let mut hit = None;
     let mut mana = None;
@@ -889,13 +912,13 @@ fn candidate_label(
             .unwrap_or_else(|| "Choose payment order".into()),
         Candidate::Action { action } => match action {
             Action::Pass => "Pass".into(),
-            Action::PlayLand { object } => {
-                format!("Play {}", object_candidate_text(txn, viewer, object, false))
+            Action::PlayLand { object } => play_text("Play", object, false),
+            Action::CastGranted { card, face, .. } => {
+                play_text("Cast", card, *face == CardFace::Back)
             }
-            Action::CastGranted { .. } => "Cast from graveyard".into(),
             Action::Cast { card } => {
                 source = describe(card, DecisionSourceKind::Spell, None);
-                format!("Cast {}", object_candidate_text(txn, viewer, card, false))
+                play_text("Cast", card, false)
             }
             Action::PlayLandBackFace { object } | Action::CastBackFace { card: object } => {
                 let cast = matches!(action, Action::CastBackFace { .. });
@@ -915,11 +938,7 @@ fn candidate_label(
                         })
                     });
                 }
-                let verb = if cast { "Cast" } else { "Play" };
-                format!(
-                    "{verb} {}",
-                    object_candidate_text(txn, viewer, object, true)
-                )
+                play_text(if cast { "Cast" } else { "Play" }, object, true)
             }
             Action::ActivateAbility { object, ability } => {
                 let id = txn
@@ -984,7 +1003,7 @@ fn candidate_label(
             // turns face up; the label shows only its own viewer.
             Action::CastFaceDown { card } => {
                 source = describe(card, DecisionSourceKind::Spell, None);
-                "Cast face down".into()
+                format!("Cast face down{}", zone_words(txn, viewer, card))
             }
             Action::TurnFaceUp { object, route } => {
                 source = describe(object, DecisionSourceKind::Spell, None);
