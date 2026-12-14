@@ -245,7 +245,7 @@ test('scry 3 in the library panel: one bottom pick, then core\'s follow-up order
   const objects = (...hs: string[]) => hs.map((object) => ({ candidate: 'object' as const, object }));
   const scry: Decision = { reason: { reason: 'library_partition', destination: 'bottom' }, player: 0, token: 's', candidates: objects('l1', 'l2', 'l3'),
     shape: { shape: 'pick', slots: [{ role: { role: 'choice' }, subject: null, allowed: [0, 1, 2], min: 0, max: 3, repeat: false }], rules: [] } };
-  const layout = libraryLayout(scry, () => true, () => false)!;
+  const layout = libraryLayout(scry, () => true, () => false, () => true)!;
   assert.ok(layout.mode === 'arrange');
   // Core's empty answer: everything on top, in looked order.
   assert.deepEqual(layout.start, { top: ['l1', 'l2', 'l3'], bottom: [] });
@@ -255,6 +255,15 @@ test('scry 3 in the library panel: one bottom pick, then core\'s follow-up order
     shape: { shape: 'order', items: hs.map((_, i) => i), min: hs.length, max: hs.length } });
   assert.deepEqual(stagedOrder(orderTop(['l1', 'l3']), layout.staged(placed)), { answer: 'order', order: [1, 0] });
   assert.equal(stagedOrder(orderTop(['l1', 'l2']), layout.staged(placed)), null);
+});
+
+test('a small pick among cards in piles (Seed of Hope\'s milled cards) shows on the stage, offering only what core allows', () => {
+  const seed = { reason: { reason: 'resolve_entity_choice' }, player: 0, token: 'p', candidates: [{ candidate: 'object', object: 'g1' }, { candidate: 'object', object: 'g2' }],
+    shape: { shape: 'pick', slots: [{ role: { role: 'choice' }, subject: null, allowed: [1], min: 0, max: 1, repeat: false }], rules: [] } } as unknown as Decision;
+  const layout = libraryLayout(seed, () => true, () => false, () => true)!;
+  assert.ok(layout.mode === 'choose');
+  assert.deepEqual(layout.ids, ['g2']);
+  assert.equal(libraryLayout(seed, () => true, () => false, (h) => h !== 'g1'), null);
 });
 
 test('stop presets, yields and rules the client keeps, and what the host gets', () => {
