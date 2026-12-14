@@ -10,8 +10,8 @@ pub(super) type CostObject = (Choice, ast::ObjectRelationEventResultEvent);
 /// CR 601.2b, 601.2h, 118.8: the one object a spell's additional cost
 /// records, when the face's additional costs are exactly one mandatory term
 /// and it acts on one selected object. Any other term, or more than one,
-/// records no single object "the sacrificed creature" or "the revealed
-/// card" can name.
+/// records no single object "the sacrificed creature", "the revealed card"
+/// or "the discarded card" can name.
 pub(super) fn cost_object(abilities: &[ast::Ability]) -> Option<CostObject> {
     let mut terms = abilities.iter().enumerate().flat_map(|(block, ability)| {
         let (costs, optional) = match ability {
@@ -25,7 +25,7 @@ pub(super) fn cost_object(abilities: &[ast::Ability]) -> Option<CostObject> {
     });
     let (block, index, cost, optional) = terms.next()?;
     let event = match cost {
-        ast::Cost::Sacrifice(_) | ast::Cost::Reveal(_) => {
+        ast::Cost::Sacrifice(_) | ast::Cost::Reveal(_) | ast::Cost::Discard(_) => {
             object_evidence::selected_event(Some(cost), None)?
         }
         _ => return None,
@@ -55,17 +55,19 @@ impl Walker<'_> {
         printed_ref: Option<&str>,
     ) -> Proof<()> {
         match related {
-            // CR 701.21a: "the sacrificed creature" is the one object
-            // the block's sacrifice selected; CR 118.8: "the exiled
-            // card" or "the revealed card" the one its cost selected.
+            // CR 701.21a, 701.9a: "the sacrificed creature" or "the
+            // discarded card" is the one object the block's sacrifice or
+            // discard selected; CR 118.8: "the exiled card" or "the
+            // revealed card" the one its cost selected.
             // CR 601.2b, 601.2h, 701.20a: in a spell, it may instead be
             // the one object the spell's additional cost recorded, an
             // earlier block of the face.
             _ if let Some(event) = resolution::contextual_result(related)
                 && (event == ast::ObjectRelationEventResultEvent::Sacrifice
-                    || self.selections.iter().any(|(step, selected)| {
-                        *selected == event && step.starts_with("/costs/")
-                    })
+                    || self
+                        .selections
+                        .iter()
+                        .any(|(_, selected)| *selected == event)
                     || self.cost_object.is_some_and(|(_, cost)| *cost == event)) =>
             {
                 let cost = self

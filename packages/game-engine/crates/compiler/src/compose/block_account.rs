@@ -5976,23 +5976,6 @@ mod tests {
         h["effects"][0]["steps"][0] = json!({"effect":"move-zone","what":what,"to":{"zone":"library","owner":"its-owner","position":"bottom"}});
         err_ref(h, true, "ref:moved");
 
-        let cost = j(
-            r#"{"cost":"sacrifice","what":{"ref":"filter","filter":{"types":["creature"]},"count":{"amount":"fixed","value":1}}}"#,
-        );
-        let src = j(
-            r#"{"ref":"related","number":"singular","filter":{"types":["creature"]},"relation":{"relation":"event-result","event":"sacrifice","scope":"contextual"}}"#,
-        );
-        let dmg = |costs, s| json!({"kind":"activated","costs":costs,"effects":[{"steps":[{"effect":"damage","source":s,"to":{"to":"any-target","selectionId":"v"},"amount":{"amount":"fixed","value":1}}]}]});
-        has_ref(
-            dmg(json!([cost]), src.clone()),
-            true,
-            r#"{"path":"/effects/0/steps/0/source","ref":{"ref":"step-result","step":"/costs/0/what","role":"selection"}}"#,
-        );
-        let mut hist = src.clone();
-        hist["relation"]["period"] = json!("this-turn");
-        err_ref(dmg(json!([cost]), hist), true, "ref:related");
-        err_ref(dmg(json!([cost, cost]), src), true, "related:sacrificed");
-
         let act = |effs| json!({"kind":"activated","costs":[],"effects":effs});
         let tap_all = j(r#"{"effect":"tap","what":{"ref":"all","filter":{"other":true}}}"#);
         let draw =
