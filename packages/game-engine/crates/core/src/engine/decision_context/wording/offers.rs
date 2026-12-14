@@ -141,7 +141,15 @@ pub(super) fn selection(node: Option<&Node>, inspected: bool, max: u32) -> Selec
             "Take",
             "Take none",
         ),
-        Some(OwnerHand) => ("Return cards to hand", "Return", "Return none"),
+        Some(OwnerHand) => (
+            if max == 1 {
+                "Put a card into hand"
+            } else {
+                "Put cards into hand"
+            },
+            "Put",
+            "Put none",
+        ),
         Some(Battlefield { .. } | BattlefieldWithEffects { .. }) => {
             let land = max == 1
                 && matches!(effect.and_then(Node::verb),Some(Verb::Search {search,..}) if search.filter.0.contains(&Atom::Type{kind:CardKind::Land}));
