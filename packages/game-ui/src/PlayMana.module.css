@@ -143,5 +143,5 @@ button.slot:hover, button.slot:focus-visible { background: rgb(255 255 255 / .08
   overflow: auto;
   scrollbar-width: thin;
 }
-.chooserMana { display: inline-flex; gap: .125rem; flex: none; }
+.chooserMana { display: inline-flex; align-items: center; gap: .125rem; flex: none; }
 .chooser .chooserLabel { --game-mana-size: 1em; white-space: normal; overflow-wrap: anywhere; }

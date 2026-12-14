@@ -2639,6 +2639,7 @@ $.state.pending.decision {candidates,player,reason,shape,token}
 $.state.pending.decision.cancel: bool
 $.state.pending.decision.candidates[] {candidate,choice}
 $.state.pending.decision.candidates[] {candidate,chosen_modes}
+$.state.pending.decision.candidates[] {candidate,color}
 $.state.pending.decision.candidates[] {candidate,counter}
 $.state.pending.decision.candidates[] {candidate,object}
 $.state.pending.decision.candidates[] {candidate,order}
@@ -2656,6 +2657,7 @@ $.state.pending.decision.candidates[].choice.object {card,incarnation}
 $.state.pending.decision.candidates[].choice.object.card: number
 $.state.pending.decision.candidates[].choice.object.incarnation: number
 $.state.pending.decision.candidates[].chosen_modes[]: number
+$.state.pending.decision.candidates[].color: string
 $.state.pending.decision.candidates[].counter {counter}
 $.state.pending.decision.candidates[].counter.counter: string
 $.state.pending.decision.candidates[].object {card,incarnation}
@@ -2666,6 +2668,7 @@ $.state.pending.decision.candidates[].player: number
 $.state.pending.decision.candidates[].stack: number
 $.state.pending.decision.player: number
 $.state.pending.decision.reason {affected,reason}
+$.state.pending.decision.reason {amount,reason,source}
 $.state.pending.decision.reason {kind,reason}
 $.state.pending.decision.reason {reason,source}
 $.state.pending.decision.reason {reason,specs}
@@ -2677,8 +2680,12 @@ $.state.pending.decision.reason.affected.object {card,incarnation}
 $.state.pending.decision.reason.affected.object.card: number
 $.state.pending.decision.reason.affected.object.incarnation: number
 $.state.pending.decision.reason.affected.player: number
+$.state.pending.decision.reason.amount: string
 $.state.pending.decision.reason.kind: string
 $.state.pending.decision.reason.reason: string
+$.state.pending.decision.reason.source {card,incarnation}
+$.state.pending.decision.reason.source.card: number
+$.state.pending.decision.reason.source.incarnation: number
 $.state.pending.decision.reason.source: null
 $.state.pending.decision.reason.specs[] {chooser,domain,selection_id,slot,stage}
 $.state.pending.decision.reason.specs[].chooser: string
@@ -4436,6 +4443,7 @@ $.state.visibility[].history_digest: string
 $.state.visibility[].history_len: number
 $.state.visibility[].last_view {active,combat,commanders,effects,live_turn_order,objects,players,priority,stack,turn,turn_owner,viewer}
 $.state.visibility[].last_view {active,combat,commanders,emblems,live_turn_order,objects,players,priority,stack,turn,turn_owner,viewer}
+$.state.visibility[].last_view {active,combat,commanders,known_library_positions,live_turn_order,objects,players,priority,stack,turn,turn_owner,viewer}
 $.state.visibility[].last_view {active,combat,commanders,live_turn_order,objects,players,priority,setup,stack,turn,turn_owner,viewer}
 $.state.visibility[].last_view {active,combat,commanders,live_turn_order,objects,players,priority,stack,turn,turn_owner,viewer,votes}
 $.state.visibility[].last_view {active,combat,commanders,live_turn_order,objects,players,priority,stack,turn,turn_owner,viewer}
@@ -4506,6 +4514,10 @@ $.state.visibility[].last_view.emblems[] {abilities,creator,owner}
 $.state.visibility[].last_view.emblems[].abilities[]: string
 $.state.visibility[].last_view.emblems[].creator: string
 $.state.visibility[].last_view.emblems[].owner: number
+$.state.visibility[].last_view.known_library_positions[] {library_owner,oracle_id,position}
+$.state.visibility[].last_view.known_library_positions[].library_owner: number
+$.state.visibility[].last_view.known_library_positions[].oracle_id: string
+$.state.visibility[].last_view.known_library_positions[].position: number
 $.state.visibility[].last_view.live_turn_order[]: number
 $.state.visibility[].last_view.objects: []
 $.state.visibility[].last_view.objects[] {attack_ready,characteristics,controller,copied_oracle_id,entered_this_turn,handle,marked_damage,names,oracle_id,owner,tapped,token,zone}

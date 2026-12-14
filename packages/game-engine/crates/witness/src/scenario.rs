@@ -1138,28 +1138,24 @@ fn check_one(g: &Game, raw: &str) {
                 .filter(|o| o.zone == hand && o.names.is_some());
             assert_eq!(seen.count(), parse_u32(rhs) as usize, "{raw}");
         }
-        // `known V=N`: seat V knows N searched cards in hands (CR 701.23a).
+        // `known V=N/P,…`: seat V knows N searched cards in hands (CR 701.23a)
+        // and the cards at library positions P (CR 401.5, 701.20e); none is empty.
         "known" => {
-            let known = g.observe_seat(parse_u8(arg)).view.known_searched_hand;
-            assert_eq!(known.len(), parse_u32(rhs) as usize, "{raw}");
+            let view = g.observe_seat(parse_u8(arg)).view;
+            let rows = view.known_library_positions.iter();
+            let pos: Vec<_> = rows.map(|r| r.position.to_string()).collect();
+            let got = format!("{}/{}", view.known_searched_hand.len(), pos.join(","));
+            assert_eq!(got, rhs, "{raw}");
         }
         "hand" => {
-            assert_eq!(
-                g.hand_cards(parse_u8(arg)).len(),
-                parse_u32(rhs) as usize,
-                "{raw}"
-            );
+            let count = g.hand_cards(parse_u8(arg)).len();
+            assert_eq!(count, parse_u32(rhs) as usize, "{raw}");
         }
         "gy" => {
-            let want = Zone::Graveyard {
-                owner: PlayerId(parse_u8(arg)),
-            };
-            let count = g
-                .state
-                .rules
-                .objects
-                .values()
-                .filter(|o| o.zone == want)
+            let owner = PlayerId(parse_u8(arg));
+            let objects = g.state.rules.objects.values();
+            let count = objects
+                .filter(|o| o.zone == Zone::Graveyard { owner })
                 .count();
             assert_eq!(count, parse_u32(rhs) as usize, "{raw}");
         }
@@ -1409,13 +1405,10 @@ fn check_one(g: &Game, raw: &str) {
         }
         "reason" => {
             let d = g.next_test_decision();
-            let (seat, kind) = match rhs.split_once(':') {
-                Some((s, k)) => (Some(PlayerId(parse_u8(s))), k.trim()),
-                None => (None, rhs),
-            };
-            if let Some(s) = seat {
-                assert_eq!(d.player, s, "{raw}: {d:?}");
-            }
+            let kind = rhs.split_once(':').map_or(rhs, |(seat, kind)| {
+                assert_eq!(d.player, PlayerId(parse_u8(seat)), "{raw}: {d:?}");
+                kind.trim()
+            });
             let ok = match kind {
                 "Priority" => matches!(d.reason, Reason::Priority),
                 "Attackers" => matches!(d.reason, Reason::Attackers),
@@ -1449,7 +1442,8 @@ fn check_one(g: &Game, raw: &str) {
                 ),
                 "OrderLibraryTop" => matches!(d.reason, Reason::OrderLibraryTop),
                 "OrderLibraryBottom" => matches!(d.reason, Reason::OrderLibraryBottom),
-                "ManaColor" => matches!(d.reason, Reason::ManaColor { .. }),
+                "ManaColor" => matches!(&d.reason, Reason::ManaColor { amount, .. }
+                    if arg.is_empty() || *amount == (arg != "-").then(|| Quantity::from(parse_i64(arg)))),
                 "AnnounceX" => matches!(d.reason, Reason::AnnounceX),
                 "Mana" => matches!(d.reason, Reason::Mana { .. }),
                 "ManaCostChoices" => matches!(d.reason, Reason::ManaCostChoices),

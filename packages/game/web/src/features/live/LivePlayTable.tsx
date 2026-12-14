@@ -696,6 +696,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     else setClicked({ key: identity, id });
   };
   const choices: PlayManaChoice[] = [];
+  let manaAmount: string | undefined;
   const reason = asked?.reason;
   const follow = pick?.single && (reason?.reason === 'mana_ability' || reason?.reason === 'mana_color') ? reason.source : null;
   if (chooser && shape) {
@@ -707,6 +708,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
         !p.mana.length && 'Choose on activation'].filter(Boolean).join(' · '),
       choose: () => commit(p) });
   } else if (follow && pick && asked && !edited) {
+    // Bundles already show every symbol in the output.
+    if (reason?.reason === 'mana_color' && pick.options.every(o => o.color)) manaAmount = reason.amount ?? undefined;
     for (const o of pick.options) {
       const c = asked.candidates[o.index];
       const mana = c?.candidate === 'mana_bundle' ? c.symbols : o.color ? [o.color] : [];
@@ -1055,13 +1058,15 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       const rows = onStage.mode === 'arrange' ? onStage.rows : [];
       const moves = lone.length === 1 ? rows.map((row) => ({ id: `put:${row.id}`, label: row.put ?? row.short, disabled: !current || !!carried,
         onSelect: () => libraryDone(Object.fromEntries(rows.map((to) => [to.id, to === row ? lone : []]))) })) : null;
-      // A counted stage ("Scry 3") names its source; core's prompt, on the
-      // stage, leaves the bar the card's name and core's own submit word.
+      // A counted stage ("Scry 3") names its source and commits with Confirm:
+      // core's submit there names the move ("Bottom"), which each card's pick
+      // already shows. Otherwise core's prompt, on the stage, leaves the bar
+      // the card's name and core's own submit word.
       const counted = stageAs.title !== null;
       return { ...words, ...counted ? { name: stageAs.title, prompt: stageSource } : { prompt: null },
         progress: moves ? null : onStage.mode === 'arrange' ? onStage.progress(shelved.placement) : onStage.progress(shelved.chosen), busy: !current || !!carried,
         primary: moves ? moves[0]!.id : 'done', options: [view],
-        commits: moves ?? [{ id: 'done', ...counted ? { label: 'Confirm' } : libraryLabel(explanation.submit ?? 'Confirm', explanation.empty, shelfDraft.every((slot) => !slot.length)), disabled: !current || !tableDraftComplete(asked, shelfDraft) || !!carried, onSelect: () => libraryDone() }] };
+        commits: moves ?? [{ id: 'done', ...counted ? { label: 'Confirm' } : libraryLabel(explanation.submit!, explanation.empty, shelfDraft.every((slot) => !slot.length)), disabled: !current || !tableDraftComplete(asked, shelfDraft) || !!carried, onSelect: () => libraryDone() }] };
     }
     if (asked.shape.shape === 'pay') return payRow();
     if (pick && asked.reason.reason === 'opening_hand') return openingRow(asked.reason, pick);
@@ -1560,7 +1565,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   // One overlay at a time: the attack count beside its seat, else a pile's cards beside it.
   // The panel takes most of the board's height, its cards readable.
   const overlay = choices.length && ready ? {
-    overlay: <PlayManaChooser choices={choices} />, overlayPlacement: 'card' as const, overlayAnchor: chooser ?? follow,
+    overlay: <PlayManaChooser choices={choices} amount={manaAmount} />, overlayPlacement: 'card' as const, overlayAnchor: chooser ?? follow,
     onOverlayDismiss: () => { if (follow && asked?.cancel) cancel(); else if (follow || edited?.picks) stage(manual); else setEdit(null); },
   } : splitting && attacking && splitting.identity === identity ? {
     overlay: <CountPrompt title={`Attack ${chipNames.get(splitting.seat) ?? 'that seat'}`} verb="Attack" max={splitting.ids.length}
@@ -1666,7 +1671,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
 
 /** The library panel's commit: core's empty answer label while nothing is
  * picked ("Find nothing"), else its commit ("Find"), which core always sends
- * for cards off the table. */
+ * for every library pick. */
 function libraryLabel(submit: string, empty: string | null | undefined, none: boolean): { label: string } {
   return { label: none && empty ? empty : submit };
 }

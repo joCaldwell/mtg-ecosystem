@@ -45,7 +45,10 @@ export function useBarFlow(box: RefObject<HTMLElement | null>) {
     arrived.current = left.get(place) ?? arrived.current;
     left.delete(place);
     return () => {
-      const rect = element.getBoundingClientRect();
+      // A joined end (`data-flow-tail`, such as Pass's ▾) leaves with it, so the next box grows from both.
+      const tail = element.nextElementSibling?.hasAttribute('data-flow-tail') ? element.nextElementSibling.getBoundingClientRect() : null;
+      const own = element.getBoundingClientRect();
+      const rect = tail?.width ? new DOMRect(own.left, own.top, Math.max(own.right, tail.right) - own.left, own.height) : own;
       // A measuring pass is not a size anyone saw; the first bar to leave a place in a commit
       // is the one replaced, not a status row beside it.
       if (element.isConnected && rect.width && !element.hasAttribute('data-probe') && !left.has(place)) left.set(place, rect);

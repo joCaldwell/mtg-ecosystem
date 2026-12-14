@@ -102,6 +102,7 @@ fn publication(seat: u8) -> Encoded {
     .unwrap();
     Encoded::of(&Publication::ViewReplaced {
         observation: Box::new(observation),
+        events: Vec::new(),
     })
     .unwrap()
 }
@@ -241,7 +242,7 @@ fn only_the_latest_view_per_seat_stays_durable_and_never_crosses_seats() {
             panic!("one latest view")
         };
         assert_eq!(entry.cursor.get(), head);
-        let Publication::ViewReplaced { observation } = &entry.publication else {
+        let Publication::ViewReplaced { observation, .. } = &entry.publication else {
             panic!("expected view")
         };
         assert_eq!(observation.view.viewer.0, seat);

@@ -1214,6 +1214,7 @@ fn provenance(
             }
             let Reason::ManaColor {
                 source: Some(source),
+                ..
             } = decision.reason
             else {
                 return None;
