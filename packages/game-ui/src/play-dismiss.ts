@@ -64,7 +64,7 @@ const NONE: readonly RefObject<HTMLElement | null>[] = [];
 
 /** Calls `onDismiss` while `open` on what `overlayDismisses` accepts. Escape
  * is left to a modal dialog or an open popover (a card menu) first; a press
- * on a `kept` element (the panel's own toggle) leaves it open, and with
+ * on a `kept` element (its toggle, or what its closing would move) leaves it open, and with
  * `escOnly` so does every outside press. */
 export function useOverlayDismiss(panel: RefObject<HTMLElement | null>, open: boolean, onDismiss: (() => void) | undefined,
   kept: readonly RefObject<HTMLElement | null>[] = NONE, escOnly = false) {
