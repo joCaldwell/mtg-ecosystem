@@ -24,11 +24,15 @@ pub(super) fn join_copy_retargets(abilities: &mut [ast::Ability]) {
                         steps,
                         otherwise: None,
                         bindings: None,
-                        // The copy result exists only where the copy did, so
-                        // an unresolved "if you do" scope joins it too.
-                        after_conditional: _,
+                        after_conditional,
                     } = last
                     && let [step] = steps.as_slice()
+                    // The copy result exists only where the copy did, so an
+                    // unresolved scope after a conditional copy ("If you do,
+                    // copy that spell.") joins it too. A copy with an
+                    // "otherwise" branch has more than one copy step.
+                    && (after_conditional.is_none() || previous.condition.is_some())
+                    && previous.otherwise.is_none()
                     && let Some(copy) = previous.steps.last_mut()
                     && join(copy, step)
                 {
