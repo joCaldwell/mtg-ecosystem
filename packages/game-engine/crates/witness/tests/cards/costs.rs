@@ -33,6 +33,8 @@ const BLAZE: &str = record!("0596920f-9946-42f4-a03b-24aab67f9f1b");
 const BOROS_RECRUIT: &str = record!("00abb43b-550f-42d2-9049-61ac56ff5d8d");
 const VAULT_SKIRGE: &str = record!("64cf5d59-7bcd-4b0b-a160-c8468d4c0f60");
 const LAY_WASTE: &str = record!("04cc9d99-69a9-499b-91bc-f2f30d217bdd");
+const OTAWARA: &str = record!("e9b6a394-691c-425a-9307-76d8edc7375e");
+const TWINSHOT_SNIPER: &str = record!("b72fd535-0051-4f59-9d99-75895f751006");
 const TOLARIAN_GEYSER: &str = record!("d2240ce8-0bd6-4c4f-a73e-fb0a2af5bfac");
 const THINK_TWICE: &str = record!("fa85c5a2-8e83-4624-a35a-a0bbf17ecbb4");
 const BONE_SPLINTERS: &str = record!("0c936582-d4c0-4da8-bc7e-49da5a433939");
@@ -287,12 +289,15 @@ fn x_hybrid_and_sacrifice_cost_invariants() {
 /// concession during announcement (with forged announcement-order check).
 #[test]
 fn cycling_flashback_and_concession_during_announcement() {
-    // Lay Waste cycles privately from hand.
+    // Lay Waste cycles privately from hand. Channel discards its source the
+    // same way (CR 113.6j, 602.2a): Otawara costs {1} less per legendary
+    // creature you control and only taps on the battlefield; Twinshot
+    // Sniper's "It" is the discarded card (CR 113.7a).
     let g = run(
-        &[LAY_WASTE],
-        "empty; 0H Lay Waste; 0B Mountain*2; 0L Storm Crow; 1L Island",
-        "use 0 pay=1,2 check",
-        "zone 0=G0; zone 3=H0; hand 0=1",
+        &[LAY_WASTE, OTAWARA, TWINSHOT_SNIPER],
+        "empty; 0H Lay Waste; 0B Mountain*2; 0L Storm Crow; 1L Island; 0H Otawara, Soaring City; 0H Twinshot Sniper; 0B Otawara, Soaring City; 0B Island*3; 0B Mountain*2; 0B Isamaru, Hound of Konda; 1B Grizzly Bears",
+        "use 0 pay=1,2 check; act 5.0; t 14; pay 8..=10; settle; act 6.0; t p1; pay 11,12; settle",
+        "zone 0=G0; zone 3=H0; hand 0=1; zone 5=G0; zone 14=H1; zone 6=G0; life 1=38; can_act 7.0=n; can_mana 7=y",
     );
     let crow = oracle_id(FixtureCatalog::Witness.get(), "Storm Crow");
     assert!(
