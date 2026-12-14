@@ -170,6 +170,8 @@
   line-height: 1.25;
   color: var(--game-text);
   overflow: hidden;
+  /* Mana symbols in the cost and rules scale with the card's text. */
+  --game-mana-size: 1em;
 }
 .slot[data-size='mini'] .text { font-size: .5625rem; }
 .textName { display: flex; justify-content: space-between; gap: .4em; font-weight: 650; }

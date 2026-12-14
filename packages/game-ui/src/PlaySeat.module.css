@@ -250,7 +250,8 @@ button.designation:disabled { cursor: default; }
 }
 /* The tag keeps its word; the seat's name gives way first. */
 .choose {
-  flex: none;
+  /* Shrinks to an ellipsis beside the name; the title holds it whole. */
+  flex: 0 1 auto;
   display: block;
   min-inline-size: 0;
   max-inline-size: 100%;
