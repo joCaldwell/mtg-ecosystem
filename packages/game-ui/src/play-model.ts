@@ -492,6 +492,8 @@ export interface PlayEffect {
   readonly id: string;
   /** What it does, tersely: `+3/+3`, `Can't attack or block`. */
   readonly text: string;
+  /** Its controller's name when another player's: their "you" in `text`. */
+  readonly by?: string | null;
   /** Its source; `id` is the source's card on the table, when it is there. */
   readonly source: { readonly name: string; readonly image?: string | null; readonly id?: string | null };
   /** What it applies to, after the source's name: `Baneslayer Angel`, `everyone`. */

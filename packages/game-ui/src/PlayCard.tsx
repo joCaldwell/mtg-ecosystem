@@ -167,7 +167,7 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
   zone: string;
   size?: PlayCardSize;
   /** Every handle in this card's stack, this card last. */
-  group?: readonly string[];
+  group?: readonly string[] | undefined;
   /** The stack's attackers by seat, when they attack more than one. */
   attacks?: readonly PlayAttackCount[];
   /** Held over its own row during a drag: its place closes up. */

@@ -27,7 +27,7 @@ const SORTS = [{ value: 'order', label: 'Zone order' }, { value: 'name', label: 
  * `ordered`, a drag reorders the zone. It holds no rules: what is legal,
  * how many and where come from the host. Hidden, it keeps its search,
  * filters and scroll. */
-export function Gallery({ title, detail, cards, zone, eligible, ordered = false, display, onDisplay, onView }: {
+export function Gallery({ title, detail, cards, zone, eligible, groups, ordered = false, display, onDisplay, onView }: {
   readonly title: string;
   /** The host's line under the title, verbatim, such as where found cards go; nothing when absent. */
   readonly detail?: string | null | undefined;
@@ -37,6 +37,9 @@ export function Gallery({ title, detail, cards, zone, eligible, ordered = false,
   readonly zone: string;
   /** The cards the host's decision may take; absent, every card acts. */
   readonly eligible?: ReadonlySet<string> | undefined;
+  /** Identical cards shown as one tile ×N, by tile id: every handle, the
+   * tile last (PlayCardView.group). A pick takes any copy. */
+  readonly groups?: ReadonlyMap<string, readonly string[]> | undefined;
   /** A drag inside it reorders the zone (PlayPlace.ordered). */
   readonly ordered?: boolean | undefined;
   readonly display: GalleryDisplay;
@@ -136,11 +139,11 @@ export function Gallery({ title, detail, cards, zone, eligible, ordered = false,
   const clear = () => { setQuery(''); setType(''); setOnly(false); };
   const cardsShown = shown.map((card) => {
     const tile = list_
-      ? <PlayCardView key={card.id} card={card} zone={zone} size="row" body={<span className={styles.row}>
+      ? <PlayCardView key={card.id} card={card} zone={zone} size="row" group={groups?.get(card.id)} body={<span className={styles.row}>
         <span className={styles.art} style={card.face.image ? { backgroundImage: `url("${card.face.image}")` } : undefined} />
         <span className={styles.caption}><b>{card.face.name}</b><small>{card.face.typeLine}</small></span>
       </span>}>{off(card.id) && <span data-gallery-off="" hidden />}</PlayCardView>
-      : <PlayCardView key={card.id} card={card} zone={zone} size="grid">{off(card.id) && <span data-gallery-off="" hidden />}</PlayCardView>;
+      : <PlayCardView key={card.id} card={card} zone={zone} size="grid" group={groups?.get(card.id)}>{off(card.id) && <span data-gallery-off="" hidden />}</PlayCardView>;
     return drop.before === card.id ? [<span key={`gap ${card.id}`} className={styles.gap}>{drop.gap}</span>, tile] : [tile];
   }).flat();
   const body: ReactNode = shown.length
