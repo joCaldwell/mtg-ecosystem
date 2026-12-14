@@ -1337,6 +1337,9 @@ fn provenance(
         // CR 116.2b: a special action uses no stack, so no spell on it is
         // its source.
         (Frame::SpecialAction { .. }, _) => return None,
+        // CR 601.2h, 602.2b: a choice made while paying a chosen-object cost
+        // belongs to the spell or ability being cast or activated.
+        (Frame::ChosenObjectCost { cast, .. }, _) => txn.entry(cast.stack_id).ok()?,
         (
             _,
             Reason::AdditionalCosts
