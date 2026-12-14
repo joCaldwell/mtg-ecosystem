@@ -85,15 +85,29 @@ function Thumb({ card, seat }: { card: PlayLogCard; seat: number }) {
   return <PlayImg src={card.image} alt="" decoding="async" loading="lazy" className={styles.thumb} {...props} fallback={<span className={styles.thumb} {...props} />} />;
 }
 
+/** Brackets and punctuation that read with the chip or seat word beside them:
+ * an opener before it, closers and stops after it. The two sets share no
+ * character, so one string's glued head and tail never overlap. */
+const OPENS = /[([{]+$/u, CLOSES = /^[)\]},.;:!?]+/u;
+const glued = (part: PlayLogPart | undefined, by: RegExp) => (typeof part === 'string' ? part.match(by)?.[0] ?? '' : '');
+
 /** A card the line before already showed as a chip reads as its bare name,
- * unless a count follows it ("Spike Feeder ×2"). */
+ * unless a count follows it ("Spike Feeder ×2"). A chip never wraps away from
+ * the brackets and stops around it ("(Lier)", "Sol Ring,"). */
 function Line({ line, before, names, light }: { line: PlayLogLine; before: PlayLogLine | undefined; names: PlayPanelNames | null; light: Light }) {
   const shown = new Set(before?.parts.flatMap((part) => (typeof part === 'string' || 'word' in part ? [] : [part.key])));
   const lit = light && line.lights ? { onPointerEnter: () => light(line), onPointerLeave: () => light(null) } : {};
-  return <li {...lit}>{line.parts.map((part, i) => (typeof part === 'string'
-    ? <PlayPanelWords key={i} text={part} names={names} />
-    : 'word' in part ? <PlayPanelSeat key={i} seat={part.seat}>{part.word}</PlayPanelSeat>
-    : <Card key={i} card={part} bare={shown.has(part.key) && !/^ ×\d/.test(String(line.parts[i + 1]))} />))}</li>;
+  const { parts } = line, held = (at: number) => typeof parts[at] === 'object';
+  return <li {...lit}>{parts.map((part, i) => {
+    if (typeof part === 'string') {
+      const text = part.slice(held(i - 1) ? glued(part, CLOSES).length : 0, part.length - (held(i + 1) ? glued(part, OPENS).length : 0));
+      return text && <PlayPanelWords key={i} text={text} names={names} />;
+    }
+    const node = 'word' in part ? <PlayPanelSeat key={i} seat={part.seat}>{part.word}</PlayPanelSeat>
+      : <Card key={i} card={part} bare={shown.has(part.key) && !/^ ×\d/.test(String(parts[i + 1]))} />;
+    const open = glued(parts[i - 1], OPENS), close = glued(parts[i + 1], CLOSES);
+    return open || close ? <span key={i} className={styles.keep}>{open}{node}{close}</span> : node;
+  })}</li>;
 }
 
 /** A turn is one row: folded, its label and what it played; open, its counts
