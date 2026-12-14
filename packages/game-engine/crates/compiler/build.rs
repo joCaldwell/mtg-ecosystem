@@ -22,16 +22,18 @@ fn json(root: &Path, name: &Path) -> Option<serde_json::Value> {
 }
 fn main() {
     let root = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap()).join("../../tests/fixtures");
-    // Directory watches recurse: only the manifest directory is discoverable.
-    // Source records/archives are watched individually below, including missing
-    // paths so repairing an input retriggers the build.
+    // Watch directories for new manifests and per-card pins, and the
+    // referenced inputs individually so repairing one retriggers the build.
     // https://doc.rust-lang.org/cargo/reference/build-scripts.html#rerun-if-changed
     println!("cargo:rerun-if-changed={}", root.join("catalogs").display());
     let mut files: BTreeSet<PathBuf> = ["accepted-archives.json", "provenance.json"]
         .into_iter()
         .map(PathBuf::from)
         .collect();
-    let mut provenances = BTreeSet::from([PathBuf::from("provenance.json")]);
+    let mut provenances = BTreeSet::from([
+        PathBuf::from("provenance.json"),
+        PathBuf::from("witness-only/provenance.json"),
+    ]);
     if let Ok(entries) = fs::read_dir(root.join("catalogs")) {
         for entry in entries.flatten() {
             let path = entry.path();
@@ -52,15 +54,13 @@ fn main() {
         let base = provenance.parent().unwrap();
         files.insert(provenance.clone());
         files.insert(base.join("accepted-archives.json"));
-        if let Some(p) = json(&root, &provenance)
-            && let Some(rows) = p["records"].as_array()
-        {
-            for row in rows {
-                for key in ["file", "archive"] {
-                    if let Some(name) = row[key].as_str() {
-                        files.insert(relative(base, name));
-                    }
-                }
+        let rows = base.join("provenance");
+        println!("cargo:rerun-if-changed={}", root.join(&rows).display());
+        for entry in fs::read_dir(root.join(&rows)).expect("read fixture provenance") {
+            let name = entry.expect("read fixture pin").file_name();
+            files.insert(rows.join(&name));
+            if base != Path::new("witness-only") {
+                files.insert(base.join("cards").join(name));
             }
         }
     }
@@ -91,6 +91,9 @@ fn main() {
     for name in &files {
         println!("cargo:rerun-if-changed={}", root.join(name).display());
         if let Ok(raw) = fs::read_to_string(root.join(name)) {
+            if name.starts_with("witness-only") {
+                generated += "#[cfg(any(test, feature = \"frozen-witness\"))]\n";
+            }
             generated += &format!("({:?}, {raw:?}),\n", name.to_str().unwrap());
         }
     }

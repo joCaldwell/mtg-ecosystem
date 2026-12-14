@@ -19,7 +19,7 @@ import sys
 
 SHARE = 0.25
 FLOOR = 30
-SOURCE = re.compile(r"\.(?:rs|ts|tsx|mts|mjs|js|py)$")
+SOURCE = ("*.rs", "*.ts", "*.tsx", "*.mts", "*.mjs", "*.js", "*.py")
 TEST_FILE = re.compile(
     r"(?:^|/)tests?/|packages/game-engine/crates/witness/|\.(?:test|spec)\.[a-z]+$|(?:^|/)test[-_][^/]*\.py$"
 )
@@ -53,14 +53,15 @@ def main() -> int:
     added_test = deleted_test = code = 0
     per_file: dict[str, int] = {}
     old = new = None
-    for line in git("diff", "-U0", "--no-renames", base, "HEAD").splitlines():
+    # Keep fixture cards and per-card provenance out of the source diff.
+    for line in git("diff", "-U0", "--no-renames", base, "HEAD", "--", *SOURCE).splitlines():
         if line.startswith("--- "):
             name = line[4:].removeprefix("a/")
-            old = name if name != "/dev/null" and SOURCE.search(name) else None
+            old = name if name != "/dev/null" else None
             continue
         if line.startswith("+++ "):
             name = line[4:].removeprefix("b/")
-            new = name if name != "/dev/null" and SOURCE.search(name) else None
+            new = name if name != "/dev/null" else None
             old_whole = bool(old and TEST_FILE.search(old))
             new_whole = bool(new and TEST_FILE.search(new))
             old_cut = first_test_line(base, old) if old and not old_whole else float("inf")

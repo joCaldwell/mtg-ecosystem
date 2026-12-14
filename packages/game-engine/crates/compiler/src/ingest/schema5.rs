@@ -171,16 +171,37 @@ pub(crate) fn verify_current_fixture(
     archive: &AcceptedArchive,
     raw: &str,
 ) -> Result<VerifiedRow, Failure> {
+    let pins = crate::catalog::REVIEWED
+        .as_ref()
+        .map_err(|e| invalid("manifest", e))?;
+    verify_pinned_fixture(archive, raw, pins)
+}
+
+pub(crate) fn verify_pinned_fixture(
+    archive: &AcceptedArchive,
+    raw: &str,
+    pins: &crate::catalog::Reviewed,
+) -> Result<VerifiedRow, Failure> {
     checked_pins(archive).map_err(|e| invalid("manifest", e))?;
     let raw = raw.strip_suffix('\n').unwrap_or(raw);
-    if !archive.record_sha256.contains(&sha256(raw.as_bytes())) {
-        return Err(invalid(
-            "record",
-            "schema-5 fixture is not pinned to its archive origin",
-        ));
-    }
+    let pin = pins
+        .get(&sha256(raw.as_bytes()))
+        .filter(|pin| pin.archive == archive.manifest_file)
+        .ok_or_else(|| {
+            invalid(
+                "record",
+                "schema-5 fixture is not pinned to its archive origin",
+            )
+        })?;
     // A reviewed raw-row pin carries the corpus-wide name catalog check.
-    verify_schema5_row(raw, &mut printed::NameClaims::default())
+    let row = verify_schema5_row(raw, &mut printed::NameClaims::default())?;
+    if row.origin.oracle_identity != pin.oracle_id
+        || row.origin.source_sha256 != pin.source_sha256
+        || row.ast_sha256 != pin.ast_sha256
+    {
+        return Err(invalid("record", "fixture provenance identity mismatch"));
+    }
+    Ok(row)
 }
 
 /// The exact source payload and checked results of a schema-5 row. Only the
