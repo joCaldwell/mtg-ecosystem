@@ -299,7 +299,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   const play = playtestActions(v, act, { browsing: viewer, openGallery, openLibrary, openToken, tokenFor: token, tapAttackers: toggles.tapAttackers, askAttack, chooseDeck,
     tokensOf: (oracleId) => printings.get(oracleId), addEffect: (cards, seats) => setEffectFor({ cards, seats }), targeting, target: setTargeting,
     putBack: (ids) => { setBrowse(null); setScry({ verb: "put", looked: [...ids], placement: { top: [...ids] }, hidden: false }); },
-    addMana: setManaFor }, boardShown ? focusSeat : side, side);
+    addMana: (id: string) => { setCombining(null); setManaFor(id); } }, boardShown ? focusSeat : side, side);
   const mana = manaFor && f.zones.battlefield.includes(manaFor) ? manaFor : null;
   // The chooser closes for good once its permanent leaves: a redo never reopens it.
   const closeMana = () => { setManaFor(null); setCombining(null); };

@@ -83,9 +83,13 @@ export function PlayManaSplit({ title, total, colors, counts, max, onCount, onCo
         || target?.closest?.('input, textarea, [contenteditable]')) return;
       const at = e.key.length === 1 ? colors.indexOf(e.key.toUpperCase() as PlayManaColor) : -1;
       const inside = !!target && panel.current!.contains(target);
+      // Enter on a control outside the panel (the bar's Cancel, a menu) stays that control's.
+      const control = !inside && !!target?.closest?.('button, a[href], select, summary, [role^="menuitem"], [role="option"], [role="button"], [role="tab"], [role="checkbox"], [role="switch"]');
       if (at >= 0) live.current.step(at, e.shiftKey ? -1 : 1);
-      else if (e.key === 'Enter' && live.current.complete) live.current.onConfirm();
-      else if (!(e.key.length === 1 && e.key !== ' ') && !(e.key === 'Enter' && !inside)) return;
+      else if (e.key === 'Enter') {
+        if (control || (!inside && !live.current.complete)) return;
+        if (live.current.complete) live.current.onConfirm();
+      } else if (!(e.key.length === 1 && e.key !== ' ')) return;
       e.preventDefault();
       e.stopPropagation();
     };
