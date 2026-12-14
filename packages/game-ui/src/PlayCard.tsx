@@ -162,7 +162,7 @@ export function FaceDownMark() {
 export type PlayCardSize = 'field' | 'hand' | 'mini' | 'grid' | 'tucked' | 'banner' | 'stack' | 'row';
 
 /** An interactive card: gestures go to the host's adapter through PlayTable. */
-export function PlayCardView({ card, zone, size = 'field', group, attacks, lifted = false, spent = 0, style, body, children }: {
+export function PlayCardView({ card, zone, size = 'field', group, attacks, lifted = false, spent = 0, edge = false, style, body, children }: {
   card: PlayCard;
   zone: string;
   size?: PlayCardSize;
@@ -174,6 +174,9 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
   lifted?: boolean;
   /** How many of its stack are committed to a cost being paid. */
   spent?: number;
+  /** The tapped part of a partly tapped stack: only its edge shows, behind
+   * the untapped part, and holds its badges in a column. */
+  edge?: boolean;
   style?: CSSProperties;
   /** Drawn in place of the card's face, such as a stack row. */
   body?: ReactNode;
@@ -296,31 +299,47 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
       : enchanting ? <span className={styles.attack} data-attached="" title={enchanting.label}>
         <PlayIcon name="link" /><span aria-hidden="true">{enchanting.short}</span>
       </span> : null;
-  // A text-only face holds its badges in one row in its foot: the ones that
-  // do not fit, from the end, fold into a "⋯N" chip that opens the preview.
+  // A text-only face holds its badges in one row in its foot, and a split's
+  // tapped part in a column on its edge: the ones that do not fit, from the
+  // end, fold into a "⋯N" chip that opens the preview.
   const badgesRef = useRef<HTMLDivElement>(null);
   const [folded, setFolded] = useState(0);
   // The sizes whose badges sit beside the card (not in it, not hidden).
   const oneRow = showText && size !== 'mini' && size !== 'hand' && size !== 'row' && size !== 'tucked';
+  const folds = oneRow || edge;
   const badgeKey = [aim ? `${attack?.short}|${enchanting?.short}|${attacks?.length}` : '', tucked.length, ids.length, spent,
     marks.map((m) => `${m.key}:${m.value}`).join(), effects.map((e) => e.id).join(), counterButton, counters.map((c) => `${c.key}:${c.value}`).join()].join('/');
   useLayoutEffect(() => {
     const row = badgesRef.current;
-    if (!oneRow || !row) { setFolded(0); return; }
+    if (!folds || !row) { setFolded(0); return; }
     function fit(row: HTMLElement) {
       const items = [...row.children].filter((item): item is HTMLElement => item instanceof HTMLElement && !item.hasAttribute('data-fold'));
       for (const item of items) item.removeAttribute('data-over');
-      const style = getComputedStyle(row), gap = parseFloat(style.columnGap) || 0, room = row.clientWidth + .5;
-      const widths = items.map((item) => item.offsetWidth);
-      let shown = items.length;
-      if (widths.reduce((sum, w) => sum + w, gap * (items.length - 1)) > room) {
-        // The chip's width is fixed (.fold), so the fit needs one pass.
-        const chip = parseFloat(style.fontSize) * 2.6 + gap;
-        let used = 0;
-        for (shown = 0; shown < items.length && used + widths[shown]! + chip <= room; shown++) used += widths[shown]! + gap;
+      const style = getComputedStyle(row), gap = parseFloat(style.columnGap) || 0;
+      let over: HTMLElement[];
+      if (edge) {
+        // The edge's column: a badge wider than the edge folds, and from the
+        // first that passes its height (less the chip's), the rest.
+        const wide = parseFloat(style.maxInlineSize) + .5, high = parseFloat(style.maxBlockSize) + .5;
+        const fits = (room: number) => {
+          let used = -gap;
+          return items.filter((item) => item.offsetWidth > wide || (used += item.offsetHeight + gap) > room);
+        };
+        over = fits(high);
+        if (over.length) over = fits(high - gap - parseFloat(getComputedStyle(row.ownerDocument.documentElement).fontSize) * 1.125);
+      } else {
+        const room = row.clientWidth + .5, widths = items.map((item) => item.offsetWidth);
+        let shown = items.length;
+        if (widths.reduce((sum, w) => sum + w, gap * (items.length - 1)) > room) {
+          // The chip's width is fixed (.fold), so the fit needs one pass.
+          const chip = parseFloat(style.fontSize) * 2.6 + gap;
+          let used = 0;
+          for (shown = 0; shown < items.length && used + widths[shown]! + chip <= room; shown++) used += widths[shown]! + gap;
+        }
+        over = items.slice(shown);
       }
-      for (const item of items.slice(shown)) item.setAttribute('data-over', '');
-      setFolded(items.length - shown);
+      for (const item of over) item.setAttribute('data-over', '');
+      setFolded(over.length);
     }
     fit(row);
     const resize = new ResizeObserver(() => fit(row));
@@ -329,7 +348,7 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
       resize.disconnect();
       for (const item of row.children) item.removeAttribute('data-over');
     };
-  }, [oneRow, badgeKey]);
+  }, [folds, edge, badgeKey]);
   // A hand card carries its badges inside it, so they turn and rise with
   // the card in a fanned hand.
   const overlays = <>
@@ -359,7 +378,7 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
       {tucked.length > 0 && <span className={styles.chain} title={`${tucked.length} attached`} aria-hidden="true">
         <PlayIcon name="link" />{tucked.length}
       </span>}
-      {oneRow && folded > 0 && <button type="button" className={`${styles.mark} ${styles.fold}`} data-fold="" tabIndex={-1}
+      {folds && folded > 0 && <button type="button" className={`${styles.mark} ${styles.fold}`} data-fold="" tabIndex={-1}
         aria-label={`${folded} more on ${card.face.name}`} title={`${folded} more`}
         onClick={(e) => { e.stopPropagation(); if (cardRef.current) play.inspect(card, cardRef.current); }}>
         <PlayIcon name="more" />{folded}
@@ -367,7 +386,7 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
     </div>}
     {stats && <span className={styles.stats} title={card.manualStats ? 'Power/toughness set on the table' : 'Current power/toughness'}>{stats}</span>}
   </>;
-  return <div className={styles.slot} data-size={size} data-tapped={card.tapped || undefined} data-stacked={ids.length > 1 || undefined}
+  return <div className={styles.slot} data-size={size} data-tapped={card.tapped || undefined} data-edge={edge || undefined} data-stacked={ids.length > 1 || undefined}
     data-committed={card.committed || undefined} data-face-down={card.faceDown || undefined} data-set-aside={card.setAside || undefined} data-phased-out={card.phasedOut || undefined} data-attacking={attack ? '' : undefined}
     data-tone={(attack ?? enchanting)?.tone ?? card.onStack?.tone} data-casting={card.onStack?.casting || undefined} data-lifted={lifted || undefined}
     data-play-slot="" data-play-ids={encodeHandles(ids)} data-play-first={ids[0]}

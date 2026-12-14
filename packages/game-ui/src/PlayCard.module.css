@@ -49,7 +49,7 @@
   -webkit-user-select: none;
   touch-action: manipulation;
   transform-origin: center;
-  transition: transform 160ms cubic-bezier(.2, .7, .3, 1), translate 160ms cubic-bezier(.2, .7, .3, 1), box-shadow var(--game-fast), outline-color var(--game-fast);
+  transition: transform 160ms cubic-bezier(.2, .7, .3, 1), translate 160ms cubic-bezier(.2, .7, .3, 1), inset-inline-start 160ms cubic-bezier(.2, .7, .3, 1), box-shadow var(--game-fast), outline-color var(--game-fast);
   /* One edge per card. A ring (--game-ring, its colour, and --game-ring-w)
      is the card's outline flush outside it, so it rounds concentrically with
      the print's corner; while one shows, the face's own stroke is off
@@ -265,11 +265,31 @@
 /* The current power/toughness stands in for the printed one, as it covers
    the printed box on a card's art. */
 .slot:has(> .stats) .textStats { display: none; }
-/* The untapped part of a partly tapped stack shows only its top under the
-   tapped part (PlayTable.module.css .split): its column sits under the title. */
-[data-play-slot]:not([data-play-ids]) > .slot:not([data-tapped]) > .badges { inset-block-end: auto; inset-block-start: calc(var(--game-h) * .12); }
-/* That strip is the name and type rows; a text face gives the type row to the badges. */
-[data-play-slot]:not([data-play-ids]) > .slot:not([data-tapped]):has(> .badges) .textType { visibility: hidden; }
+/* The tapped part of a partly tapped stack lies behind the untapped part
+   (PlayTable.module.css .split), only its top edge showing. Its words are
+   the untapped card's; the edge holds the rest of its own: its badges in a
+   column up from its foot (or from the power/toughness there) to under the
+   corner button, what does not fit folded into "⋯N" (PlayCardView), and
+   its suggested mana. */
+.slot[data-edge] {
+  --game-edge-at: calc(var(--game-w) + .5625rem - var(--game-split-shift, 0px));
+  --game-edge-corner: min(1.75rem, var(--game-card-w, 6rem) * .4);
+}
+.slot[data-edge] .text { visibility: hidden; }
+.slot[data-edge][data-tapped]:has(> .card) > .badges {
+  inset-inline: var(--game-edge-at) auto;
+  inset-block: auto calc((var(--game-h) - var(--game-w)) / 2 + .25rem);
+  flex-direction: column-reverse;
+  align-items: flex-start;
+  max-inline-size: calc(var(--game-h) - var(--game-edge-at) - .25rem);
+  max-block-size: calc(var(--game-w) - .6875rem - var(--game-edge-corner));
+}
+.slot[data-edge][data-tapped]:has(> .card) > .badges[data-above] {
+  inset-block-end: calc((var(--game-h) - var(--game-w)) / 2 + var(--game-w) * .04 + max(var(--game-h) * .066, 1.125rem) + .1875rem);
+  max-block-size: calc(var(--game-w) * .96 - .625rem - max(var(--game-h) * .066, 1.125rem) - var(--game-edge-corner));
+}
+.slot[data-edge] > .badges > [data-over] { display: none; }
+.slot[data-edge] > .plan { inset-inline: var(--game-edge-at) 0; }
 /* Badges scale with the card: every length in the column is in em. */
 .badges { font-size: clamp(.625rem, calc(var(--game-w) * .085), .75rem); }
 .badges .mark, .badges .badge, .badges .count, .badges > [data-effect-mark], .badges .attack, .badges .chain { font-size: 1em; }
