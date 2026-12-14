@@ -11114,6 +11114,16 @@
                 "const": "enters",
                 "type": "string"
               },
+              "from": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/HistoryZone"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "object": {
                 "$ref": "#/definitions/Pred"
               }
@@ -30678,6 +30688,16 @@
               "event": {
                 "const": "enters",
                 "type": "string"
+              },
+              "from": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/HistoryZone"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "object": {
                 "$ref": "#/definitions/Pred"
@@ -51419,6 +51439,16 @@
               "event": {
                 "const": "enters",
                 "type": "string"
+              },
+              "from": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/HistoryZone"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "object": {
                 "$ref": "#/definitions/Pred"
