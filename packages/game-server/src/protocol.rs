@@ -498,7 +498,8 @@ pub use mtg_core::PlannedMana;
 /// stack on its own and others' turns, the stack rule, whether others'
 /// blocks and damage stop only when it is attacked, whether an idle stop
 /// passes, and Full control (nothing passes but an empty declaration with
-/// nothing to declare). With its yields and Always pass rules.
+/// nothing to declare). With its yields, Always pass rules and this game's
+/// muted abilities (an idle stop treats their activations as nothing to play).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PassStops {
@@ -512,6 +513,8 @@ pub struct PassStops {
     pub yields: Vec<PassYield>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rules: Vec<PassRule>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mutes: Vec<AbilityKey>,
 }
 /// A yield: `at` is the decision it was chosen at, whose forced stop does
 /// not end it.
@@ -582,6 +585,30 @@ pub enum TriggerKey {
         label: String,
     },
 }
+/// What identifies one activated ability across the game (CR 602.1), by
+/// card rather than object (CR 400.7): a printed ability by card and index
+/// (a copy's gained ability as the printed ability of the card it copies,
+/// CR 707.9a), a static's grant by grantor card, static ability and change,
+/// an effect's grant by installer card, step and change.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "origin", rename_all = "snake_case", deny_unknown_fields)]
+pub enum AbilityKey {
+    Printed {
+        oracle: String,
+        index: u32,
+    },
+    Granted {
+        oracle: String,
+        #[serde(rename = "static")]
+        static_ability: u32,
+        change: u32,
+    },
+    Effect {
+        oracle: String,
+        step: u32,
+        change: u32,
+    },
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum RuleWhose {
@@ -635,6 +662,10 @@ pub struct PilotStatus {
     /// The verdict on the seat's open priority or declaration decision.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub open: Option<PilotVerdict>,
+    /// The open priority decision's keyable activated abilities, by
+    /// candidate index: what the seat may mute.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub abilities: Vec<PilotAbility>,
     /// The host's answers for the seat this turn, oldest first, one per
     /// stack object or step.
     pub passed: Vec<PilotPass>,
@@ -646,6 +677,12 @@ pub struct PilotStatus {
 pub struct PilotStackEntry {
     pub id: Option<String>,
     pub key: Option<TriggerKey>,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PilotAbility {
+    pub candidate: u32,
+    pub key: AbilityKey,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]

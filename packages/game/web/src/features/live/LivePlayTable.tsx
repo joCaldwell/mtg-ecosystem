@@ -7,7 +7,8 @@ import { commandMessage } from '../opening/CommandStatus.tsx';
 import { bindingKey, completeDecision, draftValue, setDraftValue, type DecisionCompletion, type DecisionRequest, type Label, type LocalDraft, type Option } from '../../decisions/controls.ts';
 import { adviceAt, autoPayState, costText, finishAnswer, loadAdvice, paymentSources, paymentStack, poolText, productions, stagedKey, startAutoPay, type AdviceRead, type Advise, type AutopilotAsk, type AutopilotResult, type AutoPayRun, type PassStops, type Pilot, type PilotPass, type PilotStatus, type PlannedMana, type Production } from '../../decisions/payment.ts';
 import { PaymentCost, PaymentStrip } from './PaymentStrip.tsx';
-import { addYield, autoPassStep, DECLARE_LABELS, dropRule, hostPassStops, hostYield, putRule, sameKey, stepName, toggleStop, yieldLabel, type PassRule, type PriorityStops, type PriorityYield, type RuleWhose, type StopStep, type TriggerKey } from '../../decisions/priority-stops.ts';
+import { addYield, autoPassStep, DECLARE_LABELS, dropRule, hostPassStops, hostYield, putRule, sameKey, stepName, toggleStop, yieldLabel, type AbilityMute, type PassRule, type PriorityStops, type PriorityYield, type RuleWhose, type StopStep, type TriggerKey } from '../../decisions/priority-stops.ts';
+import { muteItems } from './ability-mutes.ts';
 import { passLabel } from '../../presentation/your-move.ts';
 import { useCtrlHeld, useMoveTitle, useMoveTone } from './your-move.ts';
 import { admitsTablePick, cardOffers, chooseTablePick, countTablePick, emptyTableDraft, lockedSlot, openingTableDraft, offeredPass, onTableHandles, playOffers, promptTableOptions, seatHandle, tableAnswer, tableDraftComplete, tableMost, tableProgress, tablePick, tableSlotOrder, targetSlots, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
@@ -297,7 +298,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const ctrl = useCtrlHeld();
   const [fullTurn, setFullTurn] = useState<number | null>(null);
   const full = ctrl || fullTurn === view.turn.number;
-  const hostStops = hostPassStops(stops, yields, ruleList, full);
+  const hostStops = hostPassStops(stops, yields, ruleList, full, rules.mutes);
   const hostKey = pilot ? JSON.stringify(hostStops) : '';
   const hostSent = useRef('');
   // The decision the last answer went to (a refusal shows only there).
@@ -550,10 +551,10 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     sendingPass.current = false;
   });
   const saveRule = (rule: PassRule, keep: 'game' | 'every') => onRulesChange?.({
-    every: keep === 'every' ? putRule(rules.every, rule) : dropRule(rules.every, rule.key),
+    ...rules, every: keep === 'every' ? putRule(rules.every, rule) : dropRule(rules.every, rule.key),
     game: keep === 'game' ? putRule(rules.game, rule) : dropRule(rules.game, rule.key),
   });
-  const removeRule = (key: TriggerKey) => onRulesChange?.({ every: dropRule(rules.every, key), game: dropRule(rules.game, key) });
+  const removeRule = (key: TriggerKey) => onRulesChange?.({ ...rules, every: dropRule(rules.every, key), game: dropRule(rules.game, key) });
   // Taking a yield passes this decision now, even at a forced stop (the
   // valve, Ctrl, Full control, cleanup); only later forced stops interrupt it.
   const takeYield = (y: PriorityYield) => {
@@ -561,7 +562,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     setYields(next);
     if (!asked || passKey !== requestKey || command.phase !== 'ready') return;
     if (!pilot) { passNow(); return; }
-    const token = asked.token, key = passKey, stopsNow = hostPassStops(stops, next, ruleList, full);
+    const token = asked.token, key = passKey, stopsNow = hostPassStops(stops, next, ruleList, full, rules.mutes);
     if (floatWarn() && emptying()) { if (!warn) setWarning({ key, go: () => answerBy(token, key, stopsNow) }); return; }
     answerBy(token, key, stopsNow);
   };
@@ -936,11 +937,12 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
         ] : [];
         if (!current || !pick || !asked) return [];
         const here = [...new Map(offered(id).map((option) => [option.index, option])).values()];
-        return here.map((option): PlayMenuItem => {
+        return [...here.map((option): PlayMenuItem => {
           const picked = state.picks[option.slot]?.includes(option.index) ?? false;
           return { id: `offer:${option.index}`, label: option.label, ...(picked ? { detail: 'Chosen' } : {}),
             disabled: !takes([option]), onSelect: () => take([option]) };
-        });
+        }), ...verdict && onRulesChange ? muteItems(here, pilotStatus?.abilities ?? [], rules.mutes,
+          (key) => printed.get(key.oracle)?.name ?? sourceName(cardAt(id)?.face.name) ?? 'Ability', (mutes) => onRulesChange({ ...rules, mutes })) : []];
       }
       const slots = ids.flatMap((id) => subjectSlots(declaring, id).slice(0, 1));
       if (!slots.length) return [];
@@ -1061,7 +1063,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       }
       take(here);
     },
-  }), [own, current, pick, pairing, declaring, asked, state, draft, binding, sources, running, advised, payment, edited, follow, view, canYield, rules, onRulesChange, handIds.join(' '), pileCards, browse, model.piles, formDraft, stackChoice]);
+  }), [own, current, pick, pairing, declaring, asked, state, draft, binding, sources, running, advised, payment, edited, follow, view, canYield, rules, onRulesChange, verdict, pilotStatus, printed, handIds.join(' '), pileCards, browse, model.piles, formDraft, stackChoice]);
 
   const media = (option: Option | TableOption) => option.color
     ? <PlayManaSymbol symbol={option.color} /> : thumb(option.object, option.oracle);
@@ -1793,8 +1795,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     <LiveBar turn={view.turn.number} round={log.round} step={view.turn.step} own={view.turn_owner === view.viewer} setup={!!view.setup}
       owner={view.setup ? 'Opening hands' : owner ? `${owner.name}'s turn` : view.turn_owner === view.viewer ? 'Your turn' : `Seat ${view.turn_owner + 1}'s turn`}
       firstStrike={firstStrike === combatKey} combats={combats} combatToCome={combatToCome} stops={stops} onStopsChange={onStopsChange} primary={primary} back={back}
-      rules={{ every: rules.every, game: rules.game, onChange: (next) => onRulesChange?.(next),
-        image: (rule) => rule.key.origin === 'rule' ? null : printed.get(rule.key.oracle)?.image ?? null }}
+      rules={{ ...rules, onChange: (next) => onRulesChange?.(next), image: (oracle) => printed.get(oracle)?.image ?? null }}
       passed={passed} notice={notice} full={full || fullTurn === view.turn.number}
       onCancelFull={fullTurn === view.turn.number ? () => setFullTurn(null) : null}
       manaWarning={manaWarning} onManaWarningChange={onManaWarningChange}
@@ -2121,12 +2122,14 @@ function waitingTitle(view: View, names: ReadonlyMap<string, string>): string {
   return view.priority === view.viewer ? 'Waiting for the table' : `Seat ${view.priority + 1} has priority`;
 }
 
-/** Trigger rules as the host keeps them: every game's and this game's. */
+/** Trigger rules as the host keeps them, every game's and this game's, and
+ * this game's ability mutes. */
 export interface TableRules {
   readonly every: readonly PassRule[];
   readonly game: readonly PassRule[];
+  readonly mutes: readonly AbilityMute[];
 }
-const NO_RULES: TableRules = { every: [], game: [] };
+const NO_RULES: TableRules = { every: [], game: [], mutes: [] };
 interface RuleDraft { readonly whose: RuleWhose; readonly stopIfTargeted: boolean; readonly keep: 'game' | 'every' }
 const WHOSE = [{ value: 'anyone', label: "Anyone's" }, { value: 'opponents', label: "Opponents'" }, { value: 'mine', label: 'Mine' }] as const;
 const KEEP = [{ value: 'game', label: 'This game' }, { value: 'every', label: 'Every game' }] as const;
