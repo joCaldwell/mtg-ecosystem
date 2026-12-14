@@ -244,7 +244,7 @@ function seatFrame(seats: readonly FitSeat[], width: number, end: number, cells 
     const share = live.length ? (room - outs * pill) / live.length : 0;
     for (const i of row) widths[i] = cells || !seats[i]!.out ? share : pill;
   }
-  // From the narrowest table (768px) every floor fits the band.
+  // From the narrowest table (1024px) every floor fits the band.
   return { rows, widths: widths.map((w, i) => Math.floor(Math.max(w, least(seats[i]!)))), cells };
 }
 

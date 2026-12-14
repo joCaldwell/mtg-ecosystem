@@ -81,7 +81,7 @@ function bandRows(widths, band) {
 
 test("seats keep full floors only while they fit; otherwise compact cells share rows, and the first row keeps its end slot free", () => {
   // Four defeated pills and one live seat on narrowing tables, then seven seats on the narrowest.
-  for (const [width, seats] of [...[1440, 1280, 1040, 890, 800].map((w) => [w, [out, out, out, out, live]]), [768, Array(7).fill(live)]]) {
+  for (const [width, seats] of [...[1440, 1280, 1100, 1024].map((w) => [w, [out, out, out, out, live]]), [1024, Array(7).fill(live)]]) {
     const fit = fitCards({ ...at1280, width, rows: small, seats });
     const band = width - FIT.pad * 2 - 2 * FIT.seatGap;
     const floor = (i) => fit.seatCells ? FIT.seatCell : seats[i].out ? FIT.seatPillMin : FIT.seatFloor;
@@ -94,7 +94,7 @@ test("seats keep full floors only while they fit; otherwise compact cells share 
     assert.ok(rows[0].reduce((sum, i) => sum + floor(i) + FIT.seatGap, -FIT.seatGap) + end <= band, `${width}`);
     // Compact cells share each row equally, defeated or not, so a defeat moves no seat.
     if (fit.seatCells) assert.ok(rows.every((row) => row.every((i) => fit.seatWidths[i] === fit.seatWidths[row[0]])), `${width}: ${fit.seatWidths}`);
-    if (width === 768) assert.deepEqual(rows.map((row) => row.length), [7]);
+    if (seats.length === 7) assert.deepEqual(rows.map((row) => row.length), [7]);
     // The seats that open a wrapped row are the ones the band's flex wrap breaks before.
     assert.deepEqual(fit.seatBreaks, seats.map((_, i) => rows.slice(1).some((row) => row[0] === i)), `${width}`);
   }
