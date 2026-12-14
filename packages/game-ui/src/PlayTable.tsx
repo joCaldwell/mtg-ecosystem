@@ -472,8 +472,9 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     const live = cards.get(shown.card.id) ?? shown.card;
     // A text face whose rules the card cuts short (PlayCard .textRules) gets a
     // preview that shows them whole, at least PREVIEW_GAIN wider than the card.
-    const rules = shown.element.querySelector<HTMLElement>('[data-art="text"] [data-play-rules], [data-play-rules]:not([data-art] *)');
-    const cut = Boolean(rules && rules.scrollHeight > rules.clientHeight + 1);
+    const rules = shown.element.querySelector<HTMLElement>('[data-play-rules]');
+    const art = rules?.closest('[data-art]')?.getAttribute('data-art');
+    const cut = Boolean(rules && (!art || art === 'text' || art === 'failed') && rules.scrollHeight > rules.clientHeight + 1);
     // Full width unless the field is too short for the image and every strip under it.
     const fitted = Math.min(PREVIEW_W, (bottom - top - PREVIEW_STRIPS) / RATIO, end - start);
     const width = Math.max(0, cut ? Math.max(fitted, Math.min(PREVIEW_W, card.width * PREVIEW_GAIN, end - start)) : fitted);
@@ -501,8 +502,9 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
       const side = sides.find((at) => at >= inner.left + FIT.pad && at + width <= inner.right - FIT.pad);
       if (side !== undefined) { x = side; top = Math.max(top, Math.min(card.top, bottom - height)); }
     }
-    const next: PreviewDock = { left: x - outer.left, top: top - outer.top, width };
-    setDock((prev) => prev && prev.left === next.left && prev.top === next.top && prev.width === next.width ? prev : next);
+    // A face grown past the room left above the bar lies over the bar while it shows.
+    const next: PreviewDock = { left: x - outer.left, top: top - outer.top, width, ...(top + height > bottom ? { above: true } : {}) };
+    setDock((prev) => prev && prev.left === next.left && prev.top === next.top && prev.width === next.width && prev.above === next.above ? prev : next);
   }, [shown, model, box, cards, alternate, frameHeight]);
 
   // A viewer opens beside its pile, growing to the left and up from its

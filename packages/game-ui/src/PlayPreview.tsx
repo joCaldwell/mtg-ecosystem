@@ -31,7 +31,8 @@ function fitText(card: HTMLElement, width: number) {
   size(fits);
   if (over()) {
     card.dataset.grow = '';
-    card.style.setProperty('--game-preview-h', `${text.scrollHeight}px`);
+    // The live stats' room grows with the face (PlayPreview .card), so settle on a height that holds both.
+    for (let step = 0; step < 3 && over(); step++) card.style.setProperty('--game-preview-h', `${text.scrollHeight}px`);
     return;
   }
   // The largest size that fits, to a few hundredths of a px.
@@ -48,6 +49,8 @@ export interface PreviewDock {
   readonly left: number;
   readonly top: number;
   readonly width: number;
+  /** Over the decision bar: the face grew past the room above it. */
+  readonly above?: boolean;
 }
 
 /** A large, readable view of the hovered or focused card, placed by PlayTable
@@ -85,12 +88,18 @@ export function PlayPreview({ card, dock, alternate, textOnly, effects, offers, 
   const down = current.faceDown;
   const real = down ? current.hiddenFace : face;
   const frame = useRef<HTMLDivElement>(null), faceBox = useRef<HTMLDivElement>(null);
-  // Fitted before the frame is measured, so the dock places its final height.
+  // Fitted before the frame is measured, so the dock places its final height,
+  // and measured again as the art arrives or fails and the face changes size.
   useLayoutEffect(() => {
     if (faceBox.current) fitText(faceBox.current, dock.width);
-    if (!focus && frame.current) onMeasure?.(frame.current.offsetHeight);
+    const element = frame.current;
+    if (focus || !element) return;
+    onMeasure?.(element.offsetHeight);
+    const observer = new ResizeObserver(() => onMeasure?.(element.offsetHeight));
+    observer.observe(element);
+    return () => observer.disconnect();
   });
-  return <div className={styles.preview} aria-hidden="true" data-play-popup=""
+  return <div className={styles.preview} aria-hidden="true" data-play-popup="" data-above={dock.above || undefined}
     style={{ left: dock.left, top: dock.top, '--game-preview-w': `${dock.width}px` } as CSSProperties}>
     <div ref={frame} className={styles.frame}>
       <div ref={faceBox} className={styles.card} data-tapped={current.tapped || undefined}>

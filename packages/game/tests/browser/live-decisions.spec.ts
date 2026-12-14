@@ -387,8 +387,8 @@ test('paying from stacked lands, a dual and a Talisman holds every land in place
   // The table's entrance has finished; from here nothing may move, mid-animation included.
   await expect(plains).toBeVisible();
   // A retargeted transition (Firefox, as the entrance fit settles) cancels its predecessor, so wait until none runs
-  // (the decision void's ambient loops never end and move nothing).
-  await page.evaluate(async () => { const ending = () => document.getAnimations().filter(a => a.effect?.getTiming().iterations !== Infinity); while (ending().some(a => a.playState === 'running')) await Promise.allSettled(ending().map(a => a.finished)); });
+  // (the decision void's ambient loops and the rules' scroll-driven fades never end and move nothing).
+  await page.evaluate(async () => { const ending = () => document.getAnimations().filter(a => a.effect?.getTiming().iterations !== Infinity && a.timeline === document.timeline); while (ending().some(a => a.playState === 'running')) await Promise.allSettled(ending().map(a => a.finished)); });
   const before = await boxes();
   await plains.click({ position: { x: 10, y: 20 } });
   // The tapped Plains stays in its stack, counted off.
