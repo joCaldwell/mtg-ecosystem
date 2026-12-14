@@ -338,6 +338,7 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
   for (const o of arrived) { const from = source.get(o) ?? null; moves.push({ from, to: o, source: from?.zone.zone ?? null }); }
 
   const departed = departures(lines, before, events, was, now);
+  const moved = new Set(events.flatMap((e) => (e.kind === 'moved' && e.previous ? [e.previous] : [])));
   // A land played this turn: the active player's land count went up.
   const landDrop = (o: VisibleObject) => o.zone.zone === 'battlefield' && isType(o, 'land') && o.controller === view.active
     && view.turn.number === before.turn.number && view.turn.lands_played > before.turn.lands_played;
@@ -377,11 +378,13 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
     // Another player's hand and library are counts. A spell or a land drop
     // left their hand; other arrivals left it while it shrank, else the library.
     let fromHand = 0, fromLibrary = 0;
-    for (const m of arrivals) {
-      if (m.to!.zone.zone !== 'stack' && !landDrop(m.to!)) continue;
-      // Played or cast from face down in exile (hideaway, foretell): it left exile, not the hand.
-      const hidden = departures.find((d) => d.from!.face_down && d.from!.zone.zone === 'exile');
-      if (hidden) { departures.splice(departures.indexOf(hidden), 1); moves.splice(moves.indexOf(hidden), 1); m.from = hidden.from; m.source = 'exile'; }
+    const played = arrivals.filter((m) => m.to!.zone.zone === 'stack' || landDrop(m.to!));
+    // Played or cast from face down in exile (hideaway, foretell) with no move
+    // event naming it: it left exile, not the hand, when each play has one.
+    const hidden = departures.filter((d) => d.from!.face_down && d.from!.zone.zone === 'exile' && !moved.has(d.from!.handle));
+    for (const m of played) {
+      const d = played.length <= hidden.length ? hidden.shift() : undefined;
+      if (d) { departures.splice(departures.indexOf(d), 1); moves.splice(moves.indexOf(d), 1); m.from = d.from; m.source = 'exile'; }
       else { m.source = 'hand'; m.guessed = true; fromHand++; }
     }
     let handLeft = Math.max(0, -handGain) - fromHand;
@@ -454,8 +457,8 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
       case 'battlefield':
         if (source === 'stack') lines.add(to.controller, ['Resolved ', { object: to }]);
         else if (to.token && !from) tokens.push(to);
-        // A land played from anywhere: hand, or exile through a hideaway land.
-        else if (source && source !== 'battlefield' && landDrop(to)) lines.add(to.controller, ['Played ', { object: to }, source === 'hand' ? '' : words], { counts: { lands: 1 }, played: to }, lines.now);
+        // A land played from the hand, or from face down in exile (hideaway).
+        else if ((source === 'hand' || (source === 'exile' && from?.face_down)) && landDrop(to)) lines.add(to.controller, ['Played ', { object: to }, source === 'hand' ? '' : words], { counts: { lands: 1 }, played: to }, lines.now);
         else lines.add(to.controller, ['Put ', { object: to }, ` onto the battlefield${words}`, ...why]);
         break;
       case 'graveyard':
