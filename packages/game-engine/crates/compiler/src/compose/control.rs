@@ -965,7 +965,8 @@ fn instead(replacement: &ast::EffectSelfReplacement) -> Result<Instead<'_>, Fail
         instead,
         target_policy: ast::EffectSelfReplacementTargetPolicy::RetainOriginal,
         replacement_choice,
-        ability_word: None,
+        // CR 207.2c: an ability word has no rules meaning.
+        ability_word: _,
     } = replacement
     else {
         return reject("self_replacement_shape");
@@ -1804,6 +1805,15 @@ impl Site<'_> {
             return Ok(Some(check.query.compare(check.cmp, check.value)));
         }
         if self.context == Context::Triggered
+            && let Some((_, query)) = super::turn_facts::paid_cost_read(condition)
+            && let ast::Ability::Triggered(ability) = self.typed
+            && matches!(&*ability.trigger, ast::Trigger::Enters(_))
+            && let refs = self.resolution.block_refs(self.index)?
+            && super::turn_facts::names_own_entry(refs, path)
+        {
+            return Ok(Some(query.compare(kir::Cmp::AtLeast, Quantity::from(1))));
+        }
+        if self.context == Context::Triggered
             && matches!(condition, C::ManaSpentToCast(_))
             && let ast::Ability::Triggered(ability) = self.typed
             && let refs = self.resolution.block_refs(self.index)?
@@ -1911,6 +1921,39 @@ impl Site<'_> {
                     && let Some(check) = turn_facts::kicked_cost(clause) =>
             {
                 check.query.compare(check.cmp, check.value)
+            }
+            // CR 601.2a, 707.10: "if this spell was [not] cast from Z" reads
+            // the spell's own committed cast; a copy was not cast, so it
+            // reads false both ways. Only the whole condition: a printed
+            // "not" over it would read true for a copy.
+            C::WasCast(cast)
+                if path == top
+                    && self.context == Context::Spell
+                    && matches!(cast.what.as_ref(), ast::ObjectRef::This(source) if source.noun == "spell")
+                    && cast.by.is_none()
+                    && cast.when.is_none()
+                    && let Some((zone, negated)) =
+                        match (cast.from.as_deref(), cast.not_from.as_deref()) {
+                            (Some(zone), None) => rules::cast_origin(zone).map(|z| (z, false)),
+                            (None, Some(zone)) => rules::cast_origin(zone).map(|z| (z, true)),
+                            _ => None,
+                        } =>
+            {
+                let read =
+                    |query: kir::HistoryQuery| query.compare(Cmp::AtLeast, Quantity::from(1));
+                let from = read(kir::HistoryQuery::own_cast_from(zone));
+                if negated {
+                    Cond::All {
+                        conditions: vec![
+                            read(kir::HistoryQuery::own_cast()),
+                            Cond::Not {
+                                condition: Box::new(from),
+                            },
+                        ],
+                    }
+                } else {
+                    from
+                }
             }
             C::Variant28(_)
                 if self.context == Context::Spell

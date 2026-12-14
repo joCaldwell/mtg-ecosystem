@@ -1060,7 +1060,7 @@ fn trigger_dispatch_subjects_intervening_and_rejections() {
     );
     let cs = [MARSH, aura, mine, elder];
     for row in [
-        r#"0|1|/trigger/from|{"zone":"graveyard"}|abilities.trigger|trigger:enters:from"#,
+        r#"0|1|/trigger/from|{"zone":"hand"}|abilities.trigger|trigger:enters:from"#,
         r#"1|1|/trigger/what/noun|"artifact"|account|account:ref:source-noun"#,
         r#"2|0|/condition/status|"flipped"|abilities.condition|intervening_if:status"#,
         "3|0|/condition/what/count/value|2|abilities.condition|intervening_if:control",

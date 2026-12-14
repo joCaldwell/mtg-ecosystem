@@ -203,6 +203,18 @@ impl RulesTxn {
         quote_face_cast_cost(self, viewer, card, face, x)
     }
 
+    /// Preserve the route even if pricing this proposal fails (CR 601.2b, f).
+    #[inline]
+    pub(super) fn cast_route_quote(
+        &self,
+        viewer: PlayerId,
+        card: &ObjectHandle,
+        face: CardFace,
+        x: Option<&Quantity>,
+    ) -> Result<(costs::CastRoute, Result<ManaCost, String>), String> {
+        cast_route_quote(self, viewer, card, face, x)
+    }
+
     #[inline]
     fn validate_ordinary_cast_quote(
         &self,
@@ -429,11 +441,6 @@ impl RulesTxn {
     #[inline]
     fn permission_uses(&self, player: PlayerId, permission: PlayPermissionId) -> u32 {
         permission_uses(self, player, permission)
-    }
-
-    #[inline]
-    fn static_permission_rule(&self, source: copiable_identity::ValuesKey) -> Option<&StaticRule> {
-        static_permission_rule(self, source)
     }
 
     #[inline]
@@ -926,6 +933,16 @@ fn quote_face_cast_cost(
     face: CardFace,
     x: Option<&Quantity>,
 ) -> Result<ManaCost, String> {
+    txn.cast_route_quote(viewer, card, face, x)?.1
+}
+
+fn cast_route_quote(
+    txn: &RulesTxn,
+    viewer: PlayerId,
+    card: &ObjectHandle,
+    face: CardFace,
+    x: Option<&Quantity>,
+) -> Result<(costs::CastRoute, Result<ManaCost, String>), String> {
     let object = txn.resolve_handle(viewer, card)?;
     let proposal = txn.priority_spell_announcement(viewer, object.card, face, false)?;
     let source = ObjectId {
@@ -933,22 +950,38 @@ fn quote_face_cast_cost(
         ..proposal.original_object
     };
     let definition = txn.proposal_definition(source, proposal.face_down)?;
-    txn.validate_ordinary_cast_quote(definition, viewer)?;
-    if !proposal.ordinary_graveyard()
-        && matches!(proposal.cast_from, Zone::Graveyard { .. })
-        && let Some(amount) = definition.graveyard_costs.iter().find_map(CostTerm::life)
-        && !txn.can_pay_life(viewer, amount)?
-    {
-        return Err("insufficient life for graveyard cast".into());
-    }
-    txn.casting_cost(
+    let (route, _) = costs::cast_route(
+        txn,
         source,
-        viewer,
         proposal.cast_from,
+        definition,
+        &costs::SpellCostChoices {
+            cost: PlayCost::Printed,
+            permission: proposal.play_permission,
+            ..Default::default()
+        },
         x,
-        &PlayCost::Printed,
-        proposal.play_permission,
-    )
+        None,
+    )?;
+    let price = || -> Result<ManaCost, String> {
+        txn.validate_ordinary_cast_quote(definition, viewer)?;
+        if !proposal.ordinary_graveyard()
+            && matches!(proposal.cast_from, Zone::Graveyard { .. })
+            && let Some(amount) = definition.graveyard_costs.iter().find_map(CostTerm::life)
+            && !txn.can_pay_life(viewer, amount)?
+        {
+            return Err("insufficient life for graveyard cast".into());
+        }
+        txn.casting_cost(
+            source,
+            viewer,
+            proposal.cast_from,
+            x,
+            &PlayCost::Printed,
+            proposal.play_permission,
+        )
+    };
+    Ok((route, price()))
 }
 fn validate_ordinary_cast_quote(
     txn: &RulesTxn,
@@ -1677,7 +1710,10 @@ fn play_permissions(
                 .use_limit
                 .is_none_or(|limit| txn.permission_uses(player, permission.id) < limit.maximum)
         {
-            matches.push((permission.id, permission.use_limit));
+            let choice = (permission.id, permission.use_limit);
+            if !matches.contains(&choice) {
+                matches.push(choice);
+            }
         }
         Ok(())
     };
@@ -1736,30 +1772,26 @@ fn permission_uses(txn: &RulesTxn, player: PlayerId, permission: PlayPermissionI
         .find(|used| used.permission == permission)
         .map_or(0, |used| used.count)
 }
-fn static_permission_rule(
-    txn: &RulesTxn,
-    source: copiable_identity::ValuesKey,
-) -> Option<&StaticRule> {
-    txn.face_definition(source)
-        .ok()?
-        .static_abilities
-        .iter()
-        .find_map(|ability| match &ability.effect {
-            StaticEffect::Rule {
-                rule: rule @ StaticRule::PlayPermission { .. },
-                ..
-            } => Some(rule),
+// CR 611.3a: the key identifies a source, which may grant several
+// unlimited permissions from the library top (lands and filtered spells).
+fn static_permissions<'a>(
+    txn: &'a RulesTxn,
+    id: &'a PlayPermissionId,
+) -> impl Iterator<Item = PlayPermission<'a>> {
+    let definition = match id {
+        PlayPermissionId::Static { key, .. } => txn.face_definition(*key).ok(),
+        _ => None,
+    };
+    definition
+        .into_iter()
+        .flat_map(|d| &d.static_abilities)
+        .filter_map(move |ability| match &ability.effect {
+            StaticEffect::Rule { rule, .. } => RulesTxn::static_play_permission(id, rule),
             _ => None,
         })
 }
 fn play_permission_limit(txn: &RulesTxn, permission: PlayPermissionId) -> Option<TurnUseLimit> {
-    match permission {
-        PlayPermissionId::Static { key, .. } => {
-            RulesTxn::static_play_permission(&permission, txn.static_permission_rule(key)?)?
-                .use_limit
-        }
-        _ => None,
-    }
+    static_permissions(txn, &permission).find_map(|grant| grant.use_limit)
 }
 fn consume_play_permission(txn: &mut RulesTxn, entry: &StackInstance) -> Result<(), String> {
     let Some(permission) = entry.play_permission else {
@@ -1846,6 +1878,22 @@ fn valid_stack_play_permission(txn: &RulesTxn, entry: &StackInstance) -> Result<
     {
         return Ok(false);
     }
+    let admits = |permission: PlayPermission<'_>| -> Result<bool, String> {
+        Ok(txn.play_permission_matches(
+            &permission,
+            entry.controller,
+            &prior,
+            source.face,
+            false,
+        )? && permission.use_limit.is_none_or(|limit| {
+            let uses = txn.permission_uses(entry.controller, id);
+            if txn.stack_entry_complete(entry) {
+                uses > 0 && uses <= limit.maximum
+            } else {
+                uses < limit.maximum
+            }
+        }))
+    };
     let permission = match id {
         PlayPermissionId::Resolved(id) => txn
             .state
@@ -1855,32 +1903,27 @@ fn valid_stack_play_permission(txn: &RulesTxn, entry: &StackInstance) -> Result<
             .find(|effect| effect.id == id && effect.origin.controller == entry.controller)
             .and_then(RulesTxn::resolved_permission),
         PlayPermissionId::Static {
-            source,
-            key,
-            selection,
+            source, selection, ..
         } => {
-            let Some(permission) = txn
-                .static_permission_rule(key)
-                .and_then(|rule| RulesTxn::static_play_permission(&id, rule))
-            else {
-                return Ok(false);
-            };
             // CR 601.2e-g: check the choice against the same incarnation
-            // while it remains. The saved grant survives payment.
-            match txn.current(source) {
-                Ok(grantor) if grantor.entry_selection != selection => return Ok(false),
-                Err(_)
-                    if matches!(permission.scope, PlayScope::Rule(_))
-                        && !txn.stack_entry_complete(entry)
-                        && !matches!(
-                            permission.origin,
-                            PlayOrigin::Zone(PlayZone::OwnLibraryTop)
-                        ) =>
-                {
-                    return Ok(false);
-                }
-                _ => Some(permission),
+            // while it remains. A top-card grant survives its source leaving.
+            let grantor = txn.current(source).ok();
+            if grantor.is_some_and(|object| object.entry_selection != selection) {
+                return Ok(false);
             }
+            for permission in static_permissions(txn, &id) {
+                if grantor.is_none()
+                    && matches!(permission.scope, PlayScope::Rule(_))
+                    && !txn.stack_entry_complete(entry)
+                    && !matches!(permission.origin, PlayOrigin::Zone(PlayZone::OwnLibraryTop))
+                {
+                    continue;
+                }
+                if admits(permission)? {
+                    return Ok(true);
+                }
+            }
+            return Ok(false);
         }
         // The cast itself ended the exile object's grant; the rule that
         // made it is the card's.
@@ -1929,20 +1972,7 @@ fn valid_stack_play_permission(txn: &RulesTxn, entry: &StackInstance) -> Result<
             })
         }
     };
-    let Some(permission) = permission else {
-        return Ok(false);
-    };
-    Ok(
-        txn.play_permission_matches(&permission, entry.controller, &prior, source.face, false)?
-            && permission.use_limit.is_none_or(|limit| {
-                let uses = txn.permission_uses(entry.controller, id);
-                if txn.stack_entry_complete(entry) {
-                    uses > 0 && uses <= limit.maximum
-                } else {
-                    uses < limit.maximum
-                }
-            }),
-    )
+    permission.map_or(Ok(false), admits)
 }
 fn graveyard_cast_choices(
     txn: &RulesTxn,

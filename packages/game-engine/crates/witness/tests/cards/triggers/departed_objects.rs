@@ -18,6 +18,7 @@ const SYR_KONRAD: &str = record!("14c3ff84-1e82-4606-a433-869fc52cc382");
 const REANIMATE: &str = record!("a044474a-cd72-4e9d-bd8d-a08f2de9cdc0");
 const SCAVENGING_OOZE: &str = record!("1ff25f67-36a7-4cfa-a2b1-2135b5b6fb67");
 const ANGELIC_DESTINY: &str = record!("8ba36878-0816-44c7-b543-8ebfc28c2ecd");
+const RIVER_KELPIE: &str = record!("ef5c93ae-91e0-4edb-b8a3-1171a3694bb8");
 
 #[test]
 fn dead_creatures_return_to_hand_or_battlefield_and_read_lki() {
@@ -204,21 +205,23 @@ fn dead_creatures_return_to_hand_or_battlefield_and_read_lki() {
     exec(&mut g, "choice; opt y; settle");
     check(&g, &format!("zone 0=H0; lib 0={}", lib0 - 1));
 
-    // Persist (Safehold Elite -> -1/-1), undying (Young Wolf -> +1/+1) stay dead on 2nd death;
-    // Unholy Indenture steals opponent's Bears with +1/+1.
-    for (raw, name, ctr) in [
-        (SAFEHOLD_ELITE, "Safehold Elite", "-1"),
-        (YOUNG_WOLF, "Young Wolf", "+1"),
-    ] {
-        let mut g = setup(
-            &[raw],
-            &format!("0B {name}; 0H Lightning Bolt*2; 0B Mountain*2; libs Island*6"),
-        );
-        exec(&mut g, "play 1 t=0 pay=3 check");
-        check(&g, &format!("zone 0=B; ctrl 0=0; ctr 0:{ctr}=1"));
-        exec(&mut g, "play 2 t=0 pay=4 check");
-        check(&g, "zone 0=G0");
-    }
+    // Undying returns Young Wolf once with a +1/+1 counter.
+    let mut g = setup(
+        &[YOUNG_WOLF],
+        "0B Young Wolf; 0H Lightning Bolt*2; 0B Mountain*2; libs Island*6",
+    );
+    exec(&mut g, "play 1 t=0 pay=3 check");
+    check(&g, "zone 0=B; ctrl 0=0; ctr 0:+1=1");
+    exec(&mut g, "play 2 t=0 pay=4 check");
+    check(&g, "zone 0=G0");
+    // CR 603.6a, 400.7: "enters from a graveyard" reads the entry's origin: the land played
+    // from hand draws nothing, the persist return draws one, and persist stays dead on 2nd death.
+    mtg_witness::run(
+        &[RIVER_KELPIE, SAFEHOLD_ELITE],
+        "0B River Kelpie; 0B Safehold Elite; 0H Lightning Bolt*2; 0H Mountain; 0B Mountain*2; libs Island*6",
+        "land 4; play 2 t=1 pay=5 check; settle; play 3 t=1 pay=6 check; settle",
+        "zone 1=G0; hand 0=1; lib 0=5",
+    );
     mtg_witness::run(
         &[UNHOLY_INDENTURE],
         "1B Grizzly Bears; 0H Lightning Bolt; 0H Unholy Indenture; 0B Mountain; 0B Swamp*3; libs Island*6",

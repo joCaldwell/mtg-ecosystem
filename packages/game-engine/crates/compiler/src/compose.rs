@@ -48,7 +48,7 @@ pub(super) mod resolution_triggers;
 mod sagas;
 #[cfg(test)]
 mod tests;
-mod turn_facts;
+pub(crate) mod turn_facts;
 pub(crate) use turn_facts::{history_amount, player_history, reads_player_history};
 pub(crate) mod vars;
 #[cfg(test)]
@@ -526,9 +526,9 @@ fn quoted_trigger(
     );
     env.granted = true;
     control::admitted(&peeled, &lowered.program.instructions, &env)?;
-    // CR 603.7, 603.12: a delayed or reflexive trigger's creator is read
-    // from a printed ability; a granted creator has no such row.
-    if mtg_contracts::kir::granted_program_creates_trigger(&lowered.program) {
+    // CR 603.7c, 603.12: a granted creator makes only a delayed trigger
+    // that captures nothing or its own tokens.
+    if mtg_contracts::kir::granted_creator_refused(&lowered.program) {
         return Err(reject("delayed"));
     }
     Ok(lowered)
@@ -1286,8 +1286,9 @@ fn compose_card(
     Ok(front)
 }
 
-/// The normalized source must be exactly the parsed blocks, and each line
-/// must carry the same AST as the aggregate; nothing may be unaccounted.
+/// The normalized source must be the parsed blocks' text (blocks may group
+/// its lines differently), and each line must carry the same AST as the
+/// aggregate; nothing may be unaccounted.
 /// Checked before the account reads either.
 fn printed_lines(source: &SourceFace, result: &ParseResult, verified: bool) -> Result<(), Failure> {
     let normalized = source_lines(&source.oracle_text, &source.name, &source.type_line)?;
@@ -1296,25 +1297,25 @@ fn printed_lines(source: &SourceFace, result: &ParseResult, verified: bool) -> R
         .iter()
         .map(|l| normalization::literal_spelling(&l.text))
         .collect();
-    if normalized != parsed {
-        // The same printed lines grouped into different blocks (the parser
-        // keeps a rider line such as an ability-word "instead" with the block
-        // it modifies) are accounted for, but outside the block mirror.
-        return Err(if normalized.join("\n") == parsed.join("\n") {
-            unsupported("lines", "parsed block grouping outside the block mirror")
-        } else if normalization::differs_only_in_self_names(
-            &normalized,
-            &parsed,
-            &source.name,
-            &source.type_line,
-        ) {
-            unsupported("lines", "self name spelled differently from the parse")
-        } else {
-            invalid(
-                "lines",
-                "source contains unaccounted or mismatched normalized blocks",
-            )
-        });
+    // The same printed lines grouped into different blocks (the parser keeps
+    // a rider line such as an ability-word "instead" with the block it
+    // modifies) pass on; the account decides each block's extra lines.
+    if normalized != parsed && normalized.join("\n") != parsed.join("\n") {
+        return Err(
+            if normalization::differs_only_in_self_names(
+                &normalized,
+                &parsed,
+                &source.name,
+                &source.type_line,
+            ) {
+                unsupported("lines", "self name spelled differently from the parse")
+            } else {
+                invalid(
+                    "lines",
+                    "source contains unaccounted or mismatched normalized blocks",
+                )
+            },
+        );
     }
     if verified {
         // P6 already proved the aggregate and its blocks are the same AST.

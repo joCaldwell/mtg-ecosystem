@@ -40,6 +40,16 @@ fn object_keyword_actions() {
             "pt 4=3/3; pt 5=3/3; hand 0=1",
         ),
         (
+            "bolster offers only the creatures tied for least toughness",
+            &[
+                record!("87e6aabb-41f5-41d2-b662-cd09ad61a1c8"),
+                record!("fb084141-cb80-479e-b5d4-114c1f31eb6c"),
+            ],
+            "any; 0H Honor's Reward; 0B Plains*3; 0B Grizzly Bears*2; 0B Generous Patron; libs Plains*8",
+            "cast 0; pay 1..=3; choice; chk offer_objs=4,5; recover; pickc 5; settle",
+            "pt 4=2/2; pt 5=4/4; pt 6=1/4; life 0=44",
+        ),
+        (
             "explore shows the nonland until the choice and completes once",
             &[
                 record!("52714c3c-6821-44dd-88ba-813554df9914"),

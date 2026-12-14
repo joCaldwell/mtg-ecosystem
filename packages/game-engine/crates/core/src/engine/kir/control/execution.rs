@@ -1607,9 +1607,22 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
             counter,
             amount,
         }) => {
-            let actual = counter_placement::counter_removal(txn, &task, from, counter, amount)?
-                .map(|event| txn.commit(event, txn.instruction_cause(txn.kernel_root()?, block)?))
-                .transpose()?;
+            let cause = txn.instruction_cause(txn.kernel_root()?, block)?;
+            // CR 608.2f: one batch; only a single recipient has one actual count.
+            let actual = match counter_placement::counter_removal(
+                txn,
+                &task,
+                from,
+                counter.as_ref(),
+                amount.as_ref(),
+            )? {
+                None => None,
+                Some(group) => {
+                    let single = matches!(group, EventGroup::Occurrence { .. });
+                    let batch = txn.commit_batch(cause, group)?;
+                    single.then(|| batch.result(&[]).cloned()).flatten()
+                }
+            };
             txn.kernel_results()?
                 .push(InstructionOutcome::Effect { actual });
             txn.return_kernel(task.resume)?;
@@ -1776,8 +1789,10 @@ fn performable(txn: &RulesTxn, task: &Task, node: &Node) -> Result<bool, String>
             counter,
             amount,
         }) => {
-            matches!(counter_placement::counter_removal(txn, task, from, counter, amount)?,
-                Some(ProposedEvent::RemoveCounters { counters, .. }) if counters[0].amount == *amount)
+            // CR 608.2d: only a counted removal is optional.
+            matches!((counter_placement::counter_removal(txn, task, from, counter.as_ref(), amount.as_ref())?, amount),
+                (Some(EventGroup::Occurrence { proposed: ProposedEvent::RemoveCounters { counters, .. } }), Some(amount))
+                    if counters[0].amount == *amount)
         }
         // CR 608.2b/d: use execution's target capture without installing
         // the grant or allocating a timestamp before the choice.

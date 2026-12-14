@@ -9,7 +9,7 @@ test.use({ trace: 'off', screenshot: 'off', video: 'off' });
 const catalog = JSON.parse(readFileSync(new URL('../../../game-engine/tests/fixtures/expected-match-ir.json', import.meta.url), 'utf8'));
 const deck = { commanders: [catalog.definitions[0].oracle_id], cards: [{ oracle_id: catalog.definitions[0].oracle_id, count: 99 }] };
 const identity = { protocol_version: 2, match_id: opening.resume.match_id, engine_build_id: opening.resume.engine_build_id, server_build_id: opening.resume.server_build_id, catalog_sha256: opening.resume.catalog_sha256 };
-async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produce' | 'board' | 'land' | 'number' | 'priority' | 'trigger' | 'glow' | 'attack' | 'block' | 'search' | 'scry' | 'put-back' | 'inspected' | 'type', options: { looked?: number; step?: string; aimed?: boolean; late?: boolean; floating?: boolean; equivalent?: boolean; refuse?: boolean; unchecked?: boolean; held?: boolean; announce?: boolean } = {}) {
+async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produce' | 'board' | 'land' | 'number' | 'priority' | 'trigger' | 'glow' | 'attack' | 'block' | 'search' | 'scry' | 'put-back' | 'inspected' | 'type' | 'divide' | 'split', options: { looked?: number; step?: string; aimed?: boolean; late?: boolean; floating?: boolean; equivalent?: boolean; refuse?: boolean; unchecked?: boolean; held?: boolean; announce?: boolean } = {}) {
   let read = structuredClone(opening.resume) as SeatResume;
   if (read.state.status !== 'available') throw Error('fixture');
   const hand = read.state.observation.view.objects.filter(object => object.zone.zone === 'hand' && object.owner === 0);
@@ -53,22 +53,29 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
     : mode === 'inspected' ? {...base,reason:{reason:'choose_inspected'},candidates:hand.slice(1,4).map(object=>({candidate:'object' as const,object:object.handle})),shape:{...pick,slots:[{...pick.slots[0]!,allowed:[0,1,2]}]}}
     : mode === 'type' ? {...base,reason:{reason:'choose_value',kind:'creature_type'},candidates:['Elf','Goblin','Human','Merfolk','Zombie','Angel','Dragon','Faerie','Giant','Knight','Soldier','Wizard'].map(kind=>({candidate:'creature_type' as const,kind})),
       shape:{...pick,slots:[{...pick.slots[0]!,allowed:[0,1,2,3,4,5,6,7,8,9,10,11],max:options.looked ?? 1}]}}
+    // 4 damage divided over two creatures and a player, at least 1 each.
+    : mode === 'divide' ? {...base,reason:{reason:'divide'},candidates:[{candidate:'object',object:hand[0]!.handle},{candidate:'object',object:hand[1]!.handle},{candidate:'player',player:1}],
+      shape:{shape:'distribute',total:'4',default_amounts:['1','1','1'],buckets:[0,1,2].map(candidate=>({candidate,min:'1',max:'4'})),gates:[]}}
+    // Axebane Guardian's three in any combination of colours, as core splits it.
+    : mode === 'split' ? {...base,cancel:true,reason:{reason:'mana_color',source:hand[0]!.handle,amount:'3'},candidates:(['W','U','B','R','G'] as const).map(color=>({candidate:'color' as const,color})),
+      shape:{shape:'distribute',total:'3',buckets:[0,1,2,3,4].map(candidate=>({candidate,min:'0',max:'3'})),default_amounts:['3','0','0','0','0'],gates:[]}}
     : announce;
   if (mode === 'search' || mode === 'scry' || mode === 'inspected') for (const object of hand.slice(1)) object.zone = { zone: 'library', owner: 0 } as never;
   // Past the opening, so stops and yields read a turn step.
   // Priority waits in Main 1, a Standard stop on the viewer's own turn.
-  if (mode === 'priority' || mode === 'land' || mode === 'trigger' || mode === 'glow' || mode === 'attack' || mode === 'block' || mode === 'board' || mode === 'scry' || mode === 'search' || mode === 'put-back' || mode === 'inspected') {
+  if (mode === 'priority' || mode === 'land' || mode === 'trigger' || mode === 'glow' || mode === 'attack' || mode === 'block' || mode === 'board' || mode === 'scry' || mode === 'search' || mode === 'put-back' || mode === 'inspected' || mode === 'divide' || mode === 'split') {
     read.state.observation.view.setup = null;
     read.state.observation.view.turn.step = (options.step ?? (mode === 'attack' ? 'declare_attackers' : mode === 'block' ? 'declare_blockers' : 'precombat_main')) as never;
   }
   // The first attacker stands on the battlefield, where its attack requirement's mark shows.
-  if (mode === 'attack') hand[0]!.zone = { zone: 'battlefield' } as never;
+  if (mode === 'attack' || mode === 'split') hand[0]!.zone = { zone: 'battlefield' } as never;
+  if (mode === 'divide') for (const object of hand.slice(0, 2)) object.zone = { zone: 'battlefield' } as never;
   // Another seat's triggered ability on top of the stack, from a hand object's card.
   // `aimed`: it targets the viewer, so the safety valve stops for it.
   if (mode === 'trigger') read.state.observation.view.stack = [{ handle: 'synthetic-trigger', spell: null, controller: 1, cast_complete: true, targets: [], player_targets: options.aimed ? [0] : [],
     triggered: { handle: 'synthetic-trigger-t', oracle_id: hand[0]!.oracle_id, source: { announced: hand[0]!.handle, current: hand[0]!.handle }, ability: { origin: 'intrinsic', index: 0 } } }] as never;
   const name = mode === 'type' ? 'Creature type' : mode === 'search' ? 'Library' : mode === 'scry' ? 'Opt' : mode === 'put-back' ? 'Brainstorm' : 'Test';
-  const submit = mode === 'attack' ? 'Attack' : mode === 'block' ? 'Block' : mode === 'search' ? 'Find' : mode === 'discard' ? 'Discard' : mode === 'put-back' ? 'Put back' : mode === 'inspected' ? 'Confirm' : 'Pay';
+  const submit = mode === 'attack' ? 'Attack' : mode === 'block' ? 'Block' : mode === 'search' ? 'Find' : mode === 'discard' ? 'Discard' : mode === 'put-back' ? 'Put back' : mode === 'inspected' ? 'Confirm' : mode === 'divide' ? 'Deal damage' : 'Pay';
   const prompt = mode === 'type' ? 'Choose a creature type' : mode === 'search' ? 'Find up to 2 cards' : 'Choose';
   // The opening hand keeps core's own words, as core writes them after one mulligan.
   read.state.observation.decision_context = mode === 'opening' ? { ...read.state.observation.decision_context!, candidates: [{ text: 'Keep 7' }, { text: 'Mulligan −1' }] } : { name, prompt, submit,
@@ -555,6 +562,22 @@ test('a blocker with room for more blocks several attackers before confirming', 
   expect(proof.commands[0]).toEqual({answer:'pick',picks:[[1,2]]});
 });
 
+test('a divided amount steps on its cards by arrow keys, Esc keeps it, and the bar holds the player and sends the split', async ({ page }) => {
+  const proof = await host(page, 'divide');
+  await expect(page.getByRole('spinbutton')).toHaveCount(2);
+  await expect(page.getByText('1 left', { exact: true })).toBeVisible();
+  // The room left caps a step; the player's share in the bar holds at core's least.
+  const card = page.getByRole('spinbutton', { name: 'Choose: Card 1' });
+  await card.focus();
+  await page.keyboard.press('ArrowUp'); await page.keyboard.press('ArrowUp');
+  await page.keyboard.press('Escape');
+  await expect(card).toHaveAttribute('aria-valuenow', '2');
+  await expect(page.getByRole('button', { name: /^Less: / })).toBeDisabled();
+  await expect(page.getByText('0 left', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Deal damage', exact: true }).click();
+  await expect.poll(() => proof.commands).toEqual([{ answer: 'distribute', amounts: ['2', '1', '1'] }]);
+});
+
 test('Esc takes back one pick without sending, and a refused answer keeps the picks', async ({ page }) => {
   const proof = await host(page, 'block', { refuse: true });
   await page.getByRole('button', { name: /^Choosable: Block\b/ }).click();
@@ -581,13 +604,21 @@ test('a library search submits the card chosen in the library panel', async ({ p
   await expect.poll(() => proof.commands).toEqual([{ answer: 'pick', picks: [[1]] }]);
 });
 
+test('a combination of colours splits on its source from nothing: letters add, Shift+letter takes back, Enter confirms once none is left', async ({ page }) => {
+  const proof = await host(page, 'split');
+  const split = page.locator('[data-play-overlay]');
+  await expect(split.getByRole('status')).toHaveText('3 left');
+  for (const key of ['g', 'g', 'g', 'Shift+G', 'u', 'Enter']) await page.keyboard.press(key);
+  await expect.poll(() => proof.commands).toEqual([{ answer: 'distribute', amounts: ['0', '1', '0', '0', '2'] }]);
+});
+
 test('Scry 1 puts its card on the bottom at once, with no confirm', async ({ page }) => {
   const proof = await host(page, 'scry');
   await page.getByRole('button', { name: 'Put on bottom', exact: true }).click();
   await expect.poll(() => proof.commands).toEqual([{ answer: 'pick', picks: [[0]] }]);
 });
 
-test('Scry 3: keys reorder and move a card, View table and back keep the draft, Confirm sends it', async ({ page }) => {
+test('Scry 3: keys and a drag reorder and move cards, View table and back keep the draft, Confirm sends it', async ({ page }) => {
   const proof = await host(page, 'scry', { looked: 3 });
   const order = () => page.locator('[data-stage-card]').evaluateAll((all) => all.map((e) => `${e.hasAttribute('data-lower') ? 'B' : 'T'}:${e.getAttribute('data-stage-card')}`));
   const [a, b, c] = (await order()).map((x) => x.slice(2));
@@ -597,9 +628,22 @@ test('Scry 3: keys reorder and move a card, View table and back keep the draft, 
   await expect.poll(order).toEqual([`T:${b}`, `T:${a}`, `T:${c}`]);
   await page.keyboard.press('b');
   await expect.poll(order).toEqual([`T:${b}`, `T:${c}`, `B:${a}`]);
+  // A card let go above the next slot takes it, sliding down from where it was let go.
+  const face = (id?: string) => page.locator(`[data-stage-card="${id}"] [data-face]`);
+  const settled = () => page.evaluate(() => Promise.all(document.getAnimations().filter((a) => a.id === 'stage-flow').map((a) => a.finished)));
+  await settled();
+  const [from, to] = [(await face(b).boundingBox())!, (await face(c).boundingBox())!];
+  await page.mouse.move(from.x + 20, from.y + 20);
+  await page.mouse.down();
+  await page.mouse.move(to.x + 20, to.y - 40, { steps: 8 });
+  await page.mouse.up();
+  const let_go = await face(b).evaluate((e) => new Promise<number>((done) => requestAnimationFrame(() => done(e.getBoundingClientRect().top))));
+  await expect.poll(order).toEqual([`T:${c}`, `T:${b}`, `B:${a}`]);
+  await settled();
+  expect(let_go).toBeLessThan((await face(b).boundingBox())!.y - 10);
   await page.getByRole('button', { name: 'View table', exact: true }).click();
   await page.keyboard.press('Escape');
-  await expect.poll(order).toEqual([`T:${b}`, `T:${c}`, `B:${a}`]);
+  await expect.poll(order).toEqual([`T:${c}`, `T:${b}`, `B:${a}`]);
   expect(proof.commands).toEqual([]);
   await page.getByRole('button', { name: 'Confirm', exact: true }).click();
   await expect.poll(() => proof.commands).toEqual([{ answer: 'pick', picks: [[0]] }]);
