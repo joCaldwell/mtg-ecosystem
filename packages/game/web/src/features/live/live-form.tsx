@@ -38,7 +38,47 @@ export function formStart(control: LocalControl): LocalDraft {
     : start;
 }
 
-export function liveForm({ request, labels, context, control, draft, onDraft, onSend, media, owner, cost, disabled }: {
+type Quantities = Extract<LocalControl, { kind: 'quantities' }>;
+/** One amount of a split as the bar or the table steps it. */
+export interface SplitStep {
+  readonly min: string;
+  readonly max: string | null;
+  /** Core's gates and the group's room allow one more. */
+  readonly up: boolean;
+  /** The draft holding `next`, capped at the room left. */
+  readonly to: (next: string) => LocalDraft;
+}
+
+/** A split's amounts within core's bounds, totals and gates: the client
+ * only sums what is left; core judges the answer. */
+export function splitAmounts(request: DecisionRequest, control: Quantities, draft: LocalDraft) {
+  const shape = request.shape;
+  const value = (id: string) => BigInt(draftValue(draft, id) || '0');
+  const sum = (fields: readonly { id: string }[]) => fields.reduce((n, field) => n + value(field.id), 0n);
+  const groups = control.groups ?? [];
+  const left = (group: number | undefined) => group !== undefined && groups[group]
+    ? BigInt(groups[group].total) - sum(control.fields.filter((field) => field.group === group))
+    : control.total !== undefined ? BigInt(control.total) - sum(control.fields) : null;
+  const rooms = groups.length ? groups.map((_, g) => left(g) ?? 0n) : [left(undefined)].filter((n): n is bigint => n !== null);
+  const steps = control.fields.map((field, i): SplitStep => {
+    const room = left(field.group);
+    // A gated bucket takes its first point only once core's requirements hold.
+    const gated = shape.shape === 'distribute' && value(field.id) === 0n && shape.gates.some((gate) => gate.bucket === i
+      && gate.requires.some(([at, least]) => value(String(at)) < BigInt(least)));
+    return {
+      min: shape.shape === 'distribute' ? shape.buckets[i]?.min ?? '0' : '0',
+      max: field.maximum ?? (field.group !== undefined ? groups[field.group]?.total : control.total) ?? null,
+      up: !gated && (room === null || room > 0n),
+      to: (next) => {
+        const cap = room === null ? null : value(field.id) + room;
+        return setDraftValue(draft, field.id, String(cap !== null && BigInt(next) > cap ? cap : BigInt(next)));
+      },
+    };
+  });
+  return { value, steps, room: rooms.length ? rooms.reduce((n, room) => n + (room > 0n ? room : 0n), 0n) : null };
+}
+
+export function liveForm({ request, labels, context, control, draft, onDraft, onSend, media, owner, cost, disabled, inPlace }: {
   readonly request: DecisionRequest;
   readonly labels: readonly Label[];
   readonly context: DecisionContext | null | undefined;
@@ -53,6 +93,8 @@ export function liveForm({ request, labels, context, control, draft, onDraft, on
   /** The source's printed mana cost, beside X. */
   readonly cost?: string | null | undefined;
   readonly disabled: boolean;
+  /** A split's amounts the table steps on their cards; the bar leaves them out. */
+  readonly inPlace?: ReadonlySet<string> | undefined;
 }): LiveForm {
   const shape = request.shape, reason = request.reason;
   const gatesMet = shape.shape !== 'distribute' || shape.gates.every((gate) => BigInt(draftValue(draft, String(gate.bucket)) || '0') === 0n
@@ -71,44 +113,32 @@ export function liveForm({ request, labels, context, control, draft, onDraft, on
       </>, false);
     }
     case 'quantities': {
-      const value = (id: string) => BigInt(draftValue(draft, id) || '0');
-      const sum = (fields: readonly { id: string }[]) => fields.reduce((n, field) => n + value(field.id), 0n);
+      const { value, room: rooms, steps } = splitAmounts(request, control, draft);
       const groups = control.groups ?? [];
-      const left = (group: number | undefined) => group !== undefined && groups[group]
-        ? BigInt(groups[group].total) - sum(control.fields.filter((field) => field.group === group))
-        : control.total !== undefined ? BigInt(control.total) - sum(control.fields) : null;
       // Same-named amounts on different seats read with their seat.
       const name = (field: QuantityField) => {
         const seat = owner?.(field);
         return seat && control.fields.some((other) => other.label === field.label && (owner?.(other) ?? seat) !== seat) ? `${field.label} · ${seat}` : field.label;
       };
       const stepper = (field: QuantityField, i: number) => {
-        const room = left(field.group);
-        const bucket = shape.shape === 'distribute' ? shape.buckets[i] : undefined;
-        // A gated bucket takes its first point only once core's requirements hold.
-        const gated = shape.shape === 'distribute' && value(field.id) === 0n && shape.gates.some((gate) => gate.bucket === i
-          && gate.requires.some(([at, least]) => value(String(at)) < BigInt(least)));
-        const most = field.maximum ?? (field.group !== undefined ? groups[field.group]?.total : control.total) ?? null;
+        const { min, max: most, up } = steps[i]!;
         const spend = shape.shape === 'pay';
         const restricted = spend && field.id.startsWith('restricted:');
         const color = spend ? (restricted ? field.label.split(' ')[0]! : field.label) : null;
         return <TableActionStepper key={field.id} label={color ? `${COLOR_WORDS[color] ?? color}${restricted ? ' (restricted)' : ''}` : name(field)}
-          media={color ? <PlayManaSymbol symbol={color} /> : mark(field)} value={String(value(field.id))} min={bucket?.min ?? '0'} max={most}
-          up={!gated && (room === null || room > 0n)} disabled={disabled}
-          onChange={(next) => {
-            const cap = room === null ? null : value(field.id) + room;
-            onDraft(setDraftValue(draft, field.id, String(cap !== null && BigInt(next) > cap ? cap : BigInt(next))));
-          }}>{color ? restricted ? 'restricted' : undefined : name(field)}</TableActionStepper>;
+          media={color ? <PlayManaSymbol symbol={color} /> : mark(field)} value={String(value(field.id))} min={min} max={most}
+          up={up} disabled={disabled}
+          onChange={(next) => onDraft(steps[i]!.to(next))}>{color ? restricted ? 'restricted' : undefined : name(field)}</TableActionStepper>;
       };
-      const rooms = groups.length ? groups.map((_, g) => left(g) ?? 0n) : [left(undefined)].filter((n): n is bigint => n !== null);
-      const remaining = rooms.reduce((n, room) => n + (room > 0n ? room : 0n), 0n);
+      const shown = control.fields.flatMap((field, i) => inPlace?.has(field.id) ? [] : [[field, i] as const]);
+      const heads = new Set(shown.map(([field]) => field.group));
       const options = groups.length > 1
-        ? groups.map((group, g) => <Fragment key={group.id}>
+        ? groups.flatMap((group, g) => heads.has(g) ? [<Fragment key={group.id}>
           <TableActionHeading>{group.label} · {group.total}</TableActionHeading>
-          {control.fields.flatMap((field, i) => field.group === g ? [stepper(field, i)] : [])}
-        </Fragment>)
-        : control.fields.map(stepper);
-      return done(<>{options}</>, control.fields.length > IN_BAR || groups.length > 1, rooms.length ? `${remaining} left` : null);
+          {shown.flatMap(([field, i]) => field.group === g ? [stepper(field, i)] : [])}
+        </Fragment>] : [])
+        : shown.map(([field, i]) => stepper(field, i));
+      return done(shown.length ? <>{options}</> : null, shown.length > IN_BAR || heads.size > 1, rooms === null ? null : `${rooms} left`);
     }
     case 'counts':
       return done(<>{control.slots.map((slot, s) => {
