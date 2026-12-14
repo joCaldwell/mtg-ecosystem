@@ -362,7 +362,8 @@ function rects(scope: HTMLElement): Map<string, DOMRect> {
  * target, in the controller's colour over a dark halo, each ending in a head
  * at the centre of the target's facing edge (play-arrows.ts). A card on the
  * shown board, in an open zone panel or in a rail pile gets a ring; a player
- * or a card on a board not shown, a ring round the seat's chip; another
+ * or a card on a board not shown, the arrow alone under the seat's chip
+ * (its divided share on the chip's corner); another
  * stack object, a bracket along the drawer's edge. Chip arrows run in the gap
  * under the chip band, never across chip text; a chip under the drawer gets
  * none. A gone or illegal target's arrow is
@@ -488,7 +489,7 @@ function arrowMarks(root: HTMLElement, cards: readonly PlayCard[]): Mark[] {
       if (!route) continue;
       const ring = grow(chip, RING), n = target.share ? onChip.get(target.seat!) ?? 0 : 0;
       if (target.share) onChip.set(target.seat!, n + 1);
-      marks.push({ ...base, ...route, ring: target.gone ? undefined : ring, ...share(ring, n * 28) });
+      marks.push({ ...base, ...route, ...share(ring, n * 28) });
     }
   }
   return marks;
