@@ -4433,6 +4433,7 @@ $.state.visibility[].history_digest: string
 $.state.visibility[].history_len: number
 $.state.visibility[].last_view {active,combat,commanders,effects,live_turn_order,objects,players,priority,stack,turn,turn_owner,viewer}
 $.state.visibility[].last_view {active,combat,commanders,emblems,live_turn_order,objects,players,priority,stack,turn,turn_owner,viewer}
+$.state.visibility[].last_view {active,combat,commanders,known_library_positions,live_turn_order,objects,players,priority,stack,turn,turn_owner,viewer}
 $.state.visibility[].last_view {active,combat,commanders,live_turn_order,objects,players,priority,setup,stack,turn,turn_owner,viewer}
 $.state.visibility[].last_view {active,combat,commanders,live_turn_order,objects,players,priority,stack,turn,turn_owner,viewer,votes}
 $.state.visibility[].last_view {active,combat,commanders,live_turn_order,objects,players,priority,stack,turn,turn_owner,viewer}
@@ -4484,6 +4485,10 @@ $.state.visibility[].last_view.emblems[] {abilities,creator,owner}
 $.state.visibility[].last_view.emblems[].abilities[]: string
 $.state.visibility[].last_view.emblems[].creator: string
 $.state.visibility[].last_view.emblems[].owner: number
+$.state.visibility[].last_view.known_library_positions[] {library_owner,oracle_id,position}
+$.state.visibility[].last_view.known_library_positions[].library_owner: number
+$.state.visibility[].last_view.known_library_positions[].oracle_id: string
+$.state.visibility[].last_view.known_library_positions[].position: number
 $.state.visibility[].last_view.live_turn_order[]: number
 $.state.visibility[].last_view.objects: []
 $.state.visibility[].last_view.objects[] {attack_ready,characteristics,controller,copied_oracle_id,entered_this_turn,handle,marked_damage,names,oracle_id,owner,tapped,token,zone}
