@@ -592,26 +592,11 @@ fn delve_convoke_and_improvise_payments() {
         exec(&mut g, "cast 0; mana 3; mana 4; mana 5; req");
         g
     };
-    let reserve = |g: &mut Game, cards: &[u32]| {
-        let d = g.req();
-        let picks = cards
-            .iter()
-            .map(|&card| {
-                let object = g.obj(card);
-                TapPick {
-                    candidate: d.index(&Candidate::Object { object }).unwrap(),
-                    symbol: None,
-                }
-            })
-            .collect();
-        let pay = PayAnswer::Tap { picks };
-        g.reply(&d, Answer::Pay { pay });
-    };
     let g = rosemane("Leonin Snarecaster", "Forest");
     for incremental in [false, true] {
         let mut g = g.fork();
         if incremental {
-            reserve(&mut g, &[1]);
+            exec(&mut g, "reserve 1");
             assert!(
                 matches!(g.req().shape, Shape::Pay {cost, step: PayStep::Produce { tapped, .. }, ..}
                 if cost.colored == [Color::W] && tapped[0].symbol == Some(TapSymbol::Color(Color::G)))
@@ -621,7 +606,7 @@ fn delve_convoke_and_improvise_payments() {
                 "chk offer_submit=n; finish_undo; req; chk zone 0=H0; chk tap 1=n; chk tap 3=n",
             );
         }
-        reserve(&mut g, &[1, 2]);
+        exec(&mut g, "reserve 1,2");
         assert!(
             matches!(g.req().shape, Shape::Pay { step: PayStep::Produce { tapped, .. }, .. }
             if tapped.iter().map(|p| p.symbol).eq([Color::G, Color::W].map(|c| Some(TapSymbol::Color(c)))))
@@ -633,7 +618,7 @@ fn delve_convoke_and_improvise_payments() {
     // Either floating colour plus Emmara suffices. Ignore the unselected payer.
     for mut g in [g, rosemane("Grizzly Bears", "Plains")] {
         exec(&mut g, "mana 6; req");
-        reserve(&mut g, &[1]);
+        exec(&mut g, "reserve 1");
         exec(&mut g, "finish; settle");
         check(&g, "zone 0=B; tap 1=y; tap 2=n");
     }
