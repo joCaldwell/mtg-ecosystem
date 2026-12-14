@@ -379,7 +379,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const control = useMemo(() => asked && !pick && !pairing && !(asked.shape.shape === 'pay' && asked.shape.step.step === 'produce')
     ? liveControl(asked, labels, explanation) : null, [asked, pick, pairing, labels, explanation]);
   const [formAt, setFormAt] = useState<{ identity: string; draft: LocalDraft } | null>(null);
-  const formDraft = control ? formAt?.identity === identity ? formAt.draft : formStart(control) : null;
+  const opened = useMemo(() => control && formStart(control), [control]);
+  const formDraft = control ? formAt?.identity === identity ? formAt.draft : opened : null;
   const damage = current && control && formDraft && asked?.reason.reason === 'combat_damage' ? completeDecision(asked, labels, formDraft, explanation) : null;
   const damageCheck = useDraftCheck(checkDraft, binding, damage?.answer === 'distribute' ? damage : null);
   // A split whose amounts each name their own card or player (combat damage,
