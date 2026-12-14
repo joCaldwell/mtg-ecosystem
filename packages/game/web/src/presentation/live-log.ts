@@ -359,6 +359,12 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
    * that left hand, or arrived from nowhere this viewer saw, may be the play. */
   let elsewhere = (view.turn.number === before.turn.number ? view.turn.lands_played - before.turn.lands_played : 0)
     - moves.filter(({ from, to, source }) => to?.zone.zone !== 'stack' && (source === 'hand' ? isType(from!, 'land') : !from && !!to && landDrop(to))).length;
+  // A move core names says which hidden zone the card left, face down
+  // included (CR 400.1, 406.3); only the card stays hidden.
+  for (const m of moves) {
+    const e = m.to && !m.from ? events.find((e): e is Moved => e.kind === 'moved' && e.successor === m.to!.handle) : undefined;
+    if (e?.from.zone === 'hand' || e?.from.zone === 'library') m.source = e.from.zone;
+  }
   const destination = new Map<VisibleObject, ZoneName>();
   /** A card that stopped showing in a hidden zone (another player's hand)
    * with nothing seen arriving: it may not have moved at all. */
@@ -381,6 +387,7 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
       const fromDraws = Math.max(drawing, toHand.length);
       let fromLibrary = 0, drawnGone = fromDraws - toHand.length;
       for (const m of arrivals) {
+        if (m.source) { if (m.source === 'library') fromLibrary++; continue; }
         if (m.to!.zone.zone === 'hand' || m.to!.face_down) continue;
         if (fromLibrary < libraryLoss - fromDraws) { m.source = 'library'; fromLibrary++; } else if (drawnGone > 0) { m.source = 'hand'; drawnGone--; }
       }
@@ -395,7 +402,11 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
     // Another player's hand and library are counts. A spell or a land drop
     // left their hand; other arrivals left it while it shrank, else the library.
     let fromHand = 0, fromLibrary = 0;
-    for (const m of arrivals) if (m.to!.zone.zone === 'stack' || landDrop(m.to!)) { m.source = 'hand'; m.guessed = true; fromHand++; }
+    for (const m of arrivals) {
+      if (m.source === 'hand') fromHand++;
+      else if (m.source === 'library') fromLibrary++;
+      else if (m.to!.zone.zone === 'stack' || landDrop(m.to!)) { m.source = 'hand'; m.guessed = true; fromHand++; }
+    }
     let handLeft = Math.max(0, -handGain) - fromHand;
     // Once draws account for the library's loss, the rest left the hand they were drawn into.
     for (const m of arrivals) {
@@ -512,6 +523,7 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
   }
   abilities(lines, priorStack, view, was, now, events);
   counted(lines, was, now, events);
+  damaged(lines, view, was, now, events);
   chosen(lines, view, was, events);
   lines.at = undefined;
   // CR 702.26a: a permanent phasing out or in stays where it is; only its status
@@ -613,6 +625,21 @@ function counted(lines: Lines, was: ReadonlyMap<string, VisibleObject>, now: Rea
     if (!object || !delta) continue;
     lines.at = i;
     lines.add(object.controller, [{ object }, ` ${delta > 0 ? 'got' : 'lost'} ${plural(Math.abs(delta), `${counterName(e.counter)} counter`)}`]);
+  }
+}
+
+/** Each hit of damage dealt (CR 120.4b), at its event: before the life it costs. */
+function damaged(lines: Lines, view: View, was: ReadonlyMap<string, VisibleObject>, now: ReadonlyMap<string, VisibleObject>, events: readonly VisibleTableEvent[]): void {
+  const object = (h: string) => now.get(h) ?? was.get(h);
+  for (const [i, e] of events.entries()) {
+    if (e.kind !== 'damage_dealt') continue;
+    const r = e.recipient, hit = r.entity === 'object' ? object(r.object) : undefined;
+    const to: LogPart | undefined = r.entity === 'player' ? seatWords(view, r.player) : hit && { object: hit };
+    if (!to) continue;
+    const source = e.source ? object(e.source) : undefined;
+    const by: LogPart[] = source ? [{ object: source }, ' dealt'] : e.oracle_id ? [{ oracle_id: e.oracle_id }, ' dealt'] : ['Dealt'];
+    lines.at = i;
+    lines.add(e.controller, [...by, ` ${amount(e.amount)} ${e.combat ? 'combat ' : ''}damage to `, to]);
   }
 }
 
