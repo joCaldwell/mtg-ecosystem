@@ -483,10 +483,16 @@ function renderSteps(structs: Map<string, StepField[]>, unions: Map<string, Step
       body = `{ ${children.join(" ")} }`;
     } else {
       const variants = unions.get(name)!;
-      const arms = variants.filter(({ type }) => reachesList(type)).map(({ variant, type }) =>
-        `${name}::${variant}(member) => ${listCall("member", type!)},`);
-      if (arms.length !== variants.length) arms.push("_ => {}");
-      body = `match this { ${arms.join(" ")} }`;
+      const reaching = variants.filter(({ type }) => reachesList(type));
+      if (reaching.length === 1 && reaching.length !== variants.length) {
+        const { variant, type } = reaching[0];
+        body = `if let ${name}::${variant}(member) = this { ${listCall("member", type!)} }`;
+      } else {
+        const arms = reaching.map(({ variant, type }) =>
+          `${name}::${variant}(member) => ${listCall("member", type!)},`);
+        if (arms.length !== variants.length) arms.push("_ => {}");
+        body = `match this { ${arms.join(" ")} }`;
+      }
     }
     return `rewrite_lists! { ${name}, |this, path, f| ${body} }`;
   });
