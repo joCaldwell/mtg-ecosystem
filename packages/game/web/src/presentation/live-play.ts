@@ -119,8 +119,6 @@ export interface LiveTableModel extends PlayTableModel {
   /** Every card in a graveyard or exile pile, by pile id, newest first where
    * core gives an order (graveyards); exile comes in core's handle order. */
   readonly pileCards: ReadonlyMap<string, readonly PlayCard[]>;
-  /** Each opponent's piles by seat handle, shown while their board is. */
-  readonly seatPiles: ReadonlyMap<string, readonly PlayPile[]>;
   /** Every visible object's card by handle off the stack, wherever it is: a
    * decision option naming a card in a pile or a library still has its name
    * and art. A spell's object finds its stack card through `stackAliases`. */
@@ -333,7 +331,10 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
   const objectTarget = (t: Target): PlayStackTarget => {
     if (!t.current) return targetInfo(t, 'a target that is gone');
     const object = byHandle.get(t.current);
-    return { ...targetInfo(t, named(t.current)), card: t.current, ...(object ? { seat: seatHandle(object.controller) } : {}) };
+    // A card in a graveyard or exile pile: the arrow can end on its owner's pile.
+    const zone = object?.zone.zone;
+    const pile = object && (zone === 'graveyard' || zone === 'exile') ? `${object.owner === view.viewer ? '' : `${seatHandle(object.owner)}:`}${zone}` : null;
+    return { ...targetInfo(t, named(t.current)), card: t.current, ...(object ? { seat: seatHandle(object.controller) } : {}), ...(pile ? { pile } : {}) };
   };
   const playerTarget = (player: number): PlayStackTarget => ({ label: name(player), seat: seatHandle(player) });
   // CR 601.2d: a divided amount's shares follow the targets in order.
@@ -351,23 +352,27 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
   const stack: PlayZone = { id: 'stack', label: 'Stack', cards: view.stack.map((entry, index) => stackCard(entry, index, read.next, byHandle, printed, images, card, stackInfo(entry))) };
   // Core supplies each graveyard bottom to top. Graveyards and exile are public (CR 404.2, 406.3): every seat's piles.
   const pileCards = new Map<string, readonly PlayCard[]>();
+  // A library's top card is shown only where core says this viewer knows it
+  // (a public tuck or reveal, or this seat's look: position 1); nothing else is inferred.
+  const knownTop = (owner: number): PlayCard | null => {
+    const row = view.known_library_positions?.find((known) => known.library_owner === owner && known.position === 1);
+    const face = row ? printed.cards.get(row.oracle_id)?.faces[0] : undefined;
+    return face ? { id: `known:${owner}:top`, face: { name: face.name, image: face.image_url ? images(face.image_url, 'library') : null,
+      manaCost: face.mana_cost ?? null, typeLine: face.type_line ?? null, text: face.oracle_text ?? null, stats: null } } : null;
+  };
   const pilesOf = (player: View['players'][number], prefix: string, seat?: string): PlayPile[] => {
     const yard = graveyards.get(player.player) ?? [];
     const exiled = inZone('exile', player.player);
-    const top = yard.at(-1);
+    const top = yard.at(-1), known = knownTop(player.player);
     pileCards.set(`${prefix}graveyard`, yard.map(card).reverse());
     pileCards.set(`${prefix}exile`, exiled.map(card));
     const own = seat ? { seat } : {};
     return [
-      { id: `${prefix}library`, label: 'Library', count: player.library_count, ...own },
-      { id: `${prefix}graveyard`, label: 'Graveyard', count: yard.length, top: top ? card(top) : null, ...own },
-      { id: `${prefix}exile`, label: 'Exile', count: exiled.length, top: exiled.length === 1 ? card(exiled[0]!) : null, ...own },
+      { id: `${prefix}library`, label: 'Library', count: player.library_count, ...(known ? { top: known, revealed: true } : {}), ...own },
+      { id: `${prefix}graveyard`, label: 'Graveyard', count: yard.length, top: top ? card(top) : null, ids: yard.map((o) => o.handle), ...own },
+      { id: `${prefix}exile`, label: 'Exile', count: exiled.length, top: exiled.length === 1 ? card(exiled[0]!) : null, ids: exiled.map((o) => o.handle), ...own },
     ];
   };
-  const seatPiles = new Map(others.map((player) => {
-    const seat = seatHandle(player.player);
-    return [seat, pilesOf(player, `${seat}:`, seat)] as const;
-  }));
   const aliases = stackAliases(view);
   const names: EffectNames = {
     viewer: view.viewer, turn: view.turn.number, active: view.active, players: view.players.map((player) => player.player), player: name,
@@ -404,12 +409,11 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
       ...(viewer ? { pool: livePool(viewer, names) } : {}),
     },
     // Pools are public (CR 106.4): each seat's chip shows what it holds.
-    opponents: seats.map((seat, i) => ({ ...seat, pool: livePool(ordered[i]!, names) })),
+    opponents: seats.map((seat, i) => ({ ...seat, pool: livePool(ordered[i]!, names), piles: pilesOf(ordered[i]!, `${seat.id}:`, seat.id) })),
     battlefield: lanes(view.viewer),
     hand: zone('hand', 'Hand', inZone('hand', view.viewer)),
     piles: viewer ? pilesOf(viewer, '') : [],
     pileCards,
-    seatPiles,
     objects: new Map(view.objects.filter((object) => object.zone.zone !== 'stack').map((object) => [object.handle, card(object)])),
     stack,
     passed: (view.passed ?? []).map(seatHandle),

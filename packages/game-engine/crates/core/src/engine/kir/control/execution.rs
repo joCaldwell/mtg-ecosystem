@@ -792,7 +792,13 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
                     let batch = txn.settle_resolution_cost(
                         &frame,
                         block,
-                        activation_payment::object_cost_event(txn, payer, *object, cost.action)?,
+                        activation_payment::object_cost_event(
+                            txn,
+                            payer,
+                            *object,
+                            cost.action,
+                            txn.entry(frame.stack_id)?.source,
+                        )?,
                     )?;
                     return paid(txn, task, &node, Some(&batch));
                 }
@@ -1380,7 +1386,8 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
                 mtg_contracts::kir::InspectVisibility::Private => Shown::Only(viewer),
                 mtg_contracts::kir::InspectVisibility::Unshown => Shown::Nobody,
             };
-            txn.remember_inspection(&cards, shown_to)?;
+            let source = txn.entry(txn.kernel_root()?.stack_id)?.source;
+            txn.remember_inspection(&cards, shown_to, source)?;
             let mut child = task.child(0);
             child
                 .bindings

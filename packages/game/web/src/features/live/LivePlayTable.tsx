@@ -1,7 +1,7 @@
 import { coinPromptInterrupts, type QueuedCoin } from '../../presentation/coin-feed.ts';
 import type { QueuedReveal } from '../../presentation/reveal-feed.ts';
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
-import { CountPrompt, effectBoard, HotkeySheet, LibraryView, type LibraryPlacement, panelNames, PlayEffects, PlayLog, PlayManaChooser, type PlayManaChoice, PlayManaSymbol, PlayManaText, PlayTable, PlayZoneView, TableAction, TableActionFind, TableActionHeading, TableChoiceRow, TableDecisionBar, TableActionNote, TableActions, TableMenu, TableSetAsideMark, useSpaceAction, useStackHold, useTableMenu, type PlayAdapter, type PlayBadge, type PlayCard, type PlayEffect, type PlayLane, type PlayLogCard, type PlayMenuItem, type PlayPlace, type PlayMenuTarget, type PlayRows, type PlaySettings, type PlayTableModel, type TableMenuItem } from '@multiverse/game-ui';
+import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { CenterStage, CountPrompt, effectBoard, HotkeySheet, LibraryView, type LibraryPlacement, panelNames, PlayEffects, PlayLog, PlayManaChooser, type PlayManaChoice, PlayManaSymbol, PlayManaText, PlayTable, PlayZoneView, TableAction, TableActionFind, TableActionHeading, TableChoiceRow, TableDecisionBar, TableActionNote, TableActions, TableMenu, TableSetAsideMark, useSpaceAction, useStackHold, useTableMenu, type PlayAdapter, type PlayBadge, type PlayCard, type PlayEffect, type PlayLane, type PlayLogCard, type PlayMenuItem, type PlayPlace, type PlayMenuTarget, type PlayRows, type PlaySettings, type PlayTableModel, type TableMenuItem } from '@multiverse/game-ui';
 import type { CheckDraft } from '../../session/controller.ts';
 import { useDraftCheck } from '../decisions/useDraftCheck.ts';
 import { commandMessage } from '../opening/CommandStatus.tsx';
@@ -367,6 +367,11 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const declaration = useDraftCheck(checkDraft, binding,
     current && (pairing?.role === 'attack' || pairing?.role === 'block')
       ? { answer: 'pick', picks: state.picks.map(row => [...row]) } : null);
+  // The draft a declaration was refused for (no mid-choice errors): core's
+  // reason shows once Attack or Block is pressed, until the draft changes.
+  const drafted = `${identity}:${JSON.stringify(state.picks)}`;
+  const [refusedAt, setRefusedAt] = useState<string | null>(null);
+  if (refusedAt && refusedAt !== drafted) setRefusedAt(null);
   // A decision the table cannot answer by clicking: the bar's form, from
   // core's defaults. Combat damage waits on the host's check of the split.
   const control = useMemo(() => asked && !pick && !pairing && !(asked.shape.shape === 'pay' && asked.shape.step.step === 'produce')
@@ -806,6 +811,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   // A whole stack dropped on a seat asks how many of it attack.
   const [splitting, setSplitting] = useState<{ ids: readonly string[]; seat: string; identity: string } | null>(null);
   const [viewing, setViewing] = useState<string | null>(null);
+  // An opened pile belongs to the board it was opened on.
+  useEffect(() => setViewing(null), [focus]);
   // The decision whose card grid the player closed, and the row's find text.
   const [gridShut, setGridShut] = useState<string | null>(null);
   const [found, setFound] = useState({ key: '', text: '' });
@@ -938,6 +945,9 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
 
   const media = (option: Option | TableOption) => option.color
     ? <PlayManaSymbol symbol={option.color} /> : thumb(option.object, option.oracle);
+  // Each card in another seat's graveyard or exile by its owner's colour.
+  const pileOwner = useMemo(() => new Map((model.opponents ?? []).flatMap((seat) =>
+    (seat.piles ?? []).flatMap((pile) => (pile.ids ?? []).map((id) => [id, seat.tone ?? 1] as const)))), [model.opponents]);
   const holder = (option: Option) => option.object ? chipNames.get(opponentCards.get(option.object) ?? model.player.id ?? own) ?? null : null;
   const stepNote = step === 'player' ? 'Auto-pass not accepted' : null;
   // A refused answer says so in the bar's prompt slot; a stale one closes it.
@@ -954,12 +964,19 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       respond(carried);
     } else if (asked.reason.reason !== 'library_partition' && kept.current?.tried !== requestKey) kept.current = null;
   });
-  function libraryDone() {
+  /** Sends the panel's answer, or a stage's lone card's placement. */
+  function libraryDone(placement?: LibraryPlacement) {
     if (!library || !shelved || !shelfDraft) return;
-    const staged = library.mode === 'arrange' ? library.staged(shelved.placement) : null;
+    const arranged = placement ?? (library.mode === 'arrange' ? shelved.placement : null);
+    const staged = library.mode === 'arrange' && arranged ? library.staged(arranged) : null;
     kept.current = staged && { staged, tried: '' };
-    if (!send(shelfDraft)) kept.current = null;
+    if (!send(library.mode === 'arrange' && arranged ? library.draft(arranged) : shelfDraft)) kept.current = null;
   }
+  // A scry shows on the centred stage; the table, set aside, keeps the draft.
+  const onStage = library?.mode === 'arrange' && library.stage && shelved ? { ...library, stage: library.stage } : null;
+  const lone = onStage ? onStage.rows.flatMap((row) => shelved!.placement[row.id] ?? []) : [];
+  const toggleStage = () => { if (shelved) setShelf({ ...shelved, hidden: !shelved.hidden }); };
+  const stageSource = onStage ? explanation?.name ?? sourceName(explanation?.source?.object ? cardAt(explanation.source.object)?.face.name : undefined) ?? null : null;
   const gridIds = pick && asked && asked.reason.reason !== 'priority' && !passing && !forcing && !pairing && !sources && !running
     ? [...new Set(promptTableOptions(pick, (handle) => reachable.has(handle)).flatMap((option) => !explanation?.candidates?.[option.index]?.group && option.handle && cardAt(option.handle) ? [option.handle] : []))] : [];
   const gridCards = gridIds.length >= GRID_FROM ? gridIds.map((id) => cardAt(id)!) : NO_CARDS;
@@ -979,13 +996,22 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     if (produce && !production) return null;
     if (follow) return { ...words, name: nameOf(follow), options: [], commits: [], busy: !current };
     if (pairing) return pairRow();
+    if (onStage && shelved && shelfDraft) {
+      const view = { id: 'view', label: shelved.hidden ? onStage.stage.back : 'View table', room: shelved.hidden ? 'View table' : onStage.stage.back, onSelect: toggleStage };
+      // One card: a move per row, each sent at once, the first row primary.
+      const moves = lone.length === 1 ? onStage.rows.map((row) => ({ id: `put:${row.id}`, label: row.put ?? row.short, disabled: !current || !!carried,
+        onSelect: () => libraryDone(Object.fromEntries(onStage.rows.map((to) => [to.id, to === row ? lone : []]))) })) : null;
+      return { ...words, name: onStage.stage.title, prompt: stageSource, progress: moves ? null : onStage.progress(shelved.placement), busy: !current || !!carried, bar: styles.stageBar,
+        primary: moves ? moves[0]!.id : 'done', options: [view],
+        commits: moves ?? [{ id: 'done', label: 'Confirm', disabled: !current || !tableDraftComplete(asked, shelfDraft) || !!carried, onSelect: () => libraryDone() }] };
+    }
     if (library && shelved && shelfDraft) {
       const done = tableDraftComplete(asked, shelfDraft);
       return { ...words, progress: library.mode === 'arrange' ? library.progress(shelved.placement) : library.progress(shelved.chosen),
         busy: !current || !!carried, primary: 'done',
         // Always present, so the bar keeps its measured zones; live only while the panel is set aside.
         options: [{ id: 'show', label: 'Show cards', disabled: !current || !shelved.hidden, onSelect: () => setShelf({ ...shelved, hidden: false }) }],
-        commits: [{ id: 'done', ...libraryLabel(explanation, shelfDraft.every((slot) => !slot.length)), disabled: !current || !done || !!carried, onSelect: libraryDone }] };
+        commits: [{ id: 'done', ...libraryLabel(explanation, shelfDraft.every((slot) => !slot.length)), disabled: !current || !done || !!carried, onSelect: () => libraryDone() }] };
     }
     if (asked.shape.shape === 'pay') return payRow();
     if (pick && asked.reason.reason === 'opening_hand') return openingRow(asked.reason, pick);
@@ -1000,7 +1026,9 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     const short = asked.mana_hint?.kind === 'cost_outcomes' ? asked.mana_hint.short : [];
     const button = (option: TableOption): RowAction => {
       const at = pick.ordered ? state.picks[0]?.indexOf(option.index) ?? -1 : -1;
+      const owner = option.handle ? pileOwner.get(option.handle) : undefined;
       return { id: String(option.index), label: option.label, title: option.detail && option.detail !== option.object ? option.detail : option.label, disabled: !current || short.includes(option.index), media: media(option),
+        ...(owner !== undefined ? { owner } : {}),
         ...(pick.single ? {} : { pressed: picked(option) }), ...(pick.ordered ? { badge: at < 0 ? null : at + 1 } : {}), onSelect: () => take([option]) };
     };
     const complete = tableDraftComplete(asked, state.picks);
@@ -1081,7 +1109,9 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       : choices ? []
       : [
         ...slotButtons,
-        ...(gridCards.length ? [{ id: 'grid', label: `${gridCards.length} cards`, pressed: gridOpen, onSelect: () => setGridShut(gridOpen ? requestKey : null) }] : []),
+        ...(gridCards.length ? [{ id: 'grid', label: `${gridCards.length} cards`, pressed: gridOpen && !viewing,
+          // An opened pile covers the grid: the press brings the grid back.
+          onSelect: () => { if (viewing) { setViewing(null); setGridShut(null); } else setGridShut(gridOpen ? requestKey : null); } }] : []),
         ...headed(matching),
       ];
     const empty = state.picks.every((slot) => !slot.length);
@@ -1161,13 +1191,16 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     const gesture = PAIR_WORDS[pairing.role];
     const declare = !current || !tableDraftComplete(asked, state.picks) || (!!explanation.empty && empty)
       || (pairing.role !== 'pair' && declaration.blocked);
+    // Core says why this draft falls short; pressing the declaration shows it.
+    const refused = current && pairing.role !== 'pair' && !declaration.pending && declaration.result?.admissible === false
+      ? declaration.result.reason ?? null : null;
     const none = !current || (pairing.role !== 'pair' && (empty ? !declaration.pending && declaration.result?.admissible === false
       : noneOk?.identity === identity && !noneOk.ok));
     const set = (next: TableDraft | null, armedSlot: number | null) => { if (next) draftStep({ picks: next, armed: armedSlot }); };
     const unreachable = (end: PairEnd) => end.handle === null || !reachable.has(end.handle);
     // Every subject off the table keeps its button; armed, its partners follow it.
     const options: RowAction[] = pairing.slots.filter((slot) => unreachable(slot.subject)).map((slot): RowAction => ({
-      id: `arm:${slot.slot}`, label: slot.subject.label, disabled: !current, pressed: state.armed === slot.slot || (state.picks[slot.slot]?.length ?? 0) > 0,
+      id: `arm:${slot.slot}`, label: slot.subject.label, title: slot.requirement ?? undefined, disabled: !current, pressed: state.armed === slot.slot || (state.picks[slot.slot]?.length ?? 0) > 0,
       onSelect: () => draftStep({ armed: state.armed === slot.slot ? null : slot.slot }),
     }));
     if (armed) options.push(...armed.allowed.filter(unreachable).map((end): RowAction => ({
@@ -1176,18 +1209,21 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       onSelect: () => set(pairTablePick(asked, state.picks, armed.slot, end.index), armed.slot),
     })));
     const most = tableMost(asked);
-    const decline = () => { if (!none) send(emptyTableDraft(asked)); };
+    // With nothing declared, the named decline is the one pressed, so it shows
+    // core's reason; otherwise the declaration does.
+    const tellNone = empty && !!refused && !!explanation.empty, tellAll = !!refused && !tellNone;
+    const decline = () => { if (!none) send(emptyTableDraft(asked)); else if (tellNone) setRefusedAt(drafted); };
     const commits: RowAction[] = [
       ...(most >= 3 ? [{ id: 'clear', label: 'Clear', disabled: !current || empty, onSelect: () => draftStep({ picks: emptyTableDraft(asked), armed: null }) }] : []),
-      ...(explanation.empty ? [{ id: 'none', label: explanation.empty, disabled: none, onSelect: decline }] : []),
-      ...(most && explanation.submit ? [{ id: 'confirm', label: explanation.submit, disabled: declare && !declaration.retry,
+      ...(explanation.empty ? [{ id: 'none', label: explanation.empty, disabled: none && !tellNone, onSelect: decline }] : []),
+      ...(most && explanation.submit ? [{ id: 'confirm', label: explanation.submit, disabled: declare && !declaration.retry && !tellAll,
         title: declaration.pending && !empty ? 'Checking declaration…' : undefined,
-        onSelect: () => { if (declaration.retry) declaration.retry(); else if (!declare) send(state.picks); } }] : []),
+        onSelect: () => { if (declaration.retry) declaration.retry(); else if (!declare) send(state.picks); else if (tellAll) setRefusedAt(drafted); } }] : []),
     ];
     return { ...words, progress: `${pairs.length} ${pairs.length === 1 ? gesture.one : gesture.many}`,
-      alert: declaration.retry ? 'Could not check this declaration' : null, options, commits, primary: most ? 'confirm' : 'none', busy: !current,
+      alert: declaration.retry ? 'Could not check this declaration' : null, reason: refusedAt === drafted ? refused : null, options, commits, primary: most ? 'confirm' : 'none', busy: !current,
       // With nothing declared, Space declares nothing.
-      ...(most && explanation.empty ? { keyed: ['none'], space: empty && !none ? 'none' : null } : {}),
+      ...(most && explanation.empty ? { keyed: ['none'], space: empty && (!none || tellNone) ? 'none' : null } : {}),
       layout: armed?.allowed.some(unreachable) ? `armed:${armed.slot}` : '' };
   }
   /** Declaration production and spending from the pool. */
@@ -1321,7 +1357,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     const busy = main && answering;
     const keyed = main || !!row!.keyed?.includes(action.id);
     return <TableAction key={action.id} tone={main ? 'go' : 'quiet'} keys={keyed ? ['Space'] : undefined} keysIdle={keyed && action.id !== spaceId} badge={action.badge} disabled={disabled} busy={busy}
-      className={production && action.id === 'finish' ? styles.declarationFinish : undefined}
+      className={production && action.id === 'finish' ? styles.declarationFinish : action.owner !== undefined ? styles.owned : undefined}
+      style={action.owner !== undefined ? { '--game-seat': `var(--game-seat-${action.owner})` } as CSSProperties : undefined}
       title={action.title} aria-pressed={action.pressed} aria-current={action.current || undefined} onClick={press(action, main)}>{action.media}{action.room
         ? <span className={styles.labels}><span><PlayManaText text={action.label} /></span><span aria-hidden="true"><PlayManaText text={action.room} /></span></span>
         : <PlayManaText text={action.label} />}</TableAction>;
@@ -1338,11 +1375,11 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     tax={spell ? origin.tax : 0n} tapped={produce.tapped} printed={spell?.spell ? cardAt(spell.spell)?.face.manaCost : null}
     pay={payable ? pay : null} auto={answered && suggested.length ? () => stage(fill) : null}
     undo={undo} cancel={cancel} busy={!ready} alert={attention} retry={!insufficient && readNow === 'failed' ? () => { setAdviceRead(null); setRetries(n => n + 1); } : null}
-    insufficient={insufficient} proceed={proceed ? {
+    insufficient={insufficient} alternative={alternative ?? null} proceed={proceed ? {
       label: finishing || !continuing ? alternative ?? 'Continue' : 'Continue', disabled: !finishing && !continuing,
       onSelect: plan.length && !finishing ? pay : () => respond(finishAnswer(true)),
     } : null} /> : row ? <>
-    <TableDecisionBar className={gridOpen ? styles.inGrid : undefined} label={row.name} busy={row.busy}
+    <TableDecisionBar className={gridOpen ? styles.inGrid : row.bar} label={row.name} busy={row.busy}
       // A row of other commits under the same request, as the opening hand's
       // after the setup row its draft was not ready for, measures again.
       layoutKey={`${requestKey}:${state.focus ?? ''}:${gridOpen}:${row.layout ?? ''}:${commits.map((action) => action.id).join()}`}
@@ -1350,7 +1387,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
         {row.taps.paid.map((symbol, i) => <PlayManaSymbol key={i} symbol={symbol} state="on" />)}
         <span className={styles.room}>{Array.from({ length: row.taps.room - row.taps.paid.length }, (_, i) => <PlayManaSymbol key={i} symbol="1" />)}</span>
       </span>}<PlayManaText text={row.prompt} /></> : null} promptTitle={row.about ?? row.prompt}
-      alert={stepNote ?? refusal ?? row.alert} options={rowOptions} trayed={row.trayed || !!row.find} trayLabel={row.trayLabel}
+      alert={stepNote ?? refusal ?? row.alert} reason={row.reason} options={rowOptions} trayed={row.trayed || !!row.find} trayLabel={row.trayLabel}
       find={row.find && <TableActionFind label={`Find: ${row.prompt}`} value={row.find.text} count={row.find.count} onChange={row.find.onChange} />}
       commits={commits.length ? commits.map((action) => rowButton(action, action.id === row.primary)) : null}
       stack />
@@ -1479,18 +1516,19 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       onShow={(effect: PlayEffect) => { const board = effectBoard(shown, effect); if (board !== undefined) setFocus(board); }} /> };
   // The table waits on another seat: its chip says so.
   const table = useMemo(() => {
-    const base = focus && model.seatPiles.has(focus) ? { ...shown, piles: model.seatPiles.get(focus)! } : shown;
-    const waits = acting === null || !base.opponents ? base
-      : { ...base, opponents: base.opponents.map((seat) => seat.id === seatHandle(acting) ? { ...seat, acting: true } : seat) };
+    const waits = acting === null || !shown.opponents ? shown
+      : { ...shown, opponents: shown.opponents.map((seat) => seat.id === seatHandle(acting) ? { ...seat, acting: true } : seat) };
     // Life and hand size a beat has still to land read as they were until then.
     const held = beat.owed.size ? { ...waits, player: heldSeat(waits.player, beat.owed),
       ...(waits.opponents ? { opponents: waits.opponents.map((seat) => heldSeat(seat, beat.owed)) } : {}) } : waits;
     return beat.stack && held.stack ? { ...held, stack: { ...held.stack, cards: beat.stack } } : held;
-  }, [shown, acting, focus, model.seatPiles, beat.stack, beat.owed]);
+  }, [shown, acting, beat.stack, beat.owed]);
   // One overlay at a time: the attack count beside its seat, else a pile's cards beside it.
   // The panel takes most of the board's height, its cards readable.
   const libraryHeight = Math.round(Math.min(520, Math.max(320, (typeof innerHeight === 'number' ? innerHeight : 800) * .5)));
-  const viewed = viewing ? table.piles.find((pile) => pile.id === viewing) : undefined;
+  // Only a pile the rail shows opens: the shown board's own, else the viewer's.
+  const railPiles = (focus && table.opponents?.find((seat) => seat.id === focus)?.piles) || table.piles;
+  const viewed = viewing ? railPiles.find((pile) => pile.id === viewing) : undefined;
   const overlay = choices.length && ready ? {
     overlay: <PlayManaChooser choices={choices} />, overlayPlacement: 'card' as const, overlayAnchor: chooser ?? follow,
     onOverlayDismiss: () => { if (follow && asked?.cancel) cancel(); else if (follow || edited?.picks) stage(manual); else setEdit(null); },
@@ -1498,6 +1536,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     overlay: <CountPrompt title={`Attack ${chipNames.get(splitting.seat) ?? 'that seat'} with how many?`} verb="Attack" max={splitting.ids.length}
       onSubmit={(n) => { setPairs(dropPairs(splitting.ids.slice(-n), splitting.seat)); setSplitting(null); }} onClose={() => setSplitting(null)} />,
     overlayAnchor: splitting.seat, overlayPlacement: 'popover' as const, onOverlayDismiss: () => setSplitting(null),
+  } : onStage && !shelved!.hidden ? {
   } : library && shelved && !shelved.hidden ? {
     overlay: <LibraryView key={identity} label={library.label} card={(id) => cardAt(id)!} height={libraryHeight} busy={!current || !!carried}
       onHide={() => setShelf({ ...shelved, hidden: true })} onEscape={() => { if (asked?.cancel) cancel(); }}
@@ -1505,15 +1544,16 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
         ? { rows: library.rows, placement: shelved.placement, onChange: (placement: LibraryPlacement) => setShelf({ ...shelved, placement }) }
         : { ids: library.ids, max: library.max, chosen: shelved.chosen, onChoose: (chosen: readonly string[]) => setShelf({ ...shelved, chosen }) }} />,
     overlayAnchor: null, overlayPlacement: 'dock' as const, dockHeight: libraryHeight,
+  } : viewed ? {
+    // Live cards move by core's answers; a candidate in the pile is picked
+    // in place, so an opened pile shows over the choice grid.
+    overlay: <PlayZoneView key={viewed.id} label={viewed.seat ? `${chipNames.get(viewed.seat) ?? 'Seat'}, ${viewed.label}` : viewed.label}
+      cards={pileCards.get(viewed.id) ?? NO_CARDS} zone={viewed.id.split(':').at(-1)!} pile={viewed.id} onClose={() => setViewing(null)} />,
+    overlayAnchor: viewed.id, overlayPlacement: 'pile' as const, onOverlayDismiss: () => setViewing(null),
   } : gridOpen ? {
     overlay: <PlayZoneView key={requestKey} label={explanation!.prompt} cards={gridCards} zone="pick" search
       footer={() => prompt} onClose={() => setGridShut(requestKey)} />,
     overlayAnchor: null, overlayPlacement: 'pile' as const,
-  } : viewed ? {
-    // Look only: live cards move by core's answers.
-    overlay: <PlayZoneView key={viewed.id} label={viewed.seat ? `${chipNames.get(viewed.seat) ?? 'Seat'}, ${viewed.label}` : viewed.label}
-      cards={pileCards.get(viewed.id) ?? NO_CARDS} zone={viewed.id.split(':').at(-1)!} pile={viewed.id} onClose={() => setViewing(null)} />,
-    overlayAnchor: viewed.id, overlayPlacement: 'pile' as const, onOverlayDismiss: () => setViewing(null),
   } : {};
   // The viewer's move: any decision of theirs the client does not answer.
   const yourMove = !!request && request.player === view.viewer && !passing && !forcing && askState !== 'sent';
@@ -1585,6 +1625,10 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       <PlayTable model={table} adapter={adapter} settings={settings} label="Live table" prompt={band} stackOrder={stackOrder} stackDots={beat.dots} stackTurn={view.turn.number} onStackClose={releaseStack} onStackPeek={setStackPeeks}
         selected={NONE} onSelectionChange={() => {}} drawer={drawer} highlight={effectsShown ? lit : logOpen ? logLit : null}
         focus={focus} onFocusChange={setFocus} rollNotice={rollNotice} revealNotice={revealNotice} onTableMenu={(x, y) => menuAt.current?.(x, y)} alternate={alternate}
+        stage={onStage && shelved ? { open: !shelved.hidden, onToggle: toggleStage,
+          content: <CenterStage key={identity} title={onStage.stage.title} source={stageSource}
+            card={(id) => cardAt(id)!} rows={onStage.rows} placement={shelved.placement} busy={!current || !!carried}
+            onChange={(placement) => setShelf({ ...shelved, placement })} /> } : null}
         {...overlay} />
     </div>
     {warn && <dialog ref={dialog} className={styles.warning} aria-label="Pass with mana floating?"
@@ -1628,6 +1672,8 @@ interface RowAction {
   readonly current?: boolean;
   /** The other label it shows under this decision: the button keeps the wider one's room. */
   readonly room?: string | undefined;
+  /** The seat colour of the card's owner, for a card in another seat's pile. */
+  readonly owner?: number;
   readonly onSelect: () => void;
 }
 interface RowGroup {
@@ -1669,6 +1715,8 @@ interface Row {
   readonly prompt?: string | null;
   readonly about?: string | null | undefined;
   readonly alert?: string | null;
+  /** Core's reason a pressed answer falls short, over the bar. */
+  readonly reason?: string | null;
   readonly options: readonly RowOption[];
   readonly commits: readonly RowAction[];
   readonly primary?: string | null;
@@ -1689,6 +1737,8 @@ interface Row {
   readonly aside?: number;
   /** Changes when options arrive mid-decision, so the bar measures again. */
   readonly layout?: string;
+  /** The bar's own class, such as the stage's fixed zones. */
+  readonly bar?: string | undefined;
 }
 
 const PAIR_WORDS = {
@@ -1746,15 +1796,18 @@ function pairChoose(pairing: TablePairing, asked: DecisionRequest, state: LocalS
 
 /** The table with the drafted pairs on it: an attacker points at the seat
  * it will attack, in that seat's colour; blockers and what they block carry
- * a badge naming each other. Display only; the answer is the draft. */
+ * a badge naming each other. A creature with an attack requirement carries
+ * core's words for it from the start. Display only; the answer is the draft. */
 function withPairs(model: PlayTableModel, pairing: TablePairing, asked: DecisionRequest, picks: TableDraft): PlayTableModel {
   const pairs = draftedPairs(pairing, picks);
-  if (!pairs.length) return model;
+  const required = pairing.slots.filter((slot) => slot.requirement && slot.subject.handle);
+  if (!pairs.length && !required.length) return model;
   const tones = new Map(model.opponents?.map((seat) => [seat.id, seat.tone ?? 0]));
   const seatOf = new Map<string, string>();
   model.opponents?.forEach((seat) => seat.cards.forEach((card) => seatOf.set(card.id, seat.id)));
   const extra = new Map<string, { attack?: PlayCard['attack']; marks: PlayBadge[] }>();
   const at = (id: string) => { let e = extra.get(id); if (!e) extra.set(id, e = { marks: [] }); return e; };
+  for (const slot of required) at(slot.subject.handle!).marks.push({ key: 'requirement', short: '', icon: 'attack', label: slot.requirement!, tone: 'accent' });
   const into = new Map<string, string[]>();
   for (const { slot, partner } of pairs) {
     const subject = slot.subject.handle;

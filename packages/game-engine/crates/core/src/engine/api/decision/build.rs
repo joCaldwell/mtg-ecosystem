@@ -879,9 +879,21 @@ fn target_decision(txn: &RulesTxn) -> Result<Decision<Rules>, String> {
                 Some(_) => txn.announced_x(entry)?,
                 None => None,
             };
-            program
+            let (min, max) = program
                 .target_count_bounds(eligible, announced.as_ref())
-                .ok_or("invalid X target count")?
+                .ok_or("invalid X target count")?;
+            // CR 601.2c: once announced, the number never changes.
+            match program.variable_target_count() {
+                Some(mtg_contracts::kir::VariableTargetCount::Computed { count }) => {
+                    let count = txn.announcement_amount(entry, count)?;
+                    let count =
+                        count
+                            .to_u32()
+                            .unwrap_or(if count.is_negative() { 0 } else { u32::MAX });
+                    (min, max.min(count))
+                }
+                _ => (min, max),
+            }
         } else {
             (u32::from(!spec.announcement.optional), 1)
         };

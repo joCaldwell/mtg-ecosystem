@@ -87,6 +87,25 @@ test('graveyard follows exact engine pile order and rejects missing, repeated or
   assert.throws(() => livePlayModel(omitted, metadata), /Graveyard handle/);
 });
 
+test("an opponent's piles ride its seat: candidate handles, a top core says the viewer knows, and a target's pile", () => {
+  const changed = structuredClone(resume);
+  if (changed.state.status !== 'available') assert.fail();
+  const v = changed.state.observation.view;
+  const dead = v.objects.find(o => o.zone.zone === 'hand')!;
+  Object.assign(dead, { owner: 1, controller: 1, zone: { zone: 'graveyard', owner: 1 } }); v.players[1]!.graveyard = [dead.handle];
+  const known = metadata.cards.find(c => c.faces.length === 1)!;
+  v.known_library_positions = [{ library_owner: 1, position: 1, oracle_id: known.oracle_id }, { library_owner: 0, position: 2, oracle_id: known.oracle_id }];
+  v.stack = [{ spell: null, controller: 0, cast_complete: true, targets: [{ announced: dead.handle, current: dead.handle }], handle: 'k1',
+    triggered: { handle: 't1', ability: { origin: 'rule', label: 'A trigger' } } }];
+  const table = livePlayModel(changed, metadata)!;
+  const piles = table.opponents!.find(seat => seat.id === 'seat:1')!.piles!;
+  assert.deepEqual(piles.map(p => [p.id, p.seat, p.ids ?? null, p.top ? p.top.id === dead.handle : null, Boolean(p.revealed)]), [
+    ['seat:1:library', 'seat:1', null, false, true], ['seat:1:graveyard', 'seat:1', [dead.handle], true, false], ['seat:1:exile', 'seat:1', [], null, false]]);
+  assert.equal(piles[0]!.top!.face.name, known.faces[0]!.name);
+  assert.equal(table.piles.find(p => p.id === 'library')!.top, undefined, 'only position 1 is a top');
+  assert.equal(table.stack!.cards[0]!.onStack!.targets![0]!.pile, 'seat:1:graveyard');
+});
+
 test('live model handles face-down cards, stack facts/aliases, monarch/aura, turn order and printed sources', () => {
   // Face-down card shows only core characteristics and never printed art
   const route = ownOriginImages('/api/card-images');

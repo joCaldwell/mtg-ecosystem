@@ -713,9 +713,30 @@ pub(super) fn pattern(
                 unreachable!("object recipient checked");
             };
             let to = one(to).ok_or_else(|| trigger_field("deals-damage", "to"))?;
+            let source = subject(card, &damage.what)?;
+            let combat = damage.combat == Some(true);
+            // CR 120.3, 603.2c: "a player or planeswalker" is either recipient;
+            // each damaged recipient is its own occurrence. Other `or_player`
+            // filters (battle, extra fields) keep their refusal below.
+            let mut walker = to.clone();
+            walker.or_player = None;
+            if to.or_player == Some(true)
+                && crate::operands::present_fields(&walker) == ["types"]
+                && matches!(walker.types.as_deref(), Some([kind]) if kind == "planeswalker")
+            {
+                let damage = |recipient, permanent_recipient| EventPattern::DealsDamage {
+                    source: source.clone(),
+                    combat,
+                    recipient,
+                    permanent_recipient,
+                };
+                let first = Box::new(damage(Some(PlayerExpr::EachPlayer), None));
+                let second = Box::new(damage(None, Some(lower_event_filter(&walker)?)));
+                return Ok((EventPattern::AnyOf { first, second }, None));
+            }
             Ok(EventPattern::DealsDamage {
-                source: subject(card, &damage.what)?,
-                combat: damage.combat == Some(true),
+                source,
+                combat,
                 recipient: None,
                 permanent_recipient: Some(lower_event_filter(to)?),
             })
