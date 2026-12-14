@@ -565,6 +565,21 @@ impl Task {
             }) if selected.is_empty()
                 && (node.fixed_battlefield_choice().is_some()
                     || (*minimum == 1 && *maximum == 1)
+                    // CR 608.2d, 701.17c: up to N of the cards a mill
+                    // moved, in one answer.
+                    || matches!(
+                        node,
+                        Node::Choose {
+                            domain: ChoiceDomain::Objects {
+                                set: SetExpr::LiveResult {
+                                    zone: mtg_contracts::kir::ResultZone::MillDestination,
+                                    ..
+                                },
+                                ..
+                            },
+                            ..
+                        }
+                    )
                     || (*minimum == 0
                         && *maximum == remaining.len()
                         && matches!(
