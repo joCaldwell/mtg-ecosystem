@@ -585,29 +585,6 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   const staged = Boolean(stage);
   const origin = stage?.origin ?? null;
   const stageBarRef = useRef<HTMLDivElement>(null);
-  // The stage spans the board over the battlefield, down to the bar.
-  const [stageBox, setStageBox] = useState<CSSProperties | null>(null);
-  useLayoutEffect(() => {
-    const frame = layout.current;
-    if (!staged || !frame) { setStageBox(null); return; }
-    const measure = () => {
-      const outer = frame.getBoundingClientRect();
-      const field = frame.querySelector('[data-play-field]')?.getBoundingClientRect();
-      const bar = (stageBarRef.current ?? promptRef.current)?.querySelector('section')?.getBoundingClientRect();
-      if (!field) return;
-      const floor = bar?.height ? bar.top - FIT.rowGap : field.bottom;
-      const top = field.top - outer.top, left = field.left - outer.left;
-      const pile = origin ? Array.from(frame.querySelectorAll<HTMLElement>('[data-play-pile]'))
-        .find((el) => el.dataset.playPile === origin)?.getBoundingClientRect() : undefined;
-      const next: CSSProperties = { left, width: field.width, top, height: Math.max(0, floor - field.top),
-        ...pile ? { '--game-stage-from': `${pile.left + pile.width / 2 - field.left}px ${pile.top + pile.height / 2 - field.top}px` } : {} };
-      setStageBox((prev) => prev && JSON.stringify(prev) === JSON.stringify(next) ? prev : next);
-    };
-    measure();
-    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
-    observer?.observe(frame);
-    return () => observer?.disconnect();
-  }, [staged, origin, box, model]);
   // Esc toggles the stage, wherever focus is, once everything nearer took
   // its turn (bubbling to the window): a field, an open menu, dialog or
   // viewer, the stack list, or the stage's own drag.
@@ -724,6 +701,32 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   const closeStack = stacked && !busy ? () => { release(); onStackClose?.(); root.current?.focus({ preventScroll: true }); } : null;
   const opened = drawer?.open ? drawer : null;
   const aside = Boolean(opened || shownStack);
+  // The stage spans the board over the battlefield, down to the bar, and
+  // ends short of a drawer lying over the board, so it centres on what shows.
+  const [stageBox, setStageBox] = useState<CSSProperties | null>(null);
+  useLayoutEffect(() => {
+    const frame = layout.current;
+    if (!staged || !frame) { setStageBox(null); return; }
+    const measure = () => {
+      const outer = frame.getBoundingClientRect();
+      const field = frame.querySelector('[data-play-field]')?.getBoundingClientRect();
+      const bar = (stageBarRef.current ?? promptRef.current)?.querySelector('section')?.getBoundingClientRect();
+      if (!field) return;
+      const over = asideRef.current?.getBoundingClientRect();
+      const end = over && over.left < field.right && over.right > field.left ? Math.max(field.left, over.left) : field.right;
+      const floor = bar?.height ? bar.top - FIT.rowGap : field.bottom;
+      const top = field.top - outer.top, left = field.left - outer.left;
+      const pile = origin ? Array.from(frame.querySelectorAll<HTMLElement>('[data-play-pile]'))
+        .find((el) => el.dataset.playPile === origin)?.getBoundingClientRect() : undefined;
+      const next: CSSProperties = { left, width: end - field.left, top, height: Math.max(0, floor - field.top),
+        ...pile ? { '--game-stage-from': `${pile.left + pile.width / 2 - field.left}px ${pile.top + pile.height / 2 - field.top}px` } : {} };
+      setStageBox((prev) => prev && JSON.stringify(prev) === JSON.stringify(next) ? prev : next);
+    };
+    measure();
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
+    observer?.observe(frame);
+    return () => observer?.disconnect();
+  }, [staged, origin, box, model, aside]);
   // Below 80rem the drawer lies over the board: it starts under the seat band
   // (as the CSS container rule applies it), so every seat stays in reach.
   const [bandEnd, setBandEnd] = useState(0);
