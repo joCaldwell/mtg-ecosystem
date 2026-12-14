@@ -301,6 +301,9 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     handBadge(player.hand_count),
   ];
   const designations = (player: View['players'][number]) => player.monarch ? [{ key: 'monarch', short: 'Monarch', label: 'The monarch', icon: 'monarch' as const, active: true }] : [];
+  // A seat that left the game, the viewer's own included, shrinks to a pill.
+  const out = (player: View['players'][number]) => player.status === 'left'
+    ? { out: { label: `${name(player.player)} left the game`, short: `${player.player === view.viewer ? 'You' : `Seat ${player.player + 1}`}, out` } } : {};
   const seats: PlaySeat[] = ordered.map((player, i) => {
     const rows = lanes(player.player);
     return {
@@ -311,7 +314,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
       zones: [{ ...command(`command:${seatHandle(player.player)}`, player.player), seat: seatHandle(player.player) }],
       tone: tones.get(player.player)!, active: view.active === player.player, ...(i < 5 ? { hint: String(i + 1) } : {}),
       attackers: view.combat.filter((attack) => attack.defender === player.player).length,
-      ...(player.status === 'left' ? { out: { label: `${name(player.player)} left the game`, short: `Seat ${player.player + 1}, out` } } : {}),
+      ...out(player),
     };
   });
   const named = (handle: string) => faceOf(byHandle.get(handle), printed, images).name;
@@ -424,7 +427,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
       keywords: viewer?.keywords?.map(playerKeywordBadge) ?? [],
       designations: viewer ? designations(viewer) : [], zones: [command('command', view.viewer)], damage: damage(view.viewer),
       attackers: view.combat.filter((attack) => attack.defender === view.viewer).length, active: view.active === view.viewer, hint: '0',
-      ...(viewer ? { pool: livePool(viewer, names) } : {}),
+      ...(viewer ? { pool: livePool(viewer, names), ...out(viewer) } : {}),
     },
     // Pools are public (CR 106.4): each seat's chip shows what it holds.
     opponents: seats.map((seat, i) => ({ ...seat, pool: livePool(ordered[i]!, names), piles: pilesOf(ordered[i]!, `${seat.id}:`, seat.id) })),

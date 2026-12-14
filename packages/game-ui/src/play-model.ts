@@ -231,6 +231,8 @@ export interface PlayPlayer {
   readonly active?: boolean;
   /** The seat colour, 0–5, when the viewer plays another seat's side. */
   readonly tone?: number;
+  /** Set once the viewer has left the game: their chip becomes a pill, as `PlaySeat.out`. */
+  readonly out?: PlaySeat['out'];
 }
 
 /** Another player at the table, shown in the band above the battlefield:
@@ -865,5 +867,6 @@ function playerSeat(player: PlayPlayer, cards: readonly PlayCard[]): PlaySeat {
     keywords: player.keywords ?? [], designations: player.designations, cards, attackers: player.attackers ?? 0,
     ...(player.hint ? { hint: player.hint } : {}), ...(player.tone !== undefined ? { tone: player.tone } : {}),
     ...(player.active ? { active: true } : {}), ...(player.commander ? { commander: player.commander } : {}),
+    ...(player.out ? { out: player.out } : {}),
   };
 }
