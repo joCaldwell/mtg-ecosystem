@@ -396,6 +396,8 @@ button.counters:hover .badge { border-color: rgb(255 255 255 / .6); }
 .badge[data-tone='loyalty'] { background: #e9e4d8; color: #111; border-color: #fff; }
 .badge[data-tone='accent'] { border-color: var(--game-accent); }
 .badge[data-tone='accent'] .badgeIcon { color: var(--game-accent); }
+.badge[data-seat] { border-color: var(--game-seat); }
+.badge[data-seat] .badgeShort { color: var(--game-seat); }
 .badgeBody { display: inline-flex; align-items: baseline; gap: .25rem; padding: .1875rem .5rem; }
 .badgeIcon { font-size: .875rem; flex: none; align-self: center; }
 .badgeShort { font-weight: 600; color: var(--game-soft); }

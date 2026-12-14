@@ -125,7 +125,7 @@ class Lines {
         const n = group.objects.length;
         const first = group.objects[0]!, alike = group.objects.every((o) => sameCard(o, first));
         parts = group.subject ? [...list(group.objects), n === 1 ? group.verb : group.verb.replace(/^ was /, ' were '), ...group.after]
-          : n === 1 || alike ? [`${group.verb} ${n === 1 ? '' : `${n} `}`, { object: first }, ...group.after]
+          : n === 1 || alike ? [`${group.verb} `, ...list(group.objects), ...group.after]
           : [`${group.verb} ${n}${group.after.join('')}: `, ...list(group.objects)];
         if (group.drawn) extra = { counts: { drawn: n } };
       }
@@ -335,7 +335,7 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
     const o = arrived.find((a) => a.handle === e.successor), prior = was.get(e.previous);
     if (o && prior && !source.has(o) && free.delete(prior)) source.set(o, prior);
   }
-  const copy = (o: VisibleObject, v: View) => o.zone.zone === 'stack' && !!spellEntry(v, o.handle)?.spell_copy;
+  const copy = (o: VisibleObject, v: View) => o.zone.zone === 'stack' && !!spellEntry(v, o.handle)?.copy;
   // Without a shared handle, the arrival with the fewest possible sources
   // pairs first, so a land drop beside an identical land dying keeps both.
   // A copy of a spell names its original's card but is never that card: it
@@ -350,7 +350,8 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
   const moves: Move[] = [...free].map((g) => ({ from: g, to: null, source: g.zone.zone }));
   for (const o of arrived) { const from = source.get(o) ?? null; moves.push({ from, to: o, source: from?.zone.zone ?? null }); }
 
-  const departed = departures(lines, before, events, was, now);
+  const priorStack = new Map(before.stack.flatMap((entry) => entry.handle ? [[entry.handle, entry] as const] : []));
+  const departed = departures(lines, priorStack, events, was, now);
   // A land played this turn: the active player's land count went up.
   const landDrop = (o: VisibleObject) => o.zone.zone === 'battlefield' && isType(o, 'land') && o.controller === view.active
     && view.turn.number === before.turn.number && view.turn.lands_played > before.turn.lands_played;
@@ -358,6 +359,12 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
    * that left hand, or arrived from nowhere this viewer saw, may be the play. */
   let elsewhere = (view.turn.number === before.turn.number ? view.turn.lands_played - before.turn.lands_played : 0)
     - moves.filter(({ from, to, source }) => to?.zone.zone !== 'stack' && (source === 'hand' ? isType(from!, 'land') : !from && !!to && landDrop(to))).length;
+  // A move core names says which hidden zone the card left, face down
+  // included (CR 400.1, 406.3); only the card stays hidden.
+  for (const m of moves) {
+    const e = m.to && !m.from ? events.find((e): e is Moved => e.kind === 'moved' && e.successor === m.to!.handle) : undefined;
+    if (e?.from.zone === 'hand' || e?.from.zone === 'library') m.source = e.from.zone;
+  }
   const destination = new Map<VisibleObject, ZoneName>();
   /** A card that stopped showing in a hidden zone (another player's hand)
    * with nothing seen arriving: it may not have moved at all. */
@@ -380,6 +387,7 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
       const fromDraws = Math.max(drawing, toHand.length);
       let fromLibrary = 0, drawnGone = fromDraws - toHand.length;
       for (const m of arrivals) {
+        if (m.source) { if (m.source === 'library') fromLibrary++; continue; }
         if (m.to!.zone.zone === 'hand' || m.to!.face_down) continue;
         if (fromLibrary < libraryLoss - fromDraws) { m.source = 'library'; fromLibrary++; } else if (drawnGone > 0) { m.source = 'hand'; drawnGone--; }
       }
@@ -394,7 +402,11 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
     // Another player's hand and library are counts. A spell or a land drop
     // left their hand; other arrivals left it while it shrank, else the library.
     let fromHand = 0, fromLibrary = 0;
-    for (const m of arrivals) if (m.to!.zone.zone === 'stack' || landDrop(m.to!)) { m.source = 'hand'; m.guessed = true; fromHand++; }
+    for (const m of arrivals) {
+      if (m.source === 'hand') fromHand++;
+      else if (m.source === 'library') fromLibrary++;
+      else if (m.to!.zone.zone === 'stack' || landDrop(m.to!)) { m.source = 'hand'; m.guessed = true; fromHand++; }
+    }
     let handLeft = Math.max(0, -handGain) - fromHand;
     // Once draws account for the library's loss, the rest left the hand they were drawn into.
     for (const m of arrivals) {
@@ -459,7 +471,7 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
       case 'stack': {
         const entry = spellEntry(view, to.handle);
         if (!entry) break;
-        if (entry.spell_copy) lines.add(entry.controller, ['Copied ', { object: to }]);
+        if (entry.copy) lines.add(entry.controller, ['Copied ', { object: to }]);
         else if (!entry.cast_complete) casting[to.handle] = source;
         else cast(lines, entry, to, source);
         break;
@@ -503,14 +515,15 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
 
   // A spell whose casting finished in this view.
   for (const entry of view.stack) {
-    if (!entry.spell || entry.spell_copy || !entry.cast_complete || !(entry.spell in casting)) continue;
+    if (!entry.spell || entry.copy || !entry.cast_complete || !(entry.spell in casting)) continue;
     const object = now.get(entry.spell);
     lines.at = eventAt(events, (e) => e.kind === 'pushed' && e.handle === entry.handle);
     if (object) cast(lines, entry, object, casting[entry.spell] ?? null);
     delete casting[entry.spell];
   }
-  abilities(lines, before, view, was, now, events);
+  abilities(lines, priorStack, view, was, now, events);
   counted(lines, was, now, events);
+  damaged(lines, view, was, now, events);
   chosen(lines, view, was, events);
   lines.at = undefined;
   // CR 702.26a: a permanent phasing out or in stays where it is; only its status
@@ -527,40 +540,62 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
   return casting;
 }
 
+type Pushed = Extract<VisibleTableEvent, { kind: 'pushed' }>;
 type Departed = Extract<VisibleTableEvent, { kind: 'departed' }>;
+type PreviousStack = ReadonlyMap<string, View['stack'][number]>;
+type StackIdentity = View['stack'][number] | Pushed;
 /** The index of the first of core's events that matches, if any. */
 const eventAt = (events: readonly VisibleTableEvent[], match: (e: VisibleTableEvent) => boolean) => {
   const i = events.findIndex(match);
   return i < 0 ? undefined : i;
 };
-const OUTCOME_WORDS: Record<Departed['outcome']['result'], string> = { resolved: 'resolved', countered: 'countered', fizzled: 'fizzled', removed: 'left the stack' };
-/** A line for each object the host says left the stack, its outcome in its
- * controller's colour (CR 608.2a-b, 701.6a). Returns the spells it named,
- * whose moves read no second line. */
-function departures(lines: Lines, before: View, events: readonly VisibleTableEvent[], was: ReadonlyMap<string, VisibleObject>, now: ReadonlyMap<string, VisibleObject>): Set<string> {
+const OUTCOME_WORDS: Record<Exclude<Departed['outcome']['result'], 'withdrawn'>, string> = { resolved: 'resolved', countered: 'countered', fizzled: 'fizzled', removed: 'left the stack' };
+
+/** CR 113.7a: the source can be gone by the time its ability resolves. */
+function stackName(entry: StackIdentity | undefined, was: ReadonlyMap<string, VisibleObject>, now: ReadonlyMap<string, VisibleObject>): LogPart | undefined {
+  const row = entry?.ability ?? entry?.triggered;
+  const handle = entry?.spell ?? row?.source?.current ?? row?.source?.announced;
+  const object = handle ? now.get(handle) ?? was.get(handle) : undefined;
+  if (object) return { object };
+  if (row?.oracle_id) return { oracle_id: row.oracle_id };
+  const trigger = entry?.triggered?.ability;
+  return trigger?.origin === 'emblem' || trigger?.origin === 'rule' ? trigger.label : undefined;
+}
+
+function abilityLine(lines: Lines, entry: StackIdentity, name: LogPart | undefined): void {
+  const trigger = entry.triggered?.ability;
+  if (entry.copy || entry.ability) lines.add(entry.controller, [entry.copy ? 'Copied ' : 'Activated ', name ?? 'an ability']);
+  else if (trigger?.origin === 'emblem') lines.add(entry.controller, [`Emblem triggered — ${trigger.label}`]);
+  else if (trigger?.origin === 'rule') lines.add(entry.controller, [`Triggered — ${trigger.label}`]);
+  else if (trigger) lines.add(entry.controller, [name ?? 'An ability', ' triggered']);
+}
+
+/** CR 608.2a–b, 701.6a. A push and its departure can both fall between
+ * views. A withdrawal never completed announcement (CR 734.1). */
+function departures(lines: Lines, prior: PreviousStack, events: readonly VisibleTableEvent[], was: ReadonlyMap<string, VisibleObject>, now: ReadonlyMap<string, VisibleObject>): Set<string> {
   const named = new Set<string>();
-  const name = (stackHandle: string): LogPart => {
-    const entry = before.stack.find((s) => s.handle === stackHandle);
-    const source = entry?.ability?.source ?? entry?.triggered?.source;
-    const handle = entry?.spell ?? source?.current ?? source?.announced;
-    const object = handle ? was.get(handle) ?? now.get(handle) : undefined;
-    const oracle_id = entry?.ability?.oracle_id ?? entry?.triggered?.oracle_id;
-    const origin = entry?.triggered?.ability.origin;
-    return object ? { object } : oracle_id ? { oracle_id } : origin === 'emblem' || origin === 'rule' ? entry!.triggered!.ability.label : 'An ability';
-  };
+  const pushes = new Map<string, { entry: Pushed; at: number }>();
   for (const [i, e] of events.entries()) {
-    if (e.kind !== 'departed') continue;
-    // An outcome reads where core sent it: after what its resolution did.
-    lines.at = i;
-    const entry = before.stack.find((s) => s.handle === e.handle);
-    // A cast or activation backed out before it finished was never logged.
-    if (!entry?.cast_complete) continue;
+    if (e.kind === 'pushed') pushes.set(e.handle, { entry: e, at: i });
+    if (e.kind !== 'departed' || e.outcome.result === 'withdrawn') continue;
+    const previous = prior.get(e.handle);
+    const push = pushes.get(e.handle);
+    const entry = previous ?? push?.entry;
+    if (!entry || (entry.spell && !previous?.cast_complete)) continue;
+    const name = stackName(entry, was, now);
     if (entry.spell) named.add(entry.spell);
+    else if (!previous?.cast_complete) {
+      // An incomplete row in the previous view was already pushed there.
+      lines.at = push?.at ?? -1;
+      abilityLine(lines, entry, name);
+    }
+    lines.at = i;
     const word = { word: OUTCOME_WORDS[e.outcome.result], player: entry.controller };
     const to = e.outcome.result === 'removed' && e.destination ? [` for ${ZONE_WORDS[e.destination.zone]}`] : [];
-    const by = e.outcome.result === 'countered' ? [' by ', name(e.outcome.by)] : [];
-    const lights = [e.successor, ...entry.targets.map((t) => t.current)].flatMap((h) => (h && now.has(h) ? [h] : []));
-    lines.add(entry.controller, [name(e.handle), ' ', word, ...by, ...to], lights.length ? { lights } : {});
+    const by = e.outcome.result === 'countered'
+      ? [' by ', stackName(prior.get(e.outcome.by) ?? pushes.get(e.outcome.by)?.entry, was, now) ?? 'An ability'] : [];
+    const lights = [e.successor, ...(previous?.targets ?? []).map((t) => t.current)].flatMap((h) => (h && now.has(h) ? [h] : []));
+    lines.add(entry.controller, [name ?? 'An ability', ' ', word, ...by, ...to], lights.length ? { lights } : {});
   }
   lines.at = undefined;
   return named;
@@ -573,25 +608,11 @@ function cast(lines: Lines, entry: View['stack'][number], object: VisibleObject,
 }
 
 /** Activated and triggered abilities once they are on the stack (CR 602.2, 603.3). */
-function abilities(lines: Lines, before: View, view: View, was: ReadonlyMap<string, VisibleObject>, now: ReadonlyMap<string, VisibleObject>, events: readonly VisibleTableEvent[]): void {
-  const prior = new Map(before.stack.flatMap((entry) => entry.handle ? [[entry.handle, entry] as const] : []));
-  const source = (handle: string | null | undefined) => (handle ? now.get(handle) ?? was.get(handle) : undefined);
+function abilities(lines: Lines, prior: PreviousStack, view: View, was: ReadonlyMap<string, VisibleObject>, now: ReadonlyMap<string, VisibleObject>, events: readonly VisibleTableEvent[]): void {
   for (const entry of view.stack) {
     if (!entry.handle || entry.spell || !entry.cast_complete || prior.get(entry.handle)?.cast_complete) continue;
     lines.at = eventAt(events, (e) => e.kind === 'pushed' && e.handle === entry.handle);
-    // A source that has left (a delayed trigger's, say) is named by its
-    // printed card.
-    if (entry.ability) {
-      const object = source(entry.ability.source.current ?? entry.ability.source.announced);
-      const oracle_id = entry.ability.oracle_id;
-      lines.add(entry.controller, object ? ['Activated ', { object }] : oracle_id ? ['Activated ', { oracle_id }] : ['Activated an ability']);
-    } else if (entry.triggered?.ability.origin === 'emblem') {
-      lines.add(entry.controller, [`Emblem triggered — ${entry.triggered.ability.label}`]);
-    } else if (entry.triggered && entry.triggered.ability.origin !== 'rule') {
-      const object = source(entry.triggered.source?.current ?? entry.triggered.source?.announced);
-      const oracle_id = entry.triggered.oracle_id;
-      lines.add(entry.controller, object ? [{ object }, ' triggered'] : oracle_id ? [{ oracle_id }, ' triggered'] : ['An ability triggered']);
-    }
+    abilityLine(lines, entry, stackName(entry, was, now));
   }
 }
 
@@ -604,6 +625,21 @@ function counted(lines: Lines, was: ReadonlyMap<string, VisibleObject>, now: Rea
     if (!object || !delta) continue;
     lines.at = i;
     lines.add(object.controller, [{ object }, ` ${delta > 0 ? 'got' : 'lost'} ${plural(Math.abs(delta), `${counterName(e.counter)} counter`)}`]);
+  }
+}
+
+/** Each hit of damage dealt (CR 120.4b), at its event: before the life it costs. */
+function damaged(lines: Lines, view: View, was: ReadonlyMap<string, VisibleObject>, now: ReadonlyMap<string, VisibleObject>, events: readonly VisibleTableEvent[]): void {
+  const object = (h: string) => now.get(h) ?? was.get(h);
+  for (const [i, e] of events.entries()) {
+    if (e.kind !== 'damage_dealt') continue;
+    const r = e.recipient, hit = r.entity === 'object' ? object(r.object) : undefined;
+    const to: LogPart | undefined = r.entity === 'player' ? seatWords(view, r.player) : hit && { object: hit };
+    if (!to) continue;
+    const source = e.source ? object(e.source) : undefined;
+    const by: LogPart[] = source ? [{ object: source }, ' dealt'] : e.oracle_id ? [{ oracle_id: e.oracle_id }, ' dealt'] : ['Dealt'];
+    lines.at = i;
+    lines.add(e.controller, [...by, ` ${amount(e.amount)} ${e.combat ? 'combat ' : ''}damage to `, to]);
   }
 }
 

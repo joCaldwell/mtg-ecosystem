@@ -5,19 +5,19 @@ use mtg_witness::{check, exec, record, setup};
 const TRAGIC: &str = record!("8a29bd35-33ef-4317-9fe5-8aaff5d7d64d");
 const ARCHFIEND: &str = record!("af247e2f-b271-4f5b-ab98-4579d2c17c21");
 
-/// Tragic Arrogance (ruling 2015-06-22): you choose for each player. The
-/// artifact creature alone fills P1's artifact slot, so it is kept without a
-/// question and may fill the creature slot too; the other creature dies and
-/// the land stays.
+/// Tragic Arrogance (ruling 2015-06-22): the Myr fills both the forced
+/// artifact slot and the chosen creature slot, but is kept only once.
 #[test]
 fn tragic_arrogance_keeps_one_permanent_for_two_types() {
     let mut g = setup(
         &[TRAGIC],
-        "any; 0H Tragic Arrogance; 0B Plains*5; 1B Darksteel Myr; 1B Grizzly Bears; 1B Forest",
+        "any; 0H Tragic Arrogance; 0B Plains*5; 1B Darksteel Myr; 1B Grizzly Bears; 1B Forest; 3B Grizzly Bears*2",
     );
     exec(&mut g, "play 0 pay=1,2,3,4,5 prio; pass 4; req");
     check(&g, "prompt 0=Keep a creature for Seat 2; choosing 1=0,1,1");
-    exec(&mut g, "concede 2; chk offer_objs=6,7; pickc 6; settle");
+    exec(&mut g, "concede 2; chk offer_objs=6,7; pickc 6; req");
+    check(&g, "choosing 1=0,3,1");
+    exec(&mut g, "pickc 9; settle; chk zone 10=G3");
     check(&g, "zone 6=B; zone 7=G1; zone 8=B; choosing 1=-");
 }
 

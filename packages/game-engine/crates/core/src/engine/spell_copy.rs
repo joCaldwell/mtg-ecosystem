@@ -743,6 +743,37 @@ fn validate_copy_choice(
     }
     Ok(())
 }
+/// CR 707.10: what a copy-target choice copies, read from the copy plan
+/// rather than the live original, which may have left the stack.
+pub(super) enum CopiedSpell<'a> {
+    Spell {
+        definition: &'a Definition,
+        face_down: bool,
+    },
+    AbilitySource(ObjectId),
+}
+/// The spell, or the ability's source, a copy-target choice copies; none
+/// for a retarget.
+pub(super) fn copied_spell<'txn>(
+    txn: &'txn RulesTxn,
+    frame: &Resolving,
+    choice: &ResolutionChoice,
+) -> Option<CopiedSpell<'txn>> {
+    let ResolutionChoice::CopyTargets { .. } = choice else {
+        return None;
+    };
+    match txn.copy_plan(frame).ok()??.copied {
+        Copied::Spell {
+            definition,
+            face_down,
+            ..
+        } => Some(CopiedSpell::Spell {
+            definition,
+            face_down,
+        }),
+        Copied::Ability { entry, .. } => entry.source_id().ok().map(CopiedSpell::AbilitySource),
+    }
+}
 /// CR 115.7, 707.10. Use the same frozen tuple and cursor as the pending offer.
 /// An unconstrained copy asks for one occurrence at a time.
 pub(super) fn original_targets(

@@ -14,6 +14,7 @@ pub(in crate::engine) enum Exit {
     Countered(StackId),
     Fizzled,
     Removed,
+    Withdrawn,
 }
 
 pub(in crate::engine) enum Beat {
@@ -24,6 +25,7 @@ pub(in crate::engine) enum Beat {
     Move(Zone, Zone, ObjectId, ObjectId, Option<ZoneRedirect>),
     Token(PlayerId, ObjectId),
     Counters(CounterChange),
+    Damage(Box<ActualDamage>, DamageKind),
     Draw(PlayerId),
     Life(LifeChange),
     Reveal(Reveal),
@@ -117,68 +119,81 @@ impl TableEvents {
                 .iter()
                 .find(|s| s.kind.is_spell() && s.source == Some(object))
         };
-        for actual in actuals.iter().flatten() {
-            if let Some(Facet::Draw {
-                player,
-                status: DrawStatus::Completed,
-            }) = actual.facet(FacetKind::Draw)
-            {
-                self.pending.push(Beat::Draw(*player));
-                continue;
+        for occurrence in actuals {
+            // CR 120.4b-c: damage is dealt before it is processed into its
+            // results (counters, life loss, lifelink) in the same occurrence.
+            for actual in occurrence {
+                if let Some(Facet::Damage { hit, kind, .. }) = actual.facet(FacetKind::Damage) {
+                    self.pending.push(Beat::Damage(hit.clone(), *kind));
+                }
             }
-            for facet in &actual.facets {
-                let beat = match facet {
-                    Facet::LeftGame {
-                        from: Zone::Stack,
-                        object,
-                        ..
-                    } => {
-                        let Some(entry) = spell(*object) else {
-                            continue;
-                        };
-                        Beat::Depart(entry.id, Exit::Removed, None, None)
-                    }
-                    Facet::Moved { change: m, .. } if m.from == Zone::Stack => {
-                        let Some(entry) = spell(m.previous) else {
-                            continue;
-                        };
-                        let outcome = match cause {
-                            BatchCause::SpellCompletion { resolved: true, .. } => Exit::Resolved,
-                            // CR 608.2b. A failed intervening condition applies only to abilities.
-                            BatchCause::SpellCompletion {
-                                resolved: false, ..
-                            } => Exit::Fizzled,
-                            BatchCause::Instruction { stack_id, .. } if *stack_id == entry.id => {
-                                Exit::Resolved
-                            }
-                            _ => Exit::Removed,
-                        };
-                        Beat::Depart(entry.id, outcome, Some(m.destination), Some(m.successor))
-                    }
-                    // A cast from a hand or library links through its Pushed alone. One
-                    // from a public zone (CR 400.2), face-down exile included, also
-                    // publishes its move so every seat links the exiled card to the spell.
-                    Facet::Moved { change: m, .. }
-                        if m.destination != Zone::Stack
-                            || !matches!(m.from, Zone::Hand { .. } | Zone::Library { .. }) =>
-                    {
-                        Beat::Move(
-                            m.from,
-                            m.destination,
-                            m.previous,
-                            m.successor,
-                            m.redirect.clone(),
-                        )
-                    }
-                    Facet::Created { creator, .. } => {
-                        let Some(id) = actual.entrant() else { continue };
-                        Beat::Token(*creator, id)
-                    }
-                    Facet::Counters(c) if c.previous != c.current => Beat::Counters(c.clone()),
-                    Facet::Life(l) if l.previous != l.current => Beat::Life(l.clone()),
-                    _ => continue,
-                };
-                self.pending.push(beat);
+            for actual in occurrence {
+                if let Some(Facet::Draw {
+                    player,
+                    status: DrawStatus::Completed,
+                }) = actual.facet(FacetKind::Draw)
+                {
+                    self.pending.push(Beat::Draw(*player));
+                    continue;
+                }
+                for facet in &actual.facets {
+                    let beat = match facet {
+                        Facet::LeftGame {
+                            from: Zone::Stack,
+                            object,
+                            ..
+                        } => {
+                            let Some(entry) = spell(*object) else {
+                                continue;
+                            };
+                            Beat::Depart(entry.id, Exit::Removed, None, None)
+                        }
+                        Facet::Moved { change: m, .. } if m.from == Zone::Stack => {
+                            let Some(entry) = spell(m.previous) else {
+                                continue;
+                            };
+                            let outcome = match cause {
+                                BatchCause::SpellCompletion { resolved: true, .. } => {
+                                    Exit::Resolved
+                                }
+                                // CR 608.2b. A failed intervening condition applies only to abilities.
+                                BatchCause::SpellCompletion {
+                                    resolved: false, ..
+                                } => Exit::Fizzled,
+                                BatchCause::Instruction { stack_id, .. }
+                                    if *stack_id == entry.id =>
+                                {
+                                    Exit::Resolved
+                                }
+                                _ => Exit::Removed,
+                            };
+                            Beat::Depart(entry.id, outcome, Some(m.destination), Some(m.successor))
+                        }
+                        // A cast from a hand or library links through its Pushed alone. One
+                        // from a public zone (CR 400.2), face-down exile included, also
+                        // publishes its move so every seat links the exiled card to the spell.
+                        Facet::Moved { change: m, .. }
+                            if m.destination != Zone::Stack
+                                || !matches!(m.from, Zone::Hand { .. } | Zone::Library { .. }) =>
+                        {
+                            Beat::Move(
+                                m.from,
+                                m.destination,
+                                m.previous,
+                                m.successor,
+                                m.redirect.clone(),
+                            )
+                        }
+                        Facet::Created { creator, .. } => {
+                            let Some(id) = actual.entrant() else { continue };
+                            Beat::Token(*creator, id)
+                        }
+                        Facet::Counters(c) if c.previous != c.current => Beat::Counters(c.clone()),
+                        Facet::Life(l) if l.previous != l.current => Beat::Life(l.clone()),
+                        _ => continue,
+                    };
+                    self.pending.push(beat);
+                }
             }
         }
     }
@@ -262,9 +277,20 @@ impl Beat {
         let hidden = |zone| matches!(zone, Zone::Library { .. });
         Some(match *self {
             Self::PrivateOrder(_) => return None,
-            Self::Push(id) => Event::Pushed {
-                handle: after.stack_handle_for(seat, id).ok()?,
-            },
+            Self::Push(id) => {
+                let handle = after.stack_handle_for(seat, id).ok()?;
+                let entry = after.entry(id).ok()?;
+                let (spell, ability, triggered, copy) =
+                    super::visibility::stack_identity(after, seat, entry).ok()?;
+                Event::Pushed {
+                    handle,
+                    controller: entry.controller,
+                    spell,
+                    ability: ability.map(Box::new),
+                    triggered: triggered.map(Box::new),
+                    copy,
+                }
+            }
             Self::Resolving(id, ref passed) => Event::Resolving {
                 handle: stack(id)?,
                 passed: passed.clone(),
@@ -276,6 +302,7 @@ impl Beat {
                     Exit::Countered(by) => VisibleStackOutcome::Countered { by: stack(*by)? },
                     Exit::Fizzled => VisibleStackOutcome::Fizzled,
                     Exit::Removed => VisibleStackOutcome::Removed,
+                    Exit::Withdrawn => VisibleStackOutcome::Withdrawn,
                 },
                 destination,
                 successor: next
@@ -318,6 +345,37 @@ impl Beat {
                 previous: c.previous.clone(),
                 current: c.current.clone(),
             },
+            // CR 120.4b, 400.2: a source is named only from a public zone, by
+            // the handle the seat has now or had before. Its card is read from
+            // the state that gave the handle, never for a face-down one (708.2).
+            Self::Damage(ref hit, kind) => {
+                let id = hit.source.object;
+                let public = !matches!(hit.source.zone, Zone::Hand { .. } | Zone::Library { .. });
+                let named = public
+                    .then(|| {
+                        new(id)
+                            .map(|h| (h, after))
+                            .or_else(|| old(id).map(|h| (h, before)))
+                    })
+                    .flatten();
+                let oracle_id = named.as_ref().and_then(|(_, txn)| {
+                    let oracle = txn.visible_ability_oracle_id(id).ok()?;
+                    (!oracle.is_empty()).then(|| oracle.to_owned())
+                });
+                Event::DamageDealt {
+                    source: named.map(|(handle, _)| handle),
+                    oracle_id,
+                    controller: hit.controller,
+                    recipient: match hit.recipient {
+                        DamageRecipient::Player { player } => PlayerTargetEntity::Player { player },
+                        DamageRecipient::Permanent { object } => PlayerTargetEntity::Object {
+                            object: new(object).or_else(|| old(object))?,
+                        },
+                    },
+                    amount: hit.amount.clone(),
+                    combat: kind == DamageKind::Combat,
+                }
+            }
             Self::Draw(player) => Event::Drawn {
                 player,
                 count: 1.into(),

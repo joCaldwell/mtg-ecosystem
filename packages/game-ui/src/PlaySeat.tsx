@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import { usePlay } from './play-context.ts';
 import { useDrop } from './play-drop.tsx';
-import { amountIsZero, candidateCount, pileCandidates, readOnlyAdapter, type PlayMenuItem, type PlaySeat } from './play-model.ts';
+import { amountIsZero, candidateCount, commanderShort, pileCandidates, readOnlyAdapter, type PlayMenuItem, type PlaySeat } from './play-model.ts';
 import { PlayBadgeView } from './PlayCard.tsx';
 import { PlayCounterPanel } from './PlayCounters.tsx';
 import { FIT, seatForm } from './play-fit.ts';
@@ -60,6 +60,44 @@ export function PlaySeatView({ seat, width, cells, rowStart, peeking = false, li
   const [panel, setPanel] = useState<HTMLElement | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; element: HTMLElement } | null>(null);
   const opened = useRef<HTMLButtonElement>(null);
+  // The commander's full name shows while it fits the name's room (the free
+  // space after it included), else its short name, else none (the title
+  // keeps it whole): never an ellipsis. Another seat's room reserves the
+  // Acting tag, so the choice holds as the table waits on one seat, then the next.
+  const nameRef = useRef<HTMLElement>(null);
+  const [brief, setBrief] = useState<0 | 1 | 2>(0);
+  const [, remeasure] = useState(0);
+  const fitted = !!seat.commander && !seat.out;
+  useEffect(() => {
+    const top = nameRef.current?.parentElement;
+    if (!top || !fitted) return;
+    const observer = new ResizeObserver(() => remeasure((n) => n + 1));
+    observer.observe(top);
+    void document.fonts?.ready.then(() => remeasure((n) => n + 1));
+    return () => observer.disconnect();
+  }, [fitted]);
+  useLayoutEffect(() => {
+    const name = nameRef.current, mark = name?.querySelector<HTMLElement>('[data-play-commander]');
+    if (!name || !mark || getComputedStyle(mark).display === 'none') return;
+    const full = seat.commander ?? '', tiers = [full, commanderShort(full)];
+    const range = document.createRange();
+    range.selectNodeContents(name);
+    // Probes in the name's own styles measure what is not shown.
+    const span = (className: string, text: string) => {
+      const probe = document.createElement('span');
+      probe.className = className;
+      probe.textContent = text;
+      name.append(probe);
+      const taken = probe.getBoundingClientRect().width + (parseFloat(getComputedStyle(probe).marginInlineStart) || 0);
+      probe.remove();
+      return taken;
+    };
+    const rest = range.getBoundingClientRect().width - span(styles.commander!, mark.textContent ?? '') + (seat.acting || self ? 0 : span(styles.acting!, 'Acting'));
+    const room = name.getBoundingClientRect().width + (parseFloat(getComputedStyle(name).marginInlineEnd) || 0);
+    const fits = tiers.findIndex((text) => rest + span(styles.commander!, text) <= room + .5);
+    const next = (fits < 0 ? 2 : fits) as 0 | 1 | 2;
+    if (next !== brief) setBrief(next);
+  });
   // A compact cell drops its life steps (the total still edits on click).
   const form = seatForm(cells, width);
   const tone = { '--game-seat': `var(--game-seat-${self ? seat.tone ?? 0 : seat.tone ?? 1})`, ...(width ? { inlineSize: `${width}px`, flex: 'none' } : {}) } as CSSProperties;
@@ -127,8 +165,8 @@ export function PlaySeatView({ seat, width, cells, rowStart, peeking = false, li
     onBlur={(e) => { if (!e.currentTarget.matches(':hover')) hover(null, null); }} onClick={(e) => peek(e.currentTarget)}>
     <PlayIcon name="eye" /><span>{revealed.length}<span className={styles.revealedOf}>/{held}</span></span>
   </button>;
-  // The commander follows the name, quieter; the line ellipsizes as one.
-  const named = <>{seat.name}{seat.acting && <span className={styles.acting}>Acting</span>}{seat.commander && <span className={styles.commander} data-play-commander="">{seat.commander}</span>}</>;
+  // The commander follows the name, quieter: whole, short or none (see brief).
+  const named = <>{seat.name}{seat.acting && <span className={styles.acting}>Acting</span>}{seat.commander && <span className={styles.commander} data-play-commander="">{[seat.commander, commanderShort(seat.commander), ''][brief]}</span>}</>;
   return <section ref={drop.ref} className={styles.seat} style={tone} aria-label={seat.name} data-play-seat={seat.id} data-play-keep=""
     data-lit={lit || undefined} data-attacked={attackers > 0 || undefined} data-show={onShow ? '' : undefined}
     data-shown={showing || undefined} data-self={self || undefined} data-candidate={candidate ? '' : undefined} data-choices={choices > 0 || undefined} data-acting={seat.acting || undefined} data-tight={tight || undefined} data-form={form} data-break={rowStart || undefined} aria-current={seat.active || undefined} {...drop.state} {...drop.handlers}
@@ -161,11 +199,11 @@ export function PlaySeatView({ seat, width, cells, rowStart, peeking = false, li
     {step(1)}
     <div className={styles.id} data-keywords={keywords.length ? '' : undefined}>
       <div className={styles.top}>
-        {onShow ? <button type="button" className={styles.name} aria-pressed={showing}
+        {onShow ? <button ref={nameRef as RefObject<HTMLButtonElement>} type="button" className={styles.name} aria-pressed={showing}
           aria-label={self ? `Show your board` : `Show ${seat.name}'s board`}
           title={[whole, seat.hint ? `Show board (${seat.hint})` : 'Show board'].filter(Boolean).join('\n')}
           onClick={onShow}>{named}</button>
-          : <span className={styles.name} title={whole}>{named}</span>}
+          : <span ref={nameRef} className={styles.name} title={whole}>{named}</span>}
         {attackers > 0 && <span className={styles.hidden}>{attackers} attacking</span>}
         {candidate && <button type="button" className={styles.choose} title={candidate.label} aria-pressed={candidate.picked ?? false}
           aria-label={`${candidate.label}: ${seat.name}`} onClick={() => host.choose?.(seat.id)}>{candidate.short ?? candidate.label}</button>}

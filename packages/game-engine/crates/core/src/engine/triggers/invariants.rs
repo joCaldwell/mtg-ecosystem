@@ -2383,7 +2383,7 @@ fn reject_trigger_placement(
         use publish::table_events::{Beat, Exit};
         events
             .pending
-            .push(Beat::Depart(stack_id, Exit::Removed, None, None));
+            .push(Beat::Depart(stack_id, Exit::Withdrawn, None, None));
     }
     txn.rules_mut().stack.pop();
     if let Some(cast) = frozen_cast {

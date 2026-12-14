@@ -1285,6 +1285,26 @@ fn nested_continuous_kind(
                     colors: colors.clone(),
                 }
             }
+            // CR 608.2d, 105.4: the colour the enclosing choice named, saved
+            // as its protection keyword.
+            Change::ColorProtection {
+                colors: ColorsValue::Chosen { var },
+            } => {
+                let Some(Binding::Value(ChosenValue::Colors { colors })) = task.bindings.get(var)
+                else {
+                    return Err("missing chosen colors".into());
+                };
+                ResolvedChange::AddKeywords {
+                    keywords: colors
+                        .iter()
+                        .map(|c| {
+                            mtg_contracts::fixed_color_protection::keyword_for_color(*c)
+                                .copied()
+                                .ok_or("protection colour")
+                        })
+                        .collect::<Result<_, _>>()?,
+                }
+            }
             Change::GrantAbility { .. } => ResolvedChange::GrantAbility {
                 step: txn.grant_step(txn.kernel_root()?.stack_id, |step| step == verb)?,
             },

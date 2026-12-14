@@ -818,6 +818,9 @@ struct Walk<'a, 'e> {
 
 struct StepProducer {
     battlefield_producer: bool,
+    /// CR 608.2f, 611.2c: a mass return a continuous effect may read
+    /// ([`signatures::mass_return`]).
+    mass_return: bool,
     /// Numeric control results have no verb or object projection.
     signature: Option<&'static VerbSignature>,
     result_zone: Option<ResultZone>,
@@ -841,6 +844,7 @@ impl StepProducer {
         if node.projects_number() {
             return Some(Self {
                 battlefield_producer: false,
+                mass_return: false,
                 signature: None,
                 result_zone: None,
                 miller: None,
@@ -858,6 +862,7 @@ impl StepProducer {
         } = verb_desc(verb).step(verb);
         Some(Self {
             battlefield_producer: battlefield_producer(verb, earlier),
+            mass_return: signatures::mass_return(verb),
             signature: Some(signature),
             result_zone,
             miller: match verb {
@@ -1175,6 +1180,16 @@ impl<'a, 'e> Walk<'a, 'e> {
     /// successor. Recursion into other sets and amounts uses the ordinary
     /// reference walk. Creation grants must capture the whole fresh batch.
     fn battlefield_recipient(&mut self, what: &SetExpr) -> Result<(), KirError> {
+        self.live_recipient(what, false)
+    }
+
+    /// A continuous effect's recipients, which may also be a mass
+    /// return's successors, fixed when the effect begins (CR 611.2c).
+    fn continuous_recipient(&mut self, what: &SetExpr) -> Result<(), KirError> {
+        self.live_recipient(what, true)
+    }
+
+    fn live_recipient(&mut self, what: &SetExpr, continuous: bool) -> Result<(), KirError> {
         let SetExpr::LiveResult {
             step,
             zone: ResultZone::Battlefield,
@@ -1189,7 +1204,7 @@ impl<'a, 'e> Walk<'a, 'e> {
         let producer = self.step_projection(*step, StepRole::Objects)?;
         if !filter.0.is_empty()
             || producer.result_zone != Some(ResultZone::Battlefield)
-            || !producer.battlefield_producer
+            || !(producer.battlefield_producer || continuous && producer.mass_return)
             || (producer
                 .signature
                 .is_some_and(|s| s.verb == EvaluatedVerb::CreateTokens)
@@ -2506,7 +2521,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             Amount::PlayerCounters { player, .. } if player.is_you() || member(player) => Ok(()),
             // CR 208.1, 608.2h: the source's stat, read from its current
             // information or, once it has left, the last-known facts its
-            // stack entry saved; a negative value reads as zero (CR 107.1b).
+            // stack entry saved; the consumer clamps a negative (CR 107.1b).
             Amount::StatOf {
                 object: Ref::Source,
                 ..
@@ -4416,7 +4431,20 @@ impl<'a, 'e> Walk<'a, 'e> {
                             what: SetExpr::Captured {},
                             to: Destination::OwnerHand,
                         }) => public_successor,
-                        _ if public_successor => false,
+                        // CR 110.2a, 400.7e: the captured card enters
+                        // under the trigger's controller or its owner.
+                        Node::Do(Verb::Move {
+                            what: SetExpr::Captured {},
+                            to:
+                                Destination::Battlefield {
+                                    face_down: false,
+                                    controller,
+                                    tapped: false,
+                                    counters,
+                                    attacking: None,
+                                },
+                        }) if counters.is_empty() && controller.is_you() => public_successor,
+                        _ if public_successor => child.returns_captured_members(),
                         Node::Do(Verb::Sacrifice {
                             player: PlayerExpr::EachPlayer,
                             count: None,
@@ -5471,7 +5499,8 @@ fn event_supplies(event: &TriggerCondition, role: EventPlayerRole) -> bool {
 fn saves_chosen_colors(verb: &Verb, var: u32) -> bool {
     matches!(verb, Verb::Continuous { changes, .. } if changes.iter().any(|change| matches!(
         change,
-        Change::Colors { colors: ColorsValue::Chosen { var: read }, .. } if *read == var
+        Change::Colors { colors: ColorsValue::Chosen { var: read }, .. }
+        | Change::ColorProtection { colors: ColorsValue::Chosen { var: read } } if *read == var
     )))
 }
 
@@ -5486,7 +5515,9 @@ fn locks_its_reads(verb: &Verb) -> bool {
         Change::SetPowerToughness { power, toughness } => {
             power.iter().chain(toughness).all(fixed)
         }
-        Change::Colors { colors, .. } => matches!(colors, ColorsValue::Listed { .. }),
+        Change::Colors { colors, .. } | Change::ColorProtection { colors } => {
+            matches!(colors, ColorsValue::Listed { .. })
+        }
         Change::AddKeywords { .. }
         | Change::RemoveKeywords { .. }
         | Change::ForbidKeywords { .. }

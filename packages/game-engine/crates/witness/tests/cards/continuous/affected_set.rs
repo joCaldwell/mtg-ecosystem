@@ -5,6 +5,7 @@ use mtg_witness::{check, exec, record as r7, setup};
 const RALLYING_ROAR: &str = r7!("40ee79dd-cf53-415c-8e3c-d1a125a735db");
 const SYNCHRONIZED_STRIKE: &str = r7!("59d9070c-dc60-420e-aa0e-32cfb97dfe88");
 const BROADCAST_TAKEOVER: &str = r7!("e0d221da-16cd-4399-830f-eecc9a0912eb");
+const WAKE_THE_PAST: &str = r7!("34143cfa-aa48-481c-af42-1240af174b80");
 
 #[test]
 fn continuous_affected_sets_partial_targets_and_sibling_provenance() {
@@ -16,6 +17,16 @@ fn continuous_affected_sets_partial_targets_and_sibling_provenance() {
     exec(
         &mut g,
         "atk 1->1; req; chk tap 1=y; play 0 pay=4..=6; chk tap 1=n; chk tap 2=n; chk pt 1=3/3; chk pt 2=3/3; chk pt 3=2/2",
+    );
+
+    // Wake the Past: "they" are the artifacts the mass return put onto the battlefield; Bears stays.
+    let mut g = setup(
+        &[WAKE_THE_PAST],
+        "0H Wake the Past; 0G Darksteel Myr; 0G Sol Ring; 0G Grizzly Bears; 0B Plains*6; 0B Mountain; libs Forest*6",
+    );
+    exec(
+        &mut g,
+        "to_main 0; play 0 pay=4..=10 check; chk zone 1=B; chk zone 2=B; chk zone 3=G0; chk has_kw 1=Haste; chk has_kw 2=Haste",
     );
 
     // Synchronized Strike: bouncing one target in response still untaps & pumps the remaining legal target.

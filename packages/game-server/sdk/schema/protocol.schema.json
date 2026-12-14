@@ -1310,7 +1310,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "A characteristic of one object, using last known information if it\nhas left (CR 608.2h).",
+            "description": "A characteristic of one object, using last known information if it\nhas left (CR 608.2h). The read keeps its sign; the consuming effect\nuses zero for a negative result unless it sets a power or toughness\nor compares (CR 107.1b).",
             "properties": {
               "amount": {
                 "const": "stat_of",
@@ -1332,7 +1332,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 107.1b: a power or toughness of one object read with its sign,\nwhere a rule keeps a negative value (\"double its power\", CR\n701.10b-c). Every other read of a stat as an amount is a\n[`Self::StatOf`], which reads a negative value as zero.",
+            "description": "CR 107.1b: a power or toughness of one object read with its sign,\nwhere a rule keeps a negative value (\"double its power\", CR\n701.10b-c). Every other read of a stat as an amount is a\n[`Self::StatOf`].",
             "properties": {
               "amount": {
                 "const": "signed_stat_of",
@@ -3925,7 +3925,6 @@
           "protection_from_black",
           "protection_from_red",
           "protection_from_green",
-          "protection_from_each_color",
           "protection_from_everything",
           "intimidate",
           "shadow",
@@ -6069,7 +6068,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "A characteristic of one object, using last known information if it\nhas left (CR 608.2h).",
+            "description": "A characteristic of one object, using last known information if it\nhas left (CR 608.2h). The read keeps its sign; the consuming effect\nuses zero for a negative result unless it sets a power or toughness\nor compares (CR 107.1b).",
             "properties": {
               "amount": {
                 "const": "stat_of",
@@ -6091,7 +6090,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 107.1b: a power or toughness of one object read with its sign,\nwhere a rule keeps a negative value (\"double its power\", CR\n701.10b-c). Every other read of a stat as an amount is a\n[`Self::StatOf`], which reads a negative value as zero.",
+            "description": "CR 107.1b: a power or toughness of one object read with its sign,\nwhere a rule keeps a negative value (\"double its power\", CR\n701.10b-c). Every other read of a stat as an amount is a\n[`Self::StatOf`].",
             "properties": {
               "amount": {
                 "const": "signed_stat_of",
@@ -8002,7 +8001,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "Layer 6.",
+            "description": "Layer 6. Never a fixed-colour protection keyword: those are\n[`Change::ColorProtection`].",
             "properties": {
               "change": {
                 "const": "add_keywords",
@@ -8018,6 +8017,24 @@
             "required": [
               "change",
               "keywords"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Layer 6 (CR 702.16a, 702.16g): protection from each of `colors`, one\nseparate quality per colour. A chosen colour is named as the effect\nis applied and saved with it (CR 608.2d, 105.4).",
+            "properties": {
+              "change": {
+                "const": "color_protection",
+                "type": "string"
+              },
+              "colors": {
+                "$ref": "#/definitions/ColorsValue"
+              }
+            },
+            "required": [
+              "change",
+              "colors"
             ],
             "type": "object"
           },
@@ -13540,7 +13557,6 @@
           "protection_from_black",
           "protection_from_red",
           "protection_from_green",
-          "protection_from_each_color",
           "protection_from_everything",
           "intimidate",
           "shadow",
@@ -20460,7 +20476,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "A characteristic of one object, using last known information if it\nhas left (CR 608.2h).",
+            "description": "A characteristic of one object, using last known information if it\nhas left (CR 608.2h). The read keeps its sign; the consuming effect\nuses zero for a negative result unless it sets a power or toughness\nor compares (CR 107.1b).",
             "properties": {
               "amount": {
                 "const": "stat_of",
@@ -20482,7 +20498,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 107.1b: a power or toughness of one object read with its sign,\nwhere a rule keeps a negative value (\"double its power\", CR\n701.10b-c). Every other read of a stat as an amount is a\n[`Self::StatOf`], which reads a negative value as zero.",
+            "description": "CR 107.1b: a power or toughness of one object read with its sign,\nwhere a rule keeps a negative value (\"double its power\", CR\n701.10b-c). Every other read of a stat as an amount is a\n[`Self::StatOf`].",
             "properties": {
               "amount": {
                 "const": "signed_stat_of",
@@ -23053,7 +23069,6 @@
           "protection_from_black",
           "protection_from_red",
           "protection_from_green",
-          "protection_from_each_color",
           "protection_from_everything",
           "intimidate",
           "shadow",
@@ -25671,7 +25686,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "A characteristic of one object, using last known information if it\nhas left (CR 608.2h).",
+            "description": "A characteristic of one object, using last known information if it\nhas left (CR 608.2h). The read keeps its sign; the consuming effect\nuses zero for a negative result unless it sets a power or toughness\nor compares (CR 107.1b).",
             "properties": {
               "amount": {
                 "const": "stat_of",
@@ -25693,7 +25708,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 107.1b: a power or toughness of one object read with its sign,\nwhere a rule keeps a negative value (\"double its power\", CR\n701.10b-c). Every other read of a stat as an amount is a\n[`Self::StatOf`], which reads a negative value as zero.",
+            "description": "CR 107.1b: a power or toughness of one object read with its sign,\nwhere a rule keeps a negative value (\"double its power\", CR\n701.10b-c). Every other read of a stat as an amount is a\n[`Self::StatOf`].",
             "properties": {
               "amount": {
                 "const": "signed_stat_of",
@@ -27685,7 +27700,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "Layer 6.",
+            "description": "Layer 6. Never a fixed-colour protection keyword: those are\n[`Change::ColorProtection`].",
             "properties": {
               "change": {
                 "const": "add_keywords",
@@ -27701,6 +27716,24 @@
             "required": [
               "change",
               "keywords"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Layer 6 (CR 702.16a, 702.16g): protection from each of `colors`, one\nseparate quality per colour. A chosen colour is named as the effect\nis applied and saved with it (CR 608.2d, 105.4).",
+            "properties": {
+              "change": {
+                "const": "color_protection",
+                "type": "string"
+              },
+              "colors": {
+                "$ref": "#/definitions/ColorsValue"
+              }
+            },
+            "required": [
+              "change",
+              "colors"
             ],
             "type": "object"
           },
@@ -30361,7 +30394,6 @@
               "prevent_damage",
               "modify_damage",
               "redirect_damage",
-              "protection_from_each_color",
               "protection_from_everything",
               "protection_from_color"
             ],
@@ -33967,7 +33999,6 @@
           "protection_from_black",
           "protection_from_red",
           "protection_from_green",
-          "protection_from_each_color",
           "protection_from_everything",
           "intimidate",
           "shadow",
@@ -45349,6 +45380,9 @@
             "minimum": 0,
             "type": "integer"
           },
+          "copy": {
+            "type": "boolean"
+          },
           "divided": {
             "description": "CR 601.2d: the announced share of each target, in target order.",
             "items": {
@@ -45438,9 +45472,6 @@
               "string",
               "null"
             ]
-          },
-          "spell_copy": {
-            "type": "boolean"
           },
           "stack_targets": {
             "items": {
@@ -46882,7 +46913,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "A characteristic of one object, using last known information if it\nhas left (CR 608.2h).",
+            "description": "A characteristic of one object, using last known information if it\nhas left (CR 608.2h). The read keeps its sign; the consuming effect\nuses zero for a negative result unless it sets a power or toughness\nor compares (CR 107.1b).",
             "properties": {
               "amount": {
                 "const": "stat_of",
@@ -46904,7 +46935,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 107.1b: a power or toughness of one object read with its sign,\nwhere a rule keeps a negative value (\"double its power\", CR\n701.10b-c). Every other read of a stat as an amount is a\n[`Self::StatOf`], which reads a negative value as zero.",
+            "description": "CR 107.1b: a power or toughness of one object read with its sign,\nwhere a rule keeps a negative value (\"double its power\", CR\n701.10b-c). Every other read of a stat as an amount is a\n[`Self::StatOf`].",
             "properties": {
               "amount": {
                 "const": "signed_stat_of",
@@ -48896,7 +48927,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "Layer 6.",
+            "description": "Layer 6. Never a fixed-colour protection keyword: those are\n[`Change::ColorProtection`].",
             "properties": {
               "change": {
                 "const": "add_keywords",
@@ -48912,6 +48943,24 @@
             "required": [
               "change",
               "keywords"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Layer 6 (CR 702.16a, 702.16g): protection from each of `colors`, one\nseparate quality per colour. A chosen colour is named as the effect\nis applied and saved with it (CR 608.2d, 105.4).",
+            "properties": {
+              "change": {
+                "const": "color_protection",
+                "type": "string"
+              },
+              "colors": {
+                "$ref": "#/definitions/ColorsValue"
+              }
+            },
+            "required": [
+              "change",
+              "colors"
             ],
             "type": "object"
           },
@@ -51572,7 +51621,6 @@
               "prevent_damage",
               "modify_damage",
               "redirect_damage",
-              "protection_from_each_color",
               "protection_from_everything",
               "protection_from_color"
             ],
@@ -55178,7 +55226,6 @@
           "protection_from_black",
           "protection_from_red",
           "protection_from_green",
-          "protection_from_each_color",
           "protection_from_everything",
           "intimidate",
           "shadow",
@@ -67025,6 +67072,9 @@
             "minimum": 0,
             "type": "integer"
           },
+          "copy": {
+            "type": "boolean"
+          },
           "divided": {
             "description": "CR 601.2d: the announced share of each target, in target order.",
             "items": {
@@ -67115,9 +67165,6 @@
               "null"
             ]
           },
-          "spell_copy": {
-            "type": "boolean"
-          },
           "stack_targets": {
             "items": {
               "$ref": "#/definitions/VisibleStackTarget"
@@ -67160,7 +67207,7 @@
         "type": "object"
       },
       "VisibleStackOutcome": {
-        "description": "CR 608.2a-b, 701.6a-b. Removed includes reversals and effects that\nreturn a spell to hand without countering it.\nhttps://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt",
+        "description": "CR 608.2a–b, 701.6a–b. Removed includes spells returned without being countered.\nhttps://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt",
         "oneOf": [
           {
             "additionalProperties": false,
@@ -67210,6 +67257,20 @@
             "properties": {
               "result": {
                 "const": "removed",
+                "type": "string"
+              }
+            },
+            "required": [
+              "result"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 603.3d, 734.1: placement failed or the announcement was reversed.",
+            "properties": {
+              "result": {
+                "const": "withdrawn",
                 "type": "string"
               }
             },
@@ -67268,18 +67329,55 @@
         "oneOf": [
           {
             "additionalProperties": false,
+            "description": "CR 602.2a, 603.3: the viewer's stack identity at announcement.\nTargets and costs may still be undecided.",
             "properties": {
+              "ability": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/VisibleAbility"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "controller": {
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "copy": {
+                "type": "boolean"
+              },
               "handle": {
                 "type": "string"
               },
               "kind": {
                 "const": "pushed",
                 "type": "string"
+              },
+              "spell": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "triggered": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/VisibleTriggered"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             },
             "required": [
               "kind",
-              "handle"
+              "handle",
+              "controller"
             ],
             "type": "object"
           },
@@ -67441,6 +67539,51 @@
               "counter",
               "previous",
               "current"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 120.4b, 120.8: one hit of damage actually dealt, after replacement\nand prevention, before the results it is processed into (120.4c).\n`source` is absent for a source in a hidden zone or without a handle\nfor this seat; `oracle_id` names its card only beside `source`, and\nnever a face-down one (CR 708.2).",
+            "properties": {
+              "amount": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "combat": {
+                "type": "boolean"
+              },
+              "controller": {
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "kind": {
+                "const": "damage_dealt",
+                "type": "string"
+              },
+              "oracle_id": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "recipient": {
+                "$ref": "#/definitions/PlayerTargetEntity"
+              },
+              "source": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "controller",
+              "recipient",
+              "amount",
+              "combat"
             ],
             "type": "object"
           },
