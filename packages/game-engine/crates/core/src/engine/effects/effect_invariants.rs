@@ -1071,7 +1071,8 @@ fn battlefield_capture(
     };
     path.push(step);
     path.extend(child);
-    if !kir::battlefield_producer(producer, &nodes[..step as usize])
+    let mass_return = kir::mass_return(producer);
+    if !(mass_return || kir::battlefield_producer(producer, &nodes[..step as usize]))
         || root.performed_once_at(&path).is_none()
     {
         return false;
@@ -1090,6 +1091,13 @@ fn battlefield_capture(
             parts,
             targets,
         );
+    }
+    // CR 400.7j, 608.2f: each card a mass return put onto the
+    // battlefield is one confirmed arrival of that one move.
+    if mass_return {
+        return targets
+            .iter()
+            .all(|t| confirmed_arrival(txn, effect, producer, std::slice::from_ref(t)));
     }
     confirmed_arrival(txn, effect, producer, targets)
 }

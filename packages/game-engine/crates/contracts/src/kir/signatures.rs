@@ -1447,6 +1447,26 @@ pub fn battlefield_producer(verb: &Verb, earlier: &[Node]) -> bool {
     }
 }
 
+/// CR 400.7, 608.2f: a mass return, one move of every matching card
+/// from a graveyard, a hand or exile onto the battlefield in one event.
+/// A continuous effect may fix its live successors (CR 611.2c); other
+/// readers keep [`battlefield_producer`].
+pub fn mass_return(verb: &Verb) -> bool {
+    matches!(
+        verb,
+        Verb::Move {
+            what: SetExpr::Matching {
+                zone: ZoneExpr::Graveyards
+                    | ZoneExpr::Graveyard { .. }
+                    | ZoneExpr::Hand { .. }
+                    | ZoneExpr::Exile,
+                ..
+            },
+            to,
+        } if move_result_zone(to) == Some(ResultZone::Battlefield)
+    )
+}
+
 /// CR 400.7j, 614.6: the public successor zone of a plain move.
 /// Eligibility to read that successor is checked separately.
 pub fn move_result_zone(to: &Destination) -> Option<ResultZone> {
