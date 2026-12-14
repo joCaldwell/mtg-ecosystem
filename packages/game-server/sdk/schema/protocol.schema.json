@@ -19118,16 +19118,30 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 122.1, 609.3: remove up to the specified count from a legal target.",
+            "description": "CR 122.1, 609.3: remove up to the specified count from a legal target.\n`counter: None` is every kind; `amount: None` is all of them. Over\nseveral objects it is one simultaneous event (CR 608.2f).",
             "properties": {
               "amount": {
-                "$ref": "#/definitions/ExactQuantity"
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/ExactQuantity"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "counter": {
-                "$ref": "#/definitions/CounterKind"
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/CounterKind"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "from": {
-                "$ref": "#/definitions/Ref"
+                "$ref": "#/definitions/SetExpr"
               },
               "verb": {
                 "const": "remove_counters",
@@ -19136,9 +19150,7 @@
             },
             "required": [
               "verb",
-              "from",
-              "counter",
-              "amount"
+              "from"
             ],
             "type": "object"
           },
@@ -41806,16 +41818,30 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 122.1, 609.3: remove up to the specified count from a legal target.",
+            "description": "CR 122.1, 609.3: remove up to the specified count from a legal target.\n`counter: None` is every kind; `amount: None` is all of them. Over\nseveral objects it is one simultaneous event (CR 608.2f).",
             "properties": {
               "amount": {
-                "$ref": "#/definitions/ExactQuantity"
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/ExactQuantity"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "counter": {
-                "$ref": "#/definitions/CounterKind"
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/CounterKind"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "from": {
-                "$ref": "#/definitions/Ref"
+                "$ref": "#/definitions/SetExpr"
               },
               "verb": {
                 "const": "remove_counters",
@@ -41824,9 +41850,7 @@
             },
             "required": [
               "verb",
-              "from",
-              "counter",
-              "amount"
+              "from"
             ],
             "type": "object"
           },
@@ -62612,16 +62636,30 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 122.1, 609.3: remove up to the specified count from a legal target.",
+            "description": "CR 122.1, 609.3: remove up to the specified count from a legal target.\n`counter: None` is every kind; `amount: None` is all of them. Over\nseveral objects it is one simultaneous event (CR 608.2f).",
             "properties": {
               "amount": {
-                "$ref": "#/definitions/ExactQuantity"
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/ExactQuantity"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "counter": {
-                "$ref": "#/definitions/CounterKind"
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/CounterKind"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "from": {
-                "$ref": "#/definitions/Ref"
+                "$ref": "#/definitions/SetExpr"
               },
               "verb": {
                 "const": "remove_counters",
@@ -62630,9 +62668,7 @@
             },
             "required": [
               "verb",
-              "from",
-              "counter",
-              "amount"
+              "from"
             ],
             "type": "object"
           },
