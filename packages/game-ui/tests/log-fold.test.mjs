@@ -1,0 +1,16 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { foldLines } from '../src/log-fold.ts';
+
+const avatar = { key: 'o7', name: "Verdant Sun's Avatar" };
+const line = (key, ...parts) => ({ key, parts });
+const text = (lines) => foldLines(lines).map((l) => l.parts.map((p) => (typeof p === 'string' ? p : p.name)).join(''));
+
+test('a stretch of one line, or of one pair, reads once with a count; another line between ends it', () => {
+  const fired = [1, 2, 3].map((i) => line(`t${i}`, avatar, ' triggered'));
+  const pairs = [52, 53, 54].flatMap((life) => [line(`g${life}`, `Gained 1 life (${life})`), line(`r${life}`, avatar, ' resolved')]);
+  assert.deepEqual(text([...fired, ...pairs, line('x', 'Drew a card'), ...fired.slice(0, 1)]),
+    ["Verdant Sun's Avatar triggered ×3", 'Gained 1 life ×3 (54)', "Verdant Sun's Avatar resolved ×3", 'Drew a card', "Verdant Sun's Avatar triggered"]);
+  assert.deepEqual(text([fired[0], line('o', { key: 'o8', name: "Verdant Sun's Avatar" }, ' triggered'), fired[1]]),
+    ["Verdant Sun's Avatar triggered", "Verdant Sun's Avatar triggered", "Verdant Sun's Avatar triggered"]);
+});
