@@ -21,6 +21,7 @@ const names: EffectNames = {
   players: [0, 1, 2],
   player: (n) => n === 0 ? 'You' : `Seat ${n + 1}`,
   object: (handle) => OBJECTS[handle] ?? null,
+  zone: (handle) => handle === 'c' ? 'exile' : 'battlefield',
   oracle: (oracleId) => oracleId === 'copied' ? 'Copied Card' : null,
   source: () => ({ name: 'Source Card', image: null, id: 'src' }),
   card: (handle) => `card-${handle}`,
@@ -42,9 +43,12 @@ test('every effect arm is said from its structure', () => {
   assert.deepEqual(shield.source, { name: 'Source Card', image: null, id: 'src' });
 
   // CR 603.7: a waiting delayed trigger says its creating line, else its event as core states it.
-  const waiting = { effect: 'delayed_trigger', handle: 'd', controller: 0, source: null, turn: 5, event: { pattern: { event: 'step_begins', step: 'end', active: { player: 'each_player' } } } } as unknown as VisibleEffect;
+  const waiting = { effect: 'delayed_trigger', handle: 'd', controller: 0, source: null, turn: 5, targets: [], event: { pattern: { event: 'step_begins', step: 'end', active: { player: 'each_player' } } } } as unknown as VisibleEffect;
   assert.deepEqual([say({ ...waiting, text: 'Return it at the beginning of the next end step.' } as VisibleEffect).text, say(waiting).text, say(waiting).pending, say(waiting).endsLabel],
     ['Return it at the beginning of the next end step.', 'At the beginning of the next end step', true, 'When it triggers']);
+  // CR 603.7c, 110.1: it lights what it will act on; an exiled one makes them cards.
+  const acting = (...held: string[]) => say({ ...waiting, targets: held.map(target) } as VisibleEffect);
+  assert.deepEqual([acting('a', 'c').affects, acting('a', 'c').cards, acting('a', 'b').affects, acting('c').affects], ['2 cards', ['a', 'c'], '2 permanents', 'Charlie']);
 
   assert.equal(say(effect('activation_prohibition', { target: target('a'), abilities: 'all' })).text, 'Activated abilities can’t be activated');
   assert.equal(say(effect('activation_prohibition', { target: target('a'), abilities: 'non_mana' })).text, 'Non-mana activated abilities can’t be activated');

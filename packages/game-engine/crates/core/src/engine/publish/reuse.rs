@@ -162,6 +162,9 @@ impl Published {
             next_vote: _,
             pending_triggers,
             mana_origin_facts,
+            // Delayed-trigger rows (controller, event, capture) are fixed at
+            // registration; a row appears or retires with a stack or turn
+            // change, and its targets' zones are read from `objects`.
             resolution_triggers: _,
             next_trigger_id,
             libraries,

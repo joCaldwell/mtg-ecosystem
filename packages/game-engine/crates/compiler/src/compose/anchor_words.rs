@@ -71,7 +71,7 @@ pub(super) fn split(face: &mut ParseResult) -> Result<SplitFace, Failure> {
             who,
             options: vec![],
         }));
-        lines.push(part_line(&line, parts[0], |key| {
+        lines.push(part_line(&line, parts[0], 0, |key| {
             (key != "/options" && !key.starts_with("/options/")).then(|| key.to_owned())
         }));
         typed.push(head);
@@ -84,7 +84,7 @@ pub(super) fn split(face: &mut ParseResult) -> Result<SplitFace, Failure> {
             let ability = option_ability(*option.ability, &words[word])?;
             let shift = start + BULLET.len();
             let prefix = format!("/options/{word}/ability");
-            let mut part = part_line(&line, text, |key| {
+            let mut part = part_line(&line, text, shift, |key| {
                 let rest = key.strip_prefix(prefix.as_str())?;
                 (rest.is_empty() || rest.starts_with('/')).then(|| rest.to_owned())
             });
@@ -111,11 +111,17 @@ pub(super) fn split(face: &mut ParseResult) -> Result<SplitFace, Failure> {
     })
 }
 
-/// One printed part of a split block: its text and the node spans `rooted`
-/// keeps, re-rooted at the part, and the block's reminders. The printed-line check has already run and
+/// One printed part of a split block, at byte `offset` of it: its text, its
+/// self-references, the node spans `rooted` keeps, re-rooted at the part,
+/// and the block's reminders. The printed-line check has already run and
 /// the returned typed abilities carry the AST from here, so the part keeps no
 /// raw ability.
-fn part_line(line: &SourceLine, text: &str, rooted: impl Fn(&str) -> Option<String>) -> SourceLine {
+fn part_line(
+    line: &SourceLine,
+    text: &str,
+    offset: usize,
+    rooted: impl Fn(&str) -> Option<String>,
+) -> SourceLine {
     SourceLine {
         recorded_costs: Default::default(),
         node_starts: line
@@ -129,6 +135,12 @@ fn part_line(line: &SourceLine, text: &str, rooted: impl Fn(&str) -> Option<Stri
             .filter_map(|(key, at)| Some((rooted(key)?, *at)))
             .collect(),
         reminders: line.reminders.clone(),
+        printed_names: line
+            .printed_names
+            .iter()
+            .filter(|(at, _)| offset <= at.start && at.end <= offset + text.len())
+            .map(|(at, printed)| (at.start - offset..at.end - offset, printed.clone()))
+            .collect(),
         text: text.to_owned(),
         ok: line.ok,
         ability: Default::default(),
