@@ -524,15 +524,9 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
   abilities(lines, priorStack, view, was, now, events);
   counted(lines, was, now, events);
   damaged(lines, view, was, now, events);
+  phased(lines, was, now, events);
   chosen(lines, view, was, events);
   lines.at = undefined;
-  // CR 702.26a: a permanent phasing out or in stays where it is; only its status
-  // changes, most often in the untap step (CR 502.1), so under the new turn.
-  for (const [handle, object] of now) {
-    const prior = was.get(handle);
-    if (prior?.zone.zone === 'battlefield' && object.zone.zone === 'battlefield' && !prior.phased_out !== !object.phased_out)
-      lines.add(object.controller, [{ object }, object.phased_out ? ' phased out' : ' phased in'], {}, lines.now);
-  }
   revealed(lines, before, view, events);
   combat(lines, before, view, was, now, events);
   players(lines, before, view, events);
@@ -640,6 +634,19 @@ function damaged(lines: Lines, view: View, was: ReadonlyMap<string, VisibleObjec
     const by: LogPart[] = source ? [{ object: source }, ' dealt'] : e.oracle_id ? [{ oracle_id: e.oracle_id }, ' dealt'] : ['Dealt'];
     lines.at = i;
     lines.add(e.controller, [...by, ` ${amount(e.amount)} ${e.combat ? 'combat ' : ''}damage to `, to]);
+  }
+}
+
+/** Each permanent core phased out or in (CR 702.26b-c), at its event. A
+ * phase-in happens in its controller's untap step (CR 502.1), so it files
+ * under the new turn. */
+function phased(lines: Lines, was: ReadonlyMap<string, VisibleObject>, now: ReadonlyMap<string, VisibleObject>, events: readonly VisibleTableEvent[]): void {
+  for (const [i, e] of events.entries()) {
+    if (e.kind !== 'phased_out' && e.kind !== 'phased_in') continue;
+    lines.at = i;
+    for (const object of e.objects.flatMap((h) => now.get(h) ?? was.get(h) ?? [])) {
+      lines.add(object.controller, [{ object }, e.kind === 'phased_out' ? ' phased out' : ' phased in'], {}, e.kind === 'phased_in' ? lines.now : lines.earlier);
+    }
   }
 }
 
