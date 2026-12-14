@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { PlayImg } from './PlayPanel.tsx';
 import { usePlay } from './play-context.ts';
 import type { PlayLogCard } from './PlayLog.tsx';
 import { useNoticePlacement } from './notice-place.ts';
@@ -78,7 +79,7 @@ export function PlayRevealNotice({ frame, reveal, announce, onDone }: {
           return <button key={`${card.key}-${i}`} type="button" className={styles.card} aria-label={card.name} title={card.name}
             data-play-id={preview?.id} onPointerEnter={(e) => { if (e.pointerType !== 'touch') show(e.currentTarget); }}
             onClick={(e) => show(e.currentTarget)} onFocus={(e) => show(e.currentTarget)}>
-            {card.image ? <img src={card.image} alt="" decoding="async" /> : <span>{card.name}</span>}
+            <PlayImg src={card.image} alt="" decoding="async" fallback={<span>{card.name}</span>} />
           </button>;
         })}
       </div>

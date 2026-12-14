@@ -68,7 +68,8 @@ const PICK_BUTTONS = 3;
  * otherwise each card shows its place ("Next draw", "Bottom 2") and a
  * pick of row. A card in an ordered row reorders within
  * it by drag or, focused, by ←/→, and a row's key moves it there; each
- * move is announced. A click inspects the card in the table's preview.
+ * move is announced. A click inspects the card in the table's preview;
+ * with `choose` it chooses the card, as its Choose button does.
  * It holds no rules and sends nothing: the host answers from the
  * placement or the chosen cards. */
 export function CenterStage({ title, source, card, rows = NO_ROWS, placement = NOWHERE, onChange = () => {}, choose, busy }: {
@@ -245,7 +246,7 @@ export function CenterStage({ title, source, card, rows = NO_ROWS, placement = N
         aria-keyshortcuts={!row || fixed ? undefined : [...ordered ? ['ArrowLeft', 'ArrowRight'] : [], ...rows.length > 1 ? rows.map((r) => r.key.toUpperCase()) : []].join(' ') || undefined}
         onPointerEnter={(e) => { if (!drag) play.hover(shown, e.currentTarget); }} onPointerLeave={() => play.hover(null, null)}
         onPointerDown={(e) => down(e, id)} onPointerMove={travel} onPointerUp={up} onPointerCancel={cancel}
-        onClick={(e) => { if (!dragged.current && !drag?.moved) play.inspect(shown, e.currentTarget); dragged.current = false; }} onKeyDown={(e) => key(e, id)}>
+        onClick={(e) => { if (!dragged.current && !drag?.moved) { if (choose) toggle(id); else play.inspect(shown, e.currentTarget); } dragged.current = false; }} onKeyDown={(e) => key(e, id)}>
         <PlayFaceView face={shown.face} textOnly={play.settings.textCards || !shown.face.image} priority="high" />
       </button>
       {picks && rows.length > PICK_BUTTONS && <RowMenu name={shown.face.name} row={row} rows={rows.filter((to) => room(to, id))} busy={busy}

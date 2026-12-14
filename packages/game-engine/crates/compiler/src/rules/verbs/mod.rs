@@ -954,7 +954,11 @@ fn pilot_x_binding(
         Err(failure) => failure,
     };
     if !sentence.steps.iter().all(|step| {
-        is_evaluated(step) || matches!(step, ast::Effect::Pump(_) | ast::Effect::Amass(_))
+        is_evaluated(step)
+            || matches!(
+                step,
+                ast::Effect::Pump(_) | ast::Effect::Amass(_) | ast::Effect::GainAbilities(_)
+            )
     }) {
         return Err(original);
     }
