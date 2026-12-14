@@ -181,6 +181,15 @@ pub(in crate::engine) fn grant_face_key(
     }
 }
 
+/// CR 113.7: the object that granted the live grant `grant`: a static's
+/// grantor, or the source of the effect that grants it while it lasts.
+pub(in crate::engine) fn grant_source(txn: &RulesTxn, grant: GrantKey) -> Option<ObjectId> {
+    match grant {
+        GrantKey::Static { grantor, .. } => Some(grantor),
+        GrantKey::Effect { effect, .. } => Some(grant_effect(txn, effect).ok()?.origin.source),
+    }
+}
+
 /// Order a published list of grants that already survived layer 6. The
 /// timestamp and APNAP rank come from the rules layer. A seat's handle
 /// breaks ties only when presenting the surviving abilities (CR 613.7m).
@@ -1076,6 +1085,15 @@ fn ability_rows<'a>(
         match change {
             Change::AddKeywords { keywords } => {
                 rows.push(((timestamp, 0, rank | 1), AbilityRow::Grant(keywords)))
+            }
+            // CR 702.16a: a static names its colours (`kir::statics`).
+            Change::ColorProtection { colors } => {
+                for color in colors.listed().ok_or("static chosen colour protection")? {
+                    let keyword = mtg_contracts::fixed_color_protection::keyword_for_color(*color)
+                        .ok_or("protection colour")?;
+                    let grant = AbilityRow::Grant(std::slice::from_ref(keyword));
+                    rows.push(((timestamp, 0, rank | 1), grant));
+                }
             }
             Change::GrantAbility { ability } => rows.push((
                 (timestamp, 0, rank | 1),

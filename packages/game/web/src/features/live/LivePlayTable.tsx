@@ -36,6 +36,8 @@ const FIND_FROM = 10;
 const NONE: ReadonlySet<string> = new Set();
 /** Zones whose cards a small pick shows on the centred stage. */
 const PILED: ReadonlySet<string> = new Set(['library', 'graveyard', 'exile']);
+/** Zones off the table, whose cards' choices name them. */
+const OFF_TABLE: ReadonlySet<string> = new Set(['library', 'graveyard', 'exile', 'command']);
 
 /** The live game on the shared table under one top bar. Core supplies
  * every choice: the table lights exactly the candidates it offers, a click
@@ -1248,11 +1250,15 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     const needle = findable && found.key === requestKey ? found.text.trim().toLocaleLowerCase() : '';
     const matching = needle ? visible.filter((option) => option.label.toLocaleLowerCase().includes(needle)) : visible;
     const passOption = pick.pass !== null && !barPass ? pick.options.find((option) => option.index === pick.pass) : undefined;
-    // Choices on more than one card each name their card, after a "Cast".
+    // Choices name their card, after a "Cast", when they span more than one
+    // card or come from off the table (a graveyard, exile, library or command zone).
     const cardsListed = new Set(matching.flatMap((option) => option.handle ? [option.handle] : [])).size > 1;
+    const offTable = (handle: string) => OFF_TABLE.has(view.objects.find((o) => o.handle === handle)?.zone.zone ?? '');
     const named = (option: TableOption): TableOption => {
-      const said = explanation.candidates?.[option.index]?.text, card = option.handle ? cardAt(option.handle)?.face.name : undefined;
-      if (!cardsListed || !said || !card || said.includes(card) || !option.label.startsWith(said)) return option;
+      const said = explanation.candidates?.[option.index]?.text, held = option.handle ? cardAt(option.handle) : undefined, card = held?.face.name;
+      // A label that already names either face (a play or cast names its card) keeps its words.
+      const says = (name?: string) => !!name && said!.includes(name);
+      if (!said || !card || !(cardsListed || offTable(option.handle!)) || says(card) || says(held?.otherFace?.name) || !option.label.startsWith(said)) return option;
       const words = said.startsWith('Cast ') ? `Cast ${card} ${said.slice(5)}` : `${said} ${card}`;
       return { ...option, label: words + option.label.slice(said.length) };
     };
@@ -1477,14 +1483,19 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const held = yields.at(-1);
   const yieldPrimary = held ? { kind: 'yield', held, onCancel: () => setYields(yields.filter((other) => other !== held)) } as const : null;
   const waiting = !request || forcing || (!asked && !catching);
-  // Another seat holds priority, or declares its attackers (a turn-based
-  // action, CR 508.1, with no priority): the bar names it and takes its colour.
-  const othersDeclare = view.priority === null && view.turn.step === 'declare_attackers';
+  // Another seat holds priority or owes a public decision (CR 101.4, 608.2d),
+  // such as declaring its attackers (CR 508.1): the bar names it and takes its colour.
+  const choosing = view.priority === null && view.choosing?.chooser !== view.viewer ? view.choosing ?? null : null;
+  // CR 508.1: the step opens with the declaration; any later choice in it
+  // (an attack trigger's) comes once combat lists the attackers.
+  const attacks = !!choosing && view.turn.step === 'declare_attackers' && view.combat.length === 0;
   // A finished match waits on nobody.
   const acting = !waiting || view.setup || over !== null ? null
     : view.priority !== null ? (view.priority === view.viewer ? null : view.priority)
-    : othersDeclare && view.turn_owner !== view.viewer ? view.turn_owner : null;
+    : choosing ? choosing.chooser : null;
   const seatOf = (player: number) => model.opponents?.find((seat) => seat.id === seatHandle(player));
+  const forWhom = ({ chooser, member }: NonNullable<View['choosing']>) => member === chooser ? ''
+    : member === view.viewer ? ' for you' : chipNames.has(seatHandle(member)) ? ` for ${chipNames.get(seatHandle(member))}` : '';
   const actingSeat = acting === null ? undefined : seatOf(acting);
   // A held yield stays in the bar while it answers priority for the player,
   // its pass in flight included.
@@ -1492,9 +1503,10 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const holding = !!yieldPrimary && (waiting || !draft || !binding || (priorityAsked && (passing || askState === 'sent' || !current)));
   const primary: LivePrimary = over !== null ? { kind: 'status', text: <b>{over}</b> }
     : holding ? yieldPrimary! : waiting ? (actingSeat
-      ? { kind: 'status', busy: true, seat: actingSeat.tone ?? 1, title: declaring ? undefined : `${actingSeat.name} has priority`,
-        text: <><b>{actingSeat.name}</b>{actingSeat.commander && ` (${actingSeat.commander})`} is {declaring ? 'declaring attackers' : 'deciding'}</> }
-      : { kind: 'status', busy: true, text: waitingTitle(view) })
+      ? { kind: 'status', busy: true, seat: actingSeat.tone ?? 1,
+        title: declaring ? undefined : attacks ? `${actingSeat.name} is declaring attackers` : choosing ? `${actingSeat.name} is choosing${forWhom(choosing)}` : `${actingSeat.name} has priority`,
+        text: <><b>{actingSeat.name}</b>{actingSeat.commander && ` (${actingSeat.commander})`} is {declaring || attacks ? 'declaring attackers' : choosing ? `choosing${forWhom(choosing)}` : 'deciding'}</> }
+      : { kind: 'status', busy: true, text: waitingTitle(view, chipNames) })
     : running ? { kind: 'status', busy: true, text: 'Auto-paying' }
     : skipping ? { kind: 'status', busy: true, text: request.reason.reason === 'attackers' ? 'No attacks' : 'No blocks' }
     : passing || move?.to === 'pass' || askState === 'sent' ? { kind: 'status', busy: true, text: 'Passing' }
@@ -1579,11 +1591,10 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const costTaps = current && pick && asked?.reason.reason === 'chosen_object_cost' && asked.reason.action === 'tap'
     ? pick.options.flatMap((option) => option.handle && state.picks[option.slot]?.includes(option.index) ? [option.handle] : []) : [];
   const shown = useMemo(() => withTapped(withMove(withSlotMarks(placed()), move), new Set([...staged.map(p => p.plan.source), ...costTaps, ...tapReserved.keys()]), payment?.tapped ?? null),
-    [current, fronted, pairing, asked, state.picks, bottoming, pick, tapKey, move, payment, aliases, explanation, chipNames]);
+    [current, fronted, pairing, asked, state.picks, bottoming, pick, tapKey, move, payment, aliases, explanation, chipNames, view.choosing, tones, request]);
   /** Keep the announced target visible when the draft changes. A hit marks
    * its damaging object, never the source of the replacement effect. */
   function withSlotMarks(table: PlayTableModel): PlayTableModel {
-    if (!current || !pick || !asked || !explanation) return table;
     const marks = new Map<string, PlayBadge[]>();
     const mark = (id: string, badge: PlayBadge) => {
       const handle = aliases.get(id) ?? id;
@@ -1591,36 +1602,41 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       if (!list.some((item) => item.key === badge.key)) list.push(badge);
       marks.set(handle, list);
     };
-    for (const { hit, text } of explanation.candidates ?? []) {
-      const id = hit?.damage_source.current;
-      if (id && hit?.source_ordinal) mark(id, { key: 'hit', short: String(hit.source_ordinal), label: text, tone: 'accent' });
+    // Core's announced picks. A set kept one pick at a time marks them for its
+    // keeper, even before the next draft binds, so a card kept for one slot
+    // does not read as fresh for the next. Every other view gets a neutral
+    // mark that never guesses what a pick does (the prompt says), in the
+    // colour of the player whose set it is.
+    const keeping = view.choosing?.chooser === view.viewer && request?.player === view.viewer && request.reason.reason === 'choose_for_each';
+    for (const [member, handle] of view.choosing?.picks ?? []) {
+      const whose = member === view.viewer ? 'you' : chipNames.get(seatHandle(member)) ?? `Seat ${member + 1}`;
+      mark(handle, keeping ? { key: 'kept', short: 'Kept', label: `Kept for ${whose}`, tone: 'neutral' }
+        : { key: 'chosen', short: 'Chosen', label: `Chosen for ${whose}`, seat: tones.get(member) ?? 0 });
     }
-    explanation.slots?.forEach(({ original, name }, i) => {
-      if (!original) return;
-      const offered = pick.options.find((option) => option.slot === i && option.index === original.candidate);
-      const id = offered?.handle ?? original.object ?? original.stack;
-      if (id) mark(id, { key: `original-${i}`, short: `↩${i + 1}`, label: name, tone: 'neutral' });
-    });
-    targetSlots(asked, explanation)?.forEach(({ slot, name }, i) => {
-      for (const index of state.picks[slot] ?? []) {
-        const handle = pick.options.find((option) => option.index === index && option.slot === slot)?.handle;
-        if (handle) mark(handle, { key: `slot-${slot}`, short: String(i + 1), label: name, tone: 'accent' });
+    if (current && pick && asked && explanation) {
+      for (const { hit, text } of explanation.candidates ?? []) {
+        const id = hit?.damage_source.current;
+        if (id && hit?.source_ordinal) mark(id, { key: 'hit', short: String(hit.source_ordinal), label: text, tone: 'accent' });
       }
-    });
-    // A set kept one pick at a time: core's earlier picks show where they sit,
-    // so a card kept for one slot does not read as fresh for the next.
-    if (asked.reason.reason === 'choose_for_each') {
-      for (const [member, handle] of asked.reason.previous) {
-        const whose = member === view.viewer ? 'you' : chipNames.get(seatHandle(member)) ?? `Seat ${member + 1}`;
-        mark(handle, { key: 'kept', short: 'Kept', label: `Kept for ${whose}`, tone: 'neutral' });
-      }
+      explanation.slots?.forEach(({ original, name }, i) => {
+        if (!original) return;
+        const offered = pick.options.find((option) => option.slot === i && option.index === original.candidate);
+        const id = offered?.handle ?? original.object ?? original.stack;
+        if (id) mark(id, { key: `original-${i}`, short: `↩${i + 1}`, label: name, tone: 'neutral' });
+      });
+      targetSlots(asked, explanation)?.forEach(({ slot, name }, i) => {
+        for (const index of state.picks[slot] ?? []) {
+          const handle = pick.options.find((option) => option.index === index && option.slot === slot)?.handle;
+          if (handle) mark(handle, { key: `slot-${slot}`, short: String(i + 1), label: name, tone: 'accent' });
+        }
+      });
     }
     if (!marks.size) return table;
     const marked = (card: PlayCard) => {
       const rows = marks.get(card.id);
       if (!rows) return card;
       // Identical sources need separate badges even when normally piled.
-      const split = rows.some((row) => row.key.startsWith('original-') || row.key === 'hit' || row.key === 'kept');
+      const split = rows.some((row) => row.key.startsWith('original-') || row.key === 'hit' || row.key === 'kept' || row.key === 'chosen');
       return { ...card, ...(split ? { stackKey: null } : {}), marks: [...rows, ...(card.marks ?? [])] };
     };
     const next = mapCards(table, marked);
@@ -2100,9 +2116,10 @@ function tableCards(model: LiveTableModel): Map<string, PlayCard> {
   return all;
 }
 
-function waitingTitle(view: View): string {
+function waitingTitle(view: View, names: ReadonlyMap<string, string>): string {
   if (view.setup) return 'Waiting for opening hands';
-  if (view.priority === null) return 'Waiting for the game';
+  const chooser = view.choosing && view.choosing.chooser !== view.viewer && names.get(seatHandle(view.choosing.chooser));
+  if (view.priority === null) return chooser ? `${chooser} is choosing` : 'Waiting for the game';
   return view.priority === view.viewer ? 'Waiting for the table' : `Seat ${view.priority + 1} has priority`;
 }
 

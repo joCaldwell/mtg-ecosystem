@@ -6,7 +6,7 @@ use mtg_contracts::kir::{
 };
 mod events;
 mod offers;
-pub(super) use offers::{activation, anchor_word, cast_route, cost_name, mode};
+pub(super) use offers::{activation, anchor_word, cast_route, cost_name, mode, term_words};
 
 /// CR 608.2c, 614.1a: where a pending search or inspected pick is
 /// instructed to go, never the result after replacements (CR 903.9b's
@@ -119,6 +119,29 @@ fn kind_name(kind: &CardKind) -> &'static str {
         CardKind::Artifact => "artifact",
         CardKind::Planeswalker => "planeswalker",
         CardKind::Kindred => "kindred",
+    }
+}
+
+/// CR 101.4: a counted keep names its domain's one card type, if it has one.
+fn kept_kinds(node: Option<&Node>) -> String {
+    let Some(Node::Choose {
+        domain:
+            ChoiceDomain::Objects {
+                set: SetExpr::Matching { filter, .. },
+                ..
+            },
+        ..
+    }) = node
+    else {
+        return "permanents".into();
+    };
+    let mut kinds = filter.0.iter().filter_map(|atom| match atom {
+        Atom::Type { kind } => Some(kind),
+        _ => None,
+    });
+    match (kinds.next(), kinds.next()) {
+        (Some(kind), None) => format!("{}s", kind_name(kind)),
+        _ => "permanents".into(),
     }
 }
 
@@ -723,7 +746,7 @@ pub(super) fn describe(
             }
             ("Choice", prompt)
         }
-        Sacrifice | ForcedSacrifice { .. } | SacrificeCost => {
+        Sacrifice | ForcedSacrifice | SacrificeCost => {
             let filter = match node {
                 Some(Node::Do(Verb::Sacrifice {
                     what: SetExpr::Matching { filter, .. },
@@ -775,10 +798,15 @@ pub(super) fn describe(
             )
         }
         // CR 101.4: the chosen permanents stay; the rest are sacrificed.
-        ChooseForEach { slot, .. } => {
+        ChooseForEach { slot, member } => {
             commit = Some("Keep");
             empty = Some("Keep none");
-            let prompt = match slot {
+            let who = if *member == viewer {
+                "you".to_owned()
+            } else {
+                player_name(*member)
+            };
+            let what = match slot {
                 Some(kind) => {
                     let name = kind.name().to_lowercase();
                     let article = if name.starts_with(['a', 'e']) {
@@ -786,11 +814,11 @@ pub(super) fn describe(
                     } else {
                         "a"
                     };
-                    format!("Choose {article} {name} to keep")
+                    format!("{article} {name}")
                 }
-                None => "Choose permanents to keep".into(),
+                None => kept_kinds(node),
             };
-            ("Selection", prompt)
+            ("Selection", format!("Keep {what} for {who}"))
         }
         ResolveObjectChoice | ResolveEntityChoice | ResolveCardChoice | ChooseInspected => {
             let (prompt, action, none) =

@@ -117,7 +117,9 @@ const ENTERED = 'Entered this turn';
 /** The live table plus the public piles behind each pile chip. */
 export interface LiveTableModel extends PlayTableModel {
   /** Every card in a graveyard or exile pile, by pile id, newest first where
-   * core gives an order (graveyards); exile comes in core's handle order. */
+   * core gives an order (graveyards); exile comes in core's handle order.
+   * A moved card gets a newly issued handle (CR 400.7), so the exile pile
+   * shows its last-issued card face up, as the playtester's does. */
   readonly pileCards: ReadonlyMap<string, readonly PlayCard[]>;
   /** Every visible object's card by handle off the stack, wherever it is: a
    * decision option naming a card in a pile or a library still has its name
@@ -356,7 +358,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
   ].map((target, i) => entry.divided?.[i] ? { ...target, share: entry.divided[i] } : target);
   const stackInfo = (entry: View['stack'][number]): Omit<PlayStackInfo, 'lines' | 'run'> => ({
     ability: !entry.spell, tone: entry.controller === view.viewer ? 0 : tones.get(entry.controller) ?? 1, controller: name(entry.controller),
-    targets: targetsOf(entry), casting: announcing(entry), copy: Boolean(entry.spell_copy),
+    targets: targetsOf(entry), casting: announcing(entry), copy: Boolean(entry.copy),
     source: entry.ability?.source.current ?? entry.triggered?.source?.current ?? null,
   });
   const stack: PlayZone = { id: 'stack', label: 'Stack', cards: view.stack.map((entry, index) => stackCard(entry, index, read.next, byHandle, printed, images, card, stackInfo(entry))) };
@@ -379,6 +381,10 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     const yard = graveyards.get(player.player) ?? [];
     const exiled = inZone('exile', player.player);
     const top = yard.at(-1), known = knownAt(player.player, 1);
+    // Core lists handles in lexical decimal order (o10 before o9); a viewer's
+    // handles share one prefix, so the longest, then greatest, was issued last.
+    const newest = exiled.reduce<VisibleObject | undefined>((a, o) => !a || o.handle.length > a.handle.length
+      || (o.handle.length === a.handle.length && o.handle > a.handle) ? o : a, undefined);
     // A library with any known card opens in library order, top first: the
     // known cards face up where they lie, the rest backs.
     if (view.known_library_positions?.some((row) => row.library_owner === player.player)) {
@@ -392,7 +398,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
       { id: `${prefix}library`, label: 'Library', count: player.library_count, ...(known ? { top: known, revealed: true } : {}),
         ...(known && byHandle.has(known.id) ? { ids: [known.id] } : {}), ...own },
       { id: `${prefix}graveyard`, label: 'Graveyard', count: yard.length, top: top ? card(top) : null, ids: yard.map((o) => o.handle), ...own },
-      { id: `${prefix}exile`, label: 'Exile', count: exiled.length, top: exiled.length === 1 ? card(exiled[0]!) : null, ids: exiled.map((o) => o.handle), ...own },
+      { id: `${prefix}exile`, label: 'Exile', count: exiled.length, top: newest ? card(newest) : null, ids: exiled.map((o) => o.handle), ...own },
     ];
   };
   const aliases = stackAliases(view);
@@ -699,9 +705,10 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
   const payments = entry.hybrid_colors?.map((choice) => choice === 'pay_two_life' ? '2 life'
     : choice === 'pay_two_generic' ? '2 generic mana' : COLOR_WORDS[choice]);
   const targetNames = (info.targets ?? []).map((t) => t.share ? `${t.label} (${t.share})` : t.label);
+  const grantor = entry.permission_oracle_id ? printed.cards.get(entry.permission_oracle_id)?.faces.map((f) => f.name).join(' // ') : null;
   // Modes, X and costs, as the stack section shows them.
   const lines = [
-    entry.spell_copy ? 'Copy' : null,
+    entry.copy ? 'Copy' : null,
     entry.chosen_mode_labels?.length ? `Modes: ${entry.chosen_mode_labels.join('; ')}`
       : modes ? `Chosen modes: ${modes.length ? modes.map((mode) => `Mode ${mode + 1}`).join(', ') : 'None'}` : null,
     entry.x != null ? `X = ${entry.x}` : null,
@@ -709,7 +716,7 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
     paidLine('Sacrificed', entry.paid_costs?.sacrificed),
     ...costs,
     payments?.length ? `Payment choices: ${payments.join(', ')}` : null,
-    entry.flashback ? 'Cast for its flashback cost' : null,
+    grantor ? (entry.flashback ? `Flashback (${grantor})` : `Cast with permission from ${grantor}`) : entry.flashback ? 'Cast for its flashback cost' : null,
     entry.cant_be_countered ? "Can't be countered" : null,
   ].filter((line): line is string => line !== null);
   const facts = [
@@ -719,7 +726,7 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
     announcing(entry) ?? null,
   ].filter((fact): fact is string => fact !== null);
   // Copies and triggers that read alike, with the same targets, fold into one row.
-  const run = (face: PlayFace) => entry.spell_copy || entry.triggered
+  const run = (face: PlayFace) => entry.copy || entry.triggered
     ? JSON.stringify([entry.controller, face.name, face.text ?? null, targetNames, lines]) : null;
   if (object) {
     const shown = card(object);

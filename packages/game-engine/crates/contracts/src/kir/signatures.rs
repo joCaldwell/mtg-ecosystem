@@ -1284,12 +1284,23 @@ pub fn distributes_player_actions(var: u32, body: &Node) -> bool {
 
 /// CR 120.3, 608.2f, 608.2h: the object bodies the executor performs as
 /// one simultaneous event with one reader per member: damage the member
-/// deals, each hit's amount fixed or read from that member; or your fixed
-/// number of token copies of the member (CR 707.2). Every other object
-/// body is performed member by member.
+/// deals, each hit's amount fixed or read from that member; your fixed
+/// number of token copies of the member (CR 707.2); or the member's return
+/// to the battlefield under its owner's control (CR 110.2a). Every other
+/// object body is performed member by member.
 pub fn distributes_object_actions(var: u32, body: &Node) -> bool {
     let member = |original: &Ref| matches!(original, Ref::BoundVar { id } if *id == var);
     match body {
+        Node::Do(Verb::Move {
+            what: SetExpr::One { object },
+            to:
+                Destination::Battlefield {
+                    face_down: false,
+                    controller: PlayerExpr::OwnerOf { object: owner },
+                    counters,
+                    ..
+                },
+        }) => member(object) && member(owner) && counters.is_empty(),
         Node::Do(Verb::Damage {
             source: Ref::BoundVar { id },
             hits,
@@ -1629,7 +1640,7 @@ pub fn optional_feasible(node: &Node) -> bool {
             changes,
             until: Until::EndOfTurn,
         }) => {
-            matches!(changes.as_slice(), [Change::AddKeywords { keywords }] if !keywords.is_empty())
+            matches!(changes.as_slice(), [change] if change.grants_keywords() && !change.possible_keywords().is_empty())
         }
         // CR 608.2d, 701.3: core tests both resolved objects together.
         node if node.attachment_operands().is_some() => true,

@@ -346,7 +346,6 @@ pub trait GameTestkit {
         id: ObjectId,
     ) -> Result<publish::StoredObjectHandle, String>;
     fn handle_for(&self, viewer: PlayerId, id: ObjectId) -> Result<ObjectHandle, String>;
-    fn has_color(source: &Characteristics) -> bool;
     fn has_keyword<'a>(
         &self,
         object: impl Into<KeywordSource<'a>>,
@@ -503,11 +502,6 @@ pub trait GameTestkit {
     fn top(&self) -> Result<&StackInstance, String>;
     fn transition_turn_step(&mut self) -> Result<(), String>;
     fn trigger_order_ids(&self) -> Vec<TriggerId>;
-    fn trigger_source_label(
-        &self,
-        source: ObjectId,
-        ability: EffectiveTriggerAbility,
-    ) -> Option<std::borrow::Cow<'_, str>>;
     fn update_library_position_memory(&mut self, event: &ProposedEvent, actual: &EventFacts);
     fn validate_actions_state(&self) -> Result<(), String>;
     fn validate_activation(
@@ -950,9 +944,6 @@ impl GameTestkit for Game {
     fn handle_for(&self, viewer: PlayerId, id: ObjectId) -> Result<ObjectHandle, String> {
         RulesTxn::handle_for(self, viewer, id)
     }
-    fn has_color(source: &Characteristics) -> bool {
-        RulesTxn::has_color(source)
-    }
     fn has_keyword<'a>(
         &self,
         object: impl Into<KeywordSource<'a>>,
@@ -1255,13 +1246,6 @@ impl GameTestkit for Game {
     }
     fn trigger_order_ids(&self) -> Vec<TriggerId> {
         RulesTxn::trigger_order_ids(self)
-    }
-    fn trigger_source_label(
-        &self,
-        source: ObjectId,
-        ability: EffectiveTriggerAbility,
-    ) -> Option<std::borrow::Cow<'_, str>> {
-        RulesTxn::trigger_source_label(self, self.values_key(source).ok(), ability)
     }
     fn update_library_position_memory(&mut self, event: &ProposedEvent, actual: &EventFacts) {
         RulesTxn::update_library_position_memory(self, event, actual)

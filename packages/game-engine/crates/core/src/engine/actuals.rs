@@ -1803,11 +1803,7 @@ fn exiling_instruction(txn: &RulesTxn, actual: &Actual) -> Option<ExilingInstruc
     else {
         return None;
     };
-    if *from != cursor
-        || producer
-            .battlefield_exile_target(&program.targets)
-            .is_none()
-    {
+    if *from != cursor || !producer.battlefield_exile_set(&program.targets) {
         return None;
     }
     Some(ExilingInstruction {

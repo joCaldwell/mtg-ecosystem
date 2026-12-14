@@ -14,6 +14,7 @@ pub(in crate::engine) enum Exit {
     Countered(StackId),
     Fizzled,
     Removed,
+    Withdrawn,
 }
 
 pub(in crate::engine) enum Beat {
@@ -276,9 +277,20 @@ impl Beat {
         let hidden = |zone| matches!(zone, Zone::Library { .. });
         Some(match *self {
             Self::PrivateOrder(_) => return None,
-            Self::Push(id) => Event::Pushed {
-                handle: after.stack_handle_for(seat, id).ok()?,
-            },
+            Self::Push(id) => {
+                let handle = after.stack_handle_for(seat, id).ok()?;
+                let entry = after.entry(id).ok()?;
+                let (spell, ability, triggered, copy) =
+                    super::visibility::stack_identity(after, seat, entry).ok()?;
+                Event::Pushed {
+                    handle,
+                    controller: entry.controller,
+                    spell,
+                    ability: ability.map(Box::new),
+                    triggered: triggered.map(Box::new),
+                    copy,
+                }
+            }
             Self::Resolving(id, ref passed) => Event::Resolving {
                 handle: stack(id)?,
                 passed: passed.clone(),
@@ -290,6 +302,7 @@ impl Beat {
                     Exit::Countered(by) => VisibleStackOutcome::Countered { by: stack(*by)? },
                     Exit::Fizzled => VisibleStackOutcome::Fizzled,
                     Exit::Removed => VisibleStackOutcome::Removed,
+                    Exit::Withdrawn => VisibleStackOutcome::Withdrawn,
                 },
                 destination,
                 successor: next

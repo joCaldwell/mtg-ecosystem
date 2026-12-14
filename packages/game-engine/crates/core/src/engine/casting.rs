@@ -81,10 +81,17 @@ struct PlayPermission<'a> {
 }
 
 #[derive(Clone, Copy)]
-enum GrantChoice {
+pub(super) enum GrantChoice {
     Printed,
     Unlimited,
     Limited(ObjectId),
+}
+
+pub(super) struct CastOfferRoute<'a> {
+    pub route: costs::CastRoute,
+    pub quote: Result<ManaCost, String>,
+    pub terms: &'a [CostTerm],
+    pub permission: Option<PlayPermissionId>,
 }
 
 pub(super) struct SpellAnnouncement {
@@ -198,18 +205,6 @@ impl RulesTxn {
         x: Option<&Quantity>,
     ) -> Result<ManaCost, String> {
         quote_face_cast_cost(self, viewer, card, face, x)
-    }
-
-    /// Preserve the route even if pricing this proposal fails (CR 601.2b, f).
-    #[inline]
-    pub(super) fn cast_route_quote(
-        &self,
-        viewer: PlayerId,
-        card: &ObjectHandle,
-        face: CardFace,
-        x: Option<&Quantity>,
-    ) -> Result<(costs::CastRoute, Result<ManaCost, String>), String> {
-        cast_route_quote(self, viewer, card, face, x)
     }
 
     #[inline]
@@ -963,18 +958,24 @@ fn quote_face_cast_cost(
     face: CardFace,
     x: Option<&Quantity>,
 ) -> Result<ManaCost, String> {
-    txn.cast_route_quote(viewer, card, face, x)?.1
+    let card = txn.resolve_handle(viewer, card)?.card;
+    cast_offer_route(txn, viewer, card, face, GrantChoice::Printed, x)?.quote
 }
 
-fn cast_route_quote(
-    txn: &RulesTxn,
+/// CR 601.2b, f: derive the terms and the quote from the same proposal.
+/// The route remains known even when a price needs further choices.
+pub(super) fn cast_offer_route<'a>(
+    txn: &'a RulesTxn,
     viewer: PlayerId,
-    card: &ObjectHandle,
+    card: CardId,
     face: CardFace,
+    grant: GrantChoice,
     x: Option<&Quantity>,
-) -> Result<(costs::CastRoute, Result<ManaCost, String>), String> {
-    let object = txn.resolve_handle(viewer, card)?;
-    let proposal = txn.priority_spell_announcement(viewer, object.card, face, false)?;
+) -> Result<CastOfferRoute<'a>, String> {
+    let proposal = match grant {
+        GrantChoice::Printed => txn.priority_spell_announcement(viewer, card, face, false)?,
+        _ => txn.priority_spell_with_grant(viewer, card, face, false, grant)?,
+    };
     let source = ObjectId {
         face: proposal.face,
         ..proposal.original_object
@@ -1005,7 +1006,16 @@ fn cast_route_quote(
             proposal.play_permission.clone(),
         )
     };
-    Ok((route, price()))
+    Ok(CastOfferRoute {
+        route,
+        quote: price(),
+        terms: if matches!(proposal.cast_from, Zone::Graveyard { .. }) {
+            txn.graveyard_route_terms(definition, proposal.play_permission.as_ref())
+        } else {
+            &[]
+        },
+        permission: proposal.play_permission,
+    })
 }
 fn validate_ordinary_cast_quote(
     txn: &RulesTxn,
@@ -2126,22 +2136,23 @@ fn quote_granted_cast_cost(
         .map(|id| txn.resolve_handle(player, id))
         .transpose()?;
     let choice = source.map_or(GrantChoice::Unlimited, GrantChoice::Limited);
-    let proposal = txn.priority_spell_with_grant(player, card, face, false, choice)?;
-    let spell = ObjectId {
-        face,
-        ..proposal.original_object
+    cast_offer_route(txn, player, card, face, choice, None)?.quote
+}
+
+/// CR 601.2a, g, 708.2: the cast fixes the permission's values before
+/// costs can move its source. Never follow a successor to look up the name.
+pub(super) fn permission_oracle_id(
+    txn: &RulesTxn,
+    permission: Option<&PlayPermissionId>,
+    spell: Option<CardId>,
+) -> Option<String> {
+    let PlayPermissionId::Static { source, key, .. } = permission? else {
+        return None;
     };
-    let definition = txn.proposal_definition(spell, proposal.face_down)?;
-    txn.validate_ordinary_cast_quote(definition, player)?;
-    graveyard_life_payable(txn, player, &proposal, definition)?;
-    txn.casting_cost(
-        spell,
-        player,
-        proposal.cast_from,
-        None,
-        &PlayCost::Printed,
-        proposal.play_permission,
-    )
+    if Some(source.card) == spell || txn.is_face_down(*source) {
+        return None;
+    }
+    txn.key_oracle_id(*key).ok().flatten()
 }
 fn cast_as_adventure(txn: &RulesTxn, entry: &StackInstance) -> Result<bool, String> {
     Ok(entry.kind.is_spell()
@@ -2149,19 +2160,46 @@ fn cast_as_adventure(txn: &RulesTxn, entry: &StackInstance) -> Result<bool, Stri
         && entry.source_id()?.face == CardFace::Back
         && txn.physical_definition(entry.source_id()?.card)?.layout == FaceLayout::Adventurer)
 }
-fn printed_departure(txn: &RulesTxn, entry: &StackInstance) -> StackDeparture {
-    if entry.kind.is_spell()
+/// CR 702.34a: a grant can supply flashback even on a spell with no
+/// printed flashback. A different permission supersedes the printed route.
+pub(super) fn uses_flashback(cost: Option<&PermissionCost>, printed: Option<&Definition>) -> bool {
+    cost.map_or_else(
+        || printed.is_some_and(|d| d.flashback.is_some()),
+        |c| c.exile_on_leave,
+    )
+}
+
+fn graveyard_spell(txn: &RulesTxn, entry: &StackInstance) -> bool {
+    matches!(entry.cast_from, Zone::Graveyard { .. })
+        && entry.kind.is_spell()
         && !txn.is_spell_copy(entry)
-        && matches!(entry.cast_from, Zone::Graveyard { .. })
-        && (txn.stack_definition(entry).is_ok_and(|d| {
-            d.aftermath
-                || (entry.uses_printed_graveyard_route()
-                    && (d.flashback.is_some() || d.has_graveyard_discard()))
-        }) || entry
-            .play_permission
-            .as_ref()
-            .and_then(|id| txn.permission_cost(id))
-            .is_some_and(|cost| cost.exile_on_leave))
+}
+
+pub(super) fn cast_with_flashback(txn: &RulesTxn, entry: &StackInstance) -> bool {
+    if !graveyard_spell(txn, entry) {
+        return false;
+    }
+    if entry.uses_printed_graveyard_route() {
+        uses_flashback(None, txn.stack_definition(entry).ok())
+    } else {
+        uses_flashback(
+            entry
+                .play_permission
+                .as_ref()
+                .and_then(|id| txn.permission_cost(id)),
+            None,
+        )
+    }
+}
+
+fn printed_departure(txn: &RulesTxn, entry: &StackInstance) -> StackDeparture {
+    if !graveyard_spell(txn, entry) {
+        return StackDeparture::Unchanged;
+    }
+    if cast_with_flashback(txn, entry)
+        || txn.stack_definition(entry).is_ok_and(|d| {
+            d.aftermath || (entry.uses_printed_graveyard_route() && d.has_graveyard_discard())
+        })
     {
         StackDeparture::ExileOnLeaveStack
     } else {
@@ -2335,7 +2373,7 @@ fn reverse_cast(
         use publish::table_events::{Beat, Exit};
         events.pending.push(Beat::Depart(
             stack.id,
-            Exit::Removed,
+            Exit::Withdrawn,
             cast.origin.is_spell().then_some(stack.cast_from),
             None,
         ));

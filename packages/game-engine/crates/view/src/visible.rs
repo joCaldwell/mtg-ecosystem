@@ -689,11 +689,14 @@ pub struct VisibleStackEntry<H = StackHandle, O = ObjectHandle, E = EffectHandle
     pub controller: PlayerId,
     pub cast_complete: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub spell_copy: bool,
+    pub copy: bool,
     /// CR 702.34a: this spell was cast from its owner's graveyard for its
     /// flashback cost and is exiled as it leaves the stack.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub flashback: bool,
+    /// Another card whose static permission was used for this cast (CR 601.2a).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permission_oracle_id: Option<String>,
     /// CR 101.2: a counter effect would leave this spell on the stack.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub cant_be_countered: bool,
@@ -738,8 +741,9 @@ impl<H, O, E> VisibleStackEntry<H, O, E> {
             player_targets: self.player_targets,
             controller: self.controller,
             cast_complete: self.cast_complete,
-            spell_copy: self.spell_copy,
+            copy: self.copy,
             flashback: self.flashback,
+            permission_oracle_id: self.permission_oracle_id,
             cant_be_countered: self.cant_be_countered,
             targets: self.targets.into_iter().map(|t| t.convert()).collect(),
         }
@@ -769,6 +773,30 @@ impl<O> VisibleAttacker<O> {
             defender_removed: self.defender_removed,
             blocked: self.blocked,
             blockers: self.blockers.iter().map(T::from).collect(),
+        }
+    }
+}
+/// CR 101.4, 101.4b, 608.2d: the seat that owes a non-priority decision whose
+/// existence is public, and the player it is made for (itself unless an
+/// APNAP choice among public objects is made for another). `picks` are the
+/// choices of that APNAP choice already announced, each with the player it
+/// was made for. A decision whose existence is hidden (CR 702.94a) is absent.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(rename = "VisibleChoosing")]
+#[serde(bound(deserialize = "O: Deserialize<'de>"))]
+pub struct VisibleChoosing<O = ObjectHandle> {
+    pub chooser: PlayerId,
+    pub member: PlayerId,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub picks: Vec<(PlayerId, O)>,
+}
+impl<O> VisibleChoosing<O> {
+    pub fn convert<T: for<'a> From<&'a O>>(&self) -> VisibleChoosing<T> {
+        VisibleChoosing {
+            chooser: self.chooser,
+            member: self.member,
+            picks: self.picks.iter().map(|(p, o)| (*p, T::from(o))).collect(),
         }
     }
 }
@@ -811,8 +839,8 @@ pub struct PermittedView<O = ObjectHandle> {
     /// left the game, by owner and Oracle identity.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub revealed_face_down: Vec<RevealedFaceDown>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub sacrifice_choices: Vec<(PlayerId, O)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub choosing: Option<VisibleChoosing<O>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub setup: Option<VisibleSetup>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1232,6 +1260,13 @@ pub struct ChoiceGroup {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CandidateLabel {
+    /// Nonmana terms of the graveyard route or permission, excluding the
+    /// spell's own additional costs (CR 601.2f, 118.8).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub terms: Vec<String>,
+    /// Card supplying the static cast permission, including a card's own permission.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permission_oracle_id: Option<String>,
     /// The exact offered effect and damage occurrence, in the deciding seat's space.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hit: Option<Box<VisibleDamageEffectCandidate>>,
@@ -1684,16 +1719,19 @@ impl From<&EffectHandle> for EffectHandle {
     }
 }
 
-/// CR 608.2a-b, 701.6a-b. Removed includes reversals and effects that
-/// return a spell to hand without countering it.
+/// CR 608.2a–b, 701.6a–b. Removed includes spells returned without being countered.
 /// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "result", rename_all = "snake_case", deny_unknown_fields)]
 pub enum VisibleStackOutcome {
     Resolved,
-    Countered { by: StackHandle },
+    Countered {
+        by: StackHandle,
+    },
     Fizzled,
     Removed,
+    /// CR 603.3d, 734.1: placement failed or the announcement was reversed.
+    Withdrawn,
 }
 
 /// CR 614.1a, 616.1: the replacements that sent a move elsewhere.
@@ -1740,8 +1778,19 @@ pub struct VisibleBlock {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum VisibleTableEvent {
+    /// CR 602.2a, 603.3: the viewer's stack identity at announcement.
+    /// Targets and costs may still be undecided.
     Pushed {
         handle: StackHandle,
+        controller: PlayerId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        spell: Option<ObjectHandle>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ability: Option<Box<VisibleAbility>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        triggered: Option<Box<VisibleTriggered>>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        copy: bool,
     },
     Resolving {
         handle: StackHandle,
