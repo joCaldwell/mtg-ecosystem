@@ -359,6 +359,7 @@ button.counters:hover .badge { border-color: rgb(255 255 255 / .6); }
 }
 .corner:hover, .corner[aria-expanded='true'] { background: var(--game-accent); color: var(--game-ink); border-color: transparent; }
 .slot[data-tapped] > .corner { inset-block-start: calc((var(--game-h) - var(--game-w)) / 2 + .25rem); }
+.slot[data-tapped]:not([data-edge], [data-size='row']) > .corner { inset-inline: .25rem auto; }
 /* Only the innermost slot: a host's button stays hidden while its attachment is pointed at. */
 .slot:hover:not(:has(.slot:hover)) > .corner, .slot:focus-within:not(:has(.slot:focus-within)) > .corner,
 .corner[aria-expanded='true'] { display: inline-flex; }
@@ -492,6 +493,16 @@ button.counters:hover .badge { border-color: rgb(255 255 255 / .6); }
   pointer-events: none;
 }
 .slot[data-tapped] > .token { inset-block-start: calc((var(--game-h) - var(--game-w)) / 2); }
+/* Tapped, the card's top-left (its name's start) turns to the upper right, so
+   the mark and the corner button take the upper left (its foot) instead. A
+   split's edge shows only its right, where its words are hidden. */
+.slot[data-tapped]:not([data-edge]) > .token {
+  inset-inline: 0 auto;
+  border-start-end-radius: 0;
+  border-start-start-radius: var(--game-card-radius);
+  background: linear-gradient(135deg, #e9e4d8 50%, transparent 50%);
+  filter: drop-shadow(1px 1px 1px rgb(0 0 0 / .6));
+}
 .slot[data-size='tucked'] > .attack, .slot[data-size='tucked'] > .token { display: none; }
 .mark { font-size: .6875rem; min-block-size: 1.125rem; }
 .mark:not(.badge) {
