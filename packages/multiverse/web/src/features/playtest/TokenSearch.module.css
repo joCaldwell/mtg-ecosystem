@@ -16,7 +16,10 @@
   -webkit-backdrop-filter: blur(18px);
   backdrop-filter: blur(18px);
 }
+.field { display: flex; align-items: center; gap: var(--s-2); }
 .input {
+  flex: 1;
+  min-inline-size: 0;
   block-size: 2rem;
   padding: 0 var(--s-3);
   border: 1px solid var(--control-line);

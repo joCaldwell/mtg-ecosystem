@@ -455,6 +455,8 @@ const tokenAction = z
     copy_id: z.string().optional(),
     /** The player who creates the token: its owner and controller (CR 111.2). */
     for: seat.optional(),
+    /** How many to create in one step; 1 when omitted. */
+    count: z.number().int().min(1).max(20).optional(),
   })
   .refine(
     (a) => !!a.oracle_id !== !!a.copy_id,
@@ -1580,43 +1582,48 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       // created for a player who left the game (CR 800.4b).
       const seat = action.for ?? 0;
       livePlayer(f, seat);
-      let obj: TableObject;
-      if (action.copy_id) {
-        const original = object(f, action.copy_id);
-        if (original.ability) throw new ServiceError("An ability is copied onto the stack, not the battlefield");
-        obj = {
-          ...structuredClone(original),
-          id: randomUUID(),
-          role: "card",
-          token: true,
-          attached_to: null,
-          cast_count: 0,
-          // Status and counters are not copiable values (CR 707.2).
-          tapped: false,
-          counters: {},
-          attacking: null,
-          control: [],
-        };
-        delete obj.phased_out;
-        delete obj.attached_player;
-        // A copy of a face-down permanent copies its face-down values: a
-        // face-up nameless 2/2 that cannot be turned face up (CR 707.2, 708.2a).
-        if (original.face_down) {
-          session.cards[FACE_DOWN_COPY.oracle_id] ??= structuredClone(FACE_DOWN_COPY);
-          Object.assign(obj, { oracle_id: FACE_DOWN_COPY.oracle_id, face: 0, face_down: false, power: null, toughness: null, row: "creatures" });
+      for (let made = 0; made < (action.count ?? 1); made++) {
+        let obj: TableObject;
+        if (action.copy_id) {
+          const original = object(f, action.copy_id);
+          if (original.ability) throw new ServiceError("An ability is copied onto the stack, not the battlefield");
+          obj = {
+            ...structuredClone(original),
+            id: randomUUID(),
+            role: "card",
+            token: true,
+            attached_to: null,
+            cast_count: 0,
+            // Status and counters are not copiable values (CR 707.2).
+            tapped: false,
+            counters: {},
+            attacking: null,
+            control: [],
+          };
+          delete obj.phased_out;
+          delete obj.attached_player;
+          // A copy of a face-down permanent copies its face-down values: a
+          // face-up nameless 2/2 that cannot be turned face up (CR 707.2, 708.2a).
+          if (original.face_down) {
+            session.cards[FACE_DOWN_COPY.oracle_id] ??= structuredClone(FACE_DOWN_COPY);
+            Object.assign(obj, { oracle_id: FACE_DOWN_COPY.oracle_id, face: 0, face_down: false, power: null, toughness: null, row: "creatures" });
+          }
+        } else {
+          if (!tokenCard)
+            throw new ServiceError("Choose a card from the database");
+          session.cards[tokenCard.oracle_id] = tokenCard;
+          obj = { ...makeObject(tokenCard), token: true };
         }
-      } else {
-        if (!tokenCard)
-          throw new ServiceError("Choose a card from the database");
-        session.cards[tokenCard.oracle_id] = tokenCard;
-        obj = { ...makeObject(tokenCard), token: true };
+        obj.owner = obj.controller = seat;
+        obj.entered = { turn: f.turn, seat: f.active };
+        f.objects[obj.id] = obj;
+        const to = session.cards[obj.oracle_id].emblem ? "command" : "battlefield";
+        f.zones[to].push(obj.id);
+        // Like tokens made in one step share a line: "Created Warrior ×3".
+        const last = log.at(-1);
+        if (last?.kind === "token" && last.cards?.[0] === obj.oracle_id && last.to === to && last.target === (seat || undefined)) last.count = (last.count ?? 1) + 1;
+        else log.push({ kind: "token", cards: [obj.oracle_id], count: 1, to, ...(seat ? { target: seat } : {}) });
       }
-      obj.owner = obj.controller = seat;
-      obj.entered = { turn: f.turn, seat: f.active };
-      f.objects[obj.id] = obj;
-      const to = session.cards[obj.oracle_id].emblem ? "command" : "battlefield";
-      f.zones[to].push(obj.id);
-      log.push({ kind: "token", cards: [obj.oracle_id], count: 1, to, ...(seat ? { target: seat } : {}) });
       break;
     }
     case "effect-add": {
