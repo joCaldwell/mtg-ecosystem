@@ -297,6 +297,8 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
     putBack: (ids) => { setBrowse(null); setScry({ verb: "put", looked: [...ids], placement: { top: [...ids] }, hidden: false }); },
     addMana: setManaFor }, boardShown ? focusSeat : side, side);
   const mana = manaFor && f.zones.battlefield.includes(manaFor) ? manaFor : null;
+  // The chooser closes for good once its permanent leaves: a redo never reopens it.
+  useEffect(() => { if (manaFor && !mana) setManaFor(null); }, [manaFor, mana]);
   /** Shows a seat by its number, or yours with 0. */
   const showSeat = (seat: number) => () => {
     if (seat === 0) setFocus(null);

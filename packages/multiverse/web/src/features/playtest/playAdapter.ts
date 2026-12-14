@@ -33,7 +33,8 @@ export function printedMana(text: string | null | undefined): { mana: ManaColor[
   return (text ?? "").split("\n").flatMap((raw) => {
     const line = raw.trim().replace(/^\((.*)\)$/, "$1"), colon = line.indexOf(":");
     const cost = line.slice(0, colon).replace(/^[A-Z][\w' ,-]* — /, "").trim(), effect = line.slice(colon + 1);
-    if (colon < 0 || !/\bAdd\b/.test(effect)) return [];
+    // A quoted ability is granted to other permanents, not this one's.
+    if (colon < 0 || line.slice(0, colon).includes("\"") || !/\bAdd\b/.test(effect)) return [];
     const any = /any (color|type)/.test(effect) ? MANA.filter((c) => c !== "C" || /any type/.test(effect)).map((c) => [c]) : [];
     const parts = any.length ? any : effect.split(/,? or |, /).map((part) => [...part.matchAll(/\{([WUBRGC])\}/g)].map((m) => m[1] as ManaColor));
     return parts.filter((mana) => mana.length).map((mana) => ({ mana, cost }));
