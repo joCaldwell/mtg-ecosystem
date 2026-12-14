@@ -1,4 +1,4 @@
-use crate::support::rehash_json;
+use crate::rules_kernel::rehash_json;
 use mtg_contracts::kir::{EventGroupBy, EventPattern};
 use mtg_core::testkit::*;
 use serde_json::json;

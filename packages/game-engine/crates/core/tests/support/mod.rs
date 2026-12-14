@@ -1,10 +1,9 @@
 //! Drive public-API adversarial witnesses through player projections and validated receipts.
 #![allow(dead_code)]
-use mtg_contracts::{Catalog, Quantity, canonical, digest, strict_read};
+use mtg_contracts::{Catalog, Quantity};
 use mtg_core::{
     AcceptedInput, Advance, Answer, Budget, Candidate, Decision, Flag, Game, Observation,
-    PayAnswer, PlayerId, QueryResult, QueryValue, Reason, Snapshot, ValidatedResponse, Viewer,
-    Zone,
+    PayAnswer, PlayerId, QueryResult, QueryValue, Reason, ValidatedResponse, Viewer, Zone,
 };
 use std::sync::OnceLock;
 
@@ -156,21 +155,6 @@ pub fn finish_pay(undo_on_failure: bool) -> Answer {
 pub fn pick_flag(g: &mut Game, flag: Flag) {
     let r = g.req();
     g.reply(&r, r.select(Candidate::Flag { flag }));
-}
-/// Edit a typed snapshot and re-hash its state so only semantic checks can reject it.
-pub fn rehash_snap(raw: &str, f: impl FnOnce(&mut Snapshot)) -> String {
-    let mut forged: Snapshot = strict_read(raw).unwrap();
-    f(&mut forged);
-    forged.state_sha256 = digest(&forged.state).unwrap();
-    canonical(&forged).unwrap()
-}
-/// Edit snapshot JSON, then re-hash its typed state so only semantic checks can reject it.
-pub fn rehash_json(raw: &str, f: impl FnOnce(&mut serde_json::Value)) -> String {
-    let mut v: serde_json::Value = serde_json::from_str(raw).unwrap();
-    f(&mut v);
-    let mut forged: Snapshot = serde_json::from_value(v).unwrap();
-    forged.state_sha256 = digest(&forged.state).unwrap();
-    canonical(&forged).unwrap()
 }
 /// Accepted inputs of the frozen land-return payment script.
 pub fn payment_inputs() -> Vec<AcceptedInput> {

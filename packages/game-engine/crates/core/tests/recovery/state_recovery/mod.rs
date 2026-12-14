@@ -1,6 +1,4 @@
-use crate::support::{
-    complete, finish_pay, observe, payment_inputs, pick, pick_flag, rehash_json, rehash_snap,
-};
+use crate::support::{complete, finish_pay, observe, payment_inputs, pick, pick_flag};
 use mtg_contracts::kir::{Context, Env, KirError, Node, Tiers};
 use mtg_core::testkit::*;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -180,4 +178,20 @@ pub(super) fn kir_check(
         chosen_counter_removal,
     };
     mtg_contracts::kir::check(node, &env).map(|d| d.tiers)
+}
+
+/// Edit a typed snapshot and re-hash its state so only semantic checks can reject it.
+fn rehash_snap(raw: &str, f: impl FnOnce(&mut Snapshot)) -> String {
+    let mut forged: Snapshot = strict_read(raw).unwrap();
+    f(&mut forged);
+    forged.state_sha256 = digest(&forged.state).unwrap();
+    canonical(&forged).unwrap()
+}
+/// Edit snapshot JSON, then re-hash its typed state so only semantic checks can reject it.
+fn rehash_json(raw: &str, f: impl FnOnce(&mut serde_json::Value)) -> String {
+    let mut v: serde_json::Value = serde_json::from_str(raw).unwrap();
+    f(&mut v);
+    let mut forged: Snapshot = serde_json::from_value(v).unwrap();
+    forged.state_sha256 = digest(&forged.state).unwrap();
+    canonical(&forged).unwrap()
 }

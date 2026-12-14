@@ -1,6 +1,5 @@
 //! Snapshot encoder byte-oracle verification and strict reader rejection.
 use super::*;
-use crate::support::rehash_snap;
 use std::io::{self, Write};
 
 fn exact(g: &Game) -> String {

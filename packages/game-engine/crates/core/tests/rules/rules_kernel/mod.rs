@@ -1,4 +1,4 @@
-use crate::support::{finish_pay, gy, hand, lib, pick, pick_flag, q, rehash_json, rehash_snap};
+use crate::support::{finish_pay, gy, hand, lib, pick, pick_flag, q};
 use mtg_core::testkit::*;
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -199,4 +199,20 @@ fn dmg_occ(source: ObjectId, ctrl: u8, recipient: DamageRecipient, amt: i64) -> 
         recipient,
         amount: q(amt),
     }
+}
+
+/// Edit a typed snapshot and re-hash its state so only semantic checks can reject it.
+pub(crate) fn rehash_snap(raw: &str, f: impl FnOnce(&mut Snapshot)) -> String {
+    let mut forged: Snapshot = strict_read(raw).unwrap();
+    f(&mut forged);
+    forged.state_sha256 = digest(&forged.state).unwrap();
+    canonical(&forged).unwrap()
+}
+/// Edit snapshot JSON, then re-hash its typed state so only semantic checks can reject it.
+pub(crate) fn rehash_json(raw: &str, f: impl FnOnce(&mut serde_json::Value)) -> String {
+    let mut v: serde_json::Value = serde_json::from_str(raw).unwrap();
+    f(&mut v);
+    let mut forged: Snapshot = serde_json::from_value(v).unwrap();
+    forged.state_sha256 = digest(&forged.state).unwrap();
+    canonical(&forged).unwrap()
 }
