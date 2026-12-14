@@ -817,6 +817,9 @@ struct Walk<'a, 'e> {
 
 struct StepProducer {
     battlefield_producer: bool,
+    /// CR 608.2f, 611.2c: a mass return a continuous effect may read
+    /// ([`signatures::mass_return`]).
+    mass_return: bool,
     /// Numeric control results have no verb or object projection.
     signature: Option<&'static VerbSignature>,
     result_zone: Option<ResultZone>,
@@ -840,6 +843,7 @@ impl StepProducer {
         if node.projects_number() {
             return Some(Self {
                 battlefield_producer: false,
+                mass_return: false,
                 signature: None,
                 result_zone: None,
                 miller: None,
@@ -857,6 +861,7 @@ impl StepProducer {
         } = verb_desc(verb).step(verb);
         Some(Self {
             battlefield_producer: battlefield_producer(verb, earlier),
+            mass_return: signatures::mass_return(verb),
             signature: Some(signature),
             result_zone,
             miller: match verb {
@@ -1174,6 +1179,16 @@ impl<'a, 'e> Walk<'a, 'e> {
     /// successor. Recursion into other sets and amounts uses the ordinary
     /// reference walk. Creation grants must capture the whole fresh batch.
     fn battlefield_recipient(&mut self, what: &SetExpr) -> Result<(), KirError> {
+        self.live_recipient(what, false)
+    }
+
+    /// A continuous effect's recipients, which may also be a mass
+    /// return's successors, fixed when the effect begins (CR 611.2c).
+    fn continuous_recipient(&mut self, what: &SetExpr) -> Result<(), KirError> {
+        self.live_recipient(what, true)
+    }
+
+    fn live_recipient(&mut self, what: &SetExpr, continuous: bool) -> Result<(), KirError> {
         let SetExpr::LiveResult {
             step,
             zone: ResultZone::Battlefield,
@@ -1188,7 +1203,7 @@ impl<'a, 'e> Walk<'a, 'e> {
         let producer = self.step_projection(*step, StepRole::Objects)?;
         if !filter.0.is_empty()
             || producer.result_zone != Some(ResultZone::Battlefield)
-            || !producer.battlefield_producer
+            || !(producer.battlefield_producer || continuous && producer.mass_return)
             || (producer
                 .signature
                 .is_some_and(|s| s.verb == EvaluatedVerb::CreateTokens)
