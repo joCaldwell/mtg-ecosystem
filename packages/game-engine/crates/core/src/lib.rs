@@ -31,6 +31,7 @@ pub mod testkit;
 // The public API is this explicit list. Engine internals are `pub` only where
 // external test binaries need them; they stay unreachable unless `testkit`
 // re-exports them (see testkit.rs).
+pub use engine::decision_context::requirement_reason;
 pub use engine::history_query::{HistoryFact, HistoryId, HistoryRecord};
 #[allow(unused_imports)]
 pub(crate) use engine::*;
@@ -79,7 +80,7 @@ pub use engine::{
     VisibleStackTarget, VisibleTableEvent, VisibleTarget, VisibleToken, VisibleTriggerAbility,
     VisibleTriggered, Vote, Work, WorldProposal, Zone, ZoneAction, ZoneRedirect, admit_dynamic_pod,
     distinct_payment_choices, granted_triggered, inspect_dynamic_deck, match_profile,
-    payment_choice_minimum, playable_oracle_ids, policy_digest, validate_pod,
+    playable_oracle_ids, policy_digest, validate_pod,
 };
 pub use engine::{
     AttachmentChange, DamageSettlement, LandPlayChange, LibraryChange, LibraryEnd,

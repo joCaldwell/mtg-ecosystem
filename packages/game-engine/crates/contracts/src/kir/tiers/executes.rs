@@ -234,11 +234,48 @@ fn paid_cost_reads<'a>(c: &'a kir::Cond, out: &mut Vec<&'a str>) {
     });
 }
 
+fn paid_gate(node: &kir::Node) -> bool {
+    let kir::Node::If { condition, .. } = node else {
+        return false;
+    };
+    let mut paid = vec![];
+    paid_cost_reads(condition, &mut paid);
+    !paid.is_empty()
+}
+
+/// `node` with every cost-gated branch emptied, at every depth (a gate
+/// inside another `If`, `ForEach`, `Choose` or trigger program included).
+fn ungated(node: &kir::Node) -> kir::Node {
+    fn strip(node: &mut kir::Node) {
+        if paid_gate(node)
+            && let kir::Node::If {
+                then, otherwise, ..
+            } = node
+        {
+            **then = kir::Node::Seq(vec![]);
+            *otherwise = None;
+        }
+        let Ok(()) = node.try_children_mut(kir::Edges::ALL, &mut |child| {
+            strip(child);
+            Ok::<(), std::convert::Infallible>(())
+        });
+    }
+    let mut node = node.clone();
+    strip(&mut node);
+    node
+}
+
 /// The optional-cost identities a node reads. The engine announces all
-/// program targets, so it cannot admit a target in a cost-gated branch
-/// (CR 601.2c, 702.33d).
+/// program targets whether or not a cost is paid, so a cost-gated branch
+/// may read only a target announced either way: one `announced` (read
+/// outside every cost-gated branch) or one both branches read. A target
+/// only the paid branch reads is refused (CR 601.2c, 702.33d).
 /// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-fn cost_conditions<'a>(node: &'a kir::Node, out: &mut Vec<&'a str>) -> Result<(), String> {
+fn cost_conditions<'a>(
+    node: &'a kir::Node,
+    announced: &BTreeSet<u32>,
+    out: &mut Vec<&'a str>,
+) -> Result<(), String> {
     node.try_walk(kir::Edges::RESOLUTION, &mut |node| match node {
         kir::Node::If {
             condition,
@@ -247,11 +284,15 @@ fn cost_conditions<'a>(node: &'a kir::Node, out: &mut Vec<&'a str>) -> Result<()
         } => {
             let before = out.len();
             paid_cost_reads(condition, out);
+            let then = kir::target_slots(then);
+            let otherwise = otherwise
+                .as_deref()
+                .map(kir::target_slots)
+                .unwrap_or_default();
             if out.len() != before
-                && (!kir::target_slots(then).is_empty()
-                    || otherwise
-                        .as_ref()
-                        .is_some_and(|node| !kir::target_slots(node).is_empty()))
+                && then
+                    .symmetric_difference(&otherwise)
+                    .any(|slot| !announced.contains(slot))
             {
                 return cell("target", "cost_conditional_announcement");
             }
@@ -265,18 +306,6 @@ fn cost_conditions<'a>(node: &'a kir::Node, out: &mut Vec<&'a str>) -> Result<()
         }
         _ => Ok(()),
     })
-}
-
-fn is_entry_effect_move(instruction: &Instruction) -> bool {
-    matches!(
-        instruction.verb(),
-        Some(kir::Verb::Move {
-            what: kir::SetExpr::One {
-                object: kir::Ref::Source
-            },
-            to: kir::Destination::BattlefieldWithEffects { .. },
-        })
-    )
 }
 
 /// CR 601.2d: a fixed total of at least one divided among the sole target
@@ -347,6 +376,7 @@ fn program(
         false,
         in_combat,
         false,
+        false,
     )
 }
 
@@ -363,6 +393,7 @@ fn validate_program(
     chosen_counter_removal: bool,
     in_combat: bool,
     linked_type: bool,
+    aura: bool,
 ) -> Result<(), String> {
     if p.functioning_zone != FunctioningZone::Stack
         || p.resolution != SpellResolution::Instructions
@@ -375,8 +406,13 @@ fn validate_program(
     }
     // CR 702.33d: a "kicked" condition reads a cost this spell declares.
     let mut paid = vec![];
+    let announced: BTreeSet<u32> = p
+        .instructions
+        .iter()
+        .flat_map(|Instruction::Kernel { node, .. }| kir::target_slots(&ungated(node)))
+        .collect();
     for Instruction::Kernel { node, .. } in &p.instructions {
-        cost_conditions(node, &mut paid)?;
+        cost_conditions(node, &announced, &mut paid)?;
     }
     if paid.iter().any(|id| {
         !p.optional_additional_costs
@@ -422,6 +458,13 @@ fn validate_program(
     if matches!(p.variable_target_count(), Some(kir::VariableTargetCount::X)) && !announced_x {
         return cell("target", "variable_group_requires_announced_x");
     }
+    // CR 601.2c, 603.3d: a computed bound is read once, as the targets are
+    // announced; it may read nothing that exists only later.
+    if let Some(kir::VariableTargetCount::Computed { count }) = p.variable_target_count()
+        && !count.announcement_readable(context == Context::Triggered)
+    {
+        return cell("target", "computed_count_reads_resolution");
+    }
     if let Some(division) = &p.division {
         validate_division(p, division)?;
     }
@@ -430,6 +473,7 @@ fn validate_program(
         linked_costs,
         in_combat,
         linked_type,
+        aura,
         granted: false,
         context,
         source_zone,
@@ -469,10 +513,8 @@ fn validate_program(
         })
         .collect();
     if let [(offset, node, body, source_block)] = followups.as_slice() {
-        // CR 400.7, 603.7c: the capture names the objects the immediately
-        // preceding instruction of the same block moved to a proved zone:
-        // the source an activated entry effect returned, every token a
-        // creation made, or the one announced permanent exiled (CR 111.1, 614.16).
+        // CR 400.7, 603.7c: only a plain battlefield move may have
+        // intervening continuous effects. Other captures stay adjacent.
         if let kir::Node::Delayed {
             capture_from: Some(producer),
             ..
@@ -491,18 +533,23 @@ fn validate_program(
             );
             let returns = matches!(body.instructions.as_slice(),
                 [Instruction::Kernel { node, .. }] if node.returns_captured_members());
-            let admitted = producer.checked_add(1) == Some(*offset)
-                && p.instructions.get(producer).is_some_and(|instruction| {
-                    instruction.source_block() == *source_block
-                        && (if returns {
-                            instruction.battlefield_exile_target(&p.targets).is_some()
-                        } else {
-                            (is_entry_effect_move(instruction)
-                                && context == Context::Activated
-                                && exiles)
-                                || instruction.controller_creation().is_some()
-                        })
-                });
+            let admitted = p.instructions.get(producer..*offset).is_some_and(|range| {
+                if !returns && Instruction::captures_battlefield_move(range, *source_block) {
+                    return true;
+                }
+                let [instruction] = range else {
+                    return false;
+                };
+                instruction.source_block() == *source_block
+                    && (if returns {
+                        instruction.battlefield_exile_target(&p.targets).is_some()
+                    } else {
+                        (instruction.is_entry_effect_move()
+                            && context == Context::Activated
+                            && exiles)
+                            || instruction.controller_creation().is_some()
+                    })
+            });
             if !admitted {
                 return cell("program", "delayed_capture_requires_preceding_move");
             }
@@ -516,7 +563,31 @@ fn validate_program(
             return cell("program", "resolution_trigger_final_instruction_and_label");
         }
     } else if !followups.is_empty() {
-        return cell("program", "multiple_resolution_triggers");
+        // CR 603.7a: several delayed triggers, each from its own printed
+        // block, end the program; none captures a move or an event object.
+        let first = p.instructions.len() - followups.len();
+        let admitted =
+            followups
+                .iter()
+                .enumerate()
+                .all(|(index, (offset, node, body, source_block))| {
+                    *offset == first + index
+                        && matches!(
+                            node,
+                            kir::Node::Delayed {
+                                capture_from: None,
+                                capture_event_object: None,
+                                ..
+                            }
+                        )
+                        && body
+                            .instructions
+                            .iter()
+                            .all(|i| i.source_block() == *source_block)
+                });
+        if !admitted {
+            return cell("program", "multiple_resolution_triggers");
+        }
     }
     let mut used = BTreeSet::new();
     for Instruction::Kernel { node, source_block } in &p.instructions {
@@ -660,7 +731,11 @@ fn group_leaf_shape(node: &kir::Node, member: u32) -> Option<Verb> {
 pub(in crate::kir) fn validate_resolution_targets(p: &SpellProgram) -> Result<(), String> {
     if matches!(
         p.variable_target_count(),
-        Some(kir::VariableTargetCount::X | kir::VariableTargetCount::PerPlayer { .. })
+        Some(
+            kir::VariableTargetCount::X
+                | kir::VariableTargetCount::PerPlayer { .. }
+                | kir::VariableTargetCount::Computed { .. }
+        )
     ) || p.targets.iter().any(|t| {
         t.chooser != Chooser::Controller
             || t.stage != EvaluationStage::Announcement
@@ -1234,6 +1309,7 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
             false,
             false,
             false,
+            false,
         );
     }
     // CR 113.6m, 110.4: a graveyard ability paying one fixed mana cost
@@ -1283,7 +1359,11 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
     }
     // CR 702.29a/e, 602.2a: cycling and typecycling use fixed mana and the
     // exact hand card, then draw one or search, reveal and shuffle.
-    if a.program.instructions.iter().any(is_entry_effect_move) {
+    if a.program
+        .instructions
+        .iter()
+        .any(Instruction::is_entry_effect_move)
+    {
         return cell("activated", "entry_effect_move_requires_graveyard_source");
     }
     if a.functioning_zone == FunctioningZone::Hand && hand_discard_activation(a) {
@@ -1338,6 +1418,7 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
                 false,
                 a.cost.chosen_counter_removal().is_some(),
                 a.only_in_combat(),
+                false,
                 false,
             )?;
         }
@@ -1627,6 +1708,7 @@ fn triggered(d: &Definition, a: &TriggeredAbility) -> Result<(), String> {
                 false,
                 a.condition.only_in_combat(),
                 kir::statics::entry_choice(d, false),
+                d.characteristics.subtypes.iter().any(|s| s == "Aura"),
             )?;
         }
     }
@@ -2686,6 +2768,7 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
                     d.cost_announces_x(),
                     d.modal_spell.is_some(),
                     super::spell_cost_object(variant),
+                    false,
                     false,
                     false,
                     false,

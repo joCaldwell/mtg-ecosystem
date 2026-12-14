@@ -2,9 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import type { PlayCard } from '@multiverse/game-ui';
 import type { TrailStep } from '../session/read-state.ts';
 import type { ReadSession, ReadSnapshot } from '../session/controller.ts';
-import { livePlayModel, printedSources, textOnlyImages, type CardImages } from '../presentation/live-play.ts';
+import { faceOf, livePlayModel, printedCards, printedSources, textOnlyImages, type CardImages } from '../presentation/live-play.ts';
 import { SessionStatus } from '../features/table/SessionStatus.tsx';
-import { GameSurface, TableActionNote, TableMinWidth } from '@multiverse/game-ui';
+import { galleryDisplay, GameSurface, TableActionNote, TableMinWidth } from '@multiverse/game-ui';
 import { LivePlayTable } from '../features/live/LivePlayTable.tsx';
 import { ConcedeDialog } from '../features/live/ConcedeDialog.tsx';
 import { useTokenPrintings } from './use-token-printings.ts';
@@ -13,9 +13,10 @@ import { connectionLabel, waitingMessage } from '../session/status.ts';
 import type { LiveDecisionDraft } from '../session/live-decision.ts';
 import { CommandStatus, commandMessage } from '../features/opening/CommandStatus.tsx';
 import { loadRules, loadStops, saveRules, saveStops, type PassRules } from '../session/effects/priority-stops.ts';
-import { loadManaWarning, saveManaWarning, loadCardMarks, loadEffectMarks, loadEffectsPanel, loadMoveSound, loadRows, loadTextCards, saveCardMarks, saveEffectMarks, saveEffectsPanel, saveMoveSound, saveRows, saveTextCards, loadResolutionSpeed, saveResolutionSpeed } from '../session/effects/table-display.ts';
+import { loadManaWarning, saveManaWarning, loadCardMarks, loadEffectMarks, loadEffectsPanel, loadMoveSound, loadRows, loadTextCards, saveCardMarks, saveEffectMarks, saveEffectsPanel, saveMoveSound, saveRows, saveTextCards, loadResolutionSpeed, saveResolutionSpeed, loadGallery, saveGallery } from '../session/effects/table-display.ts';
 import { observeCoins, type CoinFeed } from '../presentation/coin-feed.ts';
-import { liveLogPanel, observeLog, type LiveLog } from '../presentation/live-log.ts';
+import { liveLogPanel, observeLog, oracleCard, ZONE_NAMES, type LiveLog } from '../presentation/live-log.ts';
+import { dismissReveal, observeReveals, type RevealFeed } from '../presentation/reveal-feed.ts';
 
 /** Connection states worth a line on a table that is already showing. */
 const TROUBLE = new Set(['retrying', 'rate-limited', 'unavailable', 'disconnected', 'unauthorized', 'incompatible', 'blocked', 'locks-unavailable']);
@@ -79,6 +80,9 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   // The log reads every committed view since this page opened the table.
   const [log, setLog] = useState<LiveLog | null>(null);
   useEffect(() => { if (coinScope) setLog((was) => observeLog(was, coinScope, snapshot.trail)); }, [snapshot.trail, coinScope]);
+  // Reveals read the same steps' events; the table shows the oldest for a beat.
+  const [revealFeed, setRevealFeed] = useState<RevealFeed | null>(null);
+  useEffect(() => { if (coinScope) setRevealFeed((was) => observeReveals(was, coinScope, snapshot.trail)); }, [snapshot.trail, coinScope]);
   const view = observation?.view;
   const tokens = useTokenPrintings(tokenPrintings, snapshot.trail, requestFetch);
   const logPanel = useMemo(() => view ? liveLogPanel(log?.scope === coinScope ? log : null, view, snapshot.metadata, images, tokens) : null,
@@ -106,6 +110,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   const [rows, setRows] = useState(() => loadRows(account));
   const [cardMarks, setCardMarks] = useState(() => loadCardMarks(account));
   const [textCards, setTextCards] = useState(() => loadTextCards(account));
+  const [gallery, setGallery] = useState(() => galleryDisplay(loadGallery(account)));
   const [speed, setSpeed] = useState(() => loadResolutionSpeed(account));
   // Always pass rules: every game's, and this game's by its match id. A
   // game that has an outcome drops its own rules from storage.
@@ -139,6 +144,14 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   }, [read, snapshot.metadata, images, tokens]);
   const beats = useMemo(() => ({ trail: snapshot.trail, stackAt, speed, onSpeedChange: (next: typeof speed) => { setSpeed(next); saveResolutionSpeed(account, next); } }),
     [snapshot.trail, stackAt, speed, account]);
+  const shownReveal = revealFeed?.scope === coinScope ? revealFeed.queue[0] : undefined;
+  const reveal = useMemo(() => {
+    if (!shownReveal) return undefined;
+    const prints = printedCards(snapshot.metadata, tokens);
+    const { id, player, from, cards, source } = shownReveal;
+    return { id, player, zone: ZONE_NAMES[from], source: source && faceOf(source, prints, images).name, cards: cards.map((oracle) => oracleCard(prints, images, oracle)) };
+  },
+    [shownReveal, snapshot.metadata, tokens, images]);
   const coinSources = useMemo(() => coin ? printedSources(snapshot.metadata, images, 'battlefield') : undefined,
     [coin, snapshot.metadata, images]);
   const connected = interactive && snapshot.connection === 'ready';
@@ -167,7 +180,8 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   return <TableMinWidth back={leave(back)}><GameSurface className={styles.liveSurface}>{model && observation && logPanel
     ? <div className={styles.table}><div className={styles.hidden} role="status" aria-live="polite"><h2>{connectionLabel(snapshot)}</h2></div><LivePlayTable key={coinScope} model={model} view={observation.view} draft={draft} request={request} enabled={openingEnabled}
         status={notes.length ? notes : null} command={snapshot.command} printed={printed}
-        coin={coin} coinSources={coinSources} onCoinDone={dismissCoin} onIntent={intent => { void session.submitIntent(intent); }}
+        coin={coin} coinSources={coinSources} onCoinDone={dismissCoin}
+        reveal={reveal} onRevealDone={(id) => setRevealFeed((feed) => feed && dismissReveal(feed, id))} onIntent={intent => { void session.submitIntent(intent); }}
         stops={stops} onStopsChange={(next) => { setStops(next); saveStops(account, next); }}
         rules={rules.rules} onRulesChange={(next) => { setRules({ game, rules: next }); saveRules(account, game, next, ended); }}
         manaWarning={manaWarning} onManaWarningChange={(on) => { setManaWarning(on); saveManaWarning(account, on); }}
@@ -177,6 +191,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
         rows={rows} onRowsChange={(next) => { setRows(next); saveRows(account, next); }}
         cardMarks={cardMarks} onCardMarksChange={(next) => { setCardMarks(next); saveCardMarks(account, next); }}
         textCards={textCards} onTextCardsChange={(next) => { setTextCards(next); saveTextCards(account, next); }}
+        gallery={gallery} onGalleryChange={(next) => { setGallery(next); saveGallery(account, next); }}
         checkDraft={session.checkDraft} advise={interactive ? session.paymentAdvice : undefined} pilot={interactive ? session.autopilot : undefined} back={back} menuNote={menuNote} over={over}
         beats={beats}
         menu={snapshot.connection === 'idle' ? [] : [

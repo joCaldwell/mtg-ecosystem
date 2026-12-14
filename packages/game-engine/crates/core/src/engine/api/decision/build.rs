@@ -654,38 +654,50 @@ fn payment_decision(
             && cast.origin.is_spell()
         {
             let staged = cast.tap_payment.as_deref().unwrap_or_default();
-            let mut push = |object| {
-                let index = candidates.len() as u32;
-                candidates.push(Candidate::Object { object });
-                index
-            };
-            for &(object, color) in staged {
-                tapped.push(TapPick {
-                    candidate: push(object),
-                    symbol: color.map_or(TapSymbol::Generic, TapSymbol::Color),
+            let eligible = txn.tap_payment_candidates(txn.top()?)?;
+            // Use local indices until the full-cost domains have excluded
+            // impossible payers. Each staged object still gets just one row.
+            for (candidate, (_, colors)) in eligible.iter().enumerate() {
+                tap_payers.push(TapPayer {
+                    candidate: candidate as u32,
+                    pays: colors
+                        .iter()
+                        .copied()
+                        .filter(|&c| c != Color::C)
+                        .map(TapSymbol::Color)
+                        .chain([TapSymbol::Generic])
+                        .collect(),
                 });
             }
-            for (object, colors) in txn.tap_payment_candidates(txn.top()?)? {
-                if staged.iter().any(|&(id, _)| id == object) {
-                    continue;
-                }
-                let mut pays: Vec<_> = colors
-                    .into_iter()
-                    .filter(|c| *c != Color::C && cost.colored.contains(c))
-                    .map(TapSymbol::Color)
-                    .collect();
-                if cost.generic > Quantity::zero() {
-                    pays.push(TapSymbol::Generic);
-                }
-                if !pays.is_empty() {
-                    tap_payers.push(TapPayer {
-                        candidate: push(object),
-                        pays,
-                    });
-                }
+            for &(object, color) in staged {
+                let index = eligible
+                    .iter()
+                    .position(|(id, _)| *id == object)
+                    .ok_or("ineligible staged payer")?;
+                tapped.push(TapPick {
+                    candidate: index as u32,
+                    symbol: Some(color.map_or(TapSymbol::Generic, TapSymbol::Color)),
+                });
             }
-            alternatives |=
-                !tap_payers.is_empty() || !tapped.is_empty() || txn.delve_decision(cast)?.is_some();
+            TapPayer::retain_payable(&mut tap_payers, &cost, &tapped)?;
+            tap_payers.retain(|p| !p.pays.is_empty());
+            let mut indices = vec![None; eligible.len()];
+            let mut candidate = |index: u32| {
+                *indices[index as usize].get_or_insert_with(|| {
+                    let id = candidates.len() as u32;
+                    candidates.push(Candidate::Object {
+                        object: eligible[index as usize].0,
+                    });
+                    id
+                })
+            };
+            for pick in &mut tapped {
+                pick.candidate = candidate(pick.candidate);
+            }
+            for payer in &mut tap_payers {
+                payer.candidate = candidate(payer.candidate);
+            }
+            alternatives |= !tap_payers.is_empty() || txn.delve_decision(cast)?.is_some();
         }
         (
             Reason::Mana { source },
@@ -867,9 +879,21 @@ fn target_decision(txn: &RulesTxn) -> Result<Decision<Rules>, String> {
                 Some(_) => txn.announced_x(entry)?,
                 None => None,
             };
-            program
+            let (min, max) = program
                 .target_count_bounds(eligible, announced.as_ref())
-                .ok_or("invalid X target count")?
+                .ok_or("invalid X target count")?;
+            // CR 601.2c: once announced, the number never changes.
+            match program.variable_target_count() {
+                Some(mtg_contracts::kir::VariableTargetCount::Computed { count }) => {
+                    let count = txn.announcement_amount(entry, count)?;
+                    let count =
+                        count
+                            .to_u32()
+                            .unwrap_or(if count.is_negative() { 0 } else { u32::MAX });
+                    (min, max.min(count))
+                }
+                _ => (min, max),
+            }
         } else {
             (u32::from(!spec.announcement.optional), 1)
         };

@@ -178,13 +178,6 @@ impl StoredStack {
         }
         Ok(())
     }
-    #[cfg(feature = "testkit")]
-    pub fn node_pointers(&self) -> Vec<usize> {
-        self.rows()
-            .iter()
-            .map(|n| *n as *const StackNode as usize)
-            .collect()
-    }
 }
 impl PartialEq for StoredStack {
     fn eq(&self, other: &Self) -> bool {
@@ -904,26 +897,6 @@ impl StoredPermittedView {
         let mut replacement = Self::from(public);
         replacement.reuse_previous(Some(self));
         *self = replacement;
-    }
-    #[cfg(feature = "testkit")]
-    pub fn replace_public_objects(&mut self, objects: Vec<VisibleObject>) {
-        self.update_public(|v| v.objects = objects);
-    }
-    #[cfg(feature = "testkit")]
-    pub fn mutate_object(&mut self, index: usize, edit: impl FnOnce(&mut VisibleObject)) {
-        // No &mut StoredObject/StoredViewData escapes; the caller cannot warm a
-        // row cache while retaining its mutable underlying VisibleObject.
-        self.standalone_charge.take();
-        let row = &mut Arc::make_mut(&mut self.data.objects)[index];
-        let mut public = row
-            .0
-            .value
-            .clone()
-            .map_handles(|h| ObjectHandle::from(&h), |h| EffectHandle::from(&h));
-        edit(&mut public);
-        *row = StoredObject::new(
-            public.map_handles(|h| super::HandleId::from(&h), |h| super::HandleId::from(&h)),
-        );
     }
 }
 

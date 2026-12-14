@@ -2,6 +2,7 @@ import type { Observation, VisibleTableEvent } from '@multiverse/game-server-sdk
 import type { PlayFace, PlayLogCard, PlayLogCounts, PlayLogLine, PlayLogPart, PlayLogRun, PlayLogTurn } from '@multiverse/game-ui';
 import { facePair, rollLine } from '@multiverse/game-ui/badges';
 import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
+import { revealsIn } from './reveal-feed.ts';
 import { faceOf, keywordText, printedCards, textOnlyImages, seatHandle, seatTones, type CardImages, type TokenPrintings, type View } from './live-play.ts';
 
 /* The live table's log, read from the committed views this page saw. The wire
@@ -141,7 +142,7 @@ const list = (objects: readonly VisibleObject[]): LogPart[] => {
 
 const turnOf = (view: View) => (view.setup ? 0 : view.turn.number);
 const castingIn = (view: View): LiveLog['casting'] =>
-  Object.fromEntries(view.stack.flatMap((entry) => entry.spell && !entry.cast_complete ? [[entry.spell, null]] : []));
+  Object.fromEntries(view.stack.flatMap((entry) => entry.spell && !entry.cast_complete && !entry.spell_copy ? [[entry.spell, null]] : []));
 const newestRoll = (view: View) => Math.max(-1, ...(view.random_outcomes ?? []).map((outcome) => outcome.id));
 
 function advance(log: LiveLog, cursor: string, view: View, events: readonly VisibleTableEvent[]): LiveLog {
@@ -154,9 +155,9 @@ function advance(log: LiveLog, cursor: string, view: View, events: readonly Visi
     since = view.setup ? null : view.turn.number;
     rolled = newestRoll(view);
     casting = castingIn(view);
-    if (view.setup) opening(lines, null, view);
+    if (view.setup) opening(lines, null, view, []);
   } else {
-    if (before.setup || view.setup) opening(lines, before, view);
+    if (before.setup || view.setup) opening(lines, before, view, events);
     // Hands are reshuffled and redrawn during the opening: only its result counts.
     if (!before.setup && !view.setup) casting = table(lines, before, view, casting, events);
     rolled = rolls(lines, view, rolled);
@@ -189,21 +190,10 @@ export function voteProgress(view: View, names: ReadonlyMap<string, string>): st
   }).join(' · ') || null;
 }
 
-/** The (player, Oracle id) rows `now` holds more often than `before`. */
-function addedRows(before: readonly [number, string][] | undefined, now: readonly [number, string][] | undefined): [number, string][] {
-  const seen = new Map<string, number>();
-  for (const [player, oracle] of before ?? []) seen.set(`${player}\n${oracle}`, (seen.get(`${player}\n${oracle}`) ?? 0) + 1);
-  return (now ?? []).filter(([player, oracle]) => {
-    const key = `${player}\n${oracle}`, n = seen.get(key) ?? 0;
-    if (n) seen.set(key, n - 1);
-    return !n;
-  });
-}
-
 /** Mulligans and keeps from the opening's public tally. CR 103.5: a hand of
  * seven; CR 103.5c: a Commander game's first mulligan is free, so a kept hand
  * bottoms one card fewer than its mulligans (core: setup.rs, Bottom). */
-function opening(lines: Lines, before: View | null, view: View): void {
+function opening(lines: Lines, before: View | null, view: View, events: readonly VisibleTableEvent[]): void {
   const was = new Map((before?.setup?.players ?? []).map((p) => [p.player, p]));
   // The opening ends once every player kept.
   const now = view.setup?.players ?? before?.setup?.players.map((p) => ({ ...p, kept: true })) ?? [];
@@ -215,13 +205,24 @@ function opening(lines: Lines, before: View | null, view: View): void {
       lines.add(p.player, [`Kept ${kept}`], { kept });
     }
   }
-  // CR 103.6b, 701.20a: a card revealed from its owner's opening hand is
-  // known to every player, by Oracle identity.
-  for (const [owner, oracle_id] of addedRows(before?.known_searched_hand, view.known_searched_hand)) lines.add(owner, ['Revealed ', { oracle_id }]);
+  // CR 103.6b: a card revealed from its owner's opening hand.
+  revealed(lines, before, view, events);
   // CR 103.6a: a card begun on the battlefield from its owner's opening hand.
   const begun = new Set((before?.objects ?? []).filter((o) => o.zone.zone === 'battlefield').map((o) => o.handle));
   for (const object of view.objects) {
     if (object.zone.zone === 'battlefield' && !begun.has(object.handle)) lines.add(object.controller, ['Began with ', { object }, ' on the battlefield']);
+  }
+}
+
+/** The zones a reveal names, as the table labels them. */
+export const ZONE_NAMES: Record<ZoneName, string> = {
+  battlefield: 'Battlefield', graveyard: 'Graveyard', exile: 'Exile', library: 'Library', hand: 'Hand', command: 'Command zone', stack: 'Stack',
+};
+/** "Hand: A, B · Source" for each reveal or look core sent this seat; core
+ * says no verb yet, so the line adds none. */
+function revealed(lines: Lines, before: View | null, view: View, events: readonly VisibleTableEvent[]): void {
+  for (const { player, from, cards, source } of revealsIn(events, view, before)) {
+    lines.add(player, [`${ZONE_NAMES[from]}: `, ...cards.flatMap((oracle_id, i): LogPart[] => [...(i ? [', '] : []), { oracle_id }]), ...(source ? [' · ', { object: source }] : [])]);
   }
 }
 
@@ -427,8 +428,7 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
     delete casting[entry.spell];
   }
   abilities(lines, before, view, was, now);
-  // CR 701.20a: library cards revealed while a spell resolves, public to all.
-  for (const [player, oracle_id] of addedRows(before.revealed_library_cards, view.revealed_library_cards)) lines.add(player, ['Revealed ', { oracle_id }, ' from the library']);
+  revealed(lines, before, view, events);
   combat(lines, before, view, was, now);
   players(lines, before, view);
   return casting;
@@ -453,8 +453,8 @@ function departures(lines: Lines, before: View, events: readonly VisibleTableEve
   for (const e of events) {
     if (e.kind !== 'departed') continue;
     const entry = before.stack.find((s) => s.handle === e.handle);
-    // A cast or activation backed out before it finished was never logged.
-    if (!entry?.cast_complete) continue;
+    // A cast or activation backed out before it finished was never logged; a copy is never cast (CR 707.10).
+    if (!entry?.cast_complete && !entry?.spell_copy) continue;
     if (entry.spell) named.add(entry.spell);
     const word = { word: OUTCOME_WORDS[e.outcome.result], player: entry.controller };
     const to = e.outcome.result === 'removed' && e.destination ? [` for ${ZONE_WORDS[e.destination.zone]}`] : [];
@@ -565,6 +565,20 @@ export interface LiveLogPanel {
    * with one player, where a round is a turn. */
   readonly round: number | null;
 }
+/** A card named by Oracle identity alone (a revealed card): it has no
+ * object, so its zone is unknown and the image follows the private-zone rule,
+ * as printedSources does. A several-faced card shows its first face, named by
+ * all of them, and turns to the second in the preview. */
+export function oracleCard(printed: ReturnType<typeof printedCards>, images: CardImages, oracle_id: string): PlayLogCard {
+  const faces = (printed.cards.get(oracle_id)?.faces ?? []).map((f): PlayFace => ({
+    name: f.name, image: f.image_url ? images(f.image_url, 'hand') : null,
+    manaCost: f.mana_cost ?? null, typeLine: f.type_line ?? null, text: f.oracle_text ?? null, stats: null,
+  }));
+  const pair = faces.length ? facePair(faces, 0) : { face: { name: 'Unidentified card' } };
+  const face = faces.length > 1 ? { ...pair.face, name: faces.map((f) => f.name).join(' // ') } : pair.face;
+  return { key: oracle_id, name: face.name, image: face.image ?? null, preview: () => ({ id: `log:${oracle_id}`, face, otherFace: pair.otherFace ?? null }) };
+}
+
 export function liveLogPanel(log: LiveLog | null, view: View, metadata: PresentationArtifact | null, images: CardImages = textOnlyImages, tokens?: TokenPrintings): LiveLogPanel {
   const printed = printedCards(metadata, tokens);
   const tones = seatTones(view);
@@ -576,19 +590,7 @@ export function liveLogPanel(log: LiveLog | null, view: View, metadata: Presenta
       name: face.name, image: face.image, preview: () => ({ id: `log:${object.handle}`, face }),
     };
   };
-  // A card named by Oracle identity alone has no object, so its zone is
-  // unknown: the image follows the private-zone rule, as printedSources does.
-  // A several-faced card shows its first face, named by all of them, and
-  // turns to the second in the preview.
-  const named = (oracle_id: string): PlayLogCard => {
-    const faces = (printed.cards.get(oracle_id)?.faces ?? []).map((f): PlayFace => ({
-      name: f.name, image: f.image_url ? images(f.image_url, 'hand') : null,
-      manaCost: f.mana_cost ?? null, typeLine: f.type_line ?? null, text: f.oracle_text ?? null, stats: null,
-    }));
-    const pair = faces.length ? facePair(faces, 0) : { face: { name: 'Unidentified card' } };
-    const face = faces.length > 1 ? { ...pair.face, name: faces.map((f) => f.name).join(' // ') } : pair.face;
-    return { key: oracle_id, name: face.name, image: face.image ?? null, preview: () => ({ id: `log:${oracle_id}`, face, otherFace: pair.otherFace ?? null }) };
-  };
+  const named = (oracle_id: string) => oracleCard(printed, images, oracle_id);
   const part = (p: LogPart): PlayLogPart => (typeof p === 'string' ? p : 'object' in p ? card(p.object) : 'word' in p ? { word: p.word, seat: seat(p.player) } : named(p.oracle_id));
   const entries = log?.entries ?? [];
   const groups: { turn: number; entries: LogEntry[] }[] = [];

@@ -117,31 +117,5 @@ fn player_counts_linked_draws_apnap_order_and_simultaneous_tokens() {
     assert!(batches.next().is_none());
     assert!(matches!(batch.group, EventGroup::Simultaneous { .. }));
     assert_eq!(batch.occurrences.len(), 2);
-    for (i, (ev, creator)) in batch
-        .occurrences
-        .iter()
-        .zip([PlayerId(0), PlayerId(2)])
-        .enumerate()
-    {
-        assert_eq!(ev.id.path, [i as u32]);
-        let cr = ev.actual.creation.as_ref().unwrap();
-        assert_eq!(
-            (cr.controller, cr.predefined),
-            (creator, Some(PredefinedToken::Food))
-        );
-        let [id] = cr.objects.as_slice() else {
-            panic!("{cr:?}")
-        };
-        assert_eq!(
-            (
-                g.state.rules.cards[&id.card].owner,
-                g.current(*id).unwrap().controller
-            ),
-            (creator, creator)
-        );
-        assert_eq!(
-            g.copiable_definition(*id).unwrap().characteristics.kind,
-            CardKind::Artifact
-        );
-    }
+    check(&g, "tok 0:Food Token=1; tok 2:Food Token=1");
 }

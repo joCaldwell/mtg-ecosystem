@@ -22,6 +22,7 @@ fn trig_env(a: &mtg_contracts::TriggeredAbility) -> kir::Env<'_> {
         in_combat: a.condition.only_in_combat(),
         linked_costs: &[],
         linked_type: false,
+        aura: false,
         granted: false,
         targets: &[],
         event: Some(&a.condition),
@@ -39,6 +40,7 @@ fn captured(g: &Game) -> Vec<ObjectId> {
         .as_object()
         .unwrap()
         .values()
+        .flat_map(|rows| rows.as_array().unwrap())
         .map(|r| serde_json::from_value(r["capture"]["event_object"].clone()).unwrap())
         .collect()
 }

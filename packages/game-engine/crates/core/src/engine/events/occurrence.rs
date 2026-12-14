@@ -342,6 +342,16 @@ fn apply_move(
     // than the battlefield is revealed to all players as it moves. Public
     // zones show it; a hand or library keeps that public knowledge.
     if o.face_down.is_some() && !face_down_entry {
+        if *destination != Zone::Battlefield {
+            publish::table_events::push_reveal(
+                txn,
+                kir::Shown::All,
+                owner,
+                o.zone,
+                &[*object],
+                None,
+            )?;
+        }
         match *destination {
             Zone::Hand { owner } => txn.remember_revealed_hand(owner, &[successor])?,
             Zone::Library { .. } => txn.remember_revealed_library_top(successor),
@@ -604,9 +614,11 @@ fn apply_occurrence_leaf(
         ProposedEvent::ShuffleLibraryToTop { player, found } => {
             _txn.apply_library_shuffle(*player, *found)?
         }
-        ProposedEvent::RevealFound { player, objects } => {
-            _txn.apply_found_reveal(*player, objects)?
-        }
+        ProposedEvent::RevealFound {
+            player,
+            objects,
+            source,
+        } => _txn.apply_found_reveal(*player, objects, *source)?,
         ProposedEvent::Attach { object, target } => {
             let prior = entry_state.unwrap_or(_txn);
             let current = prior.current(*object)?;

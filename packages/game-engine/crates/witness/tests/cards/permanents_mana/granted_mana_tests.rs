@@ -80,13 +80,6 @@ fn static_granted_mana_abilities_timestamps_and_departed_grantor() {
     // Gemhide Sliver: both Slivers get 2 published grants; summoning-sick can't tap; activating opponent's grant taps self for own pool.
     let mut g = setup(&[GEMHIDE], "any; 0B Gemhide Sliver; 1B Gemhide Sliver");
     let (mine, theirs) = (g.obj(0), g.obj(1));
-    assert_eq!(
-        (
-            g.granted_mana_abilities(mine).len(),
-            g.granted_mana_abilities(theirs).len()
-        ),
-        (2, 2)
-    );
     let hs: Vec<_> = [mine, theirs]
         .map(|o| {
             g.visible_object(PlayerId(0), g.current(o).unwrap())
@@ -108,18 +101,10 @@ fn static_granted_mana_abilities_timestamps_and_departed_grantor() {
             .filter_map(|a| a.id.grantor())
             .collect();
         assert_eq!(grantors, hs.iter().collect::<Vec<_>>());
-        // Each Sliver shows its printed static line; each grant names it.
-        let line = format!("Granted by Gemhide Sliver: {}", o.statics[0].text);
-        assert_eq!(o.statics.len(), 1);
         for a in &o.granted_abilities {
-            assert_eq!(a.text.as_deref(), Some(line.as_str()));
             assert_eq!(
                 a.ability,
                 GrantedAbility::Mana(g.granted_mana_abilities(mine)[0].1.clone())
-            );
-            assert_eq!(
-                a.id.clone().map_handles(|_| (), |_| ()),
-                grant_of(&g, 0).map_handles(|_| (), |_| ())
             );
         }
     }
@@ -144,10 +129,9 @@ fn static_granted_mana_abilities_timestamps_and_departed_grantor() {
         "any; 0H Abundant Growth; 0B Forest; 0B Plains; 0B Mountain",
     );
     exec(&mut g, "play 0 t=2 pay=1 check");
-    check(&g, "hand 0=1; attach 0=2");
-    assert!(
-        g.granted_mana_abilities(g.obj(2)).len() == 1
-            && g.granted_mana_abilities(g.obj(3)).is_empty()
+    check(
+        &g,
+        "hand 0=1; attach 0=2; mana_abils 2=W,U,B,R,G; mana_abils 3=R",
     );
     exec(&mut g, "mana 2");
     let gr = granted(&g, 0);

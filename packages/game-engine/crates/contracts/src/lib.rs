@@ -940,6 +940,43 @@ pub enum Instruction {
     Kernel { node: kir::Node, source_block: u32 },
 }
 impl Instruction {
+    /// CR 702.84a: the source form of a move with entry effects.
+    pub fn is_entry_effect_move(&self) -> bool {
+        matches!(
+            self.verb(),
+            Some(kir::Verb::Move {
+                what: kir::SetExpr::One {
+                    object: kir::Ref::Source
+                },
+                to: kir::Destination::BattlefieldWithEffects { .. },
+            })
+        )
+    }
+
+    /// CR 400.7j, 603.7c: the delayed body follows one battlefield
+    /// move and any continuous effects on the way, joined or separate.
+    pub fn captures_battlefield_move(range: &[Self], block: u32) -> bool {
+        use kir::{Node, Verb};
+        let Some((Self::Kernel { node, source_block }, later)) = range.split_first() else {
+            return false;
+        };
+        let nodes = match node {
+            Node::Seq(nodes) => nodes.as_slice(),
+            _ => std::slice::from_ref(node),
+        };
+        let Some((Node::Do(verb @ Verb::Move { .. }), rest)) = nodes.split_first() else {
+            return false;
+        };
+        *source_block == block
+            && kir::battlefield_producer(verb, &[])
+            && rest
+                .iter()
+                .all(|node| matches!(node, Node::Do(Verb::Continuous { .. })))
+            && later.iter().all(|i| {
+                i.source_block() == block && matches!(i.verb(), Some(Verb::Continuous { .. }))
+            })
+    }
+
     /// CR 111.1, 707.2: the recipes at the token's recorded node.
     /// Copies also carry the chosen original, so they may be nested
     /// under an object choice such as populate (CR 701.36a).
@@ -2632,16 +2669,17 @@ impl Definition {
             })
     }
 
-    /// CR 107.3a/i, 601.2b: a spell's own cast trigger shares its X.
-    /// Only printed triggers are checked against this definition.
+    /// CR 107.3a, 107.3e, 601.2b: a cast trigger reads the X announced for
+    /// the spell it names: this spell's own, or any spell whose mana cost
+    /// contains `{X}`. Only printed triggers are checked against this
+    /// definition (CR 107.3j).
     pub(crate) fn trigger_reads_x(&self, ability: &TriggeredAbility) -> bool {
+        let pattern = ability.condition.pattern();
         self.entry_trigger_reads_x(ability)
-            || (matches!(
-                self.characteristics.kind,
-                CardKind::Instant | CardKind::Sorcery
-            ) && self.cost_announces_x()
+            || (self.cost_announces_x()
                 && ability.functioning_zone == FunctioningZone::Stack
-                && ability.condition.pattern().casts_source())
+                && pattern.casts_source())
+            || pattern.casts_x_spell()
     }
 
     /// CR 107.3m: an ability that triggers when this permanent enters reads

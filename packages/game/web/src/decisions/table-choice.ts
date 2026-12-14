@@ -80,12 +80,10 @@ export function tablePick(request: Decision, labels: readonly Label[], context: 
   const shape = tableShape(request);
   const ordered = request.shape.shape === 'order';
   if (!shape || shape.slots.length === 0) return null;
-  // A card subject is one choice about it; a colour subject is the symbol its
-  // slot's picks pay (a convoke tap, CR 702.51a), so its creatures click on
-  // the table. Any other subject is a pairing.
+  // A single choice about a card is direct. Other subjects require a pairing.
   const only = shape.slots.length === 1 ? shape.slots[0]! : null;
   const about = only?.role.role === 'choice' && only.max === 1 && only.subject != null && request.candidates[only.subject]?.candidate === 'object' ? only.subject : null;
-  if (about == null && shape.slots.some((slot) => slot.subject != null && request.candidates[slot.subject]?.candidate !== 'color')) return null;
+  if (about == null && shape.slots.some((slot) => slot.subject != null)) return null;
   const options: TableOption[] = shape.slots.flatMap((slot, i) => slot.allowed.map((index) => {
     const option = candidateOption(request, labels, context, index);
     const label = context?.candidates?.[index];
@@ -102,9 +100,7 @@ export function tablePick(request: Decision, labels: readonly Label[], context: 
     && (request.candidates[option.index] as Extract<Candidate, { candidate: 'action' }>).action.action === 'pass');
   const subject = about == null ? null
     : { label: candidateOption(request, labels, context, about).label, handle: candidateHandle(request.candidates[about], context, about) };
-  // A lone colour slot of one still drafts: its tap answers on Confirm.
-  const colourOnly = only?.subject != null && request.candidates[only.subject]?.candidate === 'color';
-  return { options, subject, single: !ordered && only?.max === 1 && !colourOnly, ordered, pass: pass?.index ?? null };
+  return { options, subject, single: !ordered && only?.max === 1, ordered, pass: pass?.index ?? null };
 }
 
 /** The pass a priority decision offers, read from the decision itself: a
@@ -328,19 +324,6 @@ export function tableProgress(request: Decision, draft: TableDraft): string {
     : slots.length > 1 && slots.every((slot) => slot.max === 1) ? [filledSlots(slots.map((_, i) => i)), slots.filter((slot) => slot.min > 0).length, slots.length]
     : [draft.reduce((n, picks) => n + picks.length, 0), total?.rule === 'total' ? total.min : slots.reduce((n, slot) => n + slot.min, 0), tableMost(request)];
   return least >= most && most <= 99 ? `${done} of ${most}` : `${done} chosen`;
-}
-
-/** The symbol each drafted tap pays, in slot order: its slot's colour
- * subject, else `1` for core's generic slot (CR 702.51a). Null unless some
- * slot is about a colour. */
-export function tapSymbols(request: Decision, draft: TableDraft): string[] | null {
-  const shape = tableShape(request);
-  const colour = (slot: PickShape['slots'][number]) => {
-    const c = slot.subject == null ? undefined : request.candidates[slot.subject];
-    return c?.candidate === 'color' ? c.color : null;
-  };
-  if (!shape?.slots.some(colour)) return null;
-  return shape.slots.flatMap((slot, i) => (draft[i] ?? []).map(() => colour(slot) ?? '1'));
 }
 
 /** Each target slot of a pick with several (CR 601.2c), named by core, for the bar's slot buttons; null for fewer than two. */

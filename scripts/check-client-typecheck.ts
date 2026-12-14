@@ -4,7 +4,8 @@
 // packages/game. Each step needs its package's own lock installed; a missing
 // install fails with the command to run, and nothing is installed here.
 //
-// Usage: node scripts/check-client-typecheck.ts
+// Usage: node scripts/check-client-typecheck.ts [--deps-only]
+// --deps-only stops after the install checks; the gate runs it first to fail fast.
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -17,10 +18,19 @@ const game = path.join(root, "packages/game");
 const lock = JSON.parse(fs.readFileSync(path.join(game, "package-lock.json"), "utf8"));
 const installed = path.join(game, "node_modules/typescript/package.json");
 const version = fs.existsSync(installed) ? JSON.parse(fs.readFileSync(installed, "utf8")).version : undefined;
+const install = (pkg: string) => `sh scripts/engine-env.sh npm --prefix packages/${pkg} ci --workspaces=false --ignore-scripts`;
 if (version !== lock.packages["node_modules/typescript"]?.version) {
-  console.error("client-typecheck: packages/game dependencies are not installed from its lock; run from the repository root: sh scripts/engine-env.sh npm --prefix packages/game ci --workspaces=false --ignore-scripts");
+  console.error(`client-typecheck: packages/game dependencies are not installed from its lock; run from the repository root: ${install("game")}`);
   process.exit(1);
 }
+// The client imports game-ui and deck-builder sources, which resolve their own installs.
+for (const pkg of ["game-ui", "deck-builder"]) {
+  if (!fs.existsSync(path.join(root, "packages", pkg, "node_modules/.package-lock.json"))) {
+    console.error(`client-typecheck: packages/${pkg} dependencies are not installed; run from the repository root: ${install(pkg)}`);
+    process.exit(1);
+  }
+}
+if (process.argv.includes("--deps-only")) process.exit(0);
 
 const steps: [string, string[], string][] = [
   [process.execPath, ["packages/game-server/sdk/scripts/build.mjs"], root],

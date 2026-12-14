@@ -2,7 +2,7 @@ use super::*;
 use serde_json::{Value, json};
 
 fn board(what: &Value, ctx: Context) -> Result<SetExpr, Failure> {
-    lower_board_set(&object(what)?, ctx)
+    lower_board_set(&object(what)?, ctx, true)
 }
 
 #[test]

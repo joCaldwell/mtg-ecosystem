@@ -111,7 +111,6 @@ pub(super) fn combine(operands: Vec<SetExpr>) -> Option<SetExpr> {
 }
 
 pub(super) fn lower(cx: &mut StepCx<'_>, members: &[ast::Effect]) -> Result<Instruction, Failure> {
-    uncounted(cx)?;
     if members.len() < 2 {
         return Err(step("simultaneous", "unlowered"));
     }

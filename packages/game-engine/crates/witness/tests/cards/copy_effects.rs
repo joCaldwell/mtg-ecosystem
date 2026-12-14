@@ -48,16 +48,8 @@ fn mirage_mirror_and_thespians_stage_copy_effects_and_exceptions() {
     row(&g, mirror_id, Some(BEARS));
     exec(
         &mut g,
-        "act 1; t 12; pay 5..=6; settle; act 1; pay 7..=8; pickc 10; settle; restore",
-    );
-    assert_eq!(
-        g.state
-            .rules
-            .tokens
-            .values()
-            .map(|t| t.definition.name.as_str())
-            .collect::<Vec<_>>(),
-        ["Pegasus Token"]
+        "act 1; t 12; pay 5..=6; settle; act 1; pay 7..=8; pickc 10; settle; restore; \
+         chk tok 0:Pegasus Token=1",
     );
     exec(
         &mut g,

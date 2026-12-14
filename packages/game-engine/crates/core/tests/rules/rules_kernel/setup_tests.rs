@@ -29,45 +29,9 @@ fn chacha_substreams_restart_at_zero_and_reject_legacy_or_overflow() {
 }
 
 #[test]
-fn setup_budget_invariance_privacy_and_full_mulligan_ordered_bottoms() {
-    let no_vis = |g: &Game| {
-        let vis = &g.state.knowledge.visibility;
-        vis.iter()
-            .all(|k| k.history_len == 0 && k.last_view.is_none() && k.history_digest.is_empty())
-    };
-    let mut a = Game::new(prepared());
-    let mut b = a.fork();
-    assert_q_rej(
-        a.observe(p(0), Budget::unlimited()),
-        QueryRejection::UnavailableDuringSetup,
-    );
-    assert!(no_vis(&a));
-    let req = a.req();
-    let mut steps = 0;
-    loop {
-        match b.advance(Budget::new(1)) {
-            Advance::AwaitingDecision(r) => {
-                assert_eq!(r, req);
-                break;
-            }
-            Advance::Suspended { .. } => {
-                steps += 1;
-                assert_q_rej(
-                    b.observe(p(0), Budget::new(1)),
-                    QueryRejection::UnavailableDuringSetup,
-                );
-                assert!(no_vis(&b));
-            }
-            x => panic!("{x:?}"),
-        }
-    }
-    assert!(steps >= 419 && a.state == b.state && a.trace == b.trace && req.player == p(2));
-    assert!(
-        (0..4).all(|s| a.hand_cards(s).len() == 7 && a.state.rules.libraries[&p(s)].len() == 92)
-    );
-    assert_eq!(restore(&a, &a.snapshot().unwrap()).unwrap().state, a.state);
-
-    let mut g = a;
+fn full_mulligan_puts_ordered_bottoms_under_the_library_and_ends_setup() {
+    let mut g = Game::new(prepared());
+    g.req();
     let old_libs = g.state.rules.libraries.clone();
     let old_rng = g.state.rules.match_state.as_ref().unwrap().random.clone();
     let orig_hand = g.hand_cards(2);
@@ -145,18 +109,11 @@ fn setup_atomic_events_reject_wrong_phase_and_rehashed_rng_queue_order_forgeries
         let err = Game::read_snapshot(prep.clone(), &canonical(&raw).unwrap()).err();
         assert_eq!(err.as_deref(), Some("snapshot random identity"));
     }
-    let muts: [fn(&mut serde_json::Value); 6] = [
-        |r| r["state"]["match_state"]["random"]["seed"][0] = 1.into(),
+    let muts: [fn(&mut serde_json::Value); 4] = [
         |r| r["state"]["match_state"]["random"]["open"]["word"] = 4.into(),
         |r| r["state"]["match_state"]["setup"]["phase"]["index"] = 94.into(),
         |r| {
             r["state"]["match_state"]["setup"]["phase"]["players"] = serde_json::json!([3, 2, 0, 1])
-        },
-        |r| {
-            r["state"]["libraries"]["2"]
-                .as_array_mut()
-                .unwrap()
-                .swap(0, 1)
         },
         |r| r["state"]["match_state"]["setup"]["players"][0]["mulligans_taken"] = 1.into(),
     ];

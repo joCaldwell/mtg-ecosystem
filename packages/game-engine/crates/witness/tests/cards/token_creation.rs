@@ -1,6 +1,5 @@
-//! Counted/specified token creation (Treasures, resolution-time counts, tapped, X) and verified
-//! 256-token capacity truncation across replay, live journal, and pods. CR 111.1-4/10, 603.2c, 608.2h, 614.1c, 903.3.
-use mtg_contracts::kir::{Amount, Verb};
+//! Counted/specified token creation (Treasures, resolution-time counts, tapped, X, landwalk) and verified
+//! 256-token capacity truncation across replay, live journal, and pods. CR 111.1-4/10, 702.14c, 603.2c, 608.2h, 614.1c, 903.3.
 use mtg_core::testkit::*;
 use mtg_witness::{check, exec, record, run, setup};
 
@@ -57,13 +56,6 @@ fn token_creation_treasures_counts_tapped_and_x() {
             &[KRENKO_MOB_BOSS, GOBLIN_PIKER],
             "any; 0H Lightning Bolt; 1>0B! Krenko, Mob Boss; 0B Goblin Piker; 0B Mountain; 0B Soul's Attendant; libs Island*6",
         );
-        assert!(crate::has_verb(
-            g.copiable_definition(g.obj(1)).unwrap(),
-            |v| matches!(
-                v,
-                Verb::CreateTokens { parts, .. } if parts.iter().any(|p| matches!(p.count, Amount::Count { .. }))
-            )
-        ));
         exec(
             &mut g,
             if respond {
@@ -131,6 +123,12 @@ fn token_creation_treasures_counts_tapped_and_x() {
         "any; 0H Secure the Wastes; 0B Plains*3; libs Island*6",
         "cast 0; x 2; pay 1,2,3; settle",
         "tok 0:Warrior Token=2",
+    );
+    run(
+        &[record!("87b55d99-badc-45e3-8364-173a400c4d7e")], // Goblin Scouts
+        "any; 0H Goblin Scouts; 0B Mountain*5; libs Island*6",
+        "cast 0; pay 1,2,3,4,5; settle",
+        "tok 0:Goblin Scout Token=3; kw T0=mountainwalk",
     );
 }
 

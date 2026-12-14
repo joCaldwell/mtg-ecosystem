@@ -215,6 +215,46 @@ impl Amount {
             of: Ref::AnnouncedX,
         }
     }
+    /// CR 601.2c, 603.3d: a number read as targets are announced, before
+    /// any target, step result, event value or vote exists: a fixed value,
+    /// counters, devotion, life or a stat of the source or its players, and
+    /// (only for a `trigger`, reading its own source) cost payments.
+    pub fn announcement_readable(&self, trigger: bool) -> bool {
+        let object = |r: &Ref| {
+            matches!(
+                r,
+                Ref::Source
+                    | Ref::AttachedTo
+                    | Ref::Grantor
+                    | Ref::Controller { .. }
+                    | Ref::ActivePlayer
+            )
+        };
+        let player = |p: &PlayerExpr| match p {
+            PlayerExpr::Is { who } => object(who),
+            PlayerExpr::ControllerOf { object: o } | PlayerExpr::OwnerOf { object: o } => object(o),
+            _ => false,
+        };
+        match self {
+            Self::Fixed { .. } => true,
+            Self::CostPayments { .. } => trigger,
+            Self::CountersOn { object: o, .. }
+            | Self::StatOf { object: o, .. }
+            | Self::SignedStatOf { object: o, .. } => object(o),
+            Self::Devotion { player: p, .. }
+            | Self::LifeOf { player: p }
+            | Self::PlayerCounters { player: p, .. } => player(p),
+            Self::Times { of, .. } | Self::Half { of, .. } => of.announcement_readable(trigger),
+            Self::Sum { terms } => terms.iter().all(|t| t.announcement_readable(trigger)),
+            Self::Difference {
+                minuend,
+                subtrahend,
+            } => {
+                minuend.announcement_readable(trigger) && subtrahend.announcement_readable(trigger)
+            }
+            _ => false,
+        }
+    }
     /// CR 608.2h: a number the game state supplies when the verb reads it.
     pub fn is_resolution_count(&self) -> bool {
         match self {

@@ -73,11 +73,14 @@ impl OperandClass {
             Ref::Source => Self::Source,
             Ref::Grantor => Self::Grantor,
             Ref::AttachedTo => Self::Attached,
+            Ref::Captured => Self::StepResult,
             Ref::Controller { .. } => Self::Controller,
             Ref::ActivePlayer | Ref::Recipient | Ref::PickPlayer => return None,
             Ref::Target { .. } => Self::Target,
             Ref::EventPlayer { .. } => Self::EventPlayer,
-            Ref::EventObject { .. } => Self::EventObject,
+            // CR 400.7f: the source's successor is found through the
+            // triggering event, like an event object.
+            Ref::EventObject { .. } | Ref::SourceSuccessor => Self::EventObject,
             Ref::EventStackObject => Self::EventStackObject,
             Ref::EventAmount => Self::EventAmount,
             Ref::BoundVar { .. } => Self::Bound,
@@ -1281,17 +1284,36 @@ pub fn distributes_player_actions(var: u32, body: &Node) -> bool {
             <= 1
 }
 
-/// CR 120.3, 608.2h: the object bodies the executor performs as one
-/// simultaneous event with one source per member: damage the member deals,
-/// each hit's amount fixed or read from that member. Every other object
+/// CR 120.3, 608.2f, 608.2h: the object bodies the executor performs as
+/// one simultaneous event with one reader per member: damage the member
+/// deals, each hit's amount fixed or read from that member; or your fixed
+/// number of token copies of the member (CR 707.2). Every other object
 /// body is performed member by member.
 pub fn distributes_object_actions(var: u32, body: &Node) -> bool {
-    matches!(body, Node::Do(Verb::Damage { source: Ref::BoundVar { id }, hits })
-    if *id == var
-        && !hits.is_empty()
-        && hits.iter().all(|hit| {
-            hit.amount.as_fixed().is_some() || super::check::member_amount(var, &hit.amount)
-        }))
+    let member = |original: &Ref| matches!(original, Ref::BoundVar { id } if *id == var);
+    match body {
+        Node::Do(Verb::Damage {
+            source: Ref::BoundVar { id },
+            hits,
+        }) => {
+            *id == var
+                && !hits.is_empty()
+                && hits.iter().all(|hit| {
+                    hit.amount.as_fixed().is_some() || super::check::member_amount(var, &hit.amount)
+                })
+        }
+        Node::Do(Verb::CreateTokens {
+            controller,
+            parts,
+            tapped: false,
+            attacking: None,
+        }) => {
+            controller.is_you()
+                && matches!(parts.as_slice(), [TokenPart { count, token: TokenSpec::Copy { original, .. } }]
+                    if count.as_fixed().is_some() && member(original))
+        }
+        _ => false,
+    }
 }
 
 /// A damage recipient that is the member bound as `var`, or the

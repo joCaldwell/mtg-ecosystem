@@ -78,7 +78,8 @@ pub(crate) struct StepCx<'a> {
     pub context: Context,
     pub source_block: u32,
     /// CR 107.3, 608.2h: the sentence's bound X ("where X is ..."), offered
-    /// only to a step that reads X. Its lowerer must consume it.
+    /// only to a step that reads X. Its lowerer must consume it, and every
+    /// announced-X site must take `x.is_none()` (one flag covers the step).
     pub x: Option<kir::Amount>,
     /// The lowerer read [`Self::x`] for every X the step prints.
     pub x_consumed: bool,
@@ -424,8 +425,13 @@ fn measured_properties(
     copy: &mut ast::ObjectFilter,
     relative_player: Option<&PlayerExpr>,
 ) -> Result<Vec<Atom>, Failure> {
-    let measured = |property: &ast::PropertyConstraint| {
-        matches!(&*property.comparison.value, ast::Amount::Attribute(_))
+    // CR 608.2h: a sentence's bound X ("where X is ...") is measured here,
+    // read once through `bound_x`; an unbound X stays the announced X.
+    let bound = cx.x.is_some();
+    let measured = |property: &ast::PropertyConstraint| match &*property.comparison.value {
+        ast::Amount::Attribute(_) => true,
+        ast::Amount::X(_) => bound,
+        _ => false,
     };
     if let Some(properties) = copy.properties.as_mut() {
         properties.retain(|property| !measured(property));
@@ -1395,10 +1401,19 @@ pub(crate) fn append_spell_effects(
             }
             // A group step that reads a bound X stays on the single-target
             // path, which rejects the counted occurrence: one printed count
-            // is never re-evaluated per member (CR 608.2h).
-            if !reads(at..at + 1)
+            // is never re-evaluated per member (CR 608.2h). "Up to X target"
+            // reads it once, as its computed count (CR 601.2c).
+            let computed =
+                reads(at..at + 1) && result_x.is_none() && target_group::computed_count(s);
+            if computed {
+                cx.x = bound.clone();
+            }
+            if (!reads(at..at + 1) || computed)
                 && let Some(instructions) = target_group::lower(&mut cx, s)?
             {
+                if cx.x.is_some() && !cx.x_consumed {
+                    return Err(unsupported("bindings", "unconsumed count binding"));
+                }
                 let one = instructions.len() == 1;
                 program.instructions.extend(instructions);
                 if one {
@@ -2047,7 +2062,6 @@ fn lower_action(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Fai
             library::look(cx, &e.amount, surveil)
         }
         E::AddMana(e) => {
-            uncounted(cx)?;
             let mana_child = cx.event.supplies_object(kir::EventObjectRole::ManaProducer);
             let mut bound_production = None;
             let player = if mana_child {
@@ -2322,14 +2336,6 @@ fn unlowered(s: &ast::Effect) -> Failure {
         _ => "unlowered",
     };
     step(s.tag(), reason)
-}
-
-/// A lowerer that never reads a bound X rejects a step that prints one.
-pub(crate) fn uncounted(cx: &StepCx<'_>) -> Result<(), Failure> {
-    if cx.x.is_some() {
-        return Err(unsupported("bindings", "unconsumed count binding"));
-    }
-    Ok(())
 }
 
 #[cfg(test)]

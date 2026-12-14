@@ -52,6 +52,11 @@ fn collect_trigger_witness_staged(
     witness: TriggerEventWitness,
 ) -> Result<(), String> {
     let after = txn.fork();
+    // CR 601.2i: the paid cast has its own occurrence id. Mana spent
+    // shares the cast witness but must not fire the watch again.
+    if matches!(event, TriggerOccurrenceId::Cast(_)) {
+        txn.collect_delayed_triggers(&after, &event, &witness)?;
+    }
     // CR 603.6c, 603.10a: "from anywhere" never looks back, even
     // when a permanent dies. The same move can also have look-back
     // observers, as can a card leaving a graveyard and entering play.
@@ -842,24 +847,19 @@ fn pattern_holds(
                 } && holds(pred, Some(&observers.frozen_event_fact(attacker)), you, attacker.object, &identity))
         }
         EventPattern::Cast {
-            caster,
-            spell,
             targets_source,
             target,
-            from,
-            not_from,
+            ..
         } => {
             matches!(&witness, TriggerEventWitness::SpellCast { cast }
-                if player_in(caster, Some(cast.caster), you)
-                    && cast_zone_holds(*from, *not_from, cast.cast_from, you)
-                    && (!*targets_source || object.is_some_and(|object| cast.targets.contains(&object.id)))
+                if (!*targets_source || object.is_some_and(|object| cast.targets.contains(&object.id)))
                     // CR 601.2c, 115.9b: a targeted permanent as
                     // cast; a card in another zone, or a target
                     // that left while costs were paid, is none.
                     && (target.is_empty() || observers.present_targets(cast).any(|o| {
                         holds(target, Some(&observers.object_facts(o)), you, o.id, &identity)
                     }))
-                    && cast_spell_holds(observers, spell, cast, you, observers.is_live(cast.caster), &identity))
+                    && cast_spell_holds(observers, pattern, cast, you, observers.is_live(cast.caster), &identity))
         }
         // CR 707.10: a copy isn't cast; only a copy pattern sees it.
         EventPattern::Copy { copier, spell } => {

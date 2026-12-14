@@ -31,14 +31,7 @@ fn draws(g: &Game) -> usize {
 }
 
 fn pass_until(g: &mut Game, done: impl Fn(&Game) -> bool) {
-    for _ in 0..32 {
-        assert_eq!(Driver::request(g, 1).reason, Reason::Priority);
-        if done(g) {
-            return;
-        }
-        exec(g, "pass");
-    }
-    panic!("priority never reached");
+    g.pass_until(|g, d| d.reason == Reason::Priority && done(g));
 }
 
 fn entry_trigger(g: &Game) -> bool {

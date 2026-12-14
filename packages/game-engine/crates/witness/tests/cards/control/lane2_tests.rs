@@ -3,7 +3,7 @@ use mtg_contracts::kir::{CreatureType, ValueKind};
 use mtg_core::testkit::*;
 use mtg_observe::action::{Composer, STOP, Step};
 use mtg_sim::policy::{Policy, Strategy};
-use mtg_witness::{exec, record as r7, setup};
+use mtg_witness::{check, exec, record as r7, setup};
 
 const DECIMATE: &str = r7!("a4e5693f-12a0-451e-818d-d6efc7b4ed25");
 const ORNITHOPTER: &str = r7!("a3a98bc9-caa0-49b7-951c-fe4e4f54e4ba");
@@ -26,16 +26,11 @@ fn decimate_grouped_destruction_and_distant_melody_type_choice_rl_and_policy() {
                 "cast 0; t 5 | 6 | 7 | 8; pay 1..=4; settle; recover"
             },
         );
-        for id in 5..=8 {
-            assert_eq!(
-                g.card_zone(id),
-                Some(if id == 6 && bounce {
-                    Zone::Hand { owner: PlayerId(1) }
-                } else {
-                    Zone::Graveyard { owner: PlayerId(1) }
-                })
-            );
-        }
+        let six = if bounce { "H1" } else { "G1" };
+        check(
+            &g,
+            &format!("zone 5=G1; zone 6={six}; zone 7=G1; zone 8=G1"),
+        );
         assert!(g.trace().records.iter().any(|e| matches!(&e.record, EvidenceRecord::Batch { batch }
             if matches!(&batch.group, EventGroup::Simultaneous { occurrences }
                 if occurrences.len() == destroyed && occurrences.iter().all(|o| matches!(o, ProposedEvent::DestroyPermanent { .. }))))));
