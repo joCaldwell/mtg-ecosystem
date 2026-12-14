@@ -147,6 +147,6 @@ test("the Gallery's cards shrink until two whole rows fit, and a chosen size sta
   const size = fitGallerySize(768, 197, 13, 88 / 63, 90), cols = galleryCols(size);
   assert.ok(2 * (88 / 63) * (768 - (cols - 1) * 13) / cols + 13 <= 197);
   assert.ok(fitGallerySize(768, 197, 13, 88 / 63, 7) > size, "a zone of one row keeps larger cards");
-  assert.equal(galleryDisplay({ view: "grid", size: 6 }).size, 6);
-  assert.equal(galleryDisplay(null).size, null);
+  assert.equal(galleryDisplay({ view: "grid", cardSize: 6 }).cardSize, 6);
+  assert.equal(galleryDisplay(null).cardSize, null);
 });

@@ -95,11 +95,11 @@ export function Gallery({ title, detail, cards, zone, eligible, ordered = false,
     const watch = new ResizeObserver(fade);
     watch.observe(el);
     return () => watch.disconnect();
-  }, [shown.length, display.view]);
+  }, [shown.length, display.view, display.cardSize, fit]);
 
   // Without a chosen size, the cards shrink until two whole rows fit; the
   // zone's count, not the filtered one, so typing never resizes them.
-  const auto = display.view === 'grid' && display.size === null;
+  const auto = display.view === 'grid' && display.cardSize === null;
   useLayoutEffect(() => {
     const el = list.current;
     if (!auto || !el || typeof ResizeObserver === 'undefined') return;
@@ -117,7 +117,7 @@ export function Gallery({ title, detail, cards, zone, eligible, ordered = false,
     watch.observe(el);
     return () => watch.disconnect();
   }, [auto, shown.length > 0, cards.length]);
-  const size = display.size ?? fit;
+  const size = display.cardSize ?? fit;
 
   // A card the decision may not take inspects instead of acting.
   const byId = useMemo(() => new Map(cards.map((card) => [card.id, card])), [cards]);
@@ -175,7 +175,7 @@ export function Gallery({ title, detail, cards, zone, eligible, ordered = false,
       <FloatSelect<Sort> label="Sort cards" className={styles.pick} value={sort} onChange={setSort} options={SORTS} />
       <label className={styles.size} title="Card size" hidden={list_}>
         <input aria-label="Card size" type="range" min={GALLERY_SIZES.min} max={GALLERY_SIZES.max} step={1} value={size}
-          onChange={(e) => onDisplay({ ...display, size: Number(e.target.value) })} />
+          onChange={(e) => onDisplay({ ...display, cardSize: Number(e.target.value) })} />
       </label>
       <div className={styles.display} role="group" aria-label="Layout">
         <button type="button" aria-label="Grid" title="Grid" aria-pressed={!list_} onClick={() => onDisplay({ ...display, view: 'grid' })}>
