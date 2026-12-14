@@ -140,8 +140,11 @@ export function startAutoPay(advice: PaymentAdviceResponse | 'failed' | null, de
   const advised = advice && advice !== 'failed' ? advice.advice : null;
   if (!advice || advice === 'failed' || !advised || advised.kind === 'none' || !decision || revision === null || advice.token !== decision.token
     || advice.revision !== revision || decision.shape.shape !== 'pay' || paymentStack(decision, view) !== advised.stack) return null;
-  return { stack: advised.stack, resolving: !!view.stack.at(-1)?.cast_complete, token: decision.token, plan: advised.kind === 'plan' ? advised.activations : [] };
+  return { stack: advised.stack, resolving: announced(view.stack.at(-1)), token: decision.token, plan: advised.kind === 'plan' ? advised.activations : [] };
 }
+
+/** Whether core finished putting `entry` on the stack: cast, activated, or a copy, which is never cast (CR 707.10). */
+export const announced = (entry: View['stack'][number] | undefined) => !!entry && (entry.cast_complete || !!entry.spell_copy);
 
 export type ManaColor = 'W' | 'U' | 'B' | 'R' | 'G' | 'C';
 const MANA_REASONS = new Set(['mana', 'spend_mana', 'mana_ability', 'mana_color']);
@@ -153,7 +156,7 @@ const MANA_REASONS = new Set(['mana', 'spend_mana', 'mana_ability', 'mana_color'
 export function autoPayState(run: AutoPayRun, decision: Decision | null | undefined, view: View): 'running' | 'done' | 'stopped' {
   if (decision?.token === run.token) return 'running';
   const entry = view.stack.find((row) => row.handle === run.stack);
-  if (!run.resolving) return !entry || entry.cast_complete ? 'done' : 'stopped';
+  if (!run.resolving) return !entry || announced(entry) ? 'done' : 'stopped';
   return entry && decision?.player === view.viewer && MANA_REASONS.has(decision.reason.reason) ? 'stopped' : 'done';
 }
 
