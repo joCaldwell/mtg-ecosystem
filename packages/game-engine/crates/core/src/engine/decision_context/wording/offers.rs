@@ -404,35 +404,41 @@ pub(in crate::engine::decision_context) fn cost_name(
             }
         }
         _ => {
-            let mut words = String::new();
-            for term in &cost.terms {
-                let mut part = match term {
-                    CostTerm::Mana { .. } => continue,
-                    CostTerm::PayLife { amount } => format!("Pay {amount} life"),
-                    CostTerm::PlaceCounters {
-                        counter: CounterKind::MinusOneMinusOne,
-                        amount,
-                        ..
-                    } => format!("Blight {amount}"),
-                    CostTerm::PlaceCounters {
-                        counter, amount, ..
-                    } => format!("Place {amount} {} counters", counter_name(counter)),
-                    CostTerm::Object {
-                        cost: ObjectCost::Chosen(chosen),
-                    } => object_cost_name(chosen),
-                    // Activation-only terms cannot occur in an admitted spell declaration.
-                    _ => return None,
-                };
-                if !words.is_empty() {
-                    words.push_str(", ");
-                    part.get_mut(..1)?.make_ascii_lowercase();
-                }
-                words.push_str(&part);
+            let mut words = term_words(&cost.terms)?;
+            let (_, rest) = words.split_first_mut()?;
+            for word in rest {
+                word.get_mut(..1)?.make_ascii_lowercase();
             }
-            return Some(words);
+            return Some(words.join(", "));
         }
     };
     Some(name.into())
+}
+
+/// CR 601.2f: nonmana terms in payment text order, each usable as a separate label.
+pub(in crate::engine::decision_context) fn term_words(terms: &[CostTerm]) -> Option<Vec<String>> {
+    use mtg_contracts::ObjectCost;
+    let mut words = Vec::new();
+    for term in terms {
+        words.push(match term {
+            CostTerm::Mana { .. } => continue,
+            CostTerm::PayLife { amount } => format!("Pay {amount} life"),
+            CostTerm::PlaceCounters {
+                counter: CounterKind::MinusOneMinusOne,
+                amount,
+                ..
+            } => format!("Blight {amount}"),
+            CostTerm::PlaceCounters {
+                counter, amount, ..
+            } => format!("Place {amount} {} counters", counter_name(counter)),
+            CostTerm::Object {
+                cost: ObjectCost::Chosen(chosen),
+            } => object_cost_name(chosen),
+            // Never show a partial cost for an unsupported activation term.
+            _ => return None,
+        });
+    }
+    Some(words)
 }
 
 fn article(item: &str) -> &'static str {
@@ -930,7 +936,10 @@ pub(in crate::engine::decision_context) fn activation(
                     }
                     Some(Change::SetPowerToughness { .. }) => "Set power and toughness",
                     Some(Change::Controller { .. }) => "Change control",
-                    Some(Change::AddKeywords { .. } | Change::GrantAbility { .. }) => {
+                    Some(change)
+                        if change.grants_keywords()
+                            || matches!(change, Change::GrantAbility { .. }) =>
+                    {
                         "Grant ability"
                     }
                     Some(

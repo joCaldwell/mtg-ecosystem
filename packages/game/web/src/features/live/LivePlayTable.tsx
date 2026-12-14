@@ -1,6 +1,6 @@
 import { coinPromptInterrupts, type QueuedCoin } from '../../presentation/coin-feed.ts';
 import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { CenterStage, CountPrompt, Gallery, GALLERY_DISPLAY, type GalleryDisplay, effectBoard, HotkeySheet, type LibraryPlacement, panelNames, PlayEffects, PlayLog, PlayManaChooser, type PlayManaChoice, PlayManaSplit, PlayManaSymbol, PlayManaText, PlayTable, TableAction, TableActionFind, TableChoiceRow, TableDecisionBar, TableActionNote, TableActions, TableMenu, TableSetAsideMark, useSpaceAction, useStackHold, useTableMenu, type PlayAdapter, type PlayBadge, type PlayCard, type PlayEffect, type PlayLane, type PlayMenuItem, type PlayPile, type PlayPlace, type PlayMenuTarget, type PlayReveal, type PlayRows, type PlaySettings, type PlayTableModel, type TableMenuItem } from '@multiverse/game-ui';
+import { CenterStage, CountPrompt, Gallery, GALLERY_DISPLAY, type GalleryDisplay, effectBoard, HotkeySheet, type LibraryPlacement, panelNames, PlayEffects, PlayImg, PlayLog, PlayManaChooser, type PlayManaChoice, PlayManaSplit, PlayManaSymbol, PlayManaText, PlayTable, TableAction, TableActionFind, TableChoiceRow, TableDecisionBar, TableActionNote, TableActions, TableMenu, TableSetAsideMark, useSpaceAction, useStackHold, useTableMenu, type PlayAdapter, type PlayBadge, type PlayCard, type PlayEffect, type PlayLane, type PlayMenuItem, type PlayPile, type PlayPlace, type PlayMenuTarget, type PlayReveal, type PlayRows, type PlaySettings, type PlayTableModel, type TableMenuItem } from '@multiverse/game-ui';
 import type { CheckDraft } from '../../session/controller.ts';
 import { useDraftCheck } from '../decisions/useDraftCheck.ts';
 import { commandMessage } from '../opening/CommandStatus.tsx';
@@ -259,7 +259,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   } : null;
 
   const picture = (image: string | null | undefined) =>
-    image ? <img className={styles.thumb} src={image} alt="" referrerPolicy="no-referrer" decoding="async" /> : null;
+    image ? <PlayImg className={styles.thumb} src={image} alt="" referrerPolicy="no-referrer" decoding="async" /> : null;
   const thumb = (object: string | null | undefined, oracle: string | null | undefined) =>
     picture(decisionImage(object ? cardAt(object) : undefined, oracle ? printed.get(oracle) : undefined));
 
@@ -1313,7 +1313,9 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     ];
     // A priority decision answered from the table and the bar needs no row.
     if (barPass && !options.length && !stepNote && !refusal) return null;
-    const progress = ballots ?? (back || pick.single || !most ? null : tableProgress(asked, state.picks));
+    // Core counts a multi-object cost's steps (CR 601.2h): "1 of 2", then "2 of 2".
+    const costStep = explanation.progress && `${explanation.progress.chosen + 1} of ${explanation.progress.total}`;
+    const progress = ballots ?? (back ? null : costStep ?? (pick.single || !most ? null : tableProgress(asked, state.picks)));
     const primary = back ? null : passOption ? 'pass' : confirmLabel ? 'confirm' : !pick.options.length ? 'none' : null;
     return { ...words, progress, ...(unpayable ? { alert: "Can't pay any cost" } : {}),
       ...(choices ? { content: choices, trayed: true, trayLabel: asked.reason.reason === 'choose_modes' ? explanation.slots?.[0]?.name ?? 'Modes' : 'Costs' } : {}),
@@ -1475,13 +1477,19 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const held = yields.at(-1);
   const yieldPrimary = held ? { kind: 'yield', held, onCancel: () => setYields(yields.filter((other) => other !== held)) } as const : null;
   const waiting = !request || forcing || (!asked && !catching);
-  // Another seat holds priority, or declares its attackers (a turn-based
-  // action, CR 508.1, with no priority): the bar names it and takes its colour.
-  const othersDeclare = view.priority === null && view.turn.step === 'declare_attackers';
-  const acting = !waiting || view.setup ? null
+  // Another seat holds priority or owes a public decision (CR 101.4, 608.2d),
+  // such as declaring its attackers (CR 508.1): the bar names it and takes its colour.
+  const choosing = view.priority === null && view.choosing?.chooser !== view.viewer ? view.choosing ?? null : null;
+  // CR 508.1: the step opens with the declaration; any later choice in it
+  // (an attack trigger's) comes once combat lists the attackers.
+  const attacks = !!choosing && view.turn.step === 'declare_attackers' && view.combat.length === 0;
+  // A finished match waits on nobody.
+  const acting = !waiting || view.setup || over !== null ? null
     : view.priority !== null ? (view.priority === view.viewer ? null : view.priority)
-    : othersDeclare && view.turn_owner !== view.viewer ? view.turn_owner : null;
+    : choosing ? choosing.chooser : null;
   const seatOf = (player: number) => model.opponents?.find((seat) => seat.id === seatHandle(player));
+  const forWhom = ({ chooser, member }: NonNullable<View['choosing']>) => member === chooser ? ''
+    : member === view.viewer ? ' for you' : chipNames.has(seatHandle(member)) ? ` for ${chipNames.get(seatHandle(member))}` : '';
   const actingSeat = acting === null ? undefined : seatOf(acting);
   // A held yield stays in the bar while it answers priority for the player,
   // its pass in flight included.
@@ -1489,9 +1497,10 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const holding = !!yieldPrimary && (waiting || !draft || !binding || (priorityAsked && (passing || askState === 'sent' || !current)));
   const primary: LivePrimary = over !== null ? { kind: 'status', text: <b>{over}</b> }
     : holding ? yieldPrimary! : waiting ? (actingSeat
-      ? { kind: 'status', busy: true, seat: actingSeat.tone ?? 1, title: declaring ? undefined : `${actingSeat.name} has priority`,
-        text: <><b>{actingSeat.name}</b>{actingSeat.commander && ` (${actingSeat.commander})`} is {declaring ? 'declaring attackers' : 'deciding'}</> }
-      : { kind: 'status', busy: true, text: waitingTitle(view) })
+      ? { kind: 'status', busy: true, seat: actingSeat.tone ?? 1,
+        title: declaring ? undefined : attacks ? `${actingSeat.name} is declaring attackers` : choosing ? `${actingSeat.name} is choosing${forWhom(choosing)}` : `${actingSeat.name} has priority`,
+        text: <><b>{actingSeat.name}</b>{actingSeat.commander && ` (${actingSeat.commander})`} is {declaring || attacks ? 'declaring attackers' : choosing ? `choosing${forWhom(choosing)}` : 'deciding'}</> }
+      : { kind: 'status', busy: true, text: waitingTitle(view, chipNames) })
     : running ? { kind: 'status', busy: true, text: 'Auto-paying' }
     : skipping ? { kind: 'status', busy: true, text: request.reason.reason === 'attackers' ? 'No attacks' : 'No blocks' }
     : passing || move?.to === 'pass' || askState === 'sent' ? { kind: 'status', busy: true, text: 'Passing' }
@@ -1576,7 +1585,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const costTaps = current && pick && asked?.reason.reason === 'chosen_object_cost' && asked.reason.action === 'tap'
     ? pick.options.flatMap((option) => option.handle && state.picks[option.slot]?.includes(option.index) ? [option.handle] : []) : [];
   const shown = useMemo(() => withTapped(withMove(withSlotMarks(placed()), move), new Set([...staged.map(p => p.plan.source), ...costTaps, ...tapReserved.keys()]), payment?.tapped ?? null),
-    [current, fronted, pairing, asked, state.picks, bottoming, pick, tapKey, move, payment, aliases, explanation, chipNames]);
+    [current, fronted, pairing, asked, state.picks, bottoming, pick, tapKey, move, payment, aliases, explanation, chipNames, view.choosing]);
   /** Keep the announced target visible when the draft changes. A hit marks
    * its damaging object, never the source of the replacement effect. */
   function withSlotMarks(table: PlayTableModel): PlayTableModel {
@@ -1607,7 +1616,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     // A set kept one pick at a time: core's earlier picks show where they sit,
     // so a card kept for one slot does not read as fresh for the next.
     if (asked.reason.reason === 'choose_for_each') {
-      for (const [member, handle] of asked.reason.previous) {
+      for (const [member, handle] of view.choosing?.picks ?? []) {
         const whose = member === view.viewer ? 'you' : chipNames.get(seatHandle(member)) ?? `Seat ${member + 1}`;
         mark(handle, { key: 'kept', short: 'Kept', label: `Kept for ${whose}`, tone: 'neutral' });
       }
@@ -1789,7 +1798,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       speed={beats?.speed} onSpeedChange={beats?.onSpeedChange}
       menu={menu} menuNote={menuNote} menuAt={menuAt} />
     <div className={styles.field}>
-      <PlayTable model={table} adapter={adapter} settings={settings} label="Live table" prompt={band} stackOrder={stackOrder} stackDots={beat.dots} stackTurn={view.turn.number} onStackClose={releaseStack} onStackPeek={setStackPeeks}
+      <PlayTable model={table} adapter={adapter} settings={settings} label="Live table" prompt={band} stackOrder={stackOrder} stackDots={over === null ? beat.dots : null} stackTurn={view.turn.number} onStackClose={releaseStack} onStackPeek={setStackPeeks}
         selected={NONE} onSelectionChange={() => {}} drawer={drawer} highlight={effectsShown ? lit : logOpen ? logLit : null}
         focus={focus} onFocusChange={setFocus} rollNotice={rollNotice} revealNotice={revealNotice} onTableMenu={(x, y) => menuAt.current?.(x, y)} alternate={alternate}
         stage={browse && browsed ? { open: browse.open, onToggle: () => setBrowse({ ...browse, open: !browse.open }), origin: browsed.id,
@@ -2097,9 +2106,10 @@ function tableCards(model: LiveTableModel): Map<string, PlayCard> {
   return all;
 }
 
-function waitingTitle(view: View): string {
+function waitingTitle(view: View, names: ReadonlyMap<string, string>): string {
   if (view.setup) return 'Waiting for opening hands';
-  if (view.priority === null) return 'Waiting for the game';
+  const chooser = view.choosing && view.choosing.chooser !== view.viewer && names.get(seatHandle(view.choosing.chooser));
+  if (view.priority === null) return chooser ? `${chooser} is choosing` : 'Waiting for the game';
   return view.priority === view.viewer ? 'Waiting for the table' : `Seat ${view.priority + 1} has priority`;
 }
 

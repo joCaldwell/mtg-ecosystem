@@ -123,7 +123,7 @@ impl SeatPolicy for Scripted {
                 | Reason::ResolveDiscard
                 | Reason::Sacrifice
                 | Reason::SacrificeCost
-                | Reason::ForcedSacrifice { .. }
+                | Reason::ForcedSacrifice
                 | Reason::ChosenObjectCost { .. },
                 Shape::Pick { slots, rules },
             ) => Ok(greedy(slots, rules, |i, _| {

@@ -47,7 +47,7 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
     // Scry N: core's bottom pick over the looked-at cards, top first.
     // A counterspell's target: every candidate is a spell on the stack.
     : mode === 'aim' ? {...base,cancel:true,reason:{reason:'targets',specs:[]},candidates:hand.slice(1,3).map(object=>({candidate:'stack' as const,stack:object.handle})),shape:{...pick,slots:[{...pick.slots[0]!,allowed:[0,1]}]}}
-    : mode === 'keep' ? {...base,reason:{reason:'choose_for_each',member:1,slot:'creature',previous:[[1,hand[1]!.handle]]},candidates:hand.slice(1,3).map(object=>({candidate:'object' as const,object:object.handle})),shape:{...pick,slots:[{...pick.slots[0]!,allowed:[0,1]}]}}
+    : mode === 'keep' ? {...base,reason:{reason:'choose_for_each',member:1,slot:'creature'},candidates:hand.slice(1,3).map(object=>({candidate:'object' as const,object:object.handle})),shape:{...pick,slots:[{...pick.slots[0]!,allowed:[0,1]}]}}
     : mode === 'scry' ? {...base,reason:{reason:'library_partition',destination:'bottom'},candidates:hand.slice(1,1+(options.looked ?? 1)).map(object=>({candidate:'object' as const,object:object.handle})),
       shape:{...pick,slots:[{...pick.slots[0]!,allowed:[...Array(options.looked ?? 1).keys()],min:0,max:options.looked ?? 1}]}}
     // Brainstorm: two of three hand cards back on top, first on top.
@@ -74,6 +74,7 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
   if (mode === 'attack' || mode === 'split') hand[0]!.zone = { zone: 'battlefield' } as never;
   if (mode === 'divide') for (const object of hand.slice(0, 2)) object.zone = { zone: 'battlefield' } as never;
   if (mode === 'keep') for (const object of hand.slice(1, 3)) Object.assign(object, { zone: { zone: 'battlefield' }, controller: 1 });
+  if (mode === 'keep') read.state.observation.view.choosing = { chooser: 0, member: 1, picks: [[1, hand[1]!.handle]] };
   if (mode === 'aim') read.state.observation.view.stack = hand.slice(1, 3).map(object => (object.zone = { zone: 'stack' } as never, { handle: object.handle, spell: object.handle, controller: 1, cast_complete: true, targets: [] })) as never;
   // Another seat's triggered ability on top of the stack, from a hand object's card.
   // `aimed`: it targets the viewer, so the safety valve stops for it.
@@ -387,8 +388,8 @@ test('paying from stacked lands, a dual and a Talisman holds every land in place
   // The table's entrance has finished; from here nothing may move, mid-animation included.
   await expect(plains).toBeVisible();
   // A retargeted transition (Firefox, as the entrance fit settles) cancels its predecessor, so wait until none runs
-  // (the decision void's ambient loops never end and move nothing).
-  await page.evaluate(async () => { const ending = () => document.getAnimations().filter(a => a.effect?.getTiming().iterations !== Infinity); while (ending().some(a => a.playState === 'running')) await Promise.allSettled(ending().map(a => a.finished)); });
+  // (the decision void's ambient loops and the rules' scroll-driven fades never end and move nothing).
+  await page.evaluate(async () => { const ending = () => document.getAnimations().filter(a => a.effect?.getTiming().iterations !== Infinity && a.timeline === document.timeline); while (ending().some(a => a.playState === 'running')) await Promise.allSettled(ending().map(a => a.finished)); });
   const before = await boxes();
   await plains.click({ position: { x: 10, y: 20 } });
   // The tapped Plains stays in its stack, counted off.
@@ -686,9 +687,9 @@ test('Brainstorm: row keys put two hand cards on top, in order, and Put back sen
   await expect.poll(() => proof.commands).toEqual([{ answer: 'order', order: [1, 0] }]);
 });
 
-test('a few looked-at cards are chosen on the stage', async ({ page }) => {
+test('a looked-at card is chosen on the stage by its face', async ({ page }) => {
   const proof = await host(page, 'inspected');
-  await page.getByRole('button', { name: /^Choose / }).nth(2).click();
+  await page.locator('[data-stage-card] [data-face]').nth(2).click();
   await page.getByRole('button', { name: 'Confirm', exact: true }).click();
   await expect.poll(() => proof.commands).toEqual([{ answer: 'pick', picks: [[2]] }]);
 });

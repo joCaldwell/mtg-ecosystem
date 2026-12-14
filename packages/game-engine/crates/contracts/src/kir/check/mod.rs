@@ -4830,6 +4830,18 @@ impl<'a, 'e> Walk<'a, 'e> {
                 object: Ref::Source,
                 ..
             } => Ok(()),
+            // CR 608.2h: the stat of the paid cost object or the event object,
+            // current or last known; the reference audit proves each is
+            // recorded. An earlier step's object needs a resolving task, so
+            // only the evaluated amount audit admits it.
+            Amount::StatOf {
+                object:
+                    Ref::EventObject { .. }
+                    | Ref::CostResult {
+                        role: StepRole::Objects,
+                    },
+                ..
+            } => Ok(()),
             // CR 107.3a, 602.2b: the number the activation cost paid, which
             // the reference audit admits only where the cost records it.
             Amount::Var {
@@ -5470,7 +5482,8 @@ fn event_supplies(event: &TriggerCondition, role: EventPlayerRole) -> bool {
 fn saves_chosen_colors(verb: &Verb, var: u32) -> bool {
     matches!(verb, Verb::Continuous { changes, .. } if changes.iter().any(|change| matches!(
         change,
-        Change::Colors { colors: ColorsValue::Chosen { var: read }, .. } if *read == var
+        Change::Colors { colors: ColorsValue::Chosen { var: read }, .. }
+        | Change::ColorProtection { colors: ColorsValue::Chosen { var: read } } if *read == var
     )))
 }
 
@@ -5485,7 +5498,9 @@ fn locks_its_reads(verb: &Verb) -> bool {
         Change::SetPowerToughness { power, toughness } => {
             power.iter().chain(toughness).all(fixed)
         }
-        Change::Colors { colors, .. } => matches!(colors, ColorsValue::Listed { .. }),
+        Change::Colors { colors, .. } | Change::ColorProtection { colors } => {
+            matches!(colors, ColorsValue::Listed { .. })
+        }
         Change::AddKeywords { .. }
         | Change::RemoveKeywords { .. }
         | Change::ForbidKeywords { .. }

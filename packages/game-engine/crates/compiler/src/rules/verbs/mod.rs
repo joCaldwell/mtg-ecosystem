@@ -954,7 +954,11 @@ fn pilot_x_binding(
         Err(failure) => failure,
     };
     if !sentence.steps.iter().all(|step| {
-        is_evaluated(step) || matches!(step, ast::Effect::Pump(_) | ast::Effect::Amass(_))
+        is_evaluated(step)
+            || matches!(
+                step,
+                ast::Effect::Pump(_) | ast::Effect::Amass(_) | ast::Effect::GainAbilities(_)
+            )
     }) {
         return Err(original);
     }
@@ -1555,6 +1559,21 @@ pub(crate) fn append_spell_effects(
                             },
                         },
                         crate::operands::Chosen::Type,
+                    ))
+                }
+                // CR 105.4, 608.2d: one colour, named as the effect is applied.
+                ast::Effect::Color(choice) => {
+                    reads_only(s, &["category", "who"])?;
+                    Some((
+                        "choose-value",
+                        &choice.who,
+                        kir::ChoiceDomain::Value {
+                            kind: kir::ValueDomain::Colors {
+                                minimum: 1,
+                                maximum: 1,
+                            },
+                        },
+                        crate::operands::Chosen::Color,
                     ))
                 }
                 _ => None,

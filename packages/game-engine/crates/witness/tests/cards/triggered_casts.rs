@@ -37,7 +37,7 @@ fn triggered_cast_scenarios() {
             "miracle reveals the first draw privately and casts it for its miracle cost",
             &[TIDE, NEONATE],
             "step=Upkeep; 0L Devastation Tide; 0B Island*2; 1B Insolent Neonate",
-            "to_choice; chk step=Draw; chk reason=0:OptionalEffect; chk private 0=0; recover; flag accept; to_choice; chk reason=0:OptionalEffect; pick 1; pay 1,2; settle",
+            "to_choice; chk step=Draw; chk reason=0:OptionalEffect; chk private 0=0; chk choosing 1=-; recover; flag accept; to_choice; chk reason=0:OptionalEffect; chk choosing 1=0,0,0; pick 1; pay 1,2; settle",
             "zone 3=H1; zone 0=G0",
         ),
         (

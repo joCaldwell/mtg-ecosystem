@@ -147,6 +147,14 @@ fn fixed_resolved_change(
         Change::AddKeywords { keywords } => ResolvedChange::AddKeywords {
             keywords: keywords.clone(),
         },
+        // CR 702.16a: listed colours are fixed; a chosen one is read only
+        // by `nested_continuous_kind` (CR 608.2d).
+        Change::ColorProtection { colors } => match colors.listed() {
+            Some(_) => ResolvedChange::AddKeywords {
+                keywords: change.possible_keywords(),
+            },
+            None => return Ok(None),
+        },
         Change::RemoveAllAbilities { except_own_grants } => ResolvedChange::RemoveAllAbilities {
             except_own_grants: *except_own_grants,
         },

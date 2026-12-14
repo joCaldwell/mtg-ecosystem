@@ -314,3 +314,28 @@ button.designation:disabled { cursor: default; }
 }
 .seat[data-form='stack'][data-out] { padding: 0 .25rem; }
 .seat[data-form='stack'] .final { flex-direction: column; gap: 0; inline-size: 100%; }
+/* A hand count holding revealed cards: the mark lies over the count in the
+   count's own box (PlaySeat.revealed), so a reveal moves nothing. */
+.revealing { position: relative; display: inline-flex; flex: none; }
+.revealing > :first-child { visibility: hidden; }
+.seat .revealed {
+  position: absolute;
+  inset: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: .1875rem;
+  min-block-size: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: rgb(255 255 255 / .055);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / .28);
+  color: var(--game-text);
+  font: 650 .71875rem/1 var(--game-sans); font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: default;
+}
+.seat .revealed svg { inline-size: .75rem; block-size: .75rem; }
+.seat .revealed:is(:hover, :focus-visible) { background: rgb(255 255 255 / .13); }
+.revealedOf { color: var(--game-muted); }

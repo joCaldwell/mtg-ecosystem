@@ -72,15 +72,15 @@ fn card_movement_eternal_witness_self_exile_and_ponder_scenarios() {
     // Careful Study draws before private discard; Ponder orders top 3 unseen before optional shuffle.
     let mut g = setup(
         &[CAREFUL_STUDY],
-        "any; profile=r4-card-movement; seed=29; 0H Careful Study; 0B Island; 0L Forest; 0L Swamp; empty",
+        "any; profile=r4-card-movement; seed=29; 0H Careful Study; 0B Island; 0L Forest; 0L Swamp; 0H Plains; empty",
     );
     exec(
         &mut g,
-        "cast 0; pay 1; choice; chk reason=0:ResolveDiscard; chk offer_objs=2,3; recover",
+        "cast 0; pay 1; choice; chk reason=0:ResolveDiscard; chk offer_objs=4,2,3; recover",
     );
     assert_hidden(&g, 1, Zone::Hand { owner: PlayerId(0) });
     let mut g = restore_snapshot(&g, &g.snapshot().unwrap());
-    exec(&mut g, "pick 0,1; settle; chk zone 2=G0; chk zone 3=G0");
+    exec(&mut g, "pick 1,2; settle; chk zone 2=G0; chk zone 3=G0");
 
     let mut g = setup(
         &[PONDER],
@@ -102,7 +102,7 @@ fn group_discard_smallpox_random_hymn_and_short_library_mill() {
     // Burglar Rat: APNAP discard choices stay private until simultaneous commit; empty hand skipped.
     let mut a = setup(
         &[BURGLAR_RAT],
-        "any; profile=r4-card-movement; seed=29; 0H Burglar Rat; 0B Swamp*2; 1H Forest; 1H Plains; 2H Island; empty",
+        "any; profile=r4-card-movement; seed=29; 0H Burglar Rat; 0B Swamp*2; 1H Forest; 1H Plains; 2H Island; 2H Swamp; empty",
     );
     exec(
         &mut a,
@@ -138,39 +138,23 @@ fn group_discard_smallpox_random_hymn_and_short_library_mill() {
         "any; profile=r4-card-movement; seed=29; empty; 0H Smallpox; 0B Swamp*2; 0H Forest; 0B Grizzly Bears; 0B Island; 1H Forest; 1B Grizzly Bears; 1B Island; 2H Forest; 2B Grizzly Bears; 2B Island; 3H Forest; 3B Grizzly Bears; 3B Island",
     );
     exec(&mut g, "cast 0; pay 1,2");
-    for act in 0..3u32 {
-        for seat in 0..4u8 {
-            let d = g.next_choice();
-            assert_eq!(d.player, PlayerId(seat));
-            match (act, &d.reason) {
-                (0, Reason::ResolveDiscard) => {}
-                (1 | 2, Reason::ForcedSacrifice { previous }) => {
-                    assert_eq!(previous.len(), seat as usize)
-                }
-                _ => panic!("unexpected {d:?}"),
-            }
-            for cs in 0..4u32 {
-                let (disc, creat) = (3 + cs * 3, 4 + cs * 3);
-                check(
-                    &g,
-                    &format!(
-                        "zone {disc}={}{cs}; zone {creat}={}",
-                        if act == 0 { 'H' } else { 'G' },
-                        if act < 2 {
-                            "B".into()
-                        } else {
-                            format!("G{cs}")
-                        }
-                    ),
-                );
-            }
-            assert_recoverable_pending(&g);
-            exec(&mut g, &format!("pickc {}", 3 + u32::from(seat) * 3 + act));
-        }
+    // CR 608.2d: each one-card discard and one-creature sacrifice is taken unasked; P0 alone
+    // chooses a land, after both earlier acts committed.
+    let d = g.next_choice();
+    assert_eq!(d.reason, Reason::ForcedSacrifice);
+    assert_eq!(d.player, PlayerId(0));
+    check(&g, "choosing 1=0,0,0");
+    for cs in 0..4u32 {
+        let (disc, creat, land) = (3 + cs * 3, 4 + cs * 3, 5 + cs * 3);
+        check(
+            &g,
+            &format!("zone {disc}=G{cs}; zone {creat}=G{cs}; zone {land}=B"),
+        );
     }
+    assert_recoverable_pending(&g);
     exec(
         &mut g,
-        "settle; chk zone 5=G0; chk zone 8=G1; chk zone 11=G2; chk zone 14=G3",
+        "pickc 5; settle; chk zone 5=G0; chk zone 8=G1; chk zone 11=G2; chk zone 14=G3",
     );
 
     // Hymn to Tourach: deterministic random discard of 2 distinct cards.

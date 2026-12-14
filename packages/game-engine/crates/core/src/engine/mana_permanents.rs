@@ -99,6 +99,13 @@ pub struct ManaActivation {
     preset: Option<Vec<Color>>,
 }
 impl ManaActivation {
+    /// CR 601.2h: objects chosen of the locked count, only at the tap stage.
+    pub(super) fn tap_progress(&self) -> Option<(usize, u32)> {
+        let cost = self.ability.costs.chosen()?;
+        (self.stage == ManaStage::TapObject).then_some(())?;
+        Some((self.chosen_prefix.len(), cost.locked_count().ok()?))
+    }
+
     /// CR 601.2f, 602.2b: the fixed mana cost plus each announced hybrid
     /// color, after the locked changes; none for an ability without mana.
     fn payment_cost(&self) -> Result<Option<ManaCost>, String> {

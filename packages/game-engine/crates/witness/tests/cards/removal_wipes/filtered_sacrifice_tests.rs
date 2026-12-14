@@ -14,26 +14,20 @@ const CRACKLING_DOOM: &str = record!("ee81f37b-2a81-46d7-8d2f-9091123846c4");
 /// (per-opponent greatest power).
 #[test]
 fn apnap_filtered_fixed_count_and_greatest_power_sacrifices() {
-    // Tribute to the Wild: P1 chooses artifact (Myr), P3 chooses borrowed commander Sharuum while
-    // Myr is still on battlefield, restore preserves pending state, P2 returns Sharuum to Command.
+    // Tribute to the Wild: P1's only artifact (Myr) is taken unasked (CR 608.2d), P3 chooses
+    // borrowed commander Sharuum while Myr is still on battlefield, restore preserves pending
+    // state, P2 returns Sharuum to Command.
     let mut g = setup(
         &[TRIBUTE, SHARUUM],
-        "any; 0H Tribute to the Wild; 0B Forest*2; 1B Darksteel Myr; 1B Grizzly Bears; 2>3B! Sharuum the Hegemon",
+        "any; 0H Tribute to the Wild; 0B Forest*2; 1B Darksteel Myr; 1B Grizzly Bears; 2>3B! Sharuum the Hegemon; 3B Sol Ring",
     );
     exec(&mut g, "play 0 pay=1,2 prio; pass 4");
-    let first = g.req();
-    let myr = g.obj(3);
-    assert_eq!(first.player, PlayerId(1));
-    assert!(matches!(&first.reason, Reason::ForcedSacrifice { previous } if previous.is_empty()));
-    assert_eq!(first.objects_offered(), [myr]);
-    exec(&mut g, "pickc 3");
     let second = g.req();
     let sharuum = g.obj(5);
     assert_eq!(second.player, PlayerId(3));
-    assert!(
-        matches!(&second.reason, Reason::ForcedSacrifice { previous } if previous == &[(PlayerId(1), myr)])
-    );
-    assert_eq!(second.objects_offered(), [sharuum]);
+    check(&g, "choosing 0=3,3,1");
+    assert_eq!(second.reason, Reason::ForcedSacrifice);
+    assert_eq!(second.objects_offered(), [sharuum, g.obj(6)]);
     check(&g, "zone 3=B");
     let mut restored = restore_snapshot(&g, &g.snapshot().unwrap());
     assert_eq!(restored.req(), second);
@@ -45,41 +39,26 @@ fn apnap_filtered_fixed_count_and_greatest_power_sacrifices() {
     exec(&mut restored, "flag cmd; req");
     check(&restored, "zone 5=C2");
 
-    // Barter in Blood: P0 (1), P1 (2 of 4), P3 (1) choose before any move; Highborn & Korvold get 4 triggers.
+    // Barter in Blood: P0 (1) and P3 (1) unasked, P1 (2 of 4) chooses before any move; Highborn & Korvold get 4 triggers.
     let mut g = setup(
         &[BARTER, KORVOLD],
         "any; 0H Barter in Blood; 0B Swamp*4; 0B Grizzly Bears; 1B Kalastria Highborn; \
          1B Vampire Nighthawk; 1B Grizzly Bears; 3B Grizzly Bears; 1B Korvold, Fae-Cursed King",
     );
     exec(&mut g, "play 0 pay=1,2,3,4 prio; pass 4");
-    let a = g.req();
-    let first = g.obj(5);
-    assert_eq!(
-        (a.player, a.required_count(), a.objects_offered()),
-        (PlayerId(0), 1, vec![first])
-    );
-    exec(&mut g, "pickc 5");
     let b = g.req();
     let offers = [6, 7, 8, 10].map(|c| g.obj(c));
     assert_eq!(
         (b.player, b.required_count(), b.objects_offered()),
         (PlayerId(1), 2, offers.to_vec())
     );
-    exec(&mut g, "pickc 6,7");
-    let c = g.req();
-    let last = g.obj(9);
-    let prev = [
-        (PlayerId(0), first),
-        (PlayerId(1), offers[0]),
-        (PlayerId(1), offers[1]),
-    ];
-    assert_eq!((c.player, c.objects_offered()), (PlayerId(3), vec![last]));
-    assert!(matches!(&c.reason, Reason::ForcedSacrifice { previous } if previous == &prev));
+    assert_eq!(b.reason, Reason::ForcedSacrifice);
+    check(&g, "choosing 2=1,1,1");
     exec(&mut g, "recover");
     let mut restored = restore_snapshot(&g, &g.snapshot().unwrap());
-    assert_eq!(restored.req(), c);
-    check(&restored, "zone 5=B; zone 6=B; zone 7=B");
-    exec(&mut restored, "pickc 9");
+    assert_eq!(restored.req(), b);
+    check(&restored, "zone 5=B; zone 9=B");
+    exec(&mut restored, "pickc 6,7");
     let trigs = restored.req();
     assert_eq!(
         (trigs.player, &trigs.reason, trigs.required_count()),
@@ -115,18 +94,18 @@ fn apnap_filtered_fixed_count_and_greatest_power_sacrifices() {
         "zone 5=G0; zone 6=G1; zone 7=G1; zone 8=B; zone 9=G3",
     );
 
-    // Crackling Doom: each opponent compares own greatest power; P3 (Sol Ring only) skipped.
+    // Crackling Doom: each opponent compares own greatest power; P1's unique Bears go unasked
+    // (CR 608.2d), P2's tied Elves still ask, P3 (Sol Ring only) skipped.
     let mut g = setup(
         &[CRACKLING_DOOM],
-        "any; 0H Crackling Doom; 0B Mountain; 0B Plains; 0B Swamp; 1B Grizzly Bears; 1B Llanowar Elves; 2B Llanowar Elves; 3B Sol Ring",
+        "any; 0H Crackling Doom; 0B Mountain; 0B Plains; 0B Swamp; 1B Grizzly Bears; 1B Llanowar Elves; 2B Llanowar Elves*2; 3B Sol Ring",
     );
     exec(&mut g, "play 0 pay=1,2,3 prio; pass 4");
-    let (bear, elf) = (g.obj(4), g.obj(6));
-    let d1 = g.req();
-    assert_eq!((d1.player, d1.objects_offered()), (PlayerId(1), vec![bear]));
-    exec(&mut g, "pickc 4");
     let d2 = g.req();
-    assert_eq!((d2.player, d2.objects_offered()), (PlayerId(2), vec![elf]));
+    assert_eq!(
+        (d2.player, d2.objects_offered()),
+        (PlayerId(2), vec![g.obj(6), g.obj(7)])
+    );
     check(&g, "zone 4=B");
     exec(&mut g, "recover; pickc 6; req");
     check(&g, "zone 4=G1; zone 6=G2; zone 5=B; zone 7=B");

@@ -3925,7 +3925,6 @@
           "protection_from_black",
           "protection_from_red",
           "protection_from_green",
-          "protection_from_each_color",
           "protection_from_everything",
           "intimidate",
           "shadow",
@@ -8002,7 +8001,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "Layer 6.",
+            "description": "Layer 6. Never a fixed-colour protection keyword: those are\n[`Change::ColorProtection`].",
             "properties": {
               "change": {
                 "const": "add_keywords",
@@ -8018,6 +8017,24 @@
             "required": [
               "change",
               "keywords"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Layer 6 (CR 702.16a, 702.16g): protection from each of `colors`, one\nseparate quality per colour. A chosen colour is named as the effect\nis applied and saved with it (CR 608.2d, 105.4).",
+            "properties": {
+              "change": {
+                "const": "color_protection",
+                "type": "string"
+              },
+              "colors": {
+                "$ref": "#/definitions/ColorsValue"
+              }
+            },
+            "required": [
+              "change",
+              "colors"
             ],
             "type": "object"
           },
@@ -13540,7 +13557,6 @@
           "protection_from_black",
           "protection_from_red",
           "protection_from_green",
-          "protection_from_each_color",
           "protection_from_everything",
           "intimidate",
           "shadow",
@@ -23053,7 +23069,6 @@
           "protection_from_black",
           "protection_from_red",
           "protection_from_green",
-          "protection_from_each_color",
           "protection_from_everything",
           "intimidate",
           "shadow",
@@ -27547,6 +27562,13 @@
               "null"
             ]
           },
+          "permission_oracle_id": {
+            "description": "Card supplying the static cast permission, including a card's own permission.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "source": {
             "anyOf": [
               {
@@ -27556,6 +27578,13 @@
                 "type": "null"
               }
             ]
+          },
+          "terms": {
+            "description": "Nonmana terms of the graveyard route or permission, excluding the\nspell's own additional costs (CR 601.2f, 118.8).",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "text": {
             "type": "string"
@@ -27671,7 +27700,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "Layer 6.",
+            "description": "Layer 6. Never a fixed-colour protection keyword: those are\n[`Change::ColorProtection`].",
             "properties": {
               "change": {
                 "const": "add_keywords",
@@ -27687,6 +27716,24 @@
             "required": [
               "change",
               "keywords"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Layer 6 (CR 702.16a, 702.16g): protection from each of `colors`, one\nseparate quality per colour. A chosen colour is named as the effect\nis applied and saved with it (CR 608.2d, 105.4).",
+            "properties": {
+              "change": {
+                "const": "color_protection",
+                "type": "string"
+              },
+              "colors": {
+                "$ref": "#/definitions/ColorsValue"
+              }
+            },
+            "required": [
+              "change",
+              "colors"
             ],
             "type": "object"
           },
@@ -30347,7 +30394,6 @@
               "prevent_damage",
               "modify_damage",
               "redirect_damage",
-              "protection_from_each_color",
               "protection_from_everything",
               "protection_from_color"
             ],
@@ -30675,6 +30721,17 @@
             ],
             "description": "Only for producing mana during an attack or block declaration."
           },
+          "progress": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/DecisionProgress"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "CR 601.2h: a multi-object cost step, counted for the deciding seat."
+          },
           "prompt": {
             "type": "string"
           },
@@ -30723,6 +30780,29 @@
         "required": [
           "source_block",
           "text"
+        ],
+        "type": "object"
+      },
+      "DecisionProgress": {
+        "additionalProperties": false,
+        "description": "Objects chosen so far of a cost's fixed total, never their identities.",
+        "properties": {
+          "chosen": {
+            "format": "uint32",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "total": {
+            "format": "uint32",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "chosen",
+          "total"
         ],
         "type": "object"
       },
@@ -33919,7 +33999,6 @@
           "protection_from_black",
           "protection_from_red",
           "protection_from_green",
-          "protection_from_each_color",
           "protection_from_everything",
           "intimidate",
           "shadow",
@@ -36347,6 +36426,16 @@
               "null"
             ]
           },
+          "choosing": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/VisibleChoosing"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "combat": {
             "items": {
               "$ref": "#/definitions/VisibleAttacker"
@@ -36454,25 +36543,6 @@
           },
           "revealed_library_cards": {
             "description": "CR 701.20a: library identities revealed while a spell resolves.\nA reveal gives neither a position nor an object handle.",
-            "items": {
-              "items": [
-                {
-                  "format": "uint8",
-                  "maximum": 255,
-                  "minimum": 0,
-                  "type": "integer"
-                },
-                {
-                  "type": "string"
-                }
-              ],
-              "maxItems": 2,
-              "minItems": 2,
-              "type": "array"
-            },
-            "type": "array"
-          },
-          "sacrifice_choices": {
             "items": {
               "items": [
                 {
@@ -37829,64 +37899,25 @@
           {
             "additionalProperties": false,
             "properties": {
-              "previous": {
-                "items": {
-                  "items": [
-                    {
-                      "format": "uint8",
-                      "maximum": 255,
-                      "minimum": 0,
-                      "type": "integer"
-                    },
-                    {
-                      "type": "string"
-                    }
-                  ],
-                  "maxItems": 2,
-                  "minItems": 2,
-                  "type": "array"
-                },
-                "type": "array"
-              },
               "reason": {
                 "const": "forced_sacrifice",
                 "type": "string"
               }
             },
             "required": [
-              "reason",
-              "previous"
+              "reason"
             ],
             "type": "object"
           },
           {
             "additionalProperties": false,
-            "description": "CR 101.4, 101.4b: choose for `member`, one of the players a choice is\nmade for in APNAP order: the permanent of type `slot`, or the objects\na counted choice takes. `previous` are the choices already made, each\nwith the player it was made for.",
+            "description": "CR 101.4, 101.4b: choose for `member`, one of the players a choice is\nmade for in APNAP order: the permanent of type `slot`, or the objects\na counted choice takes. The picks already announced are the view's\n`choosing`.",
             "properties": {
               "member": {
                 "format": "uint8",
                 "maximum": 255,
                 "minimum": 0,
                 "type": "integer"
-              },
-              "previous": {
-                "items": {
-                  "items": [
-                    {
-                      "format": "uint8",
-                      "maximum": 255,
-                      "minimum": 0,
-                      "type": "integer"
-                    },
-                    {
-                      "type": "string"
-                    }
-                  ],
-                  "maxItems": 2,
-                  "minItems": 2,
-                  "type": "array"
-                },
-                "type": "array"
               },
               "reason": {
                 "const": "choose_for_each",
@@ -37906,8 +37937,7 @@
             "required": [
               "reason",
               "member",
-              "slot",
-              "previous"
+              "slot"
             ],
             "type": "object"
           },
@@ -43633,6 +43663,48 @@
           }
         ]
       },
+      "VisibleChoosing": {
+        "additionalProperties": false,
+        "description": "CR 101.4, 101.4b, 608.2d: the seat that owes a non-priority decision whose\nexistence is public, and the player it is made for (itself unless an\nAPNAP choice among public objects is made for another). `picks` are the\nchoices of that APNAP choice already announced, each with the player it\nwas made for. A decision whose existence is hidden (CR 702.94a) is absent.",
+        "properties": {
+          "chooser": {
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "member": {
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "picks": {
+            "items": {
+              "items": [
+                {
+                  "format": "uint8",
+                  "maximum": 255,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "string"
+                }
+              ],
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "chooser",
+          "member"
+        ],
+        "type": "object"
+      },
       "VisibleChosenCost": {
         "additionalProperties": false,
         "description": "CR 601.2b: one announced choice, with the same label and mana as the offer.",
@@ -45365,6 +45437,13 @@
               {
                 "type": "null"
               }
+            ]
+          },
+          "permission_oracle_id": {
+            "description": "Another card whose static permission was used for this cast (CR 601.2a).",
+            "type": [
+              "string",
+              "null"
             ]
           },
           "player_targets": {
@@ -48710,6 +48789,13 @@
               "null"
             ]
           },
+          "permission_oracle_id": {
+            "description": "Card supplying the static cast permission, including a card's own permission.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "source": {
             "anyOf": [
               {
@@ -48719,6 +48805,13 @@
                 "type": "null"
               }
             ]
+          },
+          "terms": {
+            "description": "Nonmana terms of the graveyard route or permission, excluding the\nspell's own additional costs (CR 601.2f, 118.8).",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "text": {
             "type": "string"
@@ -48834,7 +48927,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "Layer 6.",
+            "description": "Layer 6. Never a fixed-colour protection keyword: those are\n[`Change::ColorProtection`].",
             "properties": {
               "change": {
                 "const": "add_keywords",
@@ -48850,6 +48943,24 @@
             "required": [
               "change",
               "keywords"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Layer 6 (CR 702.16a, 702.16g): protection from each of `colors`, one\nseparate quality per colour. A chosen colour is named as the effect\nis applied and saved with it (CR 608.2d, 105.4).",
+            "properties": {
+              "change": {
+                "const": "color_protection",
+                "type": "string"
+              },
+              "colors": {
+                "$ref": "#/definitions/ColorsValue"
+              }
+            },
+            "required": [
+              "change",
+              "colors"
             ],
             "type": "object"
           },
@@ -51510,7 +51621,6 @@
               "prevent_damage",
               "modify_damage",
               "redirect_damage",
-              "protection_from_each_color",
               "protection_from_everything",
               "protection_from_color"
             ],
@@ -51838,6 +51948,17 @@
             ],
             "description": "Only for producing mana during an attack or block declaration."
           },
+          "progress": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/DecisionProgress"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "CR 601.2h: a multi-object cost step, counted for the deciding seat."
+          },
           "prompt": {
             "type": "string"
           },
@@ -51886,6 +52007,29 @@
         "required": [
           "source_block",
           "text"
+        ],
+        "type": "object"
+      },
+      "DecisionProgress": {
+        "additionalProperties": false,
+        "description": "Objects chosen so far of a cost's fixed total, never their identities.",
+        "properties": {
+          "chosen": {
+            "format": "uint32",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "total": {
+            "format": "uint32",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "chosen",
+          "total"
         ],
         "type": "object"
       },
@@ -55082,7 +55226,6 @@
           "protection_from_black",
           "protection_from_red",
           "protection_from_green",
-          "protection_from_each_color",
           "protection_from_everything",
           "intimidate",
           "shadow",
@@ -57510,6 +57653,16 @@
               "null"
             ]
           },
+          "choosing": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/VisibleChoosing"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "combat": {
             "items": {
               "$ref": "#/definitions/VisibleAttacker"
@@ -57617,25 +57770,6 @@
           },
           "revealed_library_cards": {
             "description": "CR 701.20a: library identities revealed while a spell resolves.\nA reveal gives neither a position nor an object handle.",
-            "items": {
-              "items": [
-                {
-                  "format": "uint8",
-                  "maximum": 255,
-                  "minimum": 0,
-                  "type": "integer"
-                },
-                {
-                  "type": "string"
-                }
-              ],
-              "maxItems": 2,
-              "minItems": 2,
-              "type": "array"
-            },
-            "type": "array"
-          },
-          "sacrifice_choices": {
             "items": {
               "items": [
                 {
@@ -59087,64 +59221,25 @@
           {
             "additionalProperties": false,
             "properties": {
-              "previous": {
-                "items": {
-                  "items": [
-                    {
-                      "format": "uint8",
-                      "maximum": 255,
-                      "minimum": 0,
-                      "type": "integer"
-                    },
-                    {
-                      "type": "string"
-                    }
-                  ],
-                  "maxItems": 2,
-                  "minItems": 2,
-                  "type": "array"
-                },
-                "type": "array"
-              },
               "reason": {
                 "const": "forced_sacrifice",
                 "type": "string"
               }
             },
             "required": [
-              "reason",
-              "previous"
+              "reason"
             ],
             "type": "object"
           },
           {
             "additionalProperties": false,
-            "description": "CR 101.4, 101.4b: choose for `member`, one of the players a choice is\nmade for in APNAP order: the permanent of type `slot`, or the objects\na counted choice takes. `previous` are the choices already made, each\nwith the player it was made for.",
+            "description": "CR 101.4, 101.4b: choose for `member`, one of the players a choice is\nmade for in APNAP order: the permanent of type `slot`, or the objects\na counted choice takes. The picks already announced are the view's\n`choosing`.",
             "properties": {
               "member": {
                 "format": "uint8",
                 "maximum": 255,
                 "minimum": 0,
                 "type": "integer"
-              },
-              "previous": {
-                "items": {
-                  "items": [
-                    {
-                      "format": "uint8",
-                      "maximum": 255,
-                      "minimum": 0,
-                      "type": "integer"
-                    },
-                    {
-                      "type": "string"
-                    }
-                  ],
-                  "maxItems": 2,
-                  "minItems": 2,
-                  "type": "array"
-                },
-                "type": "array"
               },
               "reason": {
                 "const": "choose_for_each",
@@ -59164,8 +59259,7 @@
             "required": [
               "reason",
               "member",
-              "slot",
-              "previous"
+              "slot"
             ],
             "type": "object"
           },
@@ -64642,6 +64736,16 @@
                   "null"
                 ]
               },
+              "choosing": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/VisibleChoosing"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "combat": {
                 "items": {
                   "$ref": "#/definitions/VisibleAttacker"
@@ -64749,25 +64853,6 @@
               },
               "revealed_library_cards": {
                 "description": "CR 701.20a: library identities revealed while a spell resolves.\nA reveal gives neither a position nor an object handle.",
-                "items": {
-                  "items": [
-                    {
-                      "format": "uint8",
-                      "maximum": 255,
-                      "minimum": 0,
-                      "type": "integer"
-                    },
-                    {
-                      "type": "string"
-                    }
-                  ],
-                  "maxItems": 2,
-                  "minItems": 2,
-                  "type": "array"
-                },
-                "type": "array"
-              },
-              "sacrifice_choices": {
                 "items": {
                   "items": [
                     {
@@ -65186,6 +65271,48 @@
             "type": "object"
           }
         ]
+      },
+      "VisibleChoosing": {
+        "additionalProperties": false,
+        "description": "CR 101.4, 101.4b, 608.2d: the seat that owes a non-priority decision whose\nexistence is public, and the player it is made for (itself unless an\nAPNAP choice among public objects is made for another). `picks` are the\nchoices of that APNAP choice already announced, each with the player it\nwas made for. A decision whose existence is hidden (CR 702.94a) is absent.",
+        "properties": {
+          "chooser": {
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "member": {
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "picks": {
+            "items": {
+              "items": [
+                {
+                  "format": "uint8",
+                  "maximum": 255,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "string"
+                }
+              ],
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "chooser",
+          "member"
+        ],
+        "type": "object"
       },
       "VisibleChosenCost": {
         "additionalProperties": false,
@@ -67002,6 +67129,13 @@
               {
                 "type": "null"
               }
+            ]
+          },
+          "permission_oracle_id": {
+            "description": "Another card whose static permission was used for this cast (CR 601.2a).",
+            "type": [
+              "string",
+              "null"
             ]
           },
           "player_targets": {
