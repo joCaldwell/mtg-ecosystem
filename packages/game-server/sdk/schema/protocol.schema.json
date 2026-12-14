@@ -1310,7 +1310,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "A characteristic of one object, using last known information if it\nhas left (CR 608.2h).",
+            "description": "A characteristic of one object, using last known information if it\nhas left (CR 608.2h). The read keeps its sign; the consuming effect\nuses zero for a negative result unless it sets a power or toughness\nor compares (CR 107.1b).",
             "properties": {
               "amount": {
                 "const": "stat_of",
@@ -1332,7 +1332,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 107.1b: a power or toughness of one object read with its sign,\nwhere a rule keeps a negative value (\"double its power\", CR\n701.10b-c). Every other read of a stat as an amount is a\n[`Self::StatOf`], which reads a negative value as zero.",
+            "description": "CR 107.1b: a power or toughness of one object read with its sign,\nwhere a rule keeps a negative value (\"double its power\", CR\n701.10b-c). Every other read of a stat as an amount is a\n[`Self::StatOf`].",
             "properties": {
               "amount": {
                 "const": "signed_stat_of",
@@ -6068,7 +6068,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "A characteristic of one object, using last known information if it\nhas left (CR 608.2h).",
+            "description": "A characteristic of one object, using last known information if it\nhas left (CR 608.2h). The read keeps its sign; the consuming effect\nuses zero for a negative result unless it sets a power or toughness\nor compares (CR 107.1b).",
             "properties": {
               "amount": {
                 "const": "stat_of",
@@ -6090,7 +6090,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 107.1b: a power or toughness of one object read with its sign,\nwhere a rule keeps a negative value (\"double its power\", CR\n701.10b-c). Every other read of a stat as an amount is a\n[`Self::StatOf`], which reads a negative value as zero.",
+            "description": "CR 107.1b: a power or toughness of one object read with its sign,\nwhere a rule keeps a negative value (\"double its power\", CR\n701.10b-c). Every other read of a stat as an amount is a\n[`Self::StatOf`].",
             "properties": {
               "amount": {
                 "const": "signed_stat_of",
@@ -20476,7 +20476,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "A characteristic of one object, using last known information if it\nhas left (CR 608.2h).",
+            "description": "A characteristic of one object, using last known information if it\nhas left (CR 608.2h). The read keeps its sign; the consuming effect\nuses zero for a negative result unless it sets a power or toughness\nor compares (CR 107.1b).",
             "properties": {
               "amount": {
                 "const": "stat_of",
@@ -20498,7 +20498,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 107.1b: a power or toughness of one object read with its sign,\nwhere a rule keeps a negative value (\"double its power\", CR\n701.10b-c). Every other read of a stat as an amount is a\n[`Self::StatOf`], which reads a negative value as zero.",
+            "description": "CR 107.1b: a power or toughness of one object read with its sign,\nwhere a rule keeps a negative value (\"double its power\", CR\n701.10b-c). Every other read of a stat as an amount is a\n[`Self::StatOf`].",
             "properties": {
               "amount": {
                 "const": "signed_stat_of",
@@ -25686,7 +25686,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "A characteristic of one object, using last known information if it\nhas left (CR 608.2h).",
+            "description": "A characteristic of one object, using last known information if it\nhas left (CR 608.2h). The read keeps its sign; the consuming effect\nuses zero for a negative result unless it sets a power or toughness\nor compares (CR 107.1b).",
             "properties": {
               "amount": {
                 "const": "stat_of",
@@ -25708,7 +25708,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 107.1b: a power or toughness of one object read with its sign,\nwhere a rule keeps a negative value (\"double its power\", CR\n701.10b-c). Every other read of a stat as an amount is a\n[`Self::StatOf`], which reads a negative value as zero.",
+            "description": "CR 107.1b: a power or toughness of one object read with its sign,\nwhere a rule keeps a negative value (\"double its power\", CR\n701.10b-c). Every other read of a stat as an amount is a\n[`Self::StatOf`].",
             "properties": {
               "amount": {
                 "const": "signed_stat_of",
@@ -46931,7 +46931,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "A characteristic of one object, using last known information if it\nhas left (CR 608.2h).",
+            "description": "A characteristic of one object, using last known information if it\nhas left (CR 608.2h). The read keeps its sign; the consuming effect\nuses zero for a negative result unless it sets a power or toughness\nor compares (CR 107.1b).",
             "properties": {
               "amount": {
                 "const": "stat_of",
@@ -46953,7 +46953,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 107.1b: a power or toughness of one object read with its sign,\nwhere a rule keeps a negative value (\"double its power\", CR\n701.10b-c). Every other read of a stat as an amount is a\n[`Self::StatOf`], which reads a negative value as zero.",
+            "description": "CR 107.1b: a power or toughness of one object read with its sign,\nwhere a rule keeps a negative value (\"double its power\", CR\n701.10b-c). Every other read of a stat as an amount is a\n[`Self::StatOf`].",
             "properties": {
               "amount": {
                 "const": "signed_stat_of",
@@ -67620,6 +67620,48 @@
               "recipient",
               "amount",
               "combat"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 702.26b, 702.26g: permanents that phased out together in place,\nattachments included. Handles only: a face-down one stays unnamed.",
+            "properties": {
+              "kind": {
+                "const": "phased_out",
+                "type": "string"
+              },
+              "objects": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "kind",
+              "objects"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 702.26c, 502.1: permanents that phased in together, in their\ncontroller's untap step.",
+            "properties": {
+              "kind": {
+                "const": "phased_in",
+                "type": "string"
+              },
+              "objects": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "kind",
+              "objects"
             ],
             "type": "object"
           },

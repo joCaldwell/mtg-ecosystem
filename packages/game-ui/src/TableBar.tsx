@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentPropsWithoutRef, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
+import { useCallback, useRef, useState, type ComponentPropsWithoutRef, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import { useBarFlow } from './bar-flow.ts';
 import styles from './TableBar.module.css';
 
@@ -274,10 +274,8 @@ export function TableBarChip({ tone, media, children, className, ...props }: Com
 /** In the primary command's place when there is nothing to press: what the
  * table waits on (`seat`: another seat, in its colour), or a state that
  * holds (`good`, such as passing until end of turn) with its own `action`.
- * `busy` adds a quiet ellipsis while it lasts. `shorter` holds the same
- * words shortened, tried in turn when they would overflow (never an
- * ellipsis); `title` keeps them whole and keys the choice. */
-export function TableBarStatus({ tone, seat, busy, cue, title, action, shorter, children }: {
+ * `busy` adds a quiet ellipsis while it lasts. */
+export function TableBarStatus({ tone, seat, busy, cue, title, action, children }: {
   tone?: 'good' | undefined;
   seat?: boolean | undefined;
   busy?: boolean | undefined;
@@ -285,43 +283,13 @@ export function TableBarStatus({ tone, seat, busy, cue, title, action, shorter, 
   cue?: boolean | undefined;
   title?: string | undefined;
   action?: ReactNode;
-  shorter?: readonly ReactNode[] | undefined;
   children: ReactNode;
 }) {
   const box = useRef<HTMLSpanElement | null>(null);
   useBarFlow(box);
-  // A measuring pass (never painted) shows the words whole: overflowing, the
-  // text's width is all the room it may have, and the first form within it wins.
-  const [fit, setFit] = useState<{ key: string; form: number } | null>(null);
-  const shortens = !!shorter?.length, key = title ?? '', probing = shortens && fit?.key !== key;
-  const forms = useRef<HTMLSpanElement>(null);
-  useLayoutEffect(() => {
-    const text = box.current?.querySelector<HTMLElement>(`.${styles.statusText}`), widths = forms.current?.children;
-    if (!probing || !text || !widths) return;
-    const room = text.clientWidth + .5;
-    // 0 the words whole, else 1 + the first shorter form that fits, else the shortest.
-    const form = text.scrollWidth <= room ? 0 : [...widths].findIndex((form) => form.getBoundingClientRect().width <= room) + 1 || widths.length;
-    setFit({ key, form });
-  });
-  // A new window or font measures again, as does the bar narrowing until the words overflow.
-  useEffect(() => {
-    const element = box.current, again = () => setFit(null);
-    // Words without shorter forms leave no choice behind for the next that have them.
-    if (!shortens || !element) return again();
-    const watch = new ResizeObserver(() => {
-      const text = element.querySelector<HTMLElement>(`.${styles.statusText}`);
-      if (text && element.dataset['flowing'] === undefined && text.scrollWidth > text.clientWidth + .5) again();
-    });
-    watch.observe(element);
-    void document.fonts?.ready.then(again);
-    window.addEventListener('resize', again);
-    return () => { watch.disconnect(); window.removeEventListener('resize', again); };
-  }, [shortens]);
-  const shown = !shortens || probing || !fit?.form ? children : shorter![Math.min(fit.form, shorter!.length) - 1];
   return <span ref={box} className={styles.status} role="status" title={title} data-tone={tone} data-seat={seat || undefined} data-busy={busy || undefined}
-    data-cue={cue || undefined} data-probe={probing || undefined}>
-    <span className={styles.statusFrame} data-flow=""><span className={styles.statusText}>{shown}</span>{action}</span>
-    {probing && <span ref={forms} className={styles.statusForms} aria-hidden="true">{shorter!.map((form, i) => <span key={i}>{form}</span>)}</span>}
+    data-cue={cue || undefined}>
+    <span className={styles.statusFrame} data-flow=""><span className={styles.statusText}>{children}</span>{action}</span>
   </span>;
 }
 

@@ -66,7 +66,8 @@ export function streamRead(binding: ReadBinding, previous: SeatResume, page: Str
 
 /** A committed observation and the cursor it was published at. */
 export interface TrailStep { readonly cursor: string; readonly observation: Observation; readonly events: readonly VisibleTableEvent[] }
-/** Two full stream pages: views stay in order while a render skips a snapshot. */
+/** Two full stream pages. Readers that must see every step (log, reveals) fold
+ * on each publish; render-time readers may miss steps in a burst. */
 export const TRAIL_STEPS = 64;
 /** Every view this session committed, newest last, not only a page's last
  * one, for readers that compare consecutive views (the table's log). A

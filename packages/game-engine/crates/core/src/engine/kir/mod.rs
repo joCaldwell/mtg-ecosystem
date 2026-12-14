@@ -822,7 +822,7 @@ fn kernel_amount(txn: &RulesTxn, frame: &Resolving, amount: &Amount) -> Result<Q
         }
         // CR 608.2h: the greatest current power or toughness (CR 613.4)
         // or mana value (CR 202.3) among the matching permanents. Zero
-        // when none match, and never below zero (CR 107.1b).
+        // when none match; signed, the consumer clamps (CR 107.1b).
         greatest @ Amount::Greatest { .. }
             if let Some((
                 SetExpr::Matching {
@@ -832,13 +832,11 @@ fn kernel_amount(txn: &RulesTxn, frame: &Resolving, amount: &Amount) -> Result<Q
                 stat,
             )) = greatest.greatest_stat() =>
         {
-            Ok(txn
-                .extreme_stat(
-                    txn.kernel_set(frame, zone, filter)?.0,
-                    stat,
-                    mtg_contracts::kir::Extremum::Greatest,
-                )?
-                .max(Quantity::zero()))
+            Ok(txn.extreme_stat(
+                txn.kernel_set(frame, zone, filter)?.0,
+                stat,
+                mtg_contracts::kir::Extremum::Greatest,
+            )?)
         }
         // CR 208.3, 608.2h: the summed current power or toughness of the
         // matching permanents; one with no power adds nothing.
@@ -925,24 +923,19 @@ fn kernel_amount(txn: &RulesTxn, frame: &Resolving, amount: &Amount) -> Result<Q
             object: Ref::Target { slot },
             stat: mtg_contracts::kir::Stat::ManaValue,
         } => Ok(txn.kernel_target_facts(frame, *slot)?.mana_value().clone()),
+        // CR 107.1b, 208.3: a signed read (the consumer clamps); a noncreature
+        // has no power or toughness and reads 0.
         Amount::StatOf {
             object: Ref::Target { slot },
-            stat: mtg_contracts::kir::Stat::Power,
-        } => txn
-            .kernel_target_facts(frame, *slot)?
-            .power()
-            .cloned()
-            .map(|power| power.max(Quantity::zero()))
-            .ok_or_else(|| "measured target has no power".into()),
-        Amount::StatOf {
-            object: Ref::Target { slot },
-            stat: mtg_contracts::kir::Stat::Toughness,
-        } => Ok(txn
-            .kernel_target_facts(frame, *slot)?
-            .toughness()
-            .cloned()
-            .unwrap_or_default()
-            .max(Quantity::zero())),
+            stat: stat @ (mtg_contracts::kir::Stat::Power | mtg_contracts::kir::Stat::Toughness),
+        } => {
+            let facts = txn.kernel_target_facts(frame, *slot)?;
+            let value = match stat {
+                mtg_contracts::kir::Stat::Power => facts.power(),
+                _ => facts.toughness(),
+            };
+            Ok(value.cloned().unwrap_or_default())
+        }
         Amount::StatOf {
             object: Ref::Source,
             stat,
@@ -957,7 +950,7 @@ fn kernel_amount(txn: &RulesTxn, frame: &Resolving, amount: &Amount) -> Result<Q
                     facts.characteristics.toughness.unwrap_or_default()
                 }
             };
-            Ok(value.max(Quantity::zero()))
+            Ok(value)
         }
         Amount::StatOf {
             object:
@@ -966,9 +959,7 @@ fn kernel_amount(txn: &RulesTxn, frame: &Resolving, amount: &Amount) -> Result<Q
                     role: mtg_contracts::kir::StepRole::Objects,
                 }),
             stat,
-        } => Ok(txn
-            .measured_stat(frame, object, *stat)?
-            .max(Quantity::zero())),
+        } => txn.measured_stat(frame, object, *stat),
         _ => Err("kernel amount has no audited evaluation".into()),
     }
 }
