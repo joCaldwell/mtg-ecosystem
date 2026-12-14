@@ -121,9 +121,12 @@
   display: grid;
   min-inline-size: 11rem;
   padding: .375rem;
-  border-radius: 10px;
-  background: var(--game-raised, var(--game-dialog));
-  box-shadow: 0 12px 28px rgb(0 0 0 / .6);
+  /* The Float surface (FloatPanel.module.css); 13px less the 6px inset gives the rows' 7px. */
+  border-radius: 13px;
+  background: linear-gradient(130deg, rgb(36 37 34 / .93), rgb(12 13 11 / .97) 80%);
+  box-shadow: 0 .75rem 1.875rem rgb(0 0 0 / .6), inset 0 0 0 1px rgb(255 255 255 / .07), 0 0 0 1px rgb(0 0 0 / .25);
+  -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(18px);
 }
 .menu[data-side='start'] { inset-inline: auto calc(100% + .5rem); }
 .menuItem {
@@ -132,7 +135,7 @@
   gap: 1rem;
   padding: .375rem .625rem;
   border: 0;
-  border-radius: 6px;
+  border-radius: 7px;
   background: none;
   color: var(--game-text);
   font: inherit;
