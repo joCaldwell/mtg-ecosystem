@@ -22,6 +22,7 @@ use mtg_contracts::kir::{
 
 mod control;
 mod exec;
+pub(super) use control::Shown;
 pub use control::Task;
 pub(super) use exec::library::{EntryAnswer, EntryQuestion, EntryReveals};
 

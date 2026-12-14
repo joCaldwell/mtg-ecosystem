@@ -412,6 +412,7 @@ fn facts(
             ProposedEvent::RevealFound {
                 player,
                 objects: found,
+                ..
             } => {
                 players.insert(*player);
                 objects.extend(found.iter().copied());

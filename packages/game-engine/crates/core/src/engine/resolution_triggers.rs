@@ -883,6 +883,16 @@ fn reveal_opening_hand_card(
     {
         return Err("invalid opening-hand reveal".into());
     }
+    // CR 103.6b: the card revealed is its own source, still in hand.
+    let hand = Zone::Hand { owner: player };
+    publish::table_events::push_reveal(
+        txn,
+        crate::engine::kir::Shown::All,
+        player,
+        hand,
+        &[object],
+        None,
+    )?;
     txn.remember_revealed_hand_cards(player, &[object])?;
     let creator = StackId(txn.state.rules.next_stack_id);
     txn.rules_mut().next_stack_id = creator.0.checked_add(1).ok_or("stack ID resource limit")?;
