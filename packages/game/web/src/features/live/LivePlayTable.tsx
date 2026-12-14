@@ -1055,13 +1055,15 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       const rows = onStage.mode === 'arrange' ? onStage.rows : [];
       const moves = lone.length === 1 ? rows.map((row) => ({ id: `put:${row.id}`, label: row.put ?? row.short, disabled: !current || !!carried,
         onSelect: () => libraryDone(Object.fromEntries(rows.map((to) => [to.id, to === row ? lone : []]))) })) : null;
-      // A counted stage ("Scry 3") names its source; core's prompt, on the
-      // stage, leaves the bar the card's name and core's own submit word.
+      // A counted stage ("Scry 3") names its source and commits with Confirm:
+      // core's submit there names the move ("Bottom"), which each card's pick
+      // already shows. Otherwise core's prompt, on the stage, leaves the bar
+      // the card's name and core's own submit word.
       const counted = stageAs.title !== null;
       return { ...words, ...counted ? { name: stageAs.title, prompt: stageSource } : { prompt: null },
         progress: moves ? null : onStage.mode === 'arrange' ? onStage.progress(shelved.placement) : onStage.progress(shelved.chosen), busy: !current || !!carried,
         primary: moves ? moves[0]!.id : 'done', options: [view],
-        commits: moves ?? [{ id: 'done', ...counted ? { label: 'Confirm' } : libraryLabel(explanation.submit ?? 'Confirm', explanation.empty, shelfDraft.every((slot) => !slot.length)), disabled: !current || !tableDraftComplete(asked, shelfDraft) || !!carried, onSelect: () => libraryDone() }] };
+        commits: moves ?? [{ id: 'done', ...counted ? { label: 'Confirm' } : libraryLabel(explanation.submit!, explanation.empty, shelfDraft.every((slot) => !slot.length)), disabled: !current || !tableDraftComplete(asked, shelfDraft) || !!carried, onSelect: () => libraryDone() }] };
     }
     if (asked.shape.shape === 'pay') return payRow();
     if (pick && asked.reason.reason === 'opening_hand') return openingRow(asked.reason, pick);
@@ -1666,7 +1668,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
 
 /** The library panel's commit: core's empty answer label while nothing is
  * picked ("Find nothing"), else its commit ("Find"), which core always sends
- * for cards off the table. */
+ * for every library pick. */
 function libraryLabel(submit: string, empty: string | null | undefined, none: boolean): { label: string } {
   return { label: none && empty ? empty : submit };
 }

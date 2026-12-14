@@ -68,7 +68,7 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
   if (mode === 'trigger') read.state.observation.view.stack = [{ handle: 'synthetic-trigger', spell: null, controller: 1, cast_complete: true, targets: [], player_targets: options.aimed ? [0] : [],
     triggered: { handle: 'synthetic-trigger-t', oracle_id: hand[0]!.oracle_id, source: { announced: hand[0]!.handle, current: hand[0]!.handle }, ability: { origin: 'intrinsic', index: 0 } } }] as never;
   const name = mode === 'type' ? 'Creature type' : mode === 'search' ? 'Library' : mode === 'scry' ? 'Opt' : mode === 'put-back' ? 'Brainstorm' : 'Test';
-  const submit = mode === 'attack' ? 'Attack' : mode === 'block' ? 'Block' : mode === 'search' ? 'Find' : mode === 'discard' ? 'Discard' : mode === 'put-back' ? 'Put back' : mode === 'inspected' ? null : 'Pay';
+  const submit = mode === 'attack' ? 'Attack' : mode === 'block' ? 'Block' : mode === 'search' ? 'Find' : mode === 'discard' ? 'Discard' : mode === 'put-back' ? 'Put back' : mode === 'inspected' ? 'Confirm' : 'Pay';
   const prompt = mode === 'type' ? 'Choose a creature type' : mode === 'search' ? 'Find up to 2 cards' : 'Choose';
   // The opening hand keeps core's own words, as core writes them after one mulligan.
   read.state.observation.decision_context = mode === 'opening' ? { ...read.state.observation.decision_context!, candidates: [{ text: 'Keep 7' }, { text: 'Mulligan −1' }] } : { name, prompt, submit,
@@ -258,17 +258,17 @@ for (const mode of ['opening', 'discard', 'attack', 'block', 'number', 'type', '
 }
 
 // A pick that changes the bar moves it smoothly: no control jumps from one frame to the next.
-/** Clicks `pick`, tracing the decision bar's edges and its controls every frame
- * until the motion ends: fails on any that moved in one jump, and returns how far
- * the farthest travelled. */
-async function glide(page: Page, pick: Locator) {
-  await page.evaluate(() => {
+/** Clicks `pick`, tracing a flowing box's edges and its controls every frame
+ * until the motion ends (the decision bar, or the box `place` finds): fails on
+ * any that moved in one jump, and returns how far the farthest travelled. */
+async function glide(page: Page, pick: Locator, place = 'section:has(> [data-flow] > [data-zone="l"])') {
+  await page.evaluate((place) => {
     const tracks = new Map<Element | string, number[][]>(), w = window as unknown as { flow: typeof tracks; stop: number };
     w.flow = tracks;
     const tick = (t: number) => {
-      // The bar itself by place, as a decision of another kind replaces it.
-      const bar = document.querySelector('section:has(> [data-flow] > [data-zone="l"])');
-      for (const e of bar ? [bar, ...bar.querySelectorAll('[data-flow] [data-zone] > *, :scope > [data-flow-ghost]')] : []) {
+      // The box itself by place, as one of another kind replaces it.
+      const bar = document.querySelector(place);
+      for (const e of bar ? [bar, ...bar.querySelectorAll(':scope > [data-flow] > :not([data-zone]), [data-flow] [data-zone] > *, :scope > [data-flow-ghost]')] : []) {
         const r = e.getBoundingClientRect(), key = e === bar ? 'bar' : e;
         if (r.width) tracks.set(key, [...tracks.get(key) ?? [], e === bar ? [r.left, r.right, r.top, r.bottom] : [r.left, r.top]]);
       }
@@ -276,7 +276,7 @@ async function glide(page: Page, pick: Locator) {
     };
     w.stop = performance.now() + 900;
     requestAnimationFrame(tick);
-  });
+  }, place);
   await pick.click();
   await page.waitForTimeout(1000);
   const motion = await page.evaluate(() => [...(window as unknown as { flow: Map<Element | string, number[][]> }).flow].map(([e, frames]) => {
@@ -306,6 +306,12 @@ test('a decision of another kind grows the bar from the last one', async ({ page
   // The payment strip's finish answers it; core's X announcement replaces the strip.
   expect(await glide(page, page.getByRole('button', { name: 'Pay', exact: true }).first())).toBeGreaterThan(8);
   await expect(page.getByRole('textbox', { name: 'Choose', exact: true })).toHaveValue('1');
+});
+test('the top bar\'s primary hugs its words and resizes from the last one', async ({ page }) => {
+  await host(page, 'trigger');
+  // Resolve gives way to the status while the pass is out: it shrinks to it, never jumps.
+  expect(await glide(page, page.getByRole('button', { name: 'Resolve Unidentified card trigger', exact: true }), 'header :has(> [data-flow])')).toBeGreaterThan(8);
+  await expect(page.getByText('Passing', { exact: true })).toBeVisible();
 });
 
 test('live supplied discard submits its original context and journals exact bytes before sending', async ({ page }) => {
