@@ -5352,8 +5352,7 @@ impl ResolutionScope for Walk<'_, '_> {
             }
             // CR 603.12, 608.2h: condition_operands has proved the event
             // binds this object, read as it is now or as it last existed;
-            // the core gives no answer for face-down or hidden facts
-            // (CR 406.3a, 708.2a).
+            // the core gives no answer for hidden facts (CR 406.3a).
             Ref::EventObject { role }
                 if public_event_object(*role) && super::condition::object_facts_pred(filter) =>
             {

@@ -871,8 +871,10 @@ impl Walk<'_, '_, '_> {
                     == Tri::Yes,
             ),
             // CR 603.12, 608.2h: the event's object as the resolving
-            // ability's characteristic amounts read it. Face-down or hidden
-            // facts give no answer (CR 406.3a, 708.2a).
+            // ability's characteristic amounts read it. A face-down
+            // permanent or spell reads its face-down values (CR 708.2a);
+            // a face-down exiled card or a hand or library card is hidden
+            // and gives no answer (CR 406.3a).
             (
                 CondCtx::Resolution { .. },
                 Cond::Satisfies {
@@ -884,8 +886,7 @@ impl Walk<'_, '_, '_> {
                 let facts = entry.kind.event_binding()?.measured_object(txn, *role);
                 facts
                     .filter(|facts| {
-                        facts.face_down.is_none()
-                            && facts.exiled_face_down.is_none()
+                        facts.exiled_face_down.is_none()
                             && !matches!(facts.zone, Zone::Hand { .. } | Zone::Library { .. })
                     })
                     .map(|facts| {
