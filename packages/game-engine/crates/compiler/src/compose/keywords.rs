@@ -664,28 +664,31 @@ fn protection_colors(from: &[ast::ProtectionScope]) -> Option<Vec<&'static str>>
         .collect()
 }
 
-/// CR 702.16a, 702.16h: expand independent fixed-colour protection
-/// qualities for static and resolving grants.
-pub(crate) fn fixed_color_grant(
-    from: &[ast::ProtectionScope],
-) -> Result<Vec<KeywordAbility>, String> {
+/// CR 702.16a, 702.16h: the independent fixed-colour protection qualities
+/// of a static or resolving grant ([`mtg_contracts::kir::Change::ColorProtection`]).
+pub(crate) fn fixed_color_grant(from: &[ast::ProtectionScope]) -> Result<Vec<Color>, String> {
     use ast::ProtectionScope as P;
     use mtg_contracts::fixed_color_protection::{KEYWORDS, keyword_for_name};
-    if matches!(from, [P::AllColors(_)]) {
-        return Ok(KEYWORDS.to_vec());
-    }
-    let mut keywords = Vec::new();
-    for scope in from {
-        let P::Color(color) = scope else {
-            return Err(variant(scope));
-        };
-        let keyword = keyword_for_name(color.color.as_str()).ok_or("color")?;
-        if keywords.contains(&keyword) {
-            return Err("repeated".into());
+    let keywords = if matches!(from, [P::AllColors(_)]) {
+        KEYWORDS.to_vec()
+    } else {
+        let mut keywords = Vec::new();
+        for scope in from {
+            let P::Color(color) = scope else {
+                return Err(variant(scope));
+            };
+            let keyword = keyword_for_name(color.color.as_str()).ok_or("color")?;
+            if keywords.contains(&keyword) {
+                return Err("repeated".into());
+            }
+            keywords.push(keyword);
         }
-        keywords.push(keyword);
-    }
-    Ok(keywords)
+        keywords
+    };
+    Ok(keywords
+        .iter()
+        .filter_map(|k| k.fixed_protection_color())
+        .collect())
 }
 
 // CR 702.16a,g,h: each printed color is an independent protection ability.
@@ -749,8 +752,8 @@ pub(super) fn printed_with_grants(
             .flat_map(|program| &program.instructions)
             .any(|instruction| {
                 matches!(instruction.verb(), Some(kir::Verb::Continuous { changes, .. })
-                    if changes.iter().any(|change| matches!(change,
-                        kir::Change::AddKeywords { keywords } if keywords.contains(ability))))
+                    if changes.iter().any(|change| change.grants_keywords()
+                        && change.possible_keywords().contains(ability)))
             })
     })
 }

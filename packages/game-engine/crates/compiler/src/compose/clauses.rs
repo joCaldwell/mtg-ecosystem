@@ -174,7 +174,7 @@ fn change_sites(
         .enumerate()
         .filter_map(move |(c, change)| match change {
             Change::GrantAbility { .. } => Some(Some(at(c as u32))),
-            Change::AddKeywords { .. } => Some(None),
+            change if change.grants_keywords() => Some(None),
             _ => None,
         })
 }

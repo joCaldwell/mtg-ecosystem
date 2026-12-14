@@ -66,6 +66,10 @@ test('graveyard follows exact engine pile order and rejects missing, repeated or
   ordered.state.observation.view.players[0]!.graveyard = [third!.handle, first!.handle, second!.handle];
   const pile = livePlayModel(ordered, metadata)!.piles.find(p => p.id === 'graveyard')!;
   assert.equal(pile.count, 3); assert.equal(pile.top?.id, second!.handle);
+  // Exile is public (CR 406.3): its pile shows the last-issued handle face up, though core lists o10 before o9.
+  for (const o of [first!, second!]) o.zone = { zone: 'exile' };
+  ordered.state.observation.view.players[0]!.graveyard = [third!.handle]; first!.handle = `${second!.handle}0`;
+  assert.equal(livePlayModel(ordered, metadata)!.piles.find(p => p.id === 'exile')!.top?.id, first!.handle);
 
   // Missing, repeated, and omitted graveyard handles all fail closed
   const missing = structuredClone(resume);
@@ -206,7 +210,7 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
         sacrificed: [{ handle: 'retired', name: 'Relentless Rats' }] },
       mana_value: '9007199254740995', selected_additional_costs: [{ id: 'kicker', text: 'Multikicker', mana: { generic: '1', colored: ['G'] } }, { id: 'kicker', text: 'Multikicker', mana: { generic: '1', colored: ['G'] } }], hybrid_colors: ['U', 'pay_two_life'], mode_mask: 5, chosen_modes: [0, 0, 2], flashback: true, cant_be_countered: true, divided: ['1', '1', '2'], handle: 's1' },
     { spell: null, controller: 0, cast_complete: true, targets: [], triggered: { handle: 'trigger-1', ability: { origin: 'rule', label: 'The monarch draws a card' } } },
-    { spell: spell.handle, controller: 0, cast_complete: true, spell_copy: true, targets: [], x: '2', handle: 'c1' },
+    { spell: spell.handle, controller: 0, cast_complete: true, copy: true, targets: [], x: '2', handle: 'c1' },
   ];
   const grantor = metadata.cards.find((c) => c.oracle_id !== spell.oracle_id && c.faces.length === 1)!;
   v.stack[0]!.permission_oracle_id = grantor.oracle_id;

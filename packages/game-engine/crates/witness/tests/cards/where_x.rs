@@ -9,6 +9,7 @@ pub(super) const ESPER_SENTINEL: &str = record!("5def9f38-0a0b-4e8d-9f9d-29dcb46
 const ESSENCE_PULSE: &str = record!("0d4bd5e0-8346-4025-8694-d2e1897ee0c2");
 const PAINFUL_TRUTHS: &str = record!("58a2d15f-1b4b-4303-b524-8cc0d1b3e7d2");
 const OBUUN: &str = record!("28fcf855-6372-4d6b-b3fd-76f85247f309");
+const AGONY_WARP: &str = record!("377c217b-ddad-4e1a-9122-f347113d3dfa");
 const BONEHOARD: &str = record!("83c69c05-173d-4c1b-9541-1dde474fef5f");
 
 #[test]
@@ -70,4 +71,19 @@ fn where_x_binds_amass_lki_power_and_history_amounts() {
     check(&g, "pt 4=3/3");
     exec(&mut g, "to Main2; play 2 pay=12,13,14,15 check");
     check(&g, "life 0=20; zone 16=G1; tok 0:Phyrexian Germ Token=0");
+    // CR 107.1b, 613.4b: setting base P/T keeps Obuun's -1 power; the
+    // anthem's +1/+1 leaves the land 0/0 and it dies.
+    let mut g = setup(
+        &[OBUUN, AGONY_WARP],
+        "any; 0B Obuun, Mul Daya Ancestor; 0B Glorious Anthem; 0B Forest; 0H Disfigure; \
+         0H Agony Warp; 0B Swamp*2; 0B Island; 1B Grizzly Bears",
+    );
+    exec(
+        &mut g,
+        "play 3 t=0 pay=5; play 4 t=0,8 pay=6,7; chk pt 0=-1/2",
+    );
+    exec(
+        &mut g,
+        "to_choice; chk step=BeginCombat; t 2; settle; chk zone 2=G0",
+    );
 }

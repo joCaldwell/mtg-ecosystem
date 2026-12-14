@@ -5,6 +5,7 @@ import {
   PlayImg, PlayPanel, PlayPanelCard, PlayPanelCount, PlayPanelCounts, PlayPanelFeed, PlayPanelGroup, PlayPanelRow, PlayPanelRun, PlayPanelSeat,
   PlayPanelSummary, PlayPanelWords, seatTone, type PlayPanelNames,
 } from './PlayPanel.tsx';
+import { foldLines } from './log-fold.ts';
 import styles from './PlayLog.module.css';
 
 /** A card in a log line or a folded turn's strip. */
@@ -85,15 +86,31 @@ function Thumb({ card, seat }: { card: PlayLogCard; seat: number }) {
   return <PlayImg src={card.image} alt="" decoding="async" loading="lazy" className={styles.thumb} {...props} fallback={<span className={styles.thumb} {...props} />} />;
 }
 
+/** Brackets, counts and punctuation that read with the chip beside them: an
+ * opener before it, a count (" ×2"), closers and stops after it. A chip is one
+ * box the line may break around; plain text never breaks inside "(name)". The
+ * two sets share no character, so one string's glued head and tail never overlap. */
+const OPENS = /[([{]+$/u, CLOSES = /^(?: ×\d+)?[)\]},.;:!?]*/u;
+const glued = (part: PlayLogPart | undefined, by: RegExp) => (typeof part === 'string' ? part.match(by)?.[0] ?? '' : '');
+
 /** A card the line before already showed as a chip reads as its bare name,
- * unless a count follows it ("Spike Feeder ×2"). */
+ * unless a count follows it ("Spike Feeder ×2"). A chip never wraps away from
+ * the brackets, count and stops around it ("(Lier)", "Bears ×2,"). */
 function Line({ line, before, names, light }: { line: PlayLogLine; before: PlayLogLine | undefined; names: PlayPanelNames | null; light: Light }) {
   const shown = new Set(before?.parts.flatMap((part) => (typeof part === 'string' || 'word' in part ? [] : [part.key])));
   const lit = light && line.lights ? { onPointerEnter: () => light(line), onPointerLeave: () => light(null) } : {};
-  return <li {...lit}>{line.parts.map((part, i) => (typeof part === 'string'
-    ? <PlayPanelWords key={i} text={part} names={names} />
-    : 'word' in part ? <PlayPanelSeat key={i} seat={part.seat}>{part.word}</PlayPanelSeat>
-    : <Card key={i} card={part} bare={shown.has(part.key) && !/^ ×\d/.test(String(line.parts[i + 1]))} />))}</li>;
+  const { parts } = line;
+  const chip = (at: number) => { const part = parts[at]; return typeof part === 'object' && !('word' in part) && !(shown.has(part.key) && !/^ ×\d/.test(String(parts[at + 1]))); };
+  return <li {...lit}>{parts.map((part, i) => {
+    if (typeof part === 'string') {
+      const text = part.slice(chip(i - 1) ? glued(part, CLOSES).length : 0, part.length - (chip(i + 1) ? glued(part, OPENS).length : 0));
+      return text && <PlayPanelWords key={i} text={text} names={names} />;
+    }
+    if ('word' in part) return <PlayPanelSeat key={i} seat={part.seat}>{part.word}</PlayPanelSeat>;
+    if (!chip(i)) return <Card key={i} card={part} bare />;
+    const open = glued(parts[i - 1], OPENS), close = glued(parts[i + 1], CLOSES);
+    return open || close ? <span key={i} className={styles.keep}>{open}<Card card={part} bare={false} />{close}</span> : <Card key={i} card={part} bare={false} />;
+  })}</li>;
 }
 
 /** A turn is one row: folded, its label and what it played; open, its counts
@@ -115,9 +132,10 @@ function Turn({ turn, open, folds, names, light }: { turn: PlayLogTurn; open: bo
         </span>}>
       {inner.map((t, i) => <Turn key={t.key} turn={t} open={folds.open(t.key, i === inner.length - 1)} folds={folds} names={names} light={light} />)}
       {runs.map((run) => {
-        const items = run.lines.map((line, i) => <Line key={line.key} line={line} before={run.lines[i - 1]} names={names} light={light} />);
-        if (!run.seat && !run.name) return <ol key={run.lines[0]!.key}>{items}</ol>;
-        return <PlayPanelRun key={run.lines[0]!.key} seat={run.seat} name={run.name}><ol>{items}</ol></PlayPanelRun>;
+        const lines = foldLines(run.lines);
+        const items = lines.map((line, i) => <Line key={line.key} line={line} before={lines[i - 1]} names={names} light={light} />);
+        if (!run.seat && !run.name) return <ol key={lines[0]!.key}>{items}</ol>;
+        return <PlayPanelRun key={lines[0]!.key} seat={run.seat} name={run.name}><ol>{items}</ol></PlayPanelRun>;
       })}
     </PlayPanelGroup>
   );

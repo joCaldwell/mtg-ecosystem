@@ -357,11 +357,13 @@
    (play-arrows.ts LANE), clear of its first label. */
 .layout[data-seats] > .rail { padding-block-start: .875rem; }
 /* Every stack is a 1rem label and gap over a card, .75rem from the next;
-   each command card after the first adds a 1.125rem title bar. The cards
-   take what is left: PlayTable sets the stack and title counts. */
+   each command card before the last adds its name band. The cards take what
+   is left, the command cards at least their longest word wide: PlayTable
+   sets the stack count, bands and word width. */
 .rail > * {
-  --game-pile-w: clamp(2rem, calc((100cqh - var(--game-rail-stacks, 4) * 1.75rem
-    - var(--game-rail-titles, 0) * 1.125rem) / (var(--game-rail-stacks, 4) * 1.396)), 5.625rem);
+  --game-rail-left: calc(100cqh - var(--game-rail-stacks, 4) * 1.75rem - var(--game-rail-bands, 0px));
+  --game-pile-w: clamp(2rem, min(var(--game-rail-left) / (var(--game-rail-stacks, 4) * 1.396),
+    (var(--game-rail-left) - var(--game-rail-word, 0px) * 1.396) / (max(var(--game-rail-stacks, 4) - 1, 1) * 1.396)), 5.625rem);
 }
 /* Bare cards: every zone and pile is a label and count over its
    cards at one size, with no outline; an empty one is a faint card-sized
@@ -376,16 +378,15 @@
 .piles[data-dim], .zones[data-dim] { opacity: .5; transition: opacity var(--game-fast); }
 .piles[data-dim]:hover, .piles[data-dim]:focus-within, .zones[data-dim]:hover, .zones[data-dim]:focus-within { opacity: 1; }
 .stack {
-  /* Command cards stand at pile size; each card after the first shows only
-     its title bar above the next. */
-  --game-mini-w: var(--game-pile-w);
-  --game-title: max(1.125rem, calc(var(--game-pile-w) * 1.396 * .13));
+  /* Command cards stand at pile size, or as wide as their longest word. */
+  --game-mini-w: max(var(--game-pile-w), var(--game-rail-word, 0px));
   position: relative;
   display: grid;
   gap: .3125rem;
   inline-size: var(--game-pile-w);
   border-radius: .375rem;
 }
+.zones > .stack { inline-size: var(--game-mini-w); }
 .stackHead {
   display: flex;
   align-items: baseline;
@@ -435,8 +436,18 @@
 .emblem div, .emblem button { margin-block-start: var(--game-space-2); }
 .emblem button { font: inherit; color: var(--game-text); background: var(--game-control-bg); border: 1px solid transparent; cursor: pointer; }
 .cascade { display: flex; flex-direction: column; }
-.cascade > [data-play-slot] + [data-play-slot] { margin-block-start: calc(var(--game-title) - var(--game-pile-w) * 1.396); }
-.cascade > [data-play-slot]:hover { z-index: 3; }
+.cascade > [data-play-slot]:not(:last-child) { margin-block-end: calc(var(--game-band, 1.125rem) - var(--game-h)); }
+.cascade:not(:has(> [data-play-slot]:focus-within)) > [data-play-slot]:hover { z-index: 3; }
+/* The card in front (the one focused, else the one under the pointer, else
+   the last) shows whole. Each card before it shows its name as a band in
+   printed words, over any art; a card after it shows only its foot, so no
+   words. */
+.cascade:has(> [data-play-slot]:focus-within) > [data-play-slot]:not(:last-child, :focus-within) [data-face-text],
+.cascade:not(:has(> [data-play-slot]:focus-within)) > [data-play-slot]:not(:last-child, :hover) [data-face-text] { opacity: 1; }
+.cascade:has(> [data-play-slot]:focus-within) > [data-play-slot]:not(:last-child, :focus-within) [data-art] > img,
+.cascade:not(:has(> [data-play-slot]:focus-within)) > [data-play-slot]:not(:last-child, :hover) [data-art] > img { visibility: hidden; }
+.cascade:has(> [data-play-slot]:focus-within) > [data-play-slot]:focus-within ~ [data-play-slot] [data-face-text],
+.cascade:not(:has(> [data-play-slot]:focus-within)) > [data-play-slot]:hover ~ [data-play-slot] [data-face-text] { visibility: hidden; }
 /* The card reached by keyboard stays on top of one under a resting pointer. */
 .cascade > [data-play-slot]:focus-within { z-index: 4; }
 /* Pile-sized, not the stack's width: a wider label must not grow the card. */

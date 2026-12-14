@@ -349,8 +349,11 @@ fn cycling_flashback_and_concession_during_announcement() {
         generic: Quantity::from(generic),
         colored: colored.to_vec(),
     };
-    assert_eq!(shown(0), Some(("Cycling", cost(2, &[]))));
-    assert_eq!(shown(5), Some(("Channel", cost(2, &[Color::U]))));
+    assert_eq!(shown(0), Some(("Cycling Lay Waste", cost(2, &[]))));
+    assert_eq!(
+        shown(5),
+        Some(("Channel Otawara, Soaring City", cost(2, &[Color::U])))
+    );
     exec(
         &mut g,
         "use 0 pay=1,2 check; act 5.0; t 14; pay 8..=10; settle; act 6.0; t p1; pay 11,12; settle",

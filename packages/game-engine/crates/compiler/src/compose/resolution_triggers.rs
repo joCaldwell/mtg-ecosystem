@@ -97,6 +97,23 @@ pub(crate) fn opening_hand(
     )
 }
 
+/// CR 400.7e: the "it" or "that card" a death left, returned to a hand or
+/// the battlefield.
+fn died_card(child: &ast::Effect) -> Option<&ast::ObjectRef> {
+    let what = match child {
+        ast::Effect::ReturnToHand(step) if step.from.is_none() => step.what.as_ref(),
+        ast::Effect::MoveZone(movement) => movement.what.as_ref(),
+        _ => return None,
+    };
+    (match what {
+        ast::ObjectRef::It(_) => true,
+        ast::ObjectRef::That(that) => that.filter.cls == Some(ast::ObjectFilterCls::Card),
+        _ => false,
+    } && crate::references::object(what).and_then(|entry| entry.event_object_role())
+        == Some(kir::EventObjectRole::Died))
+    .then_some(what)
+}
+
 fn delayed_on(
     effect: &ast::EffectCreateDelayedTrigger,
     event: DelayedEvent,
@@ -115,17 +132,18 @@ fn delayed_on(
         scope.event = crate::operands::EventRoles::of(&event.pattern);
         scope.spell_source = context == Context::Spell;
         None
+    } else if died_card(child).is_some() {
+        // The card a death left is captured below, from the event.
+        None
     } else if let ast::Effect::MoveZone(movement) = child {
-        // CR 400.7j, 603.7c: the owner return names the actual exile of
-        // the immediately preceding announced target.
+        // CR 400.7j, 603.7c: the owner return names the actual exiles of
+        // the immediately preceding battlefield exile.
         let producer = crate::references::objects_result_instruction(&movement.what)
             .filter(|index| index.checked_add(1) == Some(enclosing.instructions.len()))
             .and_then(|index| {
                 let instruction = &enclosing.instructions[index];
                 (instruction.source_block() == source_block
-                    && instruction
-                        .battlefield_exile_target(&enclosing.targets)
-                        .is_some())
+                    && instruction.battlefield_exile_set(&enclosing.targets))
                 .then_some(index)
             });
         if event != DelayedEvent::step(BeginningStep::End, PlayerExpr::EachPlayer, false)
@@ -160,19 +178,10 @@ fn delayed_on(
         }
         scope.captured_event_object = Some(role);
     }
-    // CR 400.7e, 603.7c: "return it to its owner's hand" after a death
-    // names the card the permanent became, in the zone the trigger saw.
-    if !event.this_turn
-        && let ast::Effect::ReturnToHand(step) = child
-        && step.from.is_none()
-        && match step.what.as_ref() {
-            ast::ObjectRef::It(_) => true,
-            ast::ObjectRef::That(that) => that.filter.cls == Some(ast::ObjectFilterCls::Card),
-            _ => false,
-        }
-        && crate::references::object(&step.what).and_then(|entry| entry.event_object_role())
-            == Some(kir::EventObjectRole::Died)
-    {
+    // CR 400.7e, 603.7c: "return it / that card" (to its owner's hand or
+    // to the battlefield) after a death names the card the permanent
+    // became, in the zone the trigger saw.
+    if !event.this_turn && died_card(child).is_some() {
         if context != Context::Triggered
             || !enclosing_roles.supplies_object(kir::EventObjectRole::ZoneChangeSuccessor)
         {

@@ -467,6 +467,13 @@ fn move_members(
     if let Some(spell) = stack_spell_target(txn, txn.kernel_root()?, what)? {
         return Ok(Resolved::Present(vec![spell.source_id()?]));
     }
+    // CR 400.7, 603.7c: a delayed capture's members, each still the
+    // object in the zone its capture expects (exile for an exiled set).
+    if matches!(what, SetExpr::Captured {}) {
+        return Ok(Resolved::Present(
+            txn.resolution_capture_members(txn.kernel_root()?)?,
+        ));
+    }
     let origin = txn.move_origin(task, what)?;
     let frame = txn.kernel_root()?;
     let objects = match what {
@@ -586,6 +593,66 @@ fn move_controller(
     })
 }
 
+/// CR 110.2a, 608.2f: a move distributed over its members (the owner
+/// return of a captured set) moves them all as one set in one event, each
+/// under its owner's control. The set it reads, if so.
+fn owner_return(txn: &RulesTxn, task: &Task, what: &SetExpr) -> Result<Option<SetExpr>, String> {
+    Ok(match txn.object_action_scope(task)? {
+        Some((var, set)) if matches!(what, SetExpr::One { object: Ref::BoundVar { id } } if *id == var) => {
+            Some(set.clone())
+        }
+        _ => None,
+    })
+}
+
+/// The next entry question of a battlefield move and who answers it: the
+/// mover, or in an owner return each entrant's owner, owners in APNAP
+/// order (CR 101.4, 110.2a). A later owner has no answer before an
+/// earlier owner's last one.
+#[allow(clippy::too_many_arguments)]
+fn entry_question(
+    txn: &RulesTxn,
+    task: &Task,
+    mover: PlayerId,
+    objects: &[ObjectId],
+    hosts: &[(ObjectId, AttachmentHost)],
+    paid: &[(ObjectId, bool)],
+    revealed: &[(ObjectId, Option<ObjectId>)],
+) -> Result<Option<(PlayerId, EntryQuestion)>, String> {
+    let entrants = txn.present_entrants(objects);
+    let (node, _) = txn.node_at(task)?;
+    let owners = match node.verb() {
+        Some(Verb::Move { what, .. }) => owner_return(txn, task, what)?.is_some(),
+        _ => false,
+    };
+    if !owners {
+        if !txn.is_live(mover) {
+            return Ok(None);
+        }
+        return Ok(txn
+            .next_entry_question(mover, &entrants, hosts, paid, revealed, Some(mover))?
+            .map(|question| (mover, question)));
+    }
+    let mut asked = None;
+    for owner in txn.apnap_seats().collect::<Vec<_>>() {
+        let owns = |object: &ObjectId| txn.state.rules.cards[&object.card].owner == owner;
+        let found: Vec<_> = entrants.iter().copied().filter(owns).collect();
+        let hosts: Vec<_> = hosts.iter().filter(|(o, _)| owns(o)).copied().collect();
+        let paid: Vec<_> = paid.iter().filter(|(o, _)| owns(o)).copied().collect();
+        let revealed: Vec<_> = revealed.iter().filter(|(o, _)| owns(o)).copied().collect();
+        if asked.is_some() {
+            if !hosts.is_empty() || !paid.is_empty() || !revealed.is_empty() {
+                return Err("owner entry answers out of APNAP order".into());
+            }
+            continue;
+        }
+        asked = txn
+            .next_entry_question(owner, &found, &hosts, &paid, &revealed, None)?
+            .map(|question| (owner, question));
+    }
+    Ok(asked)
+}
+
 fn begin_move(
     txn: &mut RulesTxn,
     mut task: Task,
@@ -593,6 +660,8 @@ fn begin_move(
     to: &Destination,
     block: u32,
 ) -> Result<(), String> {
+    let owners = owner_return(txn, &task, what)?;
+    let what = owners.as_ref().unwrap_or(what);
     let frame = txn.kernel_root()?;
     let entry = txn.entry(frame.stack_id)?;
     let objects = match txn.move_members(&task, what)? {
@@ -616,7 +685,14 @@ fn begin_move(
             return txn.complete_evaluated(&task, None, [outcome]);
         }
     };
-    let controller = if let Some(controller) = move_controller(txn, &task, to)? {
+    let controller = if owners.is_some() {
+        // CR 110.2a, 608.2f: each owner answers for their own entrants.
+        let Some((owner, _)) = entry_question(txn, &task, PlayerId(0), &objects, &[], &[], &[])?
+        else {
+            return txn.commit_moves(&task, &objects, &[], &[], &[], &[], block);
+        };
+        Some(owner)
+    } else if let Some(controller) = move_controller(txn, &task, to)? {
         // CR 110.2a, 800.4a: the mover is the invocation's controller;
         // printed text can designate another player (CR 110.2).
         let Resolved::Present(player) = controller else {
@@ -695,13 +771,13 @@ fn move_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>>, 
             },
         ));
     }
-    let Some(player) = controller.filter(|p| txn.is_live(*p)) else {
+    let Some(mover) = *controller else {
         return Ok(None);
     };
-    let entrants = txn.present_entrants(objects);
-    Ok(txn
-        .next_entry_question(player, &entrants, hosts, paid, revealed, Some(player))?
-        .map(|question| txn.entry_question_decision(player, question)))
+    Ok(
+        entry_question(txn, task, mover, objects, hosts, paid, revealed)?
+            .map(|(player, question)| txn.entry_question_decision(player, question)),
+    )
 }
 fn step_moves(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
     let (_, block) = txn.node_at(&task)?;
@@ -744,26 +820,20 @@ fn step_moves(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
         return Ok(());
     };
     let input = txn.rules_mut().pending.take();
-    let entrants = txn.present_entrants(&objects);
-    if txn.is_live(controller)
-        && let Some(question) = txn.next_entry_question(
-            controller,
-            &entrants,
-            &hosts,
-            &paid,
-            &revealed,
-            Some(controller),
-        )?
+    if let Some((player, question)) =
+        entry_question(txn, &task, controller, &objects, &hosts, &paid, &revealed)?
     {
         let input = input.ok_or("missing entry answer")?;
-        if input.player != controller {
+        if input.player != player {
             return Err("entry answer actor invariant".into());
         }
         RulesTxn::answer_entry_question(question, &input, &mut hosts, &mut paid, &mut revealed)?;
     }
+    // CR 101.4: an owner return asks the next owner next.
+    let next = entry_question(txn, &task, controller, &objects, &hosts, &paid, &revealed)?;
     task.stage = Stage::Step(StepProgress::Moves {
         objects: objects.clone(),
-        controller: Some(controller),
+        controller: Some(next.map_or(controller, |(player, _)| player)),
         hosts: hosts.clone(),
         paid: paid.clone(),
         revealed: revealed.clone(),
@@ -790,6 +860,8 @@ fn commit_moves(
     let Some(Verb::Move { what, to }) = node.verb().cloned() else {
         return Err("missing admitted move".into());
     };
+    let owners = owner_return(rules_txn, task, &what)?;
+    let what = owners.clone().unwrap_or(what);
     let linked_source = if matches!(
         to,
         Destination::ExileUntilSourceLeaves | Destination::ExileLinkedToSource { .. }
@@ -906,6 +978,32 @@ fn commit_moves(
                 .collect();
             txn.commit_entry_batch(cause, EventGroup::Simultaneous { occurrences }, &entries)
                 .map(Some)
+        } else if owners.is_some() {
+            // CR 110.2a, 608.2f: one event; each entrant under its owner.
+            let Destination::Battlefield {
+                tapped, attacking, ..
+            } = &to
+            else {
+                return Err("owner return outside the battlefield".into());
+            };
+            let attacking = txn.evaluated_entry_attack(task, attacking.as_ref())?;
+            let entering = txn.search_entrants(&live, hosts, None)?;
+            if entering.is_empty() {
+                Ok(None)
+            } else {
+                txn.commit_entry_group(
+                    cause,
+                    None,
+                    &entering,
+                    (*tapped, attacking),
+                    &[],
+                    None,
+                    paid,
+                    revealed,
+                    vec![],
+                )
+                .map(Some)
+            }
         } else if let Some(controller) = move_controller(txn, task, &to)? {
             let (tapped, attacking) = match &to {
                 Destination::Battlefield {
@@ -1152,7 +1250,8 @@ fn surviving_move_members(
         _ if let Some(member) = manifested => vec![member],
         SetExpr::One {
             object: Ref::BoundVar { .. },
-        } => txn.resolution_capture_members(txn.kernel_root()?)?,
+        }
+        | SetExpr::Captured {} => txn.resolution_capture_members(txn.kernel_root()?)?,
         SetExpr::LinkedExile {} => linked_members(txn)?,
         _ => vec![],
     };
@@ -1177,6 +1276,7 @@ fn surviving_move_members(
                 SetExpr::One {
                     object: Ref::BoundVar { .. },
                 }
+                | SetExpr::Captured {}
                 | SetExpr::LinkedExile {} => captured.contains(o),
                 SetExpr::One {
                     object:
@@ -1373,6 +1473,8 @@ fn validate_moves(txn: &RulesTxn, task: &Task, progress: &StepProgress) -> Resul
     let Some(Verb::Move { what, to }) = node.verb() else {
         return Err("move progress outside a move".into());
     };
+    let owners = owner_return(txn, task, what)?;
+    let what = owners.as_ref().unwrap_or(what);
     let entry = txn.entry(txn.kernel_root()?.stack_id)?;
     let result = if let SetExpr::LiveResult { step, .. } = what {
         txn.read_step_result(task, *step)?
@@ -1450,6 +1552,17 @@ fn validate_moves(txn: &RulesTxn, task: &Task, progress: &StepProgress) -> Resul
             .any(|o| !txn.state.rules.cards.contains_key(&o.card) || !named(o))
     {
         return Err("invalid move progress".into());
+    }
+    if owners.is_some() {
+        // CR 101.4: the owner asked is the APNAP-first owner still owed.
+        let asked = match controller {
+            Some(mover) => entry_question(txn, task, *mover, objects, hosts, paid, revealed)?,
+            None => return Err("missing entry controller".into()),
+        };
+        if !orders.is_empty() || asked.is_some_and(|(owner, _)| Some(owner) != *controller) {
+            return Err("invalid owner return progress".into());
+        }
+        return Ok(());
     }
     match (move_controller(txn, task, to)?, controller) {
         (Some(intended), Some(controller)) if orders.is_empty() => {

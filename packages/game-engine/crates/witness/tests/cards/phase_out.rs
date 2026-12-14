@@ -35,13 +35,6 @@ fn reality_ripple_and_slip_out_the_back_phasing_lifecycle() {
         );
         assert_eq!(g.obj(target), id);
         check(&g, &format!("zone {target}=B"));
-        let batches = g
-            .trace()
-            .records
-            .iter()
-            .filter(|r| matches!(&r.record, EvidenceRecord::Batch { batch } if batch.occurrences.iter().any(|o| matches!(o.proposed, ProposedEvent::PhaseOut { .. }))))
-            .count();
-        assert_eq!(batches, 1);
         let view = g
             .observe_seat(1)
             .view
@@ -60,24 +53,42 @@ fn reality_ripple_and_slip_out_the_back_phasing_lifecycle() {
         &[SLIP_OUT_THE_BACK, PACIFISM, SUPER_SHREDDER],
         "seed=46; 0H Slip Out the Back; 0H Pacifism; 0B Island; 0B Plains*2; 0B Grizzly Bears; 1B Super Shredder; libs Island*8",
     );
-    let bears = g.obj(5);
-    exec(&mut g, "play 1 t=5 pay=3,4 check; play 0 t=5 pay=2 check");
-    check(&g, "ctr 5:+1=1; ctr 6:+1=0; stack=0");
-    assert_eq!(
-        status(&g, 5),
-        Some(PhaseReturn::Direct {
-            controller_at_phase_out: PlayerId(0)
-        })
+    let cast =
+        g.capture_table_events(|g| exec(g, "play 1 t=5 pay=3,4 check; play 0 t=5 pay=2 check"));
+    check(
+        &g,
+        "ctr 5:+1=1; ctr 6:+1=0; stack=0; phased 5=y; phased 1=y",
     );
-    assert_eq!(
-        status(&g, 1),
-        Some(PhaseReturn::Indirect { attached_to: bears })
-    );
-    exec(&mut g, "to_main 0; recover");
+    let back = g.capture_table_events(|g| exec(g, "to_main 0; recover"));
     check(
         &g,
         "phased 5=n; phased 1=n; attach 1=5; ctr 5:+1=1; ctr 6:+1=0",
     );
+    // CR 702.26g, 502.1: every seat reads Bears and its Aura phase out together
+    // before the spell resolves, and the same two phase in at P0's untap.
+    for (cast, back) in cast.iter().zip(&back) {
+        let out = cast.iter().position(
+            |e| matches!(e, VisibleTableEvent::PhasedOut { objects } if objects.len() == 2),
+        );
+        let resolved = cast
+            .iter()
+            .rposition(|e| matches!(e, VisibleTableEvent::Departed { .. }));
+        assert!(
+            matches!((out, resolved), (Some(o), Some(r)) if o < r),
+            "{cast:?}"
+        );
+        let ins: Vec<_> = back
+            .iter()
+            .filter_map(|e| match e {
+                VisibleTableEvent::PhasedIn { objects } => Some(objects),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            matches!((&cast[out.unwrap()], &ins[..]), (VisibleTableEvent::PhasedOut { objects }, [i]) if *i == objects),
+            "{back:?}"
+        );
+    }
 }
 
 /// CR 702.26g, 708.5, 800.4a: Clever Concealment phases out Bears with opponent's Pacifism

@@ -2001,54 +2001,24 @@ fn visible_stack(
 ) -> Result<VisibleStackEntry, String> {
     txn.project_stack_entry(viewer, index)
 }
-fn project_stack_entry<
+
+type StackIdentity<H, O, E> = (
+    Option<O>,
+    Option<VisibleAbility<H, O, E>>,
+    Option<VisibleTriggered<H, O, E>>,
+    bool,
+);
+
+/// CR 602.2a, 603.3: the viewer's stack identity is available before targets and costs are chosen.
+pub(super) fn stack_identity<
     H: for<'a> From<&'a HandleId<b's'>>,
     O: for<'a> From<&'a HandleId<b'o'>>,
     E: for<'a> From<&'a HandleId<b'e'>>,
 >(
     txn: &RulesTxn,
     viewer: PlayerId,
-    index: usize,
-) -> Result<VisibleStackEntry<H, O, E>, String> {
-    let instance = txn
-        .state
-        .rules
-        .stack
-        .get(index)
-        .ok_or("missing stack projection row")?;
-    let announced = instance
-        .announced_targets
-        .get(viewer.0 as usize)
-        .ok_or("missing announcement viewer")?;
-    // CR 608.2b. Reuse the resolution predicates, keeping presence separate
-    // from legality. Mixed announcements interleave two dense columns.
-    let (mut stack_legal, mut entity_legal) = (Vec::new(), Vec::new());
-    if !instance.stack_targets.is_empty() || !instance.entity_targets.is_empty() {
-        let bindings =
-            choices::target_bindings(txn.program_for(instance)?, txn.bound_target_count(instance))?;
-        for ((_, route, _), legal) in bindings.zip(txn.announced_target_legality(instance)?) {
-            if matches!(route, TargetRoute::Stack | TargetRoute::StackOrBattlefield) {
-                stack_legal.push(legal);
-            } else {
-                entity_legal.push(legal);
-            }
-        }
-    }
-    let targets = instance
-        .targets
-        .iter()
-        .enumerate()
-        .map(|(slot, target)| {
-            Ok(VisibleTarget {
-                legal: Some(txn.object_target_legal(instance, slot, *target)?),
-                announced: announced
-                    .get(slot)
-                    .ok_or("missing announced target handle")?
-                    .into(),
-                current: txn.object_handle_id(viewer, *target).map(O::from).ok(),
-            })
-        })
-        .collect::<Result<Vec<_>, String>>()?;
+    instance: &StackInstance,
+) -> Result<StackIdentity<H, O, E>, String> {
     let (spell, ability, triggered) = match &instance.kind {
         StackKind::Spell => (
             Some(
@@ -2141,6 +2111,60 @@ fn project_stack_entry<
             None,
         ),
     };
+    // CR 707.10: neither spell nor ability copies are cast or activated.
+    let copy = txn.is_spell_copy(instance) || instance.copy_of.is_some();
+    Ok((spell, ability, triggered, copy))
+}
+
+fn project_stack_entry<
+    H: for<'a> From<&'a HandleId<b's'>>,
+    O: for<'a> From<&'a HandleId<b'o'>>,
+    E: for<'a> From<&'a HandleId<b'e'>>,
+>(
+    txn: &RulesTxn,
+    viewer: PlayerId,
+    index: usize,
+) -> Result<VisibleStackEntry<H, O, E>, String> {
+    let instance = txn
+        .state
+        .rules
+        .stack
+        .get(index)
+        .ok_or("missing stack projection row")?;
+    let announced = instance
+        .announced_targets
+        .get(viewer.0 as usize)
+        .ok_or("missing announcement viewer")?;
+    // CR 608.2b. Reuse the resolution predicates, keeping presence separate
+    // from legality. Mixed announcements interleave two dense columns.
+    let (mut stack_legal, mut entity_legal) = (Vec::new(), Vec::new());
+    if !instance.stack_targets.is_empty() || !instance.entity_targets.is_empty() {
+        let bindings =
+            choices::target_bindings(txn.program_for(instance)?, txn.bound_target_count(instance))?;
+        for ((_, route, _), legal) in bindings.zip(txn.announced_target_legality(instance)?) {
+            if matches!(route, TargetRoute::Stack | TargetRoute::StackOrBattlefield) {
+                stack_legal.push(legal);
+            } else {
+                entity_legal.push(legal);
+            }
+        }
+    }
+    let targets = instance
+        .targets
+        .iter()
+        .enumerate()
+        .map(|(slot, target)| {
+            Ok(VisibleTarget {
+                legal: Some(txn.object_target_legal(instance, slot, *target)?),
+                announced: announced
+                    .get(slot)
+                    .ok_or("missing announced target handle")?
+                    .into(),
+                current: txn.object_handle_id(viewer, *target).map(O::from).ok(),
+            })
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    let (spell, ability, triggered, copy) = stack_identity(txn, viewer, instance)?;
     let stack_targets = instance
         .stack_targets
         .iter()
@@ -2244,9 +2268,9 @@ fn project_stack_entry<
         player_targets: instance.player_targets.clone(),
         controller: instance.controller,
         cast_complete: txn.stack_entry_complete(instance),
-        spell_copy: txn.is_spell_copy(instance),
+        copy,
         flashback: casting::cast_with_flashback(txn, instance),
-        permission_oracle_id: if instance.kind.is_spell() && !txn.is_spell_copy(instance) {
+        permission_oracle_id: if instance.kind.is_spell() && !copy {
             casting::permission_oracle_id(
                 txn,
                 instance.play_permission.as_ref(),

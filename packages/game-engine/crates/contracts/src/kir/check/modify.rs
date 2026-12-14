@@ -113,7 +113,7 @@ impl VerbDesc for Modify {
                         "object",
                     )?;
                 } else if matches!(Shape::of(changes), Shape::Setter | Shape::Grant) {
-                    walk.battlefield_recipient(what)?;
+                    walk.continuous_recipient(what)?;
                 } else {
                     walk.set(what)?;
                 }
@@ -353,8 +353,35 @@ impl Walk<'_, '_> {
                 if keywords.is_empty() {
                     return kind("empty keyword change");
                 }
+                if matches!(change, Change::AddKeywords { .. })
+                    && keywords.iter().any(|k| k.is_color_protection())
+                {
+                    return kind("colour protection outside its change");
+                }
                 Ok(())
             }
+            // CR 702.16a: distinct colours, at least one.
+            Change::ColorProtection {
+                colors: ColorsValue::Listed { colors },
+            } => {
+                if !colors_within(colors, 1, 5) {
+                    return kind("colour protection colours");
+                }
+                Ok(())
+            }
+            // CR 608.2d, 105.4: a colour an enclosing decided choice named.
+            Change::ColorProtection {
+                colors: ColorsValue::Chosen { var },
+            } => {
+                self.bound_reads.insert(*var);
+                if self.bound_kind(*var) != Some(RefKind::ChosenColors) {
+                    return scope("chosen colors outside their choice");
+                }
+                Ok(())
+            }
+            Change::ColorProtection {
+                colors: ColorsValue::SourceChosen {},
+            } => scope("source-chosen colors outside a static"),
             Change::Colors {
                 colors: ColorsValue::Listed { .. },
                 ..
@@ -581,7 +608,7 @@ impl Walk<'_, '_> {
         {
             if self.counted_pool == Some(*id)
                 && !self.graveyard_pools.contains(id)
-                && matches!(changes, [Change::AddKeywords { keywords }] if crate::supported_temporary_keywords(keywords))
+                && matches!(changes, [change] if change.grants_keywords() && crate::supported_temporary_keywords(&change.possible_keywords()))
                 && *until == Until::EndOfTurn
             {
                 return Ok(Tiers::EXECUTES);
@@ -786,6 +813,9 @@ impl Walk<'_, '_> {
                 Change::AddKeywords { keywords } => {
                     !keywords.contains(&crate::KeywordAbility::Haste)
                 }
+                Change::ColorProtection {
+                    colors: ColorsValue::Listed { .. },
+                } => true,
                 Change::SetPowerToughness { power, toughness } => [power, toughness]
                     .into_iter()
                     .flatten()
@@ -848,9 +878,9 @@ impl Walk<'_, '_> {
                     // A source's entry choice is read only by a static.
                     ColorsValue::SourceChosen {} => false,
                 },
-                Change::AddKeywords { keywords } => {
+                change if change.grants_keywords() => {
                     grants = true;
-                    crate::supported_temporary_keywords(keywords)
+                    crate::supported_temporary_keywords(&change.possible_keywords())
                 }
                 Change::SetPowerToughness { power, toughness } => {
                     base = Some((power, toughness));
@@ -941,10 +971,12 @@ impl Walk<'_, '_> {
     /// source's host, a trigger's permanent or a checked board set.
     /// The keyword's own rules govern its operation (CR 702).
     fn audit_temporary_grant(&self, what: &SetExpr, changes: &[Change]) -> Result<Tiers, KirError> {
-        let (keywords, quotes): (&[KeywordAbility], _) = match changes {
-            [Change::AddKeywords { keywords }, rest @ ..] => (keywords, rest),
-            _ => (&[], changes),
-        };
+        let granted = changes.iter().take_while(|c| c.grants_keywords()).count();
+        let quotes = &changes[granted..];
+        let keywords: Vec<KeywordAbility> = changes[..granted]
+            .iter()
+            .flat_map(Change::possible_keywords)
+            .collect();
         // CR 113.6, 611.2c, 702.62a: only abilities functioning in
         // exile and markers read there can affect a live exiled result.
         if matches!(
@@ -954,13 +986,13 @@ impl Walk<'_, '_> {
                 ..
             }
         ) {
-            return match keywords {
+            return match keywords.as_slice() {
                 [] | [KeywordAbility::Suspend] => Ok(Tiers::EXECUTES),
                 _ => unaudited("exiled card keywords"),
             };
         }
         // An empty list is a grant of quoted abilities alone.
-        if !keywords.is_empty() && !crate::supported_temporary_keywords(keywords) {
+        if !keywords.is_empty() && !crate::supported_temporary_keywords(&keywords) {
             return unaudited("keyword grant targets");
         }
         match what {
@@ -1544,7 +1576,9 @@ fn creature_subtypes(subtypes: &[String]) -> bool {
 fn capabilities(what: &SetExpr, changes: &[Change], until: &Until, out: &mut BTreeSet<Capability>) {
     for change in changes {
         match change {
-            Change::AddKeywords { keywords } => grant_capabilities(keywords, out),
+            change if change.grants_keywords() => {
+                grant_capabilities(&change.possible_keywords(), out)
+            }
             // CR 113.10a: the surface a static's activated grant names.
             Change::GrantAbility {
                 ability: GrantedAbility::Activated(_),

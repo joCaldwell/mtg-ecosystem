@@ -24,7 +24,7 @@ export function PlayFaceView({ face, textOnly = false, className, priority = 'au
   face: PlayFace; textOnly?: boolean; className?: string | undefined; priority?: ArtPriority;
 }) {
   const { renderText } = usePlay();
-  const text = <span className={styles.text}>{renderText ? renderText(face) : <DefaultText face={face} />}</span>;
+  const text = <span className={styles.text} data-face-text="">{renderText ? renderText(face) : <DefaultText face={face} />}</span>;
   const cls = `${styles.face} ${className ?? ''}`;
   return !textOnly && face.image ? <ArtFace key={face.image} src={face.image} className={cls} priority={priority}>{text}</ArtFace>
     : <span className={cls}>{text}</span>;
@@ -96,7 +96,7 @@ export function preloadFaces(card: PlayCard) {
 
 function DefaultText({ face }: { face: PlayFace }) {
   return <>
-    <span className={styles.textName}>{face.name}{face.manaCost && <span className={styles.textCost}><PlayManaText text={face.manaCost} /></span>}</span>
+    <span className={styles.textName}><span data-face-name="">{face.name}</span>{face.manaCost && <span className={styles.textCost}><PlayManaText text={face.manaCost} /></span>}</span>
     {face.typeLine && <span className={styles.textType}>{face.typeLine}</span>}
     {face.text && <span className={styles.textRules} data-play-rules=""><PlayManaText text={face.text} /></span>}
     {face.stats && <span className={styles.textStats} data-printed-stats="">{face.stats}</span>}
@@ -115,7 +115,8 @@ export function PlayBadgeView({ badge, onAdjust, focusable = false, hover = fals
   className?: string | undefined;
 }) {
   const adjust = badge.adjustable && onAdjust;
-  return <span className={`${styles.badge} ${className ?? ''}`} data-tone={badge.tone ?? 'neutral'} data-adjustable={adjust ? '' : undefined}
+  return <span className={`${styles.badge} ${className ?? ''}`} data-tone={badge.tone ?? 'neutral'} data-seat={badge.seat}
+    style={badge.seat !== undefined ? { '--game-seat': `var(--game-seat-${badge.seat})` } as CSSProperties : undefined} data-adjustable={adjust ? '' : undefined}
     data-persistent={focusable || undefined} data-hover={(hover && !focusable) || undefined} data-zero={(badge.value !== undefined && amountIsZero(badge.value)) || undefined}>
     {adjust && <button type="button" className={styles.step} aria-label={`Remove one: ${badge.label}`} tabIndex={focusable ? 0 : -1}
       onClick={(e) => { e.stopPropagation(); onAdjust(-1); }}><PlayIcon name="minus" /></button>}
@@ -293,19 +294,19 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
   // The player it is attached to wears the attack's place when it attacks no one.
   const enchanting = attack ? null : card.enchanting;
   const aim = attacks && attacks.length > 1
-    ? <span className={styles.attack} data-split="" title={attacks.map(({ attack: a, count }) => `${count} ${a.label.toLowerCase()}`).join(', ')}>
+    ? <span className={styles.attack} data-aim="" data-split="" title={attacks.map(({ attack: a, count }) => `${count} ${a.label.toLowerCase()}`).join(', ')}>
       {attacks.map(({ attack: a, count }) => <span key={a.seat} data-tone={a.tone} aria-hidden="true">
         {a.short.replace(/\s+/g, '')} ×{count}
       </span>)}
     </span>
-    : attack ? <span className={styles.attack} title={attack.label}><span aria-hidden="true">{attack.short}</span></span>
-      : enchanting ? <span className={styles.attack} data-attached="" title={enchanting.label}>
+    : attack ? <span className={styles.attack} data-aim="" title={attack.label}><span aria-hidden="true">{attack.short}</span></span>
+      : enchanting ? <span className={styles.attack} data-aim="" data-attached="" title={enchanting.label}>
         <PlayIcon name="link" /><span aria-hidden="true">{enchanting.short}</span>
       </span> : null;
   // A text-only face holds its badges in one row in its foot, an art face in
   // a column under its top, and a split's tapped part in a column on its edge:
   // the ones that do not fit, from the end, fold into a "⋯N" chip that opens
-  // the preview.
+  // the preview. The seat it attacks (or the player it is attached to) folds only as a split aim too wide for the badges.
   const badgesRef = useRef<HTMLDivElement>(null);
   const [folded, setFolded] = useState(0);
   // The sizes whose badges sit beside the card (not in it, not hidden).
@@ -323,30 +324,32 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
       const items = [...row.children].flatMap((item) => item.hasAttribute('data-counters') ? [...item.children] : [item])
         .filter((item): item is HTMLElement => item instanceof HTMLElement && !item.hasAttribute('data-fold'));
       const style = getComputedStyle(row), gap = parseFloat(style.columnGap) || 0;
+      // The fold chip's width is fixed (.fold), so each fit needs one pass.
+      const wide = (column ? parseFloat(style.maxInlineSize) : row.clientWidth) + .5, chip = parseFloat(style.fontSize) * 2.6 + gap;
+      // The aim stays out; only a split aim too wide for the badges beside the chip folds like the rest.
+      const aim = (item: HTMLElement) => item.hasAttribute('data-aim') && (!item.hasAttribute('data-split') || item.offsetWidth <= (column ? wide : wide - chip));
+      const kept = items.filter((item) => aim(item) || (column && item.hasAttribute('data-identity')));
+      const rest = items.filter((item) => !kept.includes(item));
       let over: HTMLElement[];
       if (column) {
-        // A column (an art face's, or the edge's): its count always shows;
-        // another badge (on the edge the power/toughness too) wider than the
-        // column folds, and from the first that passes its height (less the
+        // A column (an art face's, or the edge's): its count and aim
+        // show; another badge (on the edge the power/toughness too) wider than
+        // the column folds, and from the first that passes its height (less the
         // chip's, a badge high), the rest.
-        const wide = parseFloat(style.maxInlineSize) + .5, high = parseFloat(style.maxBlockSize) + .5;
-        const count = items.find((item) => item.hasAttribute('data-identity'));
+        const high = parseFloat(style.maxBlockSize) + .5;
         const fits = (room: number) => {
-          let used = count ? count.offsetHeight : -gap;
-          return items.filter((item) => item !== count && (item.offsetWidth > wide || (used += item.offsetHeight + gap) > room));
+          let used = kept.reduce((sum, item) => sum + item.offsetHeight + gap, -gap);
+          return rest.filter((item) => item.offsetWidth > wide || (used += item.offsetHeight + gap) > room);
         };
         over = fits(high);
         if (over.length) over = fits(high - gap - Math.max(...items.map((item) => item.offsetHeight)));
       } else {
-        const room = row.clientWidth + .5, widths = items.map((item) => item.offsetWidth);
-        let shown = items.length;
-        if (widths.reduce((sum, w) => sum + w, gap * (items.length - 1)) > room) {
-          // The chip's width is fixed (.fold), so the fit needs one pass.
-          const chip = parseFloat(style.fontSize) * 2.6 + gap;
-          let used = 0;
-          for (shown = 0; shown < items.length && used + widths[shown]! + chip <= room; shown++) used += widths[shown]! + gap;
+        const widths = rest.map((item) => item.offsetWidth);
+        let used = kept.reduce((sum, item) => sum + item.offsetWidth + gap, 0), shown = rest.length;
+        if (widths.reduce((sum, w) => sum + w, used + gap * (rest.length - 1)) > wide) {
+          for (shown = 0; shown < rest.length && used + widths[shown]! + chip <= wide; shown++) used += widths[shown]! + gap;
         }
-        over = items.slice(shown);
+        over = rest.slice(shown);
       }
       for (const item of over) item.setAttribute('data-over', '');
       for (const group of row.querySelectorAll(':scope > [data-counters]')) if (![...group.children].some((c) => !c.hasAttribute('data-over'))) group.setAttribute('data-over', '');

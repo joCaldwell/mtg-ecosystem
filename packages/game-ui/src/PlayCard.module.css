@@ -181,7 +181,12 @@
   /* Mana symbols in the cost and rules scale with the card's text. */
   --game-mana-size: 1em;
 }
-.slot[data-size='mini'] .text { font-size: .5625rem; }
+/* At pile size a face shows its name, cost and stats: the card is as wide as
+   its longest word (PlayTable's rail), so no word breaks inside it, and a
+   type line or rules too long for the card are left to the preview. */
+.slot[data-size='mini'] .text { font-size: .5625rem; overflow-wrap: normal; }
+.slot[data-size='mini'] :is(.textType, .textRules) { display: none; }
+.slot[data-size='mini'] .textStats { margin-block-start: auto; }
 /* The cost drops below a name that does not fit beside it whole, so the
    name never narrows to a sliver (it breaks mid-word only when wider than the card). */
 .textName { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 .4em; font-weight: 650; }
@@ -396,6 +401,8 @@ button.counters:hover .badge { border-color: rgb(255 255 255 / .6); }
 .badge[data-tone='loyalty'] { background: #e9e4d8; color: #111; border-color: #fff; }
 .badge[data-tone='accent'] { border-color: var(--game-accent); }
 .badge[data-tone='accent'] .badgeIcon { color: var(--game-accent); }
+.badge[data-seat] { border-color: var(--game-seat); }
+.badge[data-seat] .badgeShort { color: var(--game-seat); }
 .badgeBody { display: inline-flex; align-items: baseline; gap: .25rem; padding: .1875rem .5rem; }
 .badgeIcon { font-size: .875rem; flex: none; align-self: center; }
 .badgeShort { font-weight: 600; color: var(--game-soft); }
