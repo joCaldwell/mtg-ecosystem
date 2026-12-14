@@ -134,6 +134,10 @@ export function CenterStage({ title, source, card, rows = NO_ROWS, placement = N
           item.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'none' }], { duration: FLOW_MS, easing: carried ? CARRY_EASE : FLOW_EASE, id: 'stage-flow' });
       }
     }
+    // A reorder moves the held card's node, which drops its pointer capture:
+    // take it back, or a release off every card never ends the drag.
+    const held = dragRef.current, hand = held && el.querySelector<HTMLElement>(`[data-stage-card="${CSS.escape(held.id)}"] [data-face]`);
+    if (held && hand?.setPointerCapture && !hand.hasPointerCapture(held.pointer)) try { hand.setPointerCapture(held.pointer); } catch { /* the pointer is gone */ }
     const id = refocus.current;
     refocus.current = null;
     if (id) el.querySelector<HTMLElement>(`[data-stage-card="${CSS.escape(id)}"] [data-face]`)?.focus({ preventScroll: true });
