@@ -1148,6 +1148,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     const picked = (option: TableOption) => state.picks[option.slot]?.includes(option.index) ?? false;
     // Outcomes core proves unpayable stay in place, greyed (CR 601.2b).
     const short = asked.mana_hint?.kind === 'cost_outcomes' ? asked.mana_hint.short : [];
+    // Every outcome short (mana or life): the cast cannot go on, and the bar says so.
+    const unpayable = short.length > 0 && pick.options.every((option) => option.index === pick.pass || short.includes(option.index));
     const button = (option: TableOption): RowAction => {
       const at = pick.ordered ? state.picks[0]?.indexOf(option.index) ?? -1 : -1;
       const owner = option.handle ? pileOwner.get(option.handle) : undefined;
@@ -1251,7 +1253,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     if (barPass && !options.length && !stepNote && !refusal) return null;
     const progress = ballots ?? (back || pick.single || !most ? null : tableProgress(asked, state.picks));
     const primary = back ? null : passOption ? 'pass' : confirmLabel ? 'confirm' : !pick.options.length ? 'none' : null;
-    return { ...words, progress,
+    return { ...words, progress, ...(unpayable ? { alert: "Can't pay any cost" } : {}),
       ...(choices ? { content: choices, trayed: true, trayLabel: asked.reason.reason === 'choose_modes' ? explanation.slots?.[0]?.name ?? 'Modes' : 'Costs' } : {}),
       ...(findable && !choices ? { find: { text: needle ? found.text : '', count: matching.length, onChange: (text: string) => setFound({ key: requestKey, text }) } } : {}),
       options, commits, primary, busy: !current };
@@ -1802,8 +1804,9 @@ function GroupedChoice({ group, busy }: { group: RowGroup; busy: boolean }) {
 /** What the decision bar asks now (TableDecisionBar): L the source's
  * `name`, the `progress` slot and core's `prompt` (`about` in full on
  * hover); C the `options`; R the `commits`, `primary` last on Space.
- * `alert` is red: only a refused answer or a failed check. Every button
- * stays from open to close; `busy` while an answer is on its way. */
+ * `alert` is red: only a refused answer, a failed check or a cost core
+ * proves unpayable every way. Every button stays from open to close;
+ * `busy` while an answer is on its way. */
 interface Row {
   readonly name: string;
   readonly progress?: string | null;

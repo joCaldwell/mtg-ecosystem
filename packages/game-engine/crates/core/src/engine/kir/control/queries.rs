@@ -410,7 +410,12 @@ fn bound_set(
         });
         cards
     } else {
-        txn.kernel_set(frame, zone, &rest)?.0
+        // CR 101.4: a member bound by a choice for each player names the
+        // controller its slot reads.
+        match crate::engine::kir::resolved_kernel_set(txn, frame, Some(task), zone, &rest)? {
+            Resolved::Present(objects) => objects,
+            Resolved::Absent(_) => Vec::new(),
+        }
     };
     objects.retain(|object| !excluded.contains(object));
     for id in owners {
@@ -1038,6 +1043,7 @@ fn kernel_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>>
                 )
             }
             ChoiceDomain::Objects { .. }
+            | ChoiceDomain::PerType { .. }
             | ChoiceDomain::Players { .. }
             | ChoiceDomain::Words { .. }
             | ChoiceDomain::Value {
@@ -1053,6 +1059,9 @@ fn kernel_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>>
             minimum,
             maximum,
         )));
+    }
+    if matches!(task.stage, Stage::Ask(AskKind::Each { .. })) {
+        return txn.each_request(task, player);
     }
     // CR 701.38a: the voter names one of the vote's words; the ballots
     // already cast are public in the vote record (CR 101.4b).

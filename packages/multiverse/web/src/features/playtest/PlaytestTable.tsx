@@ -568,7 +568,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
           ) : token !== null ? (
             <TokenSearch key={token} label={`Create a token for ${token ? seatName(v, token) : "you"}`}
               onClose={closeToken}
-              onCreate={(oracle_id) => { closeToken(true); act({ type: "token", oracle_id, ...(token ? { for: token } : {}) }); }} />
+              onCreate={(oracle_id, count) => { closeToken(true); act({ type: "token", oracle_id, ...(count > 1 ? { count } : {}), ...(token ? { for: token } : {}) }); }} />
           ) : counting ? (
             <LibraryPanel verb={draft.verb} value={draft.count} onSubmit={submitCount}
               onVerb={(next) => { setDraft({ ...draft, verb: next }); setVerb(next); }}

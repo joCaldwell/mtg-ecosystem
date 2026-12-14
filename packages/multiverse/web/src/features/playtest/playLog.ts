@@ -78,7 +78,8 @@ function subject(session: Session, entry: LogEntry, bare = false): { inline: Log
       return card?.power != null && card.toughness != null
         ? `a nameless ${card.power}/${card.toughness} ${(card.type_line || "card").toLowerCase()}` : "a card";
     });
-    if (chips.length === 1 && n <= 1) return { inline: chips, list: [], listed: false };
+    // One card made several times reads as its chip and a count: "Warrior ×3".
+    if (chips.length === 1) return { inline: n > 1 ? [chips[0]!, ` ×${n}`] : chips, list: [], listed: false };
     const shown = chips.slice(0, MAX_NAMES), more = chips.length - shown.length;
     const list = shown.flatMap((chip, i) => (i ? [", ", chip] : [chip]));
     return { inline: [bare ? String(n) : `${n} cards`], list: more > 0 ? [...list, ` and ${more} more`] : list, listed: true };

@@ -1001,9 +1001,20 @@ pub(crate) fn read_vote_count(word: &str) -> Result<Amount, Failure> {
     })
 }
 
-/// CR 608.2c: "the rest" after a random pick: the battlefield objects its
-/// pool matches, without the picked ones. None when no pick is in scope or
-/// `what` names another rest.
+/// CR 608.2c: "all other [pool]" after a kept set ("sacrifices all other
+/// nonland permanents they control", "sacrifices the rest" of a per-type
+/// choice): `pool` without the kept objects. None when no pick is in scope.
+pub(crate) fn kept_rest(mut pool: Pred) -> Option<SetExpr> {
+    let (var, _) = read_chosen(|kind| matches!(kind, Chosen::Pool(_)))?;
+    pool.0.push(Atom::IsNot {
+        object: Ref::BoundVar { id: var },
+    });
+    Some(SetExpr::battlefield(pool))
+}
+
+/// CR 608.2c: "the rest" after a random pick or a kept set: the battlefield
+/// objects its pool matches, without the picked ones. None when no pick is
+/// in scope or `what` names another rest.
 pub(crate) fn picked_rest(what: &ast::ObjectRef) -> Option<SetExpr> {
     let ast::ObjectRef::Rest(rest) = what else {
         return None;

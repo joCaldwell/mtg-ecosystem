@@ -196,6 +196,21 @@ pub enum ChoiceBy {
     /// cast (CR 101.4b). A player who has left casts nothing and their vote
     /// is not reassigned; a ballot cast before its voter left still counts.
     Vote { starting: PlayerExpr },
+    /// CR 101.4, 101.4b: one choice from `domain` for each live player of
+    /// `players`, made in APNAP order (the active player first, then turn
+    /// order). While a member's choice is made, `BoundVar { id: member }` is
+    /// that player; it is decided by `decider`, or else by that player, who sees
+    /// every earlier member's choice. The choices are bound together as
+    /// `var` (CR 101.4: the actions after them happen simultaneously). With
+    /// one `decider` for every member the order is still APNAP: each member's
+    /// choice is independent and known to the one chooser, so no order a
+    /// chooser could take (CR 101.4c) reaches another outcome.
+    Each {
+        member: u32,
+        players: PlayerExpr,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        decider: Option<PlayerExpr>,
+    },
 }
 
 impl ChoiceBy {
@@ -203,11 +218,12 @@ impl ChoiceBy {
         Self::Decision { player }
     }
 
-    /// The one deciding player; a random outcome and a vote have none.
+    /// The one deciding player; a random outcome, a vote and a choice for
+    /// each player have none.
     pub fn decider(&self) -> Option<&PlayerExpr> {
         match self {
             Self::Decision { player } => Some(player),
-            Self::Random { .. } | Self::Vote { .. } => None,
+            Self::Random { .. } | Self::Vote { .. } | Self::Each { .. } => None,
         }
     }
 }
@@ -236,6 +252,15 @@ pub enum ChoiceDomain {
     /// none is, the choice does nothing. The chosen option is performed;
     /// nothing is bound, so the enclosing `Choose`'s body is empty.
     Instructions { options: Vec<Node> },
+    /// One member of `set` with each of `types`, picked in that order
+    /// (CR 101.4c); a type no member has is skipped, and a member already
+    /// picked may be picked again for a later type (Tragic Arrogance and
+    /// Cataclysmic Gearhulk rulings). The picked members are bound as one
+    /// set.
+    PerType {
+        set: SetExpr,
+        types: Vec<CardTypeName>,
+    },
     /// CR 701.38b: one of two named words, cast as a ballot by each voter
     /// of a [`ChoiceBy::Vote`]. The tally is bound as `var` and read only
     /// through [`super::Amount::Votes`].
@@ -994,9 +1019,10 @@ impl Node {
                     domain: ChoiceDomain::Value { .. },
                     ..
                 } => true,
-                // CR 701.38a: one vote performs its body once.
+                // CR 701.38a: one vote performs its body once; CR 101.4:
+                // so do the choices made for each player.
                 Self::Choose {
-                    chooser: ChoiceBy::Vote { .. },
+                    chooser: ChoiceBy::Vote { .. } | ChoiceBy::Each { .. },
                     ..
                 } => true,
                 Self::ForEach {
