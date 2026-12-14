@@ -49,15 +49,7 @@ fn parity(f: impl Fn(TraceMode) -> (Game, ActualJournal)) -> (Game, ActualJourna
 }
 
 fn resolve_id(g: &mut Game, id: StackId) {
-    for _ in 0..24 {
-        let d = g.req();
-        if !g.state.rules.stack.iter().any(|s| s.id == id) {
-            return;
-        }
-        assert_eq!(d.reason, Reason::Priority);
-        Driver::pass(g);
-    }
-    panic!("entry did not resolve");
+    g.pass_until(|g, _| !g.state.rules.stack.iter().any(|s| s.id == id));
 }
 
 fn ledger_facts(delta: &LedgerDelta, p: PlayerId) -> Vec<&HistoryFact> {

@@ -77,11 +77,12 @@ format-1 sessions migrate or restart explicitly, never misread).
    sources, Undo locally, Auto to fill, Pay (Space) to commit, Esc to cancel.
    Side effects are labelled before commitment. The board holds still through
    casting, with staged sources dimmed in place and stacks intact. Stops govern
-   priority after payment. Confirm losing floating mana by default. Library
-   decisions (partition, top/bottom order, searches, looked-at picks) open the
-   shared `LibraryView` docked above the bar, also the playtester's look; one
-   Done per scry, and core's follow-up order is answered from the arrangement
-   only on an exact candidate match. A face-down exiled card shows its face,
+   priority after payment. Confirm losing floating mana by default. Scry, in
+   both clients, opens `CenterStage` over the blurred table: the bar keeps its
+   rim, View table or Esc hides the stage with its draft kept, Scry 1 submits
+   from the bar. Other library decisions open the shared `LibraryView` docked
+   above the bar, also the playtester's look. Core's follow-up order is
+   answered from the arrangement only on an exact candidate match. A face-down exiled card shows its face,
    corner-marked, only to a viewer core lets look. Top bar: Back; steps (clickable stop dots, Combat ▾);
    primary button (Resolve/Pass, ▾ yields/Always pass/Full control, held yield with
    Cancel, or acting seat); auto-pass `↷` chip; Log, Effects, Settings, `⋯`. The

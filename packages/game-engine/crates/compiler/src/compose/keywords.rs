@@ -340,7 +340,10 @@ const LANDWALK: &[(&str, KeywordAbility)] = &[
     ("Forest", KeywordAbility::Forestwalk),
 ];
 
-fn landwalk(kind: CardKind, keyword: &ast::KeywordInstance) -> Result<KeywordAbility, Failure> {
+pub(crate) fn landwalk(
+    kind: CardKind,
+    keyword: &ast::KeywordInstance,
+) -> Result<KeywordAbility, Failure> {
     let reject = || unsupported("keyword", "keyword:landwalk:quality");
     if kind != CardKind::Creature || keyword.cost.is_some() || keyword.from.is_some() {
         return Err(reject());
