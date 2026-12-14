@@ -13,6 +13,7 @@ const WINGED_BOOTS: &str = record!("a178a789-1f5f-46ca-a90b-574bd236a671");
 const BRONZE_GUARDIAN: &str = record!("922a030c-857b-4c61-93df-b70ebb32abd3");
 const CYBERMAN_PATROL: &str = record!("1e51fab7-3ca5-4fbb-a1e9-b39c842895e8");
 const ORNITHOPTER: &str = record!("a3a98bc9-caa0-49b7-951c-fe4e4f54e4ba");
+const RAGING_RAVINE: &str = record!("8d38194e-b607-4ff4-9c19-0e8636d463bf");
 
 fn granted(a: EffectiveTriggerAbility) -> Option<GrantedAbilityId<ObjectId, mtg_core::EffectKey>> {
     match a {
@@ -56,13 +57,23 @@ fn drive_until(
 
 #[test]
 fn granted_triggers_independence_stacking_and_kataki_upkeep() {
-    run_cases(&[(
-        "cyberman patrol grants afflict 3 when blocked",
-        &[CYBERMAN_PATROL],
-        "any; 0B Cyberman Patrol; 1B Grizzly Bears; libs Forest*6",
-        "atk 0->1; blk 1->0; settle",
-        "life 1=37",
-    )]);
+    run_cases(&[
+        (
+            "cyberman patrol grants afflict 3 when blocked",
+            &[CYBERMAN_PATROL],
+            "any; 0B Cyberman Patrol; 1B Grizzly Bears; libs Forest*6",
+            "atk 0->1; blk 1->0; settle",
+            "life 1=37",
+        ),
+        (
+            // CR 613.1f: the quoted trigger fires once; type and P/T end with the setter.
+            "raging ravine's animation grants its quoted attack trigger",
+            &[RAGING_RAVINE],
+            "0B Raging Ravine; 0B Mountain*2; 0B Forest*2; libs Forest*6",
+            "act 0; pay 1..=4; settle; atk 0->1; blk -; settle; chk pt 0=4/4; next_turn",
+            "kind 0=Land; no_pt 0=y; ctr 0:+1=1",
+        ),
+    ]);
 
     // Infernal Scarring LTB trigger draws after Aura has left the battlefield.
     let mut g = setup(
