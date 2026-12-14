@@ -15,7 +15,7 @@ import {
   PLAYER_SEAT, buildModel, cardMaker, openingOf, opponentsOf, ownedIds, playsDeck, seatId, seatName, seatOf, type ModelOptions,
 } from "./playModel.ts";
 import { PlaytestBar, RuleMenu, type TableDrawer, type TableSettings } from "./PlaytestBar.tsx";
-import { PlaytestLog } from "./PlaytestLog.tsx";
+import { logCard, PlaytestLog } from "./PlaytestLog.tsx";
 import { PlaytestNotes } from "./PlaytestNotes.tsx";
 import { ProliferateDialog } from "./ProliferateDialog.tsx";
 import { RollTray, type TableRoll } from "./RollTray.tsx";
@@ -390,6 +390,25 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   }, { enabled: scry === null });
 
   const current = rolls[0];
+  // A revealed top card shows beside its seat's chip for a beat, as a live
+  // reveal does. It reads the steps the frame moved forward through (undo
+  // reuses step numbers); the frame the table mounts on replays nothing, and
+  // undoing past a shown reveal takes it away.
+  const [reveal, setReveal] = useState<{ id: number; step: number; seat: number; cards: readonly string[] } | null>(null);
+  const frameSeen = useRef<number | null>(null), reveals = useRef(0);
+  useEffect(() => {
+    const now = f.step, seen = frameSeen.current;
+    frameSeen.current = now;
+    if (seen === null) return;
+    if (now < seen) return setReveal((was) => (was && was.step > now ? null : was));
+    const shown = [...s.log].reverse().find((e) => e.step > seen && e.step <= now && e.kind === "reveal" && e.cards?.length);
+    if (shown) setReveal({ id: ++reveals.current, step: shown.step, seat: shown.seat, cards: shown.cards! });
+  }, [f.step, s.log]);
+  const revealNotice = reveal ? {
+    reveal: { id: reveal.id, seat: seatId(reveal.seat), player: seatName(v, reveal.seat), zone: ZONE_LABELS.library,
+      cards: reveal.cards.map((oracle) => logCard(v, oracle, s.cards[oracle]?.name ?? "")) },
+    onDone: (id: number) => setReveal((was) => (was?.id === id ? null : was)),
+  } : null;
   const rollNotice = current && throwState && current.kind !== "number" ? {
     outcome: current.kind === "coin" ? current : { ...current, coins: [] },
     early: false,
@@ -487,6 +506,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
           stackTurn={`${f.turn}:${f.active}`}
           stackAction={f.zones.stack.length ? <TableAction disabled={busy} onClick={() => play.resolve([f.zones.stack.at(-1)!])}>Resolve top</TableAction> : undefined}
           rollNotice={rollNotice}
+          revealNotice={revealNotice}
           model={model}
           adapter={play.adapter}
           settings={settings}
