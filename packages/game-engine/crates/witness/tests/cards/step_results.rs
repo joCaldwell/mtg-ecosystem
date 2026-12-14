@@ -85,7 +85,7 @@ fn later_steps_act_on_an_earlier_steps_result() {
             "entrapment maneuver's X reads the creature sacrificed before it",
             &[ENTRAPMENT_MANEUVER],
             "any; 1B Grizzly Bears; 0H Entrapment Maneuver; 0B Plains*4; libs Island*4",
-            "to_turn 1; atk 0->0; pass 3; cast 1; t p1; pay 2..=5; to_choice; pick 0; settle",
+            "to_turn 1; atk 0->0; pass 3; cast 1; t p1; pay 2..=5; settle",
             "zone 0=G1; tok 0=2; tok 1=0",
         ),
     ]);

@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, type ReactNode } from 'react';
+import { PlayImg } from '@multiverse/game-ui';
 import {
   COMBAT_STEPS, CONDITION_LABELS, PRESET_NAMES, STOP_PRESETS, STOP_STEPS, stepName, stopConditionOf, stopPreset, toggleStop,
   type PassRule, type PriorityStops, type RuleWhose, type StopPreset, type StopStep, type TurnStep,
@@ -106,7 +107,7 @@ export function StopsDialog({ stops, onChange, rules, current, onClose }: {
           const image = rules.image(rule);
           const name = rule.key.origin === 'rule' ? rule.name : <>{rule.name} <span className={styles.quiet}>trigger</span></>;
           return <li key={`${keep}:${JSON.stringify(rule.key)}`} className={styles.rule}>
-            <span className={styles.art}>{image && <img src={image} alt="" referrerPolicy="no-referrer" decoding="async" />}</span>
+            <span className={styles.art}><PlayImg src={image} alt="" referrerPolicy="no-referrer" decoding="async" /></span>
             <span className={styles.name}>{name}</span>
             <Segments label={`Whose ${rule.name}`} value={rule.whose} options={WHOSE}
               onChange={(v) => change(rule, keep, { ...rule, whose: v as RuleWhose })} />

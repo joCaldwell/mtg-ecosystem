@@ -4,6 +4,7 @@ import { useDrop } from './play-drop.tsx';
 import { decodeHandles, type PlayCard, type PlayStackTarget, type PlayZone } from './play-model.ts';
 import { ART_RETRY_MS, PlayCardView, PlayFaceView } from './PlayCard.tsx';
 import { PlayEffectArt } from './PlayEffects.tsx';
+import { PlayImg } from './PlayPanel.tsx';
 import { PlayManaText } from './PlayMana.tsx';
 import { chipSpan, grow, LANE, riseAt, RING, toBox, toSeat, toStackObject, type Box } from './play-arrows.ts';
 import styles from './PlayStack.module.css';
@@ -196,7 +197,7 @@ function useRetry(onFail: () => void) {
 function Banner({ card, art, onError }: { card: PlayCard; art: string; onError: () => void }) {
   const retry = useRetry(onError);
   return <span className={styles.banner}>
-    <img key={retry.attempt} className={styles.bannerArt} src={art} alt="" decoding="async" draggable={false} onError={retry.error} />
+    <PlayImg key={retry.attempt} className={styles.bannerArt} src={art} alt="" decoding="async" draggable={false} onError={retry.error} />
     <span className={styles.band}>
       {card.face.typeLine && <span className={styles.bandKind}>{card.face.typeLine}</span>}
       <b className={styles.bandName}>{stackName(card)}</b>
