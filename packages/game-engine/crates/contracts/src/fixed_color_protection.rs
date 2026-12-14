@@ -17,10 +17,10 @@ impl KeywordAbility {
             .find_map(|(color, _, keyword)| (*keyword == self).then_some(*color))
     }
 
-    /// Protection from one colour or each colour: granted only as
+    /// Protection from one colour: granted only as
     /// [`crate::kir::Change::ColorProtection`] (CR 702.16a, 702.16g).
     pub fn is_color_protection(self) -> bool {
-        self == Self::ProtectionFromEachColor || self.fixed_protection_color().is_some()
+        self.fixed_protection_color().is_some()
     }
 }
 

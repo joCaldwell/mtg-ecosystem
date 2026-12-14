@@ -2063,7 +2063,6 @@ fn removable_keywords(keywords: &[KeywordAbility]) -> bool {
                 k,
                 KeywordAbility::Flash
                     | KeywordAbility::ProtectionFromEverything
-                    | KeywordAbility::ProtectionFromEachColor
                     | KeywordAbility::Flanking
             )
         })
@@ -2920,7 +2919,6 @@ impl crate::StaticAbility {
                                         | KeywordAbility::Shroud => true,
                                         KeywordAbility::Flash
                                         | KeywordAbility::ProtectionFromEverything
-                                        | KeywordAbility::ProtectionFromEachColor
                                         | KeywordAbility::Flanking => false,
                                         _ => creature_type_scope(affects, definition),
                                     }
