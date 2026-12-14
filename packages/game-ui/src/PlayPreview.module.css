@@ -12,6 +12,9 @@
   color: var(--game-text, #f5f5f5);
   font: .8125rem/1.4 var(--game-sans, system-ui, sans-serif); font-variant-numeric: tabular-nums;
 }
+/* Its face grown past the room above the bar (PreviewDock.above): over the
+   bar (32), which pointing still reaches through it. */
+.preview[data-above] { z-index: 33; }
 /* One frame: the face, then its counters and marks in a strip under the image.
    Its edge is the card's edge: one stroke round the face and strip, at the
    printed card's corner radius (4.75% of the face's width), so the face fills the
@@ -37,6 +40,13 @@
 /* The frame draws the edge, so the face draws none of its own. */
 .card > .face { font-size: .875rem; }
 .card > .face::after { content: none; }
+/* The whole rules text, fitted to the face (PlayPreview fitText): no fade
+   as on the table, and clear of the live stats over the bottom corner. */
+.card [data-play-rules] { flex: none; overflow: visible; animation: none; }
+.card { container-type: size; }
+.card:has(> .stats) span:has(> [data-play-rules]) { padding-block-end: calc(3.9cqb + max(6.6cqb, 1.125rem) + .375rem); }
+/* Taller than the print when the text needs it at its floor; never over art. */
+.card[data-grow]:not(:has([data-art='art'], [data-art='wait'])) { aspect-ratio: auto; block-size: var(--game-preview-h); }
 .back {
   position: absolute;
   inset: 0;
