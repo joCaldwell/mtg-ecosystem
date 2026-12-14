@@ -5,8 +5,8 @@ import { PlayImg, PlayPanel, PlayPanelCard, PlayPanelCount, PlayPanelCounts, Pla
 import styles from './PlayEffects.module.css';
 
 /** A source's full print, including its credit. Without an image, or once
- * the image is refused and no `onError` takes over, it is empty, never
- * stand-in art; effect chips and lines then draw no frame. */
+ * the image is refused, it is empty, never stand-in art; effect chips and
+ * lines then draw no frame. */
 export function PlayEffectArt({ image, className, onError }: { image?: string | null | undefined; className?: string | undefined; onError?: (() => void) | undefined }) {
   return <span className={className ? `${styles.art} ${className}` : styles.art} aria-hidden="true">
     <PlayImg src={image} alt="" loading="lazy" decoding="async" draggable={false} onError={onError} />

@@ -5,13 +5,13 @@ import styles from './PlayPanel.module.css';
 export const seatTone = (seat: number) => ({ '--game-panel-seat': `var(--game-seat-${seat})` }) as CSSProperties;
 
 /** A card image that gives way to `fallback` (nothing by default) once its
- * source is refused, never a broken-image box. An `onError` takes over the
- * refusal instead, as a retrying host does. */
+ * source is refused, never a broken-image box. `onError` hears the refusal;
+ * a retrying host keys the image by attempt to ask again. */
 export function PlayImg({ src, fallback = null, onError, ...rest }: { src: string | null | undefined; fallback?: ReactNode }
   & Omit<ImgHTMLAttributes<HTMLImageElement>, 'src' | 'children'>) {
   const [refused, setRefused] = useState<string | null>(null);
   if (!src || src === refused) return <>{fallback}</>;
-  return <img src={src} {...rest} onError={onError ?? (() => setRefused(src))} />;
+  return <img src={src} {...rest} onError={(e) => { setRefused(src); onError?.(e); }} />;
 }
 
 /** A side panel in the table's drawer (the playtester's log, the live
