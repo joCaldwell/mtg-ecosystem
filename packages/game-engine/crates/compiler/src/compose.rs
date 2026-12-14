@@ -2124,7 +2124,7 @@ fn compose_face(
                         definition.modal_spell = Some(modal::lower(
                             effects,
                             program.timing,
-                            &result.lines[block].text,
+                            &result.lines[block],
                             &site,
                             keywords::mode_cost(&typed_blocks, &result.lines)?,
                         )?);
@@ -2324,7 +2324,7 @@ fn compose_face(
                                 "modal activation cost change",
                             ));
                         }
-                        let text = &result.lines[block].text;
+                        let line = &result.lines[block];
                         let site = control::Site {
                             resolution,
                             index: block,
@@ -2336,7 +2336,7 @@ fn compose_face(
                         };
                         let (mut ability, modal) = modal::lower_ability(
                             effects,
-                            text,
+                            line,
                             modal::Header::Activated,
                             &site,
                             |sentences| {
@@ -2364,7 +2364,7 @@ fn compose_face(
                         labels.activated.push(label);
                         definition.activated.push(ability);
                         return printed::choices_printed(
-                            text,
+                            &line.text,
                             &typed_blocks[block],
                             &segments,
                             &result.lines[block].node_starts,
@@ -2583,7 +2583,7 @@ fn compose_face(
                     // CR 603.3c, 700.2: modes are chosen as the trigger is
                     // put on the stack.
                     if modal::declared(effects) {
-                        let text = &result.lines[block].text;
+                        let line = &result.lines[block];
                         let site = control::Site {
                             resolution,
                             index: block,
@@ -2595,7 +2595,7 @@ fn compose_face(
                         };
                         let (mut ability, modal) = modal::lower_ability(
                             effects,
-                            text,
+                            line,
                             modal::Header::Triggered,
                             &site,
                             |sentences| {
@@ -2616,7 +2616,7 @@ fn compose_face(
                         labels.triggered.push(label);
                         definition.triggered.push(ability);
                         return printed::choices_printed(
-                            text,
+                            &line.text,
                             &typed_blocks[block],
                             &segments,
                             &result.lines[block].node_starts,

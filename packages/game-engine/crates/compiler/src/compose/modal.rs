@@ -42,10 +42,11 @@ struct Printed<'a> {
 
 fn printed<'a>(
     effects: &'a [ast::Sentence],
-    text: &str,
+    line: &SourceLine,
     header: Header,
     site: &control::Site<'_>,
 ) -> Result<Printed<'a>, Failure> {
+    let text = line.text.as_str();
     let [sentence] = effects else {
         return Err(unsupported_modal("siblings"));
     };
@@ -247,7 +248,19 @@ fn printed<'a>(
     Ok(Printed {
         min,
         max,
-        labels: labels.into_iter().map(str::to_owned).collect(),
+        // CR 201.5c: each label as printed; every label is a slice of `text`.
+        labels: labels
+            .into_iter()
+            .map(|label| {
+                let at = (label.as_ptr() as usize).checked_sub(text.as_ptr() as usize)?;
+                line.printed(
+                    at..at
+                        .checked_add(label.len())
+                        .filter(|&end| end <= text.len())?,
+                )
+            })
+            .collect::<Option<_>>()
+            .ok_or_else(|| unsupported_modal("printed_label"))?,
         options,
         repeat,
         conditional_count: alternate,
@@ -361,11 +374,11 @@ pub(super) fn append_mode(
 pub(super) fn lower(
     effects: &[ast::Sentence],
     timing: SpellTiming,
-    text: &str,
+    line: &SourceLine,
     site: &control::Site<'_>,
     mode_cost: Option<ModeCost>,
 ) -> Result<ModalSpell, Failure> {
-    let declared = printed(effects, text, Header::Spell, site)?;
+    let declared = printed(effects, line, Header::Spell, site)?;
     if declared.conditional_count.is_some() && mode_cost.is_some() {
         return Err(unsupported_modal("conditional-count-mode-cost"));
     }
@@ -421,13 +434,13 @@ pub(super) fn lower(
 /// program of the same timing.
 pub(super) fn lower_ability<A: Clone + PartialEq>(
     effects: &[ast::Sentence],
-    text: &str,
+    line: &SourceLine,
     header: Header,
     site: &control::Site<'_>,
     mut lower_mode: impl FnMut(&[ast::Sentence]) -> Result<A, Failure>,
     program: impl Fn(&mut A) -> &mut SpellProgram,
 ) -> Result<(A, ModalSpell), Failure> {
-    let declared = printed(effects, text, header, site)?;
+    let declared = printed(effects, line, header, site)?;
     let mut base: Option<A> = None;
     let mut modes = Vec::with_capacity(declared.options.len());
     for option in declared.options {

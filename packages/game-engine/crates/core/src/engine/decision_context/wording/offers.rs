@@ -479,9 +479,7 @@ pub(in crate::engine::decision_context) fn mode(txn: &RulesTxn, indices: &[u8]) 
     let Ok(entry) = txn.top() else {
         return label("Mode".into());
     };
-    let (Ok(Some(declaration)), Ok(definition)) =
-        (txn.modal_declaration(entry), txn.stack_definition(entry))
-    else {
+    let Ok(Some(declaration)) = txn.modal_declaration(entry) else {
         return label("Mode".into());
     };
     if indices.is_empty() {
@@ -504,7 +502,7 @@ pub(in crate::engine::decision_context) fn mode(txn: &RulesTxn, indices: &[u8]) 
     label(
         indices
             .iter()
-            .map(|&i| modal::mode_label(declaration, definition, i as usize))
+            .map(|&i| declaration.labels[i as usize].as_str())
             .collect::<Vec<_>>()
             .join(" + "),
     )
