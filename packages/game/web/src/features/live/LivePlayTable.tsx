@@ -267,6 +267,9 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   /** Sends an answer to the current decision; false when nothing was sent. */
   function sendIntent(intent: DecisionIntent) {
     answeredFor.current = requestKey;
+    // An answer sent while browsing makes the browse serve this decision; a pass makes it serve none.
+    const pass = sendingPass.current;
+    setBrowse((was) => was && { ...was, served: pass ? undefined : requestKey });
     onIntent(intent);
   }
   function respond(response: DecisionCompletion['response']): boolean {
@@ -294,6 +297,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const hostSent = useRef('');
   // The decision the last answer went to (a refusal shows only there).
   const answeredFor = useRef('');
+  // Set only while a pass is sent: a pass never closes a browse.
+  const sendingPass = useRef(false);
   // The request whose primary was pressed: only that press spins it.
   const pressed = useRef('');
   const requestKey = request ? `${request.player}:${request.token}` : '';
@@ -506,12 +511,17 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       if (!warn) setWarning({ key: passKey, go: () => passNow(true) });
       return;
     }
-    if (send([[passIndex]]) && asked) setMoved({ token: asked.token, to: 'pass', id: '' });
+    sendingPass.current = true;
+    const passed = send([[passIndex]]);
+    sendingPass.current = false;
+    if (passed && asked) setMoved({ token: asked.token, to: 'pass', id: '' });
   };
   useEffect(() => {
     if (step !== 'send' || !asked || passKey !== requestKey || sent.current.has(passKey)) return;
     sent.current.add(passKey);
+    sendingPass.current = true;
     respond(tableAnswer(asked, emptyTableDraft(asked)));
+    sendingPass.current = false;
   });
   const saveRule = (rule: PassRule, keep: 'game' | 'every') => onRulesChange?.({
     every: keep === 'every' ? putRule(rules.every, rule) : dropRule(rules.every, rule.key),
@@ -864,8 +874,10 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     playing && ids.length === 1 && handIds.includes(ids[0]!) && place.zone === 'battlefield' && !place.seat && !place.card && offered(ids[0]!).length > 0;
   // A whole stack dropped on a seat asks how many of it attack.
   const [splitting, setSplitting] = useState<{ ids: readonly string[]; seat: string; identity: string } | null>(null);
-  // The pile browsed in the Gallery, and whether it shows or the table does.
-  const [browse, setBrowse] = useState<{ pile: string; open: boolean } | null>(null);
+  // The pile browsed in the Gallery, whether it shows or the table does, and
+  // the decision answered from it: once that moves on, the browse closes.
+  const [browse, setBrowse] = useState<{ pile: string; open: boolean; served?: string | undefined } | null>(null);
+  if (browse?.served && browse.served !== requestKey) setBrowse(null);
   // A browsed pile belongs to the board it was opened on.
   useEffect(() => setBrowse(null), [focus]);
   // The decision whose Gallery is set aside to show the table, and the row's find text.
@@ -1095,7 +1107,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     about: explanation.detail ?? explanation.instruction?.text ?? explanation.source?.text ?? null };
   const row: Row | null = (() => {
     // Browsing a pile: the decision's row returns as it was on Close.
-    if (browse && browsed) return { name: 'Browsing', progress: `${pileCards.get(browsed.id)?.length ?? 0} cards`, prompt: pileTitle(browsed),
+    const browsedCount = browsed ? pileCards.get(browsed.id)?.length ?? 0 : 0;
+    if (browse && browsed) return { name: 'Browsing', progress: `${browsedCount} card${browsedCount === 1 ? '' : 's'}`, prompt: pileTitle(browsed),
       options: [galleryToggle(browsed.label.toLowerCase(), browse.open, () => setBrowse({ ...browse, open: !browse.open }))],
       commits: [{ id: 'close', label: 'Close', onSelect: () => setBrowse(null) }], primary: 'close', busy: false, layout: 'browse' };
     // While catching up, a payment's row stays, busy, so its buttons hold still.
