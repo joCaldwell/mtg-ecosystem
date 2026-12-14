@@ -218,6 +218,7 @@ button.chip { cursor: pointer; }
 button.chip:hover, button.chip[aria-expanded="true"] { background: rgb(255 255 255 / .07); color: var(--game-text); }
 .chip[data-tone="warn"] { height: var(--game-step-height); background: color-mix(in srgb, var(--game-warn) 10%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--game-warn) 55%, transparent); color: var(--game-warn); }
 .chipMedia { flex: none; display: inline-flex; width: 18px; height: 18px; overflow: hidden; border-radius: 3px; }
+.chipMedia:empty { display: none; }
 .chipMedia > img { width: 100%; height: 100%; object-fit: cover; }
 .chipMedia > svg { width: 13px; height: 13px; margin: auto; }
 

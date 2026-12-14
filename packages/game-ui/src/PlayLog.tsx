@@ -2,7 +2,7 @@ import { useState, type PointerEvent } from 'react';
 import { usePlay } from './play-context.ts';
 import type { PlayCard } from './play-model.ts';
 import {
-  PlayPanel, PlayPanelCard, PlayPanelCount, PlayPanelCounts, PlayPanelFeed, PlayPanelGroup, PlayPanelRow, PlayPanelRun, PlayPanelSeat,
+  PlayImg, PlayPanel, PlayPanelCard, PlayPanelCount, PlayPanelCounts, PlayPanelFeed, PlayPanelGroup, PlayPanelRow, PlayPanelRun, PlayPanelSeat,
   PlayPanelSummary, PlayPanelWords, seatTone, type PlayPanelNames,
 } from './PlayPanel.tsx';
 import styles from './PlayLog.module.css';
@@ -82,7 +82,7 @@ function Card({ card, bare }: { card: PlayLogCard; bare: boolean }) {
 function Thumb({ card, seat }: { card: PlayLogCard; seat: number }) {
   const hover = useTablePreview(card);
   const props = { 'data-seat': seat ? '' : undefined, style: seat ? seatTone(seat) : undefined, ...hover };
-  return card.image ? <img src={card.image} alt="" decoding="async" loading="lazy" className={styles.thumb} {...props} /> : <span className={styles.thumb} {...props} />;
+  return <PlayImg src={card.image} alt="" decoding="async" loading="lazy" className={styles.thumb} {...props} fallback={<span className={styles.thumb} {...props} />} />;
 }
 
 /** A card the line before already showed as a chip reads as its bare name,
