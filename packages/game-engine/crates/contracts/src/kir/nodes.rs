@@ -1210,4 +1210,10 @@ pub enum VariableTargetCount {
     PerPlayer {
         players: PlayerExpr,
     },
+    /// CR 601.2c, 107.3: "up to X", where the text defines X. The count is
+    /// read once, as the targets are announced, and never again; it reads
+    /// only what exists then ([`Amount::announcement_readable`]).
+    Computed {
+        count: Amount,
+    },
 }
