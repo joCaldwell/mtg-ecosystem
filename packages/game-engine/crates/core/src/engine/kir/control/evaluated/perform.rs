@@ -1953,7 +1953,9 @@ fn validate_collect(txn: &RulesTxn, task: &Task, progress: &StepProgress) -> Res
         .and_then(Verb::evaluated)
         .ok_or("missing collection signature")?;
     let player = match operands {
-        Evaluated::Sacrifice { player, .. } if *shown == Some(mtg_contracts::PickFate::Sacrificed) => {
+        Evaluated::Sacrifice { player, .. }
+            if *shown == Some(mtg_contracts::PickFate::Sacrificed) =>
+        {
             player
         }
         Evaluated::Discard {

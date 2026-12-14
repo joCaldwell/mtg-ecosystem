@@ -14,7 +14,10 @@ fn tragic_arrogance_keeps_one_permanent_for_two_types() {
         "any; 0H Tragic Arrogance; 0B Plains*5; 1B Darksteel Myr; 1B Grizzly Bears; 1B Forest; 3B Grizzly Bears*2",
     );
     exec(&mut g, "play 0 pay=1,2,3,4,5 prio; pass 4; req");
-    check(&g, "prompt 0=Keep a creature for Seat 2; choosing 1=0,1,1,k");
+    check(
+        &g,
+        "prompt 0=Keep a creature for Seat 2; choosing 1=0,1,1,k",
+    );
     exec(&mut g, "concede 2; chk offer_objs=6,7; pickc 6; req");
     check(&g, "choosing 1=0,3,1,k");
     exec(&mut g, "pickc 9; settle; chk zone 10=G3");

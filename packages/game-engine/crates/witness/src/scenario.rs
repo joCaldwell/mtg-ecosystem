@@ -1128,7 +1128,9 @@ fn check_one(g: &Game, raw: &str) {
         "choosing" => {
             let c = g.observe_seat(parse_u8(arg)).view.choosing;
             let got = c.map(|c| {
-                let f = c.fate.map_or("", |f| [",k", ",s"][(f == PickFate::Sacrificed) as usize]);
+                let f = c
+                    .fate
+                    .map_or("", |f| [",k", ",s"][(f == PickFate::Sacrificed) as usize]);
                 format!("{},{},{}{f}", c.chooser.0, c.member.0, c.picks.len())
             });
             assert_eq!(got.as_deref().unwrap_or("-"), rhs, "{raw}");
