@@ -506,7 +506,7 @@ fn creature_restrictions_with_sources<'a>(
     use mtg_contracts::kir::CombatRequirement as R;
     Ok(txn
         .combat_requirements(object, sources)?
-        .filter_map(|rule| match rule {
+        .filter_map(|(_, rule)| match rule {
             R::CantAttack => Some(CreatureRestriction::CantAttack),
             R::CantBlock => Some(CreatureRestriction::CantBlock),
             R::CantAttackOrBlock => Some(CreatureRestriction::CantAttackOrBlock),
