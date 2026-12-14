@@ -1838,6 +1838,16 @@ pub enum VisibleTableEvent {
         amount: Quantity,
         combat: bool,
     },
+    /// CR 702.26b, 702.26g: permanents that phased out together in place,
+    /// attachments included. Handles only: a face-down one stays unnamed.
+    PhasedOut {
+        objects: Vec<ObjectHandle>,
+    },
+    /// CR 702.26c, 502.1: permanents that phased in together, in their
+    /// controller's untap step.
+    PhasedIn {
+        objects: Vec<ObjectHandle>,
+    },
     Drawn {
         player: PlayerId,
         count: Quantity,
