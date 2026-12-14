@@ -140,3 +140,13 @@ test("the prompt's row costs the board only its own height", () => {
   // No prompt, no row.
   assert.equal(fitCards({ ...at1440, rows: small, prompt: 0 }).card, fitCards({ ...at1440, rows: small }).card);
 });
+
+test("the Gallery's cards shrink until two whole rows fit, and a chosen size stays", async () => {
+  const { fitGallerySize, galleryCols, galleryDisplay } = await import("../src/gallery-display.ts");
+  // The playtester's library grid at 1024x768: 768 wide, 197 tall above the fade, 13px gaps.
+  const size = fitGallerySize(768, 197, 13, 88 / 63, 90), cols = galleryCols(size);
+  assert.ok(2 * (88 / 63) * (768 - (cols - 1) * 13) / cols + 13 <= 197);
+  assert.ok(fitGallerySize(768, 197, 13, 88 / 63, 7) > size, "a zone of one row keeps larger cards");
+  assert.equal(galleryDisplay({ view: "grid", size: 6 }).size, 6);
+  assert.equal(galleryDisplay(null).size, null);
+});
