@@ -340,6 +340,7 @@ impl Beat {
                     from: r.from,
                     cards: r.cards.clone(),
                     source,
+                    looked: matches!(r.audience, kir::Shown::Only(_)),
                 }
             }
         })

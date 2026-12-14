@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { FloatPanel, float } from './FloatPanel.tsx';
 import { useDismiss } from './play-dismiss.ts';
+import { PlayManaText } from './PlayMana.tsx';
 import type { PlayMenuItem } from './play-model.ts';
 
 const ITEM = ':scope > li > [role="menuitem"]:not(:disabled), :scope > li > [data-menu-input] input';
@@ -127,7 +128,7 @@ export function PlayMenu({ label, items, x, y, beside, returnFocus, onClose }: {
                 open(item.id);
               }
             }}>
-            <span className={float.label}>{item.label}{item.input ? '…' : ''}</span>
+            <span className={float.label}><PlayManaText text={item.label} />{item.input ? '…' : ''}</span>
             {item.detail && <span className={float.detail}>{item.detail}</span>}
             {item.hint && <kbd className={float.kbd}>{item.hint}</kbd>}
             {sub && <span className={float.kbd} aria-hidden="true">›</span>}

@@ -965,7 +965,8 @@ fn instead(replacement: &ast::EffectSelfReplacement) -> Result<Instead<'_>, Fail
         instead,
         target_policy: ast::EffectSelfReplacementTargetPolicy::RetainOriginal,
         replacement_choice,
-        ability_word: None,
+        // CR 207.2c: an ability word has no rules meaning.
+        ability_word: _,
     } = replacement
     else {
         return reject("self_replacement_shape");
@@ -1802,6 +1803,15 @@ impl Site<'_> {
                 super::turn_facts::spell_cast(condition, kir::HistoryWindow::CommittedCast)
         {
             return Ok(Some(check.query.compare(check.cmp, check.value)));
+        }
+        if self.context == Context::Triggered
+            && let Some((_, query)) = super::turn_facts::paid_cost_read(condition)
+            && let ast::Ability::Triggered(ability) = self.typed
+            && matches!(&*ability.trigger, ast::Trigger::Enters(_))
+            && let refs = self.resolution.block_refs(self.index)?
+            && super::turn_facts::names_own_entry(refs, path)
+        {
+            return Ok(Some(query.compare(kir::Cmp::AtLeast, Quantity::from(1))));
         }
         if self.context == Context::Triggered
             && matches!(condition, C::ManaSpentToCast(_))

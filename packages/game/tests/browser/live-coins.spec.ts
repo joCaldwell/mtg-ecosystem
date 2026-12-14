@@ -148,6 +148,8 @@ test('a published lost call queues beside its source or under the seat strip', a
       candidates: [{ candidate: 'action', action: { action: 'pass' } }],
       shape: { shape: 'pick', slots: [{ role: { role: 'choice' }, subject: null, allowed: [0], min: 1, max: 1, repeat: false }], rules: [] },
     };
+    // A decision is read only with its engine-authored words (#1207).
+    next.decision_context = { name: 'Priority', prompt: 'Pass priority?', submit: 'Pass', candidates: [{ text: 'pass' }] };
   });
   await expect(page.getByRole('button', { name: 'Pass', exact: true })).toBeVisible();
   await expect(toss).toHaveCount(1);

@@ -1,57 +1,15 @@
 .gallery { max-width: 1440px; padding: var(--game-space-5) var(--game-space-6) 64px; margin: 0 auto; }
 .gallery h1 { font-size: 1.5rem; margin: var(--game-space-2) 0 var(--game-space-3); }
-.intro { max-width: 72ch; color: var(--game-soft); }
-.gallery nav { display: flex; flex-wrap: wrap; gap: var(--game-space-5); padding: var(--game-space-3) 0 var(--game-space-4); border-bottom: 1px solid var(--game-line); }
 .galleryLayout { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: var(--game-space-6); }
 .gallerySide { position: sticky; top: 0; align-self: start; max-height: calc(100dvh - 64px); overflow: auto; border-left: 1px solid var(--game-line); }
 .gallerySide > aside { border-left: 0; overflow: visible; }
 .section { padding-top: var(--game-space-5); scroll-margin-top: var(--game-space-4); min-width: 0; }
 .section > h2 { font-size: var(--game-text-title); margin: 0 0 var(--game-space-3); }
 .source { color: var(--game-muted); font-size: var(--game-text-small); overflow-wrap: anywhere; }.source summary { padding-block: var(--game-space-2); }
-.panel { background: var(--game-surface); padding: var(--game-space-4); border-left: 2px solid var(--game-accent); min-width: 0; }
-.announcement { color: var(--game-accent); font-size: var(--game-text-small); margin: 0; }.announcement:not(:empty) { margin-bottom: var(--game-space-3); }
-.control fieldset { padding: 0; margin: 0; border: 0; min-width: 0; }
-.control legend { font-size: 0.9375rem; font-weight: 650; padding: 0; }
-.control p { color: var(--game-muted); max-width: 72ch; font-size: var(--game-text-body); }
-.options { display: grid; gap: 1px; margin: var(--game-space-3) 0; }
-.option { display: flex; align-items: center; gap: var(--game-space-3); min-height: 40px; padding: var(--game-space-2); border-bottom: 1px solid var(--game-line); cursor: pointer; }
-.option:hover { background: var(--game-hover); }.option:has(input:checked) { background: var(--game-selection); box-shadow: inset 2px 0 var(--game-accent); }
-.option input { accent-color: var(--game-accent); width: 16px; height: 16px; flex-shrink: 0; }
-.option:focus-within { outline: 2px solid var(--game-accent); outline-offset: -2px; }
-.option span { font-size: var(--game-text-body); overflow-wrap: anywhere; }
-.option small, .order small { display: block; color: var(--game-muted); font: var(--game-text-small)/1.5 var(--game-mono); overflow-wrap: anywhere; }
-.control .count { color: var(--game-soft); font-variant-numeric: tabular-nums; font-size: var(--game-text-small); }
-.order { padding-left: 20px; }.order li { padding: var(--game-space-2) 0; }.order li > span { display: block; padding-right: var(--game-space-2); overflow-wrap: anywhere; }.order button { margin: var(--game-space-1); padding: 6px 10px; border: 1px solid transparent; border-radius: var(--game-radius); font: inherit; color: var(--game-text); background: var(--game-control-bg); min-height: 30px; cursor: pointer; }
-.control button[aria-disabled='true'] { color: var(--game-disabled); cursor: default; }
-.quantity { display: grid; gap: var(--game-space-2); max-width: 100%; margin: var(--game-space-4) 0; }
-.quantity input { width: min(100%, 540px); padding: var(--game-space-2); background: var(--game-control-bg); color: var(--game-text); border: 1px solid transparent; border-radius: var(--game-radius); font-family: var(--game-mono); }
-.complete { padding: 6px 10px; border: 1px solid transparent; border-radius: var(--game-radius); font: inherit; background: var(--game-accent); color: var(--game-ink); min-height: 32px; font-weight: 600; }.complete:hover { background: var(--game-accent); filter: brightness(1.1); }
-.complete:disabled { background: var(--game-hover); color: var(--game-disabled); cursor: default; filter: none; }
-.boundary { color: var(--game-muted); font-size: var(--game-text-small); margin-bottom: 0; }
+.panel { background: var(--game-surface); padding: var(--game-space-4); border-radius: var(--game-radius); min-width: 0; }
+.panel > h3 { font-size: 0.9375rem; margin: 0 0 var(--game-space-3); }
 .receiptPanel { padding: var(--game-space-4); border-top: 1px solid var(--game-line); }
 .receipt { overflow-wrap: anywhere; white-space: pre-wrap; color: var(--game-soft); font-size: var(--game-text-small); }
 .labs { display: grid; gap: var(--game-space-4); }
 .hand { padding: var(--game-space-2) 0 var(--game-space-4); font-size: var(--game-text-body); }.hand summary { color: var(--game-accent); padding: var(--game-space-2) 0; }.hand ul { display: flex; flex-wrap: nowrap; gap: var(--game-space-2); overflow-x: auto; list-style: none; padding: 3px 3px 10px; }.hand li { flex: 0 0 160px; min-width: 0; }.hand li > button { width: 100%; }.hand li > small { margin-top: var(--game-space-2); overflow-wrap: anywhere; }.hand small { display: block; color: var(--game-muted); font-family: var(--game-mono); }
 @media (max-width: 959px) { .galleryLayout { grid-template-columns: minmax(0, 1fr); }.gallerySide { position: static; max-height: none; border-left: 0; border-top: 1px solid var(--game-line); } }
-@media (max-width: 719px) { .gallery { padding: var(--game-space-5) var(--game-space-4); }.panel { padding: var(--game-space-3); }.option { min-height: 44px; }.complete { min-height: 44px; } }
-
-/* Text entry stays readable without iOS focus zoom; labels keep the native inputs. */
-.quantity input { font-size: max(1rem, 1em); min-block-size: 2.75rem; }
-.quantity select { width: 100%; min-block-size: 2.75rem; padding: var(--game-space-2); background: var(--game-control-bg); color: var(--game-text); border: 1px solid transparent; border-radius: var(--game-radius); font: inherit; font-size: max(1rem, 1em); }
-.quantity select option { background: var(--game-dialog); }
-.quantity small { color: var(--game-muted); overflow-wrap: anywhere; }
-.subject { display: flex; align-items: center; gap: var(--game-space-2); font-weight: 600; overflow-wrap: anywhere; }
-.control fieldset > p { white-space: pre-line; }
-.hint:focus { outline: 2px solid var(--game-accent); outline-offset: 2px; }
-@media (pointer: coarse) {
-  .option, .complete, .order button { min-block-size: 3rem; }
-}
-@media (forced-colors: active) {
-  .option:has(input:checked) { outline: 2px solid Highlight; outline-offset: -2px; }
-  .complete { color: ButtonText; background: ButtonFace; border-color: ButtonText; }
-}
-
-.gallery nav a { display: inline-flex; align-items: center; min-block-size: 1.5rem; }
-@media (pointer: coarse) { .gallery nav a { min-block-size: 2.75rem; } }
-.srOnly { position: absolute; inline-size: 1px; block-size: 1px; padding: 0; overflow: clip; clip-path: inset(50%); white-space: nowrap; }
-.hint:empty, .announcement:empty { margin: 0; }

@@ -1,4 +1,4 @@
-import type { PlayAdapter, PlayMenuItem, PlayPlace } from "@multiverse/game-ui";
+import type { PlayAdapter, PlayManaChoice, PlayMenuItem, PlayPlace } from "@multiverse/game-ui";
 import type { PlaytestAction, PlaytestView, TableRow, TokenPrinting, Zone } from "../../api/client.ts";
 import type { LibraryAction } from "./LibraryPanel.tsx";
 import { damageBadge } from "@multiverse/game-ui/badges";
@@ -23,6 +23,26 @@ export function printedAbilities(text: string | null | undefined): { activated: 
     activated: lines.filter((line) => /^[^"]*?:/.test(body(line))),
     triggered: lines.filter((line) => /^(When|Whenever|At)\b/.test(body(line))),
   };
+}
+type ManaColor = PlayManaChoice["mana"][number];
+const MANA: readonly ManaColor[] = ["W", "U", "B", "R", "G", "C"];
+const COUNTS = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
+/** A face's printed mana productions, reminder text included (a basic land's
+ * only text): each "Add" option of an activated ability (CR 605.1a), with its
+ * cost, and a written count "in any combination of colors" (CR 106.1a) as
+ * `combination`. A display hint only; the chooser offers every colour as well. */
+export function printedMana(text: string | null | undefined): { mana: ManaColor[]; cost: string; combination?: number }[] {
+  return (text ?? "").split("\n").flatMap((raw) => {
+    const line = raw.trim().replace(/^\((.*)\)$/, "$1"), colon = line.indexOf(":");
+    const cost = line.slice(0, colon).replace(/^[A-Z][\w' ,-]* — /, "").trim(), effect = line.slice(colon + 1);
+    // A quoted ability is granted to other permanents, not this one's.
+    if (colon < 0 || line.slice(0, colon).includes("\"") || !/\bAdd\b/.test(effect)) return [];
+    const combination = COUNTS.indexOf(/\bAdd (\w+) mana in any combination of colors/.exec(effect)?.[1] ?? "") + 1;
+    if (combination) return [{ mana: [], cost, combination }];
+    const any = /any (color|type)/.test(effect) ? MANA.filter((c) => c !== "C" || /any type/.test(effect)).map((c) => [c]) : [];
+    const parts = any.length ? any : effect.split(/,? or |, /).map((part) => [...part.matchAll(/\{([WUBRGC])\}/g)].map((m) => m[1] as ManaColor));
+    return parts.filter((mana) => mana.length).map((mana) => ({ mana, cost }));
+  });
 }
 export type Destination = Zone | "library-bottom";
 type Move = Extract<PlaytestAction, { type: "move" }>;
@@ -80,6 +100,10 @@ export interface TableHost {
   targeting?: string | null;
   /** Starts picking a stack object's targets, or ends picking with null. */
   target?(id: string | null): void;
+  /** Opens the stage that puts these hand cards back on the library. */
+  putBack?(ids: readonly string[]): void;
+  /** Opens the mana chooser on a permanent. */
+  addMana?(id: string): void;
 }
 
 /** `shown` is the seat whose board the table shows (0, yours): its seat menu
@@ -311,7 +335,7 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
     if (single && ability) return [
       { id: "resolve", label: "Resolve", onSelect: () => resolve(ids) },
       ...targetItems(single.id),
-      { id: "copy-ability", label: "Copy", onSelect: () => act({ type: "ability", source: single.id, ...ability }) },
+      { id: "copy-ability", label: "Copy", onSelect: () => act({ type: "ability", source: single.id, kind: ability.kind, text: ability.text }) },
       { id: "remove-ability", label: "Remove from the stack", tone: "cut", separated: true, onSelect: () => moveTo(ids, "graveyard") },
     ];
     const zones = new Set(ids.map(zoneOf));
@@ -319,6 +343,7 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
     if (onField) {
       const tapped = objs.every((o) => o.tapped);
       items.push({ id: "tap", label: tapped ? "Untap" : "Tap", hint: "T", onSelect: () => toggleTap(ids) });
+      if (single && host.addMana) items.push({ id: "mana", label: "Add mana", onSelect: () => host.addMana!(single.id) });
     }
     const kinds = new Set(ids.map(kindOf));
     const castLabel = kinds.size === 1 && kinds.has("land") ? (zone === "hand" ? "Play land" : "Put onto battlefield")
@@ -329,13 +354,16 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
       if (kinds.has("permanent") && !kinds.has("land")) items.push({ id: "cast-stack", label: "Cast onto the stack", onSelect: () => moveTo(ids, "stack", undefined, undefined, "cast") });
       if (zone === "hand" || zone === "command") items.push({ id: "put", label: "Put onto battlefield", hint: "B", onSelect: () => moveTo(ids, "battlefield") });
       if (zone === "hand") items.push({ id: "put-down", label: "Put onto battlefield face down", onSelect: () => moveTo(ids, "battlefield", undefined, undefined, undefined, true) });
+      if (zone === "hand" && host.putBack) items.push({ id: "put-back", label: "Put back on library", onSelect: () => host.putBack!(inTableOrder(ids)) });
+      if (zone === "hand") items.push({ id: "reveal", label: "Reveal", onSelect: () => act({ type: "reveal", ids: inTableOrder(ids), ...mine }) });
       if (zone === "hand") items.push({ id: "foretell", label: "Foretell",
         onSelect: () => moveTo(ids, "exile", undefined, undefined, "foretell") });
     }
     if (zone === "stack") items.push({ id: "resolve", label: kinds.size === 1 && kinds.has("spell") ? "Resolve to graveyard" : kinds.has("spell") ? "Resolve" : "Resolve to battlefield",
       onSelect: () => resolve(ids) });
     if (zone === "stack") items.push({ id: "counter", label: "Counter to graveyard", onSelect: () => moveTo(ids, "graveyard") });
-    if (single && zone === "stack") items.push(...targetItems(single.id));
+    if (single && zone === "stack") items.push(...targetItems(single.id),
+      { id: "copy-spell", label: "Copy", onSelect: () => act({ type: "copy", id: single.id }) });
     if (onField) {
       // One home for counter editing: the table's stepper panel.
       items.push({ id: "counters", label: "Counters…", opens: "counters" });
@@ -437,7 +465,7 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
       const printed = printedAbilities(faceOf(card, single.face).oracle_text);
       for (const kind of ["activated", "triggered"] as const) items.push({ id: kind, label: kind === "activated" ? "Activate" : "Trigger",
         separated: kind === "activated", items: [
-          ...printed[kind].map((text, i) => ({ id: `${kind}-${i}`, label: text.length > 60 ? `${text.slice(0, 59)}…` : text,
+          ...printed[kind].map((text, i) => ({ id: `${kind}-${i}`, label: text,
             onSelect: () => act({ type: "ability", source: single.id, kind, text }) })),
           { id: `${kind}-other`, label: printed[kind].length ? "Other…" : "Ability…", separated: printed[kind].length > 0,
             input: { placeholder: "Its text", submitLabel: "Put on stack", onSubmit: (value) => {
@@ -700,6 +728,33 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
   function setDayNight(value: DayNight) {
     later((lf) => (lf.day_night ?? "neither") === value ? null : { type: "day-night", value });
   }
+  /** A permanent's mana options: its printed productions, then every other
+   * colour, since the table records any mana. One with {T} in its cost also
+   * taps the permanent, in the same step. A combination opens `combine` with
+   * its count; `recordMana` then records the split. */
+  function manaChoices(id: string, done: () => void, combine: (total: number, cost: string) => void): PlayManaChoice[] {
+    const obj = f.objects[id];
+    if (!obj) return [];
+    const printed = obj.face_down ? [] : printedMana(faceOf(s.cards[obj.oracle_id], obj.face).oracle_text);
+    const plain = new Set(printed.flatMap((p) => p.mana.length === 1 && p.cost === "{T}" ? p.mana : []));
+    return [...printed, ...MANA.filter((c) => !plain.has(c)).map((c) => ({ mana: [c], cost: "" }))].map(({ mana, cost, combination }) => ({
+      mana, label: [cost !== "{T}" && cost, combination && `Any combination · ${combination}`].filter(Boolean).join(" · "),
+      choose: () => {
+        if (combination) { combine(combination, cost); return; }
+        const delta: Partial<Record<ManaColor, number>> = {};
+        for (const c of mana) delta[c] = (delta[c] ?? 0) + 1;
+        recordMana(id, delta, cost);
+        done();
+      },
+    }));
+  }
+  /** Records mana a permanent adds, tapping it when its cost has {T}. */
+  function recordMana(id: string, delta: Partial<Record<ManaColor, number>>, cost: string) {
+    const obj = f.objects[id];
+    if (!obj) return;
+    batch([{ type: "mana", delta, ...(obj.controller ? { seat: obj.controller } : {}) },
+      ...(cost.includes("{T}") && !obj.tapped ? [{ type: "tap" as const, ids: [id], tapped: true }] : [])]);
+  }
   /** The library panel's one-click actions. */
   function libraryActions(): LibraryAction[] {
     const empty = !own("library").length;
@@ -713,6 +768,6 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
         onSelect: () => later((lf) => ({ type: "top-revealed", value: !revealing(lf), ...mine })) },
     ];
   }
-  return { adapter, moveTo, libraryActions, cast, resolve, toggleTap, flip, faceDown, stepCounter, tokenCopy, setDayNight, attack, giveControl,
+  return { adapter, moveTo, libraryActions, manaChoices, recordMana, cast, resolve, toggleTap, flip, faceDown, stepCounter, tokenCopy, setDayNight, attack, giveControl,
     setOpponents, exists, zoneOf };
 }

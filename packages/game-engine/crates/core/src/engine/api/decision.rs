@@ -212,9 +212,6 @@ fn frame_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
         ),
         Frame::AnnounceCounterRemoval { cast } => txn.counter_removal_decision(cast)?,
         Frame::SpendMana { cast } if let Some(decision) = txn.delve_decision(cast)? => decision,
-        Frame::SpendMana { cast } if let Some(decision) = txn.tap_payment_decision(cast)? => {
-            decision
-        }
         Frame::Mana { cast } if txn.free_mana(cast)? => return Ok(None),
         Frame::Mana { cast } | Frame::SpendMana { cast } => {
             // CR 601.2g–h: the outer quote belongs to the unfinished top
@@ -263,6 +260,12 @@ fn frame_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
                 *player,
                 Reason::ManaColor {
                     source: Some(*source),
+                    amount: mana_permanents::tap_mana_amount(
+                        txn,
+                        *player,
+                        *source,
+                        Quantity::from(1),
+                    )?,
                 },
                 candidates,
                 1,

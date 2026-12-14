@@ -361,6 +361,8 @@ export type PlayGesture = 'click' | 'double';
 export interface PlayCandidate {
   /** What choosing it does, such as "Cast" or "Target"; shown on hover and spoken. */
   readonly label: string;
+  /** The word on a seat's chip, such as "Attack"; `label` stays its title. */
+  readonly short?: string;
   /** Already chosen in the answer being built. */
   readonly picked?: boolean;
   /** How many of the host's choices this handle holds, such as two triggers
@@ -442,6 +444,20 @@ export interface PlayAdapter {
    * act for: choosing an opponent's creature as a target is the viewer's own act. */
   candidate?(id: string): PlayCandidate | null;
   choose?(id: string): void;
+  /** An amount the viewer sets on this card for the host's current
+   * decision, such as damage assigned to a blocker: a stepper on it. */
+  amount?(id: string): PlayAmountStep | null;
+  stepAmount?(id: string, delta: 1 | -1): void;
+}
+
+/** One amount of a split, as its host bounds it now: the table only steps
+ * it by one where `up` or `down` allows. */
+export interface PlayAmountStep {
+  readonly value: string;
+  /** Spoken, such as "Damage to Grizzly Bears". */
+  readonly label: string;
+  readonly up: boolean;
+  readonly down: boolean;
 }
 
 export interface PlaySettings {
@@ -590,9 +606,12 @@ export function readOnlyAdapter(adapter: PlayAdapter): PlayAdapter {
     ...candidates(adapter),
   };
 }
-/** The host's candidate pair, kept whole on every read-only or guarded view. */
-function candidates(adapter: PlayAdapter): Pick<PlayAdapter, 'candidate' | 'choose'> {
-  return adapter.candidate && adapter.choose ? { candidate: adapter.candidate.bind(adapter), choose: adapter.choose.bind(adapter) } : {};
+/** The host's candidate and amount pairs, kept whole on every read-only or guarded view. */
+function candidates(adapter: PlayAdapter): Pick<PlayAdapter, 'candidate' | 'choose' | 'amount' | 'stepAmount'> {
+  return {
+    ...adapter.candidate && adapter.choose ? { candidate: adapter.candidate.bind(adapter), choose: adapter.choose.bind(adapter) } : {},
+    ...adapter.amount && adapter.stepAmount ? { amount: adapter.amount.bind(adapter), stepAmount: adapter.stepAmount.bind(adapter) } : {},
+  };
 }
 
 /** The table as this viewer may see and use it. Each card is judged by its
@@ -733,9 +752,11 @@ export type PlayStackSplit = (card: PlayCard) => string;
  * choosable on its own. Quiet and grouped offers (a land that only taps
  * for mana, a source paying a cost) split nothing: tapped and untapped copies still share a slot. Undefined when the
  * host offers nothing. */
-export function candidateSplit(adapter: Pick<PlayAdapter, 'candidate'>): PlayStackSplit | undefined {
+export function candidateSplit(adapter: Pick<PlayAdapter, 'candidate' | 'amount'>): PlayStackSplit | undefined {
   const offer = adapter.candidate?.bind(adapter);
   return offer && ((card) => {
+    // A card holding its own amount stands alone.
+    if (adapter.amount?.(card.id)) return card.id;
     const candidate = offer(card.id);
     return candidate && !candidate.quiet && !candidate.grouped ? JSON.stringify(candidate) : '';
   });

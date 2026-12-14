@@ -3,10 +3,15 @@ import type { View } from './live-play.ts';
 
 /** Ongoing effects as core states them (CR 611, 613, 614, 615). */
 export type VisibleEffect = NonNullable<View['effects']>[number];
-type Origin = VisibleEffect['origin'];
+/** CR 603.7: a delayed trigger waiting for its event; every other arm is a
+ * resolved effect with an origin and a duration. */
+type Delayed = Extract<VisibleEffect, { effect: 'delayed_trigger' }>;
+type Resolved = Exclude<VisibleEffect, Delayed>;
+/** What names an effect's source: its current handle and printed card. */
+type SourceRef = { readonly source: { readonly current: string | null }; readonly oracle_id?: string | null };
 type Target = { readonly announced: string; readonly current: string | null };
-type Duration = VisibleEffect['duration'];
-type Arm<K extends VisibleEffect['effect']> = Extract<VisibleEffect, { effect: K }>;
+type Duration = Resolved['duration'];
+type Arm<K extends Resolved['effect']> = Extract<Resolved, { effect: K }>;
 type Cond = Extract<Duration, { duration: 'as_long_as' }>['cond'];
 type Pred = NonNullable<Arm<'play_permission'>['filter']>;
 type Atom = Pred[number];
@@ -38,7 +43,7 @@ export interface EffectNames {
   /** A printed card's name by `oracle_id`, or null when it is unknown. */
   oracle(oracleId: string): string | null;
   /** An effect's source as the table shows it. */
-  source(origin: Origin): PlayEffect['source'];
+  source(origin: SourceRef): PlayEffect['source'];
   /** A handle's card on the table, for lighting. */
   card?(handle: string): string;
 }
@@ -51,6 +56,7 @@ export function liveEffects(effects: readonly VisibleEffect[], names: EffectName
 }
 
 export function liveEffect(effect: VisibleEffect, names: EffectNames): PlayEffect {
+  if (effect.effect === 'delayed_trigger') return delayedTrigger(effect, names);
   const source = names.source(effect.origin);
   const ends = effectDuration(effect, names, source.name);
   const said = effectBody(effect, names, source.name);
@@ -71,6 +77,41 @@ export function liveEffect(effect: VisibleEffect, names: EffectNames): PlayEffec
   };
 }
 
+/** CR 603.7, 603.7d-e: a delayed trigger waits for its event; it applies
+ * nothing until then. Its text is the creating line, else its event as core
+ * states it; never a guessed firing time. */
+function delayedTrigger(effect: Delayed, names: EffectNames): PlayEffect {
+  const source = names.source({ source: { current: effect.source }, oracle_id: effect.oracle_id ?? null });
+  const label = 'When it triggers';
+  return {
+    id: effect.handle,
+    text: effect.text ?? delayedEvent(effect, names),
+    source,
+    affects: null,
+    ends: 'until',
+    endsLabel: label,
+    duration: lower(label),
+    pending: true,
+    mark: effectMark(effect),
+  };
+}
+
+/** CR 603.7c: a step watch reads as cards print it ("at the beginning of
+ * the next end step"); any other event, or a step of a player the pattern
+ * doesn't pin, only by its kind. */
+function delayedEvent(effect: Delayed, names: EffectNames): string {
+  const { pattern, next_turn_only: nextTurn, this_turn: thisTurn } = effect.event;
+  if (pattern.event === 'step_begins') {
+    const anyone = pattern.active.player === 'each_player', mine = controllerOf(pattern.active, effect);
+    const whose = anyone ? (thisTurn ? 'this turn’s' : nextTurn ? 'the next turn’s' : 'the next')
+      : mine === null || thisTurn || nextTurn ? null : `${possessive(mine, names)} next`;
+    // CR 507.1, 511.1: "at the beginning of the next combat", "at end of combat".
+    if (whose && pattern.step === 'end_of_combat') return `At ${whose} end of combat`;
+    if (whose) return `At the beginning of ${whose} ${pattern.step === 'beginning_of_combat' ? 'combat' : stepName(pattern.step)}`;
+  }
+  return `Delayed trigger: ${pattern.event.replaceAll('_', ' ')}`;
+}
+
 /** The glyph and tone an effect's mark takes, from its shape alone: whether
  * it raises, lowers, locks, bans, shields, moves or permits. A shape with no
  * clear direction is a neutral change mark. */
@@ -87,6 +128,7 @@ export function effectMark(effect: VisibleEffect): PlayEffectMark {
     case 'play_permission': return mark('play', 'accent');
     case 'spell_rule': return mark('plus', 'good');
     case 'copy': return mark('shift', 'neutral');
+    case 'delayed_trigger': return mark('more', 'neutral');
     case 'player_restriction':
       if (typeof effect.action === 'object') return mark('ban', 'bad');
       return effect.action === 'gain_life' ? mark('nolife', 'bad') : effect.action === 'win_game' ? mark('close', 'bad') : mark('shield', 'good');
@@ -141,7 +183,7 @@ export function fallback(kind: string, source: string): string {
   return `${kind} from ${source}`;
 }
 
-function effectBody(effect: VisibleEffect, names: EffectNames, source: string): Said {
+function effectBody(effect: Resolved, names: EffectNames, source: string): Said {
   const one = (target: Target) => target.current ? { cards: [target.current], affects: names.object(target.current) } : { affects: null };
   switch (effect.effect) {
     case 'regeneration_shield':
@@ -230,7 +272,7 @@ function effectBody(effect: VisibleEffect, names: EffectNames, source: string): 
   }
 }
 
-function effectDuration(effect: VisibleEffect, names: EffectNames, source: string): { ends: PlayEffectEnds; label: string; inline: string } {
+function effectDuration(effect: Resolved, names: EffectNames, source: string): { ends: PlayEffectEnds; label: string; inline: string } {
   const at = (ends: PlayEffectEnds, label: string) => ({ ends, label, inline: label === 'Ongoing' ? 'ongoing' : lower(label) });
   const d: Duration = effect.duration;
   switch (d.duration) {
@@ -265,20 +307,24 @@ function effectDuration(effect: VisibleEffect, names: EffectNames, source: strin
   }
 }
 
-/** The step a bound names: upkeep and end step as cards print them, any
- * other step in plain words. */
+/** A step or phase as cards print it (CR 500.1). */
 function stepName(step: Extract<Duration, { duration: 'until_step_of' }>['step']): string {
   switch (step) {
     case 'upkeep': return 'upkeep';
+    case 'draw': return 'draw step';
     case 'end': return 'end step';
-    default: return step.replaceAll('_', ' ');
+    case 'beginning_of_combat': return 'beginning of combat';
+    case 'end_of_combat': return 'end of combat';
+    case 'precombat_main': return 'precombat main phase';
+    case 'postcombat_main': return 'postcombat main phase';
+    case 'second_main': return 'second main phase';
   }
 }
 
 /** The one announced target an effect applies to, which a duration's
  * `target` reference may name. A continuous effect's objects are its
  * affected set, not necessarily what was announced, so it names none. */
-function recipientOf(effect: VisibleEffect): Target | null {
+function recipientOf(effect: Resolved): Target | null {
   switch (effect.effect) {
     case 'regeneration_shield': case 'activation_prohibition': case 'untap_skip': case 'copy': return effect.target;
     case 'move_replacement': case 'combat_prohibition': return effect.affects.scope === 'target' ? effect.affects.target : null;

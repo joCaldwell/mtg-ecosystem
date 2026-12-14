@@ -86,7 +86,11 @@ export interface TableObject {
   entered?: { turn: number; seat: number };
   /** An ability the player put on the stack, with its source's card and
    * face: only ever on the stack, and gone once it leaves (CR 113.7, 405.1). */
-  ability?: { kind: "activated" | "triggered"; text: string };
+  /** `copy`: put on the stack as a copy of another ability (CR 707.10). */
+  ability?: { kind: "activated" | "triggered"; text: string; copy?: true };
+  /** A copy of a spell put on the stack (CR 707.10): a token, so it is gone
+   * once it leaves the stack, or becomes a token permanent (CR 111.1). */
+  copy?: true;
   /** The attackers this permanent is marked blocking (CR 509.1a); absent
    * unless it blocks. Gone once it or every attacker leaves combat. */
   blocking?: string[];
@@ -280,7 +284,7 @@ const SHARED_ZONES: ReadonlySet<Zone> = new Set(["battlefield", "stack"]);
 export const LOG_KINDS = [
   "draw", "mill", "reveal", "look", "land", "cast", "resolve", "move", "token", "shuffle", "face-down", "face-up", "foretell", "phase-out", "phase-in",
   "counter", "proliferate", "player-counter", "life", "designation", "day-night", "top-revealed", "mulligan", "keep",
-  "opponents", "attack", "commander-damage", "control", "defeat", "deck", "effect", "ability", "roll",
+  "opponents", "attack", "commander-damage", "control", "defeat", "deck", "effect", "ability", "copy", "roll",
   "block", "damage", "ring-bearer", "target",
 ] as const;
 export type PlaytestLogKind = (typeof LOG_KINDS)[number];
@@ -458,13 +462,15 @@ const tokenAction = z
   );
 /** Control of battlefield permanents passes to a player (CR 108.4). */
 const controlAction = z.object({ type: z.literal("control"), ids, seat });
+// Steps a seat's floating mana per colour, never below zero.
+const manaAction = z.object({ type: z.literal("mana"), delta: z.partialRecord(z.enum(MANA_COLORS), integer), seat: seat.optional() });
 /** Several table edits as one undo step, such as a hotkey over a mixed
  * selection, or a double-click over cards that go to different zones. */
 const batchAction = z.object({
   type: z.literal("batch"),
   actions: z
     // A card put onto another player's board is a move, then control.
-    .array(z.discriminatedUnion("type", [tapAction, counterAction, editAction, attachAction, tokenAction, moveObject, controlAction]))
+    .array(z.discriminatedUnion("type", [tapAction, counterAction, editAction, attachAction, tokenAction, moveObject, controlAction, manaAction]))
     .min(1)
     .max(1000)
     .refine((a) => a.every((x) => x.type !== "token" || !!x.copy_id), "A batch copies objects; it cannot add cards")
@@ -481,7 +487,8 @@ export const actionSchema = z.discriminatedUnion("type", [
   // CR 701.17a: mill N puts the top N cards into the graveyard.
   z.object({ type: z.literal("mill"), count: z.number().int().min(1).max(1000), seat: seat.optional() }),
   // CR 701.20a: reveal shows the top card without moving it.
-  z.object({ type: z.literal("reveal"), seat: seat.optional() }),
+  // `ids`: cards revealed from the hand; without them, the library's top.
+  z.object({ type: z.literal("reveal"), seat: seat.optional(), ids: ids.optional() }),
   z.object({ type: z.literal("top-revealed"), value: z.boolean(), seat: seat.optional() }),
   arrangeAction,
   faceDownAction,
@@ -532,8 +539,7 @@ export const actionSchema = z.discriminatedUnion("type", [
     seats: z.array(z.number().int().min(1).max(MAX_OPPONENTS)).max(MAX_OPPONENTS).refine((a) => new Set(a).size === a.length, "Choose each player once").optional(),
   }),
   z.object({ type: z.literal("player-counter"), name: z.enum(PLAYER_COUNTERS), delta: integer, seat: seat.optional() }),
-  // Steps a seat's floating mana per colour, never below zero.
-  z.object({ type: z.literal("mana"), delta: z.partialRecord(z.enum(MANA_COLORS), integer), seat: seat.optional() }),
+  manaAction,
   z.object({ type: z.literal("toggle-keyword"), name: playerKeyword, seat }),
   z.object({ type: z.literal("ring-bearer"), seat, id: z.string().min(1).nullable() }),
   z.object({ type: z.literal("temptations"), seat, delta: integer }),
@@ -565,6 +571,8 @@ export const actionSchema = z.discriminatedUnion("type", [
   }),
   z.object({ type: z.literal("effect-remove"), ids }),
   z.object({ type: z.literal("ability"), source: z.string().min(1), kind: z.enum(["activated", "triggered"]), text: z.string().trim().min(1).max(500) }),
+  /** A copy of a spell on the stack, with its targets (CR 707.10). */
+  z.object({ type: z.literal("copy"), id: z.string().min(1) }),
   z.object({ type: z.literal("effect-clear") }),
   z.object({ type: z.literal("targets"), id: z.string().min(1), targets: z.array(stackTarget).max(100) }),
   batchAction,
@@ -1158,6 +1166,13 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       break;
     }
     case "reveal": {
+      if (action.ids) {
+        const hand = owned(f, "hand", seat);
+        if (action.ids.some((id) => !hand.includes(id))) throw new ServiceError("Reveal cards from your hand");
+        log.push({ kind: "reveal", cards: named(action.ids), count: action.ids.length, from: "hand", ...mine });
+        f.revealed = null;
+        break;
+      }
       const top = library()[0];
       if (!top) throw new ServiceError("The library is empty");
       log.push({ kind: "reveal", cards: named([top]), count: 1, from: "library", ...mine });
@@ -1640,10 +1655,23 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       const source = object(f, action.source), from = zoneOf(f, source.id);
       if (from === "library" || (source.face_down && !source.ability)) throw new ServiceError("Choose a face-up card outside the library");
       const obj: TableObject = { ...makeObject(session.cards[source.oracle_id]!), oracle_id: source.oracle_id, face: source.face,
-        owner: source.controller, controller: source.controller, ability: { kind: action.kind, text: action.text } };
+        owner: source.controller, controller: source.controller, ability: { kind: action.kind, text: action.text, ...(source.ability ? { copy: true as const } : {}) } };
       f.objects[obj.id] = obj;
       f.zones.stack.push(obj.id);
       log.push({ kind: "ability", cards: [obj.oracle_id], count: 1, name: action.kind, on: true, ...(source.ability ? { from: "stack" as const } : {}), ...(obj.controller ? { seat: obj.controller } : {}) });
+      break;
+    }
+    case "copy": {
+      // Any spell on the stack is copied; the player records what the copy
+      // then does (new targets, its resolution) by hand.
+      const source = object(f, action.id);
+      if (zoneOf(f, source.id) !== "stack" || source.ability) throw new ServiceError("Copy a spell on the stack");
+      const obj: TableObject = { ...makeObject(session.cards[source.oracle_id]!), oracle_id: source.oracle_id, face: source.face,
+        owner: source.controller, controller: source.controller, token: true, copy: true,
+        ...(source.targets ? { targets: structuredClone(source.targets) } : {}) };
+      f.objects[obj.id] = obj;
+      f.zones.stack.push(obj.id);
+      log.push({ kind: "copy", cards: [obj.oracle_id], count: 1, ...(obj.controller ? { seat: obj.controller } : {}) });
       break;
     }
     case "targets": {
@@ -1756,7 +1784,8 @@ const objectSchema = z.object({
   face_down: z.boolean(),
   foretold: z.object({ turn: z.number().int().min(0), seat: z.number().int().min(0) }).optional(),
   phased_out: z.literal(true).optional(),
-  ability: z.object({ kind: z.enum(["activated", "triggered"]), text: z.string().min(1).max(500) }).optional(),
+  ability: z.object({ kind: z.enum(["activated", "triggered"]), text: z.string().min(1).max(500), copy: z.literal(true).optional() }).optional(),
+  copy: z.literal(true).optional(),
   entered: z.object({ turn: z.number().int().min(0), seat: z.number().int().min(0).max(MAX_OPPONENTS) }).optional(),
   blocking: z.array(z.string()).min(1).max(1000).optional(),
   damage: z.number().int().min(1).max(COUNTER_LIMIT).optional(),

@@ -2,7 +2,7 @@
 //! Descriptions grant no legality, numeric bound, payment plan or rules permission.
 use super::*;
 mod wording;
-pub use wording::requirement_reason;
+pub use wording::{PickRoute, requirement_reason};
 
 impl RulesTxn {
     /// A replacement effect's source object, when this viewer can see it.
@@ -468,8 +468,9 @@ fn identified_candidate_object(txn: &RulesTxn, viewer: PlayerId, id: ObjectId) -
         .then_some(object)
 }
 
+/// The one name core text gives a player: the seat it sits in.
 fn player_name(player: PlayerId) -> String {
-    format!("Player {}", player.0 + 1)
+    format!("Seat {}", player.0 + 1)
 }
 
 fn source_text(source: &Option<DecisionSource>, fallback: &str) -> String {
@@ -558,7 +559,8 @@ fn effect_candidate_source(
         }
         EffectKey::IntrinsicProtectionFromEverything { .. }
         | EffectKey::IntrinsicProtectionFromColor { .. }
-        | EffectKey::ShieldCounter { .. } => return None,
+        | EffectKey::ShieldCounter { .. }
+        | EffectKey::Delayed { .. } => return None,
     };
     identified_candidate_object(txn, viewer, object)?;
     Some(DecisionSource {
@@ -809,6 +811,7 @@ fn candidate_label(
     };
     let mut source = None;
     let mut hit = None;
+    let mut mana = None;
     let text = match candidate {
         Candidate::CostTerm { order } => txn
             .payment_order_label(order)
@@ -881,12 +884,26 @@ fn candidate_label(
                         )
                     }
                 });
-                id.zip(key)
-                    .and_then(|(id, key)| txn.object_activated(id, key).ok())
-                    .map_or_else(
-                        || "Activate ability".into(),
-                        |ability| wording::activation(ability, source.as_ref()),
-                    )
+                let ability = id
+                    .zip(key)
+                    .and_then(|(id, key)| Some((id, txn.object_activated(id, key).ok()?)));
+                match ability {
+                    None => "Activate ability".into(),
+                    // CR 207.2c, 602.2b: an ability that works from hand or
+                    // graveyard shows its ability word and the mana it would
+                    // cost now.
+                    Some((id, ability)) => match &ability.name {
+                        Some(name) => {
+                            mana = txn
+                                .activation_quote(id, viewer, ability)
+                                .ok()
+                                .flatten()
+                                .filter(|quote| !mana_symbols(quote).is_empty());
+                            name.clone()
+                        }
+                        None => wording::activation(ability, source.as_ref()),
+                    },
+                }
             }
             // CR 708.5: the controller may look at the card it casts or
             // turns face up; the label shows only its own viewer.
@@ -1112,6 +1129,7 @@ fn candidate_label(
         text,
         source,
         hit,
+        mana,
         ..CandidateLabel::default()
     }
 }
@@ -1196,6 +1214,7 @@ fn provenance(
             }
             let Reason::ManaColor {
                 source: Some(source),
+                ..
             } = decision.reason
             else {
                 return None;
@@ -1302,7 +1321,8 @@ fn effect_decision_context(
         EffectKey::IntrinsicProtectionFromEverything { .. }
         | EffectKey::IntrinsicProtectionFromColor { .. }
         | EffectKey::ShieldCounter { .. }
-        | EffectKey::StaticAbility { .. } => return None,
+        | EffectKey::StaticAbility { .. }
+        | EffectKey::Delayed { .. } => return None,
         EffectKey::Resolved { id } => {
             let effect = txn.state.rules.effects.iter().find(|e| e.id == *id)?;
             (
