@@ -184,171 +184,192 @@ fn advance(txn: &mut RulesTxn, mut task: Task, node: &Node) -> Result<(), String
 
 impl RulesTxn {
     /// CR 101.4: the members still in the game, in APNAP order.
-    pub(super) fn begin_each_choice(&mut self, mut task: Task, node: &Node) -> Result<(), String> {
-        let each = each_node(node)?;
-        let decider = match each.decider {
-            Some(decider) => match self.chooser(&task, decider)? {
-                Some(player) => Some(player),
-                None => return self.return_kernel(task.resume),
-            },
-            None => None,
-        };
-        let named = self.control_players(&task, each.players)?;
-        let remaining = self
-            .apnap_seats()
-            .filter(|seat| named.contains(seat) && self.is_live(*seat))
-            .collect();
-        task.stage = Stage::Ask(AskKind::Each {
-            decider,
-            remaining,
-            slot: 0,
-            picks: Vec::new(),
-        });
-        advance(self, task, node)
+    #[inline]
+    pub(super) fn begin_each_choice(&mut self, task: Task, node: &Node) -> Result<(), String> {
+        begin_each_choice(self, task, node)
     }
 
-    pub(super) fn answer_each_choice(&mut self, mut task: Task, node: &Node) -> Result<(), String> {
-        let input = self.rules_mut().pending.take();
-        let Stage::Ask(AskKind::Each {
-            decider,
-            ref remaining,
-            slot: at,
-            ..
-        }) = task.stage
-        else {
-            return Err("missing choice for each player".into());
-        };
-        if decider.is_some_and(|player| !self.is_live(player)) {
-            return self.return_kernel(task.resume);
-        }
-        let member = *remaining.first().ok_or("missing member")?;
-        if self.is_live(member) {
-            let open = slot(
-                self,
-                &task,
-                &each_node(node)?,
-                member,
-                at,
-                decider.unwrap_or(member),
-            )?;
-            if !open.candidates.is_empty() {
-                let objects = input.ok_or("missing choice for each player")?.objects()?;
-                if !(open.minimum..=open.maximum).contains(&objects.len())
-                    || objects.iter().collect::<BTreeSet<_>>().len() != objects.len()
-                    || objects.iter().any(|o| !open.candidates.contains(o))
-                {
-                    return Err("invalid choice for each player".into());
-                }
-                progress(&mut task)?
-                    .2
-                    .extend(objects.into_iter().map(|o| (member, o)));
-            }
-        }
-        *progress(&mut task)?.1 += 1;
-        advance(self, task, node)
+    #[inline]
+    pub(super) fn answer_each_choice(&mut self, task: Task, node: &Node) -> Result<(), String> {
+        answer_each_choice(self, task, node)
     }
 
     /// CR 101.4b: the asked player sees every earlier choice.
+    #[inline]
     pub(super) fn each_request(
         &self,
         task: &Task,
         player: PlayerId,
     ) -> Result<Option<Decision<Rules>>, String> {
-        let Stage::Ask(AskKind::Each {
-            remaining,
-            slot: at,
-            picks,
-            ..
-        }) = &task.stage
-        else {
-            return Err("missing choice for each player".into());
-        };
-        let member = *remaining.first().ok_or("missing member")?;
-        let open = slot(
-            self,
-            task,
-            &each_node(self.node_at(task)?.0)?,
-            member,
-            *at,
-            player,
-        )?;
-        if open.candidates.is_empty() {
-            return Ok(None);
-        }
-        let bound = |n| u32::try_from(n).map_err(|_| "too many public candidates");
-        Ok(Some(
-            self.pick(
-                player,
-                Reason::ChooseForEach {
-                    member,
-                    slot: open.kind,
-                    previous: picks.clone(),
-                },
-                open.candidates
-                    .into_iter()
-                    .map(|object| Candidate::Object { object })
-                    .collect(),
-                bound(open.minimum)?,
-                bound(open.maximum)?,
-            ),
-        ))
+        each_request(self, task, player)
     }
 
     /// The saved progress names the node's decider, its members left in
     /// APNAP order, a slot of the node, and picks only by earlier members
     /// or by the current member for earlier slots.
+    #[inline]
     pub(super) fn validate_each_stage(&self, task: &Task, node: &Node) -> Result<(), String> {
-        let each = each_node(node)?;
-        let Stage::Ask(AskKind::Each {
-            decider,
-            remaining,
-            slot: at,
-            picks,
-        }) = &task.stage
-        else {
-            return Err("missing choice for each player".into());
-        };
-        let named = match each.decider {
-            Some(expression) => Some(self.control_players(task, expression)?),
-            None => None,
-        };
-        if named != decider.map(|player| vec![player]) || *at >= slot_count(each.domain)? {
-            return Err("invalid choice-for-each progress".into());
-        }
-        // CR 800.4a: a member who has left since the choice began keeps
-        // its seat in the saved order; the denoted players are only the live ones.
-        let members = self.control_players(task, each.players)?;
-        let order: Vec<_> = self.apnap_seats().collect();
-        let position = |player: &PlayerId| {
-            (members.contains(player) || !self.is_live(*player))
-                .then(|| order.iter().position(|seat| seat == player))
-                .flatten()
-        };
-        let mut seats = remaining.iter().map(position);
-        let mut last = None;
-        for seat in seats.by_ref() {
-            match seat {
-                Some(seat) if last.is_none_or(|last| seat > last) => last = Some(seat),
-                _ => return Err("invalid choice-for-each progress".into()),
-            }
-        }
-        let current = remaining
-            .first()
-            .and_then(position)
-            .ok_or("invalid choice-for-each progress")?;
-        let mut earlier = None;
-        for (player, _) in picks {
-            match position(player) {
-                Some(seat)
-                    if seat <= current
-                        && (seat < current || *at > 0)
-                        && earlier.is_none_or(|earlier| seat >= earlier) =>
-                {
-                    earlier = Some(seat)
-                }
-                _ => return Err("invalid choice-for-each progress".into()),
-            }
-        }
-        Ok(())
+        validate_each_stage(self, task, node)
     }
+}
+
+fn begin_each_choice(txn: &mut RulesTxn, mut task: Task, node: &Node) -> Result<(), String> {
+    let each = each_node(node)?;
+    let decider = match each.decider {
+        Some(decider) => match txn.chooser(&task, decider)? {
+            Some(player) => Some(player),
+            None => return txn.return_kernel(task.resume),
+        },
+        None => None,
+    };
+    let named = txn.control_players(&task, each.players)?;
+    let remaining = txn
+        .apnap_seats()
+        .filter(|seat| named.contains(seat) && txn.is_live(*seat))
+        .collect();
+    task.stage = Stage::Ask(AskKind::Each {
+        decider,
+        remaining,
+        slot: 0,
+        picks: Vec::new(),
+    });
+    advance(txn, task, node)
+}
+fn answer_each_choice(txn: &mut RulesTxn, mut task: Task, node: &Node) -> Result<(), String> {
+    let input = txn.rules_mut().pending.take();
+    let Stage::Ask(AskKind::Each {
+        decider,
+        ref remaining,
+        slot: at,
+        ..
+    }) = task.stage
+    else {
+        return Err("missing choice for each player".into());
+    };
+    if decider.is_some_and(|player| !txn.is_live(player)) {
+        return txn.return_kernel(task.resume);
+    }
+    let member = *remaining.first().ok_or("missing member")?;
+    if txn.is_live(member) {
+        let open = slot(
+            txn,
+            &task,
+            &each_node(node)?,
+            member,
+            at,
+            decider.unwrap_or(member),
+        )?;
+        if !open.candidates.is_empty() {
+            let objects = input.ok_or("missing choice for each player")?.objects()?;
+            if !(open.minimum..=open.maximum).contains(&objects.len())
+                || objects.iter().collect::<BTreeSet<_>>().len() != objects.len()
+                || objects.iter().any(|o| !open.candidates.contains(o))
+            {
+                return Err("invalid choice for each player".into());
+            }
+            progress(&mut task)?
+                .2
+                .extend(objects.into_iter().map(|o| (member, o)));
+        }
+    }
+    *progress(&mut task)?.1 += 1;
+    advance(txn, task, node)
+}
+fn each_request(
+    txn: &RulesTxn,
+    task: &Task,
+    player: PlayerId,
+) -> Result<Option<Decision<Rules>>, String> {
+    let Stage::Ask(AskKind::Each {
+        remaining,
+        slot: at,
+        picks,
+        ..
+    }) = &task.stage
+    else {
+        return Err("missing choice for each player".into());
+    };
+    let member = *remaining.first().ok_or("missing member")?;
+    let open = slot(
+        txn,
+        task,
+        &each_node(txn.node_at(task)?.0)?,
+        member,
+        *at,
+        player,
+    )?;
+    if open.candidates.is_empty() {
+        return Ok(None);
+    }
+    let bound = |n| u32::try_from(n).map_err(|_| "too many public candidates");
+    Ok(Some(
+        txn.pick(
+            player,
+            Reason::ChooseForEach {
+                member,
+                slot: open.kind,
+                previous: picks.clone(),
+            },
+            open.candidates
+                .into_iter()
+                .map(|object| Candidate::Object { object })
+                .collect(),
+            bound(open.minimum)?,
+            bound(open.maximum)?,
+        ),
+    ))
+}
+fn validate_each_stage(txn: &RulesTxn, task: &Task, node: &Node) -> Result<(), String> {
+    let each = each_node(node)?;
+    let Stage::Ask(AskKind::Each {
+        decider,
+        remaining,
+        slot: at,
+        picks,
+    }) = &task.stage
+    else {
+        return Err("missing choice for each player".into());
+    };
+    let named = match each.decider {
+        Some(expression) => Some(txn.control_players(task, expression)?),
+        None => None,
+    };
+    if named != decider.map(|player| vec![player]) || *at >= slot_count(each.domain)? {
+        return Err("invalid choice-for-each progress".into());
+    }
+    // CR 800.4a: a member who has left since the choice began keeps
+    // its seat in the saved order; the denoted players are only the live ones.
+    let members = txn.control_players(task, each.players)?;
+    let order: Vec<_> = txn.apnap_seats().collect();
+    let position = |player: &PlayerId| {
+        (members.contains(player) || !txn.is_live(*player))
+            .then(|| order.iter().position(|seat| seat == player))
+            .flatten()
+    };
+    let mut seats = remaining.iter().map(position);
+    let mut last = None;
+    for seat in seats.by_ref() {
+        match seat {
+            Some(seat) if last.is_none_or(|last| seat > last) => last = Some(seat),
+            _ => return Err("invalid choice-for-each progress".into()),
+        }
+    }
+    let current = remaining
+        .first()
+        .and_then(position)
+        .ok_or("invalid choice-for-each progress")?;
+    let mut earlier = None;
+    for (player, _) in picks {
+        match position(player) {
+            Some(seat)
+                if seat <= current
+                    && (seat < current || *at > 0)
+                    && earlier.is_none_or(|earlier| seat >= earlier) =>
+            {
+                earlier = Some(seat)
+            }
+            _ => return Err("invalid choice-for-each progress".into()),
+        }
+    }
+    Ok(())
 }
