@@ -43,7 +43,8 @@ Forge prompts/yields/dev mode, MTGO multiplayer layout.
   compact cells, the chips become cells (total, name and menu; stacked when narrow),
   which wrap only when a row can't hold them. Below 80rem (1280 px) the stack peeks
   from a fixed slot closing the band's first row (count and top object) and opens over
-  the table only when pressed, never by itself; from 80rem it opens in the drawer
+  the table when pressed, or by itself while triggers are ordered or every candidate
+  of a choice is a stack object (closing once picked unless pressed open); from 80rem it opens in the drawer
   beside the board. Rail holds command zone (commander + tax badge) and library/graveyard/exile
   piles of the shown board (live totals are engine-owned, read-only; a click opens
   a public pile in the Gallery). Creatures attacking you show as a front row on your

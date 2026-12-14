@@ -19750,10 +19750,6 @@
                   }
                 ]
               },
-              "greatest_power": {
-                "description": "CR 608.2h: only the highest-power members of each chooser's\ncontrolled set are eligible, including every tied member.",
-                "type": "boolean"
-              },
               "player": {
                 "$ref": "#/definitions/PlayerExpr"
               },
@@ -42871,10 +42867,6 @@
                   }
                 ]
               },
-              "greatest_power": {
-                "description": "CR 608.2h: only the highest-power members of each chooser's\ncontrolled set are eligible, including every tied member.",
-                "type": "boolean"
-              },
               "player": {
                 "$ref": "#/definitions/PlayerExpr"
               },
@@ -64103,10 +64095,6 @@
                     "type": "null"
                   }
                 ]
-              },
-              "greatest_power": {
-                "description": "CR 608.2h: only the highest-power members of each chooser's\ncontrolled set are eligible, including every tied member.",
-                "type": "boolean"
               },
               "player": {
                 "$ref": "#/definitions/PlayerExpr"

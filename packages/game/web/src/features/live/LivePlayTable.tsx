@@ -455,6 +455,11 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       setFocus((focus) => (focus === opened.board ? null : focus));
     }
   }, [identity, pickBoard, splitBoard, current, request?.player, view.viewer]);
+  // A pick whose every candidate is an object on the stack, open until a
+  // single pick is made: a narrow table opens its stack list for it (PlayAdapter.stackChoice).
+  const stackCards = new Set(model.stack?.cards.map((card) => card.id));
+  const stackOffers = current && pick && asked?.reason.reason !== 'priority' ? pick.options.filter((option) => option.index !== pick.pass) : [];
+  const stackChoice = stackOffers.length > 0 && stackOffers.every((option) => option.handle && stackCards.has(option.handle)) && (!pick?.single || state.picks.every((slot) => !slot?.length));
   // A pick with nothing to choose has one answer, none: the client gives it
   // once and shows no step. Core still asks every seat about opening-hand
   // actions (CR 103.6) so no seat learns who holds one.
@@ -913,6 +918,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const tileCopies = useRef<ReadonlyMap<string, readonly string[]>>(new Map());
   const adapter = useMemo((): PlayAdapter => ({
     canAct: (seat) => seat === own,
+    stackChoice,
     // Live cards move only by core's answers: no manual edit.
     activate: () => true,
     menu: ({ id, ids, group }) => {
@@ -1044,10 +1050,16 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       const here = offered(id);
       // Several candidates on one card (two costs of one spell, two
       // triggers of one object) each stay selectable by index from the bar.
-      if (new Set(here.map((option) => option.index)).size > 1) { draftStep({ focus: id }); return; }
+      // In an open panel of the viewer's own zone they open in the card's
+      // menu, at the card, and the panel's bar stays.
+      if (new Set(here.map((option) => option.index)).size > 1) {
+        if (browse && model.piles.some((pile) => pile.id === browse.pile) && pileCards.get(browse.pile)?.some((card) => card.id === id)) return 'menu';
+        draftStep({ focus: id });
+        return;
+      }
       take(here);
     },
-  }), [own, current, pick, pairing, declaring, asked, state, draft, binding, sources, running, advised, payment, edited, follow, view, canYield, rules, onRulesChange, handIds.join(' '), pileCards, formDraft]);
+  }), [own, current, pick, pairing, declaring, asked, state, draft, binding, sources, running, advised, payment, edited, follow, view, canYield, rules, onRulesChange, handIds.join(' '), pileCards, browse, model.piles, formDraft, stackChoice]);
 
   const media = (option: Option | TableOption) => option.color
     ? <PlayManaSymbol symbol={option.color} /> : thumb(option.object, option.oracle);
@@ -1210,7 +1222,6 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     // any board and seats are picked in place; another seat's board shows
     // from its chip's count.
     const listed = promptTableOptions(pick, (handle) => reachable.has(handle))
-      .filter((option, i, all) => !option.handle || all.findIndex((other) => other.handle === option.handle) === i)
       .filter((option) => option.index !== pick.pass && !(galleryOn && option.handle && galleryIds.includes(option.handle)));
     // Several targets: a button per slot, named by its spec; the active one
     // takes the next click on a card, and a click on a slot makes it active.
@@ -1237,11 +1248,19 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     const needle = findable && found.key === requestKey ? found.text.trim().toLocaleLowerCase() : '';
     const matching = needle ? visible.filter((option) => option.label.toLocaleLowerCase().includes(needle)) : visible;
     const passOption = pick.pass !== null && !barPass ? pick.options.find((option) => option.index === pick.pass) : undefined;
-    const asButtons = (list: readonly TableOption[]): RowOption[] => list.map<RowOption>((option) => {
+    // Choices on more than one card each name their card, after a "Cast".
+    const cardsListed = new Set(matching.flatMap((option) => option.handle ? [option.handle] : [])).size > 1;
+    const named = (option: TableOption): TableOption => {
+      const said = explanation.candidates?.[option.index]?.text, card = option.handle ? cardAt(option.handle)?.face.name : undefined;
+      if (!cardsListed || !said || !card || said.includes(card) || !option.label.startsWith(said)) return option;
+      const words = said.startsWith('Cast ') ? `Cast ${card} ${said.slice(5)}` : `${said} ${card}`;
+      return { ...option, label: words + option.label.slice(said.length) };
+    };
+    const asButtons = (list: readonly TableOption[]): RowOption[] => list.map(named).map<RowOption>((option) => {
       const set = group(option);
       if (set) return { id: `group:${set.first}`, label: `${explanation.candidates![set.first]!.text} ×${set.count}`,
         media: media(option), members: groups.get(set.first)!.map(button) };
-      const same = option.handle ? offered(option.handle) : [option];
+      const same = option.handle ? offered(option.handle).filter((other) => other.index === option.index) : [option];
       return same.length > 1 ? { ...button(option), id: option.handle!, pressed: same.some(picked), disabled: !current || short.includes(option.index) || !takes(same), onSelect: () => take(same) } : button(option);
     });
     // Modes (CR 700.2) and additional costs (CR 601.2b): a row per printed
