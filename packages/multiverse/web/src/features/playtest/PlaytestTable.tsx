@@ -87,11 +87,11 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   const focusSeat = focus === null ? 0 : seatOf(focus) ?? 0;
   const side = focusSeat > 0 && playsDeck(v, focusSeat) ? focusSeat : 0;
   const mine = side ? { seat: side } : {};
-  // Another seat's pile shows only while its board does.
+  // A pile's panel shows only while its seat's board does.
   const cut = opened?.indexOf(":") ?? -1;
   const viewZone = (cut < 0 ? opened : opened!.slice(0, cut)) as Zone | null;
   const viewSeat = cut < 0 ? side : seatOf(opened!.slice(cut + 1));
-  const viewer = opened && viewSeat !== null && (cut < 0 || focus === seatId(viewSeat)) ? opened : null;
+  const viewer = opened && viewSeat !== null && (cut < 0 ? focusSeat === side : focus === seatId(viewSeat)) ? opened : null;
   const opening = openingOf(v, side) ?? f.opening;
   // The look's placements so far: they outlive the strip while another panel,
   // such as a count prompt, takes its place, and go with the look.

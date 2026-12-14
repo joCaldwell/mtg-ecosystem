@@ -789,7 +789,7 @@ export function bandSeats(model: PlayTableModel, shown: string | undefined, open
   if (opening) return [player];
   const others = opponents.map((seat): BandSeat => seat.id === viewer
     // The viewer's chip returns to the side's board, so it counts none of its own.
-    ? { seat: { ...withoutBoard(seat), cards: [] }, self: true, player: false, shown: seat.id === shown, handle: seat.id }
+    ? { seat: { ...withoutBoard(seat), cards: [], piles: [] }, self: true, player: false, shown: seat.id === shown, handle: seat.id }
     : { seat, self: false, player: false, shown: seat.id === shown, handle: seat.id });
   const all = own ? [player, ...others] : [...others, player], order = model.seatOrder;
   if (!order) return all;

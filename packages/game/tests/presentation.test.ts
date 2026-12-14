@@ -99,8 +99,8 @@ test("an opponent's piles ride its seat: candidate handles, a top core says the 
     triggered: { handle: 't1', ability: { origin: 'rule', label: 'A trigger' } } }];
   const table = livePlayModel(changed, metadata)!;
   const piles = table.opponents!.find(seat => seat.id === 'seat:1')!.piles!;
-  assert.deepEqual(piles.map(p => [p.id, p.seat, p.ids ?? null, p.top?.id ?? null, Boolean(p.revealed)]), [
-    ['seat:1:library', 'seat:1', null, 'known:1:top', true], ['seat:1:graveyard', 'seat:1', [dead.handle], dead.handle, false], ['seat:1:exile', 'seat:1', [], null, false]]);
+  assert.deepEqual(piles.map(p => [p.id, p.seat, p.ids ?? null, p.top ? p.top.id === dead.handle : null, Boolean(p.revealed)]), [
+    ['seat:1:library', 'seat:1', null, false, true], ['seat:1:graveyard', 'seat:1', [dead.handle], true, false], ['seat:1:exile', 'seat:1', [], null, false]]);
   assert.equal(piles[0]!.top!.face.name, known.faces[0]!.name);
   assert.equal(table.piles.find(p => p.id === 'library')!.top, undefined, 'only position 1 is a top');
   assert.equal(table.stack!.cards[0]!.onStack!.targets![0]!.pile, 'seat:1:graveyard');

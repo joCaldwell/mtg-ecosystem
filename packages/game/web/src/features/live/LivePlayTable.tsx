@@ -806,6 +806,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   // A whole stack dropped on a seat asks how many of it attack.
   const [splitting, setSplitting] = useState<{ ids: readonly string[]; seat: string; identity: string } | null>(null);
   const [viewing, setViewing] = useState<string | null>(null);
+  // An opened pile belongs to the board it was opened on.
+  useEffect(() => setViewing(null), [focus]);
   // The decision whose card grid the player closed, and the row's find text.
   const [gridShut, setGridShut] = useState<string | null>(null);
   const [found, setFound] = useState({ key: '', text: '' });
