@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type CSSProperties, type HTMLAttributes, type ReactNode, type RefObject } from 'react';
+import { useLayoutEffect, useRef, type HTMLAttributes, type ReactNode, type RefObject } from 'react';
 import styles from './FloatPanel.module.css';
 
 /** A viewport box a panel opens beside: a card, a pile, or a pointer (zero size). */
@@ -48,7 +48,6 @@ export function FloatPanel({ panelRef, source, prefer, popover = 'manual', title
 } & Omit<HTMLAttributes<HTMLDivElement>, 'title' | 'popover' | 'children'>) {
   const own = useRef<HTMLDivElement>(null);
   const root = panelRef ?? own;
-  const [position, setPosition] = useState<{ left: number; top: number } | null>(null);
   const read = useRef(source);
   read.current = source;
   useLayoutEffect(() => {
@@ -59,16 +58,18 @@ export function FloatPanel({ panelRef, source, prefer, popover = 'manual', title
     const place = () => {
       const { width, height } = element.getBoundingClientRect();
       const next = placeFloat(read.current(), { width, height }, { width: view?.innerWidth ?? width, height: view?.innerHeight ?? height }, prefer);
-      setPosition((prev) => prev && prev.left === next.left && prev.top === next.top ? prev : next);
+      // Written before paint and before the caller's own layout effects run,
+      // so the panel is in place (and focusable) when they move focus into it.
+      element.style.left = `${next.left}px`;
+      element.style.top = `${next.top}px`;
     };
     place();
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(place);
     observer?.observe(element);
     return () => observer?.disconnect();
   }, [layoutKey, prefer]); // eslint-disable-line react-hooks/exhaustive-deps
-  const placed: CSSProperties = position ?? { left: 0, top: 0, visibility: 'hidden' };
   return <div ref={root} popover={popover} data-play-popup="" className={`${styles.panel} ${className ?? ''}`}
-    style={{ ...style, ...placed }} {...rest}>
+    style={style} {...rest}>
     {title != null && <div className={styles.head}>
       {onBack && <button type="button" className={styles.back} onClick={onBack}>‹ Back</button>}
       <span className={styles.title}>{title}</span>
