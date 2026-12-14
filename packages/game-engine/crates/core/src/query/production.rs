@@ -3,7 +3,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_contracts::kir::{
     ActivationProhibition, Amount, Atom, Change, EventPattern, GrantedAbility, PlayerAction,
-    PlayerRestriction, Pred, QuantityEvent, Ref, Scope, StaticRule,
+    PlayerExpr, PlayerRestriction, Pred, QuantityEvent, Ref, Scope, StaticRule,
 };
 use mtg_contracts::{KeywordAbility, StaticEffect};
 
@@ -168,15 +168,37 @@ fn stable_amounts(change: &Change) -> bool {
     }
 }
 
-/// Whether every object `filter` admits stays admitted, and every other
-/// stays out, while mana sources tap: it reads only card types, control and
-/// the attachment host, none of which a tap changes.
+/// CR 601.2g–h, 611.3a: these tests keep their answers as sources tap.
+/// A changing type, control or colour effect is itself screened above.
+/// Unknown predicates cannot establish that group membership is stable.
 pub(crate) fn tap_stable(filter: &Pred) -> bool {
     filter.0.iter().all(|atom| match atom {
-        Atom::Type { .. } | Atom::NotType { .. } | Atom::ControlledBy { .. } => true,
-        Atom::Is {
+        Atom::Type { .. }
+        | Atom::NotType { .. }
+        | Atom::AnyType { .. }
+        | Atom::Subtype { .. }
+        | Atom::NotSubtype { .. }
+        | Atom::Token
+        | Atom::NotToken
+        | Atom::Basic
+        | Atom::NotBasic
+        | Atom::Legendary
+        | Atom::NotLegendary
+        | Atom::Named { .. }
+        | Atom::NotNamed { .. }
+        | Atom::Color { .. }
+        | Atom::NotColor { .. }
+        | Atom::IsNot {
+            object: Ref::Source,
+        }
+        | Atom::Is {
             object: Ref::AttachedTo,
         } => true,
+        // A filtered player set can read life totals that mana abilities change.
+        Atom::ControlledBy { player } | Atom::OwnedBy { player } => {
+            matches!(player, PlayerExpr::Is { .. } | PlayerExpr::EachPlayer)
+                || player.is_opponents_of_you()
+        }
         Atom::AnyOf { alternatives } => alternatives.iter().all(tap_stable),
         _ => false,
     })

@@ -728,19 +728,13 @@ fn next_chosen_objects(
     reserve_source_tap: bool,
     prefix: &[ObjectId],
 ) -> Result<Vec<ObjectId>, String> {
-    let mut eligible = txn.eligible_cost_objects(player, source, cost, reserve_source_tap, true)?;
+    let eligible = txn.eligible_cost_objects(player, source, cost, reserve_source_tap, true)?;
     let count = cost.locked_count()? as usize;
     if count > eligible.len() || prefix.len() >= count || !valid_selection_prefix(prefix, &eligible)
     {
         return Ok(vec![]);
     }
-    // Each set is reachable in one order. Offer an object only if enough
-    // higher identities remain to complete the fixed count.
-    if let Some(last) = prefix.last() {
-        eligible.retain(|id| id > last);
-    }
-    eligible.truncate(eligible.len().saturating_sub(count - prefix.len() - 1));
-    Ok(eligible)
+    Ok(remaining_choices(eligible, prefix))
 }
 /// CR 601.2h, 122.1: after selecting the permanent, only distinct kinds
 /// require another decision. Rebuild this same offer for a saved prefix.
@@ -971,7 +965,7 @@ pub(super) fn extend_chosen_objects(
     if eligible.binary_search(&object).is_err() {
         return Err("ineligible cost selection".into());
     }
-    selected.push(object);
+    insert_chosen(selected, object)?;
     Ok(u32::try_from(selected.len()) == Ok(cost.locked_count()?))
 }
 
@@ -1508,6 +1502,21 @@ fn validate_paid_object(
     Ok(())
 }
 
+/// CR 601.2h: the paid set is unordered, so the next step offers every
+/// eligible object not yet chosen (`prefix` is ascending).
+pub(super) fn remaining_choices(mut eligible: Vec<ObjectId>, prefix: &[ObjectId]) -> Vec<ObjectId> {
+    eligible.retain(|id| prefix.binary_search(id).is_err());
+    eligible
+}
+/// Store a chosen object in ascending position, so each set is stored once.
+pub(super) fn insert_chosen(selected: &mut Vec<ObjectId>, object: ObjectId) -> Result<(), String> {
+    let at = selected
+        .binary_search(&object)
+        .err()
+        .ok_or("cost object already chosen")?;
+    selected.insert(at, object);
+    Ok(())
+}
 pub(super) fn valid_selection_prefix(prefix: &[ObjectId], eligible: &[ObjectId]) -> bool {
     prefix.windows(2).all(|w| w[0] < w[1])
         && prefix.iter().all(|id| eligible.binary_search(id).is_ok())

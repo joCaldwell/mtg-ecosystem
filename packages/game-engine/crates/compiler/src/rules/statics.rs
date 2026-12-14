@@ -2830,16 +2830,27 @@ fn cast_permission(permission: &ast::CardPlayInstruction) -> Result<StaticAbilit
     {
         return Err(gap("play-permission:qualifier"));
     }
+    // CR 116.2a, 611.3a: an unlimited, uncosted permission to play or cast
+    // each matching card on top of your library, or to play each matching
+    // card in your graveyard; its condition is read at each offer.
     if let Some(ast::CardPlayInstructionFrom::ZoneRef(origin)) = from.as_deref()
-        && origin.zone == ast::Zone::Library
+        && let Some(zone) = match (&origin.zone, &origin.position) {
+            (
+                ast::Zone::Library,
+                Some(ast::ObjectFilterZoneChangeHistoryFromZoneRefPosition::Top),
+            ) => Some(kir::PlayZone::OwnLibraryTop),
+            (ast::Zone::Graveyard, None) if *action == ast::CardPlayInstructionAction::Play => {
+                Some(kir::PlayZone::OwnGraveyard)
+            }
+            _ => None,
+        }
         && origin.depth.is_none()
         && origin.owner.as_deref()
             == Some(&ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::Your)
-        && origin.position == Some(ast::ObjectFilterZoneChangeHistoryFromZoneRefPosition::Top)
         && matches!(&**who, ast::PlayerRef::You(_))
         && timing.is_none()
         && use_limit.is_none()
-        && guard.is_none()
+        && cost.is_none()
         && let ast::ObjectRef::Each(each) = &**what
     {
         let action = match action {
@@ -2849,13 +2860,13 @@ fn cast_permission(permission: &ast::CardPlayInstruction) -> Result<StaticAbilit
         return Ok(rule(
             FunctioningZone::Battlefield,
             StaticRule::PlayPermission {
-                zone: kir::PlayZone::OwnLibraryTop,
+                zone,
                 affects: matching(&each.filter, action == kir::PlayAction::Cast)?,
                 action,
                 use_limit: None,
                 cost: None,
             },
-            None,
+            guard.as_deref().map(condition).transpose()?,
         ));
     }
     if matches!(from.as_deref(), Some(ast::CardPlayInstructionFrom::ZoneRef(zone)) if zone.zone == ast::Zone::Library)

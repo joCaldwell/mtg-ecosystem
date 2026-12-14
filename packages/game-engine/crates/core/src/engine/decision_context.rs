@@ -491,7 +491,34 @@ fn permitted_decision_context(
         .map(|c| txn.candidate_label(viewer, c))
         .collect();
     wording::describe(txn, decision, &mut context)?;
+    context.progress = cost_step_progress(txn, &decision.reason);
     Ok(Some(context))
+}
+
+/// CR 601.2h: counts for the pending step of a fixed multi-object cost.
+/// Any failure reads as no progress; a context never fails on it.
+fn cost_step_progress<S: Space>(txn: &RulesTxn, reason: &Reason<S>) -> Option<DecisionProgress> {
+    let (chosen, total) = match (&txn.state.rules.frame, reason) {
+        (Frame::SacrificeCost { cast }, Reason::SacrificeCost) => {
+            let (_, count, _) = txn.invocation_sacrifice(txn.top().ok()?)?;
+            (cast.sacrifices.len(), count)
+        }
+        (Frame::ChosenObjectCost { selected, .. }, Reason::ChosenObjectCost { .. }) => {
+            let entry = txn.top().ok()?;
+            let cost = match txn.invocation_counter_term(entry).ok()? {
+                None => txn.invocation_chosen_cost(entry).ok()??,
+                Some(_) => return None,
+            };
+            cost.minimum_power.is_none().then_some(())?;
+            (selected.len(), cost.locked_count().ok()?)
+        }
+        (Frame::ManaAbility { activation }, _) => activation.tap_progress()?,
+        _ => return None,
+    };
+    (total > 1).then_some(DecisionProgress {
+        chosen: u32::try_from(chosen).ok()?,
+        total,
+    })
 }
 
 fn identified_candidate_object(txn: &RulesTxn, viewer: PlayerId, id: ObjectId) -> Option<&Object> {

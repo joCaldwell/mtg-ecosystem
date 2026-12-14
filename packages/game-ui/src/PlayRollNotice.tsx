@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { PlayImg } from './PlayPanel.tsx';
 import { TableThrow } from './TableThrow.tsx';
 import type { ThrowResult } from './table-throw.ts';
 import { useNoticePlacement } from './notice-place.ts';
@@ -104,7 +105,7 @@ export function PlayRollNotice({
       >
         {source && (
           <div className={styles.source}>
-            {source.image && <img src={source.image} alt="" />}
+            <PlayImg src={source.image} alt="" />
             <span>
               {source.name && (
                 <>

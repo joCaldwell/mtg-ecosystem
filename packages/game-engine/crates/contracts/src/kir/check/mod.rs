@@ -221,23 +221,22 @@ fn measured_value(value: &Amount) -> bool {
     }
 }
 
-/// CR 601.2c, 608.2b: a battlefield target's stat bound, measured when the
-/// target is chosen and again as the ability resolves: fixed, or a stat of
-/// the source, current or last known (CR 113.7a), combined by sums and
-/// differences.
-fn target_bound(value: &Amount) -> bool {
+/// CR 107.3a, 601.2c, 608.2b, 701.23a: a comparison may use X and
+/// fixed offsets. A battlefield target may also read the source's stat
+/// (current or last known, CR 113.7a).
+fn target_bound(value: &Amount, source: bool) -> bool {
     match value {
         Amount::Fixed { .. } => true,
         Amount::StatOf {
             object: Ref::Source,
             ..
-        } => true,
-        Amount::Sum { terms } => terms.iter().all(target_bound),
+        } => source,
+        Amount::Sum { terms } => terms.iter().all(|term| target_bound(term, source)),
         Amount::Difference {
             minuend,
             subtrahend,
-        } => target_bound(minuend) && target_bound(subtrahend),
-        _ => false,
+        } => target_bound(minuend, source) && target_bound(subtrahend, source),
+        _ => value.is_announced_x(),
     }
 }
 
@@ -245,7 +244,7 @@ fn target_stat_bound(atom: &Atom) -> bool {
     matches!(
         atom,
         Atom::Power { value, .. } | Atom::Toughness { value, .. } | Atom::ManaValue { value, .. }
-            if target_bound(value)
+            if target_bound(value, true)
     )
 }
 
@@ -272,7 +271,8 @@ pub(super) fn audit_target_predicate(
             {
                 continue;
             }
-            if !mana_value_at_most_announced_x(atom) {
+            if !matches!(atom, Atom::ManaValue { cmp: Cmp::AtMost, value } if value.is_announced_x())
+            {
                 Walk::library_card_filter(&Pred(vec![atom.clone()]))?;
             }
         }
@@ -437,7 +437,7 @@ pub fn cost_characteristic_predicate(filter: &Pred, battlefield: bool) -> bool {
         Atom::Named { .. } | Atom::NotNamed { .. } => false,
         // The card audit already admits exactly the printed characteristic
         // reads, including fixed comparisons, at a hidden-card site.
-        _ => Walk::library_card_atom(atom).is_ok(),
+        _ => Walk::library_card_atom(atom, false).is_ok(),
     })
 }
 
@@ -4815,6 +4815,18 @@ impl<'a, 'e> Walk<'a, 'e> {
             // CR 208.3, 113.7a: the source's own stat, last known once gone.
             Amount::StatOf {
                 object: Ref::Source,
+                ..
+            } => Ok(()),
+            // CR 608.2h: the stat of the paid cost object or the event object,
+            // current or last known; the reference audit proves each is
+            // recorded. An earlier step's object needs a resolving task, so
+            // only the evaluated amount audit admits it.
+            Amount::StatOf {
+                object:
+                    Ref::EventObject { .. }
+                    | Ref::CostResult {
+                        role: StepRole::Objects,
+                    },
                 ..
             } => Ok(()),
             // CR 107.3a, 602.2b: the number the activation cost paid, which

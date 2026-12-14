@@ -101,6 +101,14 @@ pub(crate) struct StepCx<'a> {
 }
 
 impl StepCx<'_> {
+    fn bind_optional_target_group(
+        &mut self,
+        what: &ast::ObjectRef,
+    ) -> Result<Option<u32>, Failure> {
+        let announced = self.x.is_none();
+        bind_optional_target_group(self.program, self.slots, what, announced)
+    }
+
     pub(crate) fn act(&self, verb: Verb) -> Instruction {
         Instruction::act(verb, self.source_block)
     }
@@ -229,7 +237,15 @@ fn printed_target(
         }),
         other => other,
     };
-    bind_printed_target(cx.program, cx.slots, what, requirement, controller.as_ref())
+    let announced = cx.x.is_none();
+    bind_printed_target(
+        cx.program,
+        cx.slots,
+        what,
+        requirement,
+        controller.as_ref(),
+        announced,
+    )
 }
 
 fn pilot_player(cx: &mut StepCx<'_>, who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {
@@ -938,7 +954,11 @@ fn pilot_x_binding(
         Err(failure) => failure,
     };
     if !sentence.steps.iter().all(|step| {
-        is_evaluated(step) || matches!(step, ast::Effect::Pump(_) | ast::Effect::Amass(_))
+        is_evaluated(step)
+            || matches!(
+                step,
+                ast::Effect::Pump(_) | ast::Effect::Amass(_) | ast::Effect::GainAbilities(_)
+            )
     }) {
         return Err(original);
     }
@@ -1059,7 +1079,14 @@ pub(crate) fn append_spell_effects(
         if target_group::counted(object) {
             declared = Some(object);
         } else {
-            bind_printed_target(program, slots, object, TargetRequirement::Permanent, None)?;
+            bind_printed_target(
+                program,
+                slots,
+                object,
+                TargetRequirement::Permanent,
+                None,
+                true,
+            )?;
         }
         if program.has_optional_targets() {
             return Err(reject());
