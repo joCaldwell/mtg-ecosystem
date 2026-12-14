@@ -41,9 +41,8 @@ impl RulesTxn {
     pub(super) fn combination_split(
         &self,
         a: &ManaActivation,
-        costs: &[Actual],
     ) -> Result<Option<(Vec<Color>, Quantity)>, String> {
-        combination_split(self, a, costs)
+        combination_split(self, a)
     }
 
     #[inline]
@@ -51,9 +50,8 @@ impl RulesTxn {
         &mut self,
         a: ManaActivation,
         color: Option<Color>,
-        costs: &[Actual],
     ) -> Result<(), String> {
-        resolve_mana_ability(self, a, color, costs)
+        resolve_mana_ability(self, a, color)
     }
 
     /// CR 106.4, 106.6: credit actual units with their already bound rule
@@ -217,10 +215,7 @@ fn mana_count(
 
 enum ManaCountSource<'a> {
     Live(Option<ObjectId>),
-    Settled {
-        receipt: &'a ManaActivationReceipt,
-        costs: &'a [Actual],
-    },
+    Settled(&'a ManaActivationReceipt),
 }
 
 /// CR 106.1a, 608.2h: a combination's listed colors and its count, read
@@ -228,7 +223,6 @@ enum ManaCountSource<'a> {
 fn combination_split(
     txn: &RulesTxn,
     a: &ManaActivation,
-    costs: &[Actual],
 ) -> Result<Option<(Vec<Color>, Quantity)>, String> {
     let ManaProduction::Combination { colors, count } =
         txn.active_mana_production(a.player, Some(a.source), &a.ability.production)?
@@ -239,7 +233,7 @@ fn combination_split(
         Some(count) => count.clone(),
         None => {
             let receipt = a.paid.as_deref().ok_or("unpaid mana ability")?;
-            let source = ManaCountSource::Settled { receipt, costs };
+            let source = ManaCountSource::Settled(receipt);
             read_immediate_mana_count(txn, a.player, source, count)?
         }
     };
@@ -275,20 +269,12 @@ fn read_immediate_mana_count(
             counter: Some(counter),
         } => {
             match source {
-                // CR 400.7, 608.2h: only the committed departure member
-                // knows the source as it last existed on the battlefield.
-                ManaCountSource::Settled { receipt, costs } if receipt.sacrificed => {
-                    let mut departures = costs.iter().filter_map(|actual| {
-                        let (before, _) = actual.departure()?;
-                        (before.object == receipt.source.object).then_some(before)
-                    });
-                    let before = departures.next().ok_or("missing mana source departure")?;
-                    if departures.next().is_some() {
-                        return Err("duplicate mana source departure".into());
-                    }
-                    Ok(before.counter_balance(Some(counter)))
+                // CR 400.7, 608.2h: the receipt froze the source before its
+                // costs, which change no counters: last known information.
+                ManaCountSource::Settled(receipt) if receipt.sacrificed => {
+                    Ok(receipt.source.counter_balance(Some(counter)))
                 }
-                ManaCountSource::Settled { receipt, .. } => {
+                ManaCountSource::Settled(receipt) => {
                     Ok(txn.current(receipt.source.object)?.counter_count(counter))
                 }
                 ManaCountSource::Live(source) => {
@@ -303,7 +289,7 @@ fn read_immediate_mana_count(
                     role: mtg_contracts::kir::StepRole::Amount,
                 },
         } => match source {
-            ManaCountSource::Settled { receipt, .. } => receipt.counter_removal.as_ref(),
+            ManaCountSource::Settled(receipt) => receipt.counter_removal.as_ref(),
             ManaCountSource::Live(_) => None,
         }
         .map(|removal| removal.count.clone())
@@ -384,7 +370,6 @@ fn resolve_mana_ability(
     txn: &mut RulesTxn,
     a: ManaActivation,
     color: Option<Color>,
-    costs: &[Actual],
 ) -> Result<(), String> {
     let receipt = a.paid.as_deref().ok_or("unpaid mana ability")?;
     let source = Some(a.source);
@@ -393,7 +378,7 @@ fn resolve_mana_ability(
             read_immediate_mana_count(
                 txn,
                 a.player,
-                ManaCountSource::Settled { receipt, costs },
+                ManaCountSource::Settled(receipt),
                 count,
             )
         })?;
@@ -1173,7 +1158,7 @@ fn revalidate_mana_departure(txn: &mut RulesTxn) -> Result<(), String> {
     {
         let a = ManaActivation::clone(activation);
         txn.rules_mut().pending = None;
-        return txn.resolve_mana_ability(a, None, &[]);
+        return txn.resolve_mana_ability(a, None);
     }
     if let Frame::ManaTrigger { mana } = &txn.state.rules.frame
         && txn.mana_child_departed(mana)?
