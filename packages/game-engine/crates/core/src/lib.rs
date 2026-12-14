@@ -80,7 +80,7 @@ pub use engine::{
     VisibleStackTarget, VisibleTableEvent, VisibleTarget, VisibleToken, VisibleTriggerAbility,
     VisibleTriggered, Vote, Work, WorldProposal, Zone, ZoneAction, ZoneRedirect, admit_dynamic_pod,
     distinct_payment_choices, granted_triggered, inspect_dynamic_deck, match_profile,
-    payment_choice_minimum, playable_oracle_ids, policy_digest, validate_pod,
+    playable_oracle_ids, policy_digest, validate_pod,
 };
 pub use engine::{
     AttachmentChange, DamageSettlement, LandPlayChange, LibraryChange, LibraryEnd,

@@ -1106,11 +1106,14 @@ fn spell_and_combat_games() -> (Vec<Game>, Game) {
                 }]),
             );
             push_r(&mut out, g.fork());
-            ans(&mut g, tap(vec![]));
-            push_r(&mut out, g.fork());
+            let mut cleared = g.fork();
+            ans(&mut cleared, tap(vec![]));
+            push_r(&mut out, cleared);
         }
         ans(&mut g, finish_pay(true));
-        pick_obj(&mut g, 1);
+        if !convoke {
+            pick_obj(&mut g, 1);
+        }
         g.req();
         out.push(g);
     }

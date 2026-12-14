@@ -31,4 +31,4 @@ pub use pay_options::equivalent_payments;
 pub use pay_staged::{
     ManaAmount, PaymentProgress, PlannedMana, StagedPayment, only_spend, staged_payment,
 };
-pub use payment_choices::{distinct_payment_choices, payment_choice_minimum};
+pub use payment_choices::distinct_payment_choices;
