@@ -17,6 +17,7 @@ impl VerbDesc for Library {
         StepFacts {
             result_zone: match verb {
                 Verb::ExileLibraryTop { .. } => Some(ResultZone::Exile),
+                Verb::Mill { .. } => Some(ResultZone::MillDestination),
                 Verb::Search { search, .. } if search.battlefield_result() => {
                     Some(ResultZone::Battlefield)
                 }

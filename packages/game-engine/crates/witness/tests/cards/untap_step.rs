@@ -64,7 +64,19 @@ fn untap_step_statics_join_limits_and_skips() {
         "play 3 t=1 pay=5,6,7; settle_stack; play 4 t=2 pay=8,9,10,11; settle_stack",
     );
     check(&g, "tap 1=y; tap 2=y; ctr 2:stun=1; tap 5=y; tap 11=y");
-    exec(&mut g, "to_main 1; recover");
+    let events = g.capture_table_events(|g| exec(g, "to_main 1"));
+    // CR 504.1, 402.3: seat 1's draw-step draw is one public Drawn in every stream.
+    for seat in events {
+        let drawn: Vec<_> = seat
+            .iter()
+            .filter(|e| matches!(e, VisibleTableEvent::Drawn { .. }))
+            .collect();
+        assert!(
+            matches!(drawn[..], [VisibleTableEvent::Drawn { player: PlayerId(1), count }] if *count == 1.into()),
+            "{seat:?}"
+        );
+    }
+    exec(&mut g, "recover");
     check(&g, "tap 1=n; tap 5=n; tap 11=n; tap 2=y; ctr 2:stun=0");
 
     // Static Orb (max 2 permanents) + Winter Moon (max 1 nonbasic land) bind together, then Icy taps Orb.
