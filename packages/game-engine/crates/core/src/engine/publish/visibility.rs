@@ -1062,7 +1062,7 @@ fn visible_pending_trigger(
         .transpose()?;
     let label = match trigger.ability {
         EffectiveTriggerAbility::Rule { ability } => Some(ability.label().into()),
-        _ => txn.trigger_source_label(trigger.source_key, trigger.ability),
+        _ => txn.trigger_source_label(trigger.source_key, trigger.ability, trigger.own_grant()),
     };
     Ok(VisiblePendingTrigger {
         label: label.map(std::borrow::Cow::into_owned),
@@ -1977,7 +1977,10 @@ fn object_core(
         granted: txn
             .granted_abilities(object.id, static_sources)?
             .into_iter()
-            .map(|(grant, ability)| (grant, ability.clone(), txn.granted_line(grant, None)))
+            .map(|(grant, ability)| {
+                let own = ability_layers::grant_source(txn, grant) == Some(object.id);
+                (grant, ability.clone(), txn.granted_line(grant, None, own))
+            })
             .collect(),
         statics: if printed_active {
             static_rows(definition)
