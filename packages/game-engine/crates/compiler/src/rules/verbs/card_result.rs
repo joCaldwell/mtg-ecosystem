@@ -631,16 +631,17 @@ fn acted_recipient(
             if produced.single {
                 return Err(operand("result", "movement_cardinality"));
             }
-            // CR 400.1: only a public graveyard, hand or exile return.
-            if let Some(
-                verb @ Verb::Move {
-                    what: SetExpr::Matching { .. },
-                    ..
-                },
-            ) = producer.node.verb()
+            // CR 400.7, 608.2f: a move's live successors only for a mass
+            // return from a graveyard, a hand or exile (`kir::mass_return`).
+            // Any other matching zone is refused by name; a move of
+            // announced targets stays unread.
+            if let Some(verb @ Verb::Move { what, .. }) = producer.node.verb()
                 && !kir::mass_return(verb)
             {
-                return Err(operand("result", "mass_return_zone"));
+                if matches!(what, SetExpr::Matching { .. }) {
+                    return Err(operand("result", "mass_return_zone"));
+                }
+                return Ok(None);
             }
             let (index, step) = (producer.index, producer.step()?);
             if !claim(cx, index) {
