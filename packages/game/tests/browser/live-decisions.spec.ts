@@ -200,34 +200,39 @@ test('the opening hand after the setup row keeps its prompt clear of Mulligan, i
   await expect(page.getByRole('region', { name: 'Opening hands', exact: true })).toBeVisible();
   await page.evaluate(() => (window as unknown as { releaseJournal: () => void }).releaseJournal());
   const bar = page.getByRole('region', { name: 'Opening hand', exact: true });
-  await page.setViewportSize({ width: 1280, height: 800 });
-  await expect(bar.getByRole('img', { name: '1 mulligan' })).toBeVisible();
-  await expect(bar.getByRole('button', { name: 'Choices' })).toHaveCount(0);
-  await expect.poll(async () => {
-    const [prompt, mulligan] = [await bar.getByText('Keep this hand?').boundingBox(), await bar.getByRole('button', { name: /Mulligan/ }).boundingBox()];
-    return prompt!.x + prompt!.width <= mulligan!.x || prompt!.y + prompt!.height <= mulligan!.y;
-  }).toBe(true);
+  for (const width of [1024, 1280]) {
+    await page.setViewportSize({ width, height: 800 });
+    await expect(bar.getByRole('img', { name: '1 mulligan' })).toBeVisible();
+    await expect(bar.getByRole('button', { name: 'Choices' })).toHaveCount(0);
+    await expect.poll(async () => {
+      const [prompt, mulligan] = [await bar.getByText('Keep this hand?').boundingBox(), await bar.getByRole('button', { name: /Mulligan/ }).boundingBox()];
+      return prompt!.x + prompt!.width <= mulligan!.x || prompt!.y + prompt!.height <= mulligan!.y;
+    }).toBe(true);
+  }
 });
 
-// The bar holds still by reserving room, never by cutting text or drawing one part over another.
+// The bar holds still by reserving room, never by cutting text or drawing one part over another,
+// down to the table's narrowest window.
 for (const mode of ['opening', 'discard', 'attack', 'block', 'number', 'type', 'search'] as const) {
   test(`the ${mode} bar shows every part whole and apart`, async ({ page }) => {
     await host(page, mode);
     const bar = page.locator('section:has(> [data-zone="l"])');
-    await page.setViewportSize({ width: 1280, height: 800 });
-    await expect.poll(() => bar.evaluate((section) => {
-      const box = (e: Element) => e.getBoundingClientRect(), outer = box(section);
-      const parts = [...section.querySelectorAll('[data-zone="l"] > span, [data-zone] button')].filter((e) => box(e).width > 0);
-      const name = (e: Element) => e.textContent!.trim().slice(0, 24);
-      const cut = [section, ...section.querySelectorAll('*')].filter((e) => getComputedStyle(e).overflowX !== 'visible' && !e.matches('[data-zone="l"] > :first-child')
-        && (e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + 1)).map((e) => `cut ${name(e)}`);
-      const out = parts.filter((e) => box(e).left < outer.left - .5 || box(e).right > outer.right + .5).map((e) => `out ${name(e)}`);
-      const over = parts.flatMap((a, i) => parts.slice(i + 1).filter((b) => !a.contains(b) && !b.contains(a)).filter((b) => {
-        const p = box(a), q = box(b);
-        return Math.min(p.right, q.right) - Math.max(p.left, q.left) > .5 && Math.min(p.bottom, q.bottom) - Math.max(p.top, q.top) > .5;
-      }).map((b) => `${name(a)} over ${name(b)}`));
-      return [...cut, ...out, ...over];
-    })).toEqual([]);
+    for (const width of [1024, 1280]) {
+      await page.setViewportSize({ width, height: 800 });
+      await expect.poll(() => bar.evaluate((section) => {
+        const box = (e: Element) => e.getBoundingClientRect(), outer = box(section);
+        const parts = [...section.querySelectorAll('[data-zone="l"] > span, [data-zone] button')].filter((e) => box(e).width > 0);
+        const name = (e: Element) => e.textContent!.trim().slice(0, 24);
+        const cut = [section, ...section.querySelectorAll('*')].filter((e) => getComputedStyle(e).overflowX !== 'visible' && !e.matches('[data-zone="l"] > :first-child')
+          && (e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + 1)).map((e) => `cut ${name(e)}`);
+        const out = parts.filter((e) => box(e).left < outer.left - .5 || box(e).right > outer.right + .5).map((e) => `out ${name(e)}`);
+        const over = parts.flatMap((a, i) => parts.slice(i + 1).filter((b) => !a.contains(b) && !b.contains(a)).filter((b) => {
+          const p = box(a), q = box(b);
+          return Math.min(p.right, q.right) - Math.max(p.left, q.left) > .5 && Math.min(p.bottom, q.bottom) - Math.max(p.top, q.top) > .5;
+        }).map((b) => `${name(a)} over ${name(b)}`));
+        return [...cut, ...out, ...over];
+      })).toEqual([]);
+    }
   });
 }
 
