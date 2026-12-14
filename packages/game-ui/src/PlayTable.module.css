@@ -346,6 +346,9 @@
   overflow: hidden auto;
   scrollbar-width: thin;
 }
+/* Under the band, a stack target's arrows run across the rail's top padding
+   (play-arrows.ts LANE), clear of its first label. */
+.layout[data-seats] > .rail { padding-block-start: .875rem; }
 /* Every stack is a 1rem label and gap over a card, .75rem from the next;
    each command card after the first adds a 1.125rem title bar. The cards
    take what is left: PlayTable sets the stack and title counts. */
