@@ -135,7 +135,7 @@ fn exile_destroy_and_library_moves_preserve_last_known_facts_and_privacy() {
     );
     exec(
         &mut g,
-        "play 0 pay=3..=7 prio; to_choice; pick 0; settle; chk zone 1=G1; chk tok 0=1",
+        "play 0 pay=3..=7 prio; settle; chk zone 1=G1; chk tok 0=1",
     );
 
     // Run Aground in 4-seat game: reveals nothing about seat 2's hidden hand to seats 0, 1, 3.

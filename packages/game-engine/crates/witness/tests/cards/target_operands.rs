@@ -167,7 +167,7 @@ fn independent_target_domains() {
             "only discard and damage have legal targets",
             &[record!("45f1e957-09f0-4d46-8e32-238f26060a87")],
             "0H Kolaghan's Command; 0B Mountain*2; 0B Swamp; 1H Forest",
-            "cast 0; chk reason=0:Targets; t p1,p2; pay 1..=3; restore; pass 4; pickc 4; settle",
+            "cast 0; chk reason=0:Targets; t p1,p2; pay 1..=3; restore; pass 4; settle",
             "zone 4=G1; life 2=38",
         ),
         (
