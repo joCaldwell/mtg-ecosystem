@@ -358,13 +358,17 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
   }
 
   const departed = departures(lines, before, events, was, now);
-  const replaced = new Map<string, Replaced>();
-  for (const e of events) if (e.kind === 'moved' && e.replaced) for (const h of [e.previous, e.successor]) if (h) replaced.set(h, e.replaced);
+  // The move that made the arrival, or for a departure seen alone the move it left by.
+  const arrivedBy = new Map<string, Replaced>(), leftBy = new Map<string, Replaced>();
+  for (const e of events) if (e.kind === 'moved' && e.replaced) {
+    if (e.successor) arrivedBy.set(e.successor, e.replaced);
+    if (e.previous) leftBy.set(e.previous, e.replaced);
+  }
   const tokens: VisibleObject[] = [];
   for (const m of moves) {
     const { from, to } = m, source = m.source;
     const words = source && !m.guessed ? ` from ${ZONE_WORDS[source]}` : '';
-    const why = instead((to && replaced.get(to.handle)) ?? (from ? replaced.get(from.handle) : undefined), [view, before]);
+    const why = instead(to ? arrivedBy.get(to.handle) : leftBy.get(from!.handle), [view, before]);
     if (from && source === 'stack' && from.handle in casting) { delete casting[from.handle]; continue; }
     if (from && source === 'stack' && departed.has(from.handle)) continue;
     if (!to) {
