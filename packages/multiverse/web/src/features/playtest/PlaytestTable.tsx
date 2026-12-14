@@ -391,15 +391,19 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
 
   const current = rolls[0];
   // A revealed top card shows beside its seat's chip for a beat, as a live
-  // reveal does; the log already open when the table mounts replays nothing.
-  const [reveal, setReveal] = useState<{ id: number; seat: number; cards: readonly string[] } | null>(null);
-  const logSeen = useRef<number | null>(null);
+  // reveal does. It reads the steps the frame moved forward through (undo
+  // reuses step numbers); the frame the table mounts on replays nothing, and
+  // undoing past a shown reveal takes it away.
+  const [reveal, setReveal] = useState<{ id: number; step: number; seat: number; cards: readonly string[] } | null>(null);
+  const frameSeen = useRef<number | null>(null), reveals = useRef(0);
   useEffect(() => {
-    const last = s.log.at(-1)?.step ?? -1, seen = logSeen.current;
-    logSeen.current = last;
-    const shown = seen === null ? undefined : [...s.log].reverse().find((e) => e.step > seen && e.kind === "reveal" && e.cards?.length);
-    if (shown) setReveal({ id: shown.step, seat: shown.seat, cards: shown.cards! });
-  }, [s.log]);
+    const now = f.step, seen = frameSeen.current;
+    frameSeen.current = now;
+    if (seen === null) return;
+    if (now < seen) return setReveal((was) => (was && was.step > now ? null : was));
+    const shown = [...s.log].reverse().find((e) => e.step > seen && e.step <= now && e.kind === "reveal" && e.cards?.length);
+    if (shown) setReveal({ id: ++reveals.current, step: shown.step, seat: shown.seat, cards: shown.cards! });
+  }, [f.step, s.log]);
   const revealNotice = reveal ? {
     reveal: { id: reveal.id, seat: seatId(reveal.seat), player: seatName(v, reveal.seat), zone: ZONE_LABELS.library,
       cards: reveal.cards.map((oracle) => logCard(v, oracle, s.cards[oracle]?.name ?? "")) },
