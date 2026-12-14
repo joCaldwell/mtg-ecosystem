@@ -234,13 +234,14 @@ export function LiveBar({ turn, round = null, owner, step, own, setup, firstStri
     total.current = now;
   }, [passed?.total]);
   const preset = presetName(stops);
+  const lastPassed = passed?.last ? `${passed.last.name}${passed.last.times > 1 ? ` ×${passed.last.times}` : ''}` : '';
   const chip = passed && (passed.running !== null || passed.last) ? <>
     <TableBarChip {...passedMenu.trigger}
-      aria-label={`Passed for you: ${passed.running ?? `${passed.last!.name}${passed.last!.times > 1 ? ` ×${passed.last!.times}` : ''}`}`} title={passed.running === null ? passed.last!.title : 'Passed for you'}
+      aria-label={`Passed for you: ${passed.running ?? lastPassed}`} title={passed.running === null ? passed.last!.title : 'Passed for you'}
       media={passed.running === null ? passed.last!.media : undefined} className={styles.passedChip}>
       {flash > 0 && <span key={flash} className={styles.flash} aria-hidden="true" />}
       <span aria-hidden="true">↷</span>
-      <span className={styles.clip}>{passed.running !== null ? passed.running : <>{passed.last!.name}{passed.last!.times > 1 && ` ×${passed.last!.times}`}</>}</span>
+      <span className={styles.clip}>{passed.running ?? lastPassed}</span>
     </TableBarChip>
     <TableMenu label="Passed for you" {...passedMenu.menu} items={passed.entries.length ? [
       { kind: 'heading', id: 'passed', label: 'Passed for you this turn' },
