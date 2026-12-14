@@ -219,14 +219,19 @@ impl Walk<'_, '_> {
         let mut rest = Vec::new();
         for atom in &filter.0 {
             match atom {
-                Atom::ControlledBy { player } if Self::evaluated_singleton(player) => {}
                 Atom::IsNot {
                     object: Ref::Source,
                 } => {}
                 atom => rest.push(atom.clone()),
             }
         }
-        Self::audit_set_filter(&ZoneExpr::Battlefield, &Pred(rest), true, &self.bound)
+        Self::audit_set_filter(
+            &ZoneExpr::Battlefield,
+            &Pred(rest),
+            true,
+            &self.bound,
+            Controllers::Evaluated,
+        )
     }
 
     /// A player expression that denotes at most one player when read.

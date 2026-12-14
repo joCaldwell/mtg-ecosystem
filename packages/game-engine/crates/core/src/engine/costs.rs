@@ -501,8 +501,13 @@ pub(super) fn cast_route(
         .as_ref()
         .filter(|cost| choices.optional.contains(&cost.identity))
     {
-        if optional_costs::alternative_cost_in_zone(txn, definition, from, choices.permission)
-            .is_none()
+        if optional_costs::alternative_cost_in_zone(
+            txn,
+            definition,
+            from,
+            choices.permission.as_ref(),
+        )
+        .is_none()
             || granted.is_some()
             || !choices.cost.is_printed()
             || x.is_some()
@@ -553,7 +558,10 @@ pub(super) fn cast_route(
         // replaces the mana cost and excludes every other; one that exiles
         // the spell is flashback.
         Zone::Graveyard { .. } if ordinary_graveyard => {
-            let cost = choices.permission.and_then(|id| txn.permission_cost(id));
+            let cost = choices
+                .permission
+                .as_ref()
+                .and_then(|id| txn.permission_cost(id));
             let route = if cost.is_some_and(|cost| cost.exile_on_leave) {
                 Flashback
             } else {
@@ -782,7 +790,7 @@ fn spell_lock_at(
             optional: entry.selected_additional_costs.as_deref().unwrap_or(&[]),
             mode_mask: entry.mode_mask,
             cost: entry.play_cost.clone(),
-            permission: entry.play_permission,
+            permission: entry.play_permission.clone(),
         },
         (!entry.hybrid_colors.is_empty()).then_some(entry.hybrid_colors.as_slice()),
         &lock,
@@ -883,7 +891,7 @@ fn validate_cost_lock(txn: &RulesTxn, entry: &StackInstance) -> Result<(), Strin
                         optional: entry.selected_additional_costs.as_deref().unwrap_or(&[]),
                         mode_mask: entry.mode_mask,
                         cost: entry.play_cost.clone(),
-                        permission: entry.play_permission,
+                        permission: entry.play_permission.clone(),
                     },
                     (!entry.hybrid_colors.is_empty()).then_some(entry.hybrid_colors.as_slice()),
                     lock,

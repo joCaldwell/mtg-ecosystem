@@ -436,6 +436,25 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     splitShown.current = identity;
     setFocus(splitBoard);
   }, [identity, splitBoard]);
+  // So does a pick whose every candidate sits on one other seat's board, such
+  // as a set kept for that player; the table comes back to the viewer's own
+  // board when the decision moves on, unless they looked elsewhere.
+  const pickBoards = current && pick && asked?.reason.reason !== 'priority'
+    ? new Set(pick.options.map((option) => (option.handle ? opponentCards.get(option.handle) : undefined) ?? null)) : null;
+  const pickBoard = pickBoards?.size === 1 ? [...pickBoards][0] : null;
+  const pickOpened = useRef<{ identity: string; board: string } | null>(null);
+  useEffect(() => {
+    const opened = pickOpened.current;
+    if (pickBoard) {
+      if (opened?.identity === identity) return;
+      pickOpened.current = { identity, board: pickBoard };
+      setFocus(pickBoard);
+    } else if (opened && splitBoard === undefined && (opened.identity !== identity || (!current && request?.player !== view.viewer))) {
+      // Moved on: a new decision, or another seat's turn to decide.
+      pickOpened.current = null;
+      setFocus((focus) => (focus === opened.board ? null : focus));
+    }
+  }, [identity, pickBoard, splitBoard, current, request?.player, view.viewer]);
   // A pick with nothing to choose has one answer, none: the client gives it
   // once and shows no step. Core still asks every seat about opening-hand
   // actions (CR 103.6) so no seat learns who holds one.
@@ -1540,7 +1559,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const costTaps = current && pick && asked?.reason.reason === 'chosen_object_cost' && asked.reason.action === 'tap'
     ? pick.options.flatMap((option) => option.handle && state.picks[option.slot]?.includes(option.index) ? [option.handle] : []) : [];
   const shown = useMemo(() => withTapped(withMove(withSlotMarks(placed()), move), new Set([...staged.map(p => p.plan.source), ...costTaps, ...tapReserved.keys()]), payment?.tapped ?? null),
-    [current, fronted, pairing, asked, state.picks, bottoming, pick, tapKey, move, payment, aliases, explanation]);
+    [current, fronted, pairing, asked, state.picks, bottoming, pick, tapKey, move, payment, aliases, explanation, chipNames]);
   /** Keep the announced target visible when the draft changes. A hit marks
    * its damaging object, never the source of the replacement effect. */
   function withSlotMarks(table: PlayTableModel): PlayTableModel {
@@ -1568,12 +1587,20 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
         if (handle) mark(handle, { key: `slot-${slot}`, short: String(i + 1), label: name, tone: 'accent' });
       }
     });
+    // A set kept one pick at a time: core's earlier picks show where they sit,
+    // so a card kept for one slot does not read as fresh for the next.
+    if (asked.reason.reason === 'choose_for_each') {
+      for (const [member, handle] of asked.reason.previous) {
+        const whose = member === view.viewer ? 'you' : chipNames.get(seatHandle(member)) ?? `Seat ${member + 1}`;
+        mark(handle, { key: 'kept', short: 'Kept', label: `Kept for ${whose}`, tone: 'neutral' });
+      }
+    }
     if (!marks.size) return table;
     const marked = (card: PlayCard) => {
       const rows = marks.get(card.id);
       if (!rows) return card;
       // Identical sources need separate badges even when normally piled.
-      const split = rows.some((row) => row.key.startsWith('original-') || row.key === 'hit');
+      const split = rows.some((row) => row.key.startsWith('original-') || row.key === 'hit' || row.key === 'kept');
       return { ...card, ...(split ? { stackKey: null } : {}), marks: [...rows, ...(card.marks ?? [])] };
     };
     const next = mapCards(table, marked);

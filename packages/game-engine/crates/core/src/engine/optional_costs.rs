@@ -9,7 +9,7 @@ pub(super) fn alternative_cost_in_zone<'d>(
     txn: &RulesTxn,
     definition: &'d Definition,
     zone: Zone,
-    permission: Option<casting::PlayPermissionId>,
+    permission: Option<&casting::PlayPermissionId>,
 ) -> Option<&'d OptionalCostDeclaration> {
     let granted = permission.is_some_and(|id| {
         txn.permission_cost(id)
@@ -60,7 +60,7 @@ impl RulesTxn {
         definition: &'a Definition,
         zone: Zone,
         player: PlayerId,
-        permission: Option<casting::PlayPermissionId>,
+        permission: Option<&casting::PlayPermissionId>,
     ) -> Result<Option<&'a OptionalCostDeclaration>, String> {
         alternative_cost_offer(self, definition, zone, player, permission)
     }
@@ -223,7 +223,7 @@ fn alternative_cost_offer<'a>(
     definition: &'a Definition,
     zone: Zone,
     player: PlayerId,
-    permission: Option<casting::PlayPermissionId>,
+    permission: Option<&casting::PlayPermissionId>,
 ) -> Result<Option<&'a OptionalCostDeclaration>, String> {
     let Some(cost) = alternative_cost_in_zone(txn, definition, zone, permission) else {
         return Ok(None);
@@ -244,10 +244,13 @@ fn announced_condition<'t>(
         return Ok(None);
     }
     let definition = txn.stack_definition(entry)?;
-    Ok(
-        alternative_cost_in_zone(txn, definition, entry.cast_from, entry.play_permission)
-            .and_then(|cost| cost.condition.as_ref()),
+    Ok(alternative_cost_in_zone(
+        txn,
+        definition,
+        entry.cast_from,
+        entry.play_permission.as_ref(),
     )
+    .and_then(|cost| cost.condition.as_ref()))
 }
 fn record_alternative_condition(txn: &mut RulesTxn) -> Result<(), String> {
     let entry = txn.top()?;
@@ -315,9 +318,12 @@ fn offered_alternative_cost<'txn>(
     } else if txn.is_spell_copy(entry) {
         definition.alternative_cost.as_ref()
     } else {
-        let Some(cost) =
-            alternative_cost_in_zone(txn, definition, entry.cast_from, entry.play_permission)
-        else {
+        let Some(cost) = alternative_cost_in_zone(
+            txn,
+            definition,
+            entry.cast_from,
+            entry.play_permission.as_ref(),
+        ) else {
             return Ok(None);
         };
         // CR 601.2b: the condition was read once, as the cast announced.

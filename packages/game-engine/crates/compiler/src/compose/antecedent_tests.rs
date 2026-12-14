@@ -109,7 +109,7 @@ fn heroic_modal_graveyard_and_ambiguous_antecedents() {
         }
     });
     let arc = accepted_manifest(CURRENT).unwrap();
-    let (res, _) = block_account::account(&edited_card(arc, &hazel).unwrap()).unwrap();
+    let (res, _) = block_account::account(&mut edited_card(arc, &hazel).unwrap()).unwrap();
     let refs: BTreeMap<_, _> = res
         .block_refs(0)
         .unwrap()
