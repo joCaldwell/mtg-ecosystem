@@ -4,7 +4,9 @@ import { decodeHandles } from './play-model.ts';
 const GAP = 8;
 
 /** Where a table notice floats: beside the `anchor` card on the shown board,
- * else under `dockSeat`'s chip, kept inside the table frame. It overlays the
+ * else under `dockSeat`'s chip, kept inside the table frame and left of the
+ * pile rail and an open drawer (the stack or a zone panel), so it never
+ * covers a pile, its label, the stack or a chip. It overlays the
  * table, so nothing else moves. Null until measured. */
 export function useNoticePlacement(frame: RefObject<HTMLElement | null>, panel: RefObject<HTMLElement | null>,
   anchor: string | null, dockSeat: string | undefined, active: boolean): { left: number; top: number } | null {
@@ -25,16 +27,19 @@ export function useNoticePlacement(frame: RefObject<HTMLElement | null>, panel: 
         .find((element) => element.dataset.playSeat === dockSeat)
         ?.getBoundingClientRect();
       const strip = parent.querySelector('[data-play-seats]')?.getBoundingClientRect();
+      const table = parent.closest('[data-play-table]') ?? parent;
+      const limit = Math.min(bounds.width, ...[...table.querySelectorAll(':scope > aside, [data-play-rail]')]
+        .map((element) => element.getBoundingClientRect()).filter((box) => box.width > 0).map((box) => box.left - bounds.left));
       const { width, height } = node.getBoundingClientRect();
       const right = card ? card.right - bounds.left + GAP : 0;
       const left = card
-        ? right + width + GAP <= bounds.width
+        ? right + width + GAP <= limit
           ? right
           : card.left - bounds.left - width - GAP
         : (chip?.left ?? bounds.left) - bounds.left;
       const top = card ? card.top - bounds.top : (strip?.bottom ?? bounds.top) - bounds.top + GAP;
       const next = {
-        left: Math.max(GAP, Math.min(left, bounds.width - width - GAP)),
+        left: Math.max(GAP, Math.min(left, limit - width - GAP)),
         top: Math.max(GAP, Math.min(top, bounds.height - height - GAP)),
       };
       setPosition((before) => (before?.left === next.left && before.top === next.top ? before : next));
