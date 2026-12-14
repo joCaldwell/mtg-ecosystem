@@ -5884,6 +5884,17 @@
                 "type": "null"
               }
             ]
+          },
+          "targets": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/Scope"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "CR 601.2c, 602.2b: the change applies only when some object target\nthe activation chose is in this scope."
           }
         },
         "required": [
@@ -17695,6 +17706,17 @@
               "rule": {
                 "const": "spell_cost",
                 "type": "string"
+              },
+              "targets": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/Scope"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "CR 601.2c, 601.2f: the change applies only when some object\ntarget the spell announced is in this scope."
               }
             },
             "required": [
@@ -25489,6 +25511,17 @@
                 "type": "null"
               }
             ]
+          },
+          "targets": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/Scope"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "CR 601.2c, 602.2b: the change applies only when some object target\nthe activation chose is in this scope."
           }
         },
         "required": [
@@ -40584,6 +40617,17 @@
               "rule": {
                 "const": "spell_cost",
                 "type": "string"
+              },
+              "targets": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/Scope"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "CR 601.2c, 601.2f: the change applies only when some object\ntarget the spell announced is in this scope."
               }
             },
             "required": [
@@ -46758,6 +46802,17 @@
                 "type": "null"
               }
             ]
+          },
+          "targets": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/Scope"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "CR 601.2c, 602.2b: the change applies only when some object target\nthe activation chose is in this scope."
           }
         },
         "required": [
@@ -61914,6 +61969,17 @@
               "rule": {
                 "const": "spell_cost",
                 "type": "string"
+              },
+              "targets": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/Scope"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "CR 601.2c, 601.2f: the change applies only when some object\ntarget the spell announced is in this scope."
               }
             },
             "required": [

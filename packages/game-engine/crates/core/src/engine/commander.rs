@@ -141,7 +141,7 @@ fn casting_cost(
     cost: &PlayCost,
     permission: Option<casting::PlayPermissionId>,
 ) -> Result<ManaCost, String> {
-    let lock = txn.cost_lock_inputs(source, caster, from, 0, x)?;
+    let lock = txn.cost_lock_inputs(source, caster, from, 0, &[], x)?;
     txn.construct_spell_cost(
         source,
         from,

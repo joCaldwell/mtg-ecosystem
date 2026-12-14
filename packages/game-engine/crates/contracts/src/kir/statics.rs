@@ -240,6 +240,10 @@ pub enum StaticRule {
         change: SpellCostChange,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         multiplier: Option<Amount>,
+        /// CR 601.2c, 601.2f: the change applies only when some object
+        /// target the spell announced is in this scope.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        targets: Option<Scope>,
     },
     MaximumHandSize {
         player: PlayerExpr,
@@ -1185,7 +1189,6 @@ impl StaticRule {
         match self {
             Self::Combat { affects, .. }
             | Self::CantBeCountered { affects }
-            | Self::SpellCost { affects, .. }
             | Self::PlayPermission { affects, .. }
             | Self::CastAsThoughFlash { affects, .. }
             | Self::Block { affects, .. }
@@ -1200,6 +1203,9 @@ impl StaticRule {
             }
             | Self::DeclarationLimit { .. } => vec![],
             Self::ActivationCost {
+                affects, targets, ..
+            }
+            | Self::SpellCost {
                 affects, targets, ..
             } => std::iter::once(affects).chain(targets).collect(),
             Self::AdditionalTriggers { affects, .. } => vec![affects],
@@ -1819,6 +1825,20 @@ pub fn activation_cost_change_supported(change: &crate::ActivationCostChange) ->
             .as_ref()
             .is_none_or(|m| cost_amount(m) && !m.as_fixed().is_some_and(Quantity::is_negative))
         && change.condition.as_ref().is_none_or(condition_supported)
+        // CR 601.2c, 602.2b: only a reduction waits on the ability's own
+        // targets. CR 605.1a: a mana ability is a `ManaAbility`, which has no
+        // cost changes, so a mana ability never carries one.
+        && change.targets.as_ref().is_none_or(|t| {
+            change.condition.is_none()
+                && matches!(change.change, SpellCostChange::Reduce { .. })
+                && chosen_permanents(t)
+        })
+}
+
+/// CR 115.1, 601.2c: a cost change's chosen-target scope names permanents.
+fn chosen_permanents(scope: &Scope) -> bool {
+    matches!(scope, Scope::Matching { member: None, zone, filter }
+        if zone.is_battlefield() && declaration_pred_valid(filter))
 }
 
 /// CR 122.1: a cost change's multiplier or a static condition that counts
@@ -3219,9 +3239,17 @@ impl crate::StaticAbility {
                         caster,
                         change,
                         multiplier,
+                        targets,
                     } => {
                         let mana = change.mana();
-                        !change.floored()
+                        // CR 601.2c, 601.2f: only the spell's own reduction
+                        // waits on its targets, read as permanents.
+                        targets.as_ref().is_none_or(|t| {
+                            *affects == Scope::Source
+                                && matches!(change, SpellCostChange::Reduce { .. })
+                                && condition.is_none()
+                                && chosen_permanents(t)
+                        }) && !change.floored()
                             && spell_scope(affects)
                             && player_is_bound(caster)
                             && !mana.generic.is_negative()
@@ -3450,10 +3478,9 @@ impl crate::StaticAbility {
                                 } => keyword.is_some() && filter.0.is_empty(),
                                 scope => scope.zone().is_none_or(ZoneExpr::is_battlefield),
                             }
-                            // CR 605.1a: mana abilities can't target. The
-                            // reader tests a target with `static_matches`
-                            // alone, which reads no zone, so only the
-                            // source names one.
+                            // CR 605.1a: mana abilities can't target. Only
+                            // the source is admitted; no producer names a
+                            // wider scope.
                             && match targets {
                                 None => true,
                                 Some(Scope::Source) => *abilities == ActivationBan::NonMana,

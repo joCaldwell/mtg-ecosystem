@@ -142,6 +142,7 @@ fn reduce_generic_cast_cost(multiplier: kir::Amount) -> StaticAbility {
                     floor: false,
                 },
                 multiplier: Some(multiplier),
+                targets: None,
             },
             condition: None,
         },
