@@ -165,6 +165,8 @@ fn read(row: &VerifiedRow, plan: &Plan) -> Result<CardSource, Failure> {
         let line = &mut card.faces[*face].1.lines[*block];
         remove_pointer(&mut line.ability, pointer);
         line.text = drop_segment(&line.text, pointer.contains("/modes/"), *segment);
+        // The edited text keeps its "~": its printed offsets no longer hold.
+        line.printed_names.clear();
     }
     for (face, block) in plan.removed.iter().rev() {
         card.faces[*face].1.lines.remove(*block);

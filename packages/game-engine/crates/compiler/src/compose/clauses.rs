@@ -63,16 +63,16 @@ fn followups<'a>(
         let [node] = nodes[..] else { return None };
         let line = lines.get(block as usize)?;
         let text = match &printed_followups(typed_blocks.get(block as usize)?)[..] {
-            [] => keyword_followup(node, &line.reminders)?,
+            [] => keyword_followup(node, &line.reminders)?.to_owned(),
             [path] => {
                 let start = (*line.node_starts.get(path)?)?;
-                sentence(&line.text, start, *line.node_ends.get(path)?)?
+                line.printed(sentence(&line.text, start, *line.node_ends.get(path)?)?)?
             }
             _ => return None,
         };
         Some(SourceClause {
             at: ClauseAt::Followup { block },
-            text: text.to_owned(),
+            text,
         })
     })
 }
@@ -155,11 +155,8 @@ fn grants<'a>(
             return None;
         };
         let start = (*line.node_starts.get(quote)?)?;
-        let text = quote_text(&line.text, start, *line.node_ends.get(quote)?)?;
-        Some(SourceClause {
-            at,
-            text: text.to_owned(),
-        })
+        let text = line.printed(quote_text(&line.text, start, *line.node_ends.get(quote)?)?)?;
+        Some(SourceClause { at, text })
     })
 }
 
@@ -221,13 +218,13 @@ fn quotes(text: &str) -> Vec<std::ops::Range<usize>> {
         .collect()
 }
 
-/// CR 113.10: the text between the quote marks around `start..end`, when
+/// CR 113.10: the range between the quote marks around `start..end`, when
 /// the node spans all of it (up to its closing period).
-fn quote_text(text: &str, start: usize, end: usize) -> Option<&str> {
+fn quote_text(text: &str, start: usize, end: usize) -> Option<std::ops::Range<usize>> {
     let quote = quotes(text)
         .into_iter()
         .find(|q| q.start == start && end <= q.end)?;
-    matches!(&text[end..quote.end], "" | ".").then(|| &text[quote])
+    matches!(&text[end..quote.end], "" | ".").then_some(quote)
 }
 
 /// The sentences of `text` outside its quotes, trimmed.
@@ -257,9 +254,9 @@ fn sentence_ends(text: &str, region: std::ops::Range<usize>) -> Vec<usize> {
         .collect()
 }
 
-/// CR 603.7: the whole sentences holding `start..end`; widening stops at
+/// CR 603.7: the range of the whole sentences holding `start..end`; widening stops at
 /// an enclosing quote.
-fn sentence(text: &str, start: usize, end: usize) -> Option<&str> {
+fn sentence(text: &str, start: usize, end: usize) -> Option<std::ops::Range<usize>> {
     let region = quotes(text)
         .into_iter()
         .find(|q| q.start <= start && end <= q.end)
@@ -274,5 +271,6 @@ fn sentence(text: &str, start: usize, end: usize) -> Option<&str> {
         .iter()
         .find(|&&i| i + 1 >= end)
         .map_or(region.end, |i| i + 1);
-    text.get(from..to).map(str::trim)
+    let part = text.get(from..to)?;
+    Some(from + part.len() - part.trim_start().len()..to - (part.len() - part.trim_end().len()))
 }

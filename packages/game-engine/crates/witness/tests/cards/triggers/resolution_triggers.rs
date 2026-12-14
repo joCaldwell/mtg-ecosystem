@@ -276,6 +276,10 @@ fn delayed_and_reflexive_resolution_triggers() {
         let mut g = setup(&[AVACYN, CREMATE], board);
         exec(&mut g, "play 2 t=1 pay=3..=5; settle");
         check(&g, "zone 1=G1");
+        assert!(
+            matches!(&g.visible_effects(PlayerId(1)).unwrap()[..], [VisibleEffect::DelayedTrigger {
+            text: Some(t), .. }] if t.starts_with("Whenever Avacyn or another"))
+        );
         exec(&mut g, &format!("{script}to End; settle"));
         check(&g, zone);
     }
