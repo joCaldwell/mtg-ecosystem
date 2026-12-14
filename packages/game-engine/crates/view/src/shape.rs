@@ -291,6 +291,9 @@ pub enum PayStep {
         /// CR 601.2g–h: full-cost options including staged candidates at the
         /// same indices. A symbol is listed iff this payer can take it while
         /// all other staged payers can be matched with their symbols open.
+        /// If dropping a staged payer would free a symbol, clear that payer
+        /// first, then request the newly offered symbol explicitly. The live
+        /// client leaves all picks open so the engine can reassign them together.
         tap_payers: Vec<TapPayer>,
         /// Reservations in answer order with assigned symbols. No tap occurs until payment.
         tapped: Vec<TapPick>,

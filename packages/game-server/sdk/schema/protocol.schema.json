@@ -35192,7 +35192,7 @@
                 "type": "string"
               },
               "tap_payers": {
-                "description": "CR 601.2g–h: full-cost options including staged candidates at the\nsame indices. A symbol is listed iff this payer can take it while\nall other staged payers can be matched with their symbols open.",
+                "description": "CR 601.2g–h: full-cost options including staged candidates at the\nsame indices. A symbol is listed iff this payer can take it while\nall other staged payers can be matched with their symbols open.\nIf dropping a staged payer would free a symbol, clear that payer\nfirst, then request the newly offered symbol explicitly. The live\nclient leaves all picks open so the engine can reassign them together.",
                 "items": {
                   "$ref": "#/definitions/TapPayer"
                 },
@@ -55780,7 +55780,7 @@
                 "type": "string"
               },
               "tap_payers": {
-                "description": "CR 601.2g–h: full-cost options including staged candidates at the\nsame indices. A symbol is listed iff this payer can take it while\nall other staged payers can be matched with their symbols open.",
+                "description": "CR 601.2g–h: full-cost options including staged candidates at the\nsame indices. A symbol is listed iff this payer can take it while\nall other staged payers can be matched with their symbols open.\nIf dropping a staged payer would free a symbol, clear that payer\nfirst, then request the newly offered symbol explicitly. The live\nclient leaves all picks open so the engine can reassign them together.",
                 "items": {
                   "$ref": "#/definitions/TapPayer"
                 },
