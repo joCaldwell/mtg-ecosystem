@@ -699,6 +699,7 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
   const payments = entry.hybrid_colors?.map((choice) => choice === 'pay_two_life' ? '2 life'
     : choice === 'pay_two_generic' ? '2 generic mana' : COLOR_WORDS[choice]);
   const targetNames = (info.targets ?? []).map((t) => t.share ? `${t.label} (${t.share})` : t.label);
+  const grantor = entry.permission_oracle_id ? printed.cards.get(entry.permission_oracle_id)?.faces.map((f) => f.name).join(' // ') : null;
   // Modes, X and costs, as the stack section shows them.
   const lines = [
     entry.spell_copy ? 'Copy' : null,
@@ -709,7 +710,7 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
     paidLine('Sacrificed', entry.paid_costs?.sacrificed),
     ...costs,
     payments?.length ? `Payment choices: ${payments.join(', ')}` : null,
-    entry.flashback ? 'Cast for its flashback cost' : null,
+    grantor ? (entry.flashback ? `Flashback (${grantor})` : `Cast with permission from ${grantor}`) : entry.flashback ? 'Cast for its flashback cost' : null,
     entry.cant_be_countered ? "Can't be countered" : null,
   ].filter((line): line is string => line !== null);
   const facts = [

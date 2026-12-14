@@ -208,6 +208,8 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
     { spell: null, controller: 0, cast_complete: true, targets: [], triggered: { handle: 'trigger-1', ability: { origin: 'rule', label: 'The monarch draws a card' } } },
     { spell: spell.handle, controller: 0, cast_complete: true, spell_copy: true, targets: [], x: '2', handle: 'c1' },
   ];
+  const grantor = metadata.cards.find((c) => c.oracle_id !== spell.oracle_id && c.faces.length === 1)!;
+  v.stack[0]!.permission_oracle_id = grantor.oracle_id;
   const stTable = livePlayModel(st, metadata, route)!;
   const stackSpell = stTable.stack!.cards[0]!;
   assert.equal(stackSpell.id, 's1'); assert.equal(stackSpell.face.name, 'Back Name');
@@ -222,7 +224,7 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   assert.ok(stackSpell.onStack!.lines!.includes('Convoked by 2 Rats'));
   assert.ok(stackSpell.onStack!.lines!.includes('Sacrificed Relentless Rats'));
   assert.ok(stackSpell.facts!.includes('Chosen modes: Mode 1, Mode 1, Mode 3'));
-  assert.ok(stackSpell.facts!.includes('Cast for its flashback cost'));
+  assert.ok(stackSpell.facts!.includes(`Flashback (${grantor.faces[0]!.name})`));
   assert.ok(stackSpell.facts!.includes("Can't be countered"));
   // A copy reads as one and is never "being cast" (CR 707.10).
   const copied = stTable.stack!.cards[2]!.onStack!;

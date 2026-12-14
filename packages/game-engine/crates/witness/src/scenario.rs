@@ -27,7 +27,8 @@
 //!   `stack=<N>`, `triggers=<N>`, `tok <s>[:<Name>]=<N>`, `kw <c>=<k1,k2|->`, `has_kw <c>=<k>`, `no_kw <c>=<k>`,
 //!   `col <c>=<W,U,...|->`, `mana <s>=<R:2,G:1|->`, `mana_abils <c>=<W,U|->`, `subtypes <c>=<s1,s2|->`,
 //!   `has_type <c>=<Kind>`, `kind <c>=<Kind>`, `no_pt <c>=y`, `monarch=<s|->`,
-//!   `can_cast <c>=<y|n>`, `can_cast_back <c>=<y|n>`, `can_cast_down <c>=<y|n>`, `offer_to=<zone>[+tapped][/<rest>]|-`,
+//!   `can_cast[_grant] <c>=<y|n|text=mana[=term|term][@name|-]>`, `stack_cast <seat>=<flashback|->@name|-`,
+//!   `can_cast_back <c>=<y|n>`, `can_cast_down <c>=<y|n>`, `offer_to=<zone>[+tapped][/<rest>]|-`,
 //!   `can_face_up <c>=<y|n>`, `can_exile_hand <c>=<y|n>`, `can_land <c>=<y|n>`, `can_act <c>[.<i>]=<y|n>`, `can_mana <c>=<y|n>`,
 //!   `live <s>=<y|n>`, `step=<Step>`, `turn=<N>`, `face_down <c>=<y|n>`, `transforms <c>=<N>`,
 //!   `cost=<G>[+<C,C>]`, `paid=<G>[+<C,C>|-]`, `reason=[<s>:]<Reason>`, `offer_objs=<c1,c2|->`,
@@ -586,6 +587,54 @@ fn next_checked(g: &mut Game) -> Decision<Rules> {
     d
 }
 
+/// Use the same priority action for a command and its can_ assertion.
+#[track_caller]
+fn priority_action(g: &Game, cmd: &str, arg: &str) -> Action<Rules> {
+    if cmd == "cast_grant" {
+        let (card, source) = arg
+            .split_once('@')
+            .map_or((arg, None), |(c, s)| (c, Some(resolve_obj(g, s))));
+        let (card, face) = match card.split_once('.') {
+            Some((c, "back")) => (c, CardFace::Back),
+            Some((c, "front")) => (c, CardFace::Front),
+            _ => (card, CardFace::Front),
+        };
+        return Action::CastGranted {
+            card: resolve_obj(g, card),
+            face,
+            source,
+        };
+    }
+    if cmd == "act" {
+        let (card, index) = arg
+            .split_once('.')
+            .map_or((arg, 0), |(c, i)| (c, parse_u32(i)));
+        return Action::ActivateAbility {
+            object: resolve_obj(g, card),
+            ability: ActivatedAbilityIdentity::Printed { index },
+        };
+    }
+    let object = resolve_obj(g, arg);
+    match cmd {
+        "cast" => Action::Cast { card: object },
+        "cast_back" => Action::CastBackFace { card: object },
+        "cast_down" => Action::CastFaceDown { card: object },
+        "exile_hand" => Action::ExileFromHand { card: object },
+        "land" => Action::PlayLand { object },
+        "land_back" => Action::PlayLandBackFace { object },
+        "mana" => Action::ActivateMana { object },
+        "face_up" => Action::TurnFaceUp {
+            object,
+            route: FaceUpRoute::Morph,
+        },
+        "face_up_cost" => Action::TurnFaceUp {
+            object,
+            route: FaceUpRoute::ManaCost,
+        },
+        _ => panic!("unknown priority action {cmd}"),
+    }
+}
+
 #[track_caller]
 fn run_cmd(g: &mut Game, raw: &str) {
     let (cmd, rest) = raw
@@ -594,51 +643,9 @@ fn run_cmd(g: &mut Game, raw: &str) {
     match cmd {
         "play" => run_driver_cmd(g, false, rest),
         "use" => run_driver_cmd(g, true, rest),
-        "cast" => Driver::cast(g, resolve_card(g, rest)),
-        "cast_back" | "cast_down" | "exile_hand" | "land" | "land_back" => {
-            let o = resolve_obj(g, rest);
-            let action = match cmd {
-                "cast_back" => Action::CastBackFace { card: o },
-                "cast_down" => Action::CastFaceDown { card: o },
-                "exile_hand" => Action::ExileFromHand { card: o },
-                "land" => Action::PlayLand { object: o },
-                _ => Action::PlayLandBackFace { object: o },
-            };
-            Driver::action(g, action);
-        }
-        "cast_grant" => {
-            let (card_part, source) = match rest.split_once('@') {
-                Some((c, s)) => (c, Some(resolve_obj(g, s))),
-                None => (rest, None),
-            };
-            let (c, face) = match card_part.split_once('.') {
-                Some((c, "back")) => (resolve_obj(g, c), CardFace::Back),
-                Some((c, "front")) => (resolve_obj(g, c), CardFace::Front),
-                _ => (resolve_obj(g, card_part), CardFace::Front),
-            };
-            Driver::action(
-                g,
-                Action::CastGranted {
-                    card: c,
-                    face,
-                    source,
-                },
-            );
-        }
-        // `face_up N` pays morph; `face_up_cost N` a manifested card's mana cost (CR 701.40b).
-        "face_up" | "face_up_cost" => Driver::action(
-            g,
-            Action::TurnFaceUp {
-                object: resolve_obj(g, rest),
-                route: [FaceUpRoute::ManaCost, FaceUpRoute::Morph][usize::from(cmd == "face_up")],
-            },
-        ),
-        "act" => {
-            let (c, i) = match rest.split_once('.') {
-                Some((c, i)) => (resolve_card(g, c).0, parse_u32(i)),
-                None => (resolve_card(g, rest).0, 0),
-            };
-            activate_printed(g, c, i);
+        "cast" | "cast_back" | "cast_down" | "exile_hand" | "land" | "land_back" | "cast_grant"
+        | "face_up" | "face_up_cost" | "act" => {
+            Driver::action(g, priority_action(g, cmd, rest));
         }
         // `mana N.O=P`: option O with output P chosen up front.
         "mana" => {
@@ -1046,6 +1053,7 @@ fn check_one(g: &Game, raw: &str) {
         .split_once(' ')
         .map_or((lhs, ""), |(k, a)| (k, a.trim()));
     let context = || g.observe_seat(parse_u8(arg)).decision_context.unwrap();
+    let permission = |name: &str| (name != "-").then(|| oracle_id(&g.prepared.catalog, name));
     match key {
         "life" => {
             let seat = parse_u8(arg);
@@ -1322,22 +1330,29 @@ fn check_one(g: &Game, raw: &str) {
             let want = (rhs != "-").then(|| PlayerId(parse_u8(rhs)));
             assert_eq!(g.state.rules.monarch, want, "{raw}");
         }
-        "can_cast" | "can_cast_back" | "can_cast_down" | "can_exile_hand" => {
-            let card = resolve_obj(g, arg);
-            let action = match key {
-                "can_cast_back" => Action::CastBackFace { card },
-                "can_cast_down" => Action::CastFaceDown { card },
-                "can_exile_hand" => Action::ExileFromHand { card },
-                _ => Action::Cast { card },
-            };
+        "can_cast" | "can_cast_back" | "can_cast_down" | "can_exile_hand" | "can_cast_grant"
+        | "can_land" | "can_mana" | "can_act" | "can_face_up" | "can_face_up_cost" => {
+            let action = priority_action(g, &key[4..], arg);
             let candidate = Candidate::Action { action };
-            if let Some((text, mana)) = rhs.split_once('=') {
+            if let Some((text, rest)) = rhs.split_once('=') {
                 let mut next = g.fork();
                 let d = next.req();
                 let ctx = next.observe_seat(d.player.0).decision_context.unwrap();
                 let label = &ctx.candidates[d.index(&candidate).unwrap() as usize];
+                let rest = if let Some((cost, name)) = rest.split_once('@') {
+                    assert_eq!(
+                        label.permission_oracle_id.as_deref(),
+                        permission(name),
+                        "{raw}"
+                    );
+                    cost
+                } else {
+                    rest
+                };
+                let (mana, terms) = rest.split_once('=').unwrap_or((rest, ""));
                 assert_eq!(label.text, text, "{raw}");
                 assert_eq!(label.mana, Some(parse_mana_cost(mana)), "{raw}");
+                assert_eq!(label.terms.join("|"), terms, "{raw}");
             } else {
                 let offered = g.next_test_decision().index(&candidate).is_some();
                 assert_eq!(offered, parse_bool(rhs), "{raw}");
@@ -1356,53 +1371,6 @@ fn check_one(g: &Game, raw: &str) {
                 Some(PickRoute::To(to)) => format!("{to:?}"),
             };
             assert_eq!(got, rhs, "{raw}");
-        }
-        "can_face_up" | "can_face_up_cost" => {
-            let object = resolve_obj(g, arg);
-            let route =
-                [FaceUpRoute::ManaCost, FaceUpRoute::Morph][usize::from(key == "can_face_up")];
-            let offered = g
-                .next_test_decision()
-                .index(&Candidate::Action {
-                    action: Action::TurnFaceUp { object, route },
-                })
-                .is_some();
-            assert_eq!(offered, parse_bool(rhs), "{raw}");
-        }
-        "can_land" => {
-            let object = resolve_obj(g, arg);
-            let offered = g
-                .next_test_decision()
-                .index(&Candidate::Action {
-                    action: Action::PlayLand { object },
-                })
-                .is_some();
-            assert_eq!(offered, parse_bool(rhs), "{raw}");
-        }
-        "can_act" => {
-            let (c, i) = match arg.split_once('.') {
-                Some((c, i)) => (resolve_obj(g, c), parse_u32(i)),
-                None => (resolve_obj(g, arg), 0),
-            };
-            let action = Action::ActivateAbility {
-                object: c,
-                ability: ActivatedAbilityIdentity::Printed { index: i },
-            };
-            let offered = g
-                .next_test_decision()
-                .index(&Candidate::Action { action })
-                .is_some();
-            assert_eq!(offered, parse_bool(rhs), "{raw}");
-        }
-        "can_mana" => {
-            let action = Action::ActivateMana {
-                object: resolve_obj(g, arg),
-            };
-            let offered = g
-                .next_test_decision()
-                .index(&Candidate::Action { action })
-                .is_some();
-            assert_eq!(offered, parse_bool(rhs), "{raw}");
         }
         "cost" | "paid" => {
             let entry = g.state.rules.stack.last().expect("empty stack for cost");
@@ -1484,17 +1452,31 @@ fn check_one(g: &Game, raw: &str) {
             let d = g.next_test_decision();
             assert_eq!(d.candidates.len(), parse_u32(rhs) as usize, "{raw}");
         }
-        "chosen_costs" => {
+        "chosen_costs" | "stack_cast" => {
             let mut next = g.fork();
             next.req();
             let view = next.observe_seat(parse_u8(arg)).view;
-            let entry = view.stack.last().expect("empty stack for chosen costs");
-            let chosen = entry.selected_additional_costs.as_deref().unwrap();
-            assert_eq!(
-                chosen.iter().map(|c| c.text.as_str()).collect::<Vec<_>>(),
-                rhs.split('|').collect::<Vec<_>>(),
-                "{raw}"
-            );
+            let entry = view.stack.last().expect("empty stack");
+            if key == "stack_cast" {
+                let (route, name) = rhs.split_once('@').unwrap();
+                assert_eq!(
+                    if entry.flashback { "flashback" } else { "-" },
+                    route,
+                    "{raw}"
+                );
+                assert_eq!(
+                    entry.permission_oracle_id.as_deref(),
+                    permission(name),
+                    "{raw}"
+                );
+            } else {
+                let chosen = entry.selected_additional_costs.as_deref().unwrap();
+                assert_eq!(
+                    chosen.iter().map(|c| c.text.as_str()).collect::<Vec<_>>(),
+                    rhs.split('|').collect::<Vec<_>>(),
+                    "{raw}"
+                );
+            }
         }
         "offer_submit" => {
             let mut next = g.fork();
