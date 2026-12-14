@@ -317,7 +317,11 @@ fn project_effect<
                 .map(|source| txn.visible_ability_oracle_id(source).map(str::to_owned))
                 .transpose()?,
             text: txn
-                .trigger_source_label(None, EffectiveTriggerAbility::Followup { creator, cursor })
+                .trigger_source_label(
+                    None,
+                    EffectiveTriggerAbility::Followup { creator, cursor },
+                    false,
+                )
                 .map(Into::into),
             event: event.clone(),
             turn,

@@ -179,27 +179,29 @@
 }
 
 /* The stack peek: a FIT.seatEnd slot closing the band's first row, as
-   frameless as the seats beside it. Two fixed lines (head, then the top
-   object's name over up to two lines) fill FIT.seatStrip, so a spell coming
-   or going moves nothing. */
+   frameless as the seats beside it. Two fixed rows (head, then the top
+   object's name over up to three lines) fill FIT.seatStrip, so a spell coming
+   or going moves nothing. It reaches .25rem up into the band's padding, its
+   outer height still FIT.seatStrip, so a third line clears the band's wave. */
 .peek {
   position: relative;
   flex: none;
   inline-size: 8rem; /* FIT.seatEnd */
-  block-size: 3.75rem; /* FIT.seatStrip */
+  block-size: 4rem; /* FIT.seatStrip + the .25rem above */
+  margin-block-start: -.25rem;
   border-radius: .625rem;
 }
 .peek::before {
   content: '';
   position: absolute;
   inset-inline-start: calc(-.1875rem - .5px);
-  inset-block: 1rem;
+  inset-block: 1.25rem 1rem; /* the seats' dividers' span */
   inline-size: 1px;
   background: rgb(255 255 255 / .08);
 }
 .peekButton {
   display: grid;
-  grid-template-rows: 1.25rem 2rem;
+  grid-template-rows: 1.125rem 2.625rem;
   align-content: center;
   inline-size: 100%;
   block-size: 100%;
@@ -217,18 +219,18 @@
 .peekButton:hover:not(:disabled), .peek[data-open] .peekButton { background-color: rgb(255 255 255 / .045); }
 .peekButton:focus-visible { outline: 2px solid var(--game-text); outline-offset: -2px; }
 .peekButton:disabled { cursor: default; color: var(--game-muted); }
-.peekHead { display: flex; align-items: center; gap: .375rem; font: 600 var(--game-text-md)/1.25rem var(--game-sans); }
+.peekHead { display: flex; align-items: center; gap: .375rem; font: 600 var(--game-text-md)/1.125rem var(--game-sans); }
 .peekCount { color: var(--game-horizon-amber); font-variant-numeric: tabular-nums; }
 .peekCaret { inline-size: .75rem; block-size: .75rem; margin-inline-start: auto; fill: none; stroke: currentColor; stroke-width: 1.5; transition: rotate var(--game-fast); }
 .peek[data-open] .peekCaret { rotate: 180deg; }
 .peekName {
   display: -webkit-box;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
+  -webkit-line-clamp: 3;
   overflow: hidden;
   color: var(--game-soft);
   font-size: var(--game-text-small);
-  line-height: 1rem;
+  line-height: .875rem;
   overflow-wrap: anywhere;
 }
 .peekButton:disabled .peekName { color: var(--game-muted); }
