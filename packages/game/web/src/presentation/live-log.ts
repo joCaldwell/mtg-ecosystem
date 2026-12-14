@@ -649,7 +649,7 @@ function damaged(lines: Lines, view: View, was: ReadonlyMap<string, VisibleObjec
     const source = e.source ? object(e.source) : undefined;
     const by: LogPart[] = source ? [{ object: source }, ' dealt'] : e.oracle_id ? [{ oracle_id: e.oracle_id }, ' dealt'] : ['Dealt'];
     const key = JSON.stringify([e.controller, e.source ?? e.oracle_id ?? null, e.amount, e.combat, resolution]);
-    const like = hit && hits.find((h) => h.key === key && sameCard(h.objects[0]!, hit));
+    const like = hit && hits.find((h) => h.key === key && sameCard(h.objects[0]!, hit) && !h.objects.some((o) => o.handle === hit.handle));
     if (like) { like.objects.push(hit); like.draft.parts = [...like.by, ` ${amount(e.amount)} ${e.combat ? 'combat ' : ''}damage each to `, ...list(like.objects)]; continue; }
     lines.at = i;
     const draft = lines.add(e.controller, [...by, ` ${amount(e.amount)} ${e.combat ? 'combat ' : ''}damage to `, to]);
@@ -808,8 +808,7 @@ export function liveLogPanel(log: LiveLog | null, view: View, metadata: Presenta
   };
   const named = (oracle_id: string) => oracleCard(printed, images, oracle_id);
   const part = (p: LogPart): PlayLogPart => (typeof p === 'string' ? p : 'object' in p ? card(p.object) : 'word' in p ? { word: p.word, seat: seat(p.player) } : named(p.oracle_id));
-  const last = log?.entries.at(-1);
-  const entries = last && winner !== undefined ? [...log!.entries, { key: 'won', turn: last.turn, player: winner, parts: ['Won the game'] }] : log?.entries ?? [];
+  const entries = winner === undefined ? log?.entries ?? [] : [...log?.entries ?? [], { key: 'won', turn: turnOf(view), player: winner, parts: ['Won the game'] }];
   const groups: { turn: number; entries: LogEntry[] }[] = [];
   for (const entry of entries) {
     const last = groups.at(-1);
