@@ -106,7 +106,8 @@
   font: 500 .6875rem/1.2 var(--game-sans); font-variant-numeric: tabular-nums;
   opacity: .7;
 }
-.keysIdle kbd { opacity: .35; }
+/* An idle key keeps a whole outlined cap, so it never reads as cut off. */
+.keysIdle kbd { background: none; box-shadow: inset 0 0 0 1px currentColor; opacity: .45; }
 .note { display: inline-flex; align-items: center; gap: .3em; color: var(--game-muted); font: 500 .8125rem/1.3 var(--game-sans); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .note b { color: var(--game-text); font-weight: 650; }
 .note[data-alert] b { color: var(--game-action-alert); }

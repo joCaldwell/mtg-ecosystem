@@ -236,6 +236,12 @@ for (const mode of ['opening', 'discard', 'attack', 'block', 'number', 'type', '
   });
 }
 
+test('the attack and block bars open in one outline', async ({ page, browser }) => {
+  const outline = async (on: Page, mode: 'attack' | 'block') => { await host(on, mode); const bar = on.locator('section:has(> [data-zone="l"]):not([data-probe])');
+    return bar.evaluate((s) => [s, ...s.querySelectorAll(':scope > [data-zone]')].map((e) => [e.getBoundingClientRect().x, e.getBoundingClientRect().width])); };
+  expect(await outline(await browser.newPage({ viewport: { width: 1280, height: 720 } }), 'block')).toEqual(await outline(page, 'attack'));
+});
+
 test('live supplied discard submits its original context and journals exact bytes before sending', async ({ page }) => {
   const proof = await host(page, 'discard');
   // A 0..1 pick offers the empty answer and sends a card click without a separate confirm.
