@@ -110,11 +110,7 @@ pub(super) fn split(face: &mut ParseResult) -> Result<SplitFace, Failure> {
 /// keeps, re-rooted at the part. The printed-line check has already run and
 /// the returned typed abilities carry the AST from here, so the part keeps no
 /// raw ability.
-fn part_line(
-    line: &SourceLine,
-    text: &str,
-    rooted: impl Fn(&str) -> Option<String>,
-) -> SourceLine {
+fn part_line(line: &SourceLine, text: &str, rooted: impl Fn(&str) -> Option<String>) -> SourceLine {
     SourceLine {
         recorded_costs: Default::default(),
         node_starts: line
