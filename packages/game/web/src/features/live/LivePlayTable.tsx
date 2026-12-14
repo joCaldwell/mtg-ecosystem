@@ -1061,7 +1061,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       return { ...words, ...counted ? { name: stageAs.title, prompt: stageSource } : { prompt: null },
         progress: moves ? null : onStage.mode === 'arrange' ? onStage.progress(shelved.placement) : onStage.progress(shelved.chosen), busy: !current || !!carried,
         primary: moves ? moves[0]!.id : 'done', options: [view],
-        commits: moves ?? [{ id: 'done', ...counted ? { label: 'Confirm' } : libraryLabel({ submit: explanation.submit ?? 'Confirm', empty: explanation.empty ?? null }, shelfDraft.every((slot) => !slot.length)), disabled: !current || !tableDraftComplete(asked, shelfDraft) || !!carried, onSelect: () => libraryDone() }] };
+        commits: moves ?? [{ id: 'done', ...counted ? { label: 'Confirm' } : libraryLabel(explanation.submit ?? 'Confirm', explanation.empty, shelfDraft.every((slot) => !slot.length)), disabled: !current || !tableDraftComplete(asked, shelfDraft) || !!carried, onSelect: () => libraryDone() }] };
     }
     if (asked.shape.shape === 'pay') return payRow();
     if (pick && asked.reason.reason === 'opening_hand') return openingRow(asked.reason, pick);
@@ -1667,12 +1667,11 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
 }
 
 /** The library panel's commit: core's empty answer label while nothing is
- * picked ("Find nothing"), else its commit ("Find"), Done when it has none;
- * the other label keeps its room. */
-function libraryLabel(words: { readonly submit?: string | null; readonly empty?: string | null }, none: boolean): { label: string; room?: string } {
-  const go = words.submit ?? 'Done';
-  if (!words.empty) return { label: go };
-  return none ? { label: words.empty, room: go } : { label: go, room: words.empty };
+ * picked ("Find nothing"), else its commit ("Find"), which core always sends
+ * for cards off the table; the other label keeps its room. */
+function libraryLabel(submit: string, empty: string | null | undefined, none: boolean): { label: string; room?: string } {
+  if (!empty) return { label: submit };
+  return none ? { label: empty, room: submit } : { label: submit, room: empty };
 }
 
 /** The bar's way between the Gallery and the table; both labels keep their room. */

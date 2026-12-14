@@ -311,11 +311,15 @@ fn distinguish(txn: &RulesTxn, d: &Decision<Viewer>, labels: &mut [CandidateLabe
     }
 }
 
-/// Payment publishes its own funding-dependent actions. Direct picks submit on click.
-fn needs_commit(shape: &Shape, pairing: bool) -> bool {
+/// Payment publishes its own funding-dependent actions. Direct picks submit
+/// on click; picks among cards off the table stage in a panel and always commit.
+fn needs_commit(shape: &Shape, pairing: bool, library: bool) -> bool {
     match shape {
         Shape::Pick { slots, .. } => {
-            pairing || slots.len() > 1 || slots.iter().any(|s| s.max > 1 || s.min < s.max)
+            pairing
+                || library
+                || slots.len() > 1
+                || slots.iter().any(|s| s.max != 1 || s.min < s.max)
         }
         Shape::Pay { .. } => false,
         Shape::Number { .. }
@@ -573,6 +577,7 @@ pub(super) fn describe(
         }
         SearchSplitBattlefield => {
             verb = Some("Put into play");
+            commit = verb;
             ctx.detail = Some("Put the other land into your hand.".into());
             ("Library", "Which land enters tapped?".into())
         }
@@ -924,7 +929,23 @@ pub(super) fn describe(
     // A choice about a card is still direct.
     let pairing = one.is_some_and(|s| s.subject.is_some())
         && !subject.is_some_and(|i| matches!(d.candidates[i as usize], Candidate::Object { .. }));
-    if needs_commit(&d.shape, pairing) {
+    // A pick among cards off the viewer's table (a library, another player's
+    // hand, or cards looked at, CR 701.20e) is staged in a panel, so its
+    // commit word is published.
+    let library = matches!(d.reason, ChooseInspected)
+        || (!d.candidates.is_empty()
+            && d.candidates.iter().all(|c| {
+                matches!(c, Candidate::Object { object } if txn
+                .resolve_handle(viewer, object)
+                .ok()
+                .and_then(|id| identified_candidate_object(txn, viewer, id))
+                .is_some_and(|o| match o.zone {
+                    Zone::Library { .. } => true,
+                    Zone::Hand { owner } => owner != viewer,
+                    _ => false,
+                }))
+            }));
+    if needs_commit(&d.shape, pairing, library) {
         let label = commit
             .filter(|word| !word.trim().is_empty())
             .ok_or(QueryRejection::Invariant)?;
