@@ -397,9 +397,12 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
     if (from && source === 'stack' && from.handle in casting) { delete casting[from.handle]; continue; }
     if (from && source === 'stack' && departed.has(from.handle)) continue;
     if (!to) {
-      const where = destination.get(from!);
+      // A token that left the battlefield ceases to exist where it went (CR 704.5d), so only the host's move says where.
+      const where = events.find((e): e is Moved => e.kind === 'moved' && e.previous === from!.handle)?.to.zone ?? destination.get(from!);
       if ((source === 'stack' && copy(from!, before)) || unseen.has(from!)) continue;
-      if (where === 'hand') lines.add(from!.owner, [{ object: from! }, ' returned to hand', ...why]);
+      if (where === 'exile') lines.add(source === 'battlefield' ? from!.controller : from!.owner, [{ object: from! }, ' was exiled', ...why]);
+      else if (where === 'graveyard' && source === 'battlefield') lines.add(from!.controller, [{ object: from! }, isType(from!, 'creature') && !why.length ? ' died' : ' went to the graveyard', ...why]);
+      else if (where === 'hand') lines.add(from!.owner, [{ object: from! }, ' returned to hand', ...why]);
       else if (where === 'library') lines.add(from!.owner, [{ object: from! }, ' was put into the library', ...why]);
       else lines.add(source === 'battlefield' ? from!.controller : from!.owner, [{ object: from! }, ` left ${ZONE_WORDS[source!]}`, ...why]);
       continue;
