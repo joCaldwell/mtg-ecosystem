@@ -4703,7 +4703,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 107.3, 601.2b: the value announced for X.",
+            "description": "CR 107.3, 601.2b: the value announced for X. In a cast trigger,\nthe X announced for the cast spell (CR 107.3e).",
             "properties": {
               "ref": {
                 "const": "announced_x",
@@ -15610,7 +15610,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 107.3, 601.2b: the value announced for X.",
+            "description": "CR 107.3, 601.2b: the value announced for X. In a cast trigger,\nthe X announced for the cast spell (CR 107.3e).",
             "properties": {
               "ref": {
                 "const": "announced_x",
@@ -23543,7 +23543,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 107.3, 601.2b: the value announced for X.",
+            "description": "CR 107.3, 601.2b: the value announced for X. In a cast trigger,\nthe X announced for the cast spell (CR 107.3e).",
             "properties": {
               "ref": {
                 "const": "announced_x",
@@ -37450,7 +37450,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 107.3, 601.2b: the value announced for X.",
+            "description": "CR 107.3, 601.2b: the value announced for X. In a cast trigger,\nthe X announced for the cast spell (CR 107.3e).",
             "properties": {
               "ref": {
                 "const": "announced_x",
@@ -58133,7 +58133,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 107.3, 601.2b: the value announced for X.",
+            "description": "CR 107.3, 601.2b: the value announced for X. In a cast trigger,\nthe X announced for the cast spell (CR 107.3e).",
             "properties": {
               "ref": {
                 "const": "announced_x",
