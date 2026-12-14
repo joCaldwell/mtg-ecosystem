@@ -222,7 +222,7 @@ fn blocker_filters_counts_and_combat_damage_assignment() {
             Candidate::Object { object } if object.card == CardId(3) => "Palace Guard",
             Candidate::Player {
                 player: PlayerId(1),
-            } => "Player 2",
+            } => "Seat 2",
             o => panic!("{o:?}"),
         };
         assert!(l.text == want && l.source.is_none());
@@ -551,14 +551,14 @@ fn goad_weighs_defenders_and_only_elected_attack_costs() {
     }
     // CR 701.15b: only a short creature gets a reason; unlimited, idle ones count every requirement.
     let goaded = "Grizzly Bears attacks each combat if able and attacks a player other than";
-    let nine = format!("{goaded} Player 1 and Player 2 if able");
+    let nine = format!("{goaded} Seat 1 and Seat 2 if able");
     assert_eq!(
         reasons,
         [
             format!("2 more requirements can be obeyed: {nine}."),
             format!("1 more requirement can be obeyed: {nine}."),
             format!("4 more requirements can be obeyed: {nine}."),
-            format!("1 more requirement can be obeyed: {nine}; {goaded} Player 1 if able."),
+            format!("1 more requirement can be obeyed: {nine}; {goaded} Seat 1 if able."),
         ]
     );
 }

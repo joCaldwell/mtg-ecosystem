@@ -38,7 +38,7 @@ pub(super) fn damage(
     };
     let to = match recipient {
         PlayerTargetEntity::Player { player } if *player == viewer => "you".into(),
-        PlayerTargetEntity::Player { player } => format!("Player {}", player.0 + 1),
+        PlayerTargetEntity::Player { player } => player_name(*player),
         PlayerTargetEntity::Object { object } => object_candidate_text(txn, viewer, object, false),
     };
     for (label, (mut name, index)) in labels.iter_mut().zip(names) {
