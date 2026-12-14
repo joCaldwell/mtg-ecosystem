@@ -245,7 +245,7 @@
 /* The column ends under the card's top: what does not fit folds into "⋯N"
    (PlayCardView), the count and power/toughness never. */
 .slot:not([data-tapped], [data-size='mini']):has(> .card:not([data-text])) > .badges { max-block-size: calc(var(--game-h) * .55 - .25rem); }
-.slot[data-tapped]:not([data-edge]):has(> .card:not([data-text])) > .badges { max-block-size: calc(var(--game-w) - .5rem); }
+.slot[data-tapped]:not([data-edge]):has(> .card:not([data-text])) > .badges { max-block-size: calc(var(--game-w) - .5rem - var(--game-token-room, 0px)); }
 /* A text-only face has no art to hold them: its words end clear of a foot
    that holds the current power/toughness and the badges, laid in one row
    there. Tapped, that foot is the rotated face's right edge. */
@@ -359,7 +359,6 @@ button.counters:hover .badge { border-color: rgb(255 255 255 / .6); }
 }
 .corner:hover, .corner[aria-expanded='true'] { background: var(--game-accent); color: var(--game-ink); border-color: transparent; }
 .slot[data-tapped] > .corner { inset-block-start: calc((var(--game-h) - var(--game-w)) / 2 + .25rem); }
-.slot[data-tapped]:not([data-edge], [data-size='row']) > .corner { inset-inline: .25rem auto; }
 /* Only the innermost slot: a host's button stays hidden while its attachment is pointed at. */
 .slot:hover:not(:has(.slot:hover)) > .corner, .slot:focus-within:not(:has(.slot:focus-within)) > .corner,
 .corner[aria-expanded='true'] { display: inline-flex; }
@@ -494,8 +493,9 @@ button.counters:hover .badge { border-color: rgb(255 255 255 / .6); }
 }
 .slot[data-tapped] > .token { inset-block-start: calc((var(--game-h) - var(--game-w)) / 2); }
 /* Tapped, the card's top-left (its name's start) turns to the upper right, so
-   the mark and the corner button take the upper left (its foot) instead. A
-   split's edge shows only its right, where its words are hidden. */
+   the mark takes the upper left (its foot) instead, the art's badge column
+   ending below it. A split's edge shows only its right, where its words are hidden. */
+.slot[data-tapped]:not([data-edge]):has(> .token) { --game-token-room: max(.625rem, var(--game-w) * .14); }
 .slot[data-tapped]:not([data-edge]) > .token {
   inset-inline: 0 auto;
   border-start-end-radius: 0;
@@ -579,7 +579,7 @@ button.counters:hover .badge { border-color: rgb(255 255 255 / .6); }
   max-block-size: calc(min(var(--game-h) * .55, var(--game-h) - var(--game-amount-at) - var(--game-amount-h) - .1875rem) - .25rem);
 }
 .slot[data-tapped]:not([data-edge], [data-size='mini']):has(> [data-play-amount]):has(> .card:not([data-text])) > .badges {
-  max-block-size: calc((var(--game-h) + var(--game-w)) / 2 - var(--game-amount-at) - var(--game-amount-h) - .4375rem);
+  max-block-size: calc((var(--game-h) + var(--game-w)) / 2 - var(--game-amount-at) - var(--game-amount-h) - .4375rem - var(--game-token-room, 0px));
 }
 /* On a text face the amount takes the badge row while it is chosen, the
    badges folding into it, so the words keep the reserve they had. */
