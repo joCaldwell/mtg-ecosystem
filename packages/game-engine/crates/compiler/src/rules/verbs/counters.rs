@@ -153,12 +153,16 @@ pub(super) fn remove(
         let from = if is_set(from) {
             referent::board_set(cx, from)?
         } else if cx.context != Context::Spell && crate::references::names_source(from) {
-            SetExpr::One { object: kir::Ref::Source }
+            SetExpr::One {
+                object: kir::Ref::Source,
+            }
         } else if let Some(pronoun) = referent::pronoun(cx, from)? {
             pronoun
         } else if matches!(from, ast::ObjectRef::Target(_)) {
             let slot = printed_target(cx, from, TargetRequirement::Permanent)?;
-            SetExpr::One { object: kir::Ref::Target { slot } }
+            SetExpr::One {
+                object: kir::Ref::Target { slot },
+            }
         } else {
             return Err(reject());
         };

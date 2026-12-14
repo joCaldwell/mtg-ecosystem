@@ -220,24 +220,30 @@ impl VerbDesc for Counters {
                     amount,
                 },
                 None,
-            ) if counter.as_ref().is_none_or(CounterKind::admitted) && amount.is_none() => match from {
-                // CR 122.1, 608.2h: all counters (of a kind) from the exact
-                // source, a legal target, a bound object or a battlefield set.
-                SetExpr::One { object: Ref::Source }
-                    if walk.env.context != Context::Spell
+            ) if counter.as_ref().is_none_or(CounterKind::admitted) && amount.is_none() => {
+                match from {
+                    // CR 122.1, 608.2h: all counters (of a kind) from the exact
+                    // source, a legal target, a bound object or a battlefield set.
+                    SetExpr::One {
+                        object: Ref::Source,
+                    } if walk.env.context != Context::Spell
                         && matches!(walk.env.source_zone, FunctioningZone::Battlefield) =>
-                {
-                    Ok(Tiers::EXECUTES)
+                    {
+                        Ok(Tiers::EXECUTES)
+                    }
+                    SetExpr::One {
+                        object: Ref::Target { slot },
+                    } if walk.domain(*slot)?.is_battlefield_permanent() => Ok(Tiers::EXECUTES),
+                    SetExpr::One {
+                        object: Ref::BoundVar { .. },
+                    } => Ok(Tiers::EXECUTES),
+                    SetExpr::Matching {
+                        zone: ZoneExpr::Battlefield,
+                        ..
+                    } => Ok(Tiers::EXECUTES),
+                    _ => unaudited("counter removal recipient or amount"),
                 }
-                SetExpr::One { object: Ref::Target { slot } }
-                    if walk.domain(*slot)?.is_battlefield_permanent() =>
-                {
-                    Ok(Tiers::EXECUTES)
-                }
-                SetExpr::One { object: Ref::BoundVar { .. } } => Ok(Tiers::EXECUTES),
-                SetExpr::Matching { zone: ZoneExpr::Battlefield, .. } => Ok(Tiers::EXECUTES),
-                _ => unaudited("counter removal recipient or amount"),
-            },
+            }
             (
                 Verb::RemoveCounters {
                     from,
@@ -247,31 +253,31 @@ impl VerbDesc for Counters {
                 None,
             ) => match from {
                 SetExpr::One { object: from } => match from {
-                // CR 113.6, 113.7: the source of an activated or triggered
-                // ability that functions on the battlefield, or of one that
-                // functions in exile (CR 702.62a).
-                Ref::Source
-                    if walk.env.context != Context::Spell
-                        && matches!(
-                            walk.env.source_zone,
-                            FunctioningZone::Battlefield | FunctioningZone::Exile
-                        )
-                        && counter.admitted()
-                        && *amount > Quantity::zero() =>
-                {
-                    Ok(Tiers::EXECUTES)
-                }
-                Ref::Target { slot }
-                    if counter.admitted()
-                        && *amount > Quantity::zero()
-                        && walk.domain(*slot)?.is_battlefield_permanent() =>
-                {
-                    Ok(Tiers::EXECUTES)
-                }
-                Ref::BoundVar { .. } if counter.admitted() && *amount > Quantity::zero() => {
-                    Ok(Tiers::EXECUTES)
-                }
-                _ => unaudited("counter removal recipient or amount"),
+                    // CR 113.6, 113.7: the source of an activated or triggered
+                    // ability that functions on the battlefield, or of one that
+                    // functions in exile (CR 702.62a).
+                    Ref::Source
+                        if walk.env.context != Context::Spell
+                            && matches!(
+                                walk.env.source_zone,
+                                FunctioningZone::Battlefield | FunctioningZone::Exile
+                            )
+                            && counter.admitted()
+                            && *amount > Quantity::zero() =>
+                    {
+                        Ok(Tiers::EXECUTES)
+                    }
+                    Ref::Target { slot }
+                        if counter.admitted()
+                            && *amount > Quantity::zero()
+                            && walk.domain(*slot)?.is_battlefield_permanent() =>
+                    {
+                        Ok(Tiers::EXECUTES)
+                    }
+                    Ref::BoundVar { .. } if counter.admitted() && *amount > Quantity::zero() => {
+                        Ok(Tiers::EXECUTES)
+                    }
+                    _ => unaudited("counter removal recipient or amount"),
                 },
                 _ => unaudited("counter removal recipient or amount"),
             },

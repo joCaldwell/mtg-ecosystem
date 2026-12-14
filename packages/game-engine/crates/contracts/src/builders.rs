@@ -392,7 +392,9 @@ impl TriggeredAbility {
         let mut program = SpellProgram::instructions(SpellTiming::Instant);
         program.instructions.push(Instruction::act(
             kir::Verb::RemoveCounters {
-                from: kir::SetExpr::One { object: kir::Ref::Source },
+                from: kir::SetExpr::One {
+                    object: kir::Ref::Source,
+                },
                 counter: Some(kir::CounterKind::Time),
                 amount: Some(Quantity::from(1)),
             },
