@@ -209,8 +209,7 @@ function RowBody({ card, count }: { card: PlayCard; count: number }) {
   const [failed, setFailed] = useState(false);
   const retry = useRetry(() => setFailed(true));
   const art = failed || play.settings.textCards ? null : card.face.art;
-  const copy = card.onStack?.copy;
-  const name = `${stackName(card)}${count > 1 ? ` · ${copy ? 'copy ' : ''}×${count}` : copy ? ' · copy' : ''}`;
+  const name = count > 1 ? `${stackName(card)} · ${card.onStack?.copy ? 'copy ' : ''}×${count}` : stackName(card);
   return <span className={styles.row} style={seatStyle(card.onStack?.tone)}>
     <span className={styles.edge} aria-hidden="true" />
     <PlayEffectArt key={art ? retry.attempt : 'face'} image={art ?? card.face.image} onError={art ? retry.error : undefined}

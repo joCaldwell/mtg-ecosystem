@@ -453,8 +453,8 @@ function departures(lines: Lines, before: View, events: readonly VisibleTableEve
   for (const e of events) {
     if (e.kind !== 'departed') continue;
     const entry = before.stack.find((s) => s.handle === e.handle);
-    // A cast or activation backed out before it finished was never logged.
-    if (!entry?.cast_complete) continue;
+    // A cast or activation backed out before it finished was never logged; a copy is never cast (CR 707.10).
+    if (!entry?.cast_complete && !entry?.spell_copy) continue;
     if (entry.spell) named.add(entry.spell);
     const word = { word: OUTCOME_WORDS[e.outcome.result], player: entry.controller };
     const to = e.outcome.result === 'removed' && e.destination ? [` for ${ZONE_WORDS[e.destination.zone]}`] : [];
