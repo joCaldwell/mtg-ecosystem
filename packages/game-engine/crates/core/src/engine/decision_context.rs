@@ -2,6 +2,7 @@
 //! Descriptions grant no legality, numeric bound, payment plan or rules permission.
 use super::*;
 mod wording;
+pub use wording::requirement_reason;
 
 impl RulesTxn {
     /// A replacement effect's source object, when this viewer can see it.
@@ -464,6 +465,10 @@ fn identified_candidate_object(txn: &RulesTxn, viewer: PlayerId, id: ObjectId) -
         .then_some(object)
 }
 
+fn player_name(player: PlayerId) -> String {
+    format!("Player {}", player.0 + 1)
+}
+
 fn source_text(source: &Option<DecisionSource>, fallback: &str) -> String {
     source
         .as_ref()
@@ -871,7 +876,7 @@ fn candidate_label(
             }
             "Stack item".into()
         }
-        Candidate::Player { player } => format!("Player {}", player.0 + 1),
+        Candidate::Player { player } => player_name(*player),
         Candidate::Trigger { trigger } => {
             if let Some(row) = txn
                 .resolve_trigger_handle(viewer, trigger)

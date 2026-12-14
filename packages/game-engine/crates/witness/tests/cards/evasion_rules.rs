@@ -420,6 +420,7 @@ fn combat_rule_reads_and_declaration_limits() {
         (&PAID[..11], vec![T::A(&[(2, 1)], false)]),
         (PAID, vec![T::A(&[(2, 1)], true)]),
     ];
+    let mut reasons = vec![];
     for (cards, tried) in rows {
         let mut g = game(recs, cards);
         if cards[0].0 == "Heckling Fiends" {
@@ -448,6 +449,7 @@ fn combat_rule_reads_and_declaration_limits() {
                     )
                 }
             };
+            reasons.extend(draft_reason(&g, &d, &ans));
             let before = g.snapshot().unwrap();
             assert_eq!(g.respond(d.player, d.id, ans).is_ok(), ok);
             if !ok {
@@ -456,6 +458,25 @@ fn combat_rule_reads_and_declaration_limits() {
         }
         checked(&g);
     }
+    // CR 508.1d: only drafts short on requirements alone get a reason.
+    let jug = "Juggernaut attacks each combat if able";
+    assert_eq!(
+        reasons,
+        [
+            format!("1 more requirement can be obeyed: {jug}; {jug}."),
+            format!("1 more requirement can be obeyed: {jug}."),
+        ]
+    );
+}
+
+/// The draft-check reason the observed decision gives this draft.
+fn draft_reason(g: &Game, d: &Decision<Rules>, draft: &Answer) -> Option<String> {
+    let seen = crate::checked_decision_labels(g, d);
+    let unmet = seen.decision?.shape.unmet_requirements(draft)?;
+    Some(mtg_core::requirement_reason(
+        &seen.decision_context?,
+        &unmet,
+    ))
 }
 
 #[test]
@@ -470,6 +491,7 @@ fn goad_weighs_defenders_and_only_elected_attack_costs() {
     ];
     // Seat 0 goads all three. Seat 1's Aura adds a second goad to
     // creature 9. Only seat 3 satisfies both player requirements.
+    let mut reasons = vec![];
     for (limit, legal, illegal) in [
         (
             "3B Jace Beleren",
@@ -512,7 +534,9 @@ fn goad_weighs_defenders_and_only_elected_attack_costs() {
                     .collect(),
             )
         };
-        assert!(d.shape.check(&answer(illegal)).is_err(), "{limit}");
+        let illegal = answer(illegal);
+        assert!(d.shape.check(&illegal).is_err(), "{limit}");
+        reasons.extend(draft_reason(&g, &d, &illegal));
         if let Shape::Pick { rules, .. } = &d.shape {
             for rule in rules {
                 if let mtg_core::JointRule::Maximize { default_picks, .. } = rule {
@@ -536,6 +560,19 @@ fn goad_weighs_defenders_and_only_elected_attack_costs() {
                 vec![d.index(&Candidate::Object { object: g.obj(12) }).unwrap()];
             assert!(d.shape.check(&walker).is_err());
         }
+        assert_eq!(draft_reason(&g, &d, &good), None);
         g.reply(&d, good);
     }
+    // CR 701.15b: unoffered defenders get no reason; under a limit only
+    // the creature short of the joint optimum is named, with its goaders.
+    let goaded = "Grizzly Bears attacks each combat if able and attacks a player other than";
+    let nine = format!("{goaded} Player 1 and Player 2 if able");
+    assert_eq!(
+        reasons,
+        [
+            format!("2 more requirements can be obeyed: {nine}."),
+            format!("1 more requirement can be obeyed: {nine}."),
+            format!("1 more requirement can be obeyed: {nine}; {goaded} Player 1 if able."),
+        ]
+    );
 }
