@@ -107,7 +107,7 @@ fn advice(catalog: &Catalog, observation: &Observation, limit: usize) -> Option<
             return None;
         }
     } else {
-        if entry.spell_copy || incomplete(true) != 1 {
+        if incomplete(true) != 1 {
             return None;
         }
         let (_, spell) = *objects.get(&entry.spell.as_ref()?.0)?;

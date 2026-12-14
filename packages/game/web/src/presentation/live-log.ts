@@ -142,7 +142,7 @@ const list = (objects: readonly VisibleObject[]): LogPart[] => {
 
 const turnOf = (view: View) => (view.setup ? 0 : view.turn.number);
 const castingIn = (view: View): LiveLog['casting'] =>
-  Object.fromEntries(view.stack.flatMap((entry) => entry.spell && !entry.cast_complete && !entry.spell_copy ? [[entry.spell, null]] : []));
+  Object.fromEntries(view.stack.flatMap((entry) => entry.spell && !entry.cast_complete ? [[entry.spell, null]] : []));
 const newestRoll = (view: View) => Math.max(-1, ...(view.random_outcomes ?? []).map((outcome) => outcome.id));
 
 function advance(log: LiveLog, cursor: string, view: View, events: readonly VisibleTableEvent[]): LiveLog {
@@ -453,8 +453,8 @@ function departures(lines: Lines, before: View, events: readonly VisibleTableEve
   for (const e of events) {
     if (e.kind !== 'departed') continue;
     const entry = before.stack.find((s) => s.handle === e.handle);
-    // A cast or activation backed out before it finished was never logged; a copy is never cast (CR 707.10).
-    if (!entry?.cast_complete && !entry?.spell_copy) continue;
+    // A cast or activation backed out before it finished was never logged.
+    if (!entry?.cast_complete) continue;
     if (entry.spell) named.add(entry.spell);
     const word = { word: OUTCOME_WORDS[e.outcome.result], player: entry.controller };
     const to = e.outcome.result === 'removed' && e.destination ? [` for ${ZONE_WORDS[e.destination.zone]}`] : [];
