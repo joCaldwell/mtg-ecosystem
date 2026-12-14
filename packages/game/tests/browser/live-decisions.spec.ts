@@ -23,8 +23,8 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
     : mode === 'discard' ? {...base,reason:{reason:'resolve_card_choice'},shape:{...pick,slots:[{...pick.slots[0]!,min:0}]},candidates:[{candidate:'object',object:hand[0]!.handle}]}
     : mode === 'payment' ? {...base,reason:{reason:'spend_mana',source:null},candidates:[],shape:{shape:'pay',cost:{generic:'9007199254740993',colored:['U']},pool:{unrestricted:{U:'1',C:'9007199254740993'}},step:{step:'spend',forced:{step:'spend',unrestricted:{U:'1',C:'9007199254740993'}}}}}
     // A spell's mana payment on its produce step: two offered sources on hand objects.
-    : mode === 'produce' ? {...base,reason:{reason:'mana',source:null},candidates:hand.slice(0,2).map(object=>({candidate:'action' as const,action:{action:'activate_mana' as const,object:object.handle}})),
-      shape:{shape:'pay',cost:{generic:'1',colored:['G']},pool:{unrestricted:{}},step:{step:'produce',tap_payers:[],tapped:[],sources:[0,1].map(candidate=>({candidate,options:[{outputs:[[candidate ? 'G' : 'C']],reversible:true}]})),equivalent:!!options.equivalent}}}
+    : mode === 'produce' ? {...base,reason:{reason:'mana',source:null},candidates:[...hand.slice(0,2).map(object=>({candidate:'action' as const,action:{action:'activate_mana' as const,object:object.handle}})), {candidate:'object',object:hand[2]!.handle}],
+      shape:{shape:'pay',cost:{generic:'2',colored:['G']},pool:{unrestricted:{}},step:{step:'produce',tap_payers:[{candidate:2,pays:['generic']}],tapped:[],sources:[0,1].map(candidate=>({candidate,options:[{outputs:[[candidate ? 'G' : 'C']],reversible:true}]})),equivalent:!!options.equivalent}}}
     // Paying from a board: Plains ×5 (one tapped before), a dual and a Talisman stand-in.
     : mode === 'board' ? {...base,cancel:true,reason:{reason:'mana',source:null},candidates:hand.slice(1).map(object=>({candidate:'action' as const,action:{action:'activate_mana' as const,object:object.handle}})),
       shape:{shape:'pay',cost:{generic:'2',colored:['B']},pool:{unrestricted:{}},step:{step:'produce',tap_payers:[],tapped:[],sources:[0,1,2,3,4,5].map(candidate=>({candidate,
@@ -109,12 +109,12 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
     read.state.observation.view.players[0]!.hand_count = 0;
   }
   if (mode === 'produce' || mode === 'board') read.state.observation.view.stack = [{handle:'synthetic-stack',spell:catalog.definitions[0].oracle_id,controller:0,cast_complete:false,targets:[]}];
-  const plan = { kind: 'plan', stack: 'synthetic-stack', activations: [
-    { source: hand[1]!.handle, option: 0, output: 0, pool_after: { unrestricted: { G: '1' }, restricted: [] } },
-    { source: hand[0]!.handle, option: 0, output: 0, color: 'C', pool_after: { unrestricted: { G: '1', C: '1' }, restricted: [] } }] };
+  const taps = mode === 'produce' ? [{ candidate: 2, symbol: 'generic' }] : [];
+  const plan = { kind: 'plan', stack: 'synthetic-stack', taps, activations: [
+    { source: hand[1]!.handle, option: 0, output: 0 },
+    { source: hand[0]!.handle, option: 0, output: 0, color: 'C' }] };
   const advice: Record<string, object> = mode === 'produce' ? { [token]: plan } : mode === 'board' ? {
-    [token]: { ...plan, activations: [5, 1, 2].map((i, index) => ({ source: hand[i]!.handle, option: 0, output: index ? 0 : 1,
-      pool_after: { unrestricted: { B: '1', W: String(index) } } })) },
+    [token]: { ...plan, activations: [5, 1, 2].map((i, index) => ({ source: hand[i]!.handle, option: 0, output: index ? 0 : 1 })) },
   } : {};
   // Core's judgement of a staged plan as this host answers it: each
   // activation pays one symbol; a source with one plain output is recommended.
@@ -130,7 +130,7 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
       const source = c?.candidate === 'action' && c.action.action === 'activate_mana' ? c.action.object : '';
       return !rest.length && only?.outputs.length === 1 && !only.effects && !staged.some(p => p.source === source) ? [{ source, option: 0, output: 0 }] : [];
     });
-    return { paid: progress(staged.length), fill, ...(fill.length && { projected: progress(fill.length) }), recommended };
+    return { paid: progress(staged.length), fill, taps, ...(fill.length && { projected: progress(fill.length + taps.length) }), recommended };
   };
   const advised: unknown[] = [], consumed = new Set<string>();
 
@@ -372,11 +372,12 @@ test('mana payment lights its offered sources, and auto-pay previews and starts 
   // Planned sources are suggested, not chosen.
   const lit = page.getByRole('button', { name: /^Choosable: .*auto-pay would use it for/ });
   await expect(lit).toHaveCount(2);
-  await expect(page.getByRole('img', { name: /^\{1\}\{G\}, covered by advice/ })).toBeVisible();
+  await expect(page.getByRole('img', { name: /^\{2\}\{G\}, covered by advice/ })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeDisabled();
   await page.getByRole("region", { name: "Live table", exact: true }).focus();
   await page.keyboard.press('Space');
-  await expect.poll(() => proof.payments).toMatchObject([{ token: 'synthetic-current-decision', plan: [1,0].map(i => ({ source: proof.names[i], option: 0, output: 0 })) }]);
+  await expect.poll(() => proof.payments).toMatchObject([{ token: 'synthetic-current-decision', taps: [{ candidate: 2, symbol: 'generic' }], plan: [1,0].map(i => ({ source: proof.names[i], option: 0, output: 0 })) }]);
+  expect(proof.commands).toEqual([]);
 });
 test('equivalent payments start once without asking for a plan', async ({ page }) => {
   const proof = await host(page, 'produce', { equivalent: true });

@@ -8,9 +8,9 @@ use mtg_contracts::{
     CardKind, Catalog, Color, CostTerm, Definition, FunctioningZone, ManaProduction, Quantity,
 };
 use mtg_view::{
-    Action, Answer, Candidate, ManaEffect, ManaPool, ManaSource, ObjectHandle, Observation,
-    PayAnswer, PayStep, PermittedView, Reason, Shape, StackHandle, VisibleAbility, VisibleEffect,
-    VisibleObject, VisibleStackEntry, Zone,
+    Action, Answer, Candidate, ManaEffect, ManaSource, ObjectHandle, Observation, PayAnswer,
+    PayStep, PermittedView, Reason, Shape, StackHandle, TapPick, TapSymbol, VisibleAbility,
+    VisibleEffect, VisibleObject, VisibleStackEntry, Zone,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -26,6 +26,7 @@ pub enum PaymentAdvice {
     Plan {
         stack: StackHandle,
         activations: Vec<ActivationAdvice>,
+        taps: Vec<TapPick>,
     },
 }
 
@@ -37,7 +38,6 @@ pub struct ActivationAdvice {
     pub option: u32,
     pub output: Option<u32>,
     pub color: Option<Color>,
-    pub pool_after: ManaPool,
 }
 
 /// A preview for the viewer's current mana payment: a spell or ability being
@@ -130,7 +130,13 @@ fn advice(catalog: &Catalog, observation: &Observation, limit: usize) -> Option<
             answer: Answer::Pay { pay },
         });
     }
-    let PayStep::Produce { sources, .. } = step else {
+    let PayStep::Produce {
+        sources,
+        tap_payers,
+        tapped,
+        ..
+    } = step
+    else {
         return None;
     };
 
@@ -149,6 +155,54 @@ fn advice(catalog: &Catalog, observation: &Observation, limit: usize) -> Option<
             return None;
         }
         proved.extend(source(catalog, view, index, object, offer, &mut work)?);
+    }
+    // CR 702.51a-b, 702.126a: the offer already deducts reservations.
+    // An open payer can cover just one offered symbol. C stands for a
+    // generic credit only when there is no actual colourless requirement.
+    work.charge(tapped.len() + tap_payers.len())?;
+    let reserved: BTreeSet<_> = tapped.iter().map(|pick| pick.candidate).collect();
+    let allow_generic = !cost.colored.contains(&Color::C) && cost.generic > Quantity::zero();
+    for payer in tap_payers {
+        if reserved.contains(&payer.candidate) {
+            continue;
+        }
+        let Candidate::Object { object } = decision.candidates.get(payer.candidate as usize)?
+        else {
+            return None;
+        };
+        let (object_index, object) = *objects.get(&object.0)?;
+        work.charge(payer.pays.len())?;
+        for symbol in &payer.pays {
+            let color = match symbol {
+                TapSymbol::Generic if allow_generic => Color::C,
+                TapSymbol::Generic | TapSymbol::Color(Color::C) => continue,
+                TapSymbol::Color(c) => *c,
+            };
+            proved.push(Source {
+                energy: Quantity::zero(),
+                object_index,
+                ability: None,
+                offer: None,
+                handle: &object.handle,
+                land: false,
+                taps: true,
+                sacrifices: false,
+                scoped: true,
+                payer: Some(payer.candidate),
+                stable_after_departure: true,
+                tap_other: None,
+                amount: 1.into(),
+                production: ManaProduction::Fixed {
+                    symbols: vec![color],
+                },
+                choose_bundle: false,
+                colors: vec![color],
+                flex: payer.pays.len(),
+                cost: None,
+                hybrid: vec![],
+                harm: false,
+            });
+        }
     }
     let offered = offered_sources.keys().copied().collect();
     if proved.is_empty() || !stable_production(catalog, view, &offered, &mut work)? {
@@ -174,17 +228,23 @@ fn advice(catalog: &Catalog, observation: &Observation, limit: usize) -> Option<
         pool: pool.unrestricted.clone(),
         scoped_mana,
         plan: vec![],
-        pools_after: Some(vec![]),
+        taps: tapped.clone(),
     };
     if !planner.fund(cost, false, &mut work)? || planner.plan.len() > MAX_ACTIVATIONS {
         return None;
     }
-    work.charge(planner.plan.len() * (1 + pool.restricted.len()))?;
+    let taps = planner.taps;
+    if planner.plan.is_empty() && taps.len() == tapped.len() {
+        return None;
+    }
+    work.charge(planner.plan.len() + taps.len())?;
+    if !taps.is_empty() {
+        decision.shape.assign_taps(&taps).ok()?;
+    }
     let activations = planner
         .plan
         .into_iter()
-        .zip(planner.pools_after?)
-        .map(|(row, unrestricted)| {
+        .map(|row| {
             let (option, output) = row.offer?;
             let offer = offered_sources.get(&row.source.0)?;
             let symbols = offer
@@ -200,16 +260,13 @@ fn advice(catalog: &Catalog, observation: &Observation, limit: usize) -> Option<
                 source: row.source,
                 option,
                 output: Some(output),
-                pool_after: ManaPool {
-                    unrestricted,
-                    restricted: pool.restricted.clone(),
-                },
             })
         })
         .collect::<Option<_>>()?;
     Some(PaymentAdvice::Plan {
         stack: stack.clone(),
         activations,
+        taps,
     })
 }
 
@@ -324,8 +381,8 @@ fn mana_only_cast(
 
 /// CR 605.3a: each output of the source's offered options that the plan
 /// may name: a fixed production whose cost is mana at most. None when the
-/// source itself is unproved. Restricted mana, chosen objects and other
-/// effects need the seat.
+/// source itself is unproved. Only eligible restricted mana can fund this
+/// purchase. Chosen objects and unknown effects need the seat.
 fn source<'a>(
     catalog: &Catalog,
     view: &'a PermittedView,
@@ -352,27 +409,23 @@ fn source<'a>(
         .any(|granted| matches!(granted.ability, GrantedAbility::Mana(_)))
         && printed.is_some_and(|abilities| abilities.iter().all(departure_stable));
     let mut rows = Vec::new();
-    for (option, offered) in (0u32..).zip(&offer.options) {
+    'options: for (option, offered) in (0u32..).zip(&offer.options) {
         work.charge(1 + offered.outputs.len() + offered.effects.len())?;
-        if offered.restricted
-            || offered.effects.iter().any(|effect| {
-                matches!(
-                    effect,
-                    ManaEffect::TapOther
-                        | ManaEffect::Other
-                        | ManaEffect::Sacrifice { source: false }
-                )
-            })
-        {
+        // CR 106.6: a rider need not forbid spending on this purchase.
+        if offered.restricted && !offered.eligible {
             continue;
         }
-        let sacrifices = (offered.effects.iter())
-            .any(|effect| matches!(effect, ManaEffect::Sacrifice { source: true }));
-        // Life, damage and anything irreversible are used last.
-        let harm = !offered.reversible
-            || (offered.effects.iter()).any(|effect| {
-                matches!(effect, ManaEffect::Damage { .. } | ManaEffect::Life { .. })
-            });
+        let mut sacrifices = false;
+        let mut harm = !offered.reversible;
+        for effect in &offered.effects {
+            match effect {
+                ManaEffect::Damage { .. } | ManaEffect::Life { .. } => harm = true,
+                ManaEffect::Sacrifice { source: true } => sacrifices = true,
+                ManaEffect::Sacrifice { source: false }
+                | ManaEffect::TapOther
+                | ManaEffect::Other => continue 'options,
+            }
+        }
         let cost = offered
             .cost
             .clone()
@@ -390,6 +443,8 @@ fn source<'a>(
                 land,
                 taps: true,
                 sacrifices,
+                scoped: offered.restricted,
+                payer: None,
                 stable_after_departure,
                 tap_other: None,
                 amount: 1.into(),
