@@ -73,6 +73,7 @@ impl OperandClass {
             Ref::Source => Self::Source,
             Ref::Grantor => Self::Grantor,
             Ref::AttachedTo => Self::Attached,
+            Ref::Captured => Self::StepResult,
             Ref::Controller { .. } => Self::Controller,
             Ref::ActivePlayer | Ref::Recipient | Ref::PickPlayer => return None,
             Ref::Target { .. } => Self::Target,
