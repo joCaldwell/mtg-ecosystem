@@ -9,8 +9,8 @@
 //!   One-shot: `play <c> [x=N] [t=...] [pay=...] [prio|check]`, `use <c>[.<idx>] [...]`
 //!   Actions:  `cast <c>`, `cast_back <c>`, `cast_down <c>`, `cast_grant <c>[.back][@<src>]`,
 //!             `face_up <c>`, `exile_hand <c>`, `land <c>`, `land_back <c>`, `act <c>[.<idx>]`, `mana <c>`
-//!   Answers:  `x <N>`, `num <N>`, `t <p0|c|s0|->,...`, `pay [c1,c2,...]`, `finish`, `finish_undo`,
-//!             `opt <y|n>`, `flag <accept|decline|keep|mulligan|cmd|dest>`,
+//!   Answers:  `x <N>`, `num <N>`, `t <p0|c|s0|->,...`, `pay [c1,c2,...]`, `reserve <c,..|->`, `finish`,
+//!             `finish_undo`, `opt <y|n>`, `flag <accept|decline|keep|mulligan|cmd|dest>`,
 //!             `hyb <W|U|B|R|G|life|2>,...`, `col <W|U|B|R|G>`, `cols <W,U,...>` (split: one unit each),
 //!             `div <t>,...|=` (one unit per listed target; `=` takes the offered defaults),
 //!             `pick <i1,i2|->`, `pickc <c1,c2|->`, `pickp <s1,...>`, `ctype <Type>`, `mode <i1,...>`,
@@ -595,18 +595,17 @@ fn run_cmd(g: &mut Game, raw: &str) {
         "play" => run_driver_cmd(g, false, rest),
         "use" => run_driver_cmd(g, true, rest),
         "cast" => Driver::cast(g, resolve_card(g, rest)),
-        "cast_back" => Driver::action(
-            g,
-            Action::CastBackFace {
-                card: resolve_obj(g, rest),
-            },
-        ),
-        "cast_down" => Driver::action(
-            g,
-            Action::CastFaceDown {
-                card: resolve_obj(g, rest),
-            },
-        ),
+        "cast_back" | "cast_down" | "exile_hand" | "land" | "land_back" => {
+            let o = resolve_obj(g, rest);
+            let action = match cmd {
+                "cast_back" => Action::CastBackFace { card: o },
+                "cast_down" => Action::CastFaceDown { card: o },
+                "exile_hand" => Action::ExileFromHand { card: o },
+                "land" => Action::PlayLand { object: o },
+                _ => Action::PlayLandBackFace { object: o },
+            };
+            Driver::action(g, action);
+        }
         "cast_grant" => {
             let (card_part, source) = match rest.split_once('@') {
                 Some((c, s)) => (c, Some(resolve_obj(g, s))),
@@ -632,24 +631,6 @@ fn run_cmd(g: &mut Game, raw: &str) {
             Action::TurnFaceUp {
                 object: resolve_obj(g, rest),
                 route: [FaceUpRoute::ManaCost, FaceUpRoute::Morph][usize::from(cmd == "face_up")],
-            },
-        ),
-        "exile_hand" => Driver::action(
-            g,
-            Action::ExileFromHand {
-                card: resolve_obj(g, rest),
-            },
-        ),
-        "land" => Driver::action(
-            g,
-            Action::PlayLand {
-                object: resolve_obj(g, rest),
-            },
-        ),
-        "land_back" => Driver::action(
-            g,
-            Action::PlayLandBackFace {
-                object: resolve_obj(g, rest),
             },
         ),
         "act" => {
@@ -718,6 +699,19 @@ fn run_cmd(g: &mut Game, raw: &str) {
                 let lands = resolve_card_list(g, rest);
                 Driver::pay(g, &lands);
             }
+        }
+        // Stages convoke/improvise taps (CR 702.51a); the engine assigns symbols, `-` clears.
+        "reserve" => {
+            let d = next_checked(g);
+            let picks = resolve_card_list(g, rest)
+                .into_iter()
+                .map(|c| TapPick {
+                    candidate: d.index(&Candidate::Object { object: g.obj(c) }).unwrap(),
+                    symbol: None,
+                })
+                .collect();
+            let pay = PayAnswer::Tap { picks };
+            g.reply(&d, Answer::Pay { pay });
         }
         "finish" | "finish_undo" | "cancel" => {
             let d = next_checked(g);
