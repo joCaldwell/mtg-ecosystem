@@ -503,6 +503,7 @@ pub fn mana_ability_tiers(a: &ManaAbility) -> Result<Tiers, KirError> {
                 in_combat: false,
                 linked_costs: &[],
                 linked_type: false,
+                aura: false,
                 granted: false,
                 context: Context::Activated,
                 source_zone: FunctioningZone::Battlefield,
