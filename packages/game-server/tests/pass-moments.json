@@ -22,6 +22,14 @@
       "pass": true
     },
     {
+      "name": "idle passes an opponent's spell when the only activation is muted",
+      "stack": [{ "handle": "s0", "controller": 1, "cast_complete": true, "spell": "o9", "targets": [] }],
+      "idle": true,
+      "activation": true,
+      "mutes": [{ "origin": "printed", "oracle": "bc71ebf6-2056-41f7-be35-b2e5c34afa99", "index": 0 }],
+      "pass": true
+    },
+    {
       "name": "idle keeps the attacked stop after blockers",
       "step": "declare_blockers",
       "combat": [{ "attacker": "o1", "defender": 0, "blocked": false, "blockers": [] }],
