@@ -158,6 +158,7 @@ function sentence(session: Session, raw: LogEntry): LogPart[] {
       if (entry.to === "hand" && entry.from && entry.from !== "library") return line("Returned ", ` to ${the("hand", their)}${from}`);
       return line("Put ", ` ${into(entry, their)}${from}`);
     case "token": return line("Created ", who ? ` for ${who}` : "");
+    case "copy": return line("Copied ");
     case "shuffle": return ["Shuffled the library"];
     case "face-down": return line("Turned ", " face down");
     case "face-up": return line("Turned ", " face up");

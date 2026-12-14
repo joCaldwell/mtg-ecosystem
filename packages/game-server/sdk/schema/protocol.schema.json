@@ -13215,6 +13215,14 @@
         ],
         "type": "string"
       },
+      "LookAudience": {
+        "description": "CR 401.5: who can see a library owner's current top card.",
+        "enum": [
+          "holder",
+          "all_players"
+        ],
+        "type": "string"
+      },
       "ManaAbility": {
         "additionalProperties": false,
         "properties": {
@@ -17225,8 +17233,11 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 401.5: privately look at the top card of this player's library.",
+            "description": "CR 401.5: look at or reveal the top card of each named player's library.",
             "properties": {
+              "audience": {
+                "$ref": "#/definitions/LookAudience"
+              },
               "player": {
                 "$ref": "#/definitions/PlayerExpr"
               },
@@ -17237,7 +17248,8 @@
             },
             "required": [
               "rule",
-              "player"
+              "player",
+              "audience"
             ],
             "type": "object"
           },
@@ -33170,6 +33182,14 @@
         ],
         "type": "string"
       },
+      "LookAudience": {
+        "description": "CR 401.5: who can see a library owner's current top card.",
+        "enum": [
+          "holder",
+          "all_players"
+        ],
+        "type": "string"
+      },
       "ManaAbility": {
         "additionalProperties": false,
         "properties": {
@@ -39627,8 +39647,11 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 401.5: privately look at the top card of this player's library.",
+            "description": "CR 401.5: look at or reveal the top card of each named player's library.",
             "properties": {
+              "audience": {
+                "$ref": "#/definitions/LookAudience"
+              },
               "player": {
                 "$ref": "#/definitions/PlayerExpr"
               },
@@ -39639,7 +39662,8 @@
             },
             "required": [
               "rule",
-              "player"
+              "player",
+              "audience"
             ],
             "type": "object"
           },
@@ -43548,6 +43572,60 @@
               "targets",
               "action",
               "duration"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "controller": {
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "effect": {
+                "const": "delayed_trigger",
+                "type": "string"
+              },
+              "event": {
+                "$ref": "#/definitions/DelayedEvent"
+              },
+              "handle": {
+                "type": "string"
+              },
+              "oracle_id": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "source": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "text": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "turn": {
+                "format": "uint64",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "effect",
+              "handle",
+              "controller",
+              "source",
+              "event",
+              "turn"
             ],
             "type": "object"
           }
@@ -53845,6 +53923,14 @@
         ],
         "type": "string"
       },
+      "LookAudience": {
+        "description": "CR 401.5: who can see a library owner's current top card.",
+        "enum": [
+          "holder",
+          "all_players"
+        ],
+        "type": "string"
+      },
       "ManaAbility": {
         "additionalProperties": false,
         "properties": {
@@ -60363,8 +60449,11 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 401.5: privately look at the top card of this player's library.",
+            "description": "CR 401.5: look at or reveal the top card of each named player's library.",
             "properties": {
+              "audience": {
+                "$ref": "#/definitions/LookAudience"
+              },
               "player": {
                 "$ref": "#/definitions/PlayerExpr"
               },
@@ -60375,7 +60464,8 @@
             },
             "required": [
               "rule",
-              "player"
+              "player",
+              "audience"
             ],
             "type": "object"
           },
@@ -64571,6 +64661,60 @@
               "targets",
               "action",
               "duration"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "controller": {
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "effect": {
+                "const": "delayed_trigger",
+                "type": "string"
+              },
+              "event": {
+                "$ref": "#/definitions/DelayedEvent"
+              },
+              "handle": {
+                "type": "string"
+              },
+              "oracle_id": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "source": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "text": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "turn": {
+                "format": "uint64",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "effect",
+              "handle",
+              "controller",
+              "source",
+              "event",
+              "turn"
             ],
             "type": "object"
           }

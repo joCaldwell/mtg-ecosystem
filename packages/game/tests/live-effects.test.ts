@@ -6,9 +6,10 @@ import { changeText, condition, effectMark, fallback, liveEffect, nounPhrase, re
 
 // Synthetic structural samples: handles and names are placeholders, not card
 // facts. Each test pins the phrase the renderer says for one shape.
-type Arm<K extends VisibleEffect['effect']> = Extract<VisibleEffect, { effect: K }>;
-type Without<K extends VisibleEffect['effect']> = Omit<Arm<K>, 'effect' | 'handle' | 'origin' | 'duration'>;
-type Duration = VisibleEffect['duration'];
+type Resolved = Exclude<VisibleEffect, { effect: 'delayed_trigger' }>;
+type Arm<K extends Resolved['effect']> = Extract<Resolved, { effect: K }>;
+type Without<K extends Resolved['effect']> = Omit<Arm<K>, 'effect' | 'handle' | 'origin' | 'duration'>;
+type Duration = Resolved['duration'];
 type Cond = Extract<Duration, { duration: 'as_long_as' }>['cond'];
 type Change = Arm<'continuous'>['changes'][number];
 
@@ -28,7 +29,7 @@ const origin = { source: { announced: 'src', current: 'src' }, oracle_id: 'oracl
 const thisTurn: Duration = { duration: 'end_of_turn', turn: 5 };
 const target = (current: string | null) => ({ announced: current ?? 'gone', current });
 
-function effect<K extends VisibleEffect['effect']>(kind: K, fields: Without<K>, duration: Duration = thisTurn, controller = 0): VisibleEffect {
+function effect<K extends Resolved['effect']>(kind: K, fields: Without<K>, duration: Duration = thisTurn, controller = 0): VisibleEffect {
   return { effect: kind, handle: `e-${kind}`, origin: { ...origin, controller }, duration, ...fields } as unknown as VisibleEffect;
 }
 const say = (e: VisibleEffect) => liveEffect(e, names);
@@ -39,6 +40,11 @@ test('every effect arm is said from its structure', () => {
   assert.equal(shield.affects, 'Alpha');
   assert.deepEqual(shield.cards, ['card-a']);
   assert.deepEqual(shield.source, { name: 'Source Card', image: null, id: 'src' });
+
+  // CR 603.7: a waiting delayed trigger says its creating line, else only its event's kind.
+  const waiting = { effect: 'delayed_trigger', handle: 'd', controller: 0, source: null, turn: 5, event: { pattern: { event: 'step_begins' } } } as unknown as VisibleEffect;
+  assert.deepEqual([say({ ...waiting, text: 'Return it at the beginning of the next end step.' } as VisibleEffect).text, say(waiting).text, say(waiting).pending, say(waiting).endsLabel],
+    ['Return it at the beginning of the next end step.', 'Delayed trigger: step begins', true, 'When it triggers']);
 
   assert.equal(say(effect('activation_prohibition', { target: target('a'), abilities: 'all' })).text, 'Activated abilities can’t be activated');
   assert.equal(say(effect('activation_prohibition', { target: target('a'), abilities: 'non_mana' })).text, 'Non-mana activated abilities can’t be activated');
