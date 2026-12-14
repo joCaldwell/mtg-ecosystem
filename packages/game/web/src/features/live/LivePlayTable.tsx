@@ -789,7 +789,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     if (!asked || !pick) return;
     // In the Gallery a single pick is drafted too, and confirmed.
     if ((pick.single && !galleryOn) || openingAction) { if (options.length === 1 && send([[options[0]!.index]])) moveFor(options[0]!); return; }
-    const next = chooseTablePick(asked, state.picks, options, targetSlots(asked, explanation) ? state.armed : null);
+    // A single pick in the Gallery: another card takes the slot, the same one gives it back.
+    const next = chooseTablePick(asked, state.picks, options, pick.single ? 0 : targetSlots(asked, explanation) ? state.armed : null);
     if (next) draftStep({ picks: next, focus: null, armed: null });
   }
   const offered = (handle: string) => pick?.options.filter((option) => option.handle === handle) ?? [];
@@ -993,24 +994,30 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     }
     return [...seen];
   }, [pick, asked, passing, forcing, pairing, sources, running, aliases, reachable, explanation, cards]);
-  // The candidates' zone when they share one: a searched library shows every
-  // card core lets the viewer see in it, those it does not offer dimmed; a
-  // public pile in its own order. Named by the zone and its owner.
+  // A search, or five or more off-table candidates. The candidates' zone when
+  // they share one: a searched library shows every card core lets the viewer
+  // see in it, those it does not offer dimmed; a public pile in its own
+  // order. Named by the zone and its owner.
+  const searching = asked?.reason.reason === 'search_library';
   const galleryShown = useMemo(() => {
-    if (!galleryIds.length) return null;
+    if (!galleryIds.length || (!searching && galleryIds.length < GALLERY_FROM)) return null;
     const homeOf = (o: View['objects'][number]) => o.owner === view.viewer ? o.zone.zone : `${seatHandle(o.owner)}:${o.zone.zone}`;
     const homes = new Set(galleryIds.map((id) => { const o = view.objects.find((x) => x.handle === id); return o ? homeOf(o) : ''; }));
     const home = homes.size === 1 ? [...homes][0]! : '';
     const pile = home ? allPiles.find((p) => p.id === home) : undefined;
     const shown = !pile ? galleryIds.map((id) => cardAt(id)!)
       : pileCards.get(home) ?? view.objects.flatMap((o) => homeOf(o) === home && cardAt(o.handle) ? [cardAt(o.handle)!] : []);
-    if (shown.length < GALLERY_FROM) return null;
     return { title: pile ? pileTitle(pile) : 'Cards', noun: pile ? pile.label.toLowerCase() : 'cards', origin: pile?.id ?? null, cards: shown };
-  }, [galleryIds, pileCards, view, chipNames, cards]);
+  }, [galleryIds, searching, pileCards, view, chipNames, cards]);
   const galleryOn = !!galleryShown;
   const galleryOpen = galleryOn && galleryAway !== requestKey;
   const eligible = useMemo(() => new Set(pick?.options.flatMap((option) => option.handle ? [aliases.get(option.handle) ?? option.handle] : []) ?? []), [pick, aliases]);
   const toggleGallery = () => setGalleryAway(galleryOpen ? requestKey : null);
+  // The decision's Gallery stays mounted, hidden, under a browsed pile: Close
+  // finds its search, filters and scroll as they were.
+  const decisionGallery = galleryShown && !onStage ? <div key="decision" className={styles.held} data-held={browsed ? '' : undefined} inert={!!browsed}>
+    <Gallery key={requestKey} title={galleryShown.title} detail={explanation?.detail} cards={galleryShown.cards} zone={galleryShown.origin?.split(':').at(-1) ?? 'pick'}
+      eligible={eligible} display={gallery} onDisplay={onGalleryChange ?? (() => {})} onView={() => setGalleryAway(requestKey)} /></div> : null;
   // Whether core admits declaring nothing, read while the draft was empty:
   // "No attacks" is enabled from open and disabled only once core says no.
   const [noneOk, setNoneOk] = useState<{ identity: string; ok: boolean } | null>(null);
@@ -1363,7 +1370,9 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   // its choices take a click. Space with Ctrl held counts too, so holding
   // Ctrl steps through stops.
   const spacePass = primary.kind === 'pass' && !primary.disabled ? primary.onPass : null;
-  const space = choices.length || warn ? null : state.focus !== null ? spacePass : paySpace ?? (row && !row.busy && rowPrimary ? press(rowPrimary, rowPrimary.id === row.primary) : spacePass);
+  // Browsing, Space presses the bar's Close and nothing else: never a payment or a pass.
+  const space = choices.length || warn ? null : browsed ? rowPrimary ? press(rowPrimary, true) : null
+    : state.focus !== null ? spacePass : paySpace ?? (row && !row.busy && rowPrimary ? press(rowPrimary, rowPrimary.id === row.primary) : spacePass);
   useSpaceAction(scope, catching || beat.hurried ? hold : space, { ctrl: true });
   // A held Space runs once its decision is current, as one press there; a
   // decision the game moves past drops it. Pressed before its bar showed,
@@ -1643,15 +1652,13 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
         selected={NONE} onSelectionChange={() => {}} drawer={drawer} highlight={effectsShown ? lit : logOpen ? logLit : null}
         focus={focus} onFocusChange={setFocus} rollNotice={rollNotice} revealNotice={revealNotice} onTableMenu={(x, y) => menuAt.current?.(x, y)} alternate={alternate}
         stage={browse && browsed ? { open: browse.open, onToggle: () => setBrowse({ ...browse, open: !browse.open }), origin: browsed.id,
-          content: <Gallery key={browsed.id} title={pileTitle(browsed)} cards={pileCards.get(browsed.id) ?? NO_CARDS} zone={browsed.id.split(':').at(-1)!}
-            display={gallery} onDisplay={onGalleryChange ?? (() => {})} onView={() => setBrowse({ ...browse, open: false })} /> }
+          content: <><Gallery key={`browse ${browsed.id}`} title={pileTitle(browsed)} cards={pileCards.get(browsed.id) ?? NO_CARDS} zone={browsed.id.split(':').at(-1)!}
+            display={gallery} onDisplay={onGalleryChange ?? (() => {})} onView={() => setBrowse({ ...browse, open: false })} />{decisionGallery}</> }
           : onStage && shelved ? { open: !shelved.hidden, onToggle: toggleStage,
           content: <CenterStage key={identity} title={onStage.stage.title} source={stageSource}
             card={(id) => cardAt(id)!} rows={onStage.rows} placement={shelved.placement} busy={!current || !!carried}
             onChange={(placement) => setShelf({ ...shelved, placement })} /> }
-          : galleryShown ? { open: galleryOpen, onToggle: toggleGallery, origin: galleryShown.origin,
-          content: <Gallery key={requestKey} title={galleryShown.title} detail={explanation?.detail} cards={galleryShown.cards} zone={galleryShown.origin?.split(':').at(-1) ?? 'pick'}
-            eligible={eligible} display={gallery} onDisplay={onGalleryChange ?? (() => {})} onView={() => setGalleryAway(requestKey)} /> } : null}
+          : galleryShown ? { open: galleryOpen, onToggle: toggleGallery, origin: galleryShown.origin, content: <>{decisionGallery}</> } : null}
         {...overlay} />
     </div>
     {warn && <dialog ref={dialog} className={styles.warning} aria-label="Pass with mana floating?"

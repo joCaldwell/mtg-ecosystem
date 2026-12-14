@@ -97,3 +97,6 @@
    or several cards' Confirm alike, so its rim holds still from open to exit. */
 .stageBar [data-zone="l"] { min-inline-size: 15rem; }
 .stageBar [data-zone="r"] { min-inline-size: 20rem; justify-content: flex-end; }
+/* The decision's Gallery, held hidden in place under a browsed pile. */
+.held { block-size: 100%; }
+.held[data-held] { position: absolute; inset: 0; visibility: hidden; }

@@ -375,7 +375,11 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
     "mod+shift+z": (e) => { e.preventDefault(); redo(); },
     // The panel's opener (the pile) may hold focus: Escape closes the panel first.
     // An open zone panel, where targets may be picked too, closes before picking ends.
-    escape: () => (targeting ? setTargeting(null) : counting ? closePanel() : selectedIds.length || focus === null ? setSelection([]) : setFocus(null)),
+    // A browsed pile's Gallery takes Esc itself (View table), keeping its selection.
+    escape: (e) => {
+      if (targeting || counting) { e.preventDefault(); return targeting ? setTargeting(null) : closePanel(); }
+      if (!browse) return selectedIds.length || focus === null ? setSelection([]) : setFocus(null);
+    },
     0: showSeat(0),
     1: showSeat(1),
     2: showSeat(2),
