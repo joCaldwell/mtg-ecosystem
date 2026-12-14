@@ -78,14 +78,14 @@ export function liveEffect(effect: VisibleEffect, names: EffectNames): PlayEffec
 }
 
 /** CR 603.7, 603.7d-e: a delayed trigger waits for its event; it applies
- * nothing until then. Its text is the creating line, or the event's kind
- * when that line is unknown; never a guessed firing time. */
+ * nothing until then. Its text is the creating line, else its event as core
+ * states it; never a guessed firing time. */
 function delayedTrigger(effect: Delayed, names: EffectNames): PlayEffect {
   const source = names.source({ source: { current: effect.source }, oracle_id: effect.oracle_id ?? null });
   const label = 'When it triggers';
   return {
     id: effect.handle,
-    text: effect.text ?? `Delayed trigger: ${effect.event.pattern.event.replaceAll('_', ' ')}`,
+    text: effect.text ?? delayedEvent(effect, names),
     source,
     affects: null,
     ends: 'until',
@@ -94,6 +94,20 @@ function delayedTrigger(effect: Delayed, names: EffectNames): PlayEffect {
     pending: true,
     mark: effectMark(effect),
   };
+}
+
+/** CR 603.7c: a step watch reads as cards print it ("at the beginning of
+ * the next end step"); any other event, or a step of a player the pattern
+ * doesn't pin, only by its kind. */
+function delayedEvent(effect: Delayed, names: EffectNames): string {
+  const { pattern, next_turn_only: nextTurn, this_turn: thisTurn } = effect.event;
+  if (pattern.event === 'step_begins') {
+    const mine = controllerOf(pattern.active, effect);
+    const whose = thisTurn ? 'this turn’s' : nextTurn ? 'the next turn’s'
+      : pattern.active.player === 'each_player' ? 'the next' : mine === null ? null : `${possessive(mine, names)} next`;
+    if (whose) return `At the beginning of ${whose} ${stepName(pattern.step)}`;
+  }
+  return `Delayed trigger: ${pattern.event.replaceAll('_', ' ')}`;
 }
 
 /** The glyph and tone an effect's mark takes, from its shape alone: whether
