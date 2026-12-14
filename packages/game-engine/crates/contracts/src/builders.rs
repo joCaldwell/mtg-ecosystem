@@ -631,14 +631,16 @@ impl ActivatedAbility {
         }
     }
 
-    /// CR 113.6m, 400.7: a graveyard ability paying only mana whose effect
-    /// moves this card out of its graveyard, optionally ("you may"), and
+    /// CR 113.6m, 400.7: a graveyard or hand ability paying only mana whose
+    /// effect moves this card out of that zone, optionally ("you may"), and
     /// reads nothing of it afterward but the delayed exile of the object it
-    /// became (CR 702.84a's unearth). The card stays in the graveyard until
-    /// the ability resolves.
-    pub fn moves_own_graveyard_card(&self) -> bool {
-        self.functioning_zone == FunctioningZone::Graveyard
-            && self.cost.mana_only().is_some()
+    /// became (CR 702.84a's unearth). The card stays in its zone until the
+    /// ability resolves.
+    pub fn moves_own_zone_card(&self) -> bool {
+        matches!(
+            self.functioning_zone,
+            FunctioningZone::Graveyard | FunctioningZone::Hand
+        ) && self.cost.mana_only().is_some()
             && self.modal.is_none()
             && self.program.targets.is_empty()
             && match self.program.instructions.as_slice() {

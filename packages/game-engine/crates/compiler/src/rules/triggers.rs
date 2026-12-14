@@ -225,7 +225,7 @@ pub(crate) fn triggered_effects(
             block,
             &mut BTreeMap::new(),
             Scope {
-                graveyard_source: crate::compose::graveyard_source(condition.pattern(), effects),
+                own_zone_source: crate::compose::graveyard_source(condition.pattern(), effects),
                 ..trigger_scope(condition)
             },
             Context::Triggered,
