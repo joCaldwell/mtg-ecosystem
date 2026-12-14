@@ -27,6 +27,8 @@ pub(in crate::engine) enum Beat {
     Draw(PlayerId),
     Life(LifeChange),
     Reveal(Reveal),
+    Attacks(Vec<(ObjectId, PlayerId, Option<ObjectId>)>),
+    Blocks(Vec<(ObjectId, ObjectId)>),
 }
 
 pub(in crate::engine) struct Reveal {
@@ -95,20 +97,17 @@ impl TableEvents {
                 return;
             }
         }
-        if !matches!(
-            cause,
-            BatchCause::Instruction { .. }
-                | BatchCause::InstructionDraw { .. }
-                // CR 504.1: the draw step's turn-based draw.
-                | BatchCause::DrawStep { .. }
-                | BatchCause::SpellCompletion { .. }
-                | BatchCause::CommanderReturn
-                | BatchCause::StateBased
-                | BatchCause::DeathtouchCheck
-                | BatchCause::LinkedReturn
-                | BatchCause::Departure { .. }
-        ) {
-            return;
+        // CR 508.1, 509.1: a declaration is its own event, before any
+        // trigger it causes. Blocking by effect is not a declaration.
+        for occurrence in occurrences {
+            if !occurrence.actual.attacks.is_empty() {
+                self.pending
+                    .push(Beat::Attacks(occurrence.actual.attacks.clone()));
+            }
+            if !occurrence.declared_blocks().is_empty() {
+                self.pending
+                    .push(Beat::Blocks(occurrence.declared_blocks().to_vec()));
+            }
         }
         let spell = |object| {
             before
@@ -156,13 +155,21 @@ impl TableEvents {
                         };
                         Beat::Depart(entry.id, outcome, Some(m.destination), Some(m.successor))
                     }
-                    Facet::Moved { change: m, .. } if m.destination != Zone::Stack => Beat::Move(
-                        m.from,
-                        m.destination,
-                        m.previous,
-                        m.successor,
-                        m.redirect.clone(),
-                    ),
+                    // A cast from a hand or library links through its Pushed alone. One
+                    // from a public zone (CR 400.2), face-down exile included, also
+                    // publishes its move so every seat links the exiled card to the spell.
+                    Facet::Moved { change: m, .. }
+                        if m.destination != Zone::Stack
+                            || !matches!(m.from, Zone::Hand { .. } | Zone::Library { .. }) =>
+                    {
+                        Beat::Move(
+                            m.from,
+                            m.destination,
+                            m.previous,
+                            m.successor,
+                            m.redirect.clone(),
+                        )
+                    }
                     Facet::Created { creator, .. } => {
                         let Some(id) = actual.entrant() else { continue };
                         Beat::Token(*creator, id)
@@ -320,6 +327,53 @@ impl Beat {
                 previous: l.previous.clone(),
                 current: l.current.clone(),
             },
+            // A row missing any handle is dropped whole; an empty event is not
+            // sent. The planeswalker follows view.combat's filter.
+            Self::Attacks(ref rows) => {
+                let removed = |attacker| {
+                    after
+                        .state
+                        .rules
+                        .combat
+                        .iter()
+                        .any(|a| a.attacker == attacker && a.defender_removed)
+                };
+                let attacks: Vec<_> = rows
+                    .iter()
+                    .filter_map(|&(attacker, defender, walker)| {
+                        let shown = walker.filter(|&w| {
+                            !removed(attacker) && after.is_battlefield_planeswalker(w)
+                        });
+                        Some(VisibleAttack {
+                            attacker: new(attacker).or_else(|| old(attacker))?,
+                            defender,
+                            planeswalker: match shown {
+                                Some(w) => Some(new(w).or_else(|| old(w))?),
+                                None => None,
+                            },
+                        })
+                    })
+                    .collect();
+                if attacks.is_empty() {
+                    return None;
+                }
+                Event::AttackersDeclared { attacks }
+            }
+            Self::Blocks(ref rows) => {
+                let blocks: Vec<_> = rows
+                    .iter()
+                    .filter_map(|&(blocker, attacker)| {
+                        Some(VisibleBlock {
+                            blocker: new(blocker).or_else(|| old(blocker))?,
+                            attacker: new(attacker).or_else(|| old(attacker))?,
+                        })
+                    })
+                    .collect();
+                if blocks.is_empty() {
+                    return None;
+                }
+                Event::BlockersDeclared { blocks }
+            }
             Self::Reveal(ref r) => {
                 if r.audience != kir::Shown::All && r.audience != kir::Shown::Only(seat) {
                     return None;

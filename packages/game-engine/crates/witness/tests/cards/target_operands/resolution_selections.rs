@@ -103,7 +103,7 @@ fn bounce_land_resolution_forged_offers_and_departure() {
     exec(&mut g, "land 0");
     let d = land_choice(&mut g);
     assert_eq!(d.objects_offered(), [g.obj(0), forest]);
-    check(&g, "tap 0=y");
+    check(&g, "tap 0=y; prompt 0=Return a permanent to hand");
     exec(&mut g, "pickc 1; settle");
     check(&g, "zone 1=H0");
     assert_ne!(g.obj(1), forest);

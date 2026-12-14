@@ -187,7 +187,7 @@ fn vito_awaken_dark_deal_and_plaguecrafter_group_results() {
         .collect();
     assert_eq!(draws, [0, 0, 1, 3, 3, 3]);
 
-    // Plaguecrafter with exile-redirected Jace: P0 & P1 sacrifice, P2 & P3 discard.
+    // Plaguecrafter with exile-redirected Jace: P0 & P1 sacrifice, P2 & P3 discard, all unasked (one choice each).
     let mut jace = mtg_witness::lower_tiers(super::planeswalker::JACE, Tiers::EXECUTES);
     jace.source_labels = None;
     jace.static_abilities.push(StaticAbility {
@@ -229,6 +229,6 @@ fn vito_awaken_dark_deal_and_plaguecrafter_group_results() {
     );
     exec(
         &mut g,
-        "cast 0; pay 1..=3; pass 8; req; chk offer_objs=0; chk zone 0=B; pickc 0; req; chk offer_objs=40; chk zone 0=B; pickc 40; req; chk reason=2:ResolveDiscard; chk zone 0=G0; chk zone 40=E; chk zone 41=B; pickc 6; req; chk reason=3:ResolveDiscard; pickc 7; settle; chk hand 0=1; chk hand 1=1; chk hand 2=0; chk hand 3=0",
+        "cast 0; pay 1..=3; pass 8; settle; chk zone 0=G0; chk zone 40=E; chk zone 41=B; chk zone 6=G2; chk zone 7=G3; chk hand 0=1; chk hand 1=1; chk hand 2=0; chk hand 3=0",
     );
 }

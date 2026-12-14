@@ -4189,10 +4189,9 @@ $.state.visibility[].handles {v0-o0}
 $.state.visibility[].handles {v0-o1,v0-o10,v0-o11,v0-o2,v0-o3,v0-o4,v0-o5,v0-o6,v0-o7,v0-o8}
 $.state.visibility[].handles {v0-o1,v0-o2,v0-o3,v0-o4,v0-o5,v0-o6,v0-o7}
 $.state.visibility[].handles {v0-o1,v0-o2,v0-o3,v0-o4,v0-o5,v0-o6,v0-o8}
+$.state.visibility[].handles {v0-o1,v0-o2,v0-o3,v0-o4,v0-o6,v0-o7}
 $.state.visibility[].handles {v0-o1,v0-o2,v0-o3,v0-o4,v0-o7}
 $.state.visibility[].handles {v0-o1,v0-o2,v0-o3,v0-o4}
-$.state.visibility[].handles {v0-o1,v0-o2,v0-o3,v0-o5,v0-o6}
-$.state.visibility[].handles {v0-o1,v0-o2,v0-o3,v0-o5,v0-o7}
 $.state.visibility[].handles {v0-o1,v0-o2,v0-o3,v0-o5}
 $.state.visibility[].handles {v0-o1,v0-o2,v0-o3}
 $.state.visibility[].handles {v0-o1,v0-o2,v0-o4,v0-o5,v0-o6}
@@ -4205,6 +4204,7 @@ $.state.visibility[].handles {v0-o10,v0-o3,v0-o4,v0-o5,v0-o7,v0-o9}
 $.state.visibility[].handles {v0-o1}
 $.state.visibility[].handles {v0-o2,v0-o3,v0-o4,v0-o5,v0-o6}
 $.state.visibility[].handles {v0-o2,v0-o3,v0-o4,v0-o5}
+$.state.visibility[].handles {v0-o2,v0-o3,v0-o4,v0-o6,v0-o7,v0-o8}
 $.state.visibility[].handles {v0-o2,v0-o3,v0-o4,v0-o6}
 $.state.visibility[].handles {v0-o2,v0-o3}
 $.state.visibility[].handles {v0-o2,v0-o4,v0-o5}

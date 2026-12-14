@@ -205,7 +205,7 @@ fn payment_advice_for_abilities_and_resolution_payments() {
 }
 
 /// CR 601.2g-h, 605.3: payment advice walks fresh offers (rejecting stale decision IDs) through
-/// finish & spend, declines Blood Moon lands, allocates restricted mana, and stays blind to hidden state.
+/// finish & spend, uses Blood Moon lands, allocates restricted mana, and stays blind to hidden state.
 #[test]
 fn payment_advice_plans_blood_moon_restricted_and_privacy() {
     let mut g = setup(
@@ -228,23 +228,53 @@ fn payment_advice_plans_blood_moon_restricted_and_privacy() {
     );
     exec(&mut g, "recover");
 
-    let anthem = "any; empty; 0H Colossal Dreadmaw; 0B Forest*4; 0B Plains*2; 1B Glorious Anthem";
-    let mut g = setup(&[GLORIOUS_ANTHEM], anthem);
-    exec(&mut g, "cast 0");
-    let view = read(&mut g, 0);
-    pay_by_advice(&mut g, view);
+    // CR 601.2g–h, 605.3. Follow the plan through payment and resolve the spell.
+    for (cards, board, cast, resolve) in [
+        (
+            &[
+                record!("653f0452-5802-4639-86c2-1500c3964fcb"),
+                record!("f7716dff-5de7-4b52-966e-72ee3adc8d9a"),
+                record!("dcb7e046-f01b-497c-88e5-57794eb30ce5"),
+                record!("6b75b94e-83b7-457e-ac41-7ca90b5a59aa"),
+                record!("2de7367b-a5a4-43f4-8f8f-b931ea28150d"),
+            ][..],
+            "0H Cloud, Ex-SOLDIER; 0B Canopy Vista; 0B Battlefield Forge; 0B Forest; 0B Mountain; 0B Slayers' Stronghold; 2H Gleaming Overseer; 2B Island; 2B Swamp*2",
+            "to_main 2; play 6 pay=7,8,9; chk tok 2=1; to_main 0; cast 0",
+            "choice; t -; settle; chk zone 0=B",
+        ),
+        (
+            &[
+                record!("16e015b2-f8a3-4b1a-80be-58a8f5fb5e8c"),
+                record!("2549bc57-9ffb-4053-9f10-f2a5f792b845"),
+                record!("27b047e3-0d41-45e2-98e9-9391d7923a1e"),
+                record!("31f15274-301b-47c5-ba19-0ced04520878"),
+                record!("868f0a0a-ca9e-4baf-8295-6b228aa834e5"),
+                record!("922a030c-857b-4c61-93df-b70ebb32abd3"),
+            ][..],
+            "0H Frantic Search; 0B Myriad Landscape; 0B Exotic Orchard; 0B Wayfarer's Bauble; 0B Swamp*2; 0B Tegwyll, Duke of Splendor; 1B Bronze Guardian; 2B Island; 0L Mountain*2",
+            "cast 0",
+            "choice; pick -; settle; chk zone 0=G0; chk gy 0=3",
+        ),
+    ] {
+        let mut g = setup(cards, &format!("any; {board}"));
+        exec(&mut g, cast);
+        let view = read(&mut g, 0);
+        pay_by_advice(&mut g, view);
+        exec(&mut g, resolve);
+    }
 
-    // Blood Moon: Crumbling Necropolis offered -> advice is None; manual pay still works.
+    // CR 205.4, 305.7: tapping doesn't change basic status. Necropolis stays a Mountain.
     let mut g = setup(
         &[BIOMASS_MUTATION, BLOOD_MOON],
         "any; empty; 0H Biomass Mutation; 0B Crumbling Necropolis; 0B Forest; 0B Island; 1B Blood Moon",
     );
     exec(&mut g, "cast 0; x 1; hyb G,U");
     let view = read(&mut g, 0);
-    source_named(&view, "Crumbling Necropolis");
-    assert_eq!(advice(&g, &view), None);
-    exec(&mut g, "pay 1,2,3");
-    assert!(read(&mut g, 0).view.stack.last().unwrap().cast_complete);
+    let necropolis = source_named(&view, "Crumbling Necropolis");
+    let (_, plan) = pay_by_advice(&mut g, view);
+    let colors = plan.iter().map(|step| step.color);
+    assert!(colors.eq([Color::U, Color::G, Color::R].map(Some)));
+    assert_eq!(plan[2].source, necropolis);
 
     // Restricted mana: Lapis Orb + Mountain -> advice produces Finish then SpendRestricted.
     let mut g = setup(

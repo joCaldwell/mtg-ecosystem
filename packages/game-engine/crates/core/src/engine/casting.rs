@@ -1772,7 +1772,8 @@ fn play_permissions(
             add(permission)?;
         }
     }
-    if library_top || (matches!(object.zone, Zone::Graveyard { .. }) && !land) {
+    // CR 305.2a: a graveyard land play uses a land play like any other.
+    if library_top || matches!(object.zone, Zone::Graveyard { .. }) {
         let local = (!library_top)
             .then(|| txn.static_abilities_in(object, FunctioningZone::Graveyard))
             .transpose()?

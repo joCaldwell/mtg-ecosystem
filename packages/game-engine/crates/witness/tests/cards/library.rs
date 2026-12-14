@@ -86,6 +86,16 @@ fn inspect_private_prefix(
 #[test]
 fn library_search_scry_surveil_and_shuffle_scenarios() {
     run_cases(&[
+        (
+            "a search finds only cards with mana value at most the announced X",
+            &[
+                record!("152b91c9-cc07-4ca8-944f-9bc2242a2283"),
+                record!("64cf5d59-7bcd-4b0b-a160-c8468d4c0f60"),
+            ],
+            "profile=r4-library-witness; unstarted; empty; 0H Whir of Invention; 0B Island*4; 0L Sol Ring; 0L Vault Skirge; 1L Forest",
+            "cast 0; x 1; pay 1..=4; choice; chk offer_objs=5; pickc 5; settle",
+            "zone 5=B; zone 6=L0",
+        ),
         // CR 400.7e, 603.6c, 701.24c: shuffle the successor into its
         // owner's library before the trigger's controller scries.
         (

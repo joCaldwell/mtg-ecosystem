@@ -79,7 +79,7 @@ pub(crate) fn your_graveyard(zone: &ast::ZoneRef) -> bool {
     your_zone(zone, ast::Zone::Graveyard)
 }
 
-pub(super) fn your_hand(zone: &ast::ZoneRef) -> bool {
+pub(crate) fn your_hand(zone: &ast::ZoneRef) -> bool {
     your_zone(zone, ast::Zone::Hand)
 }
 
@@ -177,6 +177,11 @@ pub(super) fn printed(costs: &[ast::Cost], line: PrintedCosts<'_>) -> Result<(),
                     .collect::<String>()
             }
             ast::Cost::Sacrifice(_) => term.starts_with("Sacrifice "),
+            ast::Cost::Return(_) => {
+                term.starts_with("Return ")
+                    && (term.ends_with(" to its owner's hand")
+                        || term.ends_with(" to their owner's hand"))
+            }
             ast::Cost::Energy(pay) => block_account::energy_clause(term, pay),
             ast::Cost::PayLife(_) => term.starts_with("Pay "),
             ast::Cost::RemoveCounters(_) => term.starts_with("Remove "),
@@ -335,16 +340,26 @@ pub(crate) fn announced_terms(
                 x = mana.x;
                 CostTerm::Mana { cost: mana.base }
             }
-            ast::Cost::Sacrifice(sacrifice) => {
-                use ChosenCostAction::Sacrifice;
-                let cost = if crate::references::names_source(&sacrifice.what) {
-                    ObjectCost::Source { action: Sacrifice }
-                } else {
-                    ObjectCost::Chosen(chosen::lower(cost)?)
-                };
-                CostTerm::Object { cost }
+            ast::Cost::Sacrifice(sacrifice) if crate::references::names_source(&sacrifice.what) => {
+                CostTerm::Object {
+                    cost: ObjectCost::Source {
+                        action: ChosenCostAction::Sacrifice,
+                    },
+                }
             }
-            ast::Cost::Discard(_)
+            ast::Cost::Return(ret)
+                if ret.from.is_none()
+                    && matches!(ret.owner, ast::CostReturnOwner::Owner)
+                    && crate::references::names_source(&ret.what) =>
+            {
+                CostTerm::Object {
+                    cost: ObjectCost::Source {
+                        action: ChosenCostAction::ReturnToHand,
+                    },
+                }
+            }
+            ast::Cost::Sacrifice(_)
+            | ast::Cost::Discard(_)
             | ast::Cost::TapObjects(_)
             | ast::Cost::Exile(_)
             | ast::Cost::Return(_) => CostTerm::Object {

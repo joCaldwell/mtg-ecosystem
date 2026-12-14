@@ -49,6 +49,7 @@ export function GameSession(props: GameSessionProps) {
 export function FinalGameTable({ final, stopped, cardImages, tokenPrintings, requestFetch, account, back }: Omit<GameSessionProps, 'gameId' | 'bootstrapFile' | 'opening' | 'retryAction' | 'headingLevel'> & { readonly final: FinalGame }) {
   const [session] = useState(browserReadSession);
   const images = useMemo(() => cardImages ? ownOriginImages(cardImages) : undefined, [cardImages]);
-  const snapshot = useMemo((): ReadSnapshot => ({ ...session.getSnapshot(), read: final.read, metadata: final.metadata }), [session, final]);
+  // The host published this outcome; the table announces the match as ended, not unconnected.
+  const snapshot = useMemo((): ReadSnapshot => ({ ...session.getSnapshot(), connection: 'ended', read: final.read, metadata: final.metadata }), [session, final]);
   return <LiveSessionTable session={session} snapshot={snapshot} headingLevel={2} stopped={stopped ?? 'Game over'} {...(images ? { images } : {})} {...(tokenPrintings ? { tokenPrintings } : {})} {...(requestFetch ? { requestFetch } : {})} {...(account ? { account } : {})} back={back} />;
 }
