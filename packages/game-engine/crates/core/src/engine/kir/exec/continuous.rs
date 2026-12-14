@@ -374,18 +374,14 @@ fn continuous_kind(
                     .collect::<Result<_, String>>()?;
                 ResolvedChange::PowerToughness { deltas }
             }
-            // CR 611.2d: a shared base stat is read once; it can't be
-            // negative (CR 107.1b).
+            // CR 611.2d: a shared base stat is read once; setting power or
+            // toughness keeps a negative value (CR 107.1b, 613.4b).
             Change::SetPowerToughness { power, toughness } => {
-                let stat = |amount: &Option<Amount>| -> Result<Option<Quantity>, String> {
-                    let Some(amount) = amount else {
-                        return Ok(None);
-                    };
-                    let value = txn.kernel_amount(frame, amount)?;
-                    if amount.as_fixed().is_none() && value.is_negative() {
-                        return Err("negative shared base stat".into());
-                    }
-                    Ok(Some(value))
+                let stat = |amount: &Option<Amount>| {
+                    amount
+                        .as_ref()
+                        .map(|amount| txn.kernel_amount(frame, amount))
+                        .transpose()
                 };
                 ResolvedChange::SetPowerToughness {
                     power: stat(power)?,
@@ -464,10 +460,8 @@ fn continuous_amount(
         return Ok(value.clone());
     }
     let (negated, magnitude) = amount.sign_split();
-    let mut value = txn.kernel_amount(frame, magnitude)?;
-    if value.is_negative() {
-        return Err("negative pump count".into());
-    }
+    // CR 107.1b: a pump's count is never negative.
+    let mut value = txn.kernel_amount(frame, magnitude)?.max(Quantity::zero());
     if negated {
         value = {
             let mut result = Quantity::zero();

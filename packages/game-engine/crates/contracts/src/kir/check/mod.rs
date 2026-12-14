@@ -2519,7 +2519,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             Amount::PlayerCounters { player, .. } if player.is_you() || member(player) => Ok(()),
             // CR 208.1, 608.2h: the source's stat, read from its current
             // information or, once it has left, the last-known facts its
-            // stack entry saved; a negative value reads as zero (CR 107.1b).
+            // stack entry saved; the consumer clamps a negative (CR 107.1b).
             Amount::StatOf {
                 object: Ref::Source,
                 ..
