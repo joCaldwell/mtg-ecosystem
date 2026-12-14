@@ -572,6 +572,10 @@ impl EventBinding {
                     None => observers.object_before(evidence.id)?,
                 },
             };
+            // CR 406.3a: a face-down exiled card is a hidden object, never a successor.
+            if role == EventObjectRole::ZoneChangeSuccessor && facts.exiled_face_down.is_some() {
+                continue;
+            }
             binding.objects.insert(
                 role,
                 EventObjectBinding {
@@ -1456,7 +1460,11 @@ impl TriggerEventWitness {
                 return Some(appearance(*object, Zone::Battlefield));
             }
             (Self::ZoneChange { change, .. }, Role::ZoneChangeSuccessor)
-                if self.enters() || self.dies() =>
+                if self.enters()
+                    || self.dies()
+                    // CR 400.7e, 603.6c: a leave's card in public exile;
+                    // the binding never resolves to a face-down card.
+                    || self.leaves() && change.destination == Zone::Exile =>
             {
                 return Some(appearance(change.successor, change.destination));
             }
@@ -1718,6 +1726,15 @@ impl TriggerEventWitness {
     fn leaves(&self) -> bool {
         matches!(self, Self::PermanentLeftGame { .. })
             || matches!(self, Self::ZoneChange { change: m, .. } if m.from == Zone::Battlefield && m.destination != Zone::Battlefield)
+    }
+    /// CR 603.6c: a leave whose card was put into `to` (none: any zone).
+    /// A permanent leaving the game names no zone.
+    fn leaves_to(&self, to: Option<kir::HistoryZone>, you: PlayerId) -> bool {
+        self.leaves()
+            && to.is_none_or(|to| {
+                matches!(self, Self::ZoneChange { change: m, .. }
+                    if history_query::zone_matches(to, Some(m.destination), you))
+            })
     }
     /// CR 603.10a: a card moved out of a graveyard.
     pub(super) fn leaves_graveyard(&self) -> bool {

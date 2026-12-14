@@ -1342,6 +1342,7 @@ fn admitted_trigger(trigger: &ast::Trigger) -> bool {
             ast::TriggerVariant34Trigger::Explores | ast::TriggerVariant34Trigger::Connives
         ),
         T::Variant25(_) => true,
+        T::PutIntoZone(put) => super::events::leave_destination(put).is_some(),
         T::Variant33(change) => {
             matches!(change.trigger, ast::TriggerVariant33Trigger::TurnedFaceUp)
         }
@@ -1860,6 +1861,9 @@ struct Walker<'a> {
     /// Whether the block functions before the game begins.
     pregame: Pregame,
     mentioned: bool,
+    /// CR 603.2: the trigger alternatives (`…/events/N`) that mention an
+    /// object (see `context_mentioned`).
+    alternative_mentions: Vec<String>,
     /// The trigger's subject is the source itself (CR 603.2).
     source_event: bool,
     /// Instructions whose objects a later selection was drawn from.
@@ -2038,6 +2042,17 @@ fn one_decider(player: &ast::PlayerRef) -> bool {
     }
 }
 
+/// CR 603.2: the innermost trigger alternative (`…/events/N`) holding
+/// `path`.
+fn alternative(path: &str) -> Option<&str> {
+    let start = path
+        .rfind("/events/")
+        .filter(|_| path.starts_with("/trigger/"))?
+        + 8;
+    let end = path[start..].find('/').map_or(path.len(), |at| start + at);
+    Some(&path[..end])
+}
+
 /// Whether `path` is a mention in the trigger event. CR 603.2: the objects
 /// and players a "while" gate names are what its condition checks, as an
 /// intervening "if"'s are (CR 603.4), not objects of the event.
@@ -2063,6 +2078,24 @@ fn trigger_object_mentions(trigger: &ast::Trigger, at: &str) -> Vec<(String, Eve
             .enumerate()
             .map(|(index, event)| trigger_object_mentions(event, &format!("{at}/events/{index}")))
             .collect();
+        // CR 700.4: a death is a leave, so beside a leave ("dies or is put
+        // into exile") the dying object is the one that left.
+        let leaves = branches
+            .iter()
+            .flatten()
+            .any(|(_, role)| *role == Role::LeftBattlefield);
+        let branches: Vec<Vec<_>> = branches
+            .into_iter()
+            .map(|branch| {
+                branch
+                    .into_iter()
+                    .map(|(at, role)| match role {
+                        Role::Died if leaves => (at, Role::LeftBattlefield),
+                        role => (at, role),
+                    })
+                    .collect()
+            })
+            .collect();
         let common = |role| {
             branches
                 .iter()
@@ -2087,6 +2120,9 @@ fn trigger_object_mentions(trigger: &ast::Trigger, at: &str) -> Vec<(String, Eve
             &[("what", Role::Died)]
         }
         T::Leaves(_) => &[("what", Role::LeftBattlefield)],
+        T::PutIntoZone(put) if super::events::leave_destination(put).is_some() => {
+            &[("what", Role::LeftBattlefield)]
+        }
         T::Sacrifices(_) => &[("what", Role::Sacrificed)],
         T::Cast(_) | T::Copy(_) => &[("what", Role::CastSpell)],
         T::TapsForMana(_) => &[("what", Role::ManaProducer)],
@@ -2438,6 +2474,7 @@ fn refs(
             _ => Pregame::No,
         },
         mentioned: false,
+        alternative_mentions: Vec::new(),
         source_event: false,
         refined: vec![],
         chosen: vec![],
@@ -4607,7 +4644,10 @@ impl<'a> Walker<'a> {
         // long as you control your commander") is not an object its effect
         // acts on, so it is no antecedent for a later "other".
         if reference.is_some() && !names_source && !path.starts_with("/effect/condition/") {
-            self.mentioned = true;
+            match alternative(path) {
+                Some(branch) => self.alternative_mentions.push(branch.to_owned()),
+                None => self.mentioned = true,
+            }
         }
         // Later pronouns may name what this instruction introduced, or the
         // new object a moved one became (CR 400.7).

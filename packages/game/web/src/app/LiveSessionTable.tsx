@@ -77,22 +77,12 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
       : feed?.queue.length ? { ...feed, queue: [] } : feed);
   }, [observation, coinScope, coinPrompt]);
   const coin = coinFeed?.scope === coinScope ? coinFeed.queue[0] : undefined;
-  // The log reads every committed view since this page opened the table, and
-  // reveals the same steps' events (the table shows the oldest for a beat).
-  // Both fold on each session publish, not each render: bots can publish more
-  // pages than the trail keeps before React renders once.
+  // The log reads every committed view since this page opened the table.
   const [log, setLog] = useState<LiveLog | null>(null);
+  useEffect(() => { if (coinScope) setLog((was) => observeLog(was, coinScope, snapshot.trail)); }, [snapshot.trail, coinScope]);
+  // Reveals read the same steps' events; the table shows the oldest for a beat.
   const [revealFeed, setRevealFeed] = useState<RevealFeed | null>(null);
-  useEffect(() => {
-    if (!coinScope) return;
-    const fold = () => {
-      const { trail } = session.getSnapshot();
-      setLog((was) => observeLog(was, coinScope, trail));
-      setRevealFeed((was) => observeReveals(was, coinScope, trail));
-    };
-    fold();
-    return session.subscribe(fold);
-  }, [session, coinScope]);
+  useEffect(() => { if (coinScope) setRevealFeed((was) => observeReveals(was, coinScope, snapshot.trail)); }, [snapshot.trail, coinScope]);
   const view = observation?.view;
   const tokens = useTokenPrintings(tokenPrintings, snapshot.trail, requestFetch);
   const logPanel = useMemo(() => view ? liveLogPanel(log?.scope === coinScope ? log : null, view, snapshot.metadata, images, tokens) : null,
