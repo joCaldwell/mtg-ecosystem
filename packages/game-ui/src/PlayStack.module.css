@@ -121,6 +121,8 @@
 .rowName, .rowSub { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .rowName { font-size: var(--game-text-body); font-weight: 600; }
 .rowSub { color: var(--game-muted); font-size: var(--game-text-small); }
+/* A cost's mana symbols sit inside the line's own height. */
+.rowSub, .facts { --game-mana-size: 1em; }
 .rows[data-compact] .rowSub { display: none; }
 
 /* Objects being ordered: dashed rows between "Resolves first" and "Resolves last". */

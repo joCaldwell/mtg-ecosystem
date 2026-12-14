@@ -635,6 +635,12 @@ function paidLine(verb: string, objects?: readonly VisiblePaidObject[]): string 
   return `${verb} ${labels.join(', ')}`;
 }
 
+/** "{1}{G}", as the decision bar writes an offer's mana (decisions/payment.ts
+ * `costText`; presentation may not import decisions). */
+function manaText(cost: { readonly generic: string; readonly colored: readonly string[] }): string {
+  return `${cost.generic !== '0' || !cost.colored.length ? `{${cost.generic}}` : ''}${cost.colored.map((color) => `{${color}}`).join('')}`;
+}
+
 function stackCard(entry: View['stack'][number], index: number, cursor: string, byHandle: ReadonlyMap<string, VisibleObject>,
   printed: Printings, images: CardImages, card: (object: VisibleObject) => PlayCard, info: Omit<PlayStackInfo, 'lines' | 'run'>): PlayCard {
   const object = entry.spell ? byHandle.get(entry.spell) : undefined;
@@ -642,9 +648,15 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
   // The earlier qualified client schema supplied only distinct-mode masks.
   const mask = entry.mode_mask;
   const modes = entry.chosen_modes ?? (mask == null ? null : [...Array(8).keys()].filter((bit) => mask & (1 << bit)));
-  // CR 601.2b: announced choices, including alternative costs, before
-  // payment. A repeatable cost can occur more than once.
-  const costs = entry.selected_additional_costs?.map(cost => cost.text) ?? [];
+  // CR 601.2b: announced choices, including alternative costs, in core's
+  // order and words; a cost announced again in a row shows once, "×2".
+  const runs: { line: string; n: number }[] = [];
+  for (const cost of entry.selected_additional_costs ?? []) {
+    const line = cost.mana ? `${cost.text} ${manaText(cost.mana)}` : cost.text, last = runs.at(-1);
+    if (last?.line === line) last.n++;
+    else runs.push({ line, n: 1 });
+  }
+  const costs = runs.map(({ line, n }) => n > 1 ? `${line} ×${n}` : line);
   const payments = entry.hybrid_colors?.map((choice) => choice === 'pay_two_life' ? '2 life'
     : choice === 'pay_two_generic' ? '2 generic mana' : COLOR_WORDS[choice]);
   const targetNames = (info.targets ?? []).map((t) => t.share ? `${t.label} (${t.share})` : t.label);

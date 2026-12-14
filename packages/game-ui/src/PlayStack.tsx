@@ -4,6 +4,7 @@ import { useDrop } from './play-drop.tsx';
 import { decodeHandles, type PlayCard, type PlayStackTarget, type PlayZone } from './play-model.ts';
 import { ART_RETRY_MS, PlayCardView, PlayFaceView } from './PlayCard.tsx';
 import { PlayEffectArt } from './PlayEffects.tsx';
+import { PlayManaText } from './PlayMana.tsx';
 import { FIT } from './play-fit.ts';
 import { chipSpan, grow, LANE, riseAt, RING, TAG_DROP, toBox, toSeat, toStackObject, type Box } from './play-arrows.ts';
 import styles from './PlayStack.module.css';
@@ -59,11 +60,12 @@ function targetText(targets: readonly PlayStackTarget[] | undefined): string | n
   return targets?.length ? `→ ${targets.map((t) => t.share ? `${t.label} (${t.share})` : t.label).join(', ')}` : null;
 }
 
-/** A row's second line: targets, then modes, X and costs; else its type. */
-function subline(card: PlayCard): string {
-  const info = card.onStack;
-  const parts = [targetText(info?.targets), ...(info?.lines ?? [])].filter(Boolean);
-  return parts.length ? parts.join(' · ') : card.face.typeLine ?? '';
+/** A row's second line: targets, then modes, X and costs (their mana as
+ * symbols; a target may be a player's own name, so stays text); else its type. */
+function subline(card: PlayCard): ReactNode {
+  const info = card.onStack, targets = targetText(info?.targets), lines = info?.lines ?? [];
+  if (!targets && !lines.length) return card.face.typeLine ?? '';
+  return <>{targets}{targets && lines.length ? ' · ' : ''}<PlayManaText text={lines.join(' · ')} /></>;
 }
 
 /** The stack, top first, pinned at the top of the side drawer: the top
@@ -169,7 +171,7 @@ function TopFacts({ card, banner }: { card: PlayCard; banner: boolean }) {
       {target.share && <b className={styles.share} title={`${target.share} to ${target.label}`}>{target.share}</b>}
       {target.gone && <span className={styles.hidden}> (gone)</span>}
     </span>)}
-    {info?.lines?.map((line) => <span key={line} className={styles.line}>{line}</span>)}
+    {info?.lines?.map((line, i) => <span key={i} className={styles.line}><PlayManaText text={line} /></span>)}
     {info?.casting && <span className={styles.line}>Being cast</span>}
   </div>;
 }
