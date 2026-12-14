@@ -121,7 +121,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   useEffect(() => { if (ended) saveRules(account, game, rules.rules, true); }, [ended, account, game]);
   // Capture on draft creation, including build/catalog/schema and incarnation.
   // Never reconstruct context in a completion callback. Keep the disabled draft
-  // across transient reads; identity changes reset DecisionPanel synchronously.
+  // across transient reads; identity changes reset the table's draft synchronously.
   let draft = captured;
   if (!snapshot.binding && captured) { draft = null; setCaptured(null); }
   else if (currentContext && request && JSON.stringify(currentContext) !== JSON.stringify(captured?.context)) {

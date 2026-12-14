@@ -1476,9 +1476,7 @@ fn predicate_in_layer(filter: &Pred, layer: Layer) -> bool {
         // count of a named counter, or of counters of every kind ("with a
         // counter on it"), without inspecting the recipient's abilities.
         Atom::Counters { counter, value, .. } => {
-            layer >= Layer::Ability
-                && counter.as_ref().is_none_or(CounterKind::admitted)
-                && !value.is_negative()
+            layer >= Layer::Ability && counter_test_valid(counter.as_ref(), value)
         }
         // CR 700.9, 613.8: counters, and attachments' subtypes and
         // controllers, settle before the ability layer applies.
@@ -1864,9 +1862,7 @@ pub(crate) fn declaration_pred_valid(filter: &Pred) -> bool {
         | Atom::Toughness { value, .. }
         | Atom::ManaValue { value, .. } => value.as_fixed().is_some(),
         // CR 122.1: the count of a named counter kind, or of every counter.
-        Atom::Counters { counter, value, .. } => {
-            counter.as_ref().is_none_or(CounterKind::admitted) && !value.is_negative()
-        }
+        Atom::Counters { counter, value, .. } => counter_test_valid(counter.as_ref(), value),
         Atom::IsNot { object } => *object == Ref::Source,
         Atom::AnyOf { alternatives } => {
             !alternatives.is_empty() && alternatives.iter().all(declaration_pred_valid)
