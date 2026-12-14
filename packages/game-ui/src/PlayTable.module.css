@@ -274,6 +274,9 @@
   --game-fan-turn: 0deg;
   --game-fan-drop: calc(var(--game-fan-h) * -.1);
 }
+/* Under an open decision bar it stands without rising: the prompt's padding
+   clears the fan, not that lift, so the card's name never meets the bar. */
+.layout:has(> .prompt > [data-open]) .hand[data-fan] > [data-play-slot]:is(:hover, :focus-within) > [data-play-card] { --game-fan-drop: 0px; }
 /* How many cards are in hand, beside the last one's lower corner: raised
    with the fan, less the end card's turn and drop. */
 .handCount {
