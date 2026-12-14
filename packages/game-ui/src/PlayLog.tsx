@@ -85,16 +85,16 @@ function Thumb({ card, seat }: { card: PlayLogCard; seat: number }) {
   return <PlayImg src={card.image} alt="" decoding="async" loading="lazy" className={styles.thumb} {...props} fallback={<span className={styles.thumb} {...props} />} />;
 }
 
-/** Brackets and punctuation that read with the chip beside them: an opener
- * before it, closers and stops after it. A chip is one box the line may break
- * around; plain text never breaks inside "(name)". The two sets share no
- * character, so one string's glued head and tail never overlap. */
-const OPENS = /[([{]+$/u, CLOSES = /^[)\]},.;:!?]+/u;
+/** Brackets, counts and punctuation that read with the chip beside them: an
+ * opener before it, a count (" ×2"), closers and stops after it. A chip is one
+ * box the line may break around; plain text never breaks inside "(name)". The
+ * two sets share no character, so one string's glued head and tail never overlap. */
+const OPENS = /[([{]+$/u, CLOSES = /^(?: ×\d+)?[)\]},.;:!?]*/u;
 const glued = (part: PlayLogPart | undefined, by: RegExp) => (typeof part === 'string' ? part.match(by)?.[0] ?? '' : '');
 
 /** A card the line before already showed as a chip reads as its bare name,
  * unless a count follows it ("Spike Feeder ×2"). A chip never wraps away from
- * the brackets and stops around it ("(Lier)", "Sol Ring,"). */
+ * the brackets, count and stops around it ("(Lier)", "Bears ×2,"). */
 function Line({ line, before, names, light }: { line: PlayLogLine; before: PlayLogLine | undefined; names: PlayPanelNames | null; light: Light }) {
   const shown = new Set(before?.parts.flatMap((part) => (typeof part === 'string' || 'word' in part ? [] : [part.key])));
   const lit = light && line.lights ? { onPointerEnter: () => light(line), onPointerLeave: () => light(null) } : {};
