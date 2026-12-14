@@ -201,11 +201,14 @@ interface BarFit {
  * disabling rather than removing. Options too wide for the room move, all
  * together, to a tray that opens upward at the bar's width; `trayed` sends
  * them there from open, as for more than three amounts. `find` stays in C
- * before them, so a long list filters in its tray. A prompt wider than
+ * before them, so a long list filters in its tray. `reason`, the host's
+ * words for why a pressed answer falls short, opens above the bar at its
+ * width (in the tray, when open), so the bar never changes its outline
+ * for it. A prompt wider than
  * the room L is left wraps, and the bar grows taller. With `stack`, a room
  * too narrow for L beside C and R, as on a phone, puts L in a row above
  * them, and C and R in rows of their own if they still do not fit. */
-export function TableDecisionBar({ label, layoutKey, name, progress, prompt, promptTitle, alert, find, options, trayed, commits, busy, stack, trayLabel = 'Choices', className }: {
+export function TableDecisionBar({ label, layoutKey, name, progress, prompt, promptTitle, alert, reason, find, options, trayed, commits, busy, stack, trayLabel = 'Choices', className }: {
   label: string;
   layoutKey: string;
   name?: ReactNode;
@@ -214,6 +217,7 @@ export function TableDecisionBar({ label, layoutKey, name, progress, prompt, pro
   /** The prompt in full, on hover. */
   promptTitle?: string | null | undefined;
   alert?: string | null | undefined;
+  reason?: string | null | undefined;
   find?: ReactNode;
   options?: ReactNode;
   trayed?: boolean | undefined;
@@ -283,6 +287,7 @@ export function TableDecisionBar({ label, layoutKey, name, progress, prompt, pro
   const style = fit && !probing ? { '--game-bar-w': `${fit.width}px`, '--game-bar-l': `${fit.l}px`, '--game-bar-c': `${fit.c}px`, '--game-bar-r': `${fit.r}px` } as CSSProperties : undefined;
   const tray = !probing && !!fit?.tray;
   const trayOpen = tray && open === layoutKey;
+  const why = reason && !probing ? <p className={styles.reason} role="alert">{reason}</p> : null;
   return <section ref={bar} className={`${styles.bar} ${className ?? ''}`} aria-label={label} aria-busy={busy || undefined}
     data-play-keep="" data-void={voided || undefined} data-probe={probing || undefined} data-stacked={!probing && fit?.stacked || undefined} style={style}>
     <div className={styles.zl} data-zone="l">
@@ -301,7 +306,8 @@ export function TableDecisionBar({ label, layoutKey, name, progress, prompt, pro
     {probing && options && <span className={styles.toggleProbe} data-zone="toggle" aria-hidden="true">
       <TableAction tabIndex={-1}><svg viewBox="0 0 16 16" /> {trayLabel}</TableAction>
     </span>}
-    {trayOpen && <div className={styles.tray} role="group" aria-label={trayLabel}>{options}</div>}
+    {trayOpen && <div className={styles.tray} role="group" aria-label={trayLabel}>{why}{options}</div>}
+    {!trayOpen && why && <div className={styles.tray}>{why}</div>}
   </section>;
 }
 
