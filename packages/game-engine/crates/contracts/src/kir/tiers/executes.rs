@@ -708,7 +708,7 @@ fn group_leaf_shape(node: &kir::Node, member: u32) -> Option<Verb> {
                 [Change::PowerToughness { power, toughness }] => {
                     normalize_group_amount(power) && normalize_group_amount(toughness)
                 }
-                [Change::AddKeywords { .. }] => true,
+                [change] if change.grants_keywords() => true,
                 _ => false,
             };
             if !independent {
@@ -1301,7 +1301,7 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
                 || !a.program.targets.is_empty()
                 || !matches!(a.program.instructions.as_slice(), [Instruction::Kernel {
             node: kir::Node::Do(kir::Verb::Continuous { changes, until: kir::Until::EndOfTurn, .. }), ..
-        }] if !changes.iter().any(|c| matches!(c, kir::Change::Colors { .. } | kir::Change::AddKeywords { .. }))))
+        }] if !changes.iter().any(|c| c.grants_keywords() || matches!(c, kir::Change::Colors { .. }))))
     {
         return cell("activated", "crew_shape");
     }

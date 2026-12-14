@@ -1629,7 +1629,7 @@ pub fn optional_feasible(node: &Node) -> bool {
             changes,
             until: Until::EndOfTurn,
         }) => {
-            matches!(changes.as_slice(), [Change::AddKeywords { keywords }] if !keywords.is_empty())
+            matches!(changes.as_slice(), [change] if change.grants_keywords() && !change.possible_keywords().is_empty())
         }
         // CR 608.2d, 701.3: core tests both resolved objects together.
         node if node.attachment_operands().is_some() => true,

@@ -3925,7 +3925,6 @@
           "protection_from_black",
           "protection_from_red",
           "protection_from_green",
-          "protection_from_each_color",
           "protection_from_everything",
           "intimidate",
           "shadow",
@@ -8002,7 +8001,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "Layer 6.",
+            "description": "Layer 6. Never a fixed-colour protection keyword: those are\n[`Change::ColorProtection`].",
             "properties": {
               "change": {
                 "const": "add_keywords",
@@ -8018,6 +8017,24 @@
             "required": [
               "change",
               "keywords"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Layer 6 (CR 702.16a, 702.16g): protection from each of `colors`, one\nseparate quality per colour. A chosen colour is named as the effect\nis applied and saved with it (CR 608.2d, 105.4).",
+            "properties": {
+              "change": {
+                "const": "color_protection",
+                "type": "string"
+              },
+              "colors": {
+                "$ref": "#/definitions/ColorsValue"
+              }
+            },
+            "required": [
+              "change",
+              "colors"
             ],
             "type": "object"
           },
@@ -13540,7 +13557,6 @@
           "protection_from_black",
           "protection_from_red",
           "protection_from_green",
-          "protection_from_each_color",
           "protection_from_everything",
           "intimidate",
           "shadow",
@@ -23053,7 +23069,6 @@
           "protection_from_black",
           "protection_from_red",
           "protection_from_green",
-          "protection_from_each_color",
           "protection_from_everything",
           "intimidate",
           "shadow",
@@ -27685,7 +27700,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "Layer 6.",
+            "description": "Layer 6. Never a fixed-colour protection keyword: those are\n[`Change::ColorProtection`].",
             "properties": {
               "change": {
                 "const": "add_keywords",
@@ -27701,6 +27716,24 @@
             "required": [
               "change",
               "keywords"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Layer 6 (CR 702.16a, 702.16g): protection from each of `colors`, one\nseparate quality per colour. A chosen colour is named as the effect\nis applied and saved with it (CR 608.2d, 105.4).",
+            "properties": {
+              "change": {
+                "const": "color_protection",
+                "type": "string"
+              },
+              "colors": {
+                "$ref": "#/definitions/ColorsValue"
+              }
+            },
+            "required": [
+              "change",
+              "colors"
             ],
             "type": "object"
           },
@@ -30361,7 +30394,6 @@
               "prevent_damage",
               "modify_damage",
               "redirect_damage",
-              "protection_from_each_color",
               "protection_from_everything",
               "protection_from_color"
             ],
@@ -33967,7 +33999,6 @@
           "protection_from_black",
           "protection_from_red",
           "protection_from_green",
-          "protection_from_each_color",
           "protection_from_everything",
           "intimidate",
           "shadow",
@@ -48896,7 +48927,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "Layer 6.",
+            "description": "Layer 6. Never a fixed-colour protection keyword: those are\n[`Change::ColorProtection`].",
             "properties": {
               "change": {
                 "const": "add_keywords",
@@ -48912,6 +48943,24 @@
             "required": [
               "change",
               "keywords"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Layer 6 (CR 702.16a, 702.16g): protection from each of `colors`, one\nseparate quality per colour. A chosen colour is named as the effect\nis applied and saved with it (CR 608.2d, 105.4).",
+            "properties": {
+              "change": {
+                "const": "color_protection",
+                "type": "string"
+              },
+              "colors": {
+                "$ref": "#/definitions/ColorsValue"
+              }
+            },
+            "required": [
+              "change",
+              "colors"
             ],
             "type": "object"
           },
@@ -51572,7 +51621,6 @@
               "prevent_damage",
               "modify_damage",
               "redirect_damage",
-              "protection_from_each_color",
               "protection_from_everything",
               "protection_from_color"
             ],
@@ -55178,7 +55226,6 @@
           "protection_from_black",
           "protection_from_red",
           "protection_from_green",
-          "protection_from_each_color",
           "protection_from_everything",
           "intimidate",
           "shadow",
