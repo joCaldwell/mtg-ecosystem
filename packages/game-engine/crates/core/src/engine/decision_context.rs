@@ -1191,7 +1191,7 @@ fn provenance(
         }
         let entry = txn.entry(txn.kernel_root().ok()?.stack_id).ok()?;
         let (source_block, candidate) = txn.kernel_choice_context(task).ok()?;
-        let labels = txn.stack_definition(entry).ok()?.source_labels.as_ref();
+        let labels = txn.program_labels(entry);
         if task.has_library_choice() && labels.is_none() {
             return None;
         }
@@ -1322,7 +1322,9 @@ fn provenance(
         source: txn.stack_description(viewer, entry),
         ..Default::default()
     };
-    let labels = txn.stack_definition(entry).ok()?.source_labels.as_ref()?;
+    let Some(labels) = txn.program_labels(entry) else {
+        return Some(context);
+    };
     let block = match &txn.state.rules.frame {
         Frame::ResolutionPayment { frame, .. } | Frame::ResolutionChoice { frame, .. } => {
             // source_block is a typed instruction provenance index, not text parsing.
@@ -1374,7 +1376,7 @@ fn effect_decision_context(
             let effect = txn.state.rules.effects.iter().find(|e| e.id == *id)?;
             (
                 effect.origin.source,
-                effect.origin.source_key,
+                effect.origin.face_key(),
                 effect.origin.source_block,
             )
         }

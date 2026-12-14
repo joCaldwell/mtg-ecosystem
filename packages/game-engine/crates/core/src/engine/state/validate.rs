@@ -831,9 +831,7 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
                 && cast.spending.is_some()
                 && (cast.origin.is_spell()
                     || top.total_cost != zero_mana_cost()
-                    || txn
-                        .stack_cost_terms(top)
-                        .is_some_and(|terms| terms.chosen().is_some()))
+                    || txn.locked_activation_chosen(top)?.is_some())
             {
                 return Err("snapshot payment lacks its bound order".into());
             }

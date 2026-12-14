@@ -860,9 +860,11 @@ fn stack_activation_payment(
     let StackKind::Activated { ability, .. } = stack.kind else {
         return Err("activation payment requires a stack ability".into());
     };
+    // CR 601.2f, 602.2b: an X count pays the announced X.
     let terms = txn
         .stack_cost_terms(stack)
-        .ok_or("missing activation terms")?;
+        .ok_or("missing activation terms")?
+        .locked(stack.x.as_ref())?;
     let player = stack.controller;
     let source = stack.source_id()?;
     if stack.id != cast.stack_id || stack.paid.is_some() || cast.origin.is_spell() {
@@ -879,7 +881,7 @@ fn stack_activation_payment(
         txn,
         player,
         source,
-        terms,
+        &terms,
         announcement.map(|removal| &removal.count),
     ) else {
         return Ok(None);

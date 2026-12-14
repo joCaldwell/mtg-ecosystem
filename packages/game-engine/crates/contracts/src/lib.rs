@@ -1464,7 +1464,7 @@ impl ModeCost {
                 if cost.another {
                     return refuse("another");
                 }
-                if cost.count == 0 {
+                if !matches!(cost.fixed_count(), Some(1..)) {
                     return refuse("count");
                 }
                 if !cost.valid() {
@@ -1569,10 +1569,11 @@ impl ModalSpell {
                 CostTerm::Object {
                     cost: ObjectCost::Chosen(cost),
                 } => {
-                    cost.count = cost
-                        .count
-                        .checked_mul(copies)
+                    let count = cost
+                        .fixed_count()
+                        .and_then(|count| count.checked_mul(copies))
                         .ok_or("cell:modal:mode_cost_term:count")?;
+                    cost.count = CostQuantity::fixed(count);
                 }
                 _ => {}
             }
@@ -1977,6 +1978,12 @@ impl ActivationRestriction {
     }
 }
 impl ActivatedAbility {
+    /// CR 107.3a, 602.2b: the activation announces an X, for `{X}` mana or
+    /// a chosen-object count.
+    pub fn announces_x(&self) -> bool {
+        self.x_mana > 0 || self.cost.announces_x()
+    }
+
     /// CR 506.1, 602.1b: the ability can be activated only during a combat
     /// phase.
     pub fn only_in_combat(&self) -> bool {
@@ -3125,7 +3132,7 @@ impl Definition {
             // the carrier was unified. Each claim names an existing surface.
             let capability = if let Some(chosen) = terms.chosen() {
                 if chosen.action == ChosenCostAction::Sacrifice {
-                    if chosen.count > 1 {
+                    if chosen.fixed_count() != Some(1) {
                         set.insert(Capability::FixedArtifactSacrificeCostV1);
                     }
                     Capability::SacrificeV1
