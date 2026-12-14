@@ -30,5 +30,5 @@ doctest = false
 
 [[bin]]
 name = "scenario-capture"
-path = "src/bin/scenario-capture.rs"
+path = "bin/scenario-capture.rs"
 test = false
