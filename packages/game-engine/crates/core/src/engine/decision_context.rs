@@ -890,10 +890,9 @@ fn candidate_label(
             {
                 let mut label = txn.trigger_option_label(viewer, row);
                 if let Some(handle) = label.source.as_ref().and_then(|s| s.object.as_ref())
-                    // CR 603.7d: a departed spell's followup keeps the
-                    // block line that created it.
-                    && !(matches!(row.ability, EffectiveTriggerAbility::Followup { .. })
-                        && txn.resolve_handle(viewer, handle).is_err())
+                    // CR 603.7d, 603.10: a trigger whose source has departed
+                    // keeps its block line.
+                    && txn.resolve_handle(viewer, handle).is_ok()
                 {
                     label.text = object_candidate_text(txn, viewer, handle, false);
                 }

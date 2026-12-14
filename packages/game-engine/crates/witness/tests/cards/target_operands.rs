@@ -285,4 +285,24 @@ fn departed_targets_and_chosen_counts() {
             "You draw a card at the beginning of the next turn's upkeep.",
         ]
     );
+    // CR 603.10a: each creature that died together keeps its own block.
+    let mut g = setup(
+        &[
+            record!("0230de18-8d15-4cfa-9d42-7ccddd9f9570"),
+            record!("b544f690-e4bf-4a5b-984d-9256518fd574"),
+            record!("0cee5539-d10b-4de2-aee8-e02f0e24ac26"),
+        ],
+        "any; empty; 0H Supreme Verdict; 0B Filigree Familiar; 0B Ministrant of Obligation; 0B Plains*3; 0B Island; libs Island*6",
+    );
+    exec(
+        &mut g,
+        "cast 0; pay 3..=6; choice; chk reason=0:OrderTriggers",
+    );
+    let d = g.next_test_decision();
+    let labels = crate::checked_decision_labels(&g, &d)
+        .decision_context
+        .unwrap()
+        .candidates;
+    assert!(labels.len() == 2 && labels[0].text != labels[1].text);
+    assert!(labels.iter().all(|label| label.text != "Card"));
 }
