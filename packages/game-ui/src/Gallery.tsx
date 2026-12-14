@@ -146,8 +146,11 @@ export function Gallery({ title, detail, cards, zone, eligible, groups, ordered 
       : <PlayCardView key={card.id} card={card} zone={zone} size="grid" group={groups?.get(card.id)}>{off(card.id) && <span data-gallery-off="" hidden />}</PlayCardView>;
     return drop.before === card.id ? [<span key={`gap ${card.id}`} className={styles.gap}>{drop.gap}</span>, tile] : [tile];
   }).flat();
+  // Counts cards, not tiles: a grouped tile is all its copies.
+  const count = (list: readonly PlayCard[]) => list.reduce((n, card) => n + Math.max(1, groups?.get(card.id)?.length ?? 1), 0);
+  const total = count(cards), found = count(shown);
   const body: ReactNode = shown.length
-    ? <div ref={(el) => { list.current = el; drop.ref.current = el; }} className={styles.list} role="group" aria-label={`${title}, ${shown.length} shown`}
+    ? <div ref={(el) => { list.current = el; drop.ref.current = el; }} className={styles.list} role="group" aria-label={`${title}, ${found} shown`}
       data-end={end || undefined} onScroll={fade} onClickCapture={guard} onKeyDownCapture={guard} {...drop.state} {...drop.handlers}>
       {cardsShown}{drop.before === null && <span className={styles.gap}>{drop.gap}</span>}
     </div>
@@ -157,7 +160,7 @@ export function Gallery({ title, detail, cards, zone, eligible, groups, ordered 
     style={{ '--game-gallery-cols': galleryCols(size) } as CSSProperties}>
     <header className={styles.heading}>
       <h2>{title}</h2>
-      <small>{shown.length === cards.length ? '' : `${shown.length} of `}{cards.length} {cards.length === 1 ? 'card' : 'cards'}</small>
+      <small>{found === total ? '' : `${found} of `}{total} {total === 1 ? 'card' : 'cards'}</small>
       {detail && <p className={styles.detail}>{detail}</p>}
       {some && <button type="button" className={styles.only} aria-pressed={only} onClick={() => setOnly(!only)}>Eligible only</button>}
       <button type="button" className={styles.peek} onClick={onView}><PlayIcon name="eye" />View table</button>
