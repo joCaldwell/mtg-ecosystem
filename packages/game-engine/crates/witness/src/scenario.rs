@@ -1453,7 +1453,8 @@ fn check_one(g: &Game, raw: &str) {
                 ),
                 "OrderLibraryTop" => matches!(d.reason, Reason::OrderLibraryTop),
                 "OrderLibraryBottom" => matches!(d.reason, Reason::OrderLibraryBottom),
-                "ManaColor" => matches!(d.reason, Reason::ManaColor { .. }),
+                "ManaColor" => matches!(&d.reason, Reason::ManaColor { amount, .. }
+                    if arg.is_empty() || *amount == (arg != "-").then(|| Quantity::from(parse_i64(arg)))),
                 "AnnounceX" => matches!(d.reason, Reason::AnnounceX),
                 "Mana" => matches!(d.reason, Reason::Mana { .. }),
                 "ManaCostChoices" => matches!(d.reason, Reason::ManaCostChoices),
