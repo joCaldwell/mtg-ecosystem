@@ -111,6 +111,8 @@ export interface PlayStage {
   /** The stage's decision bar, for a host with no prompt row (the
    * playtester): it floats where the prompt row sits, the board unchanged. */
   readonly bar?: ReactNode;
+  /** The pile it opened from (the Gallery): it grows out of that pile. */
+  readonly origin?: string | null | undefined;
 }
 
 /** How long a stage that went stays: its exit, and its own bar's void closing. */
@@ -490,24 +492,32 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
       const field = frame.querySelector('[data-play-field]')?.getBoundingClientRect() ?? outer;
       const floor = promptRef.current?.getBoundingClientRect().top ?? field.bottom;
       const width = overlayRef.current!.offsetWidth, height = overlayRef.current!.offsetHeight;
-      // Place the chooser above its source on clear felt. If a row above
-      // blocks it, try sliding it along the source before using its face.
+      // Place the chooser on clear felt above its source, else below it,
+      // sliding it along the source past other cards before using its face.
       const middle = card ? card.left + card.width / 2 : field.left + field.width / 2;
-      const top = Math.min(card?.top ?? floor, floor) - gap - height;
-      const obstacles = Array.from(frame.querySelectorAll('[data-play-field] [data-play-card]'))
-        .filter(el => el !== face).map(el => el.getBoundingClientRect())
-        .filter(rect => rect.top < top + height && rect.bottom > top);
-      const left = [middle - width / 2, ...obstacles.flatMap(rect => [rect.left - width - 4, rect.right + 4])]
-        .map(x => Math.max(field.left, Math.min(x, field.right - width)))
-        .filter(x => x <= middle && x + width >= middle)
-        .sort((a, b) => Math.abs(a + width / 2 - middle) - Math.abs(b + width / 2 - middle))
-        .find(x => !obstacles.some(rect => rect.left < x + width && rect.right > x));
-      const above = left !== undefined && top >= field.top;
-      const position = card && !above ? {
+      const cards = Array.from(frame.querySelectorAll('[data-play-field] [data-play-card]'))
+        .filter(el => el !== face).map(el => el.getBoundingClientRect());
+      const clear = (top: number) => {
+        if (top < field.top || top + height > floor) return undefined;
+        const obstacles = cards.filter(rect => rect.top < top + height && rect.bottom > top);
+        return [middle - width / 2, ...obstacles.flatMap(rect => [rect.left - width - 4, rect.right + 4])]
+          .map(x => Math.max(field.left, Math.min(x, field.right - width)))
+          .filter(x => x <= middle && x + width >= middle)
+          .sort((a, b) => Math.abs(a + width / 2 - middle) - Math.abs(b + width / 2 - middle))
+          .find(x => !obstacles.some(rect => rect.left < x + width && rect.right > x));
+      };
+      // With no clear felt, covering a neighbour beats covering the source.
+      const above = Math.min(card?.top ?? floor, floor) - gap - height;
+      const sides = [above, ...(card ? [card.bottom + gap] : [])];
+      const fits = (y: number) => y >= field.top && y + height <= floor;
+      const top = sides.find(y => clear(y) !== undefined) ?? (card ? sides.find(fits) : undefined);
+      const left = top === undefined ? undefined
+        : clear(top) ?? Math.max(field.left, Math.min(middle - width / 2, field.right - width));
+      const position = card && top === undefined ? {
         left: card.left - outer.left, top: card.top - outer.top,
         width: card.width, maxHeight: card.height,
       } : {
-        left: (left ?? field.left) - outer.left, top: Math.max(field.top, top) - outer.top,
+        left: (left ?? field.left) - outer.left, top: Math.max(field.top, top ?? above) - outer.top,
         maxWidth: field.width, maxHeight: floor - field.top - gap,
       };
       setOverlayBox(prev => JSON.stringify(prev) === JSON.stringify(position) ? prev : position);
@@ -573,6 +583,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   }, [given_stage]);
   const stage = given_stage ?? (lastStage.current && { ...lastStage.current, open: false, bar: null });
   const staged = Boolean(stage);
+  const origin = stage?.origin ?? null;
   const stageBarRef = useRef<HTMLDivElement>(null);
   // The stage spans the board over the battlefield, down to the bar.
   const [stageBox, setStageBox] = useState<CSSProperties | null>(null);
@@ -585,14 +596,18 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
       const bar = (stageBarRef.current ?? promptRef.current)?.querySelector('section')?.getBoundingClientRect();
       if (!field) return;
       const floor = bar?.height ? bar.top - FIT.rowGap : field.bottom;
-      const next: CSSProperties = { left: field.left - outer.left, width: field.width, top: field.top - outer.top, height: Math.max(0, floor - field.top) };
+      const top = field.top - outer.top, left = field.left - outer.left;
+      const pile = origin ? Array.from(frame.querySelectorAll<HTMLElement>('[data-play-pile]'))
+        .find((el) => el.dataset.playPile === origin)?.getBoundingClientRect() : undefined;
+      const next: CSSProperties = { left, width: field.width, top, height: Math.max(0, floor - field.top),
+        ...pile ? { '--game-stage-from': `${pile.left + pile.width / 2 - field.left}px ${pile.top + pile.height / 2 - field.top}px` } : {} };
       setStageBox((prev) => prev && JSON.stringify(prev) === JSON.stringify(next) ? prev : next);
     };
     measure();
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
     observer?.observe(frame);
     return () => observer?.disconnect();
-  }, [staged, box, model]);
+  }, [staged, origin, box, model]);
   // Esc toggles the stage, wherever focus is, once everything nearer took
   // its turn (bubbling to the window): a field, an open menu, dialog or
   // viewer, the stack list, or the stage's own drag.
@@ -799,7 +814,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
           {rollAnnouncement && <span key={rollAnnouncement.id}>{rollAnnouncement.message}</span>}
         </div>}
         {stage && <div className={styles.veil} aria-hidden="true" />}
-        {stage && <div ref={stageRef} className={styles.stage} data-open={stage.open || undefined} inert={!stage.open} aria-hidden={!stage.open || undefined}
+        {stage && <div ref={stageRef} className={styles.stage} data-open={stage.open || undefined} data-from={origin ? '' : undefined} inert={!stage.open} aria-hidden={!stage.open || undefined}
           style={stageBox ?? { opacity: 0 }}>{stage.content}</div>}
         {stage && !prompted && !opening && <div ref={stageBarRef} className={`${styles.prompt} ${styles.stageBar}`} data-play-prompt="">
           <TableVoid>{stage.bar}</TableVoid></div>}

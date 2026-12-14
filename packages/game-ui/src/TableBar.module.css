@@ -325,9 +325,12 @@ button.chip:hover, button.chip[aria-expanded="true"] { background: rgb(255 255 2
   overflow: auto;
   overscroll-behavior: contain;
   border: 1px solid transparent;
-  border-radius: 10px;
-  background: var(--game-dialog);
-  box-shadow: 0 16px 40px rgb(0 0 0 / .65);
+  /* The Float surface (FloatPanel.module.css); 12px less the 5px inset gives the rows' 7px. */
+  border-radius: 12px;
+  background: linear-gradient(130deg, rgb(36 37 34 / .93), rgb(12 13 11 / .97) 80%);
+  box-shadow: 0 .75rem 1.875rem rgb(0 0 0 / .6), inset 0 0 0 1px rgb(255 255 255 / .07), 0 0 0 1px rgb(0 0 0 / .25);
+  -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(18px);
   color: var(--game-text);
   /* Key glyphs such as ⇧ come from fallback fonts and need synthetic bold. */
   font-synthesis: initial;
@@ -347,7 +350,7 @@ button.chip:hover, button.chip[aria-expanded="true"] { background: rgb(255 255 2
 .menuPanel[data-narrow] { min-width: 10rem; }
 .menuNote { max-width: 20rem; margin: 0; padding: 6px 8px 8px; color: var(--game-muted); font-size: var(--game-text-body); line-height: 1.45; overflow-wrap: normal; }
 .menu, .menuGroup { display: grid; }
-.menuRule { height: 1px; margin: 4px 6px; border: 0; background: var(--game-line); }
+.menuRule { height: 1px; margin: 4px 6px; border: 0; background: rgb(255 255 255 / .08); }
 .menuItem {
   display: flex;
   align-items: center;
@@ -355,7 +358,7 @@ button.chip:hover, button.chip[aria-expanded="true"] { background: rgb(255 255 2
   height: 30px;
   padding: 0 8px;
   border: 0;
-  border-radius: 6px;
+  border-radius: 7px;
   background: transparent;
   color: var(--game-soft);
   font: inherit; font-variant-numeric: tabular-nums;
@@ -366,7 +369,7 @@ button.chip:hover, button.chip[aria-expanded="true"] { background: rgb(255 255 2
   min-block-size: 0;
 }
 .menuItem:focus { outline: none; }
-.menuItem:focus-visible, .menuItem:hover:not(:disabled) { background: rgb(255 255 255 / .07); color: var(--game-text); }
+.menuItem:focus-visible, .menuItem:hover:not(:disabled) { background: rgb(255 255 255 / .086); color: var(--game-text); }
 .menuItem:disabled { color: var(--game-disabled); cursor: default; }
 .menuItem .keys { padding-inline-start: 16px; }
 .detail { margin-inline-start: auto; padding-inline-start: 16px; color: var(--game-muted); }
@@ -484,11 +487,16 @@ button.chip:hover, button.chip[aria-expanded="true"] { background: rgb(255 255 2
   .step { padding-inline: 7px; }
   .step .keys { display: none; }
 }
-/* Narrower windows keep the current step, in a fixed room, and the primary button. */
-@media (max-width: 75rem) {
-  .track { width: 6.75rem; }
-  .trayBox { justify-items: center; }
+/* From 1280 px down the track keeps only the current step in a fixed room,
+   sized for "First strike ▾" with some spare, so the steps it frees widen the
+   primary's fixed room; the Steps menus still reach every step. Combat's tray
+   fills the room, its ▾ at the end, so no step moves it. */
+@media (max-width: 80rem) {
+  .track { width: 7.25rem; }
+  .trayBox { justify-self: stretch; justify-items: stretch; }
   .trayRoom { display: none; }
   .step:not([aria-current]) { display: none; }
+  .substeps > .step[aria-current] { flex: 1; justify-content: center; }
+  .substeps > .stepMore { display: inline-flex; }
   .substeps:not(:has([aria-current])) { display: none; }
 }

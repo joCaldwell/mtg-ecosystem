@@ -51,7 +51,7 @@ function recorder(view: PlaytestView, shown = 0, side = 0, host: Partial<TableHo
     const resolved = typeof action === "function" ? action(view) : action;
     if (resolved) sent.push(resolved);
   }, {
-    openViewer: (zone, search) => opened.push(search ? `${zone} search` : zone),
+    openGallery: (pile) => opened.push(`${pile} gallery`),
     openLibrary: () => opened.push("library panel"),
     openToken: (seat) => opened.push(`token ${seat}`),
     askAttack: (ids, seat) => opened.push(`attack ${seat}: ${ids.join(" ")}`),
@@ -230,7 +230,7 @@ test("double-click and Play/Cast carry the intent: lands are played, spells go t
   ]);
 });
 
-test("the library opens its panel; its top shows only when revealed, and never during a look", () => {
+test("the library opens its panel, its search the Gallery, where a drag reorders it; its top shows only when revealed, never during a look", () => {
   const view = table([object("a", "creature"), object("b", "walker")], { library: ["a", "b"] });
   const library = (o = options) => buildModel(view, o).piles.find((p) => p.id === "library")!;
   assert.equal(library().top ?? null, null);
@@ -258,7 +258,11 @@ test("the library opens its panel; its top shows only when revealed, and never d
   assert.deepEqual(sent, [
     { type: "shuffle" }, { type: "draw", count: 1, bottom: true }, { type: "reveal" }, { type: "top-revealed", value: false },
   ]);
-  assert.deepEqual(opened, ["library search", "library panel", "graveyard"]);
+  assert.deepEqual(opened, ["library gallery", "library panel", "graveyard gallery"]);
+  // Only the Gallery's own order takes the library's cards back, where dropped: last is the bottom.
+  assert.equal(play.adapter.canDrop!(["a"], { zone: "library", before: null }), false);
+  play.adapter.move(["a"], { zone: "library", before: null, ordered: true });
+  assert.deepEqual(sent.at(-1), { type: "move", ids: ["a"], zone: "library" });
 });
 test("the log reads by turn with each turn's counts and hides undone steps", () => {
   const view = table([], {});

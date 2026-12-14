@@ -67,11 +67,10 @@
 .row > * { flex: none; }
 .row.over { order: -1; flex: none; block-size: 2.5rem; }
 /* The decision bar inside an open card grid's footer, under its cards. */
-.inGrid { background: none; box-shadow: none; }
 /* Reserve the longer finish label and key throughout declaration payment. */
 .declarationFinish { min-inline-size: 12rem; justify-content: center; }
 /* A card in a bar button: one fixed width, so art never changes a button's width. */
-.band > section :is(button, [role="group"]) > .thumb, .inGrid :is(button, [role="group"]) > .thumb { inline-size: calc(1.75rem * 488 / 680); block-size: 1.75rem; margin: 0 2px 0 -6px; }
+.band > section :is(button, [role="group"]) > .thumb { inline-size: calc(1.75rem * 488 / 680); block-size: 1.75rem; margin: 0 2px 0 -6px; }
 
 .warning {
   padding: 1.25rem;
@@ -94,3 +93,6 @@
    or several cards' Confirm alike, so its rim holds still from open to exit. */
 .stageBar [data-zone="l"] { min-inline-size: 15rem; }
 .stageBar [data-zone="r"] { min-inline-size: 20rem; justify-content: flex-end; }
+/* The decision's Gallery, held hidden in place under a browsed pile. */
+.held { block-size: 100%; }
+.held[data-held] { position: absolute; inset: 0; visibility: hidden; }

@@ -554,12 +554,17 @@
   transition: opacity .3s .08s, transform .4s cubic-bezier(.2, .82, .23, 1);
 }
 @starting-style { .stage[data-open] { opacity: 0; transform: translateY(18px) scale(.96); } }
+/* A stage opened from a pile (the Gallery) grows out of it and goes back
+   into it (gallery-studies/unified-gallery.html). */
+.stage[data-from] { transform: scale(.22); transform-origin: var(--game-stage-from, 100% 40%); transition: transform .34s cubic-bezier(.18, .78, .21, 1), opacity .24s; }
+.stage[data-from][data-open] { transform: none; transition: transform .34s cubic-bezier(.18, .78, .21, 1), opacity .24s; }
+@starting-style { .stage[data-from][data-open] { opacity: 0; transform: scale(.22); } }
 /* A host without a prompt row floats the stage's bar where the row would
    sit, at the battlefield's foot, so the board keeps its size. The row spans
    the field, so the bar's leaving void stays put. */
 .stageBar { grid-area: field; justify-content: flex-end; }
 @media (prefers-reduced-motion: reduce) {
-  .layout[data-stage] > *, .stage, .stage[data-open] { transition: none; transform: none; }
+  .layout[data-stage] > *, .stage, .stage[data-open], .stage[data-from] { transition: none; transform: none; }
 }
 .overlay {
   position: absolute;

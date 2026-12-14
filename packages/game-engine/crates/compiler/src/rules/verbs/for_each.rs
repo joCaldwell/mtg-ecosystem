@@ -52,6 +52,27 @@ pub(super) fn lower(
     if !member_free(body) {
         let path =
             crate::references::path(object).ok_or_else(|| step("for_each", "member_reference"))?;
+        // CR 608.2f, 707.2: one token copy of each member, all entering in
+        // one token event; any other member mention keeps its refusal.
+        if let ast::Effect::CreateToken(e) = body
+            && matches!(e.token.as_ref(), ast::TokenSpec::CopyOf(_))
+        {
+            let set = super::referent::board_set(cx, object)?;
+            let member = cx.vars.bind_named(&path);
+            let var = member.id();
+            let Instruction::Kernel { node, source_block } = lower_step(cx, body)?;
+            if !kir::distributes_object_actions(var, &node) {
+                return Err(step("for_each", "member_copy"));
+            }
+            return Ok(Instruction::Kernel {
+                node: kir::Node::ForEach {
+                    var,
+                    over: kir::Domain::Objects { set },
+                    body: Box::new(node),
+                },
+                source_block,
+            });
+        }
         // CR 608.2e-f, 608.2h: group by last controller. Each player
         // creates one lot per matching permanent, all in one token event.
         return member_loop(cx, &path, PlayerExpr::EachPlayer, |cx, var| {

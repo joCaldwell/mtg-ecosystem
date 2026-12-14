@@ -445,6 +445,58 @@ function renderSteps(structs: Map<string, StepField[]>, unions: Map<string, Step
   });
   const carriers = [...selfCarriers].map(name => `    ${name}(&'a mut ${name}),`);
 
+  // Sentence lists and step lists at any depth, for a typed fold that joins
+  // or removes list items. Every type that can reach one gets a mutable walk.
+  const listKind = ({ key, type }: StepField) =>
+    /^(?:Option<)?Vec<Sentence>>?$/.test(type) ? "Sentences" : key === "steps" && type === "Vec<Effect>" ? "Steps" : undefined;
+  const listy = new Set([...structs].filter(([, fields]) => fields.some(field => listKind(field))).map(([name]) => name));
+  for (let size = -1; size !== listy.size;) {
+    size = listy.size;
+    const reaches = (type: string | undefined) => dependencies(type).some(name => listy.has(name));
+    for (const [name, fields] of structs) if (fields.some(({ type }) => reaches(type))) listy.add(name);
+    for (const [name, variants] of unions) if (variants.some(({ type }) => reaches(type))) listy.add(name);
+  }
+  if (!listy.has("Ability")) throw new Error("abilities cannot reach a step list");
+  const reachesList = (type: string | undefined) => dependencies(type).some(name => listy.has(name));
+  const listCall = (value: string, type: string): string => {
+    const tuple = type.match(/^\(([^()]+?),?\)$/);
+    if (tuple) {
+      const calls = tuple[1].split(", ").flatMap((member, index) =>
+        reachesList(member) ? [`at(path, ${index}, |path| ${listCall(`${value}.${index}`, member)});`] : []);
+      return `{ ${calls.join(" ")} }`;
+    }
+    if (!/^(?:(?:Vec|Box|Option)<)*[A-Z]\w*>*$/.test(type)) throw new Error(`unsupported list rewrite field ${type}`);
+    return `${value}.rewrite_lists(path, f)`;
+  };
+  const listRewrites = names.filter(name => listy.has(name)).map(name => {
+    const fields = structs.get(name);
+    let body: string;
+    if (fields) {
+      const children = fields.filter(field => listKind(field) || reachesList(field.type)).map(field => {
+        const key = JSON.stringify(field.key.replaceAll("~", "~0").replaceAll("/", "~1"));
+        const kind = listKind(field);
+        if (!kind) return `at(path, ${key}, |path| ${listCall(`this.${field.field}`, field.type)});`;
+        const visit = `at(path, ${key}, |path| { list.rewrite_lists(path, f); f(path, StepList::${kind}(list)) });`;
+        return field.type.startsWith("Option<") ? `if let Some(list) = &mut this.${field.field} { ${visit} }`
+          : `let list = &mut this.${field.field}; ${visit}`;
+      });
+      body = `{ ${children.join(" ")} }`;
+    } else {
+      const variants = unions.get(name)!;
+      const reaching = variants.filter(({ type }) => reachesList(type));
+      if (reaching.length === 1 && reaching.length !== variants.length) {
+        const { variant, type } = reaching[0];
+        body = `if let ${name}::${variant}(member) = this { ${listCall("member", type!)} }`;
+      } else {
+        const arms = reaching.map(({ variant, type }) =>
+          `${name}::${variant}(member) => ${listCall("member", type!)},`);
+        if (arms.length !== variants.length) arms.push("_ => {}");
+        body = `match this { ${arms.join(" ")} }`;
+      }
+    }
+    return `rewrite_lists! { ${name}, |this, path, f| ${body} }`;
+  });
+
   const tagArms = (name: string) => {
     const variants = unions.get(name);
     if (!variants?.length) throw new Error(`missing ${name} variants`);
@@ -539,6 +591,12 @@ pub enum ScalarPlace {
 /// carrier that holds it, for rewriting in place.
 pub enum SelfReference<'a> {
 ${carriers.join("\n")}
+}
+
+/// A sentence list or a step list, for a typed fold that joins or removes items.
+pub enum StepList<'a> {
+    Sentences(&'a mut Vec<Sentence>),
+    Steps(&'a mut Vec<Effect>),
 }
 
 /// A word or phrase whose semantic carrier is certified at an archive path.
@@ -637,6 +695,11 @@ ${headers.join("\n")}
     /// Visit every printed \`{"ref":"self"}\` carrier mutably at its block-relative path.
     pub fn rewrite_self_references<E>(&mut self, mut f: impl FnMut(&str, SelfReference<'_>) -> Result<(), E>) -> Result<(), E> {
         self.rewrite(&mut String::new(), &mut f)
+    }
+    /// Visit every sentence list and step list mutably at its block-relative
+    /// path, inner lists before the list that holds them.
+    pub fn rewrite_step_lists(&mut self, mut f: impl FnMut(&str, StepList<'_>)) {
+        self.rewrite_lists(&mut String::new(), &mut f)
     }
 }
 
@@ -792,6 +855,46 @@ macro_rules! rewrite {
 }
 
 ${rewrites.join("\n")}
+
+trait RewriteLists {
+    fn rewrite_lists(&mut self, path: &mut String, f: &mut dyn FnMut(&str, StepList<'_>));
+}
+
+impl<T: RewriteLists> RewriteLists for Box<T> {
+    fn rewrite_lists(&mut self, path: &mut String, f: &mut dyn FnMut(&str, StepList<'_>)) {
+        (**self).rewrite_lists(path, f)
+    }
+}
+
+impl<T: RewriteLists> RewriteLists for Option<T> {
+    fn rewrite_lists(&mut self, path: &mut String, f: &mut dyn FnMut(&str, StepList<'_>)) {
+        if let Some(child) = self {
+            child.rewrite_lists(path, f)
+        }
+    }
+}
+
+impl<T: RewriteLists> RewriteLists for Vec<T> {
+    fn rewrite_lists(&mut self, path: &mut String, f: &mut dyn FnMut(&str, StepList<'_>)) {
+        for (index, child) in self.iter_mut().enumerate() {
+            at(path, index, |path| child.rewrite_lists(path, f));
+        }
+    }
+}
+
+macro_rules! rewrite_lists {
+    ($name:ident, |$this:ident, $path:ident, $f:ident| $body:expr) => {
+        impl RewriteLists for $name {
+            #[allow(unused_braces)]
+            fn rewrite_lists(&mut self, $path: &mut String, $f: &mut dyn FnMut(&str, StepList<'_>)) {
+                let $this = self;
+                $body
+            }
+        }
+    };
+}
+
+${listRewrites.join("\n")}
 
 impl<'a> Walk<'_, 'a> {
     fn node(&mut self, path: &str, node: AbilityNode<'a>) {

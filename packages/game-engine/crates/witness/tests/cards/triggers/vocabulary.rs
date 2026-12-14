@@ -23,15 +23,7 @@ const GRAVECRAWLER: &str = record!("09ff28b1-b6c9-48e6-b12e-2f0e644f709f");
 const ZUL_ASHUR: &str = record!("a7c6c9b3-91f2-4ecf-b2b0-b0edd96974d9");
 
 pub(super) fn until_reason(game: &mut Game, reason: Reason<Rules>) -> Decision<Rules> {
-    for _ in 0..24 {
-        let decision = Driver::request(game, 1);
-        if decision.reason == reason {
-            return decision;
-        }
-        assert_eq!(decision.reason, Reason::Priority);
-        Driver::pass(game);
-    }
-    panic!("missing {reason:?}");
+    game.pass_until(|_, d| d.reason == reason)
 }
 
 /// Counted attacks (Military Intelligence), command-zone cast counts (Insignia + Font), and
