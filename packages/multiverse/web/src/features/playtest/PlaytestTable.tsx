@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { CenterStage, CountPrompt, effectBoard, Gallery, GalleryBar, galleryDisplay, GameSurface, HotkeySheet, PlayEffects, PlayTable, TableAction, TableActionGroup, TableActionNote, TableActions, TableDecisionBar, TableKeep, TableMulligan, TableSetAside, type LibraryPlacement, type LibraryRow } from "@multiverse/game-ui";
+import { CenterStage, CountPrompt, departPeek, effectBoard, Gallery, GalleryBar, galleryDisplay, GameSurface, HotkeySheet, PlayEffects, PlayTable, TableAction, TableActionGroup, TableActionNote, TableActions, TableDecisionBar, TableKeep, TableMulligan, TableSetAside, type LibraryPlacement, type LibraryRow } from "@multiverse/game-ui";
 import type { DeckState, PlaytestAction, PlaytestView, Zone } from "../../api/client.ts";
 import { useTokenPrintings } from "../../api/useTokenPrintings.ts";
 import { faceOf, ZONE_LABELS } from "../../domain/table.ts";
@@ -43,6 +43,13 @@ const STAGED = {
 type StagedVerb = keyof typeof STAGED;
 const DEFAULT_SETTINGS: TableSettings = { textCards: false, activation: "click", rows: "auto", cardMarks: true, effectMarks: false };
 type Build = (latest: PlaytestView) => PlaytestAction | null;
+// Live's own departure flight (live-beats.ts: 450 ms × .45).
+const PEEK_DEPART_MS = 200;
+/** Whether the action moves `id` off the stack. */
+function leavesStack(action: PlaytestAction, id: string): boolean {
+  if (action.type === "batch") return action.actions.some((one) => leavesStack(one, id));
+  return action.type === "move" && action.zone !== "stack" && action.ids.includes(id);
+}
 type Dialogs = "library" | "roll" | "proliferate" | "hotkeys" | "effect" | null;
 
 function decodeSettings(raw: string | null): TableSettings {
@@ -165,6 +172,9 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   // Edits queue behind any save in flight (such as a selection) and apply to
   // the latest table, so a control never looks enabled and drops the edit.
   const act = (action: PlaytestAction | Build) => {
+    // The top object moved off a peeking stack lifts its name out, as live's departure beat does.
+    const top = latest.current.session.frame.zones.stack.at(-1);
+    if (top && typeof action !== "function" && leavesStack(action, top) && !document.querySelector("[data-play-stack]")) departPeek(document, top, PEEK_DEPART_MS);
     void perform(action);
   };
   async function perform(action: PlaytestAction | Build) {
@@ -381,11 +391,11 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   }, { enabled: scry === null });
 
   const current = rolls[0];
-  // A revealed top card shows beside its seat's chip for a beat, as a live
-  // reveal does. It reads the steps the frame moved forward through (undo
+  // A revealed top card or hand cards show beside the seat's chip for a
+  // beat, as a live reveal does. It reads the steps the frame moved forward through (undo
   // reuses step numbers); the frame the table mounts on replays nothing, and
   // undoing past a shown reveal takes it away.
-  const [reveal, setReveal] = useState<{ id: number; step: number; seat: number; cards: readonly string[] } | null>(null);
+  const [reveal, setReveal] = useState<{ id: number; step: number; seat: number; from: Zone; cards: readonly string[] } | null>(null);
   const frameSeen = useRef<number | null>(null), reveals = useRef(0);
   useEffect(() => {
     const now = f.step, seen = frameSeen.current;
@@ -393,10 +403,10 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
     if (seen === null) return;
     if (now < seen) return setReveal((was) => (was && was.step > now ? null : was));
     const shown = [...s.log].reverse().find((e) => e.step > seen && e.step <= now && e.kind === "reveal" && e.cards?.length);
-    if (shown) setReveal({ id: ++reveals.current, step: shown.step, seat: shown.seat, cards: shown.cards! });
+    if (shown) setReveal({ id: ++reveals.current, step: shown.step, seat: shown.seat, from: shown.from ?? "library", cards: shown.cards! });
   }, [f.step, s.log]);
   const revealNotice = reveal ? {
-    reveal: { id: reveal.id, seat: seatId(reveal.seat), player: seatName(v, reveal.seat), zone: ZONE_LABELS.library,
+    reveal: { id: reveal.id, seat: seatId(reveal.seat), player: seatName(v, reveal.seat), zone: ZONE_LABELS[reveal.from],
       cards: reveal.cards.map((oracle) => logCard(v, oracle, s.cards[oracle]?.name ?? "")) },
     onDone: (id: number) => setReveal((was) => (was?.id === id ? null : was)),
   } : null;

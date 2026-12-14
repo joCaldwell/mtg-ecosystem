@@ -160,7 +160,7 @@ fn move_filters_and_private_library_top_permissions() {
             &[record!("994bc16d-fdc6-475c-96df-beeb4d5aa03e")],
             "any; 0B Mystic Forge; 0L Sol Ring; 0L Grizzly Bears; 0B Forest*2",
             "chk private 0=1; chk can_cast 1=y; cast 1; req; restore; chk private 0=0; pay 3; settle",
-            "private 0=1; can_cast 2=n; zone 1=B",
+            "private 0=1; can_cast 2=n; zone 1=B; known 0=0/1; known 1=0/",
         ),
         (
             "CR 601.2e-g: sacrificing the grantor ends look but preserves its chosen type for this cast",

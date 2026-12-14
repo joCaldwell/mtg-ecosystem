@@ -1266,6 +1266,7 @@ fn apply_batch(
     if let (Some(events), Some(start)) = (&mut txn.table_events, event_start) {
         events.finish_batch(start, &group);
     }
+    txn.forget_batched_library_entrants(&occurrences);
     let result = CommittedBatch {
         batch_id,
         rules: cause.rules(),

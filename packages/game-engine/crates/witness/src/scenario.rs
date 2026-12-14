@@ -27,7 +27,7 @@
 //!   `stack=<N>`, `triggers=<N>`, `tok <s>[:<Name>]=<N>`, `kw <c>=<k1,k2|->`, `has_kw <c>=<k>`, `no_kw <c>=<k>`,
 //!   `col <c>=<W,U,...|->`, `mana <s>=<R:2,G:1|->`, `mana_abils <c>=<W,U|->`, `subtypes <c>=<s1,s2|->`,
 //!   `has_type <c>=<Kind>`, `kind <c>=<Kind>`, `no_pt <c>=y`, `monarch=<s|->`,
-//!   `can_cast <c>=<y|n>`, `can_cast_back <c>=<y|n>`, `can_cast_down <c>=<y|n>`, `can_cast_grant <c>=<y|n>`,
+//!   `can_cast <c>=<y|n>`, `can_cast_back <c>=<y|n>`, `can_cast_down <c>=<y|n>`, `offer_to=<zone>[+tapped][/<rest>]|-`,
 //!   `can_face_up <c>=<y|n>`, `can_exile_hand <c>=<y|n>`, `can_land <c>=<y|n>`, `can_act <c>[.<i>]=<y|n>`, `can_mana <c>=<y|n>`,
 //!   `live <s>=<y|n>`, `step=<Step>`, `turn=<N>`, `face_down <c>=<y|n>`, `transforms <c>=<N>`,
 //!   `cost=<G>[+<C,C>]`, `paid=<G>[+<C,C>|-]`, `reason=[<s>:]<Reason>`, `offer_objs=<c1,c2|->`,
@@ -1138,28 +1138,24 @@ fn check_one(g: &Game, raw: &str) {
                 .filter(|o| o.zone == hand && o.names.is_some());
             assert_eq!(seen.count(), parse_u32(rhs) as usize, "{raw}");
         }
-        // `known V=N`: seat V knows N searched cards in hands (CR 701.23a).
+        // `known V=N/P,…`: seat V knows N searched cards in hands (CR 701.23a)
+        // and the cards at library positions P (CR 401.5, 701.20e); none is empty.
         "known" => {
-            let known = g.observe_seat(parse_u8(arg)).view.known_searched_hand;
-            assert_eq!(known.len(), parse_u32(rhs) as usize, "{raw}");
+            let view = g.observe_seat(parse_u8(arg)).view;
+            let rows = view.known_library_positions.iter();
+            let pos: Vec<_> = rows.map(|r| r.position.to_string()).collect();
+            let got = format!("{}/{}", view.known_searched_hand.len(), pos.join(","));
+            assert_eq!(got, rhs, "{raw}");
         }
         "hand" => {
-            assert_eq!(
-                g.hand_cards(parse_u8(arg)).len(),
-                parse_u32(rhs) as usize,
-                "{raw}"
-            );
+            let count = g.hand_cards(parse_u8(arg)).len();
+            assert_eq!(count, parse_u32(rhs) as usize, "{raw}");
         }
         "gy" => {
-            let want = Zone::Graveyard {
-                owner: PlayerId(parse_u8(arg)),
-            };
-            let count = g
-                .state
-                .rules
-                .objects
-                .values()
-                .filter(|o| o.zone == want)
+            let owner = PlayerId(parse_u8(arg));
+            let objects = g.state.rules.objects.values();
+            let count = objects
+                .filter(|o| o.zone == Zone::Graveyard { owner })
                 .count();
             assert_eq!(count, parse_u32(rhs) as usize, "{raw}");
         }
@@ -1337,23 +1333,19 @@ fn check_one(g: &Game, raw: &str) {
                 .is_some();
             assert_eq!(offered, parse_bool(rhs), "{raw}");
         }
-        "can_cast_grant" => {
-            let (card_part, source) = match arg.split_once('@') {
-                Some((c, s)) => (c, Some(resolve_obj(g, s))),
-                None => (arg, None),
+        "offer_to" => {
+            use {decision_context::PickRoute, mtg_contracts::kir::Destination as D};
+            let got = match g.pick_route() {
+                None => "-".into(),
+                Some(PickRoute::TappedRestHand) => "battlefield+tapped/hand".into(),
+                Some(PickRoute::To(D::OwnerHand)) => "hand".into(),
+                Some(PickRoute::To(D::OneTappedRestOwnerHand)) => "one_tapped_rest_hand".into(),
+                Some(PickRoute::To(D::Battlefield { tapped, .. })) => {
+                    format!("battlefield{}", if *tapped { "+tapped" } else { "" })
+                }
+                Some(PickRoute::To(to)) => format!("{to:?}"),
             };
-            let (card, face) = match card_part.split_once('.') {
-                Some((c, "back")) => (resolve_obj(g, c), CardFace::Back),
-                Some((c, "front")) => (resolve_obj(g, c), CardFace::Front),
-                _ => (resolve_obj(g, card_part), CardFace::Front),
-            };
-            let offered = g
-                .next_test_decision()
-                .index(&Candidate::Action {
-                    action: Action::CastGranted { card, face, source },
-                })
-                .is_some();
-            assert_eq!(offered, parse_bool(rhs), "{raw}");
+            assert_eq!(got, rhs, "{raw}");
         }
         "can_face_up" | "can_face_up_cost" => {
             let object = resolve_obj(g, arg);

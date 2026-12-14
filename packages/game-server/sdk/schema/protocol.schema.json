@@ -56931,8 +56931,15 @@
           },
           {
             "additionalProperties": false,
-            "description": "The seat's full view: its first, the first of each turn, or a gap's.",
+            "description": "The seat's full view: its first, the first of each turn, a change no\nsmaller than it, or a resume read. Live, it carries the advance's\nevents like `ViewChanged`; a resume read carries none.",
             "properties": {
+              "events": {
+                "description": "Best-effort animation facts. Never part of the view or its digest.",
+                "items": {
+                  "$ref": "#/definitions/VisibleTableEvent"
+                },
+                "type": "array"
+              },
               "kind": {
                 "const": "view_replaced",
                 "type": "string"
@@ -65834,7 +65841,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 701.20a, 701.20c, 701.20e, 708.9: `player`'s cards shown from\n`from`, named only by oracle id, once per reveal action, again on a\nrepeat. Every seat gets a reveal; a look at another player's hand or\nlibrary reaches the looker alone. A player's own private looks emit\nnothing. Like every event, it is dropped when the advance publishes a\nfull view (turn start, reconnect), so no reveal is guaranteed here.",
+            "description": "CR 701.20a, 701.20c, 701.20e, 708.9: `player`'s cards shown from\n`from`, named only by oracle id, once per reveal action, again on a\nrepeat. Every seat gets a reveal; a look at another player's hand or\nlibrary reaches the looker alone (`looked`, 701.20e). A player's own\nprivate looks emit nothing. Like every event it is absent from resume\nreads, from seats whose view did not change, from replayed rows and\nfrom a view too large to carry it, so no reveal is guaranteed here.",
             "properties": {
               "cards": {
                 "items": {
@@ -65848,6 +65855,9 @@
               "kind": {
                 "const": "revealed",
                 "type": "string"
+              },
+              "looked": {
+                "type": "boolean"
               },
               "player": {
                 "format": "uint8",
@@ -65866,7 +65876,8 @@
               "kind",
               "player",
               "from",
-              "cards"
+              "cards",
+              "looked"
             ],
             "type": "object"
           }

@@ -86,7 +86,8 @@ export interface TableObject {
   entered?: { turn: number; seat: number };
   /** An ability the player put on the stack, with its source's card and
    * face: only ever on the stack, and gone once it leaves (CR 113.7, 405.1). */
-  ability?: { kind: "activated" | "triggered"; text: string };
+  /** `copy`: put on the stack as a copy of another ability (CR 707.10). */
+  ability?: { kind: "activated" | "triggered"; text: string; copy?: true };
   /** The attackers this permanent is marked blocking (CR 509.1a); absent
    * unless it blocks. Gone once it or every attacker leaves combat. */
   blocking?: string[];
@@ -481,7 +482,8 @@ export const actionSchema = z.discriminatedUnion("type", [
   // CR 701.17a: mill N puts the top N cards into the graveyard.
   z.object({ type: z.literal("mill"), count: z.number().int().min(1).max(1000), seat: seat.optional() }),
   // CR 701.20a: reveal shows the top card without moving it.
-  z.object({ type: z.literal("reveal"), seat: seat.optional() }),
+  // `ids`: cards revealed from the hand; without them, the library's top.
+  z.object({ type: z.literal("reveal"), seat: seat.optional(), ids: ids.optional() }),
   z.object({ type: z.literal("top-revealed"), value: z.boolean(), seat: seat.optional() }),
   arrangeAction,
   faceDownAction,
@@ -1158,6 +1160,13 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       break;
     }
     case "reveal": {
+      if (action.ids) {
+        const hand = owned(f, "hand", seat);
+        if (action.ids.some((id) => !hand.includes(id))) throw new ServiceError("Reveal cards from your hand");
+        log.push({ kind: "reveal", cards: named(action.ids), count: action.ids.length, from: "hand", ...mine });
+        f.revealed = null;
+        break;
+      }
       const top = library()[0];
       if (!top) throw new ServiceError("The library is empty");
       log.push({ kind: "reveal", cards: named([top]), count: 1, from: "library", ...mine });
@@ -1640,7 +1649,7 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       const source = object(f, action.source), from = zoneOf(f, source.id);
       if (from === "library" || (source.face_down && !source.ability)) throw new ServiceError("Choose a face-up card outside the library");
       const obj: TableObject = { ...makeObject(session.cards[source.oracle_id]!), oracle_id: source.oracle_id, face: source.face,
-        owner: source.controller, controller: source.controller, ability: { kind: action.kind, text: action.text } };
+        owner: source.controller, controller: source.controller, ability: { kind: action.kind, text: action.text, ...(source.ability ? { copy: true as const } : {}) } };
       f.objects[obj.id] = obj;
       f.zones.stack.push(obj.id);
       log.push({ kind: "ability", cards: [obj.oracle_id], count: 1, name: action.kind, on: true, ...(source.ability ? { from: "stack" as const } : {}), ...(obj.controller ? { seat: obj.controller } : {}) });
@@ -1756,7 +1765,7 @@ const objectSchema = z.object({
   face_down: z.boolean(),
   foretold: z.object({ turn: z.number().int().min(0), seat: z.number().int().min(0) }).optional(),
   phased_out: z.literal(true).optional(),
-  ability: z.object({ kind: z.enum(["activated", "triggered"]), text: z.string().min(1).max(500) }).optional(),
+  ability: z.object({ kind: z.enum(["activated", "triggered"]), text: z.string().min(1).max(500), copy: z.literal(true).optional() }).optional(),
   entered: z.object({ turn: z.number().int().min(0), seat: z.number().int().min(0).max(MAX_OPPONENTS) }).optional(),
   blocking: z.array(z.string()).min(1).max(1000).optional(),
   damage: z.number().int().min(1).max(COUNTER_LIMIT).optional(),
