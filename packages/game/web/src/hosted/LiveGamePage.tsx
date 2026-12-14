@@ -1,4 +1,4 @@
-import { FinalGameTable, forgetFinalGame, GameSession, loadFinalGame, LiveTableShell } from "../app/session.ts";
+import { FinalGameTable, forgetFinalGame, GameSession, keepFinal, loadFinalGame, LiveTableShell } from "../app/session.ts";
 import type { GameOpeningReads, GameRecord } from "../../../shared/contracts.ts";
 import type { GameBrowserHost, StartingLaunch, StashedLaunch } from "./host.ts";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -108,7 +108,8 @@ export function LiveGamePage({ gameId, host }: { gameId: string; host: GameBrows
   useEffect(() => () => { resumedLaunch.current = null; }, []);
   // The tab keeps a finished game's final table only while it stays on that game.
   const kept = useMemo(() => loadFinalGame(gameId), [gameId]);
-  useEffect(() => () => forgetFinalGame(gameId), [gameId]);
+  // Put back on mount, so a remount of the same game (StrictMode, lazy swap) keeps it.
+  useEffect(() => { if (kept) keepFinal(gameId, kept); return () => forgetFinalGame(gameId); }, [gameId, kept]);
   useEffect(() => {
     let current = true, grantAllowed = true, revoked = false;
     let statusRequest: AbortController | undefined;

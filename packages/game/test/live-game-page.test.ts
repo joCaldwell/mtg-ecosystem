@@ -94,7 +94,7 @@ function rig(boot = true, final: unknown = null) {
       if (name === "../../../shared/open-game.ts") return { openGame };
       if (name === "react/jsx-runtime") return { jsx, jsxs: jsx };
       if (name === "../app/session.ts") return { GameSession: "GameSession", LiveTableShell: "LiveTableShell", FinalGameTable: "FinalGameTable",
-        loadFinalGame: () => final, forgetFinalGame: (id: string) => forgotten.push(id) };
+        loadFinalGame: () => final, keepFinal: () => {}, forgetFinalGame: (id: string) => forgotten.push(id) };
       if (name === "../../api/client.ts") return { ApiError, api: {
         getGame() { const d = deferred(); reads.push(d); return d.promise; },
         humanGameSeat() { const d = deferred(); grants.push(d); return d.promise; },

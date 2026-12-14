@@ -33,6 +33,8 @@ export interface FinalGame { readonly read: unknown; readonly metadata: unknown 
 export declare function loadFinalGame(gameId: string): FinalGame | null;
 /** Drops the kept final table of `gameId`, as the tab leaves that game. */
 export declare function forgetFinalGame(gameId: string): void;
+/** Keeps `gameId`'s final table for this tab; full or unavailable storage keeps none. */
+export declare function keepFinal(gameId: string, final: FinalGame): void;
 /** A kept final table, read-only: input is off and the bar names the winner. */
 export declare function FinalGameTable(props: Omit<GameSessionProps, 'gameId' | 'bootstrapFile' | 'opening' | 'headingLevel'> & { readonly final: FinalGame }): ReactElement;
 /** Fixed-layout top bar and felt surface shown immediately while starting or opening a game. */

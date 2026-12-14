@@ -16,7 +16,8 @@ export function keepFinal(gameId: string, final: FinalGame) {
 export function loadFinalGame(gameId: string): FinalGame | null {
   try {
     const found = sessionStorage.getItem(FINAL_ID) === gameId ? JSON.parse(sessionStorage.getItem(FINAL) ?? 'null') as FinalGame | null : null;
-    return found?.read?.outcome ? found : null;
+    // A read from an older build, without today's shape, falls back to the summary.
+    return found?.read?.outcome && found.read.match_id && found.read.state?.status ? found : null;
   } catch { return null; }
 }
 /** Drops the kept final table when the tab leaves `gameId`. */
