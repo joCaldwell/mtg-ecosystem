@@ -1001,7 +1001,9 @@ function Battlefield({ children, seat }: { children: ReactNode; seat?: PlaySeat 
     const ids: string[] = [];
     for (const slot of field.current!.querySelectorAll<HTMLElement>('[data-play-ids]')) {
       const card = slot.querySelector(':scope > [data-play-card]')?.getBoundingClientRect();
-      if (card && card.right > left && card.left < right && card.bottom > top && card.top < bottom) ids.push(...decodeHandles(slot.dataset.playIds));
+      // A split's tapped part counts only where its edge shows, past the untapped card.
+      const shown = slot.hasAttribute('data-edge') ? slot.parentElement?.querySelector(':scope > :not([data-tapped]) > [data-play-card]')?.getBoundingClientRect().right ?? -Infinity : -Infinity;
+      if (card && card.right > left && Math.max(card.left, shown) < right && card.bottom > top && card.top < bottom) ids.push(...decodeHandles(slot.dataset.playIds));
     }
     select(ids, s.additive ? 'add' : 'replace');
   }
@@ -1090,7 +1092,7 @@ function cardPlaces(lane: HTMLElement) {
  * the rest to their new places (FLIP) rather than jumping; the old places are
  * read during render, before React changes the lane. A card that comes to a
  * new slot, such as part of a stack turning behind the rest, slides there
- * from where its cards were, turning if it tapped or untapped. */
+ * from where its cards were, turning if they tapped or untapped. */
 function useSlide(lane: { readonly current: HTMLElement | null }, order: string) {
   const committed = useRef(order);
   const first = useRef<{ lefts: Map<string, number>; cards: ReturnType<typeof cardPlaces> } | null>(null);
@@ -1101,27 +1103,33 @@ function useSlide(lane: { readonly current: HTMLElement | null }, order: string)
     first.current = null;
     if (!from || !element || typeof matchMedia !== 'function' || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     // Every new place is read before any slide starts, as a slide moves what it measures.
-    const to = slotLefts(element), cards = cardPlaces(element), shifts = new Map<Element, number>();
-    const slots = Array.from(element.querySelectorAll<HTMLElement>(':scope > [data-play-slot]'), (slot) => {
+    const to = slotLefts(element), cards = cardPlaces(element), shifts = new Map<HTMLElement, number>();
+    for (const slot of element.querySelectorAll<HTMLElement>(':scope > [data-play-slot]')) {
       const was = from.lefts.get(slot.dataset.playFirst ?? ''), now = to.get(slot.dataset.playFirst ?? '');
-      const shift = was !== undefined && now !== undefined && Math.abs(was - now) > .5 ? was - now : 0;
-      shifts.set(slot, shift);
-      return { slot, shift };
-    });
+      shifts.set(slot, was !== undefined && now !== undefined && Math.abs(was - now) > .5 ? was - now : 0);
+    }
     const old = new Set(from.cards.map(({ node }) => node));
+    // A new card slides with its whole slot (badges, count and edges) from
+    // the old place of the cards that changed, preferring those that tapped
+    // or untapped, and its card turns between the two.
     const turns = cards.flatMap((card) => {
       if (!card.node || old.has(card.node)) return [];
       const sources = from.cards.filter((was) => was.ids.some((id) => card.ids.includes(id)));
-      const source = sources.find((was) => was.tapped === card.tapped) ?? sources[0];
+      const source = sources.find((was) => was.tapped !== card.tapped) ?? sources[0];
       if (!source) return [];
-      let outer: Element | null = card.slot;
+      let outer: HTMLElement | null = card.slot;
       while (outer && outer.parentElement !== element) outer = outer.parentElement;
-      const dx = source.x - card.x - (outer ? shifts.get(outer) ?? 0 : 0), dy = source.y - card.y;
-      return source.tapped !== card.tapped || Math.abs(dx) > .5 || Math.abs(dy) > .5 ? [{ node: card.node, dx, dy, from: source.tapped, to: card.tapped }] : [];
+      // A slot that is itself the lane's takes this slide in place of the lane's.
+      const lane = outer && outer !== card.slot ? shifts.get(outer) ?? 0 : 0;
+      if (outer === card.slot) shifts.set(outer, 0);
+      const dx = source.x - card.x - lane, dy = source.y - card.y;
+      return source.tapped !== card.tapped || Math.abs(dx) > .5 || Math.abs(dy) > .5 ? [{ slot: card.slot, node: card.node, dx, dy, from: source.tapped, to: card.tapped }] : [];
     });
-    for (const { slot, shift } of slots) if (shift) slot.animate?.([{ transform: `translateX(${shift}px)` }, { transform: 'none' }], { duration: 160, easing: 'ease-out' });
-    for (const { node, dx, dy, from: was, to: now } of turns)
-      node.animate?.([{ transform: `translate(${dx}px, ${dy}px) rotate(${was ? 90 : 0}deg)` }, { transform: `translate(0px, 0px) rotate(${now ? 90 : 0}deg)` }], { duration: 160, easing: 'ease-out' });
+    for (const [slot, shift] of shifts) if (shift) slot.animate?.([{ transform: `translateX(${shift}px)` }, { transform: 'none' }], { duration: 160, easing: 'ease-out' });
+    for (const { slot, node, dx, dy, from: was, to: now } of turns) {
+      slot.animate?.([{ translate: `${dx}px ${dy}px` }, { translate: '0px 0px' }], { duration: 160, easing: 'ease-out' });
+      if (was !== now) node.animate?.([{ transform: `rotate(${was ? 90 : 0}deg)` }, { transform: `rotate(${now ? 90 : 0}deg)` }], { duration: 160, easing: 'ease-out' });
+    }
   });
 }
 

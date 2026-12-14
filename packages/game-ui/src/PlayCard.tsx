@@ -318,15 +318,17 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
       const style = getComputedStyle(row), gap = parseFloat(style.columnGap) || 0;
       let over: HTMLElement[];
       if (edge) {
-        // The edge's column: a badge wider than the edge folds, and from the
-        // first that passes its height (less the chip's), the rest.
+        // The edge's column: its count always shows; another badge wider
+        // than the edge folds, and from the first that passes its height
+        // (less the chip's, a badge high), the rest.
         const wide = parseFloat(style.maxInlineSize) + .5, high = parseFloat(style.maxBlockSize) + .5;
+        const count = items.find((item) => item.hasAttribute('data-identity'));
         const fits = (room: number) => {
-          let used = -gap;
-          return items.filter((item) => item.offsetWidth > wide || (used += item.offsetHeight + gap) > room);
+          let used = count ? count.offsetHeight : -gap;
+          return items.filter((item) => item !== count && (item.offsetWidth > wide || (used += item.offsetHeight + gap) > room));
         };
         over = fits(high);
-        if (over.length) over = fits(high - gap - parseFloat(getComputedStyle(row.ownerDocument.documentElement).fontSize) * 1.125);
+        if (over.length) over = fits(high - gap - Math.max(...items.map((item) => item.offsetHeight)));
       } else {
         const room = row.clientWidth + .5, widths = items.map((item) => item.offsetWidth);
         let shown = items.length;
@@ -348,7 +350,7 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
       resize.disconnect();
       for (const item of row.children) item.removeAttribute('data-over');
     };
-  }, [folds, edge, badgeKey]);
+  }, [folds, edge, badgeKey, stats]);
   // A hand card carries its badges inside it, so they turn and rise with
   // the card in a fanned hand.
   const overlays = <>
