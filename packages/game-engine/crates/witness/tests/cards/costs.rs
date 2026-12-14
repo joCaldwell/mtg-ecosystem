@@ -35,7 +35,6 @@ const VAULT_SKIRGE: &str = record!("64cf5d59-7bcd-4b0b-a160-c8468d4c0f60");
 const LAY_WASTE: &str = record!("04cc9d99-69a9-499b-91bc-f2f30d217bdd");
 const OTAWARA: &str = record!("e9b6a394-691c-425a-9307-76d8edc7375e");
 const TWINSHOT_SNIPER: &str = record!("b72fd535-0051-4f59-9d99-75895f751006");
-const SELENIA: &str = record!("3db1ac09-e35a-4f50-97c4-f65dbc28daef");
 const TOLARIAN_GEYSER: &str = record!("d2240ce8-0bd6-4c4f-a73e-fb0a2af5bfac");
 const THINK_TWICE: &str = record!("fa85c5a2-8e83-4624-a35a-a0bbf17ecbb4");
 const BONE_SPLINTERS: &str = record!("0c936582-d4c0-4da8-bc7e-49da5a433939");
@@ -320,12 +319,15 @@ fn x_hybrid_and_sacrifice_cost_invariants() {
 /// concession during announcement (with forged announcement-order check).
 #[test]
 fn cycling_flashback_and_concession_during_announcement() {
-    // Lay Waste cycles privately from hand.
+    // Lay Waste cycles privately from hand. Channel discards its source the
+    // same way (CR 113.6j, 602.2a): Otawara costs {1} less per legendary
+    // creature you control and only taps on the battlefield; Twinshot
+    // Sniper's "It" is the discarded card (CR 113.7a).
     let g = run(
-        &[LAY_WASTE],
-        "empty; 0H Lay Waste; 0B Mountain*2; 0L Storm Crow; 1L Island",
-        "use 0 pay=1,2 check",
-        "zone 0=G0; zone 3=H0; hand 0=1",
+        &[LAY_WASTE, OTAWARA, TWINSHOT_SNIPER],
+        "empty; 0H Lay Waste; 0B Mountain*2; 0L Storm Crow; 1L Island; 0H Otawara, Soaring City; 0H Twinshot Sniper; 0B Otawara, Soaring City; 0B Island*3; 0B Mountain*2; 0B Isamaru, Hound of Konda; 1B Grizzly Bears",
+        "use 0 pay=1,2 check; act 5.0; t 14; pay 8..=10; settle; act 6.0; t p1; pay 11,12; settle",
+        "zone 0=G0; zone 3=H0; hand 0=1; zone 5=G0; zone 14=H1; zone 6=G0; life 1=38; can_act 7.0=n; can_mana 7=y",
     );
     let crow = oracle_id(FixtureCatalog::Witness.get(), "Storm Crow");
     assert!(
@@ -341,28 +343,6 @@ fn cycling_flashback_and_concession_during_announcement() {
             .objects
             .iter()
             .all(|o| o.oracle_id != crow)
-    );
-
-    // CR 113.6j, 602.2a: Channel discards its source from hand. Otawara costs
-    // {1} less per legendary creature you control; on the battlefield only {T}
-    // works. Twinshot Sniper's "It" is the discarded card (CR 113.7a).
-    run(
-        &[OTAWARA, SELENIA],
-        "empty; 0H Otawara, Soaring City; 0B Island*3; 0B Selenia, Dark Angel; 1B Grizzly Bears",
-        "chk can_act 0.0=y; act 0.0; t 5; pay 1..=3; settle",
-        "zone 0=G0; zone 5=H1",
-    );
-    run(
-        &[OTAWARA],
-        "empty; 0B Otawara, Soaring City; 0B Island*4",
-        "",
-        "can_act 0.0=n; can_mana 0=y",
-    );
-    run(
-        &[TWINSHOT_SNIPER],
-        "empty; 0H Twinshot Sniper; 0B Mountain*2",
-        "act 0.0; t p1; pay 1,2; settle",
-        "zone 0=G0; life 1=38",
     );
 
     // Typecycling: Ash Barrens (basic land) vs Shoreline Ranger (Island), find vs decline.
