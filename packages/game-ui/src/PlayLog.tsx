@@ -5,6 +5,7 @@ import {
   PlayImg, PlayPanel, PlayPanelCard, PlayPanelCount, PlayPanelCounts, PlayPanelFeed, PlayPanelGroup, PlayPanelRow, PlayPanelRun, PlayPanelSeat,
   PlayPanelSummary, PlayPanelWords, seatTone, type PlayPanelNames,
 } from './PlayPanel.tsx';
+import { foldLines } from './log-fold.ts';
 import styles from './PlayLog.module.css';
 
 /** A card in a log line or a folded turn's strip. */
@@ -131,9 +132,10 @@ function Turn({ turn, open, folds, names, light }: { turn: PlayLogTurn; open: bo
         </span>}>
       {inner.map((t, i) => <Turn key={t.key} turn={t} open={folds.open(t.key, i === inner.length - 1)} folds={folds} names={names} light={light} />)}
       {runs.map((run) => {
-        const items = run.lines.map((line, i) => <Line key={line.key} line={line} before={run.lines[i - 1]} names={names} light={light} />);
-        if (!run.seat && !run.name) return <ol key={run.lines[0]!.key}>{items}</ol>;
-        return <PlayPanelRun key={run.lines[0]!.key} seat={run.seat} name={run.name}><ol>{items}</ol></PlayPanelRun>;
+        const lines = foldLines(run.lines);
+        const items = lines.map((line, i) => <Line key={line.key} line={line} before={lines[i - 1]} names={names} light={light} />);
+        if (!run.seat && !run.name) return <ol key={lines[0]!.key}>{items}</ol>;
+        return <PlayPanelRun key={lines[0]!.key} seat={run.seat} name={run.name}><ol>{items}</ol></PlayPanelRun>;
       })}
     </PlayPanelGroup>
   );
