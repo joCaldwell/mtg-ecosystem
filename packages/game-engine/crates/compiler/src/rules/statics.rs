@@ -2913,8 +2913,13 @@ fn cast_permission(permission: &ast::CardPlayInstruction) -> Result<StaticAbilit
                 guard.as_deref().map(condition).transpose()?,
             ));
         }
-        // CR 201.5: "this card" or "this creature" names the card itself.
-        if !matches!(what.as_ref(), ast::ObjectRef::This(_)) {
+        // CR 201.5, 108.2: "this card" or "this [face type]" (the account's
+        // source nouns) names the card itself; a spell, token, emblem or
+        // ability is not a graveyard card.
+        if !(matches!(what.as_ref(), ast::ObjectRef::This(this)
+            if !matches!(this.noun.as_str(), "spell" | "token" | "emblem" | "ability"))
+            && crate::references::names_source(what))
+        {
             return Err(gap("play-permission:graveyard-scope"));
         }
         return Ok(rule(
