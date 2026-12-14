@@ -163,13 +163,24 @@ impl RulesTxn {
         chooser(self, task, expression)
     }
 
+    /// CR 107.1b: an amount an effect uses; a negative result is 0.
     #[inline]
     pub(in crate::engine) fn control_amount(
         &self,
         task: &Task,
         amount: &Amount,
     ) -> Result<Quantity, String> {
-        control_amount(self, task, amount)
+        Ok(signed_control_amount(self, task, amount)?.max(Quantity::zero()))
+    }
+
+    /// CR 107.1b: an amount a comparison uses keeps its sign.
+    #[inline]
+    pub(in crate::engine) fn signed_control_amount(
+        &self,
+        task: &Task,
+        amount: &Amount,
+    ) -> Result<Quantity, String> {
+        signed_control_amount(self, task, amount)
     }
 
     /// CR 608.2c-608.2h: a condition the resolving ability reads.
@@ -790,7 +801,7 @@ fn chooser(
     }
 }
 
-fn control_amount(txn: &RulesTxn, task: &Task, amount: &Amount) -> Result<Quantity, String> {
+fn signed_control_amount(txn: &RulesTxn, task: &Task, amount: &Amount) -> Result<Quantity, String> {
     let evaluated = match amount {
         Amount::Count {
             set:

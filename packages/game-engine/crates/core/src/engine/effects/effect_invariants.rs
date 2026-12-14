@@ -880,10 +880,10 @@ fn valid_resolved_changes(
     };
     let base = |amount: &Option<Amount>, value: &Option<Quantity>| match (amount, value) {
         (None, None) => true,
-        (Some(amount), Some(value)) => match derived(amount, announced_x) {
-            Some(expected) => expected == *value,
-            None => !value.is_negative(),
-        },
+        // CR 107.1b, 613.4b: a set base stat keeps its sign.
+        (Some(amount), Some(value)) => {
+            derived(amount, announced_x).is_none_or(|expected| expected == *value)
+        }
         _ => false,
     };
     changes.len() == saved.len()
