@@ -244,7 +244,8 @@
 .toggleProbe { position: absolute; inset-block-start: 0; inset-inline-start: 0; }
 /* Options too wide for the bar: one tray above it at its width at open, over the
    table (it never moves a card), even a raised hovered or focused hand card.
-   Long lists scroll inside it. */
+   Long lists scroll inside it, fading at an edge while more lies past it
+   (overlay scrollbars, as on an iPad, show nothing at rest). */
 .tray {
   position: absolute;
   inset-block-end: calc(100% + .5rem);
@@ -254,16 +255,39 @@
   translate: -50% 0;
   z-index: 9;
   display: flex;
+  flex-direction: column;
+  border-radius: var(--game-bar-radius);
+  background: var(--game-dialog);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / .07), 0 8px 24px rgb(0 0 0 / .5);
+}
+@property --game-tray-fade-start { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@property --game-tray-fade-end { syntax: "<length>"; inherits: false; initial-value: 0px; }
+.trayList {
+  --game-tray-fade: 2rem;
+  display: flex;
   flex-wrap: wrap;
   align-content: flex-start;
   gap: 6px;
   max-block-size: min(40vh, 18rem);
   padding: var(--game-bar-inset);
   overflow: auto;
-  border-radius: var(--game-bar-radius);
-  background: var(--game-dialog);
-  box-shadow: inset 0 0 0 1px rgb(255 255 255 / .07), 0 8px 24px rgb(0 0 0 / .5);
+  overscroll-behavior: contain;
+  scroll-padding-block: var(--game-tray-fade);
+  border-radius: inherit;
+  mask:
+    linear-gradient(black, black) no-clip subtract,
+    linear-gradient(to bottom, black, transparent) 0 0 / 100% var(--game-tray-fade-start) no-repeat no-clip,
+    linear-gradient(to bottom, transparent, black) 0 100% / 100% var(--game-tray-fade-end) no-repeat no-clip;
+  /* Longhands: the build writes a shorthand's duration as 0s, which stops a scroll timeline. */
+  animation-name: tray-fade-start, tray-fade-end;
+  animation-duration: auto;
+  animation-timing-function: linear;
+  animation-fill-mode: both;
+  animation-timeline: scroll(self block);
+  animation-range: 0 var(--game-tray-fade), calc(100% - var(--game-tray-fade)) 100%;
 }
+@keyframes tray-fade-start { to { --game-tray-fade-start: var(--game-tray-fade); } }
+@keyframes tray-fade-end { from { --game-tray-fade-end: var(--game-tray-fade); } }
 /* Over the void's rim, the tray is a sliver of the same dark. */
 /* Over a void, the content waits for the rim to open, then fades in once
    (TableVoid sets data-void-shown). Hidden content takes no pointer; the
@@ -277,16 +301,16 @@
   background: rgb(0 0 0 / .92);
   box-shadow: inset 0 0 0 1px rgb(255 159 64 / .3), 0 0 18px rgb(255 120 30 / .14), 0 8px 24px rgb(0 0 0 / .6);
 }
-.tray > * { flex: none; max-inline-size: 100%; }
+.trayList > * { flex: none; max-inline-size: 100%; }
 /* A long option, such as a whole Confluence bundle, wraps in the tray. */
-.tray > .action { block-size: auto; min-block-size: 2.5rem; padding-block: 6px; white-space: normal; text-align: start; line-height: 1.25; }
-.tray > .action [role="img"] { flex-wrap: wrap; min-inline-size: 0; }
+.trayList > .action { block-size: auto; min-block-size: 2.5rem; padding-block: 6px; white-space: normal; text-align: start; line-height: 1.25; }
+.trayList > .action [role="img"] { flex-wrap: wrap; min-inline-size: 0; }
 /* Why a pressed answer falls short, in the host's words: whole, never cut. */
 .reason { flex-basis: 100%; margin: 0; padding: 4px 6px; color: var(--game-action-alert); font: 600 .875rem/1.35 var(--game-sans); overflow-wrap: break-word; text-wrap: pretty; }
 .findSlot { display: inline-flex; }
 /* A section of options, such as one opponent's permanents. */
 .heading { color: var(--game-muted); font: 600 var(--game-text-body)/1.3 var(--game-sans); white-space: nowrap; }
-.tray > .heading { flex-basis: 100%; padding: 6px 4px 0; }
+.trayList > .heading { flex-basis: 100%; padding: 6px 4px 0; }
 /* The slot a click fills next, such as the second of two targets. */
 .action[aria-current="true"] { box-shadow: inset 0 0 0 2px rgb(255 255 255 / .6); }
 /* An exact amount: −, the number, +. */
