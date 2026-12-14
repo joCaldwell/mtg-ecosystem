@@ -381,11 +381,6 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const declaration = useDraftCheck(checkDraft, binding,
     current && (pairing?.role === 'attack' || pairing?.role === 'block')
       ? { answer: 'pick', picks: state.picks.map(row => [...row]) } : null);
-  // The draft a declaration was refused for (no mid-choice errors): core's
-  // reason shows once Attack or Block is pressed, until the draft changes.
-  const drafted = `${identity}:${JSON.stringify(state.picks)}`;
-  const [refusedAt, setRefusedAt] = useState<string | null>(null);
-  if (refusedAt && refusedAt !== drafted) setRefusedAt(null);
   // A decision the table cannot answer by clicking: the bar's form, from
   // core's defaults. Combat damage waits on the host's check of the split.
   const control = useMemo(() => asked && !pick && !pairing && !(asked.shape.shape === 'pay' && asked.shape.step.step === 'produce')
@@ -1376,8 +1371,9 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     const gesture = PAIR_WORDS[pairing.role];
     const declare = !current || !tableDraftComplete(asked, state.picks) || (!!explanation.empty && empty)
       || (pairing.role !== 'pair' && declaration.blocked);
-    // Core says why this draft falls short; pressing the declaration shows it.
-    const refused = current && pairing.role !== 'pair' && !declaration.pending && declaration.result?.admissible === false
+    // Core's reason this draft falls short (CR 508.1d) is the prompt while the
+    // declaration waits; the last verdict stays while the next is checked.
+    const short = current && pairing.role !== 'pair' && declaration.result?.admissible === false
       ? declaration.result.reason ?? null : null;
     const none = !current || (pairing.role !== 'pair' && (empty ? !declaration.pending && declaration.result?.admissible === false
       : noneOk?.identity === identity && !noneOk.ok));
@@ -1394,21 +1390,17 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       onSelect: () => set(pairTablePick(asked, state.picks, armed.slot, end.index), armed.slot),
     })));
     const most = tableMost(asked);
-    // With nothing declared, the named decline is the one pressed, so it shows
-    // core's reason; otherwise the declaration does.
-    const tellNone = empty && !!refused && !!explanation.empty, tellAll = !!refused && !tellNone;
-    const decline = () => { if (!none) send(emptyTableDraft(asked)); else if (tellNone) setRefusedAt(drafted); };
     const commits: RowAction[] = [
       ...(most >= 3 ? [{ id: 'clear', label: 'Clear', disabled: !current || empty, onSelect: () => draftStep({ picks: emptyTableDraft(asked), armed: null }) }] : []),
-      ...(explanation.empty ? [{ id: 'none', label: explanation.empty, disabled: none && !tellNone, onSelect: decline }] : []),
-      ...(most && explanation.submit ? [{ id: 'confirm', label: explanation.submit, disabled: declare && !declaration.retry && !tellAll,
+      ...(explanation.empty ? [{ id: 'none', label: explanation.empty, disabled: none, onSelect: () => send(emptyTableDraft(asked)) }] : []),
+      ...(most && explanation.submit ? [{ id: 'confirm', label: explanation.submit, disabled: declare && !declaration.retry,
         title: declaration.pending && !empty ? 'Checking declaration…' : undefined,
-        onSelect: () => { if (declaration.retry) declaration.retry(); else if (!declare) send(state.picks); else if (tellAll) setRefusedAt(drafted); } }] : []),
+        onSelect: () => { if (declaration.retry) declaration.retry(); else if (!declare) send(state.picks); } }] : []),
     ];
-    return { ...words, progress: `${pairs.length} ${pairs.length === 1 ? gesture.one : gesture.many}`,
-      alert: declaration.retry ? 'Could not check this declaration' : null, reason: refusedAt === drafted ? refused : null, options, commits, primary: most ? 'confirm' : 'none', busy: !current,
+    return { ...words, ...(short ? { prompt: short, about: short } : {}), progress: `${pairs.length} ${pairs.length === 1 ? gesture.one : gesture.many}`,
+      alert: declaration.retry ? 'Could not check this declaration' : null, options, commits, primary: most ? 'confirm' : 'none', busy: !current,
       // With nothing declared, Space declares nothing.
-      ...(most && explanation.empty ? { keyed: ['none'], space: empty && (!none || tellNone) ? 'none' : null } : {}),
+      ...(most && explanation.empty ? { keyed: ['none'], space: empty && !none ? 'none' : null } : {}),
       layout: armed?.allowed.some(unreachable) ? `armed:${armed.slot}` : '' };
   }
   /** Declaration production and spending from the pool. */
@@ -1576,7 +1568,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       // after the setup row its draft was not ready for, measures again.
       layoutKey={`${requestKey}:${state.focus ?? ''}:${row.layout ?? ''}:${commits.map((action) => action.id).join()}`}
       name={row.name} progress={row.aside ? <TableSetAsideMark count={row.aside} /> : row.progress} prompt={row.prompt ? <PlayManaText text={row.prompt} /> : null} promptTitle={row.about ?? row.prompt}
-      alert={stepNote ?? refusal ?? row.alert} reason={row.reason} options={rowOptions} trayed={row.trayed || !!row.find} trayLabel={row.trayLabel}
+      alert={stepNote ?? refusal ?? row.alert} options={rowOptions} trayed={row.trayed || !!row.find} trayLabel={row.trayLabel}
       find={row.find && <TableActionFind label={`Find: ${row.prompt}`} value={row.find.text} count={row.find.count} onChange={row.find.onChange} />}
       commits={commits.length ? commits.map((action) => rowButton(action, action.id === row.primary)) : null}
       stack />
@@ -1902,8 +1894,6 @@ interface Row {
   readonly prompt?: string | null;
   readonly about?: string | null | undefined;
   readonly alert?: string | null;
-  /** Core's reason a pressed answer falls short, over the bar. */
-  readonly reason?: string | null;
   readonly options: readonly RowOption[];
   readonly commits: readonly RowAction[];
   readonly primary?: string | null;
