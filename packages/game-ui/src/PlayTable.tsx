@@ -1167,7 +1167,7 @@ function useRailNames(rail: { readonly current: HTMLElement | null }, key: strin
   useLayoutEffect(() => {
     const box = rail.current;
     if (!box) return;
-    const ctx = document.createElement('canvas').getContext('2d');
+    const ctx = box.ownerDocument.createElement('canvas').getContext('2d');
     const fit = () => {
       const names = [...box.querySelectorAll<HTMLElement>('[data-play-cascade] [data-face-name]')];
       const text = names[0]?.closest<HTMLElement>('[data-face-text]');
@@ -1201,7 +1201,7 @@ function useRailNames(rail: { readonly current: HTMLElement | null }, key: strin
     const observer = new ResizeObserver(fit);
     // Slots, not names: a face rebuilt by its art or the text setting keeps its slot.
     for (const slot of box.querySelectorAll('[data-play-cascade] > [data-play-slot]')) observer.observe(slot);
-    void document.fonts?.ready.then(fit);
+    void box.ownerDocument.fonts?.ready.then(fit);
     return () => observer.disconnect();
   }, [rail, key]);
 }

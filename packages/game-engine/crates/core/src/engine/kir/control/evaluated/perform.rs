@@ -142,7 +142,7 @@ impl RulesTxn {
         &self,
         task: &Task,
         on: &SetExpr,
-        players: &PlayerExpr,
+        players: Option<&PlayerExpr>,
     ) -> Result<(Vec<ObjectId>, Vec<PlayerId>), String> {
         existing_counter_holders(self, task, on, players)
     }
@@ -153,7 +153,7 @@ impl RulesTxn {
         task: Task,
         objects: Vec<ObjectId>,
         players: Vec<PlayerId>,
-        amount: Quantity,
+        amount: Option<Quantity>,
         block: u32,
     ) -> Result<(), String> {
         begin_existing_counters(self, task, objects, players, amount, block)
@@ -398,7 +398,11 @@ fn perform_step(
         }
         (Distribution::EachSimultaneous, Evaluated::ExistingCounters { on, players, .. }) => {
             let (objects, players) = txn.existing_counter_holders(&task, on, players)?;
-            if amount == Quantity::zero() || (objects.is_empty() && players.is_empty()) {
+            // CR 701.10e: doubling has a separate amount for each member.
+            let amount = operands.amount().map(|_| amount);
+            if amount.as_ref().is_some_and(|n| *n == Quantity::zero())
+                || (objects.is_empty() && players.is_empty())
+            {
                 return txn.complete_evaluated(&task, Some(performed), [empty]);
             }
             txn.begin_existing_counters(task, objects, players, amount, block)
@@ -1508,7 +1512,7 @@ fn existing_counter_holders(
     txn: &RulesTxn,
     task: &Task,
     on: &SetExpr,
-    players: &PlayerExpr,
+    players: Option<&PlayerExpr>,
 ) -> Result<(Vec<ObjectId>, Vec<PlayerId>), String> {
     let mut objects = Vec::new();
     if let Resolved::Present(chosen) = txn.evaluated_objects(task, on)? {
@@ -1522,7 +1526,9 @@ fn existing_counter_holders(
         }
     }
     let mut holders = Vec::new();
-    if let Resolved::Present(chosen) = txn.evaluated_players(task, players)? {
+    if let Some(players) = players
+        && let Resolved::Present(chosen) = txn.evaluated_players(task, players)?
+    {
         for player in chosen {
             if txn.has_player_counters(player) && !holders.contains(&player) {
                 holders.push(player);
@@ -1536,21 +1542,30 @@ fn begin_existing_counters(
     mut task: Task,
     objects: Vec<ObjectId>,
     players: Vec<PlayerId>,
-    amount: Quantity,
+    amount: Option<Quantity>,
     block: u32,
 ) -> Result<(), String> {
     let cause = txn.instruction_cause(txn.kernel_root()?, block)?;
+    // CR 608.2h: save the very amounts that enter the placement transaction.
+    let mut members = Vec::new();
+    for &object in &objects {
+        members.extend(txn.existing_object_counters(object, amount.as_ref())?);
+    }
+    let amounts = match &amount {
+        Some(n) => vec![n.clone()],
+        None => members.iter().map(|m| m.amount.clone()).collect(),
+    };
     task.stage = Stage::Step(StepProgress::Counters {
         action: None,
-        amounts: vec![amount.clone()],
-        recipients: vec![objects.clone()],
+        amounts,
+        recipients: vec![objects],
         players: players.clone(),
     });
     let resume = txn.save_frame(Frame::Kernel {
         task: Box::new(task),
     });
     let frame = txn.kernel_root()?.clone();
-    txn.begin_kernel_existing_counters(frame, &objects, &players, &amount, cause, resume)
+    txn.begin_kernel_existing_counters(frame, members, &players, amount.as_ref(), cause, resume)
 }
 fn kernel_places_existing_counters(txn: &RulesTxn, resume: FrameLink) -> Result<bool, String> {
     let Frame::Kernel { task } = txn.saved_frame(resume)? else {
@@ -1662,14 +1677,21 @@ fn validate_kernel_counters(
         {
             parts
         }
-        Some((_, Evaluated::ExistingCounters { .. })) => {
-            let ([amount], [objects]) = (amounts.as_slice(), recipients.as_slice()) else {
+        Some((_, Evaluated::ExistingCounters { amount, .. })) => {
+            let [objects] = recipients.as_slice() else {
                 return Err("kernel counter placement differs from its step".into());
             };
-            if *amount <= Quantity::zero() {
+            let fixed = amount.as_fixed();
+            let matches_step = match fixed {
+                Some(n) => *n > Quantity::zero() && amounts.as_slice() == std::slice::from_ref(n),
+                None => {
+                    amount.reads_held_kind() && tx.members.iter().map(|m| &m.amount).eq(amounts)
+                }
+            };
+            if !matches_step {
                 return Err("kernel counter placement differs from its step".into());
             }
-            return txn.validate_existing_allocation(tx, objects, players, amount);
+            return txn.validate_existing_allocation(tx, objects, players, fixed);
         }
         _ => return Err("kernel counter task does not name counters".into()),
     };
