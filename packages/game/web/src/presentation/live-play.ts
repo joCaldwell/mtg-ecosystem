@@ -314,6 +314,8 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
       zones: [{ ...command(`command:${seatHandle(player.player)}`, player.player), seat: seatHandle(player.player) }],
       tone: tones.get(player.player)!, active: view.active === player.player, ...(i < 5 ? { hint: String(i + 1) } : {}),
       attackers: view.combat.filter((attack) => attack.defender === player.player).length,
+      // Cards in another player's hand the view shows, such as one revealed while its ability is on the stack.
+      ...(player.player !== view.viewer && inZone('hand', player.player).length ? { revealed: inZone('hand', player.player).map(card) } : {}),
       ...out(player),
     };
   });
