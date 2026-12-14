@@ -99,6 +99,26 @@ impl Game {
     pub fn reply(&mut self, decision: &Decision<Rules>, answer: Answer) {
         self.respond(decision.player, decision.id, answer).unwrap();
     }
+    /// Advance to the next decision, keeping each seat's published `Revealed`
+    /// table events as `(player, from, cards, source)`.
+    pub fn advance_reveals(
+        &mut self,
+    ) -> [Vec<(PlayerId, Zone, Vec<String>, Option<ObjectHandle>)>; 4] {
+        let (_, events) = self.advance_with_table_events(Budget::unlimited());
+        events.map(|seat| {
+            seat.into_iter()
+                .filter_map(|event| match event {
+                    VisibleTableEvent::Revealed {
+                        player,
+                        from,
+                        cards,
+                        source,
+                    } => Some((player, from, cards, source)),
+                    _ => None,
+                })
+                .collect()
+        })
+    }
     /// Request the next decision, assert `(seat, reason)`, and verify restorability.
     #[track_caller]
     pub fn expect_decision(&mut self, seat: u8, reason: Reason<Rules>) -> Decision<Rules> {

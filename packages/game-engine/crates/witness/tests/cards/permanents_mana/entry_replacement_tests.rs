@@ -87,19 +87,12 @@ fn conditional_entry_counters_shockland_and_hand_reveals() {
         g.checked_recoverable();
     }
 
-    // Hand-reveal lands: always ask privately, offer Decline + subject + matching cards, publish only reveal.
+    // Hand-reveal lands: private ask (Decline, subject, matches); 701.20a reveal at each seat's land.
     for (rec, land, hand, offered, reveal) in [
         (
             PORT_TOWN,
             "Port Town",
-            &["Island", "Forest"][..],
-            &["Island"][..],
-            true,
-        ),
-        (
-            PORT_TOWN,
-            "Port Town",
-            &["Plains", "Island"][..],
+            &["Plains", "Island", "Forest"][..],
             &["Plains", "Island"][..],
             true,
         ),
@@ -167,7 +160,7 @@ fn conditional_entry_counters_shockland_and_hand_reveals() {
             }
         };
         g.reply(&d, d.pick_one(&pick).unwrap());
-        let (_, events) = g.advance_with_table_events(Budget::unlimited());
+        let reveals = g.advance_reveals();
         assert!(g.obj(0) != obj && g.state.rules.turn.lands_played == 1);
         check(
             &g,
@@ -180,22 +173,14 @@ fn conditional_entry_counters_shockland_and_hand_reveals() {
             .into_iter()
             .collect();
         assert_eq!(g.observe_seat(1).view.known_searched_hand, known);
-        // CR 701.20a: every seat sees the reveal, sourced at its own battlefield handle.
-        for (seat, events) in events.iter().enumerate() {
+        for (seat, got) in reveals.into_iter().enumerate() {
             let mut view = g.observe_seat(seat as u8).view.objects.into_iter();
-            let source = view.find(|o| o.zone == Zone::Battlefield).map(|o| o.handle);
+            let on_table = view.find(|o| o.zone == Zone::Battlefield).map(|o| o.handle);
+            let hand = Zone::Hand { owner: PlayerId(0) };
             let want = known
                 .iter()
-                .map(|(player, id)| VisibleTableEvent::Revealed {
-                    player: *player,
-                    from: Zone::Hand { owner: *player },
-                    cards: vec![id.clone()],
-                    source: source.clone(),
-                });
-            let got = events
-                .iter()
-                .filter(|e| matches!(e, VisibleTableEvent::Revealed { .. }));
-            assert!(got.cloned().eq(want), "{seat}: {events:?}");
+                .map(|(p, id)| (*p, hand, vec![id.clone()], on_table.clone()));
+            assert!(got.into_iter().eq(want), "{seat}");
         }
         g.checked_recoverable();
     }
