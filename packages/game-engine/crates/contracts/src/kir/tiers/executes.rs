@@ -313,8 +313,8 @@ fn cost_conditions<'a>(
 
 /// CR 601.2d: a fixed total of at least one divided among the sole target
 /// occurrence of objects or any targets, its slots at most the total (each
-/// target receives at least one), each slot's share dealt by exactly one
-/// damage hit to that slot.
+/// target receives at least one), each slot's share read by exactly one
+/// damage hit to, or counter part on, that slot.
 fn validate_division(p: &SpellProgram, division: &kir::Division) -> Result<(), String> {
     let total = match &division.total {
         kir::Amount::Fixed { value } => value.to_u32().filter(|total| *total >= 1),
@@ -343,6 +343,17 @@ fn validate_division(p: &SpellProgram, division: &kir::Division) -> Result<(), S
                     if let kir::Amount::Var {
                         of: kir::Ref::DividedShare { slot },
                     } = hit.amount
+                        && let Some(count) = read.get_mut(slot as usize)
+                    {
+                        *count += 1;
+                    }
+                }
+            }
+            if let kir::Verb::PutCounters { parts } = verb {
+                for part in parts {
+                    if let kir::Amount::Var {
+                        of: kir::Ref::DividedShare { slot },
+                    } = part.amount
                         && let Some(count) = read.get_mut(slot as usize)
                     {
                         *count += 1;

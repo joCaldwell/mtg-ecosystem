@@ -59,7 +59,7 @@ fn alternative_cost_and_graveyard_scenarios() {
             "printed and granted flashback show the chosen cost and grantor",
             &[LIER, THINK_TWICE],
             "0B Lier, Disciple of the Drowned; 0G Lightning Bolt; 0B Mountain; 0G Think Twice",
-            "chk can_cast 3=Flashback=2+U@-; chk can_cast_grant 3=Flashback=1+U@Lier, Disciple of the Drowned; cast 1; t p1; pay 2; recover; chk stack_cast 1=flashback@Lier, Disciple of the Drowned; settle",
+            "chk can_cast 3=Flashback Think Twice=2+U@-; chk can_cast_grant 3=Flashback Think Twice=1+U@Lier, Disciple of the Drowned; cast 1; t p1; pay 2; recover; chk stack_cast 1=flashback@Lier, Disciple of the Drowned; settle",
             "zone 1=E; life 1=37",
         ),
         (

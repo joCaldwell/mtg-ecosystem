@@ -99,7 +99,17 @@ impl VerbDesc for Counters {
                     }
                     walk.set(on)?;
                     if !amount.reads_recipient_balance(counter) {
-                        walk.amount(amount)?;
+                        // CR 601.2d: a slot's announced share is put only on
+                        // that slot's target.
+                        if let SetExpr::One {
+                            object: Ref::Target { slot },
+                        } = on
+                        {
+                            walk.divided_hit = Some(*slot);
+                        }
+                        let read = walk.amount(amount);
+                        walk.divided_hit = None;
+                        read?;
                     }
                 }
                 walk.part_reads(
