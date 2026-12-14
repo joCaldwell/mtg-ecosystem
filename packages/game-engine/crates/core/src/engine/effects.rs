@@ -58,6 +58,12 @@ pub enum EffectKey {
     ShieldCounter {
         object: ObjectId,
     },
+    /// CR 603.7: a delayed trigger a resolution created, by its creating
+    /// invocation and the creator instruction's cursor, while it waits.
+    Delayed {
+        creator: StackId,
+        cursor: u32,
+    },
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
