@@ -179,7 +179,7 @@ fn conditional_entry_counters_shockland_and_hand_reveals() {
             let hand = Zone::Hand { owner: PlayerId(0) };
             let want = known
                 .iter()
-                .map(|(p, id)| (*p, hand, vec![id.clone()], on_table.clone()));
+                .map(|(p, id)| (*p, hand, vec![id.clone()], on_table.clone(), false));
             assert!(got.into_iter().eq(want), "{seat}");
         }
         g.checked_recoverable();

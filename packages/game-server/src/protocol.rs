@@ -785,9 +785,14 @@ pub enum Publication {
     Outcome {
         result: RulesResult,
     },
-    /// The seat's full view: its first, the first of each turn, or a gap's.
+    /// The seat's full view: its first, the first of each turn, a change no
+    /// smaller than it, or a resume read. Live, it carries the advance's
+    /// events like `ViewChanged`; a resume read carries none.
     ViewReplaced {
         observation: Box<Observation>,
+        /// Best-effort animation facts. Never part of the view or its digest.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        events: Vec<mtg_core::VisibleTableEvent>,
     },
     /// What changed since the seat's previous view (`views.rs`), and the
     /// SHA-256 of the canonical JSON of the full view after the change. A
