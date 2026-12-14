@@ -20,6 +20,7 @@ const HUMILITY: &str = record!("ed7bdb3e-5c51-4547-9266-76a791e0b2b0");
 const EVIL_REAWAKENED: &str = record!("264f944b-386b-4378-9764-4a8bde246809");
 const UNBREAKABLE_BOND: &str = record!("36cfdbd6-f971-4ee5-aa1b-fa3ddad5b4b1");
 const DIREGRAF_COLOSSUS: &str = record!("fd62ad01-601f-4250-bc2a-8ef3982e45c4");
+const AETHER_SNAP: &str = record!("1a1a16e5-ce4f-42b8-a1c6-05dd635d83cc");
 
 /// CR 107.3, 122.1a, 704.5f: X -1/-1 counters kill 2/2, shrink 6/6 to 4/4 with visible counters,
 /// shuffle Zenith into library, and reject forged zero-count counter rows.
@@ -54,7 +55,7 @@ fn counter_annihilation_keywords_and_entry_returns() {
             "scar annihilates +1/+1 and bounds removal cost",
             &[SCAR, SPIKE_FEEDER],
             "any; 0H Spike Feeder; 0B Forest*3; 1H Scar; 1B Swamp; libs Island*2",
-            "play 0 pay=1,2,3 check; pass; cast 4; hyb B; t 0; pay 5; settle; act 0.1; settle",
+            "play 0 pay=1,2,3 check; pass; cast 4; hyb B; t 0; pay 5; settle; chk ctr 0:+1=1; chk ctr 0:-1=0; chk pt 0=1/1; act 0.1; settle",
             "zone 0=G0",
         ),
         (
@@ -68,7 +69,7 @@ fn counter_annihilation_keywords_and_entry_returns() {
             "keyword counter timestamp refreshes past Humility",
             &[SPONTANEOUS_FLIGHT, HUMILITY],
             "any; 0H Spontaneous Flight; 0H Humility; 0H Spontaneous Flight; 0B Grizzly Bears; 0B Plains*10",
-            "play 0 t=3 pay=4,5,6 check; play 1 pay=7,8,9,10 check; play 2 t=3 pay=11,12,13 check",
+            "play 0 t=3 pay=4,5,6 check; play 1 pay=7,8,9,10 check; chk no_kw 3=flying; play 2 t=3 pay=11,12,13 check",
             "has_kw 3=flying; ctr 3:kw:flying=2",
         ),
         (
@@ -86,6 +87,13 @@ fn counter_annihilation_keywords_and_entry_returns() {
             "zone 0=B; ctr 0:+1=3",
         ),
         (
+            "aether snap removes every counter from both feeders at once",
+            &[AETHER_SNAP, SPIKE_FEEDER],
+            "any; 0H Spike Feeder*2; 0H Aether Snap; 0B Forest*6; 0B Swamp*5; libs Island*2",
+            "play 0 pay=3,4,5 check; play 1 pay=6,7,8 check; chk ctr 0:+1=2; chk ctr 1:+1=2; play 2 pay=9,10,11,12,13 check",
+            "zone 0=G0; zone 1=G0; zone 2=G0",
+        ),
+        (
             "unbreakable bond returns Bears with a lifelink counter",
             &[UNBREAKABLE_BOND],
             "0G Grizzly Bears; 0H Unbreakable Bond; 0B Swamp*5",
@@ -93,19 +101,6 @@ fn counter_annihilation_keywords_and_entry_returns() {
             "zone 0=B; ctr 0:kw:lifelink=1; has_kw 0=lifelink",
         ),
     ]);
-    // Also check intermediate states: annihilation clears counters vec and Humility suppresses earlier flying.
-    run(
-        &[SCAR, SPIKE_FEEDER],
-        "any; 0H Spike Feeder; 0B Forest*3; 1H Scar; 1B Swamp; libs Island*2",
-        "play 0 pay=1,2,3 check; pass; cast 4; hyb B; t 0; pay 5; settle",
-        "ctr 0:+1=1; ctr 0:-1=0; pt 0=1/1",
-    );
-    run(
-        &[SPONTANEOUS_FLIGHT, HUMILITY],
-        "any; 0H Spontaneous Flight; 0H Humility; 0B Grizzly Bears; 0B Plains*7",
-        "play 0 t=2 pay=3,4,5 check; play 1 pay=6,7,8,9 check",
-        "no_kw 2=flying",
-    );
 }
 
 /// CR 122.1d, 502.3, 614.1a: stun counters replace both untap effects and untap steps.

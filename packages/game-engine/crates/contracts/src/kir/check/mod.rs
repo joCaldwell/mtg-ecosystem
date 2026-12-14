@@ -391,7 +391,7 @@ fn battlefield_target_atom(
                 },
         } if top && event.is_some_and(|event| event_supplies(event, *role)) => Ok(()),
         Atom::Counters { counter, value, .. }
-            if !value.is_negative() && counter.as_ref().is_none_or(CounterKind::admitted) =>
+            if counter_test_valid(counter.as_ref(), value) =>
         {
             Ok(())
         }
@@ -3779,7 +3779,8 @@ impl<'a, 'e> Walk<'a, 'e> {
                 // chosen, so each option is a verb whose possibility the
                 // resolving evaluator reads (`optional_feasible`).
                 if !options.iter().all(|option| {
-                    matches!(option, Node::Do(verb) if verb.is_evaluated() || matches!(verb, Verb::RemoveCounters { .. }))
+                    matches!(option, Node::Do(verb) if verb.is_evaluated()
+                        || matches!(verb, Verb::RemoveCounters { from: SetExpr::One { .. }, counter: Some(_), amount: Some(_) }))
                         && super::optional_feasible(option)
                 }) {
                     return unaudited("instruction choice option without evaluated feasibility");

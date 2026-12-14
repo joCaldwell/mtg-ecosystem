@@ -78,14 +78,14 @@ export function liveEffect(effect: VisibleEffect, names: EffectNames): PlayEffec
 }
 
 /** CR 603.7, 603.7d-e: a delayed trigger waits for its event; it applies
- * nothing until then. Its text is the creating line, or the event's kind
- * when that line is unknown; never a guessed firing time. */
+ * nothing until then. Its text is the creating line, else its event as core
+ * states it; never a guessed firing time. */
 function delayedTrigger(effect: Delayed, names: EffectNames): PlayEffect {
   const source = names.source({ source: { current: effect.source }, oracle_id: effect.oracle_id ?? null });
   const label = 'When it triggers';
   return {
     id: effect.handle,
-    text: effect.text ?? `Delayed trigger: ${effect.event.pattern.event.replaceAll('_', ' ')}`,
+    text: effect.text ?? delayedEvent(effect, names),
     source,
     affects: null,
     ends: 'until',
@@ -94,6 +94,22 @@ function delayedTrigger(effect: Delayed, names: EffectNames): PlayEffect {
     pending: true,
     mark: effectMark(effect),
   };
+}
+
+/** CR 603.7c: a step watch reads as cards print it ("at the beginning of
+ * the next end step"); any other event, or a step of a player the pattern
+ * doesn't pin, only by its kind. */
+function delayedEvent(effect: Delayed, names: EffectNames): string {
+  const { pattern, next_turn_only: nextTurn, this_turn: thisTurn } = effect.event;
+  if (pattern.event === 'step_begins') {
+    const anyone = pattern.active.player === 'each_player', mine = controllerOf(pattern.active, effect);
+    const whose = anyone ? (thisTurn ? 'this turn’s' : nextTurn ? 'the next turn’s' : 'the next')
+      : mine === null || thisTurn || nextTurn ? null : `${possessive(mine, names)} next`;
+    // CR 507.1, 511.1: "at the beginning of the next combat", "at end of combat".
+    if (whose && pattern.step === 'end_of_combat') return `At ${whose} end of combat`;
+    if (whose) return `At the beginning of ${whose} ${pattern.step === 'beginning_of_combat' ? 'combat' : stepName(pattern.step)}`;
+  }
+  return `Delayed trigger: ${pattern.event.replaceAll('_', ' ')}`;
 }
 
 /** The glyph and tone an effect's mark takes, from its shape alone: whether
@@ -291,13 +307,17 @@ function effectDuration(effect: Resolved, names: EffectNames, source: string): {
   }
 }
 
-/** The step a bound names: upkeep and end step as cards print them, any
- * other step in plain words. */
+/** A step or phase as cards print it (CR 500.1). */
 function stepName(step: Extract<Duration, { duration: 'until_step_of' }>['step']): string {
   switch (step) {
     case 'upkeep': return 'upkeep';
+    case 'draw': return 'draw step';
     case 'end': return 'end step';
-    default: return step.replaceAll('_', ' ');
+    case 'beginning_of_combat': return 'beginning of combat';
+    case 'end_of_combat': return 'end of combat';
+    case 'precombat_main': return 'precombat main phase';
+    case 'postcombat_main': return 'postcombat main phase';
+    case 'second_main': return 'second main phase';
   }
 }
 

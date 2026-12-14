@@ -2227,7 +2227,7 @@ fn project_stack_entry<
         ability,
         player_targets: instance.player_targets.clone(),
         controller: instance.controller,
-        cast_complete: instance.paid.is_some(),
+        cast_complete: txn.stack_entry_complete(instance),
         spell_copy: txn.is_spell_copy(instance),
         flashback: instance.kind.is_spell()
             && matches!(instance.cast_from, Zone::Graveyard { .. })
