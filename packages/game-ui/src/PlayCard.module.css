@@ -176,6 +176,8 @@
   line-height: 1.25;
   color: var(--game-text);
   overflow: hidden;
+  /* A word wider than the card (a one-word name) breaks inside it. */
+  overflow-wrap: anywhere;
   /* Mana symbols in the cost and rules scale with the card's text. */
   --game-mana-size: 1em;
 }
