@@ -318,9 +318,9 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
       const style = getComputedStyle(row), gap = parseFloat(style.columnGap) || 0;
       let over: HTMLElement[];
       if (edge) {
-        // The edge's column: its count always shows; another badge wider
-        // than the edge folds, and from the first that passes its height
-        // (less the chip's, a badge high), the rest.
+        // The edge's column: its count always shows; another badge (the
+        // power/toughness too) wider than the edge folds, and from the first
+        // that passes its height (less the chip's, a badge high), the rest.
         const wide = parseFloat(style.maxInlineSize) + .5, high = parseFloat(style.maxBlockSize) + .5;
         const count = items.find((item) => item.hasAttribute('data-identity'));
         const fits = (room: number) => {
@@ -351,6 +351,8 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
       for (const item of row.children) item.removeAttribute('data-over');
     };
   }, [folds, edge, badgeKey, stats]);
+  // On a split's edge the power/toughness is the column's first badge, folding like the rest.
+  const statsPill = stats && <span className={styles.stats} title={card.manualStats ? 'Power/toughness set on the table' : 'Current power/toughness'}>{stats}</span>;
   // A hand card carries its badges inside it, so they turn and rise with
   // the card in a fanned hand.
   const overlays = <>
@@ -362,7 +364,8 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
         which peek out above it anyway. A
         token is a small mark in the top-left corner's notch. */}
     {card.token && <span className={styles.token} title="Token" aria-hidden="true" />}
-    {(aim || tucked.length > 0 || ids.length > 1 || marks.length > 0 || effects.length > 0 || counters.length > 0) && <div className={styles.badges} data-play-badges="" data-above={stats ? '' : undefined} ref={badgesRef}>
+    {((edge && stats) || aim || tucked.length > 0 || ids.length > 1 || marks.length > 0 || effects.length > 0 || counters.length > 0) && <div className={styles.badges} data-play-badges="" data-above={stats && !edge ? '' : undefined} ref={badgesRef}>
+      {edge && statsPill}
       {aim}
       {ids.length > 1 && <span className={styles.mark} data-identity="">
         <span className={styles.count} aria-hidden="true">{spent ? `${ids.length - spent}/${ids.length}` : `×${ids.length}`}</span>
@@ -386,7 +389,7 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
         <PlayIcon name="more" />{folded}
       </button>}
     </div>}
-    {stats && <span className={styles.stats} title={card.manualStats ? 'Power/toughness set on the table' : 'Current power/toughness'}>{stats}</span>}
+    {!edge && statsPill}
   </>;
   return <div className={styles.slot} data-size={size} data-tapped={card.tapped || undefined} data-edge={edge || undefined} data-stacked={ids.length > 1 || undefined}
     data-committed={card.committed || undefined} data-face-down={card.faceDown || undefined} data-set-aside={card.setAside || undefined} data-phased-out={card.phasedOut || undefined} data-attacking={attack ? '' : undefined}

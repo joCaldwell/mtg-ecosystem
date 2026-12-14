@@ -176,7 +176,7 @@
 .split > [data-play-slot][data-tapped] { inset-inline-start: var(--game-split-shift); inset-block-start: calc((var(--game-h) - var(--game-card-w)) / 2); }
 /* Only the tapped card itself takes clicks, so its square slot never covers the untapped card. */
 .split > [data-play-slot][data-tapped] { pointer-events: none; }
-.split > [data-play-slot][data-tapped] > * { pointer-events: auto; }
+.split > [data-play-slot][data-tapped] > :not([data-play-badges]) { pointer-events: auto; }
 /* During a drag each legal destination shows as a faint band; the one under
    the pointer is plainly the target. Only colours change, never sizes. */
 .lane[data-eligible] { border-color: rgb(255 255 255 / .1); background: rgb(255 255 255 / .02); }

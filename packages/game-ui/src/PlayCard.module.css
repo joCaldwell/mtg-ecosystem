@@ -267,15 +267,16 @@
 .slot:has(> .stats) .textStats { display: none; }
 /* The tapped part of a partly tapped stack lies behind the untapped part
    (PlayTable.module.css .split), only its top edge showing. Its words are
-   the untapped card's; the edge holds the rest of its own: its badges in a
-   column up from its foot (or from the power/toughness there) to under the
-   corner button, what does not fit folded into "⋯N" (PlayCardView), and
-   its suggested mana. */
+   the untapped card's; the edge holds the rest of its own: its power/toughness
+   and badges in a column up from its foot to under its corner button (smaller
+   here, so a count and "⋯N" fit on the smallest cards), what does not fit
+   folded into "⋯N" (PlayCardView), and its suggested mana. */
 .slot[data-edge] {
   --game-edge-at: calc(var(--game-w) + .5625rem - var(--game-split-shift, 0px));
-  --game-edge-corner: min(1.75rem, var(--game-card-w, 6rem) * .4);
+  --game-edge-corner: min(1.375rem, var(--game-card-w, 6rem) * .3);
 }
 .slot[data-edge] .text { visibility: hidden; }
+.slot[data-edge] > .corner { inline-size: var(--game-edge-corner); block-size: var(--game-edge-corner); }
 .slot[data-edge][data-tapped]:has(> .card) > .badges {
   inset-inline: var(--game-edge-at) auto;
   inset-block: auto calc((var(--game-h) - var(--game-w)) / 2 + .25rem);
@@ -284,11 +285,11 @@
   max-inline-size: calc(var(--game-h) - var(--game-edge-at) - .25rem);
   max-block-size: calc(var(--game-w) - .6875rem - var(--game-edge-corner));
 }
-.slot[data-edge][data-tapped]:has(> .card) > .badges[data-above] {
-  inset-block-end: calc((var(--game-h) - var(--game-w)) / 2 + var(--game-w) * .04 + max(var(--game-h) * .066, 1.125rem) + .1875rem);
-  max-block-size: calc(var(--game-w) * .96 - .625rem - max(var(--game-h) * .066, 1.125rem) - var(--game-edge-corner));
-}
+.slot[data-edge] > .badges > .stats { position: static; min-inline-size: 0; min-block-size: 1.6em; padding-inline: .4em; font-size: 1em; }
 .slot[data-edge] > .badges > [data-over] { display: none; }
+/* The column takes no pointer: the edge is the tapped part's card throughout, its
+   hover preview showing what "⋯N" folds, its menu one right-click away. */
+.slot[data-edge] > .badges * { pointer-events: none; }
 .slot[data-edge] > .plan { inset-inline: var(--game-edge-at) 0; }
 /* Badges scale with the card: every length in the column is in em. */
 .badges { font-size: clamp(.625rem, calc(var(--game-w) * .085), .75rem); }
