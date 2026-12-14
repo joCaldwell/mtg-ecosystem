@@ -96,14 +96,27 @@ export interface TableHost {
   tokensOf?(oracleId: string): readonly TokenPrinting[] | undefined;
   /** Opens the dialog that records an effect on these permanents and players. */
   addEffect?(cards: readonly string[], seats: readonly number[]): void;
-  /** The stack object whose targets the player is picking on the table. */
-  targeting?: string | null;
-  /** Starts picking a stack object's targets, or ends picking with null. */
-  target?(id: string | null): void;
+  /** What the player is picking on the table: a stack object's targets, a
+   * host for a permanent, or a seat to give permanents to. */
+  picking?: PlaytestPick | null;
+  /** Starts a pick, or ends it with null. */
+  pick?(next: PlaytestPick | null): void;
   /** Opens the stage that puts these hand cards back on the library. */
   putBack?(ids: readonly string[]): void;
   /** Opens the mana chooser on a permanent. */
   addMana?(id: string): void;
+}
+
+/** A pick on the table, started from a menu. */
+export type PlaytestPick = { readonly kind: "targets" | "attach"; readonly id: string } | { readonly kind: "control"; readonly ids: readonly string[] };
+
+/** A pick whose source is still where it started: a stack object's targets
+ * while it is on the stack, the rest while a source is on the battlefield. */
+export function livePick(view: PlaytestView, pick: PlaytestPick | null | undefined): PlaytestPick | null {
+  const { zones } = view.session.frame;
+  if (!pick) return null;
+  if (pick.kind === "control") return pick.ids.some((id) => zones.battlefield.includes(id)) ? pick : null;
+  return (pick.kind === "targets" ? zones.stack : zones.battlefield).includes(pick.id) ? pick : null;
 }
 
 /** `shown` is the seat whose board the table shows (0, yours): its seat menu
@@ -418,22 +431,11 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
         ...(objs.some((o) => o.blocking) ? [{ id: "block-none", label: "Stop blocking", separated: true, onSelect: () => block(ids, null) }] : []),
       ] });
       const others = players.filter(({ seat }) => seat !== side && objs.some((o) => o.controller !== seat));
-      if (others.length) items.push({ id: "control", label: "Give control to", items: others.map(({ seat, name: who }) => ({
-        id: `control-${seat}`, label: who, onSelect: () => giveControl(ids, seat) })) });
+      if (others.length && host.pick) items.push({ id: "control", label: "Give control to…", onSelect: () => host.pick!({ kind: "control", ids }) });
       if (objs.some((o) => o.controller !== side)) items.push({ id: "take-control", label: "Take control", onSelect: () => giveControl(ids, side) });
     }
     if (onField && single) {
-      const hosts = f.zones.battlefield.filter((id) => id !== single.id && f.objects[id].attached_to !== single.id);
-      const seen = new Map<string, number>();
-      items.push({ id: "attach", label: "Attach to", disabled: !hosts.length, items: hosts.map((id) => {
-        const label = name(id), n = (seen.get(label) ?? 0) + 1;
-        seen.set(label, n);
-        return { id: `host-${id}`, label: n > 1 ? `${label} (${n})` : label, detail: single.attached_to === id ? "Attached" : undefined,
-          disabled: single.attached_to === id, onSelect: () => act({ type: "attach", id: single.id, host: id }) };
-      }) });
-      items.push({ id: "attach-player", label: "Attach to player", items: players.map(({ seat, name: who }) => ({
-        id: `attach-player-${seat}`, label: who, detail: single.attached_player === seat ? "Attached" : undefined,
-        disabled: single.attached_player === seat, onSelect: () => act({ type: "attach", id: single.id, host: null, player: seat }) })) });
+      if (host.pick) items.push({ id: "attach", label: "Attach to…", onSelect: () => host.pick!({ kind: "attach", id: single.id }) });
       if (single.attached_to || single.attached_player !== undefined)
         items.push({ id: "detach", label: "Detach", onSelect: () => act({ type: "attach", id: single.id, host: null }) });
     }
@@ -489,18 +491,22 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
     return items;
   }
 
-  /** Picking a stack object's targets happens on the table: the menu starts
-   * it, a click on a permanent, another stack object, a seat or a card in an
-   * open graveyard or exile panel toggles one in, and the list is recorded as
-   * picked, never checked. */
-  const picking = host.targeting && f.zones.stack.includes(host.targeting) ? host.targeting : null;
+  /** Picks happen on the table, recorded as picked, never checked. A stack
+   * object's targets: the menu starts it, a click on a permanent, another
+   * stack object, a seat or a card in an open graveyard or exile panel
+   * toggles one in. A host: one click on any other permanent (not one
+   * attached to the source) or a seat attaches. Control: one click on a seat
+   * gives it the permanents. Esc or a click on the source ends a pick. */
+  const pick = livePick(view, host.picking);
+  const picking = pick?.kind === "targets" ? pick.id : null;
+  const sources = !pick ? [] : pick.kind === "control" ? pick.ids : [pick.id];
   function targetItems(id: string): PlayMenuItem[] {
-    if (!host.target) return [];
+    if (!host.pick) return [];
     return [
-      picking === id ? { id: "target-done", label: "Done targeting", onSelect: () => host.target!(null) }
-        : { id: "target", label: "Target…", onSelect: () => host.target!(id) },
+      picking === id ? { id: "target-done", label: "Done targeting", onSelect: () => host.pick!(null) }
+        : { id: "target", label: "Target…", onSelect: () => host.pick!({ kind: "targets", id }) },
       ...(f.objects[id].targets ? [{ id: "target-clear", label: "Clear targets", onSelect: () => {
-        if (picking === id) host.target!(null);
+        if (picking === id) host.pick!(null);
         act({ type: "targets", id, targets: [] });
       } }] : []),
     ];
@@ -516,16 +522,31 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
     return handle !== picking && (zone === "battlefield" || zone === "stack" || zone === "graveyard" || (zone === "exile" && !f.objects[handle]!.face_down))
       ? { id: handle } : null;
   };
+  /** A table handle as a host or a seat for an attach or control pick. */
+  const placeOf = (handle: string): Target | null => {
+    const seat = seatOf(handle);
+    if (seat !== null) return inGame(seat) ? { seat } : null;
+    return pick?.kind === "attach" && handle !== pick.id && zoneOf(handle) === "battlefield" && f.objects[handle]!.attached_to !== pick.id ? { id: handle } : null;
+  };
   const same = (a: Target, b: Target) => "id" in a ? "id" in b && a.id === b.id : "seat" in b && a.seat === b.seat;
 
   const adapter: PlayAdapter = {
     candidate(handle) {
+      if (pick && pick.kind !== "targets") return placeOf(handle) ? { label: pick.kind === "attach" ? "Attach" : "Give control", picked: false } : null;
       const t = picking ? targetOf(handle) : null;
       if (!t) return null;
       const picked = (f.objects[picking!].targets ?? []).some((x) => same(x, t));
       return { label: picked ? "Untarget" : "Target", picked };
     },
     choose(handle) {
+      if (pick && pick.kind !== "targets") {
+        const place = placeOf(handle);
+        if (!place) return;
+        host.pick!(null);
+        if (pick.kind === "control") { if ("seat" in place) giveControl(pick.ids, place.seat); }
+        else act("seat" in place ? { type: "attach", id: pick.id, host: null, player: place.seat } : { type: "attach", id: pick.id, host: place.id });
+        return;
+      }
       const t = picking ? targetOf(handle) : null, id = picking;
       if (!t || !id) return;
       later((frame) => {
@@ -536,8 +557,8 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
     },
     activate(id, zone, gesture, primary) {
       if (!exists(id)) return true;
-      // A click on the object being targeted ends picking.
-      if (id === picking) { host.target?.(null); return true; }
+      // A click on a pick's source ends the pick.
+      if (sources.includes(id)) { host.pick?.(null); return true; }
       // The single/double setting is the battlefield's tap gesture only.
       if (zone === "battlefield") {
         if (primary) { toggleTap([id]); return true; }
@@ -737,7 +758,7 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
     if (!obj) return [];
     const printed = obj.face_down ? [] : printedMana(faceOf(s.cards[obj.oracle_id], obj.face).oracle_text);
     const plain = new Set(printed.flatMap((p) => p.mana.length === 1 && p.cost === "{T}" ? p.mana : []));
-    return [...printed, ...MANA.filter((c) => !plain.has(c)).map((c) => ({ mana: [c], cost: "" }))].map(({ mana, cost, combination }) => ({
+    return [...printed, ...MANA.filter((c) => !plain.has(c)).map((c): ReturnType<typeof printedMana>[number] => ({ mana: [c], cost: "" }))].map(({ mana, cost, combination }) => ({
       mana, label: [cost !== "{T}" && cost, combination && `Any combination · ${combination}`].filter(Boolean).join(" · "),
       choose: () => {
         if (combination) { combine(combination, cost); return; }
