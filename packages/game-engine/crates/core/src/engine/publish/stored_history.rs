@@ -238,7 +238,7 @@ pub struct StoredViewData {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     revealed_face_down: Vec<RevealedFaceDown>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    choosing: Option<VisibleChoosing<super::StoredObjectHandle>>,
+    pub(in crate::engine) choosing: Option<VisibleChoosing<super::StoredObjectHandle>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(in crate::engine) setup: Option<VisibleSetup>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -552,14 +552,16 @@ impl StoredPermittedView {
     }
     /// This view with its priority, passes and turn replaced. Every shared
     /// row collection, and the canonical bytes that follow one, stays shared.
-    pub(in crate::engine) fn with_priority_and_turn(
+    pub(in crate::engine) fn with_header(
         &self,
         priority: Option<PlayerId>,
         passed: &[PlayerId],
         turn: TurnState,
+        choosing: Option<VisibleChoosing<super::StoredObjectHandle>>,
     ) -> Self {
         let mut data = self.data.clone();
         data.priority = priority;
+        data.choosing = choosing;
         passed.clone_into(&mut data.passed);
         data.turn = turn;
         Self {
