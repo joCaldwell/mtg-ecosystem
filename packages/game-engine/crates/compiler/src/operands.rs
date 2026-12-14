@@ -577,6 +577,9 @@ pub(crate) struct Scope {
     pub(crate) captured_result: Option<u32>,
     /// CR 603.7c: the enclosing event role captured by this delayed ability.
     pub(crate) captured_event_object: Option<kir::EventObjectRole>,
+    /// CR 603.7c: the account's slot of the creator's target this delayed
+    /// ability captured (`Node::Delayed::capture_target`).
+    pub(crate) captured_target: Option<i64>,
     /// CR 113.6m: the ability functions from its card's graveyard.
     pub(crate) graveyard_source: bool,
     /// CR 107.3a, 602.2b: the activation's X is the number of counters its

@@ -20,14 +20,22 @@
 .band {
   position: relative;
   display: flex;
+  flex-direction: column;
   justify-content: center;
   align-items: center;
+  gap: .5rem;
   block-size: 3.5rem;
   max-inline-size: 100%;
   min-inline-size: 0;
 }
+/* A decision bar whose prompt wraps grows upward, over the table's edge,
+   never over the hand, and the status pill above it rises with it. */
+.band:has(> section:not(.row)) { justify-content: flex-end; }
+.band > section { flex: none; }
+.band > section:not(.row) { margin-block-end: calc((3.5rem - 3.25rem) / 2); }
+.band > section:not(.row)[data-void] { margin-block-end: 0; }
 /* A status pill in it when no decision is open (connection, a yield);
-   with a decision open it floats above the decision bar, never in its flow. */
+   with a decision open it sits above the decision bar and rises with it. */
 .row {
   flex-wrap: nowrap;
   justify-content: flex-start;
@@ -43,12 +51,11 @@
   box-shadow: 0 4px 14px rgb(0 0 0 / .45);
 }
 .row > * { flex: none; }
-.row.over { position: absolute; inset-block-end: calc(100% + .5rem); inset-inline-start: 50%; translate: -50% 0; block-size: 2.5rem; }
+.row.over { order: -1; flex: none; block-size: 2.5rem; }
 /* The decision bar inside an open card grid's footer, under its cards. */
 .inGrid { background: none; box-shadow: none; }
-/* The opening hand's buttons share one width, so "Mulligan free" and
-   "Mulligan −1" leave Keep where it was from one hand to the next. */
-.opening [data-zone="r"] > button { min-inline-size: 7.5rem; justify-content: center; }
+/* Reserve the longer finish label and key throughout declaration payment. */
+.declarationFinish { min-inline-size: 12rem; justify-content: center; }
 /* A card in a bar button: one fixed width, so art never changes a button's width. */
 .band > section :is(button, [role="group"]) > .thumb, .inGrid :is(button, [role="group"]) > .thumb { inline-size: calc(1.75rem * 488 / 680); block-size: 1.75rem; margin: 0 2px 0 -6px; }
 
@@ -66,4 +73,10 @@
 /* A convoke tap's paid symbols before the prompt; the room after them stays blank. */
 .taps { display: inline-flex; gap: 2px; margin-inline-end: 6px; vertical-align: -3px; }
 .room { display: contents; }
+/* A cost every choice adds, such as escalate's, above the choices in their tray. */
+.choiceNote { --game-mana-size: 1.125rem; flex-basis: 100%; padding: 4px 6px 2px; color: var(--game-soft); font: 500 .8125rem/1.3 var(--game-sans); }
 .room > * { visibility: hidden; }
+/* A commit whose label switches: both share one cell, so it keeps the wider's room. */
+.labels { display: inline-grid; justify-items: center; }
+.labels > * { grid-area: 1 / 1; }
+.labels > [aria-hidden] { visibility: hidden; }

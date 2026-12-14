@@ -416,7 +416,7 @@ pub trait GameTestkit {
         &self,
         viewer: PlayerId,
         request: Option<&Decision<Viewer>>,
-    ) -> Option<DecisionContext>;
+    ) -> Result<Option<DecisionContext>, QueryRejection>;
     fn phase_in_for_next_untap(
         &mut self,
         previous_owner: PlayerId,
@@ -1086,7 +1086,7 @@ impl GameTestkit for Game {
         &self,
         viewer: PlayerId,
         request: Option<&Decision<Viewer>>,
-    ) -> Option<DecisionContext> {
+    ) -> Result<Option<DecisionContext>, QueryRejection> {
         RulesTxn::permitted_decision_context(self, viewer, request)
     }
     fn phase_in_for_next_untap(

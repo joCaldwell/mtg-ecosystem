@@ -88,6 +88,9 @@ const PRIVATE_GRID = new RegExp(`^/api/card-images/private/grid/(?:front|back)/$
 // queries, fragments and dot segments are refused.
 const OWN_ORIGIN_ROUTE = /^(?:\/(?!\.{1,2}(?:\/|$))[A-Za-z0-9._~-]+)+$/;
 export const isOwnOriginRoute = (route: string): boolean => OWN_ORIGIN_ROUTE.test(route);
+/** A routed face's art crop: the image store keeps one beside every grid image. */
+export const artOf = (image: string | null | undefined): string | null =>
+  image && PRIVATE_GRID.test(image) ? image.replace('/private/grid/', '/private/art/') : null;
 /** Every zone, log, effect and stack source shares the private namespace.
  * Native artifacts carry source facts, product token printings are already routed. */
 export function ownOriginImages(route: string): CardImages {
@@ -632,6 +635,12 @@ function paidLine(verb: string, objects?: readonly VisiblePaidObject[]): string 
   return `${verb} ${labels.join(', ')}`;
 }
 
+/** "{1}{G}", as the decision bar writes an offer's mana (decisions/payment.ts
+ * `costText`; presentation may not import decisions). */
+function manaText(cost: { readonly generic: string; readonly colored: readonly string[] }): string {
+  return `${cost.generic !== '0' || !cost.colored.length ? `{${cost.generic}}` : ''}${cost.colored.map((color) => `{${color}}`).join('')}`;
+}
+
 function stackCard(entry: View['stack'][number], index: number, cursor: string, byHandle: ReadonlyMap<string, VisibleObject>,
   printed: Printings, images: CardImages, card: (object: VisibleObject) => PlayCard, info: Omit<PlayStackInfo, 'lines' | 'run'>): PlayCard {
   const object = entry.spell ? byHandle.get(entry.spell) : undefined;
@@ -639,13 +648,15 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
   // The earlier qualified client schema supplied only distinct-mode masks.
   const mask = entry.mode_mask;
   const modes = entry.chosen_modes ?? (mask == null ? null : [...Array(8).keys()].filter((bit) => mask & (1 << bit)));
-  // CR 601.2b: announced choices, including alternative costs, before
-  // payment. A repeatable cost can occur more than once.
-  const costs = new Map<string, number>();
+  // CR 601.2b: announced choices, including alternative costs, in core's
+  // order and words; a cost announced again in a row shows once, "×2".
+  const runs: { line: string; n: number }[] = [];
   for (const cost of entry.selected_additional_costs ?? []) {
-    const label = cost === 'printed' ? 'Printed alternative cost' : !cost || cost.startsWith('additional_cost:') ? 'Additional cost' : words(cost);
-    costs.set(label, (costs.get(label) ?? 0) + 1);
+    const line = cost.mana ? `${cost.text} ${manaText(cost.mana)}` : cost.text, last = runs.at(-1);
+    if (last?.line === line) last.n++;
+    else runs.push({ line, n: 1 });
   }
+  const costs = runs.map(({ line, n }) => n > 1 ? `${line} ×${n}` : line);
   const payments = entry.hybrid_colors?.map((choice) => choice === 'pay_two_life' ? '2 life'
     : choice === 'pay_two_generic' ? '2 generic mana' : COLOR_WORDS[choice]);
   const targetNames = (info.targets ?? []).map((t) => t.share ? `${t.label} (${t.share})` : t.label);
@@ -656,7 +667,7 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
     entry.x != null ? `X = ${entry.x}` : null,
     paidLine('Convoked by', entry.paid_costs?.convoked_by),
     paidLine('Sacrificed', entry.paid_costs?.sacrificed),
-    ...[...costs].map(([cost, n]) => n > 1 ? `${cost} ×${n}` : cost),
+    ...costs,
     payments?.length ? `Payment choices: ${payments.join(', ')}` : null,
     entry.flashback ? 'Cast for its flashback cost' : null,
     entry.cant_be_countered ? "Can't be countered" : null,
@@ -673,18 +684,21 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
     ? JSON.stringify([entry.controller, face.name, face.text ?? null, targetNames, lines]) : null;
   if (object) {
     const shown = card(object);
-    return { ...shown, id, facts: [...facts, ...(shown.facts ?? [])], onStack: { ...info, lines, run: run(shown.face) } };
+    return { ...shown, id, face: { ...shown.face, art: artOf(shown.face.image) },
+      facts: [...facts, ...(shown.facts ?? [])], onStack: { ...info, lines, run: run(shown.face) } };
   }
   const source = sourceFace(entry, byHandle, printed, images);
   const rule = triggerLabel(entry);
   const face: PlayFace = {
     name: rule ?? (source ? `${source.name}: ${entry.ability ? 'ability' : 'trigger'}` : entry.ability ? 'Ability' : 'Trigger'),
     image: source?.image ?? null,
+    art: artOf(source?.image),
     typeLine: entry.ability ? 'Activated ability' : 'Triggered ability',
     // Core's line for the ability as it was put on the stack; else its source's text.
     text: entry.ability?.text ?? entry.triggered?.text ?? source?.text ?? null,
   };
-  return { id, seat: seatHandle(entry.controller), face, ...(facts.length ? { facts } : {}), onStack: { ...info, lines, run: run(face) } };
+  return { id, seat: seatHandle(entry.controller), face, ...(facts.length ? { facts } : {}),
+    onStack: { ...info, ...(source && !rule ? { name: source.name } : {}), lines, run: run(face) } };
 }
 
 /** The face of an ability's source, with art as the stack shows it: the

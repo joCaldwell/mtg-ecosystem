@@ -7,7 +7,7 @@ type ReturnObject = Assert<Equal<Extract<Reason,{reason:'commander_return'}>['ob
 export type WireProofs = [NumberAmount, ReturnObject];
 export function exhaustive(answer: Answer): string {
   switch(answer.answer){
-    case 'pick': case 'order': case 'number': case 'pay': case 'distribute': case 'cancel': return answer.answer;
+    case 'pick': case 'order': case 'number': case 'pay': case 'distribute': case 'cancel': case 'back': return answer.answer;
     default: { const unhandled:never=answer;return unhandled; }
   }
 }

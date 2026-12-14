@@ -189,8 +189,8 @@ fn check(name: &str, ver: u32, samples: &[String]) {
         .chain(&lines)
         .flat_map(|l| [l.as_str(), "\n"])
         .collect();
-    let file =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("formats/{name}.shape"));
+    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join(format!("../core/formats/{name}.shape"));
     if std::env::var_os("UPDATE_FORMATS").is_some() {
         return std::fs::write(&file, actual).unwrap();
     }
@@ -604,7 +604,7 @@ fn registered_move_capture() -> Game {
 }
 
 fn registered_death_watch() -> Game {
-    let raw = r#"[{"node":{"delayed":{"event":{"pattern":{"event":"dies","object":[{"atom":"is","object":{"ref":"target","slot":0}}]},"this_turn":true},"program":{"functioning_zone":"stack","instructions":[{"node":{"do":{"amount":{"amount":"fixed","value":"1"},"player":{"player":"is","who":{"ref":"controller","role":"ability_controller"}},"verb":"draw"}},"op":"kernel","source_block":0}],"resolution":"instructions","targets":[],"timing":"instant"}}},"op":"kernel","source_block":0}]"#;
+    let raw = r#"[{"node":{"delayed":{"event":{"pattern":{"event":"dies","object":[{"atom":"is","object":{"ref":"target","slot":0}}]},"this_turn":true},"capture_target":0,"program":{"functioning_zone":"stack","instructions":[{"node":{"do":{"amount":{"amount":"fixed","value":"1"},"player":{"player":"is","who":{"ref":"controller","role":"ability_controller"}},"verb":"draw"}},"op":"kernel","source_block":0}],"resolution":"instructions","targets":[],"timing":"instant"}}},"op":"kernel","source_block":0}]"#;
     let cat = edit_sp(W, "Unsummon", |p| {
         (p.targets[0].filter, p.instructions) = (Some(PermanentFilter::any()), j(raw));
     });
@@ -1091,6 +1091,24 @@ fn spell_and_combat_games() -> (Vec<Game>, Game) {
         };
         let mut g = Game::new(b.libraries("Island", 2).prepare());
         Driver::cast(&mut g, CardId(0));
+        if convoke {
+            // Save each side of a reservation, including its pending answer.
+            let d = g.req();
+            let candidate = d.index(&Candidate::Object { object: g.obj(1) }).unwrap();
+            let tap = |picks| Answer::Pay {
+                pay: PayAnswer::Tap { picks },
+            };
+            g.reply(
+                &d,
+                tap(vec![TapPick {
+                    candidate,
+                    symbol: TapSymbol::Generic,
+                }]),
+            );
+            push_r(&mut out, g.fork());
+            ans(&mut g, tap(vec![]));
+            push_r(&mut out, g.fork());
+        }
         ans(&mut g, finish_pay(true));
         pick_obj(&mut g, 1);
         g.req();
@@ -1644,7 +1662,7 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
     let kc = super::kernel_control_tests::suspended_control();
     let (kcs, kco) = (snap(&kc), kc.obj(0));
     let kcases = json!([
-        [{"stage": "optional_draws", "remaining": [1], "choices": [[0, true]]}, {}],
+        [{"stage": "optional_draws", "remaining": [1], "choices": [[0, "1"]]}, {}],
         [{"stage": "value", "chooser": 0}, {}],
         [{"stage": "run"}, {"0": {"objects": [kco]}, "1": {"die": {"natural": 14, "value": 15}}}],
         [{"stage": "run"}, {"0": {"value": {"value": "creature_type", "kind": "Bear"}}}],

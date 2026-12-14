@@ -173,7 +173,7 @@
         "type": "object"
       },
       "PilotWhy": {
-        "description": "Why the host answers: a yield, a rule, the seat's own object under the\nOthers stack rule, no stop at the step, the stop's condition unmet,\nnothing but mana offered, or an empty declaration.",
+        "description": "Why the host answers: a yield, a rule, the seat's own object under the\nOthers stack rule, no stop at the step, the stop's condition unmet,\nnothing but mana offered, an empty declaration, or the one cost\noutcome core leaves payable (`ManaHint::CostOutcomes.only`).",
         "oneOf": [
           {
             "additionalProperties": false,
@@ -283,6 +283,19 @@
               "kind",
               "why",
               "attack"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "announce",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
             ],
             "type": "object"
           }
@@ -1799,6 +1812,20 @@
             "properties": {
               "answer": {
                 "const": "cancel",
+                "type": "string"
+              }
+            },
+            "required": [
+              "answer"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 601.2b: return to the hybrid announcement of the spell or ability\nbeing put on the stack. Legal only when the decision's `back` is set.",
+            "properties": {
+              "answer": {
+                "const": "back",
                 "type": "string"
               }
             },
@@ -4201,6 +4228,27 @@
           },
           {
             "additionalProperties": false,
+            "description": "Replace all staged tap payments, clearing them with an empty list.",
+            "properties": {
+              "picks": {
+                "items": {
+                  "$ref": "#/definitions/TapPick"
+                },
+                "type": "array"
+              },
+              "step": {
+                "const": "tap",
+                "type": "string"
+              }
+            },
+            "required": [
+              "step",
+              "picks"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "properties": {
               "step": {
                 "const": "finish",
@@ -4536,6 +4584,20 @@
             "properties": {
               "ref": {
                 "const": "attached_to",
+                "type": "string"
+              }
+            },
+            "required": [
+              "ref"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 400.7f, 603.6e, 704.5m: the card an Aura source became in its\nowner's graveyard when its host left, read by the Aura's\nhost-departure trigger.",
+            "properties": {
+              "ref": {
+                "const": "source_successor",
                 "type": "string"
               }
             },
@@ -5082,6 +5144,46 @@
             "const": "amount",
             "description": "The number the step actually produced (cards drawn, damage dealt).",
             "type": "string"
+          }
+        ]
+      },
+      "TapPick": {
+        "additionalProperties": false,
+        "properties": {
+          "candidate": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "symbol": {
+            "$ref": "#/definitions/TapSymbol"
+          }
+        },
+        "required": [
+          "candidate",
+          "symbol"
+        ],
+        "type": "object"
+      },
+      "TapSymbol": {
+        "oneOf": [
+          {
+            "enum": [
+              "generic"
+            ],
+            "type": "string"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "color": {
+                "$ref": "#/definitions/Color"
+              }
+            },
+            "required": [
+              "color"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -14024,6 +14126,10 @@
                   },
                   "node": {
                     "$ref": "#/definitions/Node"
+                  },
+                  "up_to": {
+                    "description": "CR 107.1c, 608.2d: \"may draw up to N\": `chooser` names any\ncount from 0 to the draw's fixed N instead of all or none.",
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -14239,6 +14345,15 @@
                   },
                   "capture_from": {
                     "description": "Index of the preceding instruction whose actual result supplies\nthe captured incarnations: the source its entry move returned, or\neach token its creation made (CR 111.1, 400.7, 603.7c).",
+                    "format": "uint32",
+                    "minimum": 0,
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "capture_target": {
+                    "description": "CR 603.7c: the creator's announced target in this slot, as its\nbattlefield incarnation at registration, which the body reads as\n`SetExpr::Captured`. A death watch names its watched slot here.",
                     "format": "uint32",
                     "minimum": 0,
                     "type": [
@@ -15376,6 +15491,20 @@
             "properties": {
               "ref": {
                 "const": "attached_to",
+                "type": "string"
+              }
+            },
+            "required": [
+              "ref"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 400.7f, 603.6e, 704.5m: the card an Aura source became in its\nowner's graveyard when its host left, read by the Aura's\nhost-departure trigger.",
+            "properties": {
+              "ref": {
+                "const": "source_successor",
                 "type": "string"
               }
             },
@@ -20295,6 +20424,20 @@
               "answer"
             ],
             "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 601.2b: return to the hybrid announcement of the spell or ability\nbeing put on the stack. Legal only when the decision's `back` is set.",
+            "properties": {
+              "answer": {
+                "const": "back",
+                "type": "string"
+              }
+            },
+            "required": [
+              "answer"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -22739,6 +22882,27 @@
           },
           {
             "additionalProperties": false,
+            "description": "Replace all staged tap payments, clearing them with an empty list.",
+            "properties": {
+              "picks": {
+                "items": {
+                  "$ref": "#/definitions/TapPick"
+                },
+                "type": "array"
+              },
+              "step": {
+                "const": "tap",
+                "type": "string"
+              }
+            },
+            "required": [
+              "step",
+              "picks"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "properties": {
               "step": {
                 "const": "finish",
@@ -23258,6 +23422,20 @@
             "properties": {
               "ref": {
                 "const": "attached_to",
+                "type": "string"
+              }
+            },
+            "required": [
+              "ref"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 400.7f, 603.6e, 704.5m: the card an Aura source became in its\nowner's graveyard when its host left, read by the Aura's\nhost-departure trigger.",
+            "properties": {
+              "ref": {
+                "const": "source_successor",
                 "type": "string"
               }
             },
@@ -23856,6 +24034,47 @@
             "const": "amount",
             "description": "The number the step actually produced (cards drawn, damage dealt).",
             "type": "string"
+          }
+        ]
+      },
+      "TapPick": {
+        "additionalProperties": false,
+        "properties": {
+          "candidate": {
+            "format": "uint32",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "symbol": {
+            "$ref": "#/definitions/TapSymbol"
+          }
+        },
+        "required": [
+          "candidate",
+          "symbol"
+        ],
+        "type": "object"
+      },
+      "TapSymbol": {
+        "oneOf": [
+          {
+            "enum": [
+              "generic"
+            ],
+            "type": "string"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "color": {
+                "$ref": "#/definitions/Color"
+              }
+            },
+            "required": [
+              "color"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -26542,18 +26761,22 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 601.2b, 107.4e-f: one announcement of the hybrid and Phyrexian\nsymbols: the mana they add and the life they pay.",
             "properties": {
               "candidate": {
-                "const": "hybrid_payment",
+                "const": "cost_outcome",
                 "type": "string"
               },
-              "payment": {
-                "$ref": "#/definitions/HybridPayment"
+              "cost": {
+                "$ref": "#/definitions/ManaCost"
+              },
+              "life": {
+                "$ref": "#/definitions/ExactQuantity"
               }
             },
             "required": [
               "candidate",
-              "payment"
+              "cost"
             ],
             "type": "object"
           },
@@ -29470,6 +29693,10 @@
       "Decision": {
         "additionalProperties": false,
         "properties": {
+          "back": {
+            "description": "`Answer::Back` is legal: the spell or ability's hybrid announcement\nmay be made again; nothing has been chosen or paid since (CR 601.2b).",
+            "type": "boolean"
+          },
           "cancel": {
             "description": "`Answer::Cancel` is legal: a spell or ability is being put on the\nstack, or a mana ability activated, and can still be reversed (CR 734.1).",
             "type": "boolean"
@@ -29566,6 +29793,17 @@
           },
           "name": {
             "type": "string"
+          },
+          "production": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/DeclarationProduction"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only for producing mana during an attack or block declaration."
           },
           "prompt": {
             "type": "string"
@@ -29670,6 +29908,27 @@
           "block"
         ],
         "type": "string"
+      },
+      "DeclarationProduction": {
+        "additionalProperties": false,
+        "properties": {
+          "activate": {
+            "type": "string"
+          },
+          "exit": {
+            "description": "Finish abandons this declaration instead of advancing to spending.",
+            "type": "boolean"
+          },
+          "finish": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "activate",
+          "finish",
+          "exit"
+        ],
+        "type": "object"
       },
       "DelayedEvent": {
         "additionalProperties": false,
@@ -33082,35 +33341,42 @@
           },
           {
             "additionalProperties": false,
+            "description": "A cost announcement's outcomes by candidate index: `short` provably\ncan't be paid; `only`, the one outcome left, pays no life and may be\nannounced by the host, after which `Answer::Back` is offered.",
+            "properties": {
+              "kind": {
+                "const": "cost_outcomes",
+                "type": "string"
+              },
+              "only": {
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "short": {
+                "items": {
+                  "format": "uint32",
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "kind",
+              "short"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "properties": {
               "kind": {
                 "const": "insufficient",
-                "type": "string"
-              }
-            },
-            "required": [
-              "kind"
-            ],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "properties": {
-              "kind": {
-                "const": "convoke",
-                "type": "string"
-              }
-            },
-            "required": [
-              "kind"
-            ],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "properties": {
-              "kind": {
-                "const": "improvise",
                 "type": "string"
               }
             },
@@ -34169,6 +34435,10 @@
                   },
                   "node": {
                     "$ref": "#/definitions/Node"
+                  },
+                  "up_to": {
+                    "description": "CR 107.1c, 608.2d: \"may draw up to N\": `chooser` names any\ncount from 0 to the draw's fixed N instead of all or none.",
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -34388,6 +34658,16 @@
                   },
                   "capture_from": {
                     "description": "Index of the preceding instruction whose actual result supplies\nthe captured incarnations: the source its entry move returned, or\neach token its creation made (CR 111.1, 400.7, 603.7c).",
+                    "format": "uint32",
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "capture_target": {
+                    "description": "CR 603.7c: the creator's announced target in this slot, as its\nbattlefield incarnation at registration, which the body reads as\n`SetExpr::Captured`. A death watch names its watched slot here.",
                     "format": "uint32",
                     "maximum": 9007199254740991,
                     "minimum": 0,
@@ -34799,6 +35079,27 @@
           },
           {
             "additionalProperties": false,
+            "description": "Replace all staged tap payments, clearing them with an empty list.",
+            "properties": {
+              "picks": {
+                "items": {
+                  "$ref": "#/definitions/TapPick"
+                },
+                "type": "array"
+              },
+              "step": {
+                "const": "tap",
+                "type": "string"
+              }
+            },
+            "required": [
+              "step",
+              "picks"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "properties": {
               "step": {
                 "const": "finish",
@@ -34903,7 +35204,7 @@
         "oneOf": [
           {
             "additionalProperties": false,
-            "description": "`equivalent`: every legal way to pay leaves the same board (design\nE): an empty pool, no convoke, improvise or delve, and sources whose\noptions are one mana each, free of costs, side effects and spend\nrestrictions, of which exactly one multiset pays.",
+            "description": "`equivalent`: every legal way to pay leaves the same board (design\nE): an empty pool, no tap payment, undo or delve, and sources whose\noptions are one mana each, free of costs, side effects and spend\nrestrictions, of which exactly one multiset pays.",
             "properties": {
               "equivalent": {
                 "type": "boolean"
@@ -34917,11 +35218,27 @@
               "step": {
                 "const": "produce",
                 "type": "string"
+              },
+              "tap_payers": {
+                "description": "CR 601.2g–h: unreserved payers for the remaining cost.",
+                "items": {
+                  "$ref": "#/definitions/TapPayer"
+                },
+                "type": "array"
+              },
+              "tapped": {
+                "description": "Reversible reservations in answer order. No tap occurs until payment.",
+                "items": {
+                  "$ref": "#/definitions/TapPick"
+                },
+                "type": "array"
               }
             },
             "required": [
               "step",
               "sources",
+              "tap_payers",
+              "tapped",
               "equivalent"
             ],
             "type": "object"
@@ -36348,7 +36665,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 101.4b: public choices already made for this same instruction.",
+            "description": "CR 101.4b: public choices already made for this same instruction,\nas the number of cards each player chose to draw. An \"up to N\" draw\nasks a number from 0 to N; any other asks Accept or Decline.",
             "properties": {
               "previous": {
                 "items": {
@@ -36360,7 +36677,7 @@
                       "type": "integer"
                     },
                     {
-                      "type": "boolean"
+                      "$ref": "#/definitions/ExactQuantity"
                     }
                   ],
                   "maxItems": 2,
@@ -37012,6 +37329,20 @@
             "properties": {
               "ref": {
                 "const": "attached_to",
+                "type": "string"
+              }
+            },
+            "required": [
+              "ref"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 400.7f, 603.6e, 704.5m: the card an Aura source became in its\nowner's graveyard when its host left, read by the Aura's\nhost-departure trigger.",
+            "properties": {
+              "ref": {
+                "const": "source_successor",
                 "type": "string"
               }
             },
@@ -38431,26 +38762,6 @@
               "role"
             ],
             "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "properties": {
-              "index": {
-                "format": "uint32",
-                "maximum": 9007199254740991,
-                "minimum": 0,
-                "type": "integer"
-              },
-              "role": {
-                "const": "hybrid_symbol",
-                "type": "string"
-              }
-            },
-            "required": [
-              "role",
-              "index"
-            ],
-            "type": "object"
           }
         ]
       },
@@ -39746,6 +40057,30 @@
         ],
         "type": "string"
       },
+      "TapPayer": {
+        "additionalProperties": false,
+        "description": "A permanent that may tap to pay one of the listed symbols (CR 702.51a, 702.126a).",
+        "properties": {
+          "candidate": {
+            "description": "Index of an object candidate, independent of its mana abilities.",
+            "format": "uint32",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "pays": {
+            "items": {
+              "$ref": "#/definitions/TapSymbol"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "candidate",
+          "pays"
+        ],
+        "type": "object"
+      },
       "TapPayment": {
         "additionalProperties": false,
         "description": "CR 602.2b, 702.122b: the ability whose cost a tap paid.",
@@ -39762,6 +40097,47 @@
           "source"
         ],
         "type": "object"
+      },
+      "TapPick": {
+        "additionalProperties": false,
+        "properties": {
+          "candidate": {
+            "format": "uint32",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "symbol": {
+            "$ref": "#/definitions/TapSymbol"
+          }
+        },
+        "required": [
+          "candidate",
+          "symbol"
+        ],
+        "type": "object"
+      },
+      "TapSymbol": {
+        "oneOf": [
+          {
+            "enum": [
+              "generic"
+            ],
+            "type": "string"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "color": {
+                "$ref": "#/definitions/Color"
+              }
+            },
+            "required": [
+              "color"
+            ],
+            "type": "object"
+          }
+        ]
       },
       "TargetAnnouncement": {
         "additionalProperties": false,
@@ -42124,6 +42500,33 @@
           }
         ]
       },
+      "VisibleChosenCost": {
+        "additionalProperties": false,
+        "description": "CR 601.2b: one announced choice, with the same label and mana as the offer.",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "mana": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/ManaCost"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "text"
+        ],
+        "type": "object"
+      },
       "VisibleCommander": {
         "additionalProperties": false,
         "properties": {
@@ -43788,7 +44191,7 @@
           },
           "selected_additional_costs": {
             "items": {
-              "type": "string"
+              "$ref": "#/definitions/VisibleChosenCost"
             },
             "type": [
               "array",
@@ -46953,18 +47356,22 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 601.2b, 107.4e-f: one announcement of the hybrid and Phyrexian\nsymbols: the mana they add and the life they pay.",
             "properties": {
               "candidate": {
-                "const": "hybrid_payment",
+                "const": "cost_outcome",
                 "type": "string"
               },
-              "payment": {
-                "$ref": "#/definitions/HybridPayment"
+              "cost": {
+                "$ref": "#/definitions/ManaCost"
+              },
+              "life": {
+                "$ref": "#/definitions/ExactQuantity"
               }
             },
             "required": [
               "candidate",
-              "payment"
+              "cost"
             ],
             "type": "object"
           },
@@ -49881,6 +50288,10 @@
       "Decision": {
         "additionalProperties": false,
         "properties": {
+          "back": {
+            "description": "`Answer::Back` is legal: the spell or ability's hybrid announcement\nmay be made again; nothing has been chosen or paid since (CR 601.2b).",
+            "type": "boolean"
+          },
           "cancel": {
             "description": "`Answer::Cancel` is legal: a spell or ability is being put on the\nstack, or a mana ability activated, and can still be reversed (CR 734.1).",
             "type": "boolean"
@@ -49977,6 +50388,17 @@
           },
           "name": {
             "type": "string"
+          },
+          "production": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/DeclarationProduction"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only for producing mana during an attack or block declaration."
           },
           "prompt": {
             "type": "string"
@@ -50081,6 +50503,27 @@
           "block"
         ],
         "type": "string"
+      },
+      "DeclarationProduction": {
+        "additionalProperties": false,
+        "properties": {
+          "activate": {
+            "type": "string"
+          },
+          "exit": {
+            "description": "Finish abandons this declaration instead of advancing to spending.",
+            "type": "boolean"
+          },
+          "finish": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "activate",
+          "finish",
+          "exit"
+        ],
+        "type": "object"
       },
       "DelayedEvent": {
         "additionalProperties": false,
@@ -53493,35 +53936,42 @@
           },
           {
             "additionalProperties": false,
+            "description": "A cost announcement's outcomes by candidate index: `short` provably\ncan't be paid; `only`, the one outcome left, pays no life and may be\nannounced by the host, after which `Answer::Back` is offered.",
+            "properties": {
+              "kind": {
+                "const": "cost_outcomes",
+                "type": "string"
+              },
+              "only": {
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "short": {
+                "items": {
+                  "format": "uint32",
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "kind",
+              "short"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "properties": {
               "kind": {
                 "const": "insufficient",
-                "type": "string"
-              }
-            },
-            "required": [
-              "kind"
-            ],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "properties": {
-              "kind": {
-                "const": "convoke",
-                "type": "string"
-              }
-            },
-            "required": [
-              "kind"
-            ],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "properties": {
-              "kind": {
-                "const": "improvise",
                 "type": "string"
               }
             },
@@ -54580,6 +55030,10 @@
                   },
                   "node": {
                     "$ref": "#/definitions/Node"
+                  },
+                  "up_to": {
+                    "description": "CR 107.1c, 608.2d: \"may draw up to N\": `chooser` names any\ncount from 0 to the draw's fixed N instead of all or none.",
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -54799,6 +55253,16 @@
                   },
                   "capture_from": {
                     "description": "Index of the preceding instruction whose actual result supplies\nthe captured incarnations: the source its entry move returned, or\neach token its creation made (CR 111.1, 400.7, 603.7c).",
+                    "format": "uint32",
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "capture_target": {
+                    "description": "CR 603.7c: the creator's announced target in this slot, as its\nbattlefield incarnation at registration, which the body reads as\n`SetExpr::Captured`. A death watch names its watched slot here.",
                     "format": "uint32",
                     "maximum": 9007199254740991,
                     "minimum": 0,
@@ -55210,6 +55674,27 @@
           },
           {
             "additionalProperties": false,
+            "description": "Replace all staged tap payments, clearing them with an empty list.",
+            "properties": {
+              "picks": {
+                "items": {
+                  "$ref": "#/definitions/TapPick"
+                },
+                "type": "array"
+              },
+              "step": {
+                "const": "tap",
+                "type": "string"
+              }
+            },
+            "required": [
+              "step",
+              "picks"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "properties": {
               "step": {
                 "const": "finish",
@@ -55314,7 +55799,7 @@
         "oneOf": [
           {
             "additionalProperties": false,
-            "description": "`equivalent`: every legal way to pay leaves the same board (design\nE): an empty pool, no convoke, improvise or delve, and sources whose\noptions are one mana each, free of costs, side effects and spend\nrestrictions, of which exactly one multiset pays.",
+            "description": "`equivalent`: every legal way to pay leaves the same board (design\nE): an empty pool, no tap payment, undo or delve, and sources whose\noptions are one mana each, free of costs, side effects and spend\nrestrictions, of which exactly one multiset pays.",
             "properties": {
               "equivalent": {
                 "type": "boolean"
@@ -55328,11 +55813,27 @@
               "step": {
                 "const": "produce",
                 "type": "string"
+              },
+              "tap_payers": {
+                "description": "CR 601.2g–h: unreserved payers for the remaining cost.",
+                "items": {
+                  "$ref": "#/definitions/TapPayer"
+                },
+                "type": "array"
+              },
+              "tapped": {
+                "description": "Reversible reservations in answer order. No tap occurs until payment.",
+                "items": {
+                  "$ref": "#/definitions/TapPick"
+                },
+                "type": "array"
               }
             },
             "required": [
               "step",
               "sources",
+              "tap_payers",
+              "tapped",
               "equivalent"
             ],
             "type": "object"
@@ -56847,7 +57348,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 101.4b: public choices already made for this same instruction.",
+            "description": "CR 101.4b: public choices already made for this same instruction,\nas the number of cards each player chose to draw. An \"up to N\" draw\nasks a number from 0 to N; any other asks Accept or Decline.",
             "properties": {
               "previous": {
                 "items": {
@@ -56859,7 +57360,7 @@
                       "type": "integer"
                     },
                     {
-                      "type": "boolean"
+                      "$ref": "#/definitions/ExactQuantity"
                     }
                   ],
                   "maxItems": 2,
@@ -57511,6 +58012,20 @@
             "properties": {
               "ref": {
                 "const": "attached_to",
+                "type": "string"
+              }
+            },
+            "required": [
+              "ref"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 400.7f, 603.6e, 704.5m: the card an Aura source became in its\nowner's graveyard when its host left, read by the Aura's\nhost-departure trigger.",
+            "properties": {
+              "ref": {
+                "const": "source_successor",
                 "type": "string"
               }
             },
@@ -58896,26 +59411,6 @@
               "role"
             ],
             "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "properties": {
-              "index": {
-                "format": "uint32",
-                "maximum": 9007199254740991,
-                "minimum": 0,
-                "type": "integer"
-              },
-              "role": {
-                "const": "hybrid_symbol",
-                "type": "string"
-              }
-            },
-            "required": [
-              "role",
-              "index"
-            ],
-            "type": "object"
           }
         ]
       },
@@ -60227,6 +60722,30 @@
         ],
         "type": "string"
       },
+      "TapPayer": {
+        "additionalProperties": false,
+        "description": "A permanent that may tap to pay one of the listed symbols (CR 702.51a, 702.126a).",
+        "properties": {
+          "candidate": {
+            "description": "Index of an object candidate, independent of its mana abilities.",
+            "format": "uint32",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "pays": {
+            "items": {
+              "$ref": "#/definitions/TapSymbol"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "candidate",
+          "pays"
+        ],
+        "type": "object"
+      },
       "TapPayment": {
         "additionalProperties": false,
         "description": "CR 602.2b, 702.122b: the ability whose cost a tap paid.",
@@ -60243,6 +60762,47 @@
           "source"
         ],
         "type": "object"
+      },
+      "TapPick": {
+        "additionalProperties": false,
+        "properties": {
+          "candidate": {
+            "format": "uint32",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "symbol": {
+            "$ref": "#/definitions/TapSymbol"
+          }
+        },
+        "required": [
+          "candidate",
+          "symbol"
+        ],
+        "type": "object"
+      },
+      "TapSymbol": {
+        "oneOf": [
+          {
+            "enum": [
+              "generic"
+            ],
+            "type": "string"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "color": {
+                "$ref": "#/definitions/Color"
+              }
+            },
+            "required": [
+              "color"
+            ],
+            "type": "object"
+          }
+        ]
       },
       "TargetAnnouncement": {
         "additionalProperties": false,
@@ -62876,6 +63436,33 @@
           }
         ]
       },
+      "VisibleChosenCost": {
+        "additionalProperties": false,
+        "description": "CR 601.2b: one announced choice, with the same label and mana as the offer.",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "mana": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/ManaCost"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "text"
+        ],
+        "type": "object"
+      },
       "VisibleCommander": {
         "additionalProperties": false,
         "properties": {
@@ -63927,6 +64514,89 @@
         ],
         "type": "object"
       },
+      "VisibleMoveReason": {
+        "description": "CR 122.1h finality, 702.84a leave-to-exile, 903.9b commander; any other\neffect names its source only when this viewer can see it.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "reason": {
+                "const": "finality",
+                "type": "string"
+              }
+            },
+            "required": [
+              "reason"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "reason": {
+                "const": "exile_on_leave",
+                "type": "string"
+              }
+            },
+            "required": [
+              "reason"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "reason": {
+                "const": "commander",
+                "type": "string"
+              }
+            },
+            "required": [
+              "reason"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "reason": {
+                "const": "effect",
+                "type": "string"
+              },
+              "source": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "reason"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "VisibleMoveReplacement": {
+        "additionalProperties": false,
+        "description": "CR 614.1a, 616.1: the replacements that sent a move elsewhere.",
+        "properties": {
+          "by": {
+            "items": {
+              "$ref": "#/definitions/VisibleMoveReason"
+            },
+            "type": "array"
+          },
+          "proposed": {
+            "$ref": "#/definitions/Zone"
+          }
+        },
+        "required": [
+          "proposed",
+          "by"
+        ],
+        "type": "object"
+      },
       "VisibleObject": {
         "additionalProperties": false,
         "properties": {
@@ -64540,7 +65210,7 @@
           },
           "selected_additional_costs": {
             "items": {
-              "type": "string"
+              "$ref": "#/definitions/VisibleChosenCost"
             },
             "type": [
               "array",
@@ -64800,6 +65470,16 @@
                 "type": [
                   "string",
                   "null"
+                ]
+              },
+              "replaced": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/VisibleMoveReplacement"
+                  },
+                  {
+                    "type": "null"
+                  }
                 ]
               },
               "successor": {

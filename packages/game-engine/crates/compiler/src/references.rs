@@ -1185,6 +1185,17 @@ pub(crate) fn instruction_enclosing(path: &str) -> Option<usize> {
     })
 }
 
+/// The account's block-local target slot announcing `selection`.
+pub(crate) fn slot_of_selection(selection: &str) -> Option<i64> {
+    BLOCK.with(|block| {
+        let block = block.borrow();
+        let table = block.as_ref()?;
+        let mut slots = table.selections.iter().filter(|(_, id)| *id == selection);
+        let (&slot, _) = slots.next()?;
+        slots.next().is_none().then_some(slot)
+    })
+}
+
 /// The selection id of the account's target `slot` in the block lowering
 /// now.
 pub(crate) fn selection_of(slot: i64) -> Option<String> {

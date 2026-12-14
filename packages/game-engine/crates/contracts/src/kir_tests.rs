@@ -31,6 +31,7 @@ fn spell(targets: &[TargetSpec]) -> Env<'_> {
         in_combat: false,
         linked_costs: &[],
         linked_type: false,
+        aura: false,
         granted: false,
         context: Context::Spell,
         source_zone: FZ::Stack,
@@ -206,6 +207,7 @@ scope|{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"votes","var":0,
         check(
             &Node::Optional {
                 chooser: k("$YS"),
+                up_to: false,
                 node: Box::new(choose)
             },
             &ex
@@ -223,6 +225,7 @@ scope|{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"votes","var":0,
         event: DelayedEvent::step(crate::BeginningStep::End, PlayerExpr::EachPlayer, false),
         capture_from: None,
         capture_event_object: None,
+        capture_target: None,
         program: blank(),
     };
     let rfl = Node::Reflexive {

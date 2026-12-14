@@ -77,7 +77,9 @@ impl OperandClass {
             Ref::ActivePlayer | Ref::Recipient | Ref::PickPlayer => return None,
             Ref::Target { .. } => Self::Target,
             Ref::EventPlayer { .. } => Self::EventPlayer,
-            Ref::EventObject { .. } => Self::EventObject,
+            // CR 400.7f: the source's successor is found through the
+            // triggering event, like an event object.
+            Ref::EventObject { .. } | Ref::SourceSuccessor => Self::EventObject,
             Ref::EventStackObject => Self::EventStackObject,
             Ref::EventAmount => Self::EventAmount,
             Ref::BoundVar { .. } => Self::Bound,
@@ -1523,7 +1525,11 @@ pub fn object_result(verb: &Verb) -> Option<ObjectResult> {
 pub fn performed_producer(node: &Node) -> Result<&Verb, PerformedRejection> {
     let verb = match node {
         Node::Do(verb) => verb,
-        Node::Optional { chooser, node } => {
+        Node::Optional {
+            chooser,
+            up_to: false,
+            node,
+        } => {
             let Node::Do(verb) = node.as_ref() else {
                 return Err(PerformedRejection::Producer);
             };
@@ -1676,7 +1682,8 @@ pub fn optional_feasible(node: &Node) -> bool {
 /// A choice made by each of several players is not one decision.
 pub fn records_decision(node: &Node) -> bool {
     match node {
-        Node::Optional { chooser, .. } => !chooser.is_group(),
+        // "Draw up to N" records a count, not a decision (CR 107.1c).
+        Node::Optional { chooser, up_to, .. } => !chooser.is_group() && !*up_to,
         Node::IfPays { .. } | Node::UnlessPays { .. } => true,
         _ => false,
     }

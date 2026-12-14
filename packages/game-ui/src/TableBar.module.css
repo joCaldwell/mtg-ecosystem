@@ -491,7 +491,3 @@ button.chip:hover, button.chip[aria-expanded="true"] { background: rgb(255 255 2
   .step:not([aria-current]) { display: none; }
   .substeps:not(:has([aria-current])) { display: none; }
 }
-@media (max-width: 52rem) {
-  .title, .label, .lead > .rule, .trail > .rule, .center > .rule { display: none; }
-  .bar { column-gap: 6px; padding-inline: var(--game-space-2); }
-}

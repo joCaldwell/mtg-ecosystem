@@ -347,6 +347,7 @@ fn program(
         false,
         in_combat,
         false,
+        false,
     )
 }
 
@@ -363,6 +364,7 @@ fn validate_program(
     chosen_counter_removal: bool,
     in_combat: bool,
     linked_type: bool,
+    aura: bool,
 ) -> Result<(), String> {
     if p.functioning_zone != FunctioningZone::Stack
         || p.resolution != SpellResolution::Instructions
@@ -430,6 +432,7 @@ fn validate_program(
         linked_costs,
         in_combat,
         linked_type,
+        aura,
         granted: false,
         context,
         source_zone,
@@ -683,7 +686,11 @@ fn batch_group_node(node: &kir::Node, count: usize) -> bool {
             then,
             otherwise: None,
         } if kir::target_free_condition(condition) => batch_group_node(then, count),
-        kir::Node::Optional { chooser, node } if chooser.is_you() => {
+        kir::Node::Optional {
+            chooser,
+            up_to: false,
+            node,
+        } if chooser.is_you() => {
             matches!(node.as_ref(), kir::Node::Do(verb @ kir::Verb::Destroy { .. }) if verb.batches_targets(count))
         }
         kir::Node::Seq(nodes) => {
@@ -1230,6 +1237,7 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
             false,
             false,
             false,
+            false,
         );
     }
     // CR 113.6m, 110.4: a graveyard ability paying one fixed mana cost
@@ -1334,6 +1342,7 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
                 false,
                 a.cost.chosen_counter_removal().is_some(),
                 a.only_in_combat(),
+                false,
                 false,
             )?;
         }
@@ -1623,6 +1632,7 @@ fn triggered(d: &Definition, a: &TriggeredAbility) -> Result<(), String> {
                 false,
                 a.condition.only_in_combat(),
                 kir::statics::entry_choice(d, false),
+                d.characteristics.subtypes.iter().any(|s| s == "Aura"),
             )?;
         }
     }
@@ -2682,6 +2692,7 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
                     d.cost_announces_x(),
                     d.modal_spell.is_some(),
                     super::spell_cost_object(variant),
+                    false,
                     false,
                     false,
                     false,

@@ -190,6 +190,19 @@ pub(super) fn selection(node: Option<&Node>, inspected: bool, max: u32) -> Selec
     }
 }
 
+pub(super) fn tap_payment(txn: &RulesTxn) -> (&'static str, &'static str) {
+    if txn
+        .top()
+        .ok()
+        .and_then(|e| txn.stack_definition(e).ok())
+        .is_some_and(|d| d.convoke)
+    {
+        ("Tap creatures for convoke", "Convoke")
+    } else {
+        ("Tap artifacts for improvise", "Improvise")
+    }
+}
+
 pub(super) fn chosen(
     txn: &RulesTxn,
     action: &CostChoiceAction,
@@ -197,18 +210,7 @@ pub(super) fn chosen(
     use CostChoiceAction::*;
     let spending = matches!(txn.state.rules.frame, Frame::SpendMana { .. });
     let (prompt, action) = match action {
-        Tap if spending => {
-            if txn
-                .top()
-                .ok()
-                .and_then(|e| txn.stack_definition(e).ok())
-                .is_some_and(|d| d.convoke)
-            {
-                ("Tap creatures for convoke", "Convoke")
-            } else {
-                ("Tap artifacts for improvise", "Improvise")
-            }
-        }
+        Tap if spending => tap_payment(txn),
         Tap if matches!(txn.state.rules.frame, Frame::ChosenObjectCost { .. })
             && txn
                 .top()
@@ -271,9 +273,11 @@ pub(super) fn replacement(frame: &Frame) -> (&'static str, &'static str) {
     }
 }
 
-pub(in crate::engine::decision_context) fn cost_name(cost: &OptionalCostDeclaration) -> String {
+pub(in crate::engine::decision_context) fn cost_name(
+    cost: &OptionalCostDeclaration,
+) -> Option<String> {
     use mtg_contracts::*;
-    match cost.identity.as_str() {
+    let name = match cost.identity.as_str() {
         BUYBACK_COST => "Buyback",
         KICKER_COST if cost.repeatable => "Multikicker",
         KICKER_COST => "Kicker",
@@ -283,31 +287,66 @@ pub(in crate::engine::decision_context) fn cost_name(cost: &OptionalCostDeclarat
         OVERLOAD_COST => "Overload",
         SPECTACLE_COST => "Spectacle",
         DISTURB_COST => "Disturb",
-        _ => match cost.terms.as_slice() {
-            [CostTerm::PayLife { amount }] => return format!("Pay {amount} life"),
-            [
-                CostTerm::PlaceCounters {
-                    counter: CounterKind::MinusOneMinusOne,
-                    amount,
-                    ..
-                },
-            ] => return format!("Blight {amount}"),
-            [
-                CostTerm::PlaceCounters {
-                    counter, amount, ..
-                },
-            ] => return format!("Place {amount} {} counters", counter_name(counter)),
-            [] => "Cast for free",
-            terms => match terms.iter().find_map(CostTerm::chosen_object) {
-                Some(c) => {
-                    let (verb, _, item) = object_terms(c);
-                    return counted(verb, c.count, item);
+        _ if cost.terms.is_empty() => "Cast for free",
+        _ if cost.mana_only().is_some() => {
+            if cost.identity == PRINTED_ALTERNATIVE_COST {
+                "Alternative cost"
+            } else {
+                "Additional cost"
+            }
+        }
+        _ => {
+            let mut words = String::new();
+            for term in &cost.terms {
+                let mut part = match term {
+                    CostTerm::Mana { .. } => continue,
+                    CostTerm::PayLife { amount } => format!("Pay {amount} life"),
+                    CostTerm::PlaceCounters {
+                        counter: CounterKind::MinusOneMinusOne,
+                        amount,
+                        ..
+                    } => format!("Blight {amount}"),
+                    CostTerm::PlaceCounters {
+                        counter, amount, ..
+                    } => format!("Place {amount} {} counters", counter_name(counter)),
+                    CostTerm::Object {
+                        cost: ObjectCost::Chosen(chosen),
+                    } => object_cost_name(chosen),
+                    // Activation-only terms cannot occur in an admitted spell declaration.
+                    _ => return None,
+                };
+                if !words.is_empty() {
+                    words.push_str(", ");
+                    part.get_mut(..1)?.make_ascii_lowercase();
                 }
-                None => "Pay",
-            },
-        },
+                words.push_str(&part);
+            }
+            return Some(words);
+        }
+    };
+    Some(name.into())
+}
+
+fn article(item: &str) -> &'static str {
+    if item.starts_with(['a', 'e', 'i', 'o', 'u']) {
+        "an"
+    } else {
+        "a"
     }
-    .into()
+}
+
+fn object_cost_name(cost: &ChosenObjectCost) -> String {
+    let (verb, _, item) = object_terms(cost);
+    let color = cost.filter.0.iter().find_map(|atom| match atom {
+        Atom::Color { color } => Some(colour(color).to_lowercase()),
+        _ => None,
+    });
+    let noun = color.map_or_else(|| item.to_owned(), |color| format!("{color} {item}"));
+    if cost.count == 1 {
+        format!("{verb} {} {noun}", article(&noun))
+    } else {
+        counted(verb, cost.count, &noun)
+    }
 }
 
 pub(in crate::engine::decision_context) fn mode(txn: &RulesTxn, indices: &[u8]) -> CandidateLabel {
@@ -546,11 +585,7 @@ fn optional_node(task: &kir::Task, node: &Node) -> Offer {
         Node::IfPays { payment, node, .. } | Node::UnlessPays { payment, node, .. } => {
             if let Some(cost) = payment.chosen_object() {
                 let (verb, skip, item) = object_terms(cost);
-                let article = if matches!(item, "artifact" | "enchantment" | "instant") {
-                    "an"
-                } else {
-                    "a"
-                };
+                let article = article(item);
                 let decline = match first_step(node).verb() {
                     Some(Verb::Discard {
                         amount: Some(n), ..
@@ -584,7 +619,7 @@ pub(super) fn optional(
     ctx: &mut DecisionContext,
     node: Option<&Node>,
     object: Option<ObjectId>,
-) -> String {
+) -> (String, String) {
     let frame = &txn.state.rules.frame;
     let mut mana = None;
     let (prompt, yes, no) = if let Some((choice, forced)) =
@@ -600,7 +635,11 @@ pub(super) fn optional(
             );
         entry(choice, tapped, d, ctx)
     } else if matches!(d.reason, Reason::OptionalResolution { .. }) {
-        offer("Draw a card?", "Draw", "Skip draw")
+        if matches!(d.shape, Shape::Number { .. }) {
+            offer("Draw how many?", "Draw", "Skip draw")
+        } else {
+            offer("Draw a card?", "Draw", "Skip draw")
+        }
     } else {
         match frame {
             Frame::RevealAsDrawn { .. } => offer("Reveal for miracle?", "Reveal", "Keep private"),
@@ -664,8 +703,11 @@ pub(super) fn optional(
             Candidate::Object { .. } if matches!(&d.shape,Shape::Pick{slots,..} if slots.first().is_some_and(|s|s.allowed.contains(&(i as u32)))) => {
                 l.verb = Some(yes.clone())
             }
-            Candidate::HybridPayment { payment } => {
-                if let Ok(cost) = txn.quote_resolution_hybrid_payment(d.player, *payment) {
+            Candidate::CostOutcome { cost, .. } => {
+                if let [color] = cost.colored.as_slice()
+                    && let Ok(cost) =
+                        txn.quote_resolution_hybrid_payment(d.player, HybridPayment::Mana(*color))
+                {
                     l.text = "Pay".into();
                     l.mana = Some(cost);
                 }
@@ -673,7 +715,7 @@ pub(super) fn optional(
             _ => {}
         }
     }
-    prompt
+    (prompt, yes)
 }
 
 /// The same ordered choices and output quotes as the mana window, including costs and riders.

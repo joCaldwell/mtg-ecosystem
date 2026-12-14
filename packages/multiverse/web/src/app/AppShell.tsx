@@ -16,8 +16,9 @@ export function AppShell({ route, startingGame = false, children }: { route: Rou
   const { sidebarCollapsed, sidebarBusy, setSidebarCollapsed, loaded } = usePreferences();
   const tablet = useMediaQuery(PANEL_QUERY);
   const collapsed = !tablet && sidebarCollapsed;
-  const gameTable = route.page === "live-game" || startingGame;
-  const focused = !tablet && (gameTable || route.page === "playtest");
+  // Both tables fill the window under the tablet bar, as on desktop.
+  const gameTable = route.page === "live-game" || route.page === "playtest" || startingGame;
+  const focused = !tablet && gameTable;
   return (
     <div className={tablet ? `${styles.tablet} ${gameTable ? styles.tabletGame : ""}` : `${styles.shell} ${collapsed ? styles.collapsed : ""} ${focused ? styles.focused : ""}`}>
       {tablet ? <TabletBar route={route} /> : !focused && <div className={styles.side}><Sidebar route={route} collapsed={collapsed} onToggle={!tablet ? () => setSidebarCollapsed(!sidebarCollapsed) : undefined} toggleDisabled={sidebarBusy || !loaded} /></div>}

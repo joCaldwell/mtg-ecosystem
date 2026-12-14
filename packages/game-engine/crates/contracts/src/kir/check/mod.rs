@@ -68,6 +68,9 @@ pub struct Env<'a> {
     /// CR 607.2d: the source's "as this enters, choose a creature type"
     /// answer is linked to this program, so a hidden-card filter may read it.
     pub linked_type: bool,
+    /// CR 303.4: the source face is an Aura, so its host-departure trigger
+    /// may read [`Ref::SourceSuccessor`].
+    pub aura: bool,
 }
 
 /// What a reference denotes.
@@ -440,6 +443,14 @@ pub fn target_slots(node: &Node) -> BTreeSet<u32> {
     walk.out.target_slots
 }
 
+/// CR 603.7c: whether a delayed body reads its creator's captured objects.
+pub fn reads_capture(node: &Node) -> bool {
+    let env = scan_env();
+    let mut walk = Walk::scan(&env, None);
+    let _ = walk.node(node, false);
+    walk.reads_capture
+}
+
 /// CR 608.2b: a missing object may suppress a whole instruction only if
 /// every action in it needs that object. Several operands can be jointly
 /// necessary (both fighters), even when only one of them is optional.
@@ -627,6 +638,7 @@ fn scan_env() -> Env<'static> {
         // A reads scan admits nothing; definition admission decides it.
         linked_costs: &[],
         linked_type: true,
+        aura: true,
         granted: false,
         context: Context::Spell,
         source_zone: FunctioningZone::Stack,
@@ -692,6 +704,8 @@ struct Walk<'a, 'e> {
     required_target: Option<u32>,
     /// CR 603.7c: the enclosing delayed ability supplies a captured result.
     capture: bool,
+    /// Scan only: a body read [`SetExpr::Captured`].
+    reads_capture: bool,
     /// CR 603.7, 603.12: a delayed or reflexive program, whose stack entry
     /// may keep no source facts.
     nested_trigger: bool,
@@ -972,6 +986,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             scan: false,
             required_target: None,
             capture: false,
+            reads_capture: false,
             nested_trigger: false,
             event_subject: None,
             event_reads: None,
@@ -1010,6 +1025,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             scan: true,
             required_target: None,
             capture: false,
+            reads_capture: false,
             nested_trigger: false,
             event_subject,
             event_reads: None,
@@ -1333,6 +1349,21 @@ impl<'a, 'e> Walk<'a, 'e> {
                 return unaudited("spell host as an object operand");
             }
             Ref::AttachedTo => RefKind::Object,
+            // CR 400.7f, 603.6e, 704.5m: an Aura's host-departure trigger
+            // finds the card the Aura became in its owner's graveyard.
+            Ref::SourceSuccessor
+                if self.env.aura
+                    && self.env.context == Context::Triggered
+                    && self
+                        .env
+                        .event
+                        .is_some_and(|event| event.pattern().host_departs()) =>
+            {
+                RefKind::Object
+            }
+            Ref::SourceSuccessor => {
+                return scope("source successor outside an Aura's host-departure trigger");
+            }
             Ref::EventObject { role } => {
                 if self.env.event.is_none() || self.env.context != Context::Triggered {
                     return scope("event object outside a triggered ability");
@@ -1788,7 +1819,11 @@ impl<'a, 'e> Walk<'a, 'e> {
                 }
                 Ok(())
             }
-            SetExpr::Captured {} if self.capture || self.scan => Ok(()),
+            SetExpr::Captured {} if self.scan => {
+                self.reads_capture = true;
+                Ok(())
+            }
+            SetExpr::Captured {} if self.capture => Ok(()),
             SetExpr::Captured {} => scope("captured objects outside a delayed ability"),
             // CR 607.2a: only an ability of the linked object reads its
             // exiled cards; a delayed or reflexive ability it creates later
@@ -3033,8 +3068,14 @@ impl<'a, 'e> Walk<'a, 'e> {
                     Node::Seq(nodes) => nodes.first(),
                     node => Some(node),
                 };
+                let pool = SetExpr::Pool {
+                    pool: Ref::BoundVar { id: *var },
+                };
                 let count = match first {
-                    Some(Node::Do(Verb::Draw { amount, .. })) => amount,
+                    // CR 608.2c: the step acts on exactly the snapshot that
+                    // later steps of the resolution call "those".
+                    Some(Node::Do(verb)) if !graveyard && verb.acted_set() == Some(&pool) => None,
+                    Some(Node::Do(Verb::Draw { amount, .. })) => Some(amount),
                     Some(Node::Choose {
                         domain:
                             ChoiceDomain::Value {
@@ -3045,10 +3086,11 @@ impl<'a, 'e> Walk<'a, 'e> {
                                     },
                             },
                         ..
-                    }) => amount,
+                    }) => Some(amount),
                     _ => return unaudited("counted set producer"),
                 };
-                if !matches!(count, Amount::Count { set: SetExpr::Pool { pool: Ref::BoundVar { id } } } if id == var)
+                if count
+                    .is_some_and(|count| !matches!(count, Amount::Count { set } if *set == pool))
                 {
                     return unaudited("producer must count its binding");
                 }
@@ -3148,12 +3190,20 @@ impl<'a, 'e> Walk<'a, 'e> {
             }
             Node::Optional {
                 chooser,
+                up_to,
                 node: child,
             } => {
                 // CR 608.2d, 800.4a/g: a player may choose to draw. If
                 // that player has left, the draw cannot be performed.
                 let own_draw = matches!(child.verb(), Some(Verb::Draw { player, .. })
                     if player == chooser);
+                // CR 107.1c: "up to N" counts only the chooser's own fixed draw.
+                if *up_to
+                    && !matches!(child.as_ref(), Node::Do(Verb::Draw { player, amount })
+                        if player == chooser && amount.as_fixed().is_some_and(|n| *n > Quantity::zero()))
+                {
+                    return unaudited("up to N needs the chooser's fixed draw");
+                }
                 let own_copy = matches!(child.verb(), Some(Verb::CopyStackObject { copier, .. })
                     if copier == chooser);
                 if self.target_controller_chooser(chooser) {
@@ -4038,9 +4088,13 @@ impl<'a, 'e> Walk<'a, 'e> {
                 event,
                 capture_from,
                 capture_event_object,
+                capture_target,
                 program,
             } => {
                 if self.scan {
+                    if let Some(slot) = capture_target {
+                        self.reference(&Ref::Target { slot: *slot })?;
+                    }
                     if event.watched_target().is_some() {
                         self.delayed(event)?;
                     } else if self.event_subject.is_some() {
@@ -4057,11 +4111,36 @@ impl<'a, 'e> Walk<'a, 'e> {
                 }
                 if capture_event_object.is_some()
                     && (capture_from.is_some() || event.watched_target().is_some())
+                    || capture_target.is_some()
+                        && (capture_from.is_some() || capture_event_object.is_some())
                 {
                     return unaudited("delayed trigger has multiple capture producers");
                 }
+                // CR 603.7c: a death watch captures the target it watches.
+                if event.watched_target().is_some() && event.watched_target() != *capture_target {
+                    return unaudited("delayed watch must capture its watched target");
+                }
                 self.delayed(event)?;
                 let child = resolution_trigger_body(program)?;
+                if let Some(slot) = capture_target.filter(|_| event.watched_target().is_none()) {
+                    self.reference(&Ref::Target { slot })?;
+                    // CR 603.7c, 400.7: only the captured permanent, while it
+                    // is still the incarnation the creator targeted.
+                    if !self.domain(slot)?.is_battlefield_permanent()
+                        || !matches!(
+                            child,
+                            Node::Do(Verb::Destroy {
+                                what: SetExpr::Captured {},
+                                ..
+                            })
+                        )
+                    {
+                        return unaudited("delayed target capture body");
+                    }
+                    self.resolution_trigger_child(program, child, true)?;
+                    self.resolution_trigger();
+                    return Ok(());
+                }
                 let condition = event
                     .this_turn
                     .then(|| TriggerCondition::on(event.pattern.clone()));
@@ -4323,6 +4402,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             in_combat: event.is_some_and(TriggerCondition::only_in_combat),
             linked_costs: self.env.linked_costs,
             linked_type: false,
+            aura: false,
             granted: false,
             context: Context::Triggered,
             source_zone: self.env.source_zone,
@@ -4424,6 +4504,15 @@ impl<'a, 'e> Walk<'a, 'e> {
             .target_slot()
             .map(|slot| self.domain(slot))
             .transpose()
+    }
+
+    /// CR 608.2h: the resolving frame records this target's current or
+    /// last-known controller.
+    fn target_records_controller(&self, slot: u32) -> bool {
+        self.env
+            .targets
+            .get(slot as usize)
+            .is_some_and(|target| target.domain.records_controller())
     }
 
     /// Filtered battlefield targets save current or last-known facts.

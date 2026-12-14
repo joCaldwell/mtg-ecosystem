@@ -11,7 +11,9 @@ mod basic_landwalk;
 mod builders;
 
 mod color_hybrid_cost;
-pub use color_hybrid_cost::{ColorHybridSymbol, HybridPayment, color_hybrid_cost};
+pub use color_hybrid_cost::{
+    ColorHybridSymbol, HybridOutcome, HybridPayment, color_hybrid_cost, hybrid_outcomes,
+};
 mod cycling;
 
 pub use cycling::hand_discard_activation;
@@ -780,6 +782,13 @@ impl TargetDomain {
     pub fn stack_allows(&self, class: StackTargetClass) -> bool {
         matches!(self, Self::Stack { classes, .. } if classes.contains(&class))
     }
+
+    /// CR 608.2h: a target whose current or last-known controller the
+    /// resolving frame records: a battlefield permanent, or a spell or
+    /// ability on the stack. A stack-or-battlefield target records none.
+    pub fn records_controller(&self) -> bool {
+        self.is_battlefield_permanent() || matches!(self, Self::Stack { .. })
+    }
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -1049,7 +1058,11 @@ impl Instruction {
     pub fn target_destroy(&self) -> Option<(u32, bool, bool, u32)> {
         let Self::Kernel { node, source_block } = self;
         let (body, optional) = match node {
-            kir::Node::Optional { chooser, node } if chooser.is_you() => (node.as_ref(), true),
+            kir::Node::Optional {
+                chooser,
+                up_to: false,
+                node,
+            } if chooser.is_you() => (node.as_ref(), true),
             _ => (node, false),
         };
         let kir::Verb::Destroy {

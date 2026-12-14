@@ -311,7 +311,9 @@ pub(super) fn pronoun(
         return Ok(Some(set));
     }
     match object {
-        ast::ObjectRef::It(_) | ast::ObjectRef::That(_) if captured_event_object(cx, object) => {
+        ast::ObjectRef::It(_) | ast::ObjectRef::That(_)
+            if captured_event_object(cx, object) || captured_target(cx, object) =>
+        {
             Ok(Some(SetExpr::Captured {}))
         }
         ast::ObjectRef::It(_) | ast::ObjectRef::That(_) | ast::ObjectRef::Them(_)
@@ -326,6 +328,15 @@ pub(super) fn pronoun(
         })),
         _ => Ok(None),
     }
+}
+
+/// CR 603.7c: whether the account names the creator's target this delayed
+/// ability captured.
+fn captured_target(cx: &StepCx<'_>, object: &ast::ObjectRef) -> bool {
+    references::object(object).is_some_and(|resolved| {
+        matches!(referent(&resolved), Ok(ResolvedRef::Target(target))
+            if cx.captured_target == Some(target.slot))
+    })
 }
 
 /// Whether the account identifies this mention as the delayed capture (CR 603.7c).
@@ -353,6 +364,13 @@ pub(super) fn successor(
     object: &ast::ObjectRef,
     to: &Destination,
 ) -> Result<Option<Ref>, Failure> {
+    // CR 400.7f, 603.6e: the account bound an Aura's host-departure
+    // mention of itself to the card it became in its owner's graveyard.
+    if let Some(resolved) = references::object(object)
+        && let Ok(ResolvedRef::SourceSuccessor(_)) = referent(&resolved)
+    {
+        return Ok(Some(Ref::SourceSuccessor));
+    }
     let names_card = match object {
         ast::ObjectRef::It(_) => true,
         ast::ObjectRef::That(that) => that.filter.cls == Some(ast::ObjectFilterCls::Card),
@@ -588,6 +606,7 @@ fn related(cx: &StepCx<'_>, of: &ResolvedRef) -> Result<Ref, Failure> {
             slot: spell_slot(cx, target)?,
         },
         ResolvedRef::AttachedTo(_) => Ref::AttachedTo,
+        ResolvedRef::SourceSuccessor(_) => Ref::SourceSuccessor,
         ResolvedRef::EventObject(object) => Ref::EventObject {
             role: accounted_event_object(cx, object)?,
         },
@@ -625,6 +644,7 @@ fn convert(cx: &StepCx<'_>, object: &ast::ObjectRef, acting: bool) -> Result<Ref
             slot: spell_slot(cx, target)?,
         },
         ResolvedRef::AttachedTo(_) => Ref::AttachedTo,
+        ResolvedRef::SourceSuccessor(_) => Ref::SourceSuccessor,
         ResolvedRef::EventObject(object) => {
             let role = accounted_event_object(cx, object)?;
             // CR 110.1: a permanent action never acts on a spell.

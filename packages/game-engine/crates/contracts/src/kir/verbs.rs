@@ -719,6 +719,31 @@ impl Verb {
         }
     }
 
+    /// CR 608.2c: the one set of permanents a step acts on without moving
+    /// them, which a later step of the same resolution can call "those".
+    pub fn acted_set_mut(&mut self) -> Option<&mut SetExpr> {
+        match self {
+            Self::PutCounters { parts } => match parts.as_mut_slice() {
+                [part] => Some(&mut part.on),
+                _ => None,
+            },
+            Self::Tap { what } | Self::Untap { what } => Some(what),
+            _ => None,
+        }
+    }
+
+    /// [`Self::acted_set_mut`], read.
+    pub fn acted_set(&self) -> Option<&SetExpr> {
+        match self {
+            Self::PutCounters { parts } => match parts.as_slice() {
+                [part] => Some(&part.on),
+                _ => None,
+            },
+            Self::Tap { what } | Self::Untap { what } => Some(what),
+            _ => None,
+        }
+    }
+
     /// A signed P/T change or a keyword grant, alone, for a duration its
     /// [`ContinuousKind`] admits (CR 611.2a-c, 613.1f, 613.4c, 514.2).
     pub fn temporary_modification(&self) -> Option<(&SetExpr, &Change)> {

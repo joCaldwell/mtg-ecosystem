@@ -154,6 +154,10 @@ impl SeatPolicy for Scripted {
                     value: max.clone().map_or(x.clone(), |max| x.min(max)),
                 })
             }
+            // "Draw up to N": as many as offered.
+            (Reason::OptionalResolution { .. }, Shape::Number { max: Some(max), .. }) => {
+                Ok(Answer::Number { value: max.clone() })
+            }
             (_, Shape::Number { min, .. }) => Ok(Answer::Number { value: min.clone() }),
             (_, Shape::Order { items, min, .. }) => Ok(Answer::Order {
                 order: items.iter().take(*min as usize).copied().collect(),

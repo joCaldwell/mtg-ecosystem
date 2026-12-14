@@ -106,8 +106,8 @@ export function TableBarBack({ label, href, onClick, name, art }: {
 }
 
 /** A hairline between groups of the bar. */
-export function TableBarRule({ className }: { className?: string | undefined }) {
-  return <span className={`${styles.rule} ${className ?? ''}`} />;
+export function TableBarRule() {
+  return <span className={styles.rule} />;
 }
 
 /** Quiet text in the bar, its bold parts bright, such as `Turn <b>4</b>`. */
