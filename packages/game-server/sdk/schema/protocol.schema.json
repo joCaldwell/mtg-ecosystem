@@ -5366,6 +5366,13 @@
         "minimum": 2,
         "type": "integer"
       },
+      "reason": {
+        "description": "CR 508.1d: why an attack draft that breaks only requirements falls short.",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
       "revision": {
         "$ref": "#/definitions/DecimalU64Counter"
       },
@@ -38639,6 +38646,13 @@
                 "type": "null"
               }
             ]
+          },
+          "requirement": {
+            "description": "CR 508.1d: the attack requirements on this slot's creature.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -59246,6 +59260,13 @@
               {
                 "type": "null"
               }
+            ]
+          },
+          "requirement": {
+            "description": "CR 508.1d: the attack requirements on this slot's creature.",
+            "type": [
+              "string",
+              "null"
             ]
           }
         },
