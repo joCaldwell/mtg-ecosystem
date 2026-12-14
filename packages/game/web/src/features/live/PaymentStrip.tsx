@@ -14,6 +14,8 @@ interface CostProps {
   base?: View['objects'][number]['characteristics'] | undefined;
   printed?: string | null | undefined;
   tax?: bigint;
+  /** Symbols reserved for convoke or improvise taps: paid, not a reduction. */
+  taps?: number;
 }
 
 const due = (p: PaymentProgress) => BigInt(p.remaining.generic);
@@ -34,7 +36,7 @@ function genericPip(amount: bigint, offset: bigint, committed: Preview, projecte
 
 /** Printed symbols explain the announced total. Tax is already in the
  * host's generic amount, so split it out exactly once. */
-export function PaymentCost({ shape, paid, committed, projected, spell, base, printed, tax = 0n }: CostProps) {
+export function PaymentCost({ shape, paid, committed, projected, spell, base, printed, tax = 0n, taps = 0 }: CostProps) {
   const total = BigInt(shape.cost.generic);
   const taxDue = tax < total ? tax : total;
   const generic = total - taxDue;
@@ -44,7 +46,7 @@ export function PaymentCost({ shape, paid, committed, projected, spell, base, pr
   const hasChosenCosts = !!spell?.selected_additional_costs?.length;
   const before = base && !hasChosenCosts && !spell?.flashback
     ? BigInt(base.mana_cost.generic) + BigInt(base.mana_cost.colored.length) + hybrid + BigInt(base.mana_cost_x ?? 0) * BigInt(spell?.x ?? 0) : null;
-  const reduction = before === null ? 0n : before + tax - total - BigInt(shape.cost.colored.length);
+  const reduction = before === null ? 0n : before + tax - total - BigInt(shape.cost.colored.length) - BigInt(taps);
   const symbols = printed?.match(/[^{}]+(?=})/g) ?? (base ? [
     ...Array.from({ length: base.mana_cost_x ?? 0 }, () => 'X'),
     ...(base.mana_cost.generic === '0' ? [] : [base.mana_cost.generic]),
@@ -53,7 +55,7 @@ export function PaymentCost({ shape, paid, committed, projected, spell, base, pr
   ] : []);
   const showPrinted = symbols.length > 0 && (choices.length > 0 || !!base?.mana_cost_x || reduction > 0n || !!spell?.flashback || hasChosenCosts);
   const remaining = paid && [due(paid) > 0n && `${due(paid)} generic`, ...paid.remaining.colored, paid.funding && costText(paid.funding)].filter(Boolean).join(', ');
-  const description = [showPrinted && symbols.map(s => `{${s}}`).join(''), costText(shape.cost), tax > 0n && `includes ${tax} tax`,
+  const description = [showPrinted && symbols.map(s => `{${s}}`).join(''), costText(shape.cost), tax > 0n && `includes ${tax} tax`, taps > 0 && `${taps} tapped`,
     life && `${life} life`, !paid ? 'checking' : paid.covered ? !committed?.covered ? 'covered by advice' : 'covered' : `${remaining} remaining`].filter(Boolean).join(', ');
   return <span className={styles.cost} role="img" aria-label={description}>
     {showPrinted && <>{symbols.map((symbol, i) => <PlayCostPip key={i} symbol={symbol} />)}
@@ -88,7 +90,7 @@ export function PaymentStrip({ name, prompt, cancelLabel, plan, pool, pay, auto,
     {proceed && <TableAction disabled={busy || proceed.disabled} onClick={proceed.onSelect}>{proceed.label}</TableAction>}
     {alert && <span role="alert">{alert}</span>}
     {retry && <TableAction tone="quiet" disabled={busy} onClick={retry} title="Payment check failed">Retry</TableAction>}
-    {pay && <TableAction tone="go" disabled={busy} onClick={pay} aria-label={label} title={label}
+    {pay && <TableAction tone="go" className={effects ? styles.long : undefined} disabled={busy} onClick={pay} aria-label={label} title={label}
       keys={['Space']}><span>{label}</span></TableAction>}
     {auto && <TableAction disabled={busy} onClick={auto}>Auto</TableAction>}
     {undo && <TableAction disabled={busy} onClick={undo} aria-keyshortcuts="Control+Z Meta+Z">Undo</TableAction>}
