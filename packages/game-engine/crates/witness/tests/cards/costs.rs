@@ -487,30 +487,13 @@ fn delve_convoke_and_improvise_payments() {
             let ans = strat.choose_with_game(&view, &g).unwrap();
             g.reply(&d, ans);
             g.req();
-            assert_eq!(
-                g.state
-                    .rules
-                    .objects
-                    .values()
-                    .filter(|o| o.zone == Zone::Exile)
-                    .count(),
-                6
-            );
-            assert_eq!(
-                g.state.rules.stack.last().unwrap().total_cost.generic,
-                7.into()
-            );
+            check(&g, "exile=6; cost=7+U");
             assert_restorable(&g);
             break;
         }
-        if matches!(
-            d.reason,
-            Reason::ChosenObjectCost {
-                action: CostChoiceAction::Exile {
-                    from: mtg_contracts::CostCardZone::Graveyard
-                }
-            }
-        ) {
+        let from = mtg_contracts::CostCardZone::Graveyard;
+        let action = CostChoiceAction::Exile { from };
+        if d.reason == (Reason::ChosenObjectCost { action }) {
             assert_eq!(d.candidates.len(), 6);
             saw = true;
         }
@@ -530,6 +513,34 @@ fn delve_convoke_and_improvise_payments() {
     let unfunded = short.observe_seat(0).decision.unwrap();
     assert_eq!(unfunded.mana_hint, Some(ManaHint::Insufficient));
     assert!(unfunded.cancel);
+
+    use super::payment_advice::{DRUDGE_SKELETONS, GLORIOUS_ANTHEM};
+    let keep = record!("79638767-fbc7-451a-b29f-d93f2ac6f102");
+    let refuge = record!("07462467-e4a3-409e-bcef-9cc92ca4c299");
+    // Mana-only offers stay. A chosen discard needs a fundable assignment.
+    let discard = "Pegasus Refuge; 0H Island";
+    for (card, source, land, short) in [
+        (DRUDGE_SKELETONS, "Drudge Skeletons", "Forest", Some(true)),
+        (DRUDGE_SKELETONS, "Drudge Skeletons", "Swamp", Some(false)),
+        (keep, "Kher Keep", "Mountain", Some(true)),
+        (keep, "Kher Keep", "Mountain*2", Some(false)),
+        (refuge, discard, "Forest", None),
+        (refuge, discard, "Forest*2", Some(false)),
+    ] {
+        let board = format!("any; empty; 0B {source}; 0B {land}; 1B Glorious Anthem");
+        let mut g = setup(&[card, GLORIOUS_ANTHEM], &board);
+        g.req();
+        let d = g.observe_seat(0).decision.unwrap();
+        let object = g.handle_for(PlayerId(0), g.obj(0)).unwrap();
+        let ability = ActivatedAbilityIdentity::Printed { index: 0 };
+        let action = Action::ActivateAbility { object, ability };
+        let index = d.index(&Candidate::Action { action });
+        assert_eq!(index.is_some(), short.is_some(), "{board}");
+        let candidates = index.into_iter().collect();
+        let hint = ManaHint::ShortCasts { candidates };
+        let expected = short.unwrap_or(false).then_some(hint);
+        assert_eq!(d.mana_hint, expected, "{board}");
+    }
 
     // CR 601.2g–h, 702.51a: the Insect and both other creatures are
     // reserved, so the Drum cannot tap one. Emmara triggers only at payment.

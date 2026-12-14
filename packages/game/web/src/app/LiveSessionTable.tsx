@@ -159,7 +159,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   const outcome = snapshot.read?.outcome;
   // An ended game says who won in the bar; a stale connection line or seat
   // still "deciding" would only mislead.
-  const over = outcome ? outcome.outcome === 'draw' ? 'Draw' : outcome.player === snapshot.binding?.viewer ? 'You win' : `Seat ${outcome.player + 1} wins`
+  const over = outcome ? outcome.outcome === 'draw' ? 'Draw' : outcome.player === (snapshot.binding?.viewer ?? view?.viewer) ? 'You win' : `Seat ${outcome.player + 1} wins`
     : stopped ?? null;
   // Before a table shows: still on the way to one, or stopped.
   const waiting = waitingMessage(snapshot);
