@@ -1,9 +1,5 @@
-//! Resolution-created delayed & reflexive triggers: Liberate delayed return to owner, Casey Jones
-//! your-next-upkeep, Sparktongue Dragon reflexive mana payment, Ruthless Lawbringer sacrifice
-//! replaced by disturb exile, Savai Thundermane two-step reflexive body, Ziatora's body
-//! and Surtland Flinger reading the sacrificed creature, Terastodon and Rampage of the Clans
-//! reading destruction results, and The Locust God's delayed return of its card.
-//! CR 110.2a, 117.3b, 118.12, 400.7e, 400.7j, 513.2, 603.3b/d, 603.7, 603.12, 701.21a.
+//! Resolution-created delayed and reflexive triggers.
+//! CR 110.2a, 117.3b, 118.12, 400.7, 400.7e, 400.7j, 513.2, 603.3b/d, 603.7, 603.12, 608.2f, 701.21a.
 use super::*;
 use mtg_witness::{check, exec, record, setup};
 
@@ -24,6 +20,8 @@ const PEACE: &str = record!("087f9ad7-e74f-40e2-8102-1ed2925d0418");
 const RELIC: &str = record!("2bda1fb1-528c-4e66-89f1-bb1a85e9181e");
 const LOCUST_GOD: &str = record!("e025a714-02da-4b0c-8021-cf3e8dc9b19e");
 const CREMATE: &str = record!("c6a2e410-b182-48d1-aeb2-bc8de27e9cd2");
+const EERIE_INTERLUDE: &str = record!("0634091a-a74c-4cea-b6d1-7324a725554a");
+const AVACYN: &str = record!("4af61d45-7114-4eb4-a905-9e03caf87454");
 
 pub(super) fn deliveries(g: &Game) -> usize {
     g.trace()
@@ -42,8 +40,7 @@ pub(super) fn deliveries(g: &Game) -> usize {
 
 #[test]
 fn delayed_and_reflexive_resolution_triggers() {
-    // Liberate targets only controlled creature (excludes opponent's Bears and own Sol Ring),
-    // exiles it, and returns it at end step under its owner's (seat 1) control.
+    // Liberate targets only controlled creature (excludes opponent's Bears and own Sol Ring).
     let mut g = setup(
         &[LIBERATE],
         "0H Liberate; 1>0B Grizzly Bears; 1B Grizzly Bears; 0B Sol Ring; 0B Plains*2; libs Island*6",
@@ -62,10 +59,6 @@ fn delayed_and_reflexive_resolution_triggers() {
             ..
         }]
     ));
-    drive(&mut g, &[], triggered);
-    check(&g, "step=End");
-    exec(&mut g, "settle");
-    check(&g, "zone 1=B; ctrl 1=1");
     // CR 707.2, 707.10a: a copied Liberate's return names Liberate after the copy ceased.
     let mut g = setup(
         &[LIBERATE, GALVANIC],
@@ -238,6 +231,56 @@ fn delayed_and_reflexive_resolution_triggers() {
         let mut g = setup(&[LOCUST_GOD, CREMATE], board);
         exec(&mut g, "play 1 t=0 pay=2..=4; settle");
         check(&g, "zone 0=G0");
+        exec(&mut g, &format!("{script}to End; settle"));
+        check(&g, zone);
+    }
+
+    // Eerie Interlude returns every exiled member in one event, each under
+    // its owner (CR 608.2f, 110.2a).
+    let mut g = setup(
+        &[EERIE_INTERLUDE],
+        "1>0B Grizzly Bears; 0H Eerie Interlude; 0B Grizzly Bears; 0B Plains*3; libs Island*6",
+    );
+    exec(&mut g, "cast 1; t 0,2; pay 3..=5; settle; chk zone 0=E");
+    g.actual_journal = Some(Box::default());
+    exec(&mut g, "to End; settle");
+    check(&g, "zone 0=B; ctrl 0=1; zone 2=B; ctrl 2=0");
+    let j = g.actual_journal.as_ref().unwrap();
+    let entered: Vec<_> = j
+        .actuals
+        .iter()
+        .filter(|a| a.facet(FacetKind::Entered).is_some())
+        .collect();
+    assert!(entered.len() == 2 && entered[0].id.occurrence.batch == entered[1].id.occurrence.batch);
+
+    // A returned Clone's copy choice goes to its owner (CR 101.4, 707.5).
+    let mut g = setup(
+        &[
+            EERIE_INTERLUDE,
+            super::super::permanent_copies::CLONE,
+            super::super::payment_advice::GLORIOUS_ANTHEM,
+        ],
+        "any; 1>0B Clone; 0B Glorious Anthem; 0H Eerie Interlude; 0B Grizzly Bears; 0B Plains*3; 1B Colossal Dreadmaw; libs Island*6",
+    );
+    exec(
+        &mut g,
+        "cast 2; t 0,3; pay 4..=6; settle; to End; to_choice",
+    );
+    assert_eq!(g.req().player, PlayerId(1));
+    exec(&mut g, "pickc 7; settle");
+    check(&g, "zone 0=B; ctrl 0=1; pt 0=6/6; zone 3=B; ctrl 3=0");
+
+    // Avacyn returns the died card under you; once exiled from the
+    // graveyard it is a new object and stays (CR 400.7).
+    let board = "0B Avacyn, Angel of Horror; 1>0B Grizzly Bears; 0H Murder; 0B Swamp*3; \
+                 1H Cremate; 1B Swamp; libs Island*6";
+    for (script, zone) in [
+        ("", "zone 1=B; ctrl 1=0"),
+        ("pass; play 6 t=1 pay=7; settle; ", "zone 1=E"),
+    ] {
+        let mut g = setup(&[AVACYN, CREMATE], board);
+        exec(&mut g, "play 2 t=1 pay=3..=5; settle");
+        check(&g, "zone 1=G1");
         exec(&mut g, &format!("{script}to End; settle"));
         check(&g, zone);
     }

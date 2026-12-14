@@ -115,7 +115,8 @@ export function PlayBadgeView({ badge, onAdjust, focusable = false, hover = fals
   className?: string | undefined;
 }) {
   const adjust = badge.adjustable && onAdjust;
-  return <span className={`${styles.badge} ${className ?? ''}`} data-tone={badge.tone ?? 'neutral'} data-adjustable={adjust ? '' : undefined}
+  return <span className={`${styles.badge} ${className ?? ''}`} data-tone={badge.tone ?? 'neutral'} data-seat={badge.seat}
+    style={badge.seat !== undefined ? { '--game-seat': `var(--game-seat-${badge.seat})` } as CSSProperties : undefined} data-adjustable={adjust ? '' : undefined}
     data-persistent={focusable || undefined} data-hover={(hover && !focusable) || undefined} data-zero={(badge.value !== undefined && amountIsZero(badge.value)) || undefined}>
     {adjust && <button type="button" className={styles.step} aria-label={`Remove one: ${badge.label}`} tabIndex={focusable ? 0 : -1}
       onClick={(e) => { e.stopPropagation(); onAdjust(-1); }}><PlayIcon name="minus" /></button>}

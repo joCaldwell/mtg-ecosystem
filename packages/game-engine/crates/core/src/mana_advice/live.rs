@@ -264,7 +264,7 @@ fn mana_only_cast(
     // The quote already includes announced X and the mana component.
     if let Some(modal) = &definition.modal_spell {
         let mask = entry.mode_mask?;
-        let terms = modal.selected_cost_terms(mask, entry.spell_copy).ok()?;
+        let terms = modal.selected_cost_terms(mask, entry.copy).ok()?;
         work.charge(1 + terms.len())?;
         if terms
             .iter()

@@ -210,6 +210,7 @@ test('changes say each layer, or null when one cannot be said exactly', () => {
   assert.equal(c({ change: 'set_power_toughness' }), null);
   assert.equal(c({ change: 'add_keywords', keywords: ['protection_from_everything'] }), 'gains protection from everything');
   assert.equal(c({ change: 'add_keywords', keywords: ['flying', 'first strike', 'protection_from_red'] }), 'gains flying, first strike and protection from red');
+  assert.equal(c({ change: 'add_keywords', keywords: ['flying', 'protection_from_white', 'protection_from_blue'] }), 'gains flying and protection from white and from blue');
   assert.equal(c({ change: 'add_keywords', keywords: [] }), null);
   assert.equal(c({ change: 'remove_all_abilities', except_own_grants: false }), 'loses all abilities');
   const grant: Change = { change: 'add_keywords', keywords: ['flying'] }, strip: Change = { change: 'remove_all_abilities', except_own_grants: true };
