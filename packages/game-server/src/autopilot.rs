@@ -576,8 +576,8 @@ fn priority(
     stop_or_idle(StopWhy::Stop)
 }
 
-/// Only passing, mana abilities, or casts core's hint says the seat can't
-/// pay for (`ManaHint::ShortCasts`, read as sent) are offered.
+/// Only passing, mana abilities, or casts and activations marked short
+/// by core (`ManaHint::ShortCasts`, read as sent) are offered.
 fn only_pass_offered(decision: &Decision<Viewer>) -> bool {
     let short = match &decision.mana_hint {
         Some(ManaHint::ShortCasts { candidates }) => candidates.as_slice(),
