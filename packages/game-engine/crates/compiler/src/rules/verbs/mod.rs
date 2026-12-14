@@ -78,7 +78,8 @@ pub(crate) struct StepCx<'a> {
     pub context: Context,
     pub source_block: u32,
     /// CR 107.3, 608.2h: the sentence's bound X ("where X is ..."), offered
-    /// only to a step that reads X. Its lowerer must consume it.
+    /// only to a step that reads X. Its lowerer must consume it, and every
+    /// announced-X site must take `x.is_none()` (one flag covers the step).
     pub x: Option<kir::Amount>,
     /// The lowerer read [`Self::x`] for every X the step prints.
     pub x_consumed: bool,
