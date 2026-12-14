@@ -238,9 +238,31 @@ fn predefined_tokens_mana_template_blood_privacy_replacements_and_food() {
         &[COOKBOOK],
         "any; 0B The Underworld Cookbook; 0H Grizzly Bears; 0B Island*2; libs Island*6",
     );
-    exec(&mut g, "act 0");
-    finish_discard(&mut g, 1);
+    let events = g.capture_table_events(|g| {
+        exec(g, "act 0");
+        finish_discard(g, 1);
+    });
     check(&g, "zone 1=G0");
+    // CR 701.9a, 400.2: a discard paid as a cost publishes its move; only the
+    // owner, who saw the card in hand, gets the hand handle.
+    let discards = events.map(|seat| {
+        seat.into_iter()
+            .filter_map(|e| match e {
+                VisibleTableEvent::Moved {
+                    from: Zone::Hand { .. },
+                    to: Zone::Graveyard { .. },
+                    previous,
+                    successor,
+                    ..
+                } => Some((previous.is_some(), successor.is_some())),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    });
+    assert!(
+        discards[0] == [(true, true)] && discards[1] == [(false, true)],
+        "{discards:?}"
+    );
     exec(&mut g, "settle");
     let [food]: [ObjectId; 1] = g.tokens(0, Some("Food Token")).try_into().unwrap();
     assert_tok(&g, food, PredefinedToken::Food);

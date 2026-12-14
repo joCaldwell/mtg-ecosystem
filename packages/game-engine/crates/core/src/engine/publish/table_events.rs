@@ -95,21 +95,6 @@ impl TableEvents {
                 return;
             }
         }
-        if !matches!(
-            cause,
-            BatchCause::Instruction { .. }
-                | BatchCause::InstructionDraw { .. }
-                // CR 504.1: the draw step's turn-based draw.
-                | BatchCause::DrawStep { .. }
-                | BatchCause::SpellCompletion { .. }
-                | BatchCause::CommanderReturn
-                | BatchCause::StateBased
-                | BatchCause::DeathtouchCheck
-                | BatchCause::LinkedReturn
-                | BatchCause::Departure { .. }
-        ) {
-            return;
-        }
         let spell = |object| {
             before
                 .state
