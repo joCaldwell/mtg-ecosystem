@@ -26,6 +26,9 @@ mod procedure;
 use super::capacities::REPEAT_LIMIT;
 use evaluated::{StepDecisions, StepProgress, StepResults};
 
+/// One announced pick of an APNAP choice: the player it is for and the object.
+type Pick = (PlayerId, ObjectId);
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Binding {
@@ -670,9 +673,7 @@ impl Task {
     }
     /// CR 101.4, 101.4b, 608.2d: an open APNAP choice among public objects:
     /// the chooser, the player it is made for, and the announced picks.
-    pub(in crate::engine) fn public_choice(
-        &self,
-    ) -> Option<(PlayerId, PlayerId, &[(PlayerId, ObjectId)])> {
+    pub(in crate::engine) fn public_choice(&self) -> Option<(PlayerId, PlayerId, &[Pick])> {
         match &self.stage {
             Stage::Step(StepProgress::Collect {
                 remaining,

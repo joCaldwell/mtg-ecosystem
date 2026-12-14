@@ -1,4 +1,4 @@
-import type { Observation, SeatResume, VisiblePaidObject } from '@multiverse/game-server-sdk';
+import type { Observation, SeatResume, VisiblePaidObject, VisibleTableEvent } from '@multiverse/game-server-sdk';
 import { blockingBadge, commanderDamageBadge, commanderTaxMark, counterBadge, damageBadge, EXILED_FACE_DOWN, facePair, foretoldMark, handBadge, playerKeywordBadge, RING_BEARER, temptationsBadge, withPlayerAttachments } from '@multiverse/game-ui/badges';
 import type { PlayBadge, PlayCard, PlayEffect, PlayFace, PlayLane, PlayPile, PlaySeat, PlayStackInfo, PlayStackTarget, PlayTableModel, PlayZone } from '@multiverse/game-ui';
 import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
@@ -314,6 +314,8 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
       zones: [{ ...command(`command:${seatHandle(player.player)}`, player.player), seat: seatHandle(player.player) }],
       tone: tones.get(player.player)!, active: view.active === player.player, ...(i < 5 ? { hint: String(i + 1) } : {}),
       attackers: view.combat.filter((attack) => attack.defender === player.player).length,
+      // Cards in another player's hand the view shows, such as one revealed while its ability is on the stack.
+      ...(player.player !== view.viewer && inZone('hand', player.player).length ? { revealed: inZone('hand', player.player).map(card) } : {}),
       ...out(player),
     };
   });
@@ -453,6 +455,17 @@ export const keywordText = (keywords: readonly string[]) => keywords.length ? wo
 const TYPE_ORDER = ['kindred', 'enchantment', 'artifact', 'land', 'creature', 'planeswalker', 'instant', 'sorcery'];
 const cardTypes = (c: NonNullable<VisibleObject['characteristics']>) =>
   [c.kind, ...(c.additional_types ?? [])].sort((a, b) => TYPE_ORDER.indexOf(a) - TYPE_ORDER.indexOf(b));
+type Counter = Extract<VisibleTableEvent, { kind: 'counters_changed' }>['counter'];
+/** A counter kind as the table names it: "+1/+1", "-1/-1", "flying", "oil". */
+export function counterName(counter: Counter): string {
+  switch (counter.counter) {
+    case 'plus_one_plus_one': return '+1/+1';
+    case 'minus_one_minus_one': return '-1/-1';
+    case 'keyword': return counter.keyword.replaceAll('_', ' ');
+    case 'named': return counter.name;
+    default: return counter.counter;
+  }
+}
 export const COLOR_WORDS: Record<string, string> = { W: 'White', U: 'Blue', B: 'Black', R: 'Red', G: 'Green', C: 'Colorless' };
 const RESTRICTION_WORDS: Record<string, string> = {
   cant_attack: "Can't attack", cant_block: "Can't block", cant_be_blocked: "Can't be blocked", cant_attack_or_block: "Can't attack or block",
@@ -686,6 +699,7 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
   const payments = entry.hybrid_colors?.map((choice) => choice === 'pay_two_life' ? '2 life'
     : choice === 'pay_two_generic' ? '2 generic mana' : COLOR_WORDS[choice]);
   const targetNames = (info.targets ?? []).map((t) => t.share ? `${t.label} (${t.share})` : t.label);
+  const grantor = entry.permission_oracle_id ? printed.cards.get(entry.permission_oracle_id)?.faces.map((f) => f.name).join(' // ') : null;
   // Modes, X and costs, as the stack section shows them.
   const lines = [
     entry.spell_copy ? 'Copy' : null,
@@ -696,7 +710,7 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
     paidLine('Sacrificed', entry.paid_costs?.sacrificed),
     ...costs,
     payments?.length ? `Payment choices: ${payments.join(', ')}` : null,
-    entry.flashback ? 'Cast for its flashback cost' : null,
+    grantor ? (entry.flashback ? `Flashback (${grantor})` : `Cast with permission from ${grantor}`) : entry.flashback ? 'Cast for its flashback cost' : null,
     entry.cant_be_countered ? "Can't be countered" : null,
   ].filter((line): line is string => line !== null);
   const facts = [

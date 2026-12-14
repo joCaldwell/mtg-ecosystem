@@ -271,7 +271,7 @@ export interface PlaySeat {
   /** The seat's colour, 0–5 (0 is the player the viewer plays first): its attackers carry it. */
   readonly tone?: number;
   /** Set once the player has left the game: the seat shrinks to a pill
-   * showing `short` (such as "Opp 3, out T9"); `label` is its spoken
+   * showing `short` (such as "Opp 3, out"); `label` is its spoken
    * name. The pill opens the seat's final totals. */
   readonly out?: { readonly label: string; readonly short: string } | null;
   /** This player takes the current turn. */
@@ -281,6 +281,9 @@ export interface PlaySeat {
   readonly acting?: boolean;
   /** The player's unspent mana: the chip shows it while there is any. */
   readonly pool?: PlayManaPool;
+  /** Cards in this player's hand the viewer sees, such as one revealed
+   * while its ability is on the stack: marked on the chip's hand count. */
+  readonly revealed?: readonly PlayCard[];
 }
 
 export interface PlayTableModel {

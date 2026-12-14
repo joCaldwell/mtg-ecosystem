@@ -4,7 +4,7 @@
 .dot { inline-size: 4px; block-size: 4px; border-radius: 50%; background: var(--game-seat-0); }
 /* The primary hugs its words from the track's edge, its keys and ▾ right
    after them; the room beside the track is the slot's, so the track never
-   moves. A name too long for the room ends in an ellipsis. */
+   moves. A name too long for the room wraps (TableBarPrimary). */
 .act { contain: inline-size; display: flex; flex: 1 1 0; align-items: center; min-inline-size: 15rem; }
 .primary { display: flex; align-items: center; max-inline-size: 100%; }
 .primary > * { min-inline-size: 0; }

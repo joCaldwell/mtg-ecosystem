@@ -10,6 +10,7 @@ const FLOOD_OF_RECOLLECTION: &str = record!("02393093-e970-40a0-848b-9cd758450cb
 const GORGING_VULTURE: &str = record!("67330f45-d08c-4fe2-8ae3-8d18939c512a");
 const HYMN: &str = record!("992d9a72-d34d-47d7-96fb-37f0efb515ef");
 const SMALLPOX: &str = record!("7bd22c98-0782-447f-a5fa-4281585a3eab");
+const TALON_GATES: &str = record!("8c45bf9d-a017-43bf-9e32-67810a8a217b");
 const TREASURED_FIND: &str = record!("e99d6c5c-b029-4cd1-bd7a-6f8ea91eb4a7");
 const PONDER: &str = record!("02090581-61aa-4348-ad57-451be8ee91c2");
 
@@ -45,11 +46,12 @@ fn card_movement_eternal_witness_self_exile_and_ponder_scenarios() {
             "zone 0=E; zone 9=H0",
         ),
         (
-            "flood of recollection self-exiles",
-            exile_cards,
-            exile_board,
-            "play 6 t=9 pay=7,8 check",
-            "zone 6=E; zone 9=H0",
+            // CR 113.6m: a hand ability puts its own card onto the battlefield.
+            "talon gates puts itself from hand onto the battlefield",
+            &[TALON_GATES],
+            "any; profile=r4-card-movement; seed=29; 0H Talon Gates of Madara; 0B Plains*4; empty",
+            "use 0.0 pay=1..=4 prio; choice; chk reason=Targets",
+            "zone 0=B",
         ),
         (
             "calamitys wake exiles graveyards and self",
@@ -70,15 +72,15 @@ fn card_movement_eternal_witness_self_exile_and_ponder_scenarios() {
     // Careful Study draws before private discard; Ponder orders top 3 unseen before optional shuffle.
     let mut g = setup(
         &[CAREFUL_STUDY],
-        "any; profile=r4-card-movement; seed=29; 0H Careful Study; 0B Island; 0L Forest; 0L Swamp; empty",
+        "any; profile=r4-card-movement; seed=29; 0H Careful Study; 0B Island; 0L Forest; 0L Swamp; 0H Plains; empty",
     );
     exec(
         &mut g,
-        "cast 0; pay 1; choice; chk reason=0:ResolveDiscard; chk offer_objs=2,3; recover",
+        "cast 0; pay 1; choice; chk reason=0:ResolveDiscard; chk offer_objs=4,2,3; recover",
     );
     assert_hidden(&g, 1, Zone::Hand { owner: PlayerId(0) });
     let mut g = restore_snapshot(&g, &g.snapshot().unwrap());
-    exec(&mut g, "pick 0,1; settle; chk zone 2=G0; chk zone 3=G0");
+    exec(&mut g, "pick 1,2; settle; chk zone 2=G0; chk zone 3=G0");
 
     let mut g = setup(
         &[PONDER],
@@ -100,7 +102,7 @@ fn group_discard_smallpox_random_hymn_and_short_library_mill() {
     // Burglar Rat: APNAP discard choices stay private until simultaneous commit; empty hand skipped.
     let mut a = setup(
         &[BURGLAR_RAT],
-        "any; profile=r4-card-movement; seed=29; 0H Burglar Rat; 0B Swamp*2; 1H Forest; 1H Plains; 2H Island; empty",
+        "any; profile=r4-card-movement; seed=29; 0H Burglar Rat; 0B Swamp*2; 1H Forest; 1H Plains; 2H Island; 2H Swamp; empty",
     );
     exec(
         &mut a,
@@ -136,39 +138,23 @@ fn group_discard_smallpox_random_hymn_and_short_library_mill() {
         "any; profile=r4-card-movement; seed=29; empty; 0H Smallpox; 0B Swamp*2; 0H Forest; 0B Grizzly Bears; 0B Island; 1H Forest; 1B Grizzly Bears; 1B Island; 2H Forest; 2B Grizzly Bears; 2B Island; 3H Forest; 3B Grizzly Bears; 3B Island",
     );
     exec(&mut g, "cast 0; pay 1,2");
-    for act in 0..3u32 {
-        for seat in 0..4u8 {
-            let d = g.next_choice();
-            assert_eq!(d.player, PlayerId(seat));
-            match (act, &d.reason) {
-                (0, Reason::ResolveDiscard) => {}
-                (1 | 2, Reason::ForcedSacrifice) => {
-                    check(&g, &format!("choosing 0={seat},{seat},{seat}"))
-                }
-                _ => panic!("unexpected {d:?}"),
-            }
-            for cs in 0..4u32 {
-                let (disc, creat) = (3 + cs * 3, 4 + cs * 3);
-                check(
-                    &g,
-                    &format!(
-                        "zone {disc}={}{cs}; zone {creat}={}",
-                        if act == 0 { 'H' } else { 'G' },
-                        if act < 2 {
-                            "B".into()
-                        } else {
-                            format!("G{cs}")
-                        }
-                    ),
-                );
-            }
-            assert_recoverable_pending(&g);
-            exec(&mut g, &format!("pickc {}", 3 + u32::from(seat) * 3 + act));
-        }
+    // CR 608.2d: each one-card discard and one-creature sacrifice is taken unasked; P0 alone
+    // chooses a land, after both earlier acts committed.
+    let d = g.next_choice();
+    assert_eq!(d.reason, Reason::ForcedSacrifice);
+    assert_eq!(d.player, PlayerId(0));
+    check(&g, "choosing 1=0,0,0");
+    for cs in 0..4u32 {
+        let (disc, creat, land) = (3 + cs * 3, 4 + cs * 3, 5 + cs * 3);
+        check(
+            &g,
+            &format!("zone {disc}=G{cs}; zone {creat}=G{cs}; zone {land}=B"),
+        );
     }
+    assert_recoverable_pending(&g);
     exec(
         &mut g,
-        "settle; chk zone 5=G0; chk zone 8=G1; chk zone 11=G2; chk zone 14=G3",
+        "pickc 5; settle; chk zone 5=G0; chk zone 8=G1; chk zone 11=G2; chk zone 14=G3",
     );
 
     // Hymn to Tourach: deterministic random discard of 2 distinct cards.

@@ -168,6 +168,16 @@ fn move_filters_and_private_library_top_permissions() {
             "zone 1=B; zone 2=B; can_land 3=n; lib_order 0=3; known 0=0/0:1; known 1=0/0:1",
         ),
         (
+            "CR 305.2, 611.3a: play a land from your graveyard; a conditional top permission is read live",
+            &[
+                record!("109cdefd-e8cc-4ac7-b6ba-2cfdef8d780f"),
+                record!("aece819e-3678-48bc-9677-d06ebfa58b4e"),
+            ],
+            "any; 0B Icetill Explorer; 0B Verge Rangers; 0G Forest; 0L Forest*2; 0B Forest; 1B Mountain*2",
+            "chk can_land 3=y; land 2; req; settle",
+            "zone 2=B; zone 3=G0; can_land 3=y; can_land 4=n",
+        ),
+        (
             "CR 401.5: only the changed top stays hidden through payment and restore",
             &[
                 FUTURE_SIGHT,

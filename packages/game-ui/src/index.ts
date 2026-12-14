@@ -15,7 +15,7 @@ export type { PlayCardSize } from './PlayCard.tsx';
 export { PlayIcon } from './PlayIcon.tsx';
 export { PlayManaChooser, PlayManaSplit, type PlayManaChoice } from './PlayManaChooser.tsx';
 export { manaSymbolCode, PlayCostPip, PlayManaChips, PlayManaPoolView, PlayManaSymbol, PlayManaText, poolHeld } from './PlayMana.tsx';
-export { PlayPanel, PlayPanelCard, PlayPanelCount, PlayPanelCounts, PlayPanelFeed, PlayPanelGroup, PlayPanelRow, PlayPanelRun, PlayPanelSeat, PlayPanelSummary, PlayPanelWords, panelNames, seatTone } from './PlayPanel.tsx';
+export { PlayImg, PlayPanel, PlayPanelCard, PlayPanelCount, PlayPanelCounts, PlayPanelFeed, PlayPanelGroup, PlayPanelRow, PlayPanelRun, PlayPanelSeat, PlayPanelSummary, PlayPanelWords, panelNames, seatTone } from './PlayPanel.tsx';
 export type { PlayPanelNames } from './PlayPanel.tsx';
 export { PlayLog } from './PlayLog.tsx';
 export type { PlayLogCard, PlayLogCounts, PlayLogLine, PlayLogPart, PlayLogRun, PlayLogTurn, PlayLogWord } from './PlayLog.tsx';

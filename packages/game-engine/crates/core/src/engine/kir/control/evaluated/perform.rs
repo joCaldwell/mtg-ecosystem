@@ -1742,7 +1742,10 @@ fn collect_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>
         }
         _ => Reason::Sacrifice,
     };
-    Ok((count != 0).then(|| txn.pick_objects(player, reason, options, count)))
+    // CR 608.2d: a player with exactly as many legal objects as the count
+    // has no choice to make; `step_collect` takes them all.
+    Ok((count != 0 && count < options.len())
+        .then(|| txn.pick_objects(player, reason, options, count)))
 }
 fn collection_candidates(
     txn: &RulesTxn,
@@ -1789,8 +1792,11 @@ fn step_collect(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
     let input = txn.rules_mut().pending.take();
     let options = txn.collection_candidates(&task, &operands, player)?;
     if !options.is_empty() {
-        let objects = input.ok_or("missing object choice")?.objects()?;
         let wanted = (count.to_u32().unwrap_or(u32::MAX) as usize).min(options.len());
+        let objects = match input {
+            None if wanted == options.len() => options.clone(),
+            input => input.ok_or("missing object choice")?.objects()?,
+        };
         if objects.len() != wanted
             || objects.iter().any(|o| !options.contains(o))
             || objects.iter().collect::<BTreeSet<_>>().len() != objects.len()

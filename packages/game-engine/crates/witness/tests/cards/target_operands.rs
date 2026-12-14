@@ -106,6 +106,13 @@ fn independent_target_domains() {
     let reclaim = "0H Heritage Reclamation*2; 0G Forest; 0B Forest*4; libs Forest*3";
     mtg_witness::run_cases(&[
         (
+            "a target's mana value must equal the announced X",
+            &[record!("b1f2b26c-91b2-4f3c-9f48-6429ec3fde48")],
+            "empty; 0H Repeal; 0B Island*3; 1B Grizzly Bears; 1B Sol Ring; libs Island*2",
+            "cast 0; x 2; recover; chk offer_objs=4; t 4; pay 1..=3; settle",
+            "zone 4=H1; zone 5=B",
+        ),
+        (
             "declining the only target still draws",
             &[heritage],
             reclaim,
@@ -160,7 +167,7 @@ fn independent_target_domains() {
             "only discard and damage have legal targets",
             &[record!("45f1e957-09f0-4d46-8e32-238f26060a87")],
             "0H Kolaghan's Command; 0B Mountain*2; 0B Swamp; 1H Forest",
-            "cast 0; chk reason=0:Targets; t p1,p2; pay 1..=3; restore; pass 4; pickc 4; settle",
+            "cast 0; chk reason=0:Targets; t p1,p2; pay 1..=3; restore; pass 4; settle",
             "zone 4=G1; life 2=38",
         ),
         (
@@ -279,7 +286,7 @@ fn departed_targets_and_chosen_counts() {
     assert_eq!(
         order(&[BURGEONING, ARCANE_DENIAL], DENIAL_BOARD, &denial),
         [
-            "Counter target spell. Its controller may draw up to two cards at the beginning of the next turn's upkeep.",
+            "Its controller may draw up to two cards at the beginning of the next turn's upkeep.",
             "You draw a card at the beginning of the next turn's upkeep.",
         ]
     );

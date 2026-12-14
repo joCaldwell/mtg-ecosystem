@@ -1,6 +1,7 @@
 //! Permitted descriptions copied from offline compiler labels and the current frame.
 //! Descriptions grant no legality, numeric bound, payment plan or rules permission.
 use super::*;
+use mtg_contracts::ClauseAt;
 mod wording;
 pub use wording::{PickRoute, requirement_reason};
 
@@ -150,17 +151,16 @@ fn trigger_source_label(
                 .instructions
                 .first()?
                 .source_block();
-            return txn
+            let labels = txn
                 .face_definition(
                     txn.resolution_trigger_key(ResolutionTriggerKey { creator, cursor })
                         .ok()?,
                 )
                 .ok()?
                 .source_labels
-                .as_ref()?
-                .blocks
-                .get(block as usize)
-                .map(|line| Cow::Borrowed(line.as_str()));
+                .as_ref()?;
+            return block_line(labels, Some(ClauseAt::Followup { block }), block)
+                .map(Cow::Borrowed);
         }
     };
     let labels = txn.face_definition(key).ok()?.source_labels.as_ref()?;
@@ -296,8 +296,42 @@ fn granted_line(
             definition.grant_steps().get(step as usize)?.0
         }
     };
-    let line = labels.blocks.get(block as usize)?;
+    let line = block_line(labels, Some(grant_clause_at(grant)), block)?;
     Some(format!("Granted by {}: {line}", definition.name))
+}
+/// CR 603.7, 113.10: the text a label shows for `block`: the clause at
+/// `at` the face recorded, else the block's line.
+fn block_line(
+    labels: &mtg_contracts::SourceLabels,
+    at: Option<ClauseAt>,
+    block: u32,
+) -> Option<&str> {
+    at.and_then(|at| labels.clause(at))
+        .or_else(|| labels.blocks.get(block as usize).map(String::as_str))
+}
+/// The clause key of a grant's change on its face.
+fn grant_clause_at(grant: ability_layers::GrantKey) -> ClauseAt {
+    match grant {
+        ability_layers::GrantKey::Static {
+            static_ability,
+            change,
+            ..
+        } => ClauseAt::Static {
+            static_ability,
+            change,
+        },
+        ability_layers::GrantKey::Effect { step, change, .. } => ClauseAt::Step { step, change },
+    }
+}
+/// The clause key of the follow-up or granted ability `entry` is.
+fn entry_clause_at(entry: &StackInstance, block: u32) -> Option<ClauseAt> {
+    match entry.kind {
+        StackKind::Triggered {
+            ability: EffectiveTriggerAbility::Followup { .. },
+            ..
+        } => Some(ClauseAt::Followup { block }),
+        _ => Some(grant_clause_at(entry.kind.granted_origin()?.grant)),
+    }
 }
 /// CR 113.10a: the face a live grant reads: its static grantor's, or the
 /// face whose instruction created the granting effect (CR 611.2c).
@@ -457,7 +491,34 @@ fn permitted_decision_context(
         .map(|c| txn.candidate_label(viewer, c))
         .collect();
     wording::describe(txn, decision, &mut context)?;
+    context.progress = cost_step_progress(txn, &decision.reason);
     Ok(Some(context))
+}
+
+/// CR 601.2h: counts for the pending step of a fixed multi-object cost.
+/// Any failure reads as no progress; a context never fails on it.
+fn cost_step_progress<S: Space>(txn: &RulesTxn, reason: &Reason<S>) -> Option<DecisionProgress> {
+    let (chosen, total) = match (&txn.state.rules.frame, reason) {
+        (Frame::SacrificeCost { cast }, Reason::SacrificeCost) => {
+            let (_, count, _) = txn.invocation_sacrifice(txn.top().ok()?)?;
+            (cast.sacrifices.len(), count)
+        }
+        (Frame::ChosenObjectCost { selected, .. }, Reason::ChosenObjectCost { .. }) => {
+            let entry = txn.top().ok()?;
+            let cost = match txn.invocation_counter_term(entry).ok()? {
+                None => txn.invocation_chosen_cost(entry).ok()??,
+                Some(_) => return None,
+            };
+            cost.minimum_power.is_none().then_some(())?;
+            (selected.len(), cost.locked_count().ok()?)
+        }
+        (Frame::ManaAbility { activation }, _) => activation.tap_progress()?,
+        _ => return None,
+    };
+    (total > 1).then_some(DecisionProgress {
+        chosen: u32::try_from(chosen).ok()?,
+        total,
+    })
 }
 
 fn identified_candidate_object(txn: &RulesTxn, viewer: PlayerId, id: ObjectId) -> Option<&Object> {
@@ -801,15 +862,30 @@ fn additional_cost_label(txn: &RulesTxn, viewer: PlayerId, id: &str) -> Option<C
 
 /// CR 601.2b, f: label a visible priority cast by the route it will take.
 /// A target-dependent reduction makes the pre-target quote a ceiling.
+struct ZoneCastOffer {
+    keyword: Option<&'static str>,
+    mana: Option<ManaCost>,
+    terms: Vec<String>,
+    permission_oracle_id: Option<String>,
+}
+
 fn zone_cast_offer(
     txn: &RulesTxn,
     viewer: PlayerId,
     action: &Action<Viewer>,
-) -> Option<(Option<&'static str>, Option<ManaCost>)> {
-    let (card, face) = match action {
-        Action::Cast { card } => (card, CardFace::Front),
-        Action::CastBackFace { card } => (card, CardFace::Back),
-        Action::CastGranted { card, face, .. } => (card, *face),
+) -> Option<ZoneCastOffer> {
+    use casting::GrantChoice;
+    let (card, face, grant) = match action {
+        Action::Cast { card } => (card, CardFace::Front, GrantChoice::Printed),
+        Action::CastBackFace { card } => (card, CardFace::Back, GrantChoice::Printed),
+        Action::CastGranted { card, face, source } => (
+            card,
+            *face,
+            match source {
+                Some(handle) => GrantChoice::Limited(txn.resolve_handle(viewer, handle).ok()?),
+                None => GrantChoice::Unlimited,
+            },
+        ),
         _ => return None,
     };
     let id = txn.resolve_handle(viewer, card).ok()?;
@@ -817,24 +893,21 @@ fn zone_cast_offer(
     if matches!(object.zone, Zone::Hand { .. } | Zone::Command { .. }) {
         return None;
     }
-    let (name, quote) = if let Action::CastGranted { source, .. } = action {
-        (
-            None,
-            txn.quote_granted_cast_cost(viewer, card, face, source.as_ref()),
-        )
-    } else {
-        let (route, quote) = txn.cast_route_quote(viewer, card, face, None).ok()?;
-        (wording::cast_route(route), quote)
-    };
+    let offer = casting::cast_offer_route(txn, viewer, id.card, face, grant, None).ok()?;
     // No selected X or hybrid payments are available at priority. The
     // ordinary quote may still return a total with these parts left out.
-    let mana = quote.ok().filter(|cost| {
+    let mana = offer.quote.ok().filter(|cost| {
         txn.proposal_definition(ObjectId { face, ..id }, false)
             .is_ok_and(|d| !d.cost_announces_x() && d.characteristics.hybrid_mana.is_empty())
             && txn.cast_cost_reduced_by_targets(viewer, card, face) == Ok(false)
             && !mana_symbols(cost).is_empty()
     });
-    Some((name, mana))
+    Some(ZoneCastOffer {
+        keyword: wording::cast_route(offer.route),
+        mana,
+        terms: wording::term_words(offer.terms).unwrap_or_default(),
+        permission_oracle_id: casting::permission_oracle_id(txn, offer.permission.as_ref(), None),
+    })
 }
 
 fn candidate_label(
@@ -850,6 +923,8 @@ fn candidate_label(
     let mut source = None;
     let mut hit = None;
     let mut mana = None;
+    let mut terms = Vec::new();
+    let mut permission_oracle_id = None;
     let mut text = match candidate {
         Candidate::CostTerm { order } => txn
             .payment_order_label(order)
@@ -1165,18 +1240,22 @@ fn candidate_label(
     };
     if let Candidate::Action { action } = candidate
         && matches!(txn.state.rules.frame, Frame::Priority)
-        && let Some((keyword, quote)) = zone_cast_offer(txn, viewer, action)
+        && let Some(offer) = zone_cast_offer(txn, viewer, action)
     {
-        if let Some(word) = keyword {
+        if let Some(word) = offer.keyword {
             text = word.into();
         }
-        mana = quote;
+        mana = offer.mana;
+        terms = offer.terms;
+        permission_oracle_id = offer.permission_oracle_id;
     }
     CandidateLabel {
         text,
         source,
         hit,
         mana,
+        terms,
+        permission_oracle_id,
         ..CandidateLabel::default()
     }
 }
@@ -1213,10 +1292,12 @@ fn provenance(
             })
         } else {
             labels
-                .and_then(|labels| labels.blocks.get(source_block as usize))
+                .and_then(|labels| {
+                    block_line(labels, entry_clause_at(entry, source_block), source_block)
+                })
                 .map(|text| DecisionInstruction {
                     source_block,
-                    text: text.clone(),
+                    text: text.to_owned(),
                 })
         };
         return Some(DecisionContext {
@@ -1301,6 +1382,9 @@ fn provenance(
         // CR 116.2b: a special action uses no stack, so no spell on it is
         // its source.
         (Frame::SpecialAction { .. }, _) => return None,
+        // CR 601.2h, 602.2b: a choice made while paying a chosen-object cost
+        // belongs to the spell or ability being cast or activated.
+        (Frame::ChosenObjectCost { cast, .. }, _) => txn.entry(cast.stack_id).ok()?,
         (
             _,
             Reason::AdditionalCosts
@@ -1337,13 +1421,12 @@ fn provenance(
         _ => None,
     };
     context.instruction = block.and_then(|source_block| {
-        labels
-            .blocks
-            .get(source_block as usize)
-            .map(|text| DecisionInstruction {
+        block_line(labels, entry_clause_at(entry, source_block), source_block).map(|text| {
+            DecisionInstruction {
                 source_block,
-                text: text.clone(),
-            })
+                text: text.to_owned(),
+            }
+        })
     });
     Some(context)
 }
@@ -1364,7 +1447,7 @@ fn effect_decision_context(
     viewer: PlayerId,
     effect: &EffectKey,
 ) -> Option<DecisionContext> {
-    let (object, key, source_block) = match effect {
+    let (object, key, source_block, grant) = match effect {
         // SourceLabels maps indexed static abilities but has no block
         // mapping for intrinsic keywords. The candidate names its source.
         EffectKey::IntrinsicProtectionFromEverything { .. }
@@ -1378,13 +1461,17 @@ fn effect_decision_context(
                 effect.origin.source,
                 effect.origin.face_key(),
                 effect.origin.source_block,
+                effect
+                    .origin
+                    .granted
+                    .map(|granted| grant_clause_at(granted.grant)),
             )
         }
     };
     // CR 113.7a: label the effect from the face whose program created it.
     let definition = txn.face_definition(key).ok()?;
     let labels = definition.source_labels.as_ref()?;
-    let text = labels.blocks.get(source_block as usize)?.clone();
+    let text = block_line(labels, grant, source_block)?.to_owned();
     Some(DecisionContext {
         source: Some(DecisionSource {
             kind: DecisionSourceKind::Effect,

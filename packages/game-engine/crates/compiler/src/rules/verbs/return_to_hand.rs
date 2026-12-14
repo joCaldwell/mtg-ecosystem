@@ -38,7 +38,7 @@ pub(super) fn lower(
         if to != "your" {
             return Err(step("return-to-hand", "from"));
         }
-        return super::move_zone::own_graveyard_card(
+        return super::move_zone::own_zone_card(
             cx,
             what,
             from,

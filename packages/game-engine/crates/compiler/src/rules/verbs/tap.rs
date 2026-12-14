@@ -26,7 +26,7 @@ pub(super) fn tap(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Instruct
     if let Some(what) = card_result::acted_selection(cx, what)? {
         return Ok(cx.act(Verb::Tap { what }));
     }
-    if let Some(count) = bind_optional_target_group(cx.program, cx.slots, what)? {
+    if let Some(count) = cx.bind_optional_target_group(what)? {
         return Ok(cx.act(Verb::Tap {
             what: SetExpr::Targets {
                 slots: (0..count).collect(),
@@ -68,7 +68,7 @@ pub(super) fn untap(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Instru
     if let Some(what) = card_result::acted_selection(cx, what)? {
         return Ok(cx.act(Verb::Untap { what }));
     }
-    if let Some(count) = bind_optional_target_group(cx.program, cx.slots, what)? {
+    if let Some(count) = cx.bind_optional_target_group(what)? {
         return Ok(cx.act(Verb::Untap {
             what: SetExpr::Targets {
                 slots: (0..count).collect(),

@@ -160,7 +160,7 @@ export type GameDiagnosticEvent =
         | "cleanup_started" | "cleanup_succeeded" | "cleanup_failed" | "child_exit" | "child_exit_during_stop" | "child_error" | "status_timing";
       attempt?: 1 | 2 | 3 | 4;
       /** Optional closed private-file observations; absence retains older sinks. */
-      file_scope?: "bootstrap_guard" | "bootstrap_seat" | "status";
+      file_scope?: "bootstrap_guard" | "bootstrap_seat" | "operator" | "status";
       file_step?: "guard" | "lstat" | "metadata" | "read";
       file_check?: "identity" | "lifecycle" | "owner" | "links" | "type" | "mode" | "size";
       file_links?: "zero" | "one" | "multiple" | "invalid";

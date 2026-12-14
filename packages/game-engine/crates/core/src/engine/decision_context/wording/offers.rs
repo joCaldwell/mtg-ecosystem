@@ -2,7 +2,7 @@
 use super::*;
 use mtg_contracts::{
     CostCardZone, CostTerm, OptionalCostDeclaration,
-    kir::{ChoiceBy, EntryChoiceSpec, PlayCost, PlayerExpr, Ref, SelectionZone},
+    kir::{ChoiceBy, EntryChoiceSpec, PlayCost, PlayerExpr, Ref, SelectionZone, ZoneExpr},
 };
 use replacement::ReplacementChoice;
 
@@ -87,6 +87,23 @@ fn moves_chosen(what: &SetExpr, var: u32) -> bool {
     }
 }
 
+/// The choice's domain holds only permanents on the battlefield.
+fn from_battlefield(node: Option<&Node>) -> bool {
+    matches!(
+        node,
+        Some(Node::Choose {
+            domain: ChoiceDomain::Objects {
+                set: SetExpr::Matching {
+                    zone: ZoneExpr::Battlefield,
+                    ..
+                },
+                ..
+            },
+            ..
+        })
+    )
+}
+
 type Selection = (&'static str, &'static str, &'static str);
 pub(super) fn selection(node: Option<&Node>, inspected: bool, max: u32) -> Selection {
     use Destination::*;
@@ -140,6 +157,17 @@ pub(super) fn selection(node: Option<&Node>, inspected: bool, max: u32) -> Selec
             },
             "Take",
             "Take none",
+        ),
+        // A permanent is returned to its owner's hand; cards from other
+        // zones are put there.
+        Some(OwnerHand) if from_battlefield(node) => (
+            if max == 1 {
+                "Return a permanent to hand"
+            } else {
+                "Return permanents to hand"
+            },
+            "Return",
+            "Return none",
         ),
         Some(OwnerHand) => (
             if max == 1 {
@@ -376,35 +404,41 @@ pub(in crate::engine::decision_context) fn cost_name(
             }
         }
         _ => {
-            let mut words = String::new();
-            for term in &cost.terms {
-                let mut part = match term {
-                    CostTerm::Mana { .. } => continue,
-                    CostTerm::PayLife { amount } => format!("Pay {amount} life"),
-                    CostTerm::PlaceCounters {
-                        counter: CounterKind::MinusOneMinusOne,
-                        amount,
-                        ..
-                    } => format!("Blight {amount}"),
-                    CostTerm::PlaceCounters {
-                        counter, amount, ..
-                    } => format!("Place {amount} {} counters", counter_name(counter)),
-                    CostTerm::Object {
-                        cost: ObjectCost::Chosen(chosen),
-                    } => object_cost_name(chosen),
-                    // Activation-only terms cannot occur in an admitted spell declaration.
-                    _ => return None,
-                };
-                if !words.is_empty() {
-                    words.push_str(", ");
-                    part.get_mut(..1)?.make_ascii_lowercase();
-                }
-                words.push_str(&part);
+            let mut words = term_words(&cost.terms)?;
+            let (_, rest) = words.split_first_mut()?;
+            for word in rest {
+                word.get_mut(..1)?.make_ascii_lowercase();
             }
-            return Some(words);
+            return Some(words.join(", "));
         }
     };
     Some(name.into())
+}
+
+/// CR 601.2f: nonmana terms in payment text order, each usable as a separate label.
+pub(in crate::engine::decision_context) fn term_words(terms: &[CostTerm]) -> Option<Vec<String>> {
+    use mtg_contracts::ObjectCost;
+    let mut words = Vec::new();
+    for term in terms {
+        words.push(match term {
+            CostTerm::Mana { .. } => continue,
+            CostTerm::PayLife { amount } => format!("Pay {amount} life"),
+            CostTerm::PlaceCounters {
+                counter: CounterKind::MinusOneMinusOne,
+                amount,
+                ..
+            } => format!("Blight {amount}"),
+            CostTerm::PlaceCounters {
+                counter, amount, ..
+            } => format!("Place {amount} {} counters", counter_name(counter)),
+            CostTerm::Object {
+                cost: ObjectCost::Chosen(chosen),
+            } => object_cost_name(chosen),
+            // Never show a partial cost for an unsupported activation term.
+            _ => return None,
+        });
+    }
+    Some(words)
 }
 
 fn article(item: &str) -> &'static str {

@@ -29,8 +29,7 @@ impl RulesTxn {
         invocation_sacrifice(self, entry)
     }
 
-    /// Present each unordered payment exactly once. An offered object must
-    /// leave enough higher identities to finish the selected prefix.
+    /// CR 601.2h: each step offers every eligible permanent not yet chosen.
     #[inline]
     fn next_sacrifices(
         &self,
@@ -135,7 +134,7 @@ fn next_sacrifices(
     let (filter, count, another_than) = txn
         .invocation_sacrifice(stack)
         .ok_or("missing sacrifice cost")?;
-    let mut eligible = txn.sacrifice_cost_candidates(stack.controller, &filter, another_than);
+    let eligible = txn.sacrifice_cost_candidates(stack.controller, &filter, another_than);
     // Never allocate from a declared count. Only the actual permanents
     // bound selection work, including on narrower hosts.
     let Ok(count) = usize::try_from(count) else {
@@ -148,12 +147,7 @@ fn next_sacrifices(
     {
         return Ok(vec![]);
     }
-    if let Some(last) = prefix.last() {
-        eligible.retain(|id| id > last);
-    }
-    let needed_after = count - prefix.len() - 1;
-    eligible.truncate(eligible.len().saturating_sub(needed_after));
-    Ok(eligible)
+    Ok(chosen_cost::remaining_choices(eligible, prefix))
 }
 fn check_sacrifice_payment(
     txn: &RulesTxn,
@@ -191,7 +185,8 @@ fn sacrifice_step(txn: &mut RulesTxn, frame: Frame) -> Result<(), String> {
     match frame {
         Frame::SacrificeCost { mut cast } => {
             let stack = txn.top()?.clone();
-            if txn.next_sacrifices(&stack, &cast.sacrifices)?.is_empty() {
+            let offered = txn.next_sacrifices(&stack, &cast.sacrifices)?;
+            if offered.is_empty() {
                 let undo = cast.undo_mana;
                 return txn.reverse_cast(cast, "sacrifice no longer payable", undo);
             }
@@ -200,9 +195,11 @@ fn sacrifice_step(txn: &mut RulesTxn, frame: Frame) -> Result<(), String> {
                 .pending
                 .take()
                 .ok_or("missing sacrifice cost input")?;
-
             let object = input.object()?;
-            cast.sacrifices.push(object);
+            if !offered.contains(&object) {
+                return Err("sacrifice was not offered".into());
+            }
+            chosen_cost::insert_chosen(&mut cast.sacrifices, object)?;
             let (_, count, _) = txn.invocation_sacrifice(&stack).ok_or("missing cost")?;
             if u32::try_from(cast.sacrifices.len()) != Ok(count) {
                 txn.rules_mut().frame = Frame::SacrificeCost { cast };
