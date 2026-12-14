@@ -265,6 +265,7 @@ fn face_account(source: &SourceFace, face: &ParseResult) -> Result<Proof<FaceAcc
             permanent,
             aura(&source.type_line),
             x_cost,
+            true,
             &linked,
             &earlier,
             cost_object.as_ref(),
@@ -567,6 +568,37 @@ fn restates_types(sentence: &str) -> bool {
         .or_else(|| body.strip_prefix("It's still an "))
         .or_else(|| body.strip_prefix("They're still ")?.strip_suffix('s'));
     card_type.is_some_and(|word| !word.is_empty() && word.bytes().all(|b| b.is_ascii_lowercase()))
+}
+
+/// "Round up/down each time.": sentence `i` has a half amount and every
+/// half amount in it rounds that way.
+fn rounds_each_time(ability: &ast::Ability, i: usize, sentence: &str) -> bool {
+    let round = match sentence {
+        "Round up each time." => "up",
+        "Round down each time." => "down",
+        _ => return false,
+    };
+    let within = format!("/effects/{i}/");
+    let mut halves = BTreeSet::new();
+    let mut rounds = BTreeMap::new();
+    ability.visit_scalars(|path, value, place| {
+        let Some((parent, key)) = path.rsplit_once('/') else {
+            return;
+        };
+        if !matches!(place, ast::ScalarPlace::Member) || !path.starts_with(&within) {
+            return;
+        }
+        match key {
+            "amount" if value == "half" => {
+                halves.insert(parent.to_owned());
+            }
+            "round" => {
+                rounds.insert(parent.to_owned(), value);
+            }
+            _ => {}
+        }
+    });
+    !halves.is_empty() && halves.iter().all(|half| rounds.get(half) == Some(&round))
 }
 
 /// "It has flying.", "They have "…"", "Its power is …": the restated
@@ -2130,6 +2162,7 @@ fn refs(
     permanent: bool,
     aura: bool,
     x_cost: bool,
+    printed: bool,
     linked: &[Choice],
     earlier: &[SpellMention<'_>],
     cost_object: Option<&CostObject>,
@@ -2169,7 +2202,10 @@ fn refs(
     // CR 107.3m: an entering permanent's replacement effect or
     // enters-the-battlefield trigger that refers to X uses the X of the spell
     // that became it.
-    // CR 107.3i: the spell's own cast trigger shares its announced X.
+    // CR 107.3a, 107.3e: a cast trigger reads the X announced for the cast
+    // spell, its own or one whose printed mana cost contains {X}; CR 608.2h
+    // freezes it if the spell has left the stack. CR 107.3j: an ability
+    // granted to another object announces no X of its own.
     let self_event = matches!(
         object_evidence::reference(paths, "/trigger/what"),
         Some(object_evidence::Reference::Source)
@@ -2190,9 +2226,14 @@ fn refs(
                 .is_some_and(|cost| cost.parse::<usize>().is_ok())
         }),
         "static" => permanent && x_cost && static_effect.is_some_and(enters_replacement),
-        "triggered" if self_event && x_cost => match trigger {
-            Some(ast::Trigger::Enters(_)) => permanent,
-            Some(ast::Trigger::Cast(_)) => !permanent,
+        "triggered" => match trigger {
+            Some(ast::Trigger::Enters(_)) => self_event && x_cost && permanent,
+            Some(ast::Trigger::Cast(cast)) => {
+                (self_event && x_cost)
+                    || (printed
+                        && matches!(&*cast.what, ast::TriggerCastWhat::ObjectFilter(filter)
+                            if filter.mana_cost_contains.as_deref() == Some(&["X".to_owned()][..])))
+            }
             _ => false,
         },
         _ => false,
@@ -2610,7 +2651,18 @@ impl<'a> Walker<'a> {
             })
             .collect();
         let inner = AbilityPaths::new(typed);
-        let rows = refs(&inner, &tree, &starts, true, false, false, &[], &[], None)?;
+        let rows = refs(
+            &inner,
+            &tree,
+            &starts,
+            true,
+            false,
+            false,
+            false,
+            &[],
+            &[],
+            None,
+        )?;
         // CR 201.5a: inside the quotation the card's name is the object that
         // grants the ability, and "this <noun>" the object that has it
         // (CR 113.7). A pronoun for the source is bound to those mentions,
@@ -4874,6 +4926,13 @@ fn spans(
                     // CR 205.1b: "It's still a land" restates that the
                     // sentence before it adds types to the object's own.
                     last.1 = b;
+                } else if let Some(last) = kept
+                    .last_mut()
+                    .filter(|_| rounds_each_time(ability, kept_len - 1, sentence))
+                {
+                    // CR 107.1a: "Round down each time." prints the rounding
+                    // every half amount of the sentence before it carries.
+                    last.1 = b;
                 } else if let Some((i, j)) = kept_len
                     .checked_sub(1)
                     .filter(|_| restates_token(sentence))
@@ -5411,6 +5470,7 @@ mod tests {
             perm,
             false,
             false,
+            true,
             &[],
             &[],
             None,
@@ -5506,6 +5566,7 @@ mod tests {
                 true,
                 false,
                 false,
+                true,
                 &[],
                 &[],
                 None,

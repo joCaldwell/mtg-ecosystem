@@ -155,6 +155,7 @@ pub use damage_life::TargetEntity;
 
 pub use triggers::EffectiveTriggerAbility;
 mod resolution_triggers;
+use resolution_triggers::ResolutionTriggerKey;
 pub mod triggers;
 pub use triggers::{
     CastOccurrence, CastOccurrenceId, PaidResolutionCost, TriggerEventWitness, TriggerId,
