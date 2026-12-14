@@ -291,6 +291,12 @@ pub enum CostChoiceAction {
         counter: mtg_contracts::kir::CounterKind,
         amount: Quantity,
     },
+    /// CR 118.3, 601.2h: no kind means one counter of any kind present.
+    RemoveCounters {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        counter: Option<mtg_contracts::kir::CounterKind>,
+        amount: Quantity,
+    },
 }
 
 impl From<mtg_contracts::ChosenCostAction> for CostChoiceAction {
@@ -368,6 +374,15 @@ pub enum Reason<S: Space> {
     ForcedSacrifice {
         previous: Vec<(PlayerId, S::Object)>,
     },
+    /// CR 101.4, 101.4b: choose for `member`, one of the players a choice is
+    /// made for in APNAP order: the permanent of type `slot`, or the objects
+    /// a counted choice takes. `previous` are the choices already made, each
+    /// with the player it was made for.
+    ChooseForEach {
+        member: PlayerId,
+        slot: Option<mtg_contracts::kir::CardTypeName>,
+        previous: Vec<(PlayerId, S::Object)>,
+    },
     AnnounceX,
     /// CR 601.2d, 603.3d: divide an amount among the announced targets,
     /// at least one to each.
@@ -423,7 +438,7 @@ pub enum Reason<S: Space> {
     ResolveEntityChoice,
     /// CR 608.2d: name a value of `kind` (CR 205.3m creature type, CR 205.2a
     /// card type) or choose one of an instruction's options while applying
-    /// it.
+    /// it. CR 601.2h also lets a payer choose which kind of counter to remove.
     ChooseValue {
         kind: mtg_contracts::kir::ValueKind,
     },
@@ -496,6 +511,7 @@ impl<S: Space> Reason<S> {
             Self::OpeningHandAction => 47,
             Self::UntapStep { .. } => 48,
             Self::Divide => 49,
+            Self::ChooseForEach { .. } => 50,
         }
     }
 }

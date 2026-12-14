@@ -932,6 +932,7 @@ fn entry_choice(effects: &[ast::Sentence]) -> Option<kir::EntryChoiceSpec> {
                 duration: None,
                 per_permanent_type: None,
                 secret: None,
+                r#for: None,
             } = value.as_ref()
             else {
                 return None;

@@ -138,6 +138,8 @@ export function PlayStack({ zone, order, action, dots, onPoint, id }: {
       {action}
     </header>
     {order && order.cards.length > 0 && <OrderList order={order} />}
+    {/* Held open after it empties, it says so rather than standing blank. */}
+    {count === 0 && <p className={styles.empty}>Stack empty</p>}
     {top && <div className={styles.top} style={seatStyle(top.onStack?.tone)} data-banner={art ? '' : undefined}>
       <span className={styles.edge} aria-hidden="true" />
       <span className={styles.topCard}>

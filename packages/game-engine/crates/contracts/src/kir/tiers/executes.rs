@@ -1201,7 +1201,12 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
                 || a.restriction.is_some()
                 || a.keyword.is_some())
     {
-        return cell("cost", "activation_terms");
+        return cell(
+            "cost",
+            a.cost
+                .competing_counter_cost()
+                .unwrap_or("activation_terms"),
+        );
     }
     if a.cost.chosen_counter_removal().is_some()
         && (a.cost.has_source_object_cost(ChosenCostAction::Sacrifice)

@@ -1477,6 +1477,7 @@ impl ModeCost {
             [CostTerm::PayLife { .. }] => refuse("pay_life"),
             [CostTerm::RemovePlayerCounters { .. }] => refuse("remove_player_counters"),
             [CostTerm::RemoveSourceCounters { .. }] => refuse("remove_source_counters"),
+            [CostTerm::RemoveChosenCounters { .. }] => refuse("remove_chosen_counters"),
             [CostTerm::Loyalty { .. }] => refuse("loyalty"),
             _ => refuse("multiple"),
         }

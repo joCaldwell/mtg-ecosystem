@@ -3702,6 +3702,93 @@ impl<'a, 'e> Walk<'a, 'e> {
                 self.bound.pop();
                 result
             }
+            // CR 101.4, 101.4b: one public choice of battlefield objects
+            // for each player, in APNAP order, bound together for a body
+            // performed once. A member's choice reads that member as
+            // `member`; the body never does.
+            Node::Choose {
+                var,
+                chooser:
+                    ChoiceBy::Each {
+                        member,
+                        players,
+                        decider,
+                    },
+                domain,
+                body,
+            } => {
+                self.control_player(players, false)?;
+                if let Some(decider) = decider {
+                    self.control_player(decider, true)?;
+                }
+                if !self.scan && decider.as_ref().is_some_and(|decider| !decider.is_you()) {
+                    return unaudited("one chooser for each player needs its controller");
+                }
+                self.bind(*member, RefKind::Player)?;
+                let set = match domain {
+                    ChoiceDomain::Objects {
+                        set,
+                        minimum,
+                        maximum,
+                    } => {
+                        let result = self
+                            .nonnegative_control_amount(minimum)
+                            .and_then(|()| self.nonnegative_control_amount(maximum));
+                        if let Err(error) = result {
+                            self.bound.pop();
+                            return Err(error);
+                        }
+                        set
+                    }
+                    // CR 110.4: each listed type once, each a permanent type.
+                    ChoiceDomain::PerType { set, types } => {
+                        if types.is_empty()
+                            || types.iter().collect::<BTreeSet<_>>().len() != types.len()
+                            || types.iter().any(|t| !CardTypeName::PERMANENT.contains(t))
+                        {
+                            self.bound.pop();
+                            return kind("a per-type choice needs distinct permanent types");
+                        }
+                        set
+                    }
+                    _ => {
+                        self.bound.pop();
+                        return unaudited("choice for each player domain");
+                    }
+                };
+                let result = match set {
+                    SetExpr::Matching {
+                        zone: ZoneExpr::Battlefield,
+                        filter,
+                    } if filter.0.iter().any(|atom| matches!(atom, Atom::ControlledBy { player: PlayerExpr::Is { who: Ref::BoundVar { id } } } if id == member)) => {
+                        // CR 608.2d: each member's choice is among the
+                        // permanents that member controls, read as it is made.
+                        self.set(set).and_then(|()| {
+                            if self.scan {
+                                Ok(())
+                            } else {
+                                self.resolving_board_filter(filter, false, &self.bound)
+                            }
+                        })
+                    }
+                    _ => Err(KirError::Unaudited("a choice for each player is among that player's permanents".into())),
+                };
+                self.bound.pop();
+                result?;
+                if !self.scan {
+                    self.out
+                        .capabilities
+                        .insert(Capability::ResolutionObjectChoiceV1);
+                }
+                self.bind(*var, RefKind::Pool)?;
+                let result = self.nested(body, true);
+                self.bound.pop();
+                result
+            }
+            Node::Choose {
+                domain: ChoiceDomain::PerType { .. },
+                ..
+            } => kind("a per-type choice is made for each player"),
             Node::Choose {
                 chooser: ChoiceBy::Vote { .. },
                 ..
@@ -4989,6 +5076,10 @@ impl<'a, 'e> Walk<'a, 'e> {
                 | Atom::NotToken
                 | Atom::Keyword { .. }
                 | Atom::NotKeyword { .. } => {}
+                // CR 101.4: the player a choice for each player binds.
+                Atom::ControlledBy {
+                    player: PlayerExpr::Is { who: Ref::BoundVar { id } },
+                } if bound_player(bound, *id) => {}
                 Atom::ControlledBy { player } => {
                     if !player.is_you() && !player.is_opponents_of_you() {
                         return unaudited("set controller");
@@ -5273,6 +5364,9 @@ pub fn node_capabilities(node: &Node) -> BTreeSet<Capability> {
                 (ChoiceBy::Decision { .. }, ChoiceDomain::Objects { set, .. })
                     if !matches!(set, SetExpr::Revealed { .. }) =>
                 {
+                    out.insert(Capability::ResolutionObjectChoiceV1);
+                }
+                (ChoiceBy::Each { .. }, _) => {
                     out.insert(Capability::ResolutionObjectChoiceV1);
                 }
                 (

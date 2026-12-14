@@ -850,6 +850,7 @@ export function fitLane(cards: readonly PlayCard[], split?: PlayStackSplit): Fit
     tucked: Math.max(0, ...groups.map(({ card }) => attachmentTree(card).length)),
     attached: groups.reduce((sum, { card }) => sum + attachmentTree(card).length, 0),
     stacked: groups.filter(({ ids }) => ids.length > 1).length,
+    split: groups.filter((group) => tappedParts(group)).length,
   };
 }
 
