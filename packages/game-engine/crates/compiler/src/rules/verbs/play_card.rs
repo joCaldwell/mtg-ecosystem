@@ -14,7 +14,6 @@ pub(super) fn lower(
     cx: &mut StepCx<'_>,
     effect: &ast::EffectPlayCard,
 ) -> Result<Instruction, Failure> {
-    uncounted(cx)?;
     let ast::EffectPlayCard {
         optional,
         decided_by,
@@ -153,7 +152,7 @@ pub(super) fn lower(
                 depth: None,
                 owner: zone.owner.clone(),
             }));
-            let slot = bind_graveyard_target(cx.program, cx.slots, &printed, true)?;
+            let slot = bind_graveyard_target(cx.program, cx.slots, &printed, true, cx.x.is_none())?;
             (
                 SetExpr::One {
                     object: Ref::Target { slot },
@@ -383,11 +382,8 @@ pub(super) fn lower_move_exile(
     effect: &ast::EffectCreateReplacement,
 ) -> Result<Instruction, Failure> {
     let subject = move_exile(effect).map_err(|code| step("create-replacement", code))?;
-    if !matches!(subject, MoveExile::CastSpell) {
-        uncounted(cx)?;
-        if cx.context != Context::Spell {
-            return Err(step("create-replacement", "move_context"));
-        }
+    if !matches!(subject, MoveExile::CastSpell) && cx.context != Context::Spell {
+        return Err(step("create-replacement", "move_context"));
     }
     let mut producer = None;
     let filter = match subject {

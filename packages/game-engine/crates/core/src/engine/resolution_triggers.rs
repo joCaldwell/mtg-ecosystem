@@ -1,7 +1,7 @@
 //! Triggered abilities owned by a resolving invocation.
 //!
 //! Step watchers consume committed step-beginning occurrences.
-//! Turn watches observe the death of a captured announced permanent.
+//! Turn watches observe a captured permanent dying or the next matching cast.
 //! Reflexive watchers fire on the invocation's actual payment or move. A permanent
 //! spell's paid alternative cost can register a step watcher against the
 //! battlefield incarnation produced by resolution. An opening-hand reveal
@@ -15,6 +15,74 @@ use history_query::{ExilingInstruction, HistoryFact, HistoryId};
 use mtg_contracts::kir::{
     self, DelayedEvent, EventObjectRole, EventPattern, Node, PlayerExpr, TokenPart, TokenSpec,
 };
+
+/// CR 603.7a: one trigger a resolution created: its creating invocation and
+/// the creator instruction's cursor, which one resolution may reach several
+/// times. The cursor is stored once, on the row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct ResolutionTriggerKey {
+    pub(crate) creator: StackId,
+    pub(crate) cursor: u32,
+}
+
+/// Each creator's rows, in cursor order.
+pub(super) type ResolutionTriggerRows = BTreeMap<StackId, Vec<ResolutionTrigger>>;
+
+fn row_of(rows: &ResolutionTriggerRows, key: ResolutionTriggerKey) -> Option<&ResolutionTrigger> {
+    rows.get(&key.creator)?
+        .iter()
+        .find(|row| row.cursor == key.cursor)
+}
+
+fn row_mut(
+    rows: &mut ResolutionTriggerRows,
+    key: ResolutionTriggerKey,
+) -> Option<&mut ResolutionTrigger> {
+    rows.get_mut(&key.creator)?
+        .iter_mut()
+        .find(|row| row.cursor == key.cursor)
+}
+
+fn keyed_rows(
+    rows: &ResolutionTriggerRows,
+) -> impl Iterator<Item = (ResolutionTriggerKey, &ResolutionTrigger)> {
+    rows.iter().flat_map(|(&creator, rows)| {
+        rows.iter().map(move |row| {
+            (
+                ResolutionTriggerKey {
+                    creator,
+                    cursor: row.cursor,
+                },
+                row,
+            )
+        })
+    })
+}
+
+fn insert_row(txn: &mut RulesTxn, creator: StackId, row: ResolutionTrigger) -> Result<(), String> {
+    let rows = txn
+        .rules_mut()
+        .resolution_triggers
+        .entry(creator)
+        .or_default();
+    match rows.binary_search_by_key(&row.cursor, |row| row.cursor) {
+        Ok(_) => Err("duplicate resolution trigger creator".into()),
+        Err(at) => {
+            rows.insert(at, row);
+            Ok(())
+        }
+    }
+}
+
+impl EffectiveTriggerAbility {
+    /// The resolution-created trigger this ability is, if any.
+    pub(super) fn followup(self) -> Option<ResolutionTriggerKey> {
+        match self {
+            Self::Followup { creator, cursor } => Some(ResolutionTriggerKey { creator, cursor }),
+            _ => None,
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
@@ -66,6 +134,9 @@ enum Capture {
     Watched { watched: ObjectId },
     /// CR 603.7c: the original battlefield incarnation in the creator's event.
     EventObject { event_object: ObjectId },
+    /// CR 603.7c, 608.2h: a legal stack target's facts as its creator's frame
+    /// recorded them at registration; the body reads only its controller.
+    Departed { facts: Box<removal::TargetFacts> },
 }
 
 impl Capture {
@@ -76,6 +147,7 @@ impl Capture {
             Self::Exiled { exiled } => exiled.as_slice(),
             Self::Watched { watched } => std::slice::from_ref(watched),
             Self::EventObject { event_object } => std::slice::from_ref(event_object),
+            Self::Departed { .. } => &[],
         }
     }
 }
@@ -196,6 +268,12 @@ impl CreatorProgram {
                 grant: emblem,
                 index,
             }),
+            // CR 603.7e: a granted trigger's delayed trigger is the granted
+            // ability's, read from its grant as an activated one is.
+            StackKind::Triggered {
+                ability: EffectiveTriggerAbility::Granted { grant, key },
+                ..
+            } => Ok(Self::Granted { grant, key }),
             StackKind::Triggered { .. } => Err("a resolution trigger cannot create another".into()),
         }
     }
@@ -222,8 +300,11 @@ impl CreatorProgram {
                 definition.activated.get(index as usize).map(|a| &a.program)
             }
             Self::Granted { grant, .. } => ability_layers::granted_activated(definition, grant)
-                .ok()
-                .map(|a| &a.program),
+                .map(|a| &a.program)
+                .or_else(|_| {
+                    ability_layers::granted_triggered(definition, grant).map(|a| &a.program)
+                })
+                .ok(),
             Self::Triggered { index } => {
                 definition.triggered.get(index as usize).map(|a| &a.program)
             }
@@ -254,10 +335,9 @@ impl ResolutionTrigger {
         }
     }
 
-    /// CR 603.7c: a "this turn" watch ends with its registering turn.
+    /// CR 603.7b–c: a "this turn" watch ends with its registering turn.
     fn watch_expired(&self, txn: &RulesTxn, turn: u64) -> bool {
         self.turn < turn
-            && matches!(self.capture, Some(Capture::Watched { .. }))
             && matches!(txn.resolution_trigger_node(self), Ok(Node::Delayed { event, .. }) if event.this_turn)
     }
 
@@ -378,6 +458,24 @@ impl ResolutionTrigger {
 }
 
 impl RulesTxn {
+    /// CR 603.7: the delayed triggers resolutions created that still wait,
+    /// in row order: not retired or firing, a live controller, and not past
+    /// a "this turn" watch. Reflexive rows never wait.
+    #[inline]
+    pub(crate) fn pending_delayed_triggers(&self) -> Vec<ResolutionTriggerKey> {
+        pending_delayed_triggers(self)
+    }
+
+    /// CR 603.7d-e: a waiting delayed trigger's controller, its card source
+    /// (none for an emblem's), its event and the turn that created it.
+    #[inline]
+    pub(crate) fn delayed_trigger_row(
+        &self,
+        key: ResolutionTriggerKey,
+    ) -> Result<(PlayerId, Option<ObjectId>, &DelayedEvent, u64), String> {
+        delayed_trigger_row(self, key)
+    }
+
     #[inline]
     fn resolution_trigger_root<'a>(
         &'a self,
@@ -407,23 +505,48 @@ impl RulesTxn {
     #[inline]
     pub(super) fn resolution_trigger_key(
         &self,
-        creator: StackId,
+        key: ResolutionTriggerKey,
     ) -> Result<copiable_identity::ValuesKey, String> {
-        resolution_trigger_key(self, creator)
+        resolution_trigger_key(self, key)
     }
 
     /// CR 701.27g: the creating source's transform count at creation.
     #[inline]
-    pub(super) fn resolution_trigger_transforms(&self, creator: StackId) -> Result<u32, String> {
-        resolution_trigger_transforms(self, creator)
+    pub(super) fn resolution_trigger_transforms(
+        &self,
+        key: ResolutionTriggerKey,
+    ) -> Result<u32, String> {
+        resolution_trigger_transforms(self, key)
     }
 
     #[inline]
     pub(super) fn resolution_trigger_program(
         &self,
-        creator: StackId,
+        key: ResolutionTriggerKey,
     ) -> Result<&SpellProgram, String> {
-        resolution_trigger_program(self, creator)
+        resolution_trigger_program(self, key)
+    }
+
+    /// The row of a resolution-created trigger.
+    #[inline]
+    pub(super) fn resolution_trigger_row(
+        &self,
+        key: ResolutionTriggerKey,
+    ) -> Option<&ResolutionTrigger> {
+        resolution_trigger_row(self, key)
+    }
+
+    /// CR 603.7c, 608.2h: the controller a departed captured target had.
+    #[inline]
+    pub(super) fn captured_controller(&self, frame: &Resolving) -> Result<PlayerId, String> {
+        captured_controller(self, frame)
+    }
+
+    /// CR 603.7c, 608.2h: departed captures registered by `frame`'s
+    /// resolution match the facts it still holds.
+    #[inline]
+    pub(super) fn validate_departed_captures(&self, frame: &Resolving) -> Result<(), String> {
+        validate_departed_captures(self, frame)
     }
 
     #[inline]
@@ -431,7 +554,7 @@ impl RulesTxn {
         &mut self,
         frame: &Resolving,
         capture: Option<Capture>,
-    ) -> Result<(), String> {
+    ) -> Result<ResolutionTriggerKey, String> {
         register_resolution_trigger(self, frame, capture)
     }
 
@@ -535,7 +658,7 @@ impl RulesTxn {
     pub(super) fn collect_delayed_triggers(
         &mut self,
         before: &RulesTxn,
-        event: &OccurrenceId,
+        event: &TriggerOccurrenceId,
         witness: &TriggerEventWitness,
     ) -> Result<(), String> {
         collect_delayed_triggers(self, before, event, witness)
@@ -544,12 +667,12 @@ impl RulesTxn {
     #[inline]
     fn fire_resolution_trigger(
         &mut self,
-        creator: StackId,
+        key: ResolutionTriggerKey,
         occurrence: TriggerOccurrenceId,
         witness: TriggerEventWitness,
         binding: triggers::EventBinding,
     ) -> Result<(), String> {
-        fire_resolution_trigger(self, creator, occurrence, witness, binding)
+        fire_resolution_trigger(self, key, occurrence, witness, binding)
     }
 
     #[inline]
@@ -576,6 +699,42 @@ impl RulesTxn {
     }
 }
 
+fn pending_delayed_triggers(txn: &RulesTxn) -> Vec<ResolutionTriggerKey> {
+    let turn = txn.state.rules.turn.number;
+    keyed_rows(&txn.state.rules.resolution_triggers)
+        .filter(|(_, row)| {
+            !row.retired
+                && row.firing.is_none()
+                && txn.is_live(row.controller)
+                && !row.watch_expired(txn, turn)
+                && matches!(txn.resolution_trigger_node(row), Ok(Node::Delayed { .. }))
+        })
+        .map(|(key, _)| key)
+        .collect()
+}
+fn delayed_trigger_row(
+    txn: &RulesTxn,
+    key: ResolutionTriggerKey,
+) -> Result<(PlayerId, Option<ObjectId>, &DelayedEvent, u64), String> {
+    let row = row_of(&txn.state.rules.resolution_triggers, key).ok_or("missing delayed trigger")?;
+    let Node::Delayed { event, .. } = txn.resolution_trigger_node(row)? else {
+        return Err("expected a delayed trigger".into());
+    };
+    Ok((row.controller, row.source(), event, row.turn))
+}
+
+#[inline]
+fn resolution_trigger_row(txn: &RulesTxn, key: ResolutionTriggerKey) -> Option<&ResolutionTrigger> {
+    row_of(&txn.state.rules.resolution_triggers, key)
+}
+#[inline]
+fn captured_controller(txn: &RulesTxn, frame: &Resolving) -> Result<PlayerId, String> {
+    match capture_for(txn, frame)? {
+        Capture::Departed { facts } => Ok(facts.controller()),
+        _ => Err("captured controller without departed facts".into()),
+    }
+}
+
 fn resolution_trigger_root<'a>(
     txn: &'a RulesTxn,
     row: &'a ResolutionTrigger,
@@ -594,13 +753,12 @@ fn resolution_trigger_root<'a>(
         .creator_program
         .program(definition)
         .ok_or("missing resolution trigger creator program")?;
-    let [Instruction::Kernel { node, .. }] = program
+    // CR 603.7a: the admitted creators end the program; the tier fence
+    // proves which trailing instructions they are.
+    let Instruction::Kernel { node, .. } = program
         .instructions
-        .get(row.cursor as usize..)
-        .ok_or("invalid resolution trigger creator cursor")?
-    else {
-        return Err("resolution trigger creator must finish its program".into());
-    };
+        .get(row.cursor as usize)
+        .ok_or("invalid resolution trigger creator cursor")?;
     Ok(node)
 }
 /// The creator program's instruction at `index`, whose result a capture holds.
@@ -640,31 +798,25 @@ fn resolution_trigger_node<'a>(
 }
 fn resolution_trigger_key(
     txn: &RulesTxn,
-    creator: StackId,
+    key: ResolutionTriggerKey,
 ) -> Result<copiable_identity::ValuesKey, String> {
     Ok(txn
-        .state
-        .rules
-        .resolution_triggers
-        .get(&creator)
+        .resolution_trigger_row(key)
         .ok_or("missing resolution trigger creator")?
         .creator_key())
 }
-fn resolution_trigger_transforms(txn: &RulesTxn, creator: StackId) -> Result<u32, String> {
+fn resolution_trigger_transforms(txn: &RulesTxn, key: ResolutionTriggerKey) -> Result<u32, String> {
     Ok(txn
-        .state
-        .rules
-        .resolution_triggers
-        .get(&creator)
+        .resolution_trigger_row(key)
         .ok_or("missing resolution trigger creator")?
         .source_transforms)
 }
-fn resolution_trigger_program(txn: &RulesTxn, creator: StackId) -> Result<&SpellProgram, String> {
+fn resolution_trigger_program(
+    txn: &RulesTxn,
+    key: ResolutionTriggerKey,
+) -> Result<&SpellProgram, String> {
     let row = txn
-        .state
-        .rules
-        .resolution_triggers
-        .get(&creator)
+        .resolution_trigger_row(key)
         .ok_or("missing resolution trigger creator")?;
     match txn.resolution_trigger_node(row)? {
         Node::Delayed { program, .. } | Node::Reflexive { program, .. } => Ok(program),
@@ -675,10 +827,14 @@ fn register_resolution_trigger(
     txn: &mut RulesTxn,
     frame: &Resolving,
     capture: Option<Capture>,
-) -> Result<(), String> {
+) -> Result<ResolutionTriggerKey, String> {
+    let key = ResolutionTriggerKey {
+        creator: frame.stack_id,
+        cursor: frame.cursor,
+    };
     let entry = txn.entry(frame.stack_id)?;
     if !txn.is_live(entry.controller) {
-        return Ok(());
+        return Ok(key);
     }
     // CR 608.2h, 702.26b: use the creating invocation's last-known
     // appearance when its source has left or phased out.
@@ -710,16 +866,9 @@ fn register_resolution_trigger(
         firing: None,
         retired: false,
     };
-    if txn
-        .rules_mut()
-        .resolution_triggers
-        .insert(frame.stack_id, row)
-        .is_some()
-    {
-        return Err("duplicate resolution trigger creator".into());
-    }
+    insert_row(txn, frame.stack_id, row)?;
     txn.check_history_capacity()?;
-    Ok(())
+    Ok(key)
 }
 /// CR 702.109a, 702.152a: the completion the resolved spell's paid
 /// alternative cost set up, read from the face it resolved as.
@@ -771,14 +920,7 @@ fn register_spell_departure(
         firing: None,
         retired: false,
     };
-    if txn
-        .rules_mut()
-        .resolution_triggers
-        .insert(creator, row)
-        .is_some()
-    {
-        return Err("duplicate resolution trigger creator".into());
-    }
+    insert_row(txn, creator, row)?;
     txn.check_history_capacity()?;
     Ok(())
 }
@@ -791,6 +933,16 @@ fn reveal_opening_hand_card(
     {
         return Err("invalid opening-hand reveal".into());
     }
+    // CR 103.6b: the revealed card is the source and still in hand, so no source handle.
+    let hand = Zone::Hand { owner: player };
+    publish::table_events::push_reveal(
+        txn,
+        crate::engine::kir::Shown::All,
+        player,
+        hand,
+        &[object],
+        None,
+    )?;
     txn.remember_revealed_hand_cards(player, &[object])?;
     let creator = StackId(txn.state.rules.next_stack_id);
     txn.rules_mut().next_stack_id = creator.0.checked_add(1).ok_or("stack ID resource limit")?;
@@ -812,17 +964,22 @@ fn reveal_opening_hand_card(
         firing: None,
         retired: false,
     };
-    txn.rules_mut().resolution_triggers.insert(creator, row);
+    insert_row(txn, creator, row)?;
     txn.check_history_capacity()?;
     Ok(())
 }
 fn opening_hand_revealed(txn: &RulesTxn, object: ObjectId) -> bool {
-    txn.state.rules.resolution_triggers.values().any(|row| {
-        row.creator_program == CreatorProgram::OpeningHand && row.source() == Some(object)
-    })
+    txn.state
+        .rules
+        .resolution_triggers
+        .values()
+        .flatten()
+        .any(|row| {
+            row.creator_program == CreatorProgram::OpeningHand && row.source() == Some(object)
+        })
 }
 fn stamp_opening_hand_turn_owner(txn: &mut RulesTxn, owner: PlayerId) {
-    for row in txn.rules_mut().resolution_triggers.values_mut() {
+    for row in txn.rules_mut().resolution_triggers.values_mut().flatten() {
         if row.creator_program == CreatorProgram::OpeningHand {
             row.turn_owner = owner;
         }
@@ -856,6 +1013,12 @@ fn move_graveyard_source_to_battlefield(
     };
     txn.finish_instruction(frame, InstructionOutcome::Effect { actual })
 }
+fn front_successor(movement: &MoveOutcome) -> bool {
+    movement.successor.card == movement.previous.card
+        && movement.successor.face.is_front()
+        && movement.previous.incarnation.checked_add(1) == Some(movement.successor.incarnation)
+}
+
 fn entry_move_outcome<'a>(
     entry: &StackInstance,
     outcome: &'a InstructionOutcome,
@@ -875,15 +1038,40 @@ fn entry_move_outcome<'a>(
                 })
             && movement.destination == Zone::Battlefield
             && movement.redirect.is_none()
-            && movement.successor.card == movement.previous.card
-            && movement.successor.face.is_front()
-            && movement.previous.incarnation.checked_add(1)
-                == Some(movement.successor.incarnation) =>
+            && front_successor(movement) =>
         {
             Ok(Some(movement))
         }
         _ => Err("invalid battlefield-entry movement outcome".into()),
     }
+}
+
+/// CR 400.7j, 603.7c: only the initial move can provide the object.
+/// No object entered if that move was skipped or replaced.
+fn captured_entry(outcome: &InstructionOutcome) -> Result<Option<&MoveOutcome>, String> {
+    let outcome = match outcome {
+        InstructionOutcome::Kernel { outcomes } => {
+            let Some(first) = outcomes.first() else {
+                return Ok(None);
+            };
+            first
+        }
+        _ => outcome,
+    };
+    let mut moves = outcome.moves();
+    let Some(movement) = moves.next() else {
+        return Ok(None);
+    };
+    if moves.next().is_some() {
+        return Err("multiple moves for a single battlefield entry".into());
+    }
+    if movement.destination != Zone::Battlefield || movement.redirect.is_some() {
+        return Ok(None);
+    }
+    if !front_successor(movement) {
+        return Err("invalid battlefield-entry movement outcome".into());
+    }
+    Ok(Some(movement))
 }
 fn execute_delayed_trigger(
     txn: &mut RulesTxn,
@@ -899,6 +1087,14 @@ fn execute_delayed_trigger(
             && txn.is_battlefield_object(watched)
         {
             txn.register_resolution_trigger(&frame, Some(Capture::Watched { watched }))?;
+        } else if frame.legal_targets.get(slot as usize) == Some(&true)
+            && let Some(facts) = frame.target_facts.get(slot as usize).cloned().flatten()
+        {
+            // CR 603.7c, 608.2h: a stack target, read later only as the
+            // controller it last had. Accepted gap: a spell whose control
+            // changes after registration keeps the controller captured here.
+            let facts = Box::new(facts);
+            txn.register_resolution_trigger(&frame, Some(Capture::Departed { facts }))?;
         }
     } else if let Some(role) = capture_event_object {
         let event_object = txn
@@ -977,7 +1173,12 @@ fn execute_delayed_trigger(
                 exiled: exiled.into_iter().collect(),
             })
         } else {
-            RulesTxn::entry_move_outcome(entry, outcome)?.map(|actual| Capture::Moved {
+            let landed = if instruction.is_entry_effect_move() {
+                RulesTxn::entry_move_outcome(entry, outcome)?
+            } else {
+                captured_entry(outcome)?
+            };
+            landed.map(|actual| Capture::Moved {
                 target: actual.previous,
                 actual: actual.clone(),
             })
@@ -1182,7 +1383,7 @@ fn collect_reflexive_payment(
     let paid = PaidResolutionCost::of(controller, occurrence)
         .filter(|paid| paid.pays(payment))
         .ok_or("reflexive trigger requires actual payment")?;
-    txn.register_resolution_trigger(&frame, None)?;
+    let key = txn.register_resolution_trigger(&frame, None)?;
     let witness = TriggerEventWitness::ResolutionPaid {
         player: controller,
         payment: paid,
@@ -1192,7 +1393,7 @@ fn collect_reflexive_payment(
     let binding =
         triggers::EventBinding::from_witness(&witness, None, txn, txn, &batch.before.objects)?;
     txn.fire_resolution_trigger(
-        frame.stack_id,
+        key,
         TriggerOccurrenceId::Batch(occurrence.id.clone()),
         witness,
         binding,
@@ -1209,75 +1410,108 @@ fn collect_reflexive_performed(
     if !txn.is_live(txn.entry(frame.stack_id)?.controller) {
         return Ok(());
     }
-    txn.register_resolution_trigger(&frame, None)?;
+    let key = txn.register_resolution_trigger(&frame, None)?;
     let witness = TriggerEventWitness::ResolutionPerformed { movement };
     let binding = txn.followup_event_binding(&witness)?;
-    txn.fire_resolution_trigger(
-        frame.stack_id,
-        TriggerOccurrenceId::Batch(event),
-        witness,
-        binding,
-    )
+    txn.fire_resolution_trigger(key, TriggerOccurrenceId::Batch(event), witness, binding)
 }
 fn collect_delayed_triggers(
     txn: &mut RulesTxn,
     before: &RulesTxn,
-    event: &OccurrenceId,
+    event: &TriggerOccurrenceId,
     witness: &TriggerEventWitness,
 ) -> Result<(), String> {
-    if !matches!(witness, TriggerEventWitness::StepBegan { .. }) && !witness.dies() {
+    if !matches!(
+        witness,
+        TriggerEventWitness::StepBegan { .. } | TriggerEventWitness::SpellCast { .. }
+    ) && !witness.dies()
+    {
         return Ok(());
     }
+    let observes = |row: &ResolutionTrigger, watch: &DelayedEvent| match (event, witness) {
+        (TriggerOccurrenceId::Batch(id), _) => {
+            row.observes_step(watch, id, witness)
+                || row.observes_death(watch, id, witness, txn.state.rules.turn.number)
+        }
+        // CR 603.7a–b: cast collection runs synchronously at payment.
+        // A response cast before the creator resolves sees no such watch.
+        (TriggerOccurrenceId::Cast(id), TriggerEventWitness::SpellCast { cast }) => {
+            id.cast == cast.stack_id
+                && row.turn == txn.state.rules.turn.number
+                && triggers::cast_spell_holds(
+                    txn,
+                    &watch.pattern,
+                    cast,
+                    row.controller,
+                    true,
+                    &|_| None,
+                )
+        }
+        _ => false,
+    };
     let mut ready = Vec::new();
     let unreserved = txn.remaining_stack_slots();
-    for (&creator, row) in txn.state.rules.resolution_triggers.iter() {
+    let mut overflow = false;
+    for (key, row) in keyed_rows(&txn.state.rules.resolution_triggers) {
         if row.retired || row.firing.is_some() || !txn.is_live(row.controller) {
             continue;
         }
         if let Node::Delayed { event: pattern, .. } = txn.resolution_trigger_node(row)?
-            && (row.observes_step(pattern, event, witness)
-                || row.observes_death(pattern, event, witness, txn.state.rules.turn.number))
+            && observes(row, pattern)
         {
             if ready.len() == unreserved {
-                return txn.preflight_trigger_emission(ready.len() + 1);
+                overflow = true;
+                break;
             }
-            ready.push(creator);
+            ready.push(key);
         }
+    }
+    if overflow {
+        return txn.preflight_trigger_emission(ready.len() + 1);
     }
     if ready.is_empty() {
         return Ok(());
     }
     txn.preflight_trigger_emission(ready.len())?;
+    let frozen;
+    let witness = if let TriggerEventWitness::SpellCast { cast } = witness {
+        // CR 707.10: the spell may leave the stack before the copy resolves.
+        let entry = txn.top()?;
+        if entry.id != cast.stack_id {
+            return Err("delayed cast announcement stack identity invariant".into());
+        }
+        let mut cast = cast.clone();
+        cast.announcement = Some(txn.freeze_spell_announcement(entry)?);
+        frozen = TriggerEventWitness::SpellCast { cast };
+        &frozen
+    } else {
+        witness
+    };
     let binding = triggers::EventBinding::from_witness(witness, None, before, txn, &[])?;
-    for creator in ready {
-        txn.fire_resolution_trigger(
-            creator,
-            TriggerOccurrenceId::Batch(event.clone()),
-            witness.clone(),
-            binding.clone(),
-        )?;
+    for key in ready {
+        txn.fire_resolution_trigger(key, event.clone(), witness.clone(), binding.clone())?;
     }
     Ok(())
 }
 fn fire_resolution_trigger(
     txn: &mut RulesTxn,
-    creator: StackId,
+    key: ResolutionTriggerKey,
     occurrence: TriggerOccurrenceId,
     witness: TriggerEventWitness,
     binding: triggers::EventBinding,
 ) -> Result<(), String> {
     let row = txn
-        .state
-        .rules
-        .resolution_triggers
-        .get(&creator)
+        .resolution_trigger_row(key)
         .ok_or("missing resolution trigger")?;
     if row.firing.is_some() || row.retired {
         return Err("resolution trigger already fired".into());
     }
     let (controller, source_facts) = (row.controller, row.facts().cloned());
     let id = txn.enqueue_trigger(
-        EffectiveTriggerAbility::Followup { creator },
+        EffectiveTriggerAbility::Followup {
+            creator: key.creator,
+            cursor: key.cursor,
+        },
         controller,
         source_facts,
         None,
@@ -1285,9 +1519,7 @@ fn fire_resolution_trigger(
         None,
         (occurrence.clone(), witness.clone(), binding, 0),
     )?;
-    txn.rules_mut()
-        .resolution_triggers
-        .get_mut(&creator)
+    row_mut(&mut txn.rules_mut().resolution_triggers, key)
         .ok_or("missing resolution trigger")?
         .firing = Some(Firing {
         trigger: id,
@@ -1306,11 +1538,11 @@ fn resolution_trigger_created_token(
     let Some(origin) = origin else {
         return Ok(false);
     };
-    for (&creator, row) in txn.state.rules.resolution_triggers.iter() {
+    for (key, row) in keyed_rows(&txn.state.rules.resolution_triggers) {
         if row.source() != Some(source) || row.firing.is_none() {
             continue;
         }
-        let program = txn.resolution_trigger_program(creator)?;
+        let program = txn.resolution_trigger_program(key)?;
         if tokens::matches_origin_recipe(program, origin, recipe) {
             return Ok(true);
         }
@@ -1323,17 +1555,12 @@ fn resolution_capture<'a>(txn: &'a RulesTxn, frame: &Resolving) -> Result<&'a [O
 }
 
 fn capture_for<'a>(txn: &'a RulesTxn, frame: &Resolving) -> Result<&'a Capture, String> {
-    let StackKind::Triggered {
-        ability: EffectiveTriggerAbility::Followup { creator },
-        ..
-    } = txn.entry(frame.stack_id)?.kind
-    else {
+    let StackKind::Triggered { ability, .. } = txn.entry(frame.stack_id)?.kind else {
         return Err("capture read outside a resolution-created ability".into());
     };
-    txn.state
-        .rules
-        .resolution_triggers
-        .get(&creator)
+    ability
+        .followup()
+        .and_then(|key| txn.resolution_trigger_row(key))
         .and_then(|row| row.capture.as_ref())
         .ok_or_else(|| "missing resolution trigger capture".into())
 }
@@ -1414,7 +1641,7 @@ pub(super) fn created_members_match(
 
 impl RulesTxn {
     #[inline]
-    fn resolution_triggers_in_flight(&self) -> BTreeSet<StackId> {
+    fn resolution_triggers_in_flight(&self) -> BTreeSet<ResolutionTriggerKey> {
         resolution_triggers_in_flight(self)
     }
 
@@ -1431,7 +1658,7 @@ impl RulesTxn {
     #[inline]
     pub(super) fn validate_resolution_trigger_invocation(
         &self,
-        creator: StackId,
+        key: ResolutionTriggerKey,
         source: Option<ObjectId>,
         controller: PlayerId,
         id: TriggerId,
@@ -1439,7 +1666,7 @@ impl RulesTxn {
         witness: &TriggerEventWitness,
     ) -> Result<(), String> {
         validate_resolution_trigger_invocation(
-            self, creator, source, controller, id, occurrence, witness,
+            self, key, source, controller, id, occurrence, witness,
         )
     }
 
@@ -1449,14 +1676,8 @@ impl RulesTxn {
     }
 }
 
-fn resolution_triggers_in_flight(txn: &RulesTxn) -> BTreeSet<StackId> {
-    let creator = |ability| match ability {
-        EffectiveTriggerAbility::Followup { creator } => Some(creator),
-        EffectiveTriggerAbility::Intrinsic { .. }
-        | EffectiveTriggerAbility::Granted { .. }
-        | EffectiveTriggerAbility::Rule { .. }
-        | EffectiveTriggerAbility::Emblem { .. } => None,
-    };
+fn resolution_triggers_in_flight(txn: &RulesTxn) -> BTreeSet<ResolutionTriggerKey> {
+    let creator = EffectiveTriggerAbility::followup;
     let rules = &txn.state.rules;
     rules
         .pending_triggers
@@ -1479,12 +1700,8 @@ fn retire_resolution_triggers(txn: &mut RulesTxn) {
         return;
     }
     let in_flight = txn.resolution_triggers_in_flight();
-    let retired: Vec<_> = txn
-        .state
-        .rules
-        .resolution_triggers
-        .iter()
-        .filter_map(|(&id, row)| {
+    let retired: Vec<_> = keyed_rows(&txn.state.rules.resolution_triggers)
+        .filter_map(|(id, row)| {
             (!row.retired
                 && (row.firing.is_some()
                     || !txn.is_live(row.controller)
@@ -1496,7 +1713,7 @@ fn retire_resolution_triggers(txn: &mut RulesTxn) {
     if !retired.is_empty() {
         let rows = &mut txn.rules_mut().resolution_triggers;
         for id in retired {
-            rows.get_mut(&id)
+            row_mut(rows, id)
                 .expect("collected from the same table")
                 .retired = true;
         }
@@ -1507,13 +1724,14 @@ fn resolution_trigger_history_charge(txn: &RulesTxn) -> usize {
         .rules
         .resolution_triggers
         .values()
+        .flatten()
         .fold(0usize, |total, row| {
             total.saturating_add(stored_history::payload_charge(row))
         })
 }
 fn validate_resolution_trigger_invocation(
     txn: &RulesTxn,
-    creator: StackId,
+    key: ResolutionTriggerKey,
     source: Option<ObjectId>,
     controller: PlayerId,
     id: TriggerId,
@@ -1521,10 +1739,7 @@ fn validate_resolution_trigger_invocation(
     witness: &TriggerEventWitness,
 ) -> Result<(), String> {
     let row = txn
-        .state
-        .rules
-        .resolution_triggers
-        .get(&creator)
+        .resolution_trigger_row(key)
         .ok_or("missing resolution trigger origin")?;
     if row.retired
         || row.source() != source
@@ -1587,8 +1802,11 @@ fn validate_target_capture(
     row: &ResolutionTrigger,
     slot: u32,
 ) -> Result<(), String> {
-    let Some(Capture::Watched { watched }) = row.capture else {
-        return Err("delayed target capture is missing".into());
+    let watched = match &row.capture {
+        Some(Capture::Watched { watched }) => *watched,
+        // Checked against the creator's frame while it resolves.
+        Some(Capture::Departed { .. }) => return Ok(()),
+        _ => return Err("delayed target capture is missing".into()),
     };
     if !valid_capture_incarnation(txn, watched)
         || txn
@@ -1596,6 +1814,63 @@ fn validate_target_capture(
             .is_ok_and(|entry| txn.bound_object_target(entry, slot as usize) != Some(&watched))
     {
         return Err("delayed target capture invariant".into());
+    }
+    Ok(())
+}
+
+/// CR 603.7a–b, 707.10: replay proves the first matching cast after
+/// registration. Its announcement receipt lasts only while in flight.
+fn validate_cast_watch(
+    txn: &RulesTxn,
+    row: &ResolutionTrigger,
+    event: &DelayedEvent,
+) -> Result<(), String> {
+    if row.capture.is_some() {
+        return Err("delayed cast cannot capture an object".into());
+    }
+    let Some(firing) = &row.firing else {
+        return Ok(());
+    };
+    let (TriggerOccurrenceId::Cast(id), TriggerEventWitness::SpellCast { cast }) =
+        (&firing.occurrence, &firing.witness)
+    else {
+        return Err("invalid delayed cast occurrence".into());
+    };
+    let rules = &txn.state.rules;
+    if id.cast != cast.stack_id
+        || id.cast.0 >= rules.next_stack_id
+        || cast.caster != row.controller
+        || cast.spell.controller != row.controller
+        || cast.spell.zone != Zone::Stack
+        || !valid_capture_incarnation(txn, cast.spell.object)
+        || !cast.comparison_types.is_empty()
+        || !cast.target_facts.is_empty()
+        || cast.announcement.is_none()
+    {
+        return Err("delayed cast witness invariant".into());
+    }
+    // The ledger keeps the current and preceding turns. Retired rows
+    // outlive both the announcement digest and eventually the ledger.
+    if row.turn >= rules.turn.number.saturating_sub(1)
+        && !rules.history.records.iter().any(|r| {
+            r.id == HistoryId::Cast(id.cast) && r.turn == row.turn && r.player == row.controller
+        })
+    {
+        return Err("delayed cast turn invariant".into());
+    }
+    if !row.retired
+        && (!txn.valid_cast_facts(cast)?
+            || !txn.validate_frozen_announcement(cast, true)?
+            || !triggers::cast_spell_holds(
+                txn,
+                &event.pattern,
+                cast,
+                row.controller,
+                true,
+                &|_| None,
+            ))
+    {
+        return Err("delayed cast evidence invariant".into());
     }
     Ok(())
 }
@@ -1652,12 +1927,48 @@ fn validate_death_watch(
     Ok(())
 }
 
+fn validate_departed_captures(txn: &RulesTxn, frame: &Resolving) -> Result<(), String> {
+    let Some(rows) = txn.state.rules.resolution_triggers.get(&frame.stack_id) else {
+        return Ok(());
+    };
+    for row in rows {
+        let Some(Capture::Departed { facts }) = &row.capture else {
+            continue;
+        };
+        let Node::Delayed {
+            capture_target: Some(slot),
+            ..
+        } = txn.resolution_trigger_node(row)?
+        else {
+            return Err("departed capture without a captured target".into());
+        };
+        if frame.legal_targets.get(*slot as usize) != Some(&true)
+            || frame
+                .target_facts
+                .get(*slot as usize)
+                .and_then(Option::as_ref)
+                != Some(&**facts)
+        {
+            return Err("departed target capture invariant".into());
+        }
+    }
+    Ok(())
+}
+
 fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
     let rules = &txn.state.rules;
     let seated = |player| rules.original_seating.contains(&player);
     let in_flight = txn.resolution_triggers_in_flight();
     let mut consumed_ids = BTreeSet::new();
-    for (&creator, row) in &rules.resolution_triggers {
+    if rules
+        .resolution_triggers
+        .values()
+        .any(|rows| rows.is_empty() || !rows.is_sorted_by(|a, b| a.cursor < b.cursor))
+    {
+        return Err("resolution trigger rows must be keyed once in cursor order".into());
+    }
+    for (key, row) in keyed_rows(&rules.resolution_triggers) {
+        let creator = key.creator;
         let expired = row.watch_expired(txn, rules.turn.number);
         if creator.0 >= rules.next_stack_id
             || row.first_batch > rules.next_batch_id
@@ -1675,7 +1986,7 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
             || !seated(row.controller)
             || row.controller_upkeeps > rules.players[usize::from(row.controller.0)].upkeeps
             || (row.firing.is_none() && row.retired != (expired || !txn.is_live(row.controller)))
-            || in_flight.contains(&creator) != (row.firing.is_some() && !row.retired)
+            || in_flight.contains(&key) != (row.firing.is_some() && !row.retired)
         {
             return Err("resolution trigger time or retirement invariant".into());
         }
@@ -1747,7 +2058,8 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
             && (entry.source != row.source()
                 || entry.controller != row.controller
                 || CreatorProgram::of(txn, entry)? != row.creator_program
-                || entry.paid.is_none()
+                // CR 707.10: a copy was never cast or activated, so paid nothing.
+                || (entry.paid.is_none() && !txn.is_spell_copy(entry) && entry.copy_of.is_none())
                 || !rules.frame.holds(&rules.frames, creator))
         {
             return Err("resolution trigger creator invocation invariant".into());
@@ -1758,6 +2070,9 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
             return Err("duplicate or invalid resolution trigger firing".into());
         }
         match txn.resolution_trigger_node(row)? {
+            Node::Delayed { event, .. } if matches!(event.pattern, EventPattern::Cast { .. }) => {
+                validate_cast_watch(txn, row, event)?;
+            }
             Node::Delayed {
                 event,
                 capture_from: None,
@@ -1820,7 +2135,9 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
                                 txn,
                                 &TokenOrigin {
                                     stack_id: creator,
-                                    key: row.creator_key(),
+                                    // CR 603.7e: tokens carry the key of
+                                    // their creator's source.
+                                    key: row.source_key,
                                     instruction,
                                     path: path.to_vec(),
                                 },
@@ -1847,24 +2164,29 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
                     let bound = if from_completion {
                         movement.from == Zone::Stack && capture_target == row.card_source()?
                     } else {
-                        capture_from.is_some()
-                            && movement.from
-                                == (Zone::Graveyard {
-                                    owner: row.controller,
-                                })
-                            && capture_target == row.card_source()?
-                            && row
-                                .facts()
-                                .is_some_and(|facts| facts.owner == row.controller)
-                            && producer.is_some_and(|(i, _)| i.controller_creation().is_none())
+                        movement.redirect.is_none()
+                            && match producer {
+                                Some((i, _)) if i.is_entry_effect_move() => {
+                                    capture_target == row.card_source()?
+                                        && movement.from
+                                            == (Zone::Graveyard {
+                                                owner: row.controller,
+                                            })
+                                        && row
+                                            .facts()
+                                            .is_some_and(|facts| facts.owner == row.controller)
+                                }
+                                Some((i, _)) => Instruction::captures_battlefield_move(
+                                    std::slice::from_ref(i),
+                                    i.source_block(),
+                                ),
+                                None => false,
+                            }
                     };
                     if !bound
                         || movement.previous != capture_target
                         || movement.destination != landed
-                        || movement.successor.card != capture_target.card
-                        || !movement.successor.face.is_front()
-                        || capture_target.incarnation.checked_add(1)
-                            != Some(movement.successor.incarnation)
+                        || !front_successor(movement)
                         || txn
                             .physical_definition(capture_target.card)
                             .ok()
@@ -1984,7 +2306,7 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
                 };
                 let expected = RulesTxn::result_zone(
                     kir::move_result_zone(to).ok_or("reflexive movement without a result zone")?,
-                );
+                )?;
                 let matching_subject = match object {
                     Ref::Source => movement.previous == row.card_source()?,
                     Ref::EventObject {
@@ -2006,7 +2328,7 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
                                         == Some(movement.previous.incarnation)
                                     && matches!(movement.from, Zone::Graveyard { .. })
                             }
-                            EventPattern::Enters { object }
+                            EventPattern::Enters { object, .. }
                                 if object.0.contains(&Atom::Is {
                                     object: Ref::Source,
                                 }) =>

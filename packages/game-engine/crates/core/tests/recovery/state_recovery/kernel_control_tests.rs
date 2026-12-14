@@ -241,7 +241,7 @@ fn suspended_draw_keeps_the_drawers_cards_private_across_worlds() {
     let [mut a, mut b] =
         ["Plains", "Forest"].map(|c| cast_edict(targeted_draw_scenario(node, 1, c)));
     let (dr, vw) = (PlayerId(1), PlayerId(0));
-    let obs = |g: &Game, v| observe_q(g, v, u64::MAX, 1);
+    let obs = |g: &Game, v| observe(g, v);
     let llen = |g: &Game| g.state.rules.libraries[&dr].len();
     let rec2 = |a: &Game, b: &Game| {
         assert_recoverable(a.into());
@@ -352,7 +352,7 @@ pub(crate) fn suspended_computed_payment() -> Game {
 fn creature_payment_game(has_creature: bool, required: bool) -> Game {
     let req = if required { r#","required":true"# } else { "" };
     let inst = format!(
-        r#"{{"op":"kernel","node":{{"if_pays":{{"payer":{{"player":"is","who":{{"ref":"controller","role":"spell_controller"}}}},"payment":{{"term":"object","cost":{{"subject":"chosen","action":"sacrifice","filter":[{{"atom":"type","kind":"creature"}}],"count":1,"another":false}}}}{req},"node":{{"do":{{"verb":"gain_life","player":{{"player":"is","who":{{"ref":"controller","role":"spell_controller"}}}},"amount":{{"amount":"fixed","value":"5"}}}}}}}}}},"source_block":0}}"#
+        r#"{{"op":"kernel","node":{{"if_pays":{{"payer":{{"player":"is","who":{{"ref":"controller","role":"spell_controller"}}}},"payment":{{"term":"object","cost":{{"subject":"chosen","action":"sacrifice","filter":[{{"atom":"type","kind":"creature"}}],"count":{{"fixed":"1"}},"another":false}}}}{req},"node":{{"do":{{"verb":"gain_life","player":{{"player":"is","who":{{"ref":"controller","role":"spell_controller"}}}},"amount":{{"amount":"fixed","value":"5"}}}}}}}}}},"source_block":0}}"#
     );
     cast_edict(edict_prep(|prep, p| {
         if has_creature {

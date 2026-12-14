@@ -9,8 +9,8 @@
 //!   One-shot: `play <c> [x=N] [t=...] [pay=...] [prio|check]`, `use <c>[.<idx>] [...]`
 //!   Actions:  `cast <c>`, `cast_back <c>`, `cast_down <c>`, `cast_grant <c>[.back][@<src>]`,
 //!             `face_up <c>`, `exile_hand <c>`, `land <c>`, `land_back <c>`, `act <c>[.<idx>]`, `mana <c>`
-//!   Answers:  `x <N>`, `num <N>`, `t <p0|c|s0|->,...`, `pay [c1,c2,...]`, `finish`, `finish_undo`,
-//!             `opt <y|n>`, `flag <accept|decline|keep|mulligan|cmd|dest>`,
+//!   Answers:  `x <N>`, `num <N>`, `t <p0|c|s0|->,...`, `pay [c1,c2,...]`, `reserve <c,..|->`, `finish`,
+//!             `finish_undo`, `opt <y|n>`, `flag <accept|decline|keep|mulligan|cmd|dest>`,
 //!             `hyb <W|U|B|R|G|life|2>,...`, `col <W|U|B|R|G>`, `cols <W,U,...>` (split: one unit each),
 //!             `div <t>,...|=` (one unit per listed target; `=` takes the offered defaults),
 //!             `pick <i1,i2|->`, `pickc <c1,c2|->`, `pickp <s1,...>`, `ctype <Type>`, `mode <i1,...>`,
@@ -27,7 +27,7 @@
 //!   `stack=<N>`, `triggers=<N>`, `tok <s>[:<Name>]=<N>`, `kw <c>=<k1,k2|->`, `has_kw <c>=<k>`, `no_kw <c>=<k>`,
 //!   `col <c>=<W,U,...|->`, `mana <s>=<R:2,G:1|->`, `mana_abils <c>=<W,U|->`, `subtypes <c>=<s1,s2|->`,
 //!   `has_type <c>=<Kind>`, `kind <c>=<Kind>`, `no_pt <c>=y`, `monarch=<s|->`,
-//!   `can_cast <c>=<y|n>`, `can_cast_back <c>=<y|n>`, `can_cast_down <c>=<y|n>`, `can_cast_grant <c>=<y|n>`,
+//!   `can_cast <c>=<y|n>`, `can_cast_back <c>=<y|n>`, `can_cast_down <c>=<y|n>`, `offer_to=<zone>[+tapped][/<rest>]|-`,
 //!   `can_face_up <c>=<y|n>`, `can_exile_hand <c>=<y|n>`, `can_land <c>=<y|n>`, `can_act <c>[.<i>]=<y|n>`, `can_mana <c>=<y|n>`,
 //!   `live <s>=<y|n>`, `step=<Step>`, `turn=<N>`, `face_down <c>=<y|n>`, `transforms <c>=<N>`,
 //!   `cost=<G>[+<C,C>]`, `paid=<G>[+<C,C>|-]`, `reason=[<s>:]<Reason>`, `offer_objs=<c1,c2|->`,
@@ -595,18 +595,17 @@ fn run_cmd(g: &mut Game, raw: &str) {
         "play" => run_driver_cmd(g, false, rest),
         "use" => run_driver_cmd(g, true, rest),
         "cast" => Driver::cast(g, resolve_card(g, rest)),
-        "cast_back" => Driver::action(
-            g,
-            Action::CastBackFace {
-                card: resolve_obj(g, rest),
-            },
-        ),
-        "cast_down" => Driver::action(
-            g,
-            Action::CastFaceDown {
-                card: resolve_obj(g, rest),
-            },
-        ),
+        "cast_back" | "cast_down" | "exile_hand" | "land" | "land_back" => {
+            let o = resolve_obj(g, rest);
+            let action = match cmd {
+                "cast_back" => Action::CastBackFace { card: o },
+                "cast_down" => Action::CastFaceDown { card: o },
+                "exile_hand" => Action::ExileFromHand { card: o },
+                "land" => Action::PlayLand { object: o },
+                _ => Action::PlayLandBackFace { object: o },
+            };
+            Driver::action(g, action);
+        }
         "cast_grant" => {
             let (card_part, source) = match rest.split_once('@') {
                 Some((c, s)) => (c, Some(resolve_obj(g, s))),
@@ -632,24 +631,6 @@ fn run_cmd(g: &mut Game, raw: &str) {
             Action::TurnFaceUp {
                 object: resolve_obj(g, rest),
                 route: [FaceUpRoute::ManaCost, FaceUpRoute::Morph][usize::from(cmd == "face_up")],
-            },
-        ),
-        "exile_hand" => Driver::action(
-            g,
-            Action::ExileFromHand {
-                card: resolve_obj(g, rest),
-            },
-        ),
-        "land" => Driver::action(
-            g,
-            Action::PlayLand {
-                object: resolve_obj(g, rest),
-            },
-        ),
-        "land_back" => Driver::action(
-            g,
-            Action::PlayLandBackFace {
-                object: resolve_obj(g, rest),
             },
         ),
         "act" => {
@@ -718,6 +699,19 @@ fn run_cmd(g: &mut Game, raw: &str) {
                 let lands = resolve_card_list(g, rest);
                 Driver::pay(g, &lands);
             }
+        }
+        // Stages convoke/improvise taps (CR 702.51a); the engine assigns symbols, `-` clears.
+        "reserve" => {
+            let d = next_checked(g);
+            let picks = resolve_card_list(g, rest)
+                .into_iter()
+                .map(|c| TapPick {
+                    candidate: d.index(&Candidate::Object { object: g.obj(c) }).unwrap(),
+                    symbol: None,
+                })
+                .collect();
+            let pay = PayAnswer::Tap { picks };
+            g.reply(&d, Answer::Pay { pay });
         }
         "finish" | "finish_undo" | "cancel" => {
             let d = next_checked(g);
@@ -1051,6 +1045,7 @@ fn check_one(g: &Game, raw: &str) {
     let (key, arg) = lhs
         .split_once(' ')
         .map_or((lhs, ""), |(k, a)| (k, a.trim()));
+    let context = || g.observe_seat(parse_u8(arg)).decision_context.unwrap();
     match key {
         "life" => {
             let seat = parse_u8(arg);
@@ -1125,6 +1120,9 @@ fn check_one(g: &Game, raw: &str) {
             let obj = g.current(resolve_obj(g, arg)).unwrap();
             assert_eq!(obj.phased_out.is_some(), parse_bool(rhs), "{raw}");
         }
+        // `instr S=T`: seat S's pending decision shows instruction text T.
+        "instr" => assert_eq!(context().instruction.unwrap().text, rhs, "{raw}"),
+        "prompt" => assert_eq!(context().prompt, rhs, "{raw}"),
         // `seen V,O=N`: seat V identifies N cards in seat O's hand.
         "seen" => {
             let (viewer, owner) = arg.split_once(',').expect("seen V,O=N");
@@ -1138,28 +1136,26 @@ fn check_one(g: &Game, raw: &str) {
                 .filter(|o| o.zone == hand && o.names.is_some());
             assert_eq!(seen.count(), parse_u32(rhs) as usize, "{raw}");
         }
-        // `known V=N`: seat V knows N searched cards in hands (CR 701.23a).
+        // `known V=N/O:P,…`: seat V knows N searched cards in hands (CR 701.23a)
+        // and the cards at owner O’s library positions P (CR 401.5, 701.20e); none is empty.
         "known" => {
-            let known = g.observe_seat(parse_u8(arg)).view.known_searched_hand;
-            assert_eq!(known.len(), parse_u32(rhs) as usize, "{raw}");
+            let view = g.observe_seat(parse_u8(arg)).view;
+            let rows = view.known_library_positions.iter();
+            let pos: Vec<_> = rows
+                .map(|r| format!("{}:{}", r.library_owner.0, r.position))
+                .collect();
+            let got = format!("{}/{}", view.known_searched_hand.len(), pos.join(","));
+            assert_eq!(got, rhs, "{raw}");
         }
         "hand" => {
-            assert_eq!(
-                g.hand_cards(parse_u8(arg)).len(),
-                parse_u32(rhs) as usize,
-                "{raw}"
-            );
+            let count = g.hand_cards(parse_u8(arg)).len();
+            assert_eq!(count, parse_u32(rhs) as usize, "{raw}");
         }
         "gy" => {
-            let want = Zone::Graveyard {
-                owner: PlayerId(parse_u8(arg)),
-            };
-            let count = g
-                .state
-                .rules
-                .objects
-                .values()
-                .filter(|o| o.zone == want)
+            let owner = PlayerId(parse_u8(arg));
+            let objects = g.state.rules.objects.values();
+            let count = objects
+                .filter(|o| o.zone == Zone::Graveyard { owner })
                 .count();
             assert_eq!(count, parse_u32(rhs) as usize, "{raw}");
         }
@@ -1331,29 +1327,32 @@ fn check_one(g: &Game, raw: &str) {
                 "can_exile_hand" => Action::ExileFromHand { card },
                 _ => Action::Cast { card },
             };
-            let offered = g
-                .next_test_decision()
-                .index(&Candidate::Action { action })
-                .is_some();
-            assert_eq!(offered, parse_bool(rhs), "{raw}");
+            let candidate = Candidate::Action { action };
+            if let Some((text, mana)) = rhs.split_once('=') {
+                let mut next = g.fork();
+                let d = next.req();
+                let ctx = next.observe_seat(d.player.0).decision_context.unwrap();
+                let label = &ctx.candidates[d.index(&candidate).unwrap() as usize];
+                assert_eq!(label.text, text, "{raw}");
+                assert_eq!(label.mana, Some(parse_mana_cost(mana)), "{raw}");
+            } else {
+                let offered = g.next_test_decision().index(&candidate).is_some();
+                assert_eq!(offered, parse_bool(rhs), "{raw}");
+            }
         }
-        "can_cast_grant" => {
-            let (card_part, source) = match arg.split_once('@') {
-                Some((c, s)) => (c, Some(resolve_obj(g, s))),
-                None => (arg, None),
+        "offer_to" => {
+            use {decision_context::PickRoute, mtg_contracts::kir::Destination as D};
+            let got = match g.pick_route() {
+                None => "-".into(),
+                Some(PickRoute::TappedRestHand) => "battlefield+tapped/hand".into(),
+                Some(PickRoute::To(D::OwnerHand)) => "hand".into(),
+                Some(PickRoute::To(D::OneTappedRestOwnerHand)) => "one_tapped_rest_hand".into(),
+                Some(PickRoute::To(D::Battlefield { tapped, .. })) => {
+                    format!("battlefield{}", if *tapped { "+tapped" } else { "" })
+                }
+                Some(PickRoute::To(to)) => format!("{to:?}"),
             };
-            let (card, face) = match card_part.split_once('.') {
-                Some((c, "back")) => (resolve_obj(g, c), CardFace::Back),
-                Some((c, "front")) => (resolve_obj(g, c), CardFace::Front),
-                _ => (resolve_obj(g, card_part), CardFace::Front),
-            };
-            let offered = g
-                .next_test_decision()
-                .index(&Candidate::Action {
-                    action: Action::CastGranted { card, face, source },
-                })
-                .is_some();
-            assert_eq!(offered, parse_bool(rhs), "{raw}");
+            assert_eq!(got, rhs, "{raw}");
         }
         "can_face_up" | "can_face_up_cost" => {
             let object = resolve_obj(g, arg);
@@ -1402,36 +1401,21 @@ fn check_one(g: &Game, raw: &str) {
                 .is_some();
             assert_eq!(offered, parse_bool(rhs), "{raw}");
         }
-        "cost" => {
-            let got = &g
-                .state
-                .rules
-                .stack
-                .last()
-                .expect("empty stack for cost")
-                .total_cost;
-            assert_eq!(got, &parse_mana_cost(rhs), "{raw}");
-        }
-        "paid" => {
-            let got = &g
-                .state
-                .rules
-                .stack
-                .last()
-                .expect("empty stack for paid")
-                .paid;
-            let want = (rhs != "-").then(|| parse_mana_cost(rhs));
-            assert_eq!(got, &want, "{raw}");
+        "cost" | "paid" => {
+            let entry = g.state.rules.stack.last().expect("empty stack for cost");
+            if key == "cost" {
+                assert_eq!(entry.total_cost, parse_mana_cost(rhs), "{raw}");
+            } else {
+                let want = (rhs != "-").then(|| parse_mana_cost(rhs));
+                assert_eq!(entry.paid, want, "{raw}");
+            }
         }
         "reason" => {
             let d = g.next_test_decision();
-            let (seat, kind) = match rhs.split_once(':') {
-                Some((s, k)) => (Some(PlayerId(parse_u8(s))), k.trim()),
-                None => (None, rhs),
-            };
-            if let Some(s) = seat {
-                assert_eq!(d.player, s, "{raw}: {d:?}");
-            }
+            let kind = rhs.split_once(':').map_or(rhs, |(seat, kind)| {
+                assert_eq!(d.player, PlayerId(parse_u8(seat)), "{raw}: {d:?}");
+                kind.trim()
+            });
             let ok = match kind {
                 "Priority" => matches!(d.reason, Reason::Priority),
                 "Attackers" => matches!(d.reason, Reason::Attackers),
@@ -1465,7 +1449,8 @@ fn check_one(g: &Game, raw: &str) {
                 ),
                 "OrderLibraryTop" => matches!(d.reason, Reason::OrderLibraryTop),
                 "OrderLibraryBottom" => matches!(d.reason, Reason::OrderLibraryBottom),
-                "ManaColor" => matches!(d.reason, Reason::ManaColor { .. }),
+                "ManaColor" => matches!(&d.reason, Reason::ManaColor { amount, .. }
+                    if arg.is_empty() || *amount == (arg != "-").then(|| Quantity::from(parse_i64(arg)))),
                 "AnnounceX" => matches!(d.reason, Reason::AnnounceX),
                 "Mana" => matches!(d.reason, Reason::Mana { .. }),
                 "ManaCostChoices" => matches!(d.reason, Reason::ManaCostChoices),
@@ -1495,6 +1480,24 @@ fn check_one(g: &Game, raw: &str) {
         "offer_count" => {
             let d = g.next_test_decision();
             assert_eq!(d.candidates.len(), parse_u32(rhs) as usize, "{raw}");
+        }
+        "chosen_costs" => {
+            let mut next = g.fork();
+            next.req();
+            let view = next.observe_seat(parse_u8(arg)).view;
+            let entry = view.stack.last().expect("empty stack for chosen costs");
+            let chosen = entry.selected_additional_costs.as_deref().unwrap();
+            assert_eq!(
+                chosen.iter().map(|c| c.text.as_str()).collect::<Vec<_>>(),
+                rhs.split('|').collect::<Vec<_>>(),
+                "{raw}"
+            );
+        }
+        "offer_submit" => {
+            let mut next = g.fork();
+            let player = next.req().player;
+            let ctx = next.observe_seat(player.0).decision_context.unwrap();
+            assert_eq!(ctx.submit.is_some(), parse_bool(rhs), "{raw}");
         }
         "offer_cost" => {
             let mut next = g.fork();

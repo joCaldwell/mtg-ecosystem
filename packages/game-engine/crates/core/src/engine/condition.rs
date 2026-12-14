@@ -1327,7 +1327,11 @@ impl Walk<'_, '_, '_> {
                     stat,
                 )) = greatest.greatest_stat() =>
             {
-                txn.greatest_stat(self.board(filter)?, stat)?
+                txn.extreme_stat(
+                    self.board(filter)?,
+                    stat,
+                    mtg_contracts::kir::Extremum::Greatest,
+                )?
             }
             // CR 107.1b, 208.3, 613.4: negative and positive derived
             // powers both contribute one value, however many objects share it.

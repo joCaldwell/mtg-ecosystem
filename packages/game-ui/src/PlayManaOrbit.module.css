@@ -1,0 +1,51 @@
+/* Orbit: round symbols on a shallow arch (outer ones lower), no panel
+   behind them. The bottom padding holds the deepest drop and the shortcut
+   labels, so the overlay's box is the whole arc and clamps whole. */
+.orbit {
+  --game-orbit-size: 2.875rem;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: .5rem;
+  padding: .25rem .25rem calc(var(--game-orbit-drop) + 1.75rem);
+  font: .8125rem/1 var(--game-sans, system-ui, sans-serif);
+}
+.amount { flex-basis: 100%; display: flex; justify-content: center; }
+.amount strong {
+  padding: .1875rem .625rem;
+  border-radius: 1rem;
+  background: rgb(6 7 6 / .93);
+  color: var(--game-text, #f5f5f5);
+  font-size: 1rem;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.orbit > button {
+  position: relative;
+  inline-size: var(--game-orbit-size);
+  block-size: var(--game-orbit-size);
+  padding: .4375rem;
+  border: 0;
+  border-radius: 50%;
+  background: rgb(6 7 6 / .93);
+  box-shadow: 0 0 0 1px rgb(249 196 124 / .5), 0 0 .75rem rgb(255 172 57 / .15), 0 .3125rem .875rem rgb(0 0 0 / .67);
+  cursor: pointer;
+  transform: translateY(var(--game-orbit-lift));
+  transition: scale .17s;
+  --game-mana-size: 2rem;
+}
+.orbit > button:is(:hover, :focus-visible) { scale: 1.14; outline: none; }
+.orbit > button:focus-visible { box-shadow: 0 0 0 2px var(--game-text, #f5f5f5), 0 .3125rem .875rem rgb(0 0 0 / .67); }
+.orbit kbd {
+  position: absolute;
+  inset-block-end: -1.5rem;
+  inset-inline-start: 50%;
+  translate: -50% 0;
+  padding: 1px .3125rem;
+  border-radius: .25rem;
+  background: rgb(6 7 6 / .93);
+  color: var(--game-muted, #b0b0b0);
+  font: 600 .6875rem/1.25 var(--game-sans, system-ui, sans-serif);
+}
+@media (prefers-reduced-motion: reduce) { .orbit > button { transition: none; } }
+@media (forced-colors: active) { .orbit > button { border: 1px solid ButtonText; } }

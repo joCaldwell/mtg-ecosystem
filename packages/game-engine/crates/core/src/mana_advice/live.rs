@@ -107,7 +107,7 @@ fn advice(catalog: &Catalog, observation: &Observation, limit: usize) -> Option<
             return None;
         }
     } else {
-        if entry.spell_copy || incomplete(true) != 1 {
+        if incomplete(true) != 1 {
             return None;
         }
         let (_, spell) = *objects.get(&entry.spell.as_ref()?.0)?;
@@ -291,13 +291,14 @@ fn mana_only_cast(
         work.charge(1 + program.additional_costs.len())?;
         if let Some(selected) = &entry.selected_additional_costs {
             work.charge(selected.len() * program.optional_additional_costs.len())?;
+            let chosen = |id: &str| selected.iter().any(|row| row.id == id);
             if program
                 .optional_additional_costs
                 .iter()
-                .any(|cost| selected.contains(&cost.identity) && cost.mana_only().is_none())
+                .any(|cost| chosen(&cost.identity) && cost.mana_only().is_none())
                 // CR 118.9: an announced alternative's life or objects.
                 || definition.alternative_cost.as_ref().is_some_and(|cost| {
-                    selected.contains(&cost.identity)
+                    chosen(&cost.identity)
                         && cost
                             .terms
                             .iter()
@@ -517,6 +518,8 @@ fn stable_production(
             | VisibleEffect::PlayPermission { .. }
             | VisibleEffect::PlayerRestriction { .. }
             | VisibleEffect::DamageCantBePrevented { .. } => {}
+            // CR 603.7: a waiting delayed trigger changes nothing until its event.
+            VisibleEffect::DelayedTrigger { .. } => {}
         }
     }
     Some(true)

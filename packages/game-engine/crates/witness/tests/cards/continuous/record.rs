@@ -43,11 +43,7 @@ fn resolved_continuous_records_ability_loss_amass_partial_pt_and_locked_sets() {
     );
     check(
         &g,
-        "subtypes 1=Bear,Zombie; life 0=41; life 1=39; life 2=39; life 3=39",
-    );
-    assert_eq!(
-        g.characteristics(g.obj(1)).unwrap().colors,
-        [Color::B, Color::G]
+        "subtypes 1=Bear,Zombie; col 1=B,G; life 0=41; life 1=39; life 2=39; life 3=39",
     );
 
     // Turn to Frog: blue 1/1 Frog, loses abilities, forged except_own_grants rejected, cleanup restores Vampire 2/3 Flying.
@@ -55,11 +51,9 @@ fn resolved_continuous_records_ability_loss_amass_partial_pt_and_locked_sets() {
         &[TURN_TO_FROG],
         "0H Turn to Frog; 1B Vampire Nighthawk; 0B Island*2; libs Forest*6",
     );
-    let hawk = g.obj(1);
-    exec(&mut g, "play 0 t=1 pay=2..=3 check; chk pt 1=1/1");
-    let frog = g.characteristics(hawk).unwrap();
-    assert!(
-        frog.colors == [Color::U] && frog.subtypes == ["Frog"] && keywords(&g, hawk).is_empty()
+    exec(
+        &mut g,
+        "play 0 t=1 pay=2..=3 check; chk pt 1=1/1; chk col 1=U; chk subtypes 1=Frog; chk kw 1=-",
     );
     let mut forged = g.fork();
     let ResolvedEffectKind::Continuous { changes, .. } = &mut forged.state.rules.effects[0].kind
@@ -73,15 +67,9 @@ fn resolved_continuous_records_ability_loss_amass_partial_pt_and_locked_sets() {
     assert!(forged.validate_state().is_err());
     exec(
         &mut g,
-        "next_turn; recover; chk pt 1=2/3; chk has_kw 1=Flying",
+        "next_turn; recover; chk pt 1=2/3; chk has_kw 1=Flying; chk col 1=B; chk subtypes 1=Vampire,Shaman",
     );
-    let back = g.characteristics(hawk).unwrap();
-    assert!(
-        back.colors == [Color::B]
-            && back.has_subtype("Vampire")
-            && !back.has_subtype("Frog")
-            && g.state.rules.effects.is_empty()
-    );
+    assert!(g.state.rules.effects.is_empty());
 
     // Saruman's Trickery + Lazotep Reaver: Army becomes Orc indefinitely past cleanup (1 effect persists).
     let mut g = setup(
@@ -90,28 +78,15 @@ fn resolved_continuous_records_ability_loss_amass_partial_pt_and_locked_sets() {
     );
     exec(&mut g, "cast 0; pay 3..=4");
     settle_choosing(&mut g);
-    let army = g
-        .state
-        .rules
-        .objects
-        .values()
-        .find(|o| g.state.rules.tokens.contains_key(&o.id.card))
-        .unwrap()
-        .id;
-    let z = g.characteristics(army).unwrap();
-    assert!(z.has_subtype("Army") && !z.has_subtype("Orc"));
+    check(&g, "subtypes T0=Zombie,Army");
     exec(&mut g, "cast 2; pay 5..=6; req; cast 1; t s0; pay 7..=9");
     settle_choosing(&mut g);
-    let orc = g.characteristics(army).unwrap();
-    assert!(orc.has_subtype("Zombie") && orc.has_subtype("Orc") && orc.power == Some(2.into()));
-    exec(&mut g, "next_turn; recover");
-    let orc = g.characteristics(army).unwrap();
-    assert!(
-        orc.has_subtype("Zombie")
-            && orc.has_subtype("Army")
-            && orc.has_subtype("Orc")
-            && g.state.rules.effects.len() == 1
+    check(&g, "subtypes T0=Zombie,Army,Orc; pt T0=2/2");
+    exec(
+        &mut g,
+        "next_turn; recover; chk subtypes T0=Zombie,Army,Orc",
     );
+    assert_eq!(g.state.rules.effects.len(), 1);
 
     // Singing Tree: sets only base power to 0 (toughness stays 2); cleanup restores 2/2.
     let mut g = setup(
@@ -132,8 +107,7 @@ fn resolved_continuous_records_ability_loss_amass_partial_pt_and_locked_sets() {
     g.pass_until(|g, d| {
         d.reason == Reason::Priority && g.state.rules.stack.is_empty() && d.player == PlayerId(1)
     });
-    check(&g, "pt 4=1/1");
-    assert!(keywords(&g, g.obj(4)).is_empty());
+    check(&g, "pt 4=1/1; kw 4=-");
     exec(
         &mut g,
         "play 5 pay=6..=7; recover; chk zone 5=B; chk pt 5=2/1; chk has_kw 5=Deathtouch; chk pt 4=1/1",

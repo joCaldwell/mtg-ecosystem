@@ -762,7 +762,10 @@ impl Strategy<'_> {
                 },
                 Shape::Pay {
                     cost,
-                    step: PayStep::Produce { .. },
+                    step:
+                        PayStep::Produce {
+                            tap_payers, tapped, ..
+                        },
                     pool,
                 },
             ) => {
@@ -772,7 +775,18 @@ impl Strategy<'_> {
                     .then(|| self.top_program(v))
                     .flatten()
                     .map(|(definition, _)| definition);
-                let (due, reserved) = if spell.is_some_and(|d| d.convoke) {
+                // Produce already deducted staged taps. They cannot fund the
+                // remaining cost again as either tap payers or mana sources.
+                let staged: Vec<_> = tapped
+                    .iter()
+                    .filter_map(|pick| match d.candidates.get(pick.candidate as usize) {
+                        Some(Candidate::Object { object }) => Some(object),
+                        _ => None,
+                    })
+                    .collect();
+                let (due, reserved) = if !staged.is_empty() {
+                    (cost.clone(), staged.clone())
+                } else if spell.is_some_and(|d| d.convoke) {
                     tap_payment_plan(v, cost, CardKind::Creature)
                 } else if spell.is_some_and(|d| d.improvise) {
                     tap_payment_plan(v, cost, CardKind::Artifact)
@@ -786,8 +800,17 @@ impl Strategy<'_> {
                 {
                     game.quote_finish_spell_mana(v.viewer)?
                 } else {
-                    payment(cost, &available).is_some() || payment(&due, &available).is_some()
+                    payment(cost, &available).is_some()
+                        || (spell.is_some_and(|d| d.delve) && payment(&due, &available).is_some())
                 };
+                if !payable
+                    && !tap_payers.is_empty()
+                    && let Some(picks) = d.shape.funding_taps()
+                {
+                    return Ok(Answer::Pay {
+                        pay: PayAnswer::Tap { picks },
+                    });
+                }
                 if outer && self.memory.payment.announced_cost.as_ref() != Some(cost) {
                     // Modes, X, tax and additional costs can change the final
                     // price. Nested activations consume the outer plan in order.
@@ -806,7 +829,7 @@ impl Strategy<'_> {
                                 mana_policy::FundingQuote {
                                     reserved_energy: self.memory.payment.reserved_energy.as_ref(),
                                     cost,
-                                    reserved: &[],
+                                    reserved: &staged,
                                 },
                             ],
                             true,
@@ -916,9 +939,13 @@ impl Strategy<'_> {
                     // remains; an X of zero announces none (CR 601.2c).
                     let mut allowed = allowed;
                     let mut chosen_slot = vec![];
-                    let up_to_x = program.variable_target_count()
-                        == Some(&mtg_contracts::kir::VariableTargetCount::X)
-                        && program.has_optional_targets();
+                    let up_to_x = matches!(
+                        program.variable_target_count(),
+                        Some(
+                            mtg_contracts::kir::VariableTargetCount::X
+                                | mtg_contracts::kir::VariableTargetCount::Computed { .. }
+                        )
+                    ) && program.has_optional_targets();
                     let count = if up_to_x {
                         slot.max
                     } else {
@@ -1418,24 +1445,6 @@ impl Strategy<'_> {
                     .ok_or("empty mana tap choice")?;
                 Answer::Pick {
                     picks: vec![vec![*pick]],
-                }
-            }
-            (
-                Reason::ChosenObjectCost {
-                    action: mtg_core::CostChoiceAction::Tap,
-                },
-                Shape::Pick { slots, rules },
-            ) if self
-                .top_program(v)
-                .is_some_and(|(d, _)| d.convoke || d.improvise) =>
-            {
-                Answer::Pick {
-                    picks: mtg_core::distinct_payment_choices(
-                        slots,
-                        mtg_core::payment_choice_minimum(rules),
-                        mtg_core::payment_choice_minimum(rules),
-                    )
-                    .ok_or("missing legal convoke allocation")?,
                 }
             }
             // CR 601.2f: the two admitted fees (entwine and escalate)

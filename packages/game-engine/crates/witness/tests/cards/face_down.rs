@@ -541,21 +541,9 @@ fn fight_rigging_plays_its_hidden_land_from_a_combat_trigger() {
         "play 0 pay=1,2,3 prio; pass 4; pass 4; req; pickc 5; req; chk zone 5=E; chk face_down 5=y; restore; \
          to_choice; t 4; pass 4",
     );
-    let d = g.req();
-    let ctx = crate::checked_decision_labels(&g, &d)
-        .decision_context
-        .unwrap();
-    assert_eq!(ctx.prompt, "Play Forest?");
-    assert_eq!(
-        ctx.candidates
-            .iter()
-            .map(|l| l.text.as_str())
-            .collect::<Vec<_>>(),
-        ["Don't play", "Play Forest"]
-    );
     exec(
         &mut g,
-        "land 5; req; chk zone 5=B; chk ctr 4:+1=1; \
+        "req; chk offer_count=2; land 5; req; chk zone 5=B; chk ctr 4:+1=1; \
          to Main2; chk can_land 10=n",
     );
 }
@@ -572,14 +560,8 @@ fn mosswort_bridge_totals_creature_power_and_always_prompts() {
     );
     exec(
         &mut g,
-        "land 0; pass 4; req; pickc 7; req; chk face_down 7=y; to_main 0; land 6; act 0; pay 1; pass 4",
+        "land 0; pass 4; req; pickc 7; req; chk face_down 7=y; to_main 0; land 6; act 0; pay 1; pass 4; req",
     );
-    let d = g.req();
-    let ctx = crate::checked_decision_labels(&g, &d)
-        .decision_context
-        .unwrap();
-    assert_eq!(ctx.prompt, "Play Forest?");
-    assert_eq!(ctx.candidates[0].text, "Don't play");
     let other = g.observe_seat(1);
     assert!(other.decision_context.is_none() && other.decision.is_none());
     assert!(
@@ -594,4 +576,40 @@ fn mosswort_bridge_totals_creature_power_and_always_prompts() {
         &mut g,
         "chk offer_count=1; flag decline; req; chk zone 7=E; restore",
     );
+}
+
+// CR 508.1, 608.2i: two creatures attacking twice still count as two.
+// CR 120.4: the damage threshold must be met by one opponent.
+#[test]
+fn hideaway_play_reads_this_turns_attackers_and_per_opponent_damage() {
+    let cards = [
+        record!("3589bcfc-42b0-414a-adce-bc690dc631c8"), // Windbrisk Heights
+        record!("690c7f8e-fea2-4920-afa7-02ff120701a1"), // Spinerock Knoll
+        record!("dc1c0e8c-d0c1-445c-968f-7dec91e5d5fc"), // Relentless Assault
+    ];
+    let heights = "0H Windbrisk Heights; 0B Plains; 0B Grizzly Bears*3";
+    let knoll = "0H Spinerock Knoll; 0B Mountain; 0B Colossal Dreadmaw; 0B Grizzly Bears*2";
+    let stays = "chk reason=Priority; chk zone 5=E";
+    let plays = "land 5; req; chk zone 5=B";
+    for (board, attacks, outcome) in [
+        (
+            heights,
+            "2->1,3->2; to Main2; play 9 pay=10..=13; recover; atk 2->1,3->2",
+            stays,
+        ),
+        (heights, "2->1,3->1,4->2", plays),
+        (knoll, "2->1,3->2", stays),
+        (knoll, "2->1,3->1", plays),
+    ] {
+        let mut g = setup(
+            &cards,
+            &format!("{board}; 0L Forest; 0L Island*3; 0H Relentless Assault; 0B Mountain*4"),
+        );
+        exec(
+            &mut g,
+            &format!(
+                "land 0; pass 4; req; pickc 5; req; to_main 0; atk {attacks}; to Main2; act 0; pay 1; pass 4; req; {outcome}"
+            ),
+        );
+    }
 }

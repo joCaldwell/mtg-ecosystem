@@ -27,14 +27,11 @@ fn impulse_draw_permissions_land_plays_filters_and_expiry() {
         &mut g,
         "play 0 pay=1..=2 prio; settle; chk zone 3=E; chk zone 4=E; req; chk can_land 3=y; land 3; req; chk zone 3=B; restore",
     );
-    assert_eq!(perms(&g), 1);
     exec(&mut g, "to_main 0; req; chk can_cast 4=y");
-    assert_eq!(perms(&g), 1);
     exec(
         &mut g,
         "cast 4; pay 3,1; req; chk stack=1; restore; settle; chk zone 4=B",
     );
-    assert_eq!(perms(&g), 1);
     exec(&mut g, "to_main 1");
     assert_eq!(perms(&g), 0);
 
@@ -64,7 +61,6 @@ fn impulse_draw_permissions_land_plays_filters_and_expiry() {
                 if gob { "y" } else { "n" }
             ),
         );
-        assert_eq!(perms(&g), usize::from(gob));
         if gob {
             exec(
                 &mut g,

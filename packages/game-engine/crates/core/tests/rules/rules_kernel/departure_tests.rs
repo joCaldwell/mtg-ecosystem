@@ -146,7 +146,7 @@ fn queued_concessions_invalidate_queries_and_receipts_and_end_at_one_survivor() 
     let mut g = base_game(ScenarioConfig::land_return());
     let work = incomp(g.observe(p(0), Budget::new(1)));
     let req = g.decision_for(p(0)).unwrap().unwrap();
-    let receipt = g.check_response(p(0), req.id, pass_ans()).unwrap();
+    let receipt = g.check_response(p(0), req.id, pick(0)).unwrap();
     for s in [0, 1, 2] {
         g.concede(p(s)).unwrap();
     }

@@ -1,6 +1,6 @@
 //! CR 302.6, 400.2, 601.2c/g–h, 602.2b, 701.9/13/26: private chosen-object discard, tap, and graveyard-exile costs.
 use super::*;
-use mtg_witness::{check, exec, setup};
+use mtg_witness::{check, exec, reject_forged, setup};
 
 const HOUNDS: &str = record!("0184d74b-e9aa-4b5a-8db0-b15cecbc17fb");
 const CLOCK: &str = record!("5d0f4665-aa10-4251-b590-129b59274fb3");
@@ -74,33 +74,21 @@ fn chosen_discard_costs_stay_private_until_completion_and_reject_forged_order() 
             &mut g,
             "act 0; req; chk reason=0:ChosenObjectCost; chk offer_objs=1,2; pickc 2; req; chk reason=0:ChosenObjectCost; chk offer_objs=3; chk hand 0=3; chk private 0=0",
         );
-        let mut forged = g.fork();
-        let Frame::ChosenObjectCost { selected, .. } = &mut forged.state.rules.frame else {
-            panic!("frame")
-        };
-        *selected = vec![third];
-        assert!(
-            forged
-                .validate_state()
-                .unwrap_err()
-                .contains("chosen-object cost progress")
-        );
+        let third = serde_json::to_value(third).unwrap();
+        let tamper = |s: &mut serde_json::Value| s["frame"]["selected"] = vec![third].into();
+        reject_forged(&g, tamper, "chosen-object cost progress");
         exec(
             &mut g,
             "recover; pickc 3; req; chk reason=0:Priority; chk hand 0=1; chk zone 2=G0; chk zone 3=G0",
         );
-        let mut forged = g.fork();
-        let mut entry = serde_json::to_value(&forged.state.rules.stack[0]).unwrap();
-        entry["chosen_payment"].as_array_mut().unwrap().swap(0, 1);
-        forged.state.rules.stack[0] = serde_json::from_value(entry).unwrap();
-        assert!(
-            forged
-                .validate_state()
-                .unwrap_err()
-                .contains("count or order")
-        );
-        exec(&mut g, "settle; recover");
-        assert_eq!(g.state.rules.tokens.len(), 1);
+        let swap = |s: &mut serde_json::Value| {
+            s["stack"][0]["chosen_payment"]
+                .as_array_mut()
+                .unwrap()
+                .swap(0, 1)
+        };
+        reject_forged(&g, swap, "count or order");
+        exec(&mut g, "settle; recover; chk tok 0=1");
     }
 }
 
@@ -111,25 +99,12 @@ fn chosen_tap_and_graveyard_exile_costs_and_outcome_validation() {
         &[CLOCK],
         "profile=r4-cost-witness; unstarted; 0B Clock of Omens; 0B Wooden Sphere; 0B Pristine Talisman; 0B Sol Ring; 1B Wooden Sphere; empty",
     );
-    let sphere = g.obj(1);
     exec(
         &mut g,
         "act 0; req; chk reason=Targets; t 4; req; chk reason=0:ChosenObjectCost; chk offer_objs=0,1,2; pickc 1; req; chk offer_objs=2,3; chk tap 1=n; pickc 2; req; chk reason=0:Priority; chk tap 1=y; chk tap 2=y",
     );
-    let mut forged = g.fork();
-    forged
-        .state
-        .rules
-        .objects
-        .get_mut(&sphere.card)
-        .unwrap()
-        .tapped = false;
-    assert!(
-        forged
-            .validate_state()
-            .unwrap_err()
-            .contains("chosen-object cost outcome")
-    );
+    let untap = |s: &mut serde_json::Value| s["objects"]["1"]["tapped"] = false.into();
+    reject_forged(&g, untap, "chosen-object cost outcome");
     exec(
         &mut g,
         "act 0; t 1; req; chk offer_objs=0; pickc 0; req; chk offer_objs=3; pickc 3; req; chk can_act 0=n; pass 4; req; chk stack=1; chk tap 1=n; restore; settle",
@@ -144,12 +119,11 @@ fn chosen_tap_and_graveyard_exile_costs_and_outcome_validation() {
         exec(
             &mut g,
             if mana_uses_elves {
-                "act 0; pay 2; req; chk reason=0:Priority; chk stack=0; chk tap 2=n; chk tap 0=n; chk mana 0=-; recover"
+                "act 0; pay 2; req; chk reason=0:Priority; chk stack=0; chk tap 2=n; chk tap 0=n; chk mana 0=-; recover; chk tok 0=0"
             } else {
-                "act 0; pay 1; req; chk reason=0:ChosenObjectCost; chk offer_objs=2; chk tap 0=n; chk tap 1=y; pickc 2; req; chk reason=0:Priority; chk tap 2=y; chk tap 0=y; settle; recover"
+                "act 0; pay 1; req; chk reason=0:ChosenObjectCost; chk offer_objs=2; chk tap 0=n; chk tap 1=y; pickc 2; req; chk reason=0:Priority; chk tap 2=y; chk tap 0=y; settle; recover; chk tok 0=1"
             },
         );
-        assert_eq!(g.state.rules.tokens.len(), usize::from(!mana_uses_elves));
     }
 
     // Mines of Moria: exile 3 own graveyard cards after mana, rejects forged progress & outcome.
@@ -161,38 +135,48 @@ fn chosen_tap_and_graveyard_exile_costs_and_outcome_validation() {
         &mut g,
         "act 0; pay 1..=4; req; chk reason=0:ChosenObjectCost; chk offer_objs=5; chk zone 5=G0; pickc 5; req; chk offer_objs=6; chk zone 5=G0; pickc 6; req; chk offer_objs=7; chk zone 5=G0",
     );
-    let mut forged = g.fork();
-    let Frame::ChosenObjectCost { selected, .. } = &mut forged.state.rules.frame else {
-        panic!("frame")
+    let swap =
+        |s: &mut serde_json::Value| s["frame"]["selected"].as_array_mut().unwrap().swap(0, 1);
+    reject_forged(&g, swap, "chosen-object cost progress");
+    exec(
+        &mut g,
+        "pickc 7; req; chk reason=0:Priority; chk tap 0=y; chk zone 5=E; chk zone 6=E; chk zone 7=E; chk zone 8=G1; chk tok 0=0",
+    );
+    let moved = serde_json::to_value(g.obj(5)).unwrap();
+    let zone = serde_json::to_value(Zone::Graveyard { owner: PlayerId(0) }).unwrap();
+    let unexile = |s: &mut serde_json::Value| {
+        s["objects"]["5"]["zone"] = zone;
+        s["graveyards"][0].as_array_mut().unwrap().push(moved);
     };
-    selected.swap(0, 1);
-    assert!(
-        forged
-            .validate_state()
-            .unwrap_err()
-            .contains("chosen-object cost progress")
+    reject_forged(&g, unexile, "chosen-object cost outcome");
+    exec(&mut g, "settle; recover; chk tok 0=2");
+}
+
+#[test]
+fn announced_x_counts_chosen_object_costs() {
+    // CR 107.3a, 601.2b, 602.2b: X counts the sacrificed objects, capped at the eligible ones.
+    // Grim Hireling: no {X} mana; two Treasures from Rapacious Dragon pay X=2.
+    let mut g = setup(
+        &[
+            record!("89738595-dafb-400a-bfba-91a53a37e717"),
+            record!("0944ec2e-1dd9-459f-8f1d-667242cf52fe"),
+        ],
+        "0B Grim Hireling; 0H Rapacious Dragon; 0B Mountain*5; 0B Swamp; 1B Grizzly Bears; libs Island*6",
+    );
+    exec(&mut g, "play 1 pay=2,3,4,5,6 check; act 0");
+    let d = g.expect_decision(0, Reason::AnnounceX);
+    assert!(matches!(&d.shape, Shape::Number { max: Some(max), .. } if *max == 2.into()));
+    exec(
+        &mut g,
+        "x 2; t 8; pay 7; req; chk reason=0:SacrificeCost; pickc T0; req; pickc T1; req; chk reason=0:Priority; chk tok 0:Treasure Token=0; settle; chk zone 8=G1",
+    );
+    // Eliminate the Competition: an additional cost; X=2 sacrifices both own Bears, destroys two.
+    let mut g = setup(
+        &[record!("26e549c0-a08b-475b-9138-6dde175cdf55")],
+        "0H Eliminate the Competition; 0B Swamp*5; 0B Grizzly Bears*2; 1B Grizzly Bears*2; libs Island*6",
     );
     exec(
         &mut g,
-        "pickc 7; req; chk reason=0:Priority; chk tap 0=y; chk zone 5=E; chk zone 6=E; chk zone 7=E; chk zone 8=G1",
+        "cast 0; x 2; t 8,9; pay 1..=5; req; chk reason=0:SacrificeCost; pickc 6; req; pickc 7; req; chk reason=0:Priority; chk zone 6=G0; chk zone 7=G0; settle; chk zone 8=G1; chk zone 9=G1",
     );
-    assert!(g.state.rules.tokens.is_empty());
-    let mut forged = g.fork();
-    let moved = g.obj(5);
-    forged
-        .state
-        .rules
-        .objects
-        .get_mut(&moved.card)
-        .unwrap()
-        .zone = Zone::Graveyard { owner: PlayerId(0) };
-    forged.state.rules.graveyards[0].push(moved);
-    assert!(
-        forged
-            .validate_state()
-            .unwrap_err()
-            .contains("chosen-object cost outcome")
-    );
-    exec(&mut g, "settle; recover");
-    assert_eq!(g.state.rules.tokens.len(), 2);
 }

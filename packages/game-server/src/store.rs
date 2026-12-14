@@ -146,7 +146,7 @@ fn latest_entries(connection: &Connection, seat: u8) -> Result<(u64, Vec<StreamE
         let publication: Publication =
             strict_read(&body.ok_or("resume publication exceeds bound")?)?;
         if kind != publication_kind(&publication)
-            || matches!(&publication, Publication::ViewReplaced { observation } if observation.view.viewer.0 != seat)
+            || matches!(&publication, Publication::ViewReplaced { observation, .. } if observation.view.viewer.0 != seat)
         {
             return Err("invalid resume publication kind or viewer".into());
         }
@@ -177,7 +177,7 @@ pub(crate) fn resume_publications(
     let mut outcome = None;
     for entry in entries {
         match entry.publication {
-            Publication::ViewReplaced { observation } => {
+            Publication::ViewReplaced { observation, .. } => {
                 state = ResumeState::Available { observation }
             }
             Publication::Lifecycle { status } => lifecycle = Some(status),

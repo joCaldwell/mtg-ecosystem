@@ -1,7 +1,6 @@
 //! CR 509.1a–c, 702.13b/14c/28b/31b/36b/111b/118b: evasion keywords, blocker slots, and shared combat helpers.
 pub(super) use mtg_core::testkit::assert_restorable as checked;
 use mtg_core::testkit::*;
-pub(super) use mtg_witness::lower as lowered;
 use mtg_witness::{exec, record, setup};
 use std::collections::BTreeMap;
 

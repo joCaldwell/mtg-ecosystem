@@ -79,8 +79,7 @@
 /* Choosing an opening hand happens on the felt, which then has no shelf. */
 .layout[data-reveal='full'] > .felt { grid-row: 1 / -1; margin-block-end: -1rem; border-radius: 0; box-shadow: none; }
 /* Seats too many for one row at FIT.seatFloor wrap onto another, as play-fit.ts
-   breaks them. One unit (FIT.seatGap) insets the band and parts its chips, so
-   the shown chip's wash sits evenly inside it. */
+   breaks them. One unit (FIT.seatGap) insets the band and parts its chips. */
 .seats {
   grid-area: seats;
   display: flex;
@@ -88,11 +87,13 @@
   align-items: flex-start;
   gap: .375rem;
   min-inline-size: 0;
-  padding: .375rem;
-  border-radius: 1rem;
+  /* One black band out to the table's edges (.layout's padding). Its foot
+     unit sits on top, so the last row's chips (and the turn glow) reach the
+     band's bottom, where PlayHorizon carries its black down to the wave. */
+  margin: -.75rem -.75rem 0;
+  padding: 1.5rem 1.125rem 0;
+  background: linear-gradient(#040505, var(--game-horizon-band) 88%);
 }
-/* Narrower than one seat's floor, the band scrolls inside itself; the page never does. */
-.seats[data-scroll] { flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain; }
 .layout[data-seats] .field { padding-block-start: .25rem; }
 
 .field {
@@ -297,10 +298,14 @@
   min-inline-size: 0;
   max-inline-size: 100%;
   pointer-events: none;
-  /* Clear of the hand's fan, which rises 13px over the shelf's rim. A
-     pointed-at hand card that rises further passes under the prompt, which
-     stays above every table card so its text is always readable. */
-  padding-block-end: .5rem;
+  /* Clear of the hand's fan, which rises 13px over the shelf's rim, and of
+     a pointed-at card's further 10% lift, so it never meets the void's rim
+     (TableVoid). The prompt stays above every table card, so its text is
+     always readable. */
+  padding-block-end: 1.25rem;
+  /* Room at the sides for the void's ends, so a bar as wide as the slot
+     still keeps its first and last items clear of the rim. */
+  padding-inline: max(min(3rem, 5%), 1rem);
   position: relative;
   z-index: 9;
 }
@@ -322,7 +327,7 @@
 .opening > .hand { flex: none; inline-size: 100%; }
 /* The choice row spans the column, so a decision bar measures the room it
    has (never its own width); its content is centred in it. */
-.openingPrompt { align-self: stretch; display: flex; flex-direction: column; align-items: center; min-inline-size: 0; }
+.openingPrompt { align-self: stretch; display: flex; flex-direction: column; align-items: center; min-inline-size: 0; position: relative; z-index: 9; padding-inline: max(min(3rem, 5%), 1rem); }
 .openingPrompt > * { max-inline-size: 100%; }
 
 /* One compact rail under the band: the command zone, then the piles. Life
@@ -341,6 +346,9 @@
   overflow: hidden auto;
   scrollbar-width: thin;
 }
+/* Under the band, a stack target's arrows run across the rail's top padding
+   (play-arrows.ts LANE), clear of its first label. */
+.layout[data-seats] > .rail { padding-block-start: .875rem; }
 /* Every stack is a 1rem label and gap over a card, .75rem from the next;
    each command card after the first adds a 1.125rem title bar. The cards
    take what is left: PlayTable sets the stack and title counts. */
@@ -383,6 +391,8 @@
   white-space: nowrap;
 }
 .stackLabel { overflow: hidden; text-overflow: ellipsis; }
+/* Room for descenders inside the clip, taken back so the head keeps its height. */
+.stackLabel { padding-block-end: .2em; margin-block-end: -.2em; }
 .stackCount { color: var(--game-text); font-weight: 700; }
 .stack[data-empty] .stackCount { color: var(--game-muted); }
 /* During a drag only the pile under the pointer shows a cue: the hand's dashed
@@ -481,6 +491,24 @@
   box-shadow: 0 1px 4px rgb(0 0 0 / .5);
 }
 .eye svg { inline-size: .75rem; block-size: .75rem; }
+/* A pile holding the host's candidates: the candidate card's ring, and their
+   count on its lower corner, over the card so nothing moves. */
+.pile[data-candidates] .pileCard { box-shadow: 0 0 0 3px color-mix(in srgb, var(--game-good) 30%, transparent), 0 .5rem 1.25rem rgb(0 0 0 / .55); outline: 2px solid var(--game-good); outline-offset: 1px; }
+.pileChoices {
+  position: absolute;
+  inset-block-end: .25rem;
+  inset-inline-end: .25rem;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: .125rem;
+  padding: .0625rem .3125rem;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--game-good) 85%, black);
+  color: #fff;
+  font: 700 .6875rem/1.2 var(--game-sans); font-variant-numeric: tabular-nums;
+}
+.pileChoices svg { inline-size: .6875rem; block-size: .6875rem; }
 
 /* The scrim dims the whole table, band included; the rail with the open
    pile stays lit beside its viewer. */
@@ -493,6 +521,60 @@
   pointer-events: none;
 }
 .layout:has(> .scrim) > .rail { position: relative; z-index: 15; }
+/* A stack's arrows (PlayStack .arrows, 25) lie with the board under an open
+   pile's scrim or a stage's blur, never over the panel; a target picked in
+   it shows its own ring. */
+.table:has(> .layout > .scrim) > [data-play-arrows] { z-index: 13; }
+.table > [data-play-arrows] { transition: filter .36s; }
+.table:has(> .layout[data-stage="open"]) > [data-play-arrows] { filter: blur(2.6px) brightness(.52); }
+/* A stage (CenterStage) centred over the board: everything but the prompt
+   row blurs and darkens under a veil and stops taking the pointer; closed,
+   the table clears again (scry-studies/scry-motion.html). The bar never
+   moves or blurs. Under reduced motion it all changes at once. Veil, stage
+   and bar sit over the roll and reveal notices (z-index 27-29). */
+.layout[data-stage] > .prompt { z-index: 32; }
+.layout[data-stage] > :not(.prompt, .stage, .veil) { transition: filter .36s; }
+.layout[data-stage="open"] > :not(.prompt, .stage, .veil) { filter: blur(2.6px) brightness(.52); pointer-events: none; }
+.veil {
+  grid-column: 1 / -1;
+  grid-row: 1 / -1;
+  z-index: 30;
+  margin: -.75rem -.75rem -1rem;
+  background: radial-gradient(ellipse at 50% 37%, rgb(7 7 4 / .27), rgb(3 5 4 / .6));
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity .38s;
+}
+.layout[data-stage="open"] > .veil { opacity: 1; }
+@starting-style { .layout[data-stage="open"] > .veil { opacity: 0; } }
+.stage {
+  position: absolute;
+  z-index: 31;
+  container-type: size;
+  opacity: 0;
+  transform: translateY(18px) scale(.96);
+  pointer-events: none;
+  transition: opacity .2s, transform .28s;
+}
+.stage[data-open] {
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+  transition: opacity .3s .08s, transform .4s cubic-bezier(.2, .82, .23, 1);
+}
+@starting-style { .stage[data-open] { opacity: 0; transform: translateY(18px) scale(.96); } }
+/* A stage opened from a pile (the Gallery) grows out of it and goes back
+   into it (gallery-studies/unified-gallery.html). */
+.stage[data-from] { transform: scale(.22); transform-origin: var(--game-stage-from, 100% 40%); transition: transform .34s cubic-bezier(.18, .78, .21, 1), opacity .24s; }
+.stage[data-from][data-open] { transform: none; transition: transform .34s cubic-bezier(.18, .78, .21, 1), opacity .24s; }
+@starting-style { .stage[data-from][data-open] { opacity: 0; transform: scale(.22); } }
+/* A host without a prompt row floats the stage's bar where the row would
+   sit, at the battlefield's foot, so the board keeps its size. The row spans
+   the field, so the bar's leaving void stays put. */
+.stageBar { grid-area: field; justify-content: flex-end; }
+@media (prefers-reduced-motion: reduce) {
+  .layout[data-stage] > *, .stage, .stage[data-open], .stage[data-from], .table > [data-play-arrows] { transition: none; transform: none; }
+}
 .overlay {
   position: absolute;
   z-index: 15;
@@ -562,17 +644,30 @@
   inset-block: .75rem .5rem;
 }
 .drawer[data-bare] > .drawerBody { padding: .5rem; }
+/* Opened from the stack peek on a narrow table: it hangs under the peek
+   (its top set inline) over the board's right side, dropping into place. */
+.drawer[data-peek] { box-shadow: 0 1.25rem 3rem rgb(0 0 0 / .6); }
+@starting-style { .drawer[data-peek] { translate: 0 -.375rem; } }
 
 /* A lit effect: its source and the cards it applies to stand out, the rest dims. */
 .layout [data-play-card][data-lit] { outline-color: var(--game-accent); box-shadow: 0 0 0 3px rgb(242 239 230 / .3), 0 0 1.125rem rgb(242 239 230 / .45); }
 .layout [data-play-card][data-lit='source'] { outline-style: double; outline-width: 4px; }
 .table[data-highlight] .layout [data-play-card]:not([data-lit]) { opacity: .28; filter: saturate(.4); }
 
-/* From 1280px the table reflows beside the drawer (cards fit the narrower
-   board); narrower tables let it overlay. */
+/* From 1280px (FIT.seatEndUntil) the table reflows beside the drawer (cards
+   fit the narrower board); narrower tables open the stack from its peek. */
 @container (min-width: 80rem) {
   .table[data-drawer] > .layout { inset-inline-end: calc(18.75rem + .5rem); }
   .table[data-drawer] > .drawer { box-shadow: none; }
+}
+/* Narrower, the drawer lies over the board's end: it starts under the seat
+   band (its end set inline), so every seat stays in reach, and the prompt
+   keeps to the board left of it, past the rail and the layout's padding the
+   drawer covers. */
+.table:has(> .drawer[data-bare]) { --game-drawer-span: 18.25rem; }
+@container not (min-width: 80rem) {
+  .table > .drawer { inset-block-start: max(.75rem, var(--game-band-end, 0px)); }
+  .table[data-drawer] :is(.prompt, .openingPrompt) { padding-inline-end: calc(var(--game-drawer-span, 18.75rem) + .5rem - 9.375rem - .75rem - .75rem + max(min(3rem, 5%), 1rem)); }
 }
 @media (prefers-reduced-motion: reduce) {
   .lane, .pileCard, .layout, .drawer, .felt, .hand[data-fan] > [data-play-slot] > [data-play-card],
@@ -588,4 +683,13 @@
   overflow: hidden;
   clip-path: inset(50%);
   white-space: nowrap;
+}
+
+/* A hand card pointed at beside the open void (TableVoid) catches its amber
+   on the edge that faces it: the top in play, the bottom when opening. */
+.layout:has(> .prompt > [data-open]) .handRow [data-play-slot]:is(:hover, :focus-within) > [data-play-card] {
+  filter: drop-shadow(0 -1px 0 #ffdfab) drop-shadow(0 -7px 6px rgb(252 149 54 / .32));
+}
+.opening:has(> .openingPrompt > [data-open]) > .hand [data-play-slot]:is(:hover, :focus-within) > [data-play-card] {
+  filter: drop-shadow(0 1px 0 #ffdfab) drop-shadow(0 7px 6px rgb(252 149 54 / .32));
 }

@@ -140,8 +140,38 @@ pub(super) fn remove(
     counter: &ast::ObjectFilterCounterConstraintsItemCounter,
     count: &ast::CostRemoveCountersCount,
 ) -> Result<Instruction, Failure> {
-    uncounted(cx)?;
     let reject = || step("remove-counters", "counter_kind_or_amount");
+    if matches!(count, ast::CostRemoveCountersCount::All) {
+        // CR 122.1, 608.2h: "remove all [kind] counters from" an object or
+        // a battlefield set; "any" is every kind.
+        let counter = match counter {
+            ast::ObjectFilterCounterConstraintsItemCounter::Any => None,
+            ast::ObjectFilterCounterConstraintsItemCounter::CounterSpec(spec) => {
+                Some(object_counter_kind(&spec.r#type).map_err(|_| reject())?)
+            }
+        };
+        let from = if is_set(from) {
+            referent::board_set(cx, from)?
+        } else if cx.context != Context::Spell && crate::references::names_source(from) {
+            SetExpr::One {
+                object: kir::Ref::Source,
+            }
+        } else if let Some(pronoun) = referent::pronoun(cx, from)? {
+            pronoun
+        } else if matches!(from, ast::ObjectRef::Target(_)) {
+            let slot = printed_target(cx, from, TargetRequirement::Permanent)?;
+            SetExpr::One {
+                object: kir::Ref::Target { slot },
+            }
+        } else {
+            return Err(reject());
+        };
+        return Ok(cx.act(Verb::RemoveCounters {
+            from,
+            counter,
+            amount: None,
+        }));
+    }
     let ast::ObjectFilterCounterConstraintsItemCounter::CounterSpec(counter) = counter else {
         return Err(reject());
     };
@@ -159,9 +189,9 @@ pub(super) fn remove(
         return Err(reject());
     };
     Ok(cx.act(Verb::RemoveCounters {
-        from,
-        counter,
-        amount,
+        from: SetExpr::One { object: from },
+        counter: Some(counter),
+        amount: Some(amount),
     }))
 }
 
@@ -173,7 +203,6 @@ pub(super) fn transfer(
 ) -> Result<Instruction, Failure> {
     use ast::ObjectFilterCounterConstraintsItemCounter as Kind;
     use kir::{CounterSelection, Node};
-    uncounted(cx)?;
     let ast::CostRemoveCountersCount::Amount(count) = &*e.count else {
         return Err(step("move-counters", "count"));
     };

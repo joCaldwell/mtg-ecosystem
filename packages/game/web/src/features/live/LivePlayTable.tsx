@@ -1,16 +1,16 @@
 import { coinPromptInterrupts, type QueuedCoin } from '../../presentation/coin-feed.ts';
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
-import { CountPrompt, effectBoard, HotkeySheet, LibraryView, type LibraryPlacement, panelNames, PlayEffects, PlayLog, PlayManaChooser, type PlayManaChoice, PlayManaSymbol, PlayManaText, PlayTable, PlayZoneView, TableAction, TableActionFind, TableActionHeading, TableChoiceRow, TableDecisionBar, TableActionNote, TableActions, TableMenu, TableSetAsideMark, useSpaceAction, useStackHold, useTableMenu, type PlayAdapter, type PlayAmount, type PlayBadge, type PlayCard, type PlayEffect, type PlayLane, type PlayMenuItem, type PlayPlace, type PlayMenuTarget, type PlayRows, type PlaySettings, type PlayTableModel, type TableMenuItem } from '@multiverse/game-ui';
+import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { CenterStage, CountPrompt, Gallery, GALLERY_DISPLAY, type GalleryDisplay, effectBoard, HotkeySheet, type LibraryPlacement, panelNames, PlayEffects, PlayLog, PlayManaChooser, type PlayManaChoice, PlayManaSplit, PlayManaSymbol, PlayManaText, PlayTable, TableAction, TableActionFind, TableChoiceRow, TableDecisionBar, TableActionNote, TableActions, TableMenu, TableSetAsideMark, useSpaceAction, useStackHold, useTableMenu, type PlayAdapter, type PlayBadge, type PlayCard, type PlayEffect, type PlayLane, type PlayMenuItem, type PlayPile, type PlayPlace, type PlayMenuTarget, type PlayReveal, type PlayRows, type PlaySettings, type PlayTableModel, type TableMenuItem } from '@multiverse/game-ui';
 import type { CheckDraft } from '../../session/controller.ts';
 import { useDraftCheck } from '../decisions/useDraftCheck.ts';
 import { commandMessage } from '../opening/CommandStatus.tsx';
-import { bindingKey, completeDecision, type DecisionCompletion, type DecisionRequest, type Label, type LocalDraft, type Option } from '../../decisions/controls.ts';
+import { bindingKey, completeDecision, draftValue, setDraftValue, type DecisionCompletion, type DecisionRequest, type Label, type LocalDraft, type Option } from '../../decisions/controls.ts';
 import { adviceAt, autoPayState, costText, finishAnswer, loadAdvice, paymentSources, paymentStack, poolText, productions, stagedKey, startAutoPay, type AdviceRead, type Advise, type AutopilotAsk, type AutopilotResult, type AutoPayRun, type PassStops, type Pilot, type PilotPass, type PilotStatus, type PlannedMana, type Production } from '../../decisions/payment.ts';
 import { PaymentCost, PaymentStrip } from './PaymentStrip.tsx';
 import { addYield, autoPassStep, DECLARE_LABELS, dropRule, hostPassStops, hostYield, putRule, sameKey, stepName, toggleStop, yieldLabel, type PassRule, type PriorityStops, type PriorityYield, type RuleWhose, type StopStep, type TriggerKey } from '../../decisions/priority-stops.ts';
 import { passLabel } from '../../presentation/your-move.ts';
 import { useCtrlHeld, useMoveTitle, useMoveTone } from './your-move.ts';
-import { admitsTablePick, cardOffers, chooseTablePick, countTablePick, emptyTableDraft, lockedSlot, openingTableDraft, offeredPass, onTableHandles, playOffers, promptTableOptions, seatHandle, tableAnswer, tableDraftComplete, tableMost, tableProgress, tablePick, tableSlotOrder, tapSymbols, targetSlots, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
+import { admitsTablePick, cardOffers, chooseTablePick, countTablePick, emptyTableDraft, lockedSlot, openingTableDraft, offeredPass, onTableHandles, playOffers, promptTableOptions, seatHandle, tableAnswer, tableDraftComplete, tableMost, tableProgress, tablePick, tableSlotOrder, targetSlots, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
 import { libraryLayout, stagedOrder, type StagedLibrary } from '../../decisions/library-view.ts';
 import { draftedPairs, dropTablePairs, pairTablePick, subjectSlots, tablePairing, type PairEnd, type PairSlot, type TablePairing } from '../../decisions/table-pairing.ts';
 import type { CommandSnapshot, DecisionIntent } from '../../session/command.ts';
@@ -18,22 +18,24 @@ import { liveDecisionBinding, originalDecisionIntent, type LiveDecisionDraft } f
 import { effectsPanel, effectsPanelAfter } from './effects-panel.ts';
 import { voteProgress, type LiveLogPanel } from '../../presentation/live-log.ts';
 import { artOf, decisionImage, seatTones, stackAliases, type LiveTableModel, type PrintedSource, type View } from '../../presentation/live-play.ts';
-import type { BeatSpeed } from '../../presentation/live-beats.ts';
+import { heldSeat, type BeatSpeed } from '../../presentation/live-beats.ts';
 import type { TrailStep } from '../../session/read-state.ts';
 import { useStackBeats } from './use-stack-beats.ts';
 import { LIVE_HOTKEYS } from './live-hotkeys.ts';
-import { formStart, liveControl, liveForm } from './live-form.tsx';
+import { formStart, liveControl, liveForm, manaSplit, splitAmounts } from './live-form.tsx';
 import { LiveBar, type LiveBack, type LivePassed, type LivePrimary, type PassOffer } from './LiveBar.tsx';
 import styles from './LivePlayTable.module.css';
 
 const SETTINGS: PlaySettings = { textCards: false, activation: 'click' };
 const NO_CARDS: readonly PlayCard[] = [];
 /** Off-table cards to pick from open in a grid from this many. */
-const GRID_FROM = 5;
+const GALLERY_FROM = 5;
 /** Choices the row lists get a find field from this many. */
 const FIND_FROM = 10;
 /** Live cards are chosen through core's candidates, never selected. */
 const NONE: ReadonlySet<string> = new Set();
+/** Zones whose cards a small pick shows on the centred stage. */
+const PILED: ReadonlySet<string> = new Set(['library', 'graveyard', 'exile']);
 
 /** The live game on the shared table under one top bar. Core supplies
  * every choice: the table lights exactly the candidates it offers, a click
@@ -57,7 +59,7 @@ export interface LiveBeats {
 }
 
 export function LivePlayTable({ model, view, draft, request, enabled, onIntent, status, command, stops, onStopsChange, rules = NO_RULES, onRulesChange,
-  manaWarning, onManaWarningChange, moveSound = false, onMoveSoundChange, effectsAuto = true, onEffectsAutoChange, effectMarks = false, onEffectMarksChange, rows = 'auto', onRowsChange, cardMarks = true, onCardMarksChange, textCards = false, onTextCardsChange, log, printed = NO_PRINTED, coin, coinSources, onCoinDone, checkDraft, advise, pilot, back, menu = [], menuNote, over = null, beats }: {
+  manaWarning, onManaWarningChange, moveSound = false, onMoveSoundChange, effectsAuto = true, onEffectsAutoChange, effectMarks = false, onEffectMarksChange, rows = 'auto', onRowsChange, cardMarks = true, onCardMarksChange, textCards = false, onTextCardsChange, gallery = GALLERY_DISPLAY, onGalleryChange, log, printed = NO_PRINTED, coin, coinSources, onCoinDone, reveal, onRevealDone, checkDraft, advise, pilot, back, menu = [], menuNote, over = null, beats }: {
   readonly model: LiveTableModel;
   readonly view: View;
   /** The decision captured with its command context; see LiveDecisionDraft. */
@@ -99,6 +101,9 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   /** Cards drawn as text instead of images (PlaySettings.textCards); the host keeps the choice. */
   readonly textCards?: boolean;
   readonly onTextCardsChange?: ((on: boolean) => void) | undefined;
+  /** The Gallery's grid or list and card size; the host keeps the choice. */
+  readonly gallery?: GalleryDisplay;
+  readonly onGalleryChange?: ((display: GalleryDisplay) => void) | undefined;
   /** The game's log since this page opened the table (live-log.ts). */
   readonly log: LiveLogPanel;
   /** Printed cards by oracle id, naming a decision source without an object. */
@@ -106,6 +111,9 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   readonly coin?: QueuedCoin | undefined;
   readonly coinSources?: ReadonlyMap<string, PrintedSource> | undefined;
   readonly onCoinDone?: (id: number) => void;
+  /** The oldest reveal not yet shown (reveal-feed.ts), its cards and source resolved. */
+  readonly reveal?: (Omit<PlayReveal, 'seat' | 'player'> & { readonly player: number }) | undefined;
+  readonly onRevealDone?: (id: number) => void;
   readonly checkDraft: CheckDraft;
   /** Core's payment advice for the current decision; none means manual payment only. */
   readonly advise?: Advise | undefined;
@@ -193,10 +201,11 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   }, [draft?.explanation, chipNames]);
   // A candidate naming a spell's object (an additional cost's source) lights
   // the stack card that shows that spell.
-  // Library decisions (scry, surveil, ordering, searching, looking at the
-  // top) are answered in the library panel, never by table clicks.
+  // Library arrangements (scry, surveil, ordering) are answered in the
+  // library panel or on the stage, never by table clicks.
   const handKey = handIds.join(' ');
-  const library = useMemo(() => asked ? libraryLayout(asked, (h) => !!cardAt(h), (h) => handIds.includes(h)) : null, [asked, cards, aliases, handKey]);
+  const library = useMemo(() => asked ? libraryLayout(asked, (h) => !!cardAt(h), (h) => handIds.includes(h),
+    (h) => PILED.has(view.objects.find((o) => o.handle === h)?.zone.zone ?? '')) : null, [asked, cards, aliases, handKey, view]);
   const pick = useMemo(() => {
     const found = asked && !library ? tablePick(asked, labels, explanation) : null;
     return found && onTableHandles(found, aliases);
@@ -261,6 +270,9 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   /** Sends an answer to the current decision; false when nothing was sent. */
   function sendIntent(intent: DecisionIntent) {
     answeredFor.current = requestKey;
+    // An answer sent while browsing makes the browse serve this decision; a pass makes it serve none.
+    const pass = sendingPass.current;
+    setBrowse((was) => was && { ...was, served: pass ? undefined : requestKey });
     onIntent(intent);
   }
   function respond(response: DecisionCompletion['response']): boolean {
@@ -288,6 +300,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const hostSent = useRef('');
   // The decision the last answer went to (a refusal shows only there).
   const answeredFor = useRef('');
+  // Set only while a pass is sent: a pass never closes a browse.
+  const sendingPass = useRef(false);
   // The request whose primary was pressed: only that press spins it.
   const pressed = useRef('');
   const requestKey = request ? `${request.player}:${request.token}` : '';
@@ -363,14 +377,63 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const declaration = useDraftCheck(checkDraft, binding,
     current && (pairing?.role === 'attack' || pairing?.role === 'block')
       ? { answer: 'pick', picks: state.picks.map(row => [...row]) } : null);
+  // The draft a declaration was refused for (no mid-choice errors): core's
+  // reason shows once Attack or Block is pressed, until the draft changes.
+  const drafted = `${identity}:${JSON.stringify(state.picks)}`;
+  const [refusedAt, setRefusedAt] = useState<string | null>(null);
+  if (refusedAt && refusedAt !== drafted) setRefusedAt(null);
   // A decision the table cannot answer by clicking: the bar's form, from
   // core's defaults. Combat damage waits on the host's check of the split.
   const control = useMemo(() => asked && !pick && !pairing && !(asked.shape.shape === 'pay' && asked.shape.step.step === 'produce')
     ? liveControl(asked, labels, explanation) : null, [asked, pick, pairing, labels, explanation]);
   const [formAt, setFormAt] = useState<{ identity: string; draft: LocalDraft } | null>(null);
-  const formDraft = control ? formAt?.identity === identity ? formAt.draft : formStart(control) : null;
+  const opened = useMemo(() => control && asked && formStart(control, asked), [control, asked]);
+  const formDraft = control ? formAt?.identity === identity ? formAt.draft : opened : null;
+  // A combination of colours split on its source, in the mana chooser's place.
+  const combo = formDraft ? manaSplit(asked) : null;
+  const splitAt = combo?.source ? combo : null;
   const damage = current && control && formDraft && asked?.reason.reason === 'combat_damage' ? completeDecision(asked, labels, formDraft, explanation) : null;
   const damageCheck = useDraftCheck(checkDraft, binding, damage?.answer === 'distribute' ? damage : null);
+  // A split whose amounts each name their own card or player (combat damage,
+  // divided damage or counters) steps each card's amount on that card; the
+  // bar keeps the players' amounts, the prompt, what is left and Confirm.
+  const splitOn = (() => {
+    const shape = asked?.shape;
+    if (!asked || control?.kind !== 'quantities' || !formDraft || !shape) return null;
+    const recipients = shape.shape === 'distribute' ? shape.buckets.map((bucket) => bucket.candidate)
+      : shape.shape === 'combat_distribute' ? shape.groups.flatMap((group) => group.recipients) : null;
+    if (!recipients) return null;
+    const at = new Map<string, number>(), inPlace = new Set<string>();
+    for (const [i, index] of recipients.entries()) {
+      const c = asked.candidates[index];
+      if (c?.candidate === 'player') continue;
+      const handle = c?.candidate === 'object' && cardAt(c.object) ? c.object : null;
+      if (!handle || at.has(handle)) return null;
+      at.set(handle, i);
+      inPlace.add(control.fields[i]!.id);
+    }
+    return at.size ? { at, inPlace, control, amounts: splitAmounts(asked, control, formDraft) } : null;
+  })();
+  const splitStep = (id: string) => {
+    const i = splitOn?.at.get(id);
+    if (!splitOn || i === undefined) return null;
+    const field = splitOn.control.fields[i]!, step = splitOn.amounts.steps[i]!, value = splitOn.amounts.value(field.id);
+    return { field, step, value, up: current && step.up && (step.max === null || value < BigInt(step.max)), down: current && value > BigInt(step.min) };
+  };
+  const stepSplit = (id: string, delta: 1 | -1) => {
+    const at = splitStep(id);
+    if (at && (delta > 0 ? at.up : at.down)) setFormAt({ identity, draft: at.step.to(String(at.value + BigInt(delta))) });
+  };
+  // When every card amount lives on one board, that board shows once per
+  // decision; the viewer may look elsewhere after. Mixed boards keep the chips.
+  const splitBoards = splitOn && current ? new Set([...splitOn.at.keys()].map((id) => opponentCards.get(id) ?? null)) : null;
+  const splitBoard = splitBoards?.size === 1 ? [...splitBoards][0]! : undefined;
+  const splitShown = useRef('');
+  useEffect(() => {
+    if (splitBoard === undefined || splitShown.current === identity) return;
+    splitShown.current = identity;
+    setFocus(splitBoard);
+  }, [identity, splitBoard]);
   // A pick with nothing to choose has one answer, none: the client gives it
   // once and shows no step. Core still asks every seat about opening-hand
   // actions (CR 103.6) so no seat learns who holds one.
@@ -397,6 +460,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   } : null;
   const seatName = (player: number) => player === view.viewer ? 'You'
     : model.opponents?.find((seat) => seat.id === seatHandle(player))?.name ?? `Seat ${player + 1}`;
+  const revealNotice = reveal && onRevealDone ? { reveal: { ...reveal, seat: seatHandle(reveal.player), player: seatName(reveal.player) }, onDone: onRevealDone } : null;
   const topEntry = view.stack.at(-1);
   const topId = stackIds.at(-1) ?? null;
   const topCard = topId ? cardAt(topId) : undefined;
@@ -450,12 +514,17 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       if (!warn) setWarning({ key: passKey, go: () => passNow(true) });
       return;
     }
-    if (send([[passIndex]]) && asked) setMoved({ token: asked.token, to: 'pass', id: '' });
+    sendingPass.current = true;
+    const passed = send([[passIndex]]);
+    sendingPass.current = false;
+    if (passed && asked) setMoved({ token: asked.token, to: 'pass', id: '' });
   };
   useEffect(() => {
     if (step !== 'send' || !asked || passKey !== requestKey || sent.current.has(passKey)) return;
     sent.current.add(passKey);
+    sendingPass.current = true;
     respond(tableAnswer(asked, emptyTableDraft(asked)));
+    sendingPass.current = false;
   });
   const saveRule = (rule: PassRule, keep: 'game' | 'every') => onRulesChange?.({
     every: keep === 'every' ? putRule(rules.every, rule) : dropRule(rules.every, rule.key),
@@ -541,7 +610,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const tappedNow = useMemo(() => new Set(view.objects.flatMap((o) => o.tapped ? [o.handle] : [])), [view]);
   const [payHeld, setPayHeld] = useState<Payment | null>(null);
   const heldEntry = payHeld ? view.stack.find((entry) => entry.handle === payHeld.stack) : undefined;
-  let payment = payHeld && heldEntry && !!heldEntry.cast_complete === payHeld.resolving ? payHeld : null;
+  let payment = payHeld && heldEntry && heldEntry.cast_complete === payHeld.resolving ? payHeld : null;
   if (payStack && current && asked?.shape.shape === 'pay' && payment?.stack !== payStack)
     payment = { stack: payStack, resolving: payResolving, cost: asked.shape.cost, tapped: tappedNow };
   if (payment !== payHeld) setPayHeld(payment);
@@ -562,15 +631,21 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   });
   const shape = asked?.shape.shape === 'pay' ? asked.shape : null;
   const produce = shape?.step.step === 'produce' ? shape.step : null;
-  const ready = current && !running;
+  // An answer in flight holds the table until core's next decision arrives.
+  const ready = current && !running && !inFlight;
   const nameOf = (id: string) => cardAt(id)?.face.name ?? 'source';
   const available = useMemo(() => new Map(sources?.map(s => [s.handle, productions(s, nameOf(s.handle))] as const)), [sources]);
   const offeredAs = (steps: readonly PlannedMana[]) => steps.flatMap(step => available.get(step.source)?.filter(p =>
     p.plan.option === step.option && (p.plan.output ?? null) === (step.output ?? null)) ?? []);
   // Null means the untouched, dotted suggestion. The first manual pick
   // replaces it. Even an empty edit inhibits automatic payment.
-  const [edit, setEdit] = useState<{ key: string; picks: Production[] | null; chooser: string | null } | null>(null);
-  const edited = edit?.key === identity ? edit : null;
+  const [edit, setEdit] = useState<{ key: string; picks: Production[] | null; chooser: string | null; from?: string } | null>(null);
+  // Lands staged by hand stay staged across a tap reservation's new decision,
+  // less any source the reservation took.
+  const carryKey = payStack && produce ? `taps:${payStack}:${payResolving}` : null;
+  if (edit?.from && identity && identity !== edit.from)
+    setEdit(edit.key === carryKey ? { key: identity, picks: edit.picks?.filter(p => available.has(p.plan.source)) ?? null, chooser: null } : null);
+  const edited = edit?.key === identity || (!!carryKey && edit?.key === carryKey) ? edit : null;
   const manual = edited?.picks ?? [];
   const chooser = edited?.chooser;
   const stage = (picks: Production[] | null, chooser: string | null = null) => setEdit({ key: identity, picks, chooser });
@@ -604,11 +679,32 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   // While core's own fill auto-pays, its projection is what's committed.
   const committed = staging && (running && !manual.length ? staging.projected ?? staging.paid : staging.paid);
   const hint = asked?.mana_hint?.kind;
-  const payer = produce?.tap_payers[0] ?? produce?.tapped[0];
+  // CR 702.51a, 702.126a: the offered payers include the reserved ones.
+  // Resend only indices so core can reassign every symbol, even after reload.
+  const objectAt = (candidate: number) => { const c = asked?.candidates[candidate]; return c?.candidate === 'object' ? c.object : null; };
+  const tapPayers = new Map(produce?.tap_payers.flatMap(p => { const id = objectAt(p.candidate); return id ? [[id, p] as const] : []; }));
+  const tapReserved = new Map(produce?.tapped.flatMap(p => { const id = objectAt(p.candidate); return id ? [[id, p] as const] : []; }));
+  const reserveTaps = (picks: NonNullable<typeof produce>['tapped']) => {
+    if (manual.length && carryKey) setEdit({ key: carryKey, picks: manual, chooser: null, from: identity });
+    respond({ answer: 'pay', pay: { step: 'tap', picks: picks.map(({ candidate }) => ({ candidate })) } });
+  };
+  const tapFor = (id: string) => {
+    if (!ready || !produce) return;
+    const held = tapReserved.get(id), payer = tapPayers.get(id);
+    if (held) reserveTaps(produce.tapped.filter(p => p !== held));
+    else if (payer) reserveTaps([...produce.tapped, { candidate: payer.candidate }]);
+  };
+  // A source with mana abilities keeps its click for mana; tapping it for
+  // the cost is in its menu.
+  const tapsOnClick = (id: string) => tapPayers.has(id) && !available.has(id);
+  const payer = produce?.tap_payers[0];
   const alternative = payer ? explanation?.candidates?.[payer.candidate]?.verb : explanation?.submit;
   const insufficient = hint === 'insufficient' && !paid?.covered && !suggested.length;
-  // With nothing staged, Undo takes back the cost announcement (CR 601.2b).
-  const undo = manual.length ? () => stage(manual.slice(0, -1)) : asked?.back ? () => respond({ answer: 'back' }) : null;
+  // With nothing staged, Undo takes back the last tap reserved, then the
+  // cost announcement (CR 601.2b).
+  const undo = manual.length ? () => stage(manual.slice(0, -1))
+    : produce?.tapped.length ? () => reserveTaps(produce.tapped.slice(0, -1))
+    : asked?.back ? () => respond({ answer: 'back' }) : null;
   const cancel = () => {
     if (asked?.cancel) respond({ answer: 'cancel' });
     else stage([]);
@@ -657,6 +753,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     else setClicked({ key: identity, id });
   };
   const choices: PlayManaChoice[] = [];
+  let manaAmount: string | undefined;
   const reason = asked?.reason;
   const follow = pick?.single && (reason?.reason === 'mana_ability' || reason?.reason === 'mana_color') ? reason.source : null;
   if (chooser && shape) {
@@ -668,6 +765,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
         !p.mana.length && 'Choose on activation'].filter(Boolean).join(' · '),
       choose: () => commit(p) });
   } else if (follow && pick && asked && !edited) {
+    // Bundles already show every symbol in the output.
+    if (reason?.reason === 'mana_color' && pick.options.every(o => o.color)) manaAmount = reason.amount ?? undefined;
     for (const o of pick.options) {
       const c = asked.candidates[o.index];
       const mana = c?.candidate === 'mana_bundle' ? c.symbols : o.color ? [o.color] : [];
@@ -747,10 +846,17 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
    * the draft takes the next pick core allows, or gives one back. */
   function take(options: readonly TableOption[]) {
     if (!asked || !pick) return;
-    if (pick.single || openingAction) { if (options.length === 1 && send([[options[0]!.index]])) moveFor(options[0]!); return; }
-    const next = chooseTablePick(asked, state.picks, options, targetSlots(asked, explanation) ? state.armed : null);
+    // In the Gallery a single pick is drafted too, and confirmed.
+    if ((pick.single && !galleryOn) || openingAction) { if (options.length === 1 && send([[options[0]!.index]])) moveFor(options[0]!); return; }
+    // A single pick in the Gallery: another card takes the slot, the same one gives it back.
+    const next = chooseTablePick(asked, state.picks, options, pick.single ? 0 : targetSlots(asked, explanation) ? state.armed : null);
     if (next) draftStep({ picks: next, focus: null, armed: null });
   }
+  // Whether `take` would change the answer: a held pick stays lit as chosen;
+  // otherwise core's bounds, such as a slot at its max, must leave it room.
+  const takes = (options: readonly TableOption[]) => !asked || !pick || pick.single || openingAction
+    || options.some((option) => state.picks[option.slot]?.includes(option.index))
+    || chooseTablePick(asked, state.picks, options, targetSlots(asked, explanation) ? state.armed : null) !== null;
   const offered = (handle: string) => pick?.options.filter((option) => option.handle === handle) ?? [];
   const openingAction = asked?.reason.reason === 'opening_hand_action';
   const bottoming = asked?.reason.reason === 'bottom_opening';
@@ -771,9 +877,14 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     playing && ids.length === 1 && handIds.includes(ids[0]!) && place.zone === 'battlefield' && !place.seat && !place.card && offered(ids[0]!).length > 0;
   // A whole stack dropped on a seat asks how many of it attack.
   const [splitting, setSplitting] = useState<{ ids: readonly string[]; seat: string; identity: string } | null>(null);
-  const [viewing, setViewing] = useState<string | null>(null);
-  // The decision whose card grid the player closed, and the row's find text.
-  const [gridShut, setGridShut] = useState<string | null>(null);
+  // The pile browsed in the Gallery, whether it shows or the table does, and
+  // the decision answered from it: once that moves on, the browse closes.
+  const [browse, setBrowse] = useState<{ pile: string; open: boolean; served?: string | undefined } | null>(null);
+  if (browse?.served && browse.served !== requestKey) setBrowse(null);
+  // A browsed pile belongs to the board it was opened on.
+  useEffect(() => setBrowse(null), [focus]);
+  // The decision whose Gallery is set aside to show the table, and the row's find text.
+  const [galleryAway, setGalleryAway] = useState<string | null>(null);
   const [found, setFound] = useState({ key: '', text: '' });
   const [keysOpen, setKeysOpen] = useState(false);
   const [alternate, setAlternate] = useState(false);
@@ -781,18 +892,23 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     canAct: (seat) => seat === own,
     // Live cards move only by core's answers: no manual edit.
     activate: () => true,
-    menu: ({ id, ids }) => {
+    menu: ({ id, ids, group }) => {
       // Right-click lists what core offers on the card, as its hover list
       // does: the playtester's card menu, limited to the legal choices.
       if (!declaring) {
         if (running) return [];
-        if (sources) return current && !insufficient && available.has(id) ? [{ id: 'mana', label: 'Choose mana', onSelect: () => chooseSource(id, true) }] : [];
+        if (sources) return current && !insufficient ? [
+          ...available.has(id) ? [{ id: 'mana', label: 'Choose mana', onSelect: () => chooseSource(id, true) }] : [],
+          ...tapPayers.has(id) ? [{ id: 'tap', label: tapReserved.has(id) ? `Undo ${alternative ?? 'tap'}` : alternative ?? 'Tap', onSelect: () => tapFor(id) }] : [],
+          // A stack's face is a free copy; a reserved copy under it is taken back here.
+          ...((held) => held && !tapReserved.has(id) ? [{ id: 'untap', label: `Undo ${alternative ?? 'tap'}`, onSelect: () => tapFor(held) }] : [])(group.find((g) => tapReserved.has(g))),
+        ] : [];
         if (!current || !pick || !asked) return [];
         const here = [...new Map(offered(id).map((option) => [option.index, option])).values()];
         return here.map((option): PlayMenuItem => {
           const picked = state.picks[option.slot]?.includes(option.index) ?? false;
           return { id: `offer:${option.index}`, label: option.label, ...(picked ? { detail: 'Chosen' } : {}),
-            disabled: !pick.single && !openingAction && !picked && !admitsTablePick(asked, state.picks, option), onSelect: () => take([option]) };
+            disabled: !takes([option]), onSelect: () => take([option]) };
         });
       }
       const slots = ids.flatMap((id) => subjectSlots(declaring, id).slice(0, 1));
@@ -846,12 +962,21 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       if (place.zone !== 'hand' || !ids.every((id) => handIds.includes(id))) return;
       setHandOrder(moveBefore(handIds, ids, place.before ?? null));
     },
-    openPile: (id) => { if (pileCards.has(id)) setViewing((open) => open === id ? null : id); },
+    openPile: (id) => { if (pileCards.has(id)) setBrowse((was) => was?.pile === id && was.open ? null : { pile: id, open: true }); },
+    amount: (id) => {
+      const at = splitStep(id);
+      return at && { value: String(at.value), label: `${splitOn!.control.title}: ${at.field.label}`, up: at.up, down: at.down };
+    },
+    stepAmount: stepSplit,
     candidate: (id) => {
       // The hand's Play offer must not split the preview out of its land stack.
       if (move?.to === 'lands' && move.id === id) return null;
+      if (splitOn) return splitOn.at.has(id) ? { label: splitOn.control.title } : null;
       if (current && pairing && asked) return pairCandidate(pairing, asked, state, id);
       if (sources) {
+        if (!insufficient && tapsOnClick(id)) return tapReserved.has(id)
+          ? { label: `Undo ${alternative ?? 'tap'}`, grouped: true, quiet: true, picked: true }
+          : { label: alternative ?? 'Tap', grouped: true };
         if (insufficient || !available.has(id)) return null;
         const committed = staged.find(p => p.plan.source === id);
         if (committed) return { label: `Undo ${nameOf(id)} ${committed.mana.join(' ')}`, grouped: true, quiet: true, output: committed.mana, locked: !!committed.effect };
@@ -864,7 +989,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       if (!here.length) return null;
       const picked = here.some((option) => state.picks[option.slot]?.includes(option.index));
       // No slot can take it and it holds no pick: unlit until a pick is removed.
-      if (!pick.single && !picked && !here.some((option) => admitsTablePick(asked!, state.picks, option))) return null;
+      if (!takes(here)) return null;
       const verbs = [...new Set(here.map((option) => option.verb))];
       // An ordered card shows its place in the order.
       const places = pick.ordered ? here.flatMap((option) => { const at = state.picks[0]?.indexOf(option.index) ?? -1; return at < 0 ? [] : [at + 1]; }) : [];
@@ -873,17 +998,22 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       // A mana-only source stays clickable but unlit; the preview lists each action.
       const { quiet, offers } = cardOffers(asked!, here);
       const verb = verbs.length === 1 ? verbs[0]! : `${here.length} choices`;
-      return { label: places.length ? `${verb} ${places.join(', ')}` : verb, picked,
+      // A seat's chip says core's action, not the target slot's name.
+      const actions = [...new Set(here.map((option) => option.action))];
+      const action = verbs.length === 1 && actions.length === 1 ? actions[0] : undefined;
+      return { label: places.length ? `${verb} ${places.join(', ')}` : verb, picked, ...(action ? { short: action } : {}),
         ...(count > 1 ? { count } : {}), ...(payment && pick.single ? { grouped: true } : {}), ...(quiet ? { quiet } : {}), ...(offers.length ? { offers: offers.map(({ label, mana }) => ({ label, quiet: mana })) } : {}) };
     },
     choose: (id) => {
       if (running) return;
+      // A click adds one, as + does.
+      if (splitOn) { stepSplit(id, 1); return; }
       if (current && pairing && asked) {
         const next = pairChoose(pairing, asked, state, id);
         if (next) draftStep(next);
         return;
       }
-      if (sources) { chooseSource(id); return; }
+      if (sources) { if (tapsOnClick(id)) tapFor(id); else chooseSource(id); return; }
       if (follow === id) { setEdit(null); return; }
       if (!current || !pick || !asked) return;
       const here = offered(id);
@@ -892,18 +1022,22 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       if (new Set(here.map((option) => option.index)).size > 1) { draftStep({ focus: id }); return; }
       take(here);
     },
-  }), [own, current, pick, pairing, declaring, asked, state, draft, binding, sources, running, advised, payment, edited, follow, view, canYield, rules, onRulesChange, handIds.join(' '), pileCards]);
+  }), [own, current, pick, pairing, declaring, asked, state, draft, binding, sources, running, advised, payment, edited, follow, view, canYield, rules, onRulesChange, handIds.join(' '), pileCards, formDraft]);
 
   const media = (option: Option | TableOption) => option.color
     ? <PlayManaSymbol symbol={option.color} /> : thumb(option.object, option.oracle);
+  // Each card in another seat's graveyard or exile by its owner's colour.
+  const pileOwner = useMemo(() => new Map((model.opponents ?? []).flatMap((seat) =>
+    (seat.piles ?? []).flatMap((pile) => (pile.ids ?? []).map((id) => [id, seat.tone ?? 1] as const)))), [model.opponents]);
   const holder = (option: Option) => option.object ? chipNames.get(opponentCards.get(option.object) ?? model.player.id ?? own) ?? null : null;
   const stepNote = step === 'player' ? 'Auto-pass not accepted' : null;
   // A refused answer says so in the bar's prompt slot; a stale one closes it.
   // Only a refusal of an answer to this decision; a later decision starts clean.
   const refusal = command.phase === 'ready' && answeredFor.current === requestKey ? commandMessage(command, true, true) : null;
   // Cards off the table to pick from, such as a searched library: from
-  // GRID_FROM they open in a grid with their art and a search. Priority's
-  // off-table plays (flashback, escape) stay in the row.
+  // GALLERY_FROM they open in the Gallery, every candidate card core shows
+  // there, those no slot allows dimmed. Priority's off-table plays
+  // (flashback, escape) stay in the row.
   useEffect(() => {
     if (!current || !asked) return;
     if (carried) {
@@ -912,16 +1046,61 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       respond(carried);
     } else if (asked.reason.reason !== 'library_partition' && kept.current?.tried !== requestKey) kept.current = null;
   });
-  function libraryDone() {
+  /** Sends the panel's answer, or a stage's lone card's placement. */
+  function libraryDone(placement?: LibraryPlacement) {
     if (!library || !shelved || !shelfDraft) return;
-    const staged = library.mode === 'arrange' ? library.staged(shelved.placement) : null;
+    const arranged = placement ?? (library.mode === 'arrange' ? shelved.placement : null);
+    const staged = library.mode === 'arrange' && arranged ? library.staged(arranged) : null;
     kept.current = staged && { staged, tried: '' };
-    if (!send(shelfDraft)) kept.current = null;
+    if (!send(library.mode === 'arrange' && arranged ? library.draft(arranged) : shelfDraft)) kept.current = null;
   }
-  const gridIds = pick && asked && asked.reason.reason !== 'priority' && !passing && !forcing && !pairing && !sources && !running
-    ? [...new Set(promptTableOptions(pick, (handle) => reachable.has(handle)).flatMap((option) => !explanation?.candidates?.[option.index]?.group && option.handle && cardAt(option.handle) ? [option.handle] : []))] : [];
-  const gridCards = gridIds.length >= GRID_FROM ? gridIds.map((id) => cardAt(id)!) : NO_CARDS;
-  const gridOpen = gridCards.length > 0 && gridShut !== requestKey;
+  // Scry, surveil, orders and a few looked-at cards show on the centred
+  // stage, titled by count or by core's prompt; the table, set aside, keeps the draft.
+  const stageAs = library?.stage && shelved ? library.stage : null;
+  const onStage = stageAs && library;
+  const stageTitle = stageAs ? stageAs.title ?? explanation?.prompt ?? '' : '';
+  // A lone card whose every row has a move takes it straight from the bar.
+  const lone = onStage?.mode === 'arrange' && onStage.rows.length > 1 && onStage.rows.every((row) => row.put)
+    ? onStage.rows.flatMap((row) => shelved!.placement[row.id] ?? []) : [];
+  const toggleStage = () => { if (shelved) setShelf({ ...shelved, hidden: !shelved.hidden }); };
+  const stageSource = onStage ? explanation?.name ?? sourceName(explanation?.source?.object ? cardAt(explanation.source.object)?.face.name : undefined) ?? null : null;
+  const allPiles = useMemo(() => [...model.piles, ...(model.opponents ?? []).flatMap((seat) => seat.piles ?? [])], [model]);
+  const pileTitle = (pile: PlayPile) => pile.seat ? `${chipNames.get(pile.seat) ?? 'Seat'}, ${pile.label}` : pile.label;
+  const browsed = browse ? allPiles.find((pile) => pile.id === browse.pile) ?? null : null;
+  const galleryIds = useMemo(() => {
+    if (!pick || !asked || asked.reason.reason === 'priority' || passing || forcing || pairing || sources || running) return [];
+    const seen = new Set<string>();
+    for (const [i, c] of asked.candidates.entries()) {
+      const id = c.candidate === 'object' ? aliases.get(c.object) ?? c.object : null;
+      if (id && !reachable.has(id) && !explanation?.candidates?.[i]?.group && cardAt(id)) seen.add(id);
+    }
+    return [...seen];
+  }, [pick, asked, passing, forcing, pairing, sources, running, aliases, reachable, explanation, cards]);
+  // A search, or five or more off-table candidates. The candidates' zone when
+  // they share one: a searched library shows every card core lets the viewer
+  // see in it, those it does not offer dimmed; a public pile in its own
+  // order. Named by the zone and its owner.
+  const searching = asked?.reason.reason === 'search_library';
+  const galleryShown = useMemo(() => {
+    if (!galleryIds.length || (!searching && galleryIds.length < GALLERY_FROM)) return null;
+    const homeOf = (o: View['objects'][number]) => o.owner === view.viewer ? o.zone.zone : `${seatHandle(o.owner)}:${o.zone.zone}`;
+    const homes = new Set(galleryIds.map((id) => { const o = view.objects.find((x) => x.handle === id); return o ? homeOf(o) : ''; }));
+    const home = homes.size === 1 ? [...homes][0]! : '';
+    const pile = home ? allPiles.find((p) => p.id === home) : undefined;
+    const shown = !pile ? galleryIds.map((id) => cardAt(id)!)
+      // A library's browse list holds backs; a decision shows core's objects.
+      : (home.endsWith('library') ? undefined : pileCards.get(home)) ?? view.objects.flatMap((o) => homeOf(o) === home && cardAt(o.handle) ? [cardAt(o.handle)!] : []);
+    return { title: pile ? pileTitle(pile) : 'Cards', noun: pile ? pile.label.toLowerCase() : 'cards', origin: pile?.id ?? null, cards: shown };
+  }, [galleryIds, searching, pileCards, view, chipNames, cards]);
+  const galleryOn = !!galleryShown;
+  const galleryOpen = galleryOn && galleryAway !== requestKey;
+  const eligible = useMemo(() => new Set(pick?.options.flatMap((option) => option.handle ? [aliases.get(option.handle) ?? option.handle] : []) ?? []), [pick, aliases]);
+  const toggleGallery = () => setGalleryAway(galleryOpen ? requestKey : null);
+  // The decision's Gallery stays mounted, hidden, under a browsed pile: Close
+  // finds its search, filters and scroll as they were.
+  const decisionGallery = galleryShown && !onStage ? <div key="decision" className={styles.held} data-held={browsed ? '' : undefined} inert={!!browsed}>
+    <Gallery key={requestKey} title={galleryShown.title} detail={explanation?.detail} cards={galleryShown.cards} zone={galleryShown.origin?.split(':').at(-1) ?? 'pick'}
+      eligible={eligible} display={gallery} onDisplay={onGalleryChange ?? (() => {})} onView={() => setGalleryAway(requestKey)} /></div> : null;
   // Whether core admits declaring nothing, read while the draft was empty:
   // "No attacks" is enabled from open and disabled only once core says no.
   const [noneOk, setNoneOk] = useState<{ identity: string; ok: boolean } | null>(null);
@@ -930,6 +1109,11 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const words = explanation && { name: explanation.name, prompt: explanation.prompt,
     about: explanation.detail ?? explanation.instruction?.text ?? explanation.source?.text ?? null };
   const row: Row | null = (() => {
+    // Browsing a pile: the decision's row returns as it was on Close.
+    const browsedCount = browsed ? pileCards.get(browsed.id)?.length ?? 0 : 0;
+    if (browse && browsed) return { name: 'Browsing', progress: `${browsedCount} card${browsedCount === 1 ? '' : 's'}`, prompt: pileTitle(browsed),
+      options: [galleryToggle(browsed.label.toLowerCase(), browse.open, () => setBrowse({ ...browse, open: !browse.open }))],
+      commits: [{ id: 'close', label: 'Close', onSelect: () => setBrowse(null) }], primary: 'close', busy: false, layout: 'browse' };
     // While catching up, a payment's row stays, busy, so its buttons hold still.
     if (!request || !asked || !draft || !binding || passing || forcing || (catching && !sources)) return setupRow();
     if (!explanation || !words) return null;
@@ -937,13 +1121,21 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     if (produce && !production) return null;
     if (follow) return { ...words, name: nameOf(follow), options: [], commits: [], busy: !current };
     if (pairing) return pairRow();
-    if (library && shelved && shelfDraft) {
-      const done = tableDraftComplete(asked, shelfDraft);
-      return { ...words, progress: library.mode === 'arrange' ? library.progress(shelved.placement) : library.progress(shelved.chosen),
-        busy: !current || !!carried, primary: 'done',
-        // Always present, so the bar keeps its measured zones; live only while the panel is set aside.
-        options: [{ id: 'show', label: 'Show cards', disabled: !current || !shelved.hidden, onSelect: () => setShelf({ ...shelved, hidden: false }) }],
-        commits: [{ id: 'done', ...libraryLabel(explanation, shelfDraft.every((slot) => !slot.length)), disabled: !current || !done || !!carried, onSelect: libraryDone }] };
+    if (onStage && stageAs && shelved && shelfDraft) {
+      const view = { id: 'view', label: shelved.hidden ? 'Show cards' : 'View table', onSelect: toggleStage };
+      // One card: a move per row, each sent at once, the first row primary.
+      const rows = onStage.mode === 'arrange' ? onStage.rows : [];
+      const moves = lone.length === 1 ? rows.map((row) => ({ id: `put:${row.id}`, label: row.put ?? row.short, disabled: !current || !!carried,
+        onSelect: () => libraryDone(Object.fromEntries(rows.map((to) => [to.id, to === row ? lone : []]))) })) : null;
+      // A counted stage ("Scry 3") names its source and commits with Confirm:
+      // core's submit there names the move ("Bottom"), which each card's pick
+      // already shows. Otherwise core's prompt, on the stage, leaves the bar
+      // the card's name and core's own submit word.
+      const counted = stageAs.title !== null;
+      return { ...words, ...counted ? { name: stageAs.title, prompt: stageSource } : { prompt: null },
+        progress: moves ? null : onStage.mode === 'arrange' ? onStage.progress(shelved.placement) : onStage.progress(shelved.chosen), busy: !current || !!carried,
+        primary: moves ? moves[0]!.id : 'done', options: [view],
+        commits: moves ?? [{ id: 'done', ...counted ? { label: 'Confirm' } : libraryLabel(explanation.submit, explanation.empty, shelfDraft.every((slot) => !slot.length)), disabled: !current || !tableDraftComplete(asked, shelfDraft) || !!carried, onSelect: () => libraryDone() }] };
     }
     if (asked.shape.shape === 'pay') return payRow();
     if (pick && asked.reason.reason === 'opening_hand') return openingRow(asked.reason, pick);
@@ -958,31 +1150,29 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     const short = asked.mana_hint?.kind === 'cost_outcomes' ? asked.mana_hint.short : [];
     const button = (option: TableOption): RowAction => {
       const at = pick.ordered ? state.picks[0]?.indexOf(option.index) ?? -1 : -1;
-      return { id: String(option.index), label: option.label, title: option.detail && option.detail !== option.object ? option.detail : option.label, disabled: !current || short.includes(option.index), media: media(option),
-        ...(pick.single ? {} : { pressed: picked(option) }), ...(pick.ordered ? { badge: at < 0 ? null : at + 1 } : {}), onSelect: () => take([option]) };
+      const owner = option.handle ? pileOwner.get(option.handle) : undefined;
+      return { id: String(option.index), label: option.label, title: option.detail && option.detail !== option.object ? option.detail : option.label, disabled: !current || short.includes(option.index) || !takes([option]), media: media(option),
+        ...(owner !== undefined ? { owner } : {}),
+        ...(pick.single ? {} : { pressed: picked(option) }), ...(pick.ordered && at >= 0 ? { badge: at + 1 } : {}), onSelect: () => take([option]) };
     };
     const complete = tableDraftComplete(asked, state.picks);
     const most = tableMost(asked);
     // The bar's Pass answers a priority decision; the row keeps the rest,
     // the same while an answer is on its way, so no commit comes and goes.
     const barPass = pick.pass !== null && pick.pass === offeredPass(asked);
-    // Opponents' permanents are buttons under each seat's name, whichever
-    // board is shown, so none needs its seat opened first.
-    const seated = asked.reason.reason === 'priority' ? null : opponentCards;
-    const boardOf = (option: TableOption) => option.handle ? seated?.get(option.handle) ?? null : null;
-    const seatOrder = (option: TableOption) => { const board = boardOf(option); return board ? 1 + (model.opponents ?? []).findIndex((seat) => seat.id === board) : 0; };
-    // One button per card or seat, taking a click as the table does: the
-    // active slot first, else the next open one.
-    const listed = promptTableOptions(pick, (handle) => reachable.has(handle) && !seated?.has(handle))
+    // One button per choice the table cannot take, taking a click as the
+    // table does: the active slot first, else the next open one. Cards on
+    // any board and seats are picked in place; another seat's board shows
+    // from its chip's count.
+    const listed = promptTableOptions(pick, (handle) => reachable.has(handle))
       .filter((option, i, all) => !option.handle || all.findIndex((other) => other.handle === option.handle) === i)
-      .filter((option) => option.index !== pick.pass && !(gridCards.length && option.handle && gridIds.includes(option.handle)))
-      .sort((a, b) => seatOrder(a) - seatOrder(b));
+      .filter((option) => option.index !== pick.pass && !(galleryOn && option.handle && galleryIds.includes(option.handle)));
     // Several targets: a button per slot, named by its spec; the active one
     // takes the next click on a card, and a click on a slot makes it active.
     const slots = pick.single || pick.ordered ? null : targetSlots(asked, explanation);
     const active = slots ? state.armed ?? tableSlotOrder(asked, state.picks)[0] ?? null : null;
     const slotButtons: RowOption[] = (slots ?? []).map(({ slot, name }, i) => ({ id: `slot:${slot}`, label: name, disabled: !current,
-      current: slot === active, badge: state.picks[slot]?.length ? i + 1 : null, onSelect: () => draftStep({ armed: slot }) }));
+      current: slot === active, ...(state.picks[slot]?.length ? { badge: i + 1 } : {}), onSelect: () => draftStep({ armed: slot }) }));
     const group = (option: TableOption) => explanation.candidates?.[option.index]?.group;
     const groups = new Map<number, TableOption[]>();
     const visible = listed.filter((option) => {
@@ -1002,14 +1192,12 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     const needle = findable && found.key === requestKey ? found.text.trim().toLocaleLowerCase() : '';
     const matching = needle ? visible.filter((option) => option.label.toLocaleLowerCase().includes(needle)) : visible;
     const passOption = pick.pass !== null && !barPass ? pick.options.find((option) => option.index === pick.pass) : undefined;
-    const headed = (list: readonly TableOption[]): RowOption[] => list.flatMap<RowOption>((option, i) => {
-      const seat = boardOf(option), before = i > 0 ? boardOf(list[i - 1]!) : null;
+    const asButtons = (list: readonly TableOption[]): RowOption[] => list.map<RowOption>((option) => {
       const set = group(option);
-      if (set) return [{ id: `group:${set.first}`, label: `${explanation.candidates![set.first]!.text} ×${set.count}`,
-        media: media(option), members: groups.get(set.first)!.map(button) }];
+      if (set) return { id: `group:${set.first}`, label: `${explanation.candidates![set.first]!.text} ×${set.count}`,
+        media: media(option), members: groups.get(set.first)!.map(button) };
       const same = option.handle ? offered(option.handle) : [option];
-      const card: RowAction = same.length > 1 ? { ...button(option), id: option.handle!, pressed: same.some(picked), onSelect: () => take(same) } : button(option);
-      return [...(seat && seat !== before ? [{ id: `seat:${seat}`, heading: chipNames.get(seat) ?? 'Opponent' } as const] : []), card];
+      return same.length > 1 ? { ...button(option), id: option.handle!, pressed: same.some(picked), disabled: !current || short.includes(option.index) || !takes(same), onSelect: () => take(same) } : button(option);
     });
     // Modes (CR 700.2) and additional costs (CR 601.2b): a row per printed
     // choice in the tray, its text and cost; a repeatable one counts (CR
@@ -1039,32 +1227,31 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       : choices ? []
       : [
         ...slotButtons,
-        ...(gridCards.length ? [{ id: 'grid', label: `${gridCards.length} cards`, pressed: gridOpen, onSelect: () => setGridShut(gridOpen ? requestKey : null) }] : []),
-        ...headed(matching),
+        ...(galleryShown ? [galleryToggle(galleryShown.noun, galleryOpen, toggleGallery)] : []),
+        ...asButtons(matching),
       ];
     const empty = state.picks.every((slot) => !slot.length);
     const opening = openingTableDraft(asked);
     const untouched = state.picks.every((picks, i) => picks.length === (opening[i]?.length ?? 0));
     const back = focused?.length;
+    // Single picks send on click, even when the empty answer is also legal;
+    // in the Gallery they are confirmed.
+    const confirmLabel = (!pick.single || galleryOn) && most > 0 ? explanation.submit ?? 'Confirm' : null;
     // Undo takes back the cost announcement behind these targets (CR 601.2b).
     const announced: RowAction[] = asked.back ? [{ id: 'undo', label: 'Undo', disabled: !current, onSelect: () => respond({ answer: 'back' }) }] : [];
     const commits: RowAction[] = back ? [{ id: 'back', label: 'Back', onSelect: () => { stepBack(); } }] : [
       ...announced,
       ...(most >= 3 ? [{ id: 'clear', label: 'Clear', disabled: !current || untouched, onSelect: () => draftStep({ picks: opening }) }] : []),
-      // Offered only when nothing is a complete answer (a convoke tap needs some).
+      // Offered only when nothing is a complete answer.
       ...(explanation.empty ? [{ id: 'none', label: explanation.empty, disabled: !current || !tableDraftComplete(asked, opening), onSelect: () => send(opening) }] : []),
       ...(passOption ? [{ id: 'pass', label: passOption.label, disabled: !current, onSelect: () => take([passOption]) }] : []),
-      ...(explanation.submit && most > 0 ? [{ id: 'confirm', label: explanation.submit, disabled: !current || !complete || (!!explanation.empty && empty), onSelect: () => send(state.picks) }] : []),
+      ...(confirmLabel ? [{ id: 'confirm', label: confirmLabel, disabled: !current || !complete || (!!explanation.empty && empty), onSelect: () => send(state.picks) }] : []),
     ];
     // A priority decision answered from the table and the bar needs no row.
     if (barPass && !options.length && !stepNote && !refusal) return null;
     const progress = ballots ?? (back || pick.single || !most ? null : tableProgress(asked, state.picks));
-    // A convoke tap shows the symbol each pick pays before the prompt, in
-    // room kept from open for the most it takes, so the prompt never moves.
-    const paid = tapSymbols(asked, state.picks);
-    const taps = paid && { paid, room: Math.max(most, paid.length) };
-    const primary = back ? null : passOption ? 'pass' : explanation.submit && most > 0 ? 'confirm' : !pick.options.length ? 'none' : null;
-    return { ...words, progress, taps,
+    const primary = back ? null : passOption ? 'pass' : confirmLabel ? 'confirm' : !pick.options.length ? 'none' : null;
+    return { ...words, progress,
       ...(choices ? { content: choices, trayed: true, trayLabel: asked.reason.reason === 'choose_modes' ? explanation.slots?.[0]?.name ?? 'Modes' : 'Costs' } : {}),
       ...(findable && !choices ? { find: { text: needle ? found.text : '', count: matching.length, onChange: (text: string) => setFound({ key: requestKey, text }) } } : {}),
       options, commits, primary, busy: !current };
@@ -1117,13 +1304,16 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     const gesture = PAIR_WORDS[pairing.role];
     const declare = !current || !tableDraftComplete(asked, state.picks) || (!!explanation.empty && empty)
       || (pairing.role !== 'pair' && declaration.blocked);
+    // Core says why this draft falls short; pressing the declaration shows it.
+    const refused = current && pairing.role !== 'pair' && !declaration.pending && declaration.result?.admissible === false
+      ? declaration.result.reason ?? null : null;
     const none = !current || (pairing.role !== 'pair' && (empty ? !declaration.pending && declaration.result?.admissible === false
       : noneOk?.identity === identity && !noneOk.ok));
     const set = (next: TableDraft | null, armedSlot: number | null) => { if (next) draftStep({ picks: next, armed: armedSlot }); };
     const unreachable = (end: PairEnd) => end.handle === null || !reachable.has(end.handle);
     // Every subject off the table keeps its button; armed, its partners follow it.
     const options: RowAction[] = pairing.slots.filter((slot) => unreachable(slot.subject)).map((slot): RowAction => ({
-      id: `arm:${slot.slot}`, label: slot.subject.label, disabled: !current, pressed: state.armed === slot.slot || (state.picks[slot.slot]?.length ?? 0) > 0,
+      id: `arm:${slot.slot}`, label: slot.subject.label, title: slot.requirement ?? undefined, disabled: !current, pressed: state.armed === slot.slot || (state.picks[slot.slot]?.length ?? 0) > 0,
       onSelect: () => draftStep({ armed: state.armed === slot.slot ? null : slot.slot }),
     }));
     if (armed) options.push(...armed.allowed.filter(unreachable).map((end): RowAction => ({
@@ -1132,18 +1322,21 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       onSelect: () => set(pairTablePick(asked, state.picks, armed.slot, end.index), armed.slot),
     })));
     const most = tableMost(asked);
-    const decline = () => { if (!none) send(emptyTableDraft(asked)); };
+    // With nothing declared, the named decline is the one pressed, so it shows
+    // core's reason; otherwise the declaration does.
+    const tellNone = empty && !!refused && !!explanation.empty, tellAll = !!refused && !tellNone;
+    const decline = () => { if (!none) send(emptyTableDraft(asked)); else if (tellNone) setRefusedAt(drafted); };
     const commits: RowAction[] = [
       ...(most >= 3 ? [{ id: 'clear', label: 'Clear', disabled: !current || empty, onSelect: () => draftStep({ picks: emptyTableDraft(asked), armed: null }) }] : []),
-      ...(explanation.empty ? [{ id: 'none', label: explanation.empty, disabled: none, onSelect: decline }] : []),
-      ...(most && explanation.submit ? [{ id: 'confirm', label: explanation.submit, disabled: declare && !declaration.retry,
+      ...(explanation.empty ? [{ id: 'none', label: explanation.empty, disabled: none && !tellNone, onSelect: decline }] : []),
+      ...(most && explanation.submit ? [{ id: 'confirm', label: explanation.submit, disabled: declare && !declaration.retry && !tellAll,
         title: declaration.pending && !empty ? 'Checking declaration…' : undefined,
-        onSelect: () => { if (declaration.retry) declaration.retry(); else if (!declare) send(state.picks); } }] : []),
+        onSelect: () => { if (declaration.retry) declaration.retry(); else if (!declare) send(state.picks); else if (tellAll) setRefusedAt(drafted); } }] : []),
     ];
     return { ...words, progress: `${pairs.length} ${pairs.length === 1 ? gesture.one : gesture.many}`,
-      alert: declaration.retry ? 'Could not check this declaration' : null, options, commits, primary: most ? 'confirm' : 'none', busy: !current,
+      alert: declaration.retry ? 'Could not check this declaration' : null, reason: refusedAt === drafted ? refused : null, options, commits, primary: most ? 'confirm' : 'none', busy: !current,
       // With nothing declared, Space declares nothing.
-      ...(most && explanation.empty ? { keyed: ['none'], space: empty && !none ? 'none' : null } : {}),
+      ...(most && explanation.empty ? { keyed: ['none'], space: empty && (!none || tellNone) ? 'none' : null } : {}),
       layout: armed?.allowed.some(unreachable) ? `armed:${armed.slot}` : '' };
   }
   /** Declaration production and spending from the pool. */
@@ -1190,8 +1383,9 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
    * host has checked it. */
   function formRow(): Row | null {
     if (!words || !explanation || !asked) return null;
+    if (splitAt) return { ...words, options: [], commits: [], busy: !current };
     const form = control && formDraft && asked ? liveForm({ request: asked, labels, context: explanation, control, draft: formDraft,
-      onDraft: (next) => setFormAt({ identity, draft: next }), onSend: respond, media, owner: holder, disabled: !current,
+      onDraft: (next) => setFormAt({ identity, draft: next }), onSend: respond, media, owner: holder, disabled: !current, inPlace: splitOn?.inPlace,
       cost: asked.reason.reason === 'announce_x' && explanation?.source?.object ? cardAt(explanation.source.object)?.face.manaCost : null }) : null;
     if (!form || !control) return { ...words, options: [], commits: [], busy: !current };
     const combat = asked?.reason.reason === 'combat_damage';
@@ -1250,7 +1444,9 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   // its choices take a click. Space with Ctrl held counts too, so holding
   // Ctrl steps through stops.
   const spacePass = primary.kind === 'pass' && !primary.disabled ? primary.onPass : null;
-  const space = choices.length || warn ? null : state.focus !== null ? spacePass : paySpace ?? (row && !row.busy && rowPrimary ? press(rowPrimary, rowPrimary.id === row.primary) : spacePass);
+  // Browsing, Space presses the bar's Close and nothing else: never a payment or a pass.
+  const space = choices.length || warn ? null : browsed ? rowPrimary ? press(rowPrimary, true) : null
+    : state.focus !== null ? spacePass : paySpace ?? (row && !row.busy && rowPrimary ? press(rowPrimary, rowPrimary.id === row.primary) : spacePass);
   useSpaceAction(scope, catching || beat.hurried ? hold : space, { ctrl: true });
   // A held Space runs once its decision is current, as one press there; a
   // decision the game moves past drops it. Pressed before its bar showed,
@@ -1277,51 +1473,45 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     const busy = main && answering;
     const keyed = main || !!row!.keyed?.includes(action.id);
     return <TableAction key={action.id} tone={main ? 'go' : 'quiet'} keys={keyed ? ['Space'] : undefined} keysIdle={keyed && action.id !== spaceId} badge={action.badge} disabled={disabled} busy={busy}
-      className={production && action.id === 'finish' ? styles.declarationFinish : undefined}
-      title={action.title} aria-pressed={action.pressed} aria-current={action.current || undefined} onClick={press(action, main)}>{action.media}{action.room
-        ? <span className={styles.labels}><span><PlayManaText text={action.label} /></span><span aria-hidden="true"><PlayManaText text={action.room} /></span></span>
-        : <PlayManaText text={action.label} />}</TableAction>;
+      className={action.owner !== undefined ? styles.owned : undefined}
+      style={action.owner !== undefined ? { '--game-seat': `var(--game-seat-${action.owner})` } as CSSProperties : undefined}
+      title={action.title} aria-pressed={action.pressed} aria-current={action.current || undefined} onClick={press(action, main)}>{action.media}<PlayManaText text={action.label} /></TableAction>;
   };
   const rowOptions = row && (row.content || row.options.length) ? <>
     {row.content}
     {row.options.map((option) => 'members' in option ? <GroupedChoice key={identity + option.id} group={option} busy={row.busy} />
-      : 'heading' in option ? <TableActionHeading key={option.id}>{option.heading}</TableActionHeading>
       : rowButton(option, false))}
   </> : null;
-  const prompt = produce && !production && shape && explanation && !equivalent ? <PaymentStrip name={explanation.name} prompt={explanation.prompt} cancelLabel={explanation.cancel}
+  const prompt = !browsed && produce && !production && shape && explanation && !equivalent ? <PaymentStrip name={explanation.name} prompt={explanation.prompt} cancelLabel={explanation.cancel}
     shape={shape} paid={paid} committed={committed} projected={projected} plan={plan} pool={model.player.pool}
     spell={spell} base={spell && view.objects.find(o => o.handle === spell.spell)?.characteristics}
-    tax={spell ? origin.tax : 0n} printed={spell?.spell ? cardAt(spell.spell)?.face.manaCost : null}
+    tax={spell ? origin.tax : 0n} tapped={produce.tapped} printed={spell?.spell ? cardAt(spell.spell)?.face.manaCost : null}
     pay={payable ? pay : null} auto={answered && suggested.length ? () => stage(fill) : null}
     undo={undo} cancel={cancel} busy={!ready} alert={attention} retry={!insufficient && readNow === 'failed' ? () => { setAdviceRead(null); setRetries(n => n + 1); } : null}
-    insufficient={insufficient} proceed={proceed ? {
+    insufficient={insufficient} alternative={alternative ?? null} proceed={proceed ? {
       label: finishing || !continuing ? alternative ?? 'Continue' : 'Continue', disabled: !finishing && !continuing,
       onSelect: plan.length && !finishing ? pay : () => respond(finishAnswer(true)),
     } : null} /> : row ? <>
-    <TableDecisionBar className={gridOpen ? styles.inGrid : undefined} label={row.name} busy={row.busy}
+    <TableDecisionBar label={row.name} busy={row.busy}
       // A row of other commits under the same request, as the opening hand's
       // after the setup row its draft was not ready for, measures again.
-      layoutKey={`${requestKey}:${state.focus ?? ''}:${gridOpen}:${row.layout ?? ''}:${commits.map((action) => action.id).join()}`}
-      name={row.name} progress={row.aside ? <TableSetAsideMark count={row.aside} /> : row.progress} prompt={row.prompt ? <>{row.taps && <span className={styles.taps}>
-        {row.taps.paid.map((symbol, i) => <PlayManaSymbol key={i} symbol={symbol} state="on" />)}
-        <span className={styles.room}>{Array.from({ length: row.taps.room - row.taps.paid.length }, (_, i) => <PlayManaSymbol key={i} symbol="1" />)}</span>
-      </span>}<PlayManaText text={row.prompt} /></> : null} promptTitle={row.about ?? row.prompt}
-      alert={stepNote ?? refusal ?? row.alert} options={rowOptions} trayed={row.trayed || !!row.find} trayLabel={row.trayLabel}
+      layoutKey={`${requestKey}:${state.focus ?? ''}:${row.layout ?? ''}:${commits.map((action) => action.id).join()}`}
+      name={row.name} progress={row.aside ? <TableSetAsideMark count={row.aside} /> : row.progress} prompt={row.prompt ? <PlayManaText text={row.prompt} /> : null} promptTitle={row.about ?? row.prompt}
+      alert={stepNote ?? refusal ?? row.alert} reason={row.reason} options={rowOptions} trayed={row.trayed || !!row.find} trayLabel={row.trayLabel}
       find={row.find && <TableActionFind label={`Find: ${row.prompt}`} value={row.find.text} count={row.find.count} onChange={row.find.onChange} />}
       commits={commits.length ? commits.map((action) => rowButton(action, action.id === row.primary)) : null}
       stack />
     {notes && <TableActions className={`${styles.row} ${styles.over}`} label="Table status">{notes}</TableActions>}
   </> : notes && <TableActions className={styles.row} label="Table status">{notes}</TableActions>;
   // In play the band is always there, at one height, so nothing in it moves the cards.
-  // An open card grid covers the band: the row moves into the grid.
-  const band = model.handReveal === 'full' ? prompt || null : <div className={styles.band}>{gridOpen ? null : prompt}</div>;
+  const band = model.handReveal === 'full' ? prompt || null : <div className={styles.band}>{prompt}</div>;
 
   // Pairs are drawn only while their decision is current.
   const fronted = useMemo(() => withAttackers(ordered, view, cards), [ordered, view, cards]);
   // Creatures or artifacts picked to tap for a cost show tapped, pending, as staged lands do.
   const costTaps = current && pick && asked?.reason.reason === 'chosen_object_cost' && asked.reason.action === 'tap'
     ? pick.options.flatMap((option) => option.handle && state.picks[option.slot]?.includes(option.index) ? [option.handle] : []) : [];
-  const shown = useMemo(() => withTapped(withMove(withSlotMarks(placed()), move), new Set([...staged.map(p => p.plan.source), ...costTaps]), payment?.tapped ?? null),
+  const shown = useMemo(() => withTapped(withMove(withSlotMarks(placed()), move), new Set([...staged.map(p => p.plan.source), ...costTaps, ...tapReserved.keys()]), payment?.tapped ?? null),
     [current, fronted, pairing, asked, state.picks, bottoming, pick, tapKey, move, payment, aliases, explanation]);
   /** Keep the announced target visible when the draft changes. A hit marks
    * its damaging object, never the source of the replacement effect. */
@@ -1385,14 +1575,17 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     return () => window.removeEventListener('keydown', onKey);
   }, [model.opponents]);
   // S focuses the stack: its first object, or the first trigger being ordered.
+  // On a narrow table it opens the stack from its peek, focus following.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key.toLowerCase() !== 's' || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented || e.repeat) return;
       if ((e.target as HTMLElement | null)?.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"], [role="menu"], [role="dialog"], [popover], dialog')) return;
       const item = scope.current?.querySelector<HTMLElement>('[data-play-stack] [data-order-id], [data-play-stack] [data-play-card]');
-      if (!item) return;
+      const peek = scope.current?.querySelector<HTMLButtonElement>('[data-play-peek] button:enabled');
+      if (!item && !peek) return;
       e.preventDefault();
-      item.focus();
+      if (item) item.focus();
+      else peek!.click();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -1421,7 +1614,9 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   // The playtester's side panel: bare, filled by its feed; the bar's Effects closes it.
   // The stack holds the panel open from its first object until the turn ends.
   const [stackHeld, releaseStack] = useStackHold(view.stack.length > 0 || !!beat.stack?.length || stackOrder !== null, view.turn.number);
-  const effectsShown = effectsOpen || (stackHeld && !logOpen);
+  // A narrow table's stack peeks from the band: Effects then opens only when asked.
+  const [stackPeeks, setStackPeeks] = useState(false);
+  const effectsShown = effectsOpen || (stackHeld && !logOpen && !stackPeeks);
   const drawer = logOpen ? { open: true, id: logId, title: 'Log', bare: true, fill: true, onClose: () => setLogOpen(false),
     content: <PlayLog turns={log.turns} names={logNames} follow={log.follow} empty={log.empty} totals={log.totals}
       onLight={(line) => setLogLit(line?.lights ? { id: `log:${line.key}`, text: '', source: { name: '' }, ends: 'ongoing', endsLabel: '', duration: '', cards: line.lights.cards ?? [], seats: line.lights.seats ?? [] } : null)} /> }
@@ -1430,44 +1625,30 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       onShow={(effect: PlayEffect) => { const board = effectBoard(shown, effect); if (board !== undefined) setFocus(board); }} /> };
   // The table waits on another seat: its chip says so.
   const table = useMemo(() => {
-    const base = focus && model.seatPiles.has(focus) ? { ...shown, piles: model.seatPiles.get(focus)! } : shown;
-    const waits = acting === null || !base.opponents ? base
-      : { ...base, opponents: base.opponents.map((seat) => seat.id === seatHandle(acting) ? { ...seat, acting: true } : seat) };
-    // Life a beat has still to land reads as it was until then.
-    const before = <T extends { readonly id?: string | undefined; readonly life: PlayAmount }>(seat: T): T => {
-      const owed = beat.owed.get(seat.id ?? '');
-      return owed ? { ...seat, life: typeof seat.life === 'number' ? seat.life - owed : String(BigInt(seat.life) - BigInt(owed)) } : seat;
-    };
-    const held = beat.owed.size ? { ...waits, player: before(waits.player), ...(waits.opponents ? { opponents: waits.opponents.map(before) } : {}) } : waits;
+    const waits = acting === null || !shown.opponents ? shown
+      : { ...shown, opponents: shown.opponents.map((seat) => seat.id === seatHandle(acting) ? { ...seat, acting: true } : seat) };
+    // Life and hand size a beat has still to land read as they were until then.
+    const held = beat.owed.size ? { ...waits, player: heldSeat(waits.player, beat.owed),
+      ...(waits.opponents ? { opponents: waits.opponents.map((seat) => heldSeat(seat, beat.owed)) } : {}) } : waits;
     return beat.stack && held.stack ? { ...held, stack: { ...held.stack, cards: beat.stack } } : held;
-  }, [shown, acting, focus, model.seatPiles, beat.stack, beat.owed]);
+  }, [shown, acting, beat.stack, beat.owed]);
   // One overlay at a time: the attack count beside its seat, else a pile's cards beside it.
   // The panel takes most of the board's height, its cards readable.
-  const libraryHeight = Math.round(Math.min(520, Math.max(320, (typeof innerHeight === 'number' ? innerHeight : 800) * .5)));
-  const viewed = viewing ? table.piles.find((pile) => pile.id === viewing) : undefined;
-  const overlay = choices.length && ready ? {
-    overlay: <PlayManaChooser choices={choices} />, overlayPlacement: 'card' as const, overlayAnchor: chooser ?? follow,
+  const splitCounts = splitAt && formDraft ? splitAt.colors.map((_, i) => Number(draftValue(formDraft, String(i)) || '0')) : [];
+  const splitAnswer = splitAt && formDraft && asked ? completeDecision(asked, labels, formDraft, explanation) : null;
+  const overlay = splitAt && formDraft && current ? {
+    overlay: <PlayManaSplit title={explanation?.prompt || `Add ${splitAt.total} mana`} total={Number(splitAt.total)} colors={splitAt.colors}
+      counts={splitCounts} max={splitAt.max.map(Number)} disabled={!ready}
+      onCount={(i, n) => setFormAt({ identity, draft: setDraftValue(formDraft, String(i), String(n)) })}
+      onConfirm={() => { if (splitAnswer) respond(splitAnswer); }} />,
+    overlayPlacement: 'card' as const, overlayAnchor: splitAt.source, onOverlayDismiss: () => { if (asked?.cancel) cancel(); },
+  } : choices.length && ready ? {
+    overlay: <PlayManaChooser choices={choices} amount={manaAmount} />, overlayPlacement: 'card' as const, overlayAnchor: chooser ?? follow,
     onOverlayDismiss: () => { if (follow && asked?.cancel) cancel(); else if (follow || edited?.picks) stage(manual); else setEdit(null); },
   } : splitting && attacking && splitting.identity === identity ? {
-    overlay: <CountPrompt title={`Attack ${chipNames.get(splitting.seat) ?? 'that seat'} with how many?`} verb="Attack" max={splitting.ids.length}
+    overlay: <CountPrompt title={`Attack ${chipNames.get(splitting.seat) ?? 'that seat'}`} verb="Attack" max={splitting.ids.length}
       onSubmit={(n) => { setPairs(dropPairs(splitting.ids.slice(-n), splitting.seat)); setSplitting(null); }} onClose={() => setSplitting(null)} />,
     overlayAnchor: splitting.seat, overlayPlacement: 'popover' as const, onOverlayDismiss: () => setSplitting(null),
-  } : library && shelved && !shelved.hidden ? {
-    overlay: <LibraryView key={identity} label={library.label} card={(id) => cardAt(id)!} height={libraryHeight} busy={!current || !!carried}
-      onHide={() => setShelf({ ...shelved, hidden: true })} onEscape={() => { if (asked?.cancel) cancel(); }}
-      {...library.mode === 'arrange'
-        ? { rows: library.rows, placement: shelved.placement, onChange: (placement: LibraryPlacement) => setShelf({ ...shelved, placement }) }
-        : { ids: library.ids, max: library.max, chosen: shelved.chosen, onChoose: (chosen: readonly string[]) => setShelf({ ...shelved, chosen }) }} />,
-    overlayAnchor: null, overlayPlacement: 'dock' as const, dockHeight: libraryHeight,
-  } : gridOpen ? {
-    overlay: <PlayZoneView key={requestKey} label={explanation!.prompt} cards={gridCards} zone="pick" search
-      footer={() => prompt} onClose={() => setGridShut(requestKey)} />,
-    overlayAnchor: null, overlayPlacement: 'pile' as const,
-  } : viewed ? {
-    // Look only: live cards move by core's answers.
-    overlay: <PlayZoneView key={viewed.id} label={viewed.seat ? `${chipNames.get(viewed.seat) ?? 'Seat'}, ${viewed.label}` : viewed.label}
-      cards={pileCards.get(viewed.id) ?? NO_CARDS} zone={viewed.id.split(':').at(-1)!} pile={viewed.id} onClose={() => setViewing(null)} />,
-    overlayAnchor: viewed.id, overlayPlacement: 'pile' as const, onOverlayDismiss: () => setViewing(null),
   } : {};
   // The viewer's move: any decision of theirs the client does not answer.
   const yourMove = !!request && request.player === view.viewer && !passing && !forcing && askState !== 'sent';
@@ -1536,9 +1717,19 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       speed={beats?.speed} onSpeedChange={beats?.onSpeedChange}
       menu={menu} menuNote={menuNote} menuAt={menuAt} />
     <div className={styles.field}>
-      <PlayTable model={table} adapter={adapter} settings={settings} label="Live table" prompt={band} stackOrder={stackOrder} stackDots={beat.dots} stackTurn={view.turn.number} onStackClose={releaseStack}
+      <PlayTable model={table} adapter={adapter} settings={settings} label="Live table" prompt={band} stackOrder={stackOrder} stackDots={beat.dots} stackTurn={view.turn.number} onStackClose={releaseStack} onStackPeek={setStackPeeks}
         selected={NONE} onSelectionChange={() => {}} drawer={drawer} highlight={effectsShown ? lit : logOpen ? logLit : null}
-        focus={focus} onFocusChange={setFocus} rollNotice={rollNotice} onTableMenu={(x, y) => menuAt.current?.(x, y)} alternate={alternate}
+        focus={focus} onFocusChange={setFocus} rollNotice={rollNotice} revealNotice={revealNotice} onTableMenu={(x, y) => menuAt.current?.(x, y)} alternate={alternate}
+        stage={browse && browsed ? { open: browse.open, onToggle: () => setBrowse({ ...browse, open: !browse.open }), origin: browsed.id,
+          content: <><Gallery key={`browse ${browsed.id}`} title={pileTitle(browsed)} cards={pileCards.get(browsed.id) ?? NO_CARDS} zone={browsed.id.split(':').at(-1)!}
+            display={gallery} onDisplay={onGalleryChange ?? (() => {})} onView={() => setBrowse({ ...browse, open: false })} />{decisionGallery}</> }
+          : onStage && shelved ? { open: !shelved.hidden, onToggle: toggleStage,
+          content: onStage.mode === 'arrange'
+            ? <CenterStage key={identity} title={stageTitle} source={stageSource} card={(id) => cardAt(id)!} busy={!current || !!carried}
+              rows={onStage.rows} placement={shelved.placement} onChange={(placement) => setShelf({ ...shelved, placement })} />
+            : <CenterStage key={identity} title={stageTitle} source={stageSource} card={(id) => cardAt(id)!} busy={!current || !!carried}
+              choose={{ ids: onStage.ids, max: onStage.max, chosen: shelved.chosen, onChoose: (chosen) => setShelf({ ...shelved, chosen }) }} /> }
+          : galleryShown ? { open: galleryOpen, onToggle: toggleGallery, origin: galleryShown.origin, content: <>{decisionGallery}</> } : null}
         {...overlay} />
     </div>
     {warn && <dialog ref={dialog} className={styles.warning} aria-label="Pass with mana floating?"
@@ -1557,12 +1748,15 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
 }
 
 /** The library panel's commit: core's empty answer label while nothing is
- * picked ("Find nothing"), else its commit ("Find"), Done when it has none;
- * the other label keeps its room. */
-function libraryLabel(words: { readonly submit?: string | null; readonly empty?: string | null }, none: boolean): { label: string; room?: string } {
-  const go = words.submit ?? 'Done';
-  if (!words.empty) return { label: go };
-  return none ? { label: words.empty, room: go } : { label: go, room: words.empty };
+ * picked ("Find nothing"), else its commit ("Find"), which core always sends
+ * for every library pick. */
+function libraryLabel(submit: string | null | undefined, empty: string | null | undefined, none: boolean): { label: string } {
+  return { label: none && empty ? empty : submit ?? 'Confirm' };
+}
+
+/** The bar's way between the Gallery and the table. */
+function galleryToggle(noun: string, open: boolean, onSelect: () => void): RowAction {
+  return { id: 'view', label: open ? 'View table' : `Return to ${noun}`, onSelect };
 }
 
 /** One button of the decision bar. */
@@ -1576,12 +1770,12 @@ interface RowAction {
   readonly pressed?: boolean;
   /** A small picture before the label, such as the card the action names. */
   readonly media?: ReactNode;
-  /** Its place in an order; null keeps the place's room while unplaced. */
-  readonly badge?: number | null;
+  /** Its place in an order, once placed. */
+  readonly badge?: number;
   /** The slot the next click fills, such as the second of two targets. */
   readonly current?: boolean;
-  /** The other label it shows under this decision: the button keeps the wider one's room. */
-  readonly room?: string | undefined;
+  /** The seat colour of the card's owner, for a card in another seat's pile. */
+  readonly owner?: number;
   readonly onSelect: () => void;
 }
 interface RowGroup {
@@ -1590,7 +1784,7 @@ interface RowGroup {
   readonly media: ReactNode;
   readonly members: readonly RowAction[];
 }
-type RowOption = RowAction | RowGroup | RowHeading;
+type RowOption = RowAction | RowGroup;
 
 /** Keep the counted button and commits still while the chooser inspects individual copies. */
 function GroupedChoice({ group, busy }: { group: RowGroup; busy: boolean }) {
@@ -1605,11 +1799,6 @@ function GroupedChoice({ group, busy }: { group: RowGroup; busy: boolean }) {
     }))} />
   </>;
 }
-/** A section's name among the options, such as an opponent's seat. */
-interface RowHeading {
-  readonly id: string;
-  readonly heading: string;
-}
 /** What the decision bar asks now (TableDecisionBar): L the source's
  * `name`, the `progress` slot and core's `prompt` (`about` in full on
  * hover); C the `options`; R the `commits`, `primary` last on Space.
@@ -1618,11 +1807,11 @@ interface RowHeading {
 interface Row {
   readonly name: string;
   readonly progress?: string | null;
-  /** A convoke tap's symbols paid so far, in room for the most it takes. */
-  readonly taps?: { readonly paid: readonly string[]; readonly room: number } | null;
   readonly prompt?: string | null;
   readonly about?: string | null | undefined;
   readonly alert?: string | null;
+  /** Core's reason a pressed answer falls short, over the bar. */
+  readonly reason?: string | null;
   readonly options: readonly RowOption[];
   readonly commits: readonly RowAction[];
   readonly primary?: string | null;
@@ -1648,7 +1837,7 @@ interface Row {
 const PAIR_WORDS = {
   attack: { subject: 'Attack', partner: 'Attack', one: 'attacker', many: 'attackers' },
   block: { subject: 'Block', partner: 'Block', one: 'block', many: 'blocks' },
-  pair: { subject: 'Choose', partner: 'Pair with', one: 'pair', many: 'pairs' },
+  pair: { subject: 'Choose', partner: 'Pair', one: 'pair', many: 'pairs' },
 } as const;
 
 type LocalState = { readonly picks: TableDraft; readonly armed: number | null };
@@ -1665,7 +1854,7 @@ function pairCandidate(pairing: TablePairing, asked: DecisionRequest, state: Loc
     const ends = armed.allowed.filter((end) => end.handle === id);
     const picked = ends.some((end) => state.picks[armed.slot]?.includes(end.index));
     if (ends.length && (picked || ends.some((end) => admitsTablePick(asked, state.picks, { slot: armed.slot, index: end.index }))))
-      return { label: `${words.partner} with ${armed.subject.label}`, picked };
+      return { label: `${words.partner} with ${armed.subject.label}`, short: words.partner, picked };
   }
   const slots = subjectSlots(pairing, id);
   if (!slots.length) return null;
@@ -1700,15 +1889,18 @@ function pairChoose(pairing: TablePairing, asked: DecisionRequest, state: LocalS
 
 /** The table with the drafted pairs on it: an attacker points at the seat
  * it will attack, in that seat's colour; blockers and what they block carry
- * a badge naming each other. Display only; the answer is the draft. */
+ * a badge naming each other. A creature with an attack requirement carries
+ * core's words for it from the start. Display only; the answer is the draft. */
 function withPairs(model: PlayTableModel, pairing: TablePairing, asked: DecisionRequest, picks: TableDraft): PlayTableModel {
   const pairs = draftedPairs(pairing, picks);
-  if (!pairs.length) return model;
+  const required = pairing.slots.filter((slot) => slot.requirement && slot.subject.handle);
+  if (!pairs.length && !required.length) return model;
   const tones = new Map(model.opponents?.map((seat) => [seat.id, seat.tone ?? 0]));
   const seatOf = new Map<string, string>();
   model.opponents?.forEach((seat) => seat.cards.forEach((card) => seatOf.set(card.id, seat.id)));
   const extra = new Map<string, { attack?: PlayCard['attack']; marks: PlayBadge[] }>();
   const at = (id: string) => { let e = extra.get(id); if (!e) extra.set(id, e = { marks: [] }); return e; };
+  for (const slot of required) at(slot.subject.handle!).marks.push({ key: 'requirement', short: '', icon: 'attack', label: slot.requirement!, tone: 'accent' });
   const into = new Map<string, string[]>();
   for (const { slot, partner } of pairs) {
     const subject = slot.subject.handle;

@@ -15,7 +15,63 @@ const DECREE: &str = record!("932668fa-d6e3-41c0-ad0c-8e0a00e68d11");
 const REIVER: &str = record!("7dcb95a9-c114-4333-8b45-4380f92d9695");
 const PROTECTION_MAGIC: &str = record!("1380f0cc-e875-46ec-a802-c6684bf3965c");
 const SOULCOIL_VIPER: &str = record!("24c3c505-ddaa-4adb-983e-7c78d9933cc7");
+const SHIELDMATES_BLESSING: &str = record!("4ed55e9c-84ea-42a3-a32f-469da56b3eb5");
 const DELIGHTED_HALFLING: &str = record!("f9d3b046-0b95-4103-a630-4b3fb88bb60b");
+
+/// CR 122.1c, 122.1h, 616.1: spent shield counters and finality redirects are published.
+#[test]
+fn shield_and_finality_counters_publish_what_they_replaced() {
+    use {VisibleTableEvent::*, mtg_contracts::kir::CounterKind::Shield};
+    let rows: [(&[&str], &str, &str, &str); 3] = [
+        // Murder: the replacement order replays the instruction's settling batch.
+        (
+            &[PROTECTION_MAGIC, MENDING_TOUCH],
+            "any; 0H Protection Magic; 0H Mending Touch; 0H Murder; 0B Grizzly Bears; 0B Plains*2; 0B Forest; 0B Swamp*3; libs Forest*4",
+            "play 0 t=3 pay=4,5; play 1 t=3 pay=6; play 2 t=3 pay=7..=9 prio; to_choice; pick 1",
+            "zone 3=B; ctr 3:shield=0",
+        ),
+        (
+            &[PROTECTION_MAGIC, SHIELDMATES_BLESSING],
+            "any; 0H Protection Magic; 0H Shieldmate's Blessing; 0H Lightning Bolt; 0B Grizzly Bears; 0B Plains*3; 0B Mountain; libs Forest*4",
+            "play 0 t=3 pay=4,5; play 1 t=3 pay=6; play 2 t=3 pay=7 prio; to_choice",
+            "zone 3=B; dmg 3=0; ctr 3:shield=0",
+        ),
+        (
+            &[SOULCOIL_VIPER],
+            "0B Soulcoil Viper; 0G Grizzly Bears; 0H Disfigure; 0B Swamp*2; libs Forest*4",
+            "use 0 t=1 pay=3; play 2 t=1 pay=4 prio; pass 3; req; pass",
+            "zone 0=G0; zone 1=E",
+        ),
+    ];
+    for (cards, board, script, after) in rows {
+        let mut g = setup(cards, board);
+        exec(&mut g, script);
+        if script.ends_with("to_choice") {
+            let d = g.req();
+            let labels = crate::checked_decision_labels(&g, &d).decision_context;
+            let shield = labels.unwrap().candidates.iter().position(|c| {
+                let h = c.hit.as_ref().unwrap();
+                h.kind == DamageEffectKind::ShieldCounter
+                    && h.label.as_deref() == Some("Shield counter")
+            });
+            exec(&mut g, &format!("pick {}", shield.unwrap()));
+        }
+        let events = g.advance_with_table_events(Budget::unlimited()).1[0].clone();
+        let published = |e: &_| match e {
+            CountersChanged {
+                counter: Shield,
+                current,
+                ..
+            } => *current == Quantity::zero(),
+            Moved {
+                replaced: Some(r), ..
+            } => r.by == [VisibleMoveReason::Finality],
+            _ => false,
+        };
+        assert!(events.iter().any(published), "{events:?}");
+        check(&g, after);
+    }
+}
 
 #[test]
 fn counterspell_mana_leak_stifle_and_shield_bypass_scenarios() {
@@ -89,13 +145,6 @@ fn counterspell_mana_leak_stifle_and_shield_bypass_scenarios() {
             "0H Protection Magic*2; 0B Grizzly Bears; 0B Plains*4; 1B Grizzly Bears*2; libs Forest*4",
             "play 0 t=2 pay=3,4; play 1 t=2 pay=5,6; atk 2->1; blk 7->2,8->2; to_choice; dmg_dist 7=2,8=0; req",
             "zone 2=B; dmg 2=0; ctr 2:shield=1; zone 7=G1",
-        ),
-        (
-            "a finality counter exiles the returned creature as it dies",
-            &[SOULCOIL_VIPER],
-            "0B Soulcoil Viper; 0G Grizzly Bears; 0H Disfigure; 0B Swamp*2; libs Forest*4",
-            "use 0 t=1 pay=3; play 2 t=1 pay=4",
-            "zone 0=G0; zone 1=E",
         ),
     ]);
 }
@@ -217,28 +266,11 @@ fn uncounterable_outcome_regeneration_forgeries_and_halfling_mana() {
         panic!("pay")
     };
     assert!(pool.restricted.is_empty());
-    Driver::answer(
+    exec(&mut nonleg, "finish_undo; req; recover");
+    assert_eq!(nonleg.state.rules.players[0].restricted_mana, bucket);
+    exec(
         &mut nonleg,
-        u64::MAX,
-        Answer::Pay {
-            pay: PayAnswer::Finish {
-                undo_on_failure: true,
-            },
-        },
-    );
-    Driver::answer(
-        &mut nonleg,
-        u64::MAX,
-        Answer::Pay {
-            pay: PayAnswer::Spend {
-                unrestricted: BTreeMap::from([(Color::G, 1.into())]),
-            },
-        },
-    );
-    exec(&mut nonleg, "req; recover");
-    assert!(
-        !nonleg.state.rules.stack[0].mana_uncounterable
-            && nonleg.state.rules.players[0].restricted_mana == bucket
+        "pass; cast 4; t s0; pay 5,6; pass 4; req; chk stack=0; chk zone 2=G0",
     );
     exec(&mut g, "cast 1");
     let Shape::Pay { pool, .. } = g.req().shape else {
@@ -264,10 +296,8 @@ fn uncounterable_outcome_regeneration_forgeries_and_halfling_mana() {
             },
         },
     );
-    exec(&mut g, "req");
-    assert!(g.state.rules.stack[0].mana_uncounterable);
     exec(
         &mut g,
-        "pass; cast 4; t s0; pay 5,6; pass 4; req; chk stack=1; recover",
+        "req; pass; cast 4; t s0; pay 5,6; pass 4; req; chk stack=1; recover",
     );
 }

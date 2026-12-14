@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import {
   TableBar, TableBarBack, TableBarButton, TableBarChip, TableBarLabel, TableBarPrimary, TableBarPrimaryMore, TableBarRule, TableBarStatus,
   TableMenu, TableSteps, useTableMenu, type PlayRows, type TableMenuItem, type TableStep, type TableStepMenu,
@@ -126,7 +126,6 @@ export function LiveStartingBar({ stops, status, busy = true, starting = false, 
       <TableBarRule />
       <div className={styles.act}>
         <span className={styles.primary}><TableBarStatus busy={busy}>{status}</TableBarStatus></span>
-        <span className={styles.notes} />
       </div>
     </>}
     end={<>
@@ -235,13 +234,39 @@ export function LiveBar({ turn, round = null, owner, step, own, setup, firstStri
     total.current = now;
   }, [passed?.total]);
   const preset = presetName(stops);
+  const lastPassed = passed?.last ? `${passed.last.name}${passed.last.times > 1 ? ` ×${passed.last.times}` : ''}` : '';
+  // A ↷ name the notes can't hold whole shows only the chip's mark and
+  // image, never a cut word; the name stays in its title and label.
+  const notesRef = useRef<HTMLSpanElement>(null);
+  const [bare, setBare] = useState(false);
+  const need = useRef({ name: '', width: 0 });
+  useLayoutEffect(() => {
+    const notes = notesRef.current;
+    if (!notes) return;
+    const fit = () => {
+      const chip = notes.querySelector<HTMLElement>(`.${styles.passedChip}`), label = chip?.querySelector<HTMLElement>('[data-passed-name]');
+      if (!chip || !label) return;
+      const notice = notes.querySelector<HTMLElement>(`.${styles.notice}`);
+      // The whole chip's width is measured while its name shows; a new name
+      // shows again to be measured.
+      if (label.dataset.bare === undefined) need.current = { name: label.textContent ?? '', width: chip.offsetWidth - label.clientWidth + label.scrollWidth };
+      else if (need.current.name !== label.textContent) return setBare(false);
+      const cap = parseFloat(getComputedStyle(chip).maxInlineSize);
+      const room = Math.min(notes.clientWidth - (notice ? notice.offsetWidth + 6 : 0), Number.isNaN(cap) ? Infinity : cap);
+      setBare(need.current.width > room + 0.5);
+    };
+    fit();
+    const watch = new ResizeObserver(fit);
+    watch.observe(notes);
+    return () => watch.disconnect();
+  }, [notice?.text, passed?.running, lastPassed, bare]);
   const chip = passed && (passed.running !== null || passed.last) ? <>
     <TableBarChip {...passedMenu.trigger}
-      aria-label={`Passed for you: ${passed.running ?? passed.last!.times}`} title={passed.running === null ? passed.last!.title : 'Passed for you'}
+      aria-label={`Passed for you: ${passed.running ?? lastPassed}`} title={passed.running !== null ? 'Passed for you' : bare ? `${lastPassed}: ${passed.last!.title}` : passed.last!.title}
       media={passed.running === null ? passed.last!.media : undefined} className={styles.passedChip}>
       {flash > 0 && <span key={flash} className={styles.flash} aria-hidden="true" />}
       <span aria-hidden="true">↷</span>
-      <span className={styles.clip}>{passed.running !== null ? passed.running : <>{passed.last!.name}{passed.last!.times > 1 && ` ×${passed.last!.times}`}</>}</span>
+      <span className={styles.clip} data-passed-name="" data-bare={bare || undefined}>{passed.running ?? lastPassed}</span>
     </TableBarChip>
     <TableMenu label="Passed for you" {...passedMenu.menu} items={passed.entries.length ? [
       { kind: 'heading', id: 'passed', label: 'Passed for you this turn' },
@@ -258,6 +283,10 @@ export function LiveBar({ turn, round = null, owner, step, own, setup, firstStri
           ? <TableBarChip tone="warn" className={styles.full} aria-label="Full control this turn: cancel" title="Cancel Full control this turn"
             onClick={onCancelFull}>Full control</TableBarChip>
           : <TableBarChip tone="warn" className={styles.full}>Full control</TableBarChip>)}
+        <span ref={notesRef} className={styles.notes}>
+          {notice && <TableBarChip tone={notice.quiet ? undefined : 'warn'} media={notice.media} title={notice.text} className={styles.notice}><span className={styles.clip}>{notice.text}</span></TableBarChip>}
+          {chip}
+        </span>
         <TableBarLabel><span className={styles.turn} title={owner}>
           <span>{round !== null ? <>Round <b>{round}</b></> : <>Turn <b>{turn}</b></>}</span><small>{owner}</small>
         </span></TableBarLabel>
@@ -265,14 +294,9 @@ export function LiveBar({ turn, round = null, owner, step, own, setup, firstStri
       center={<TableSteps label={own ? 'Steps of your turn: dots are your stops' : "Steps of this turn: dots are your stops on others' turns"} steps={steps} onStep={onStep} />}
       trail={<>
         <TableBarRule />
-        {/* The primary command from the track's edge, its notes from the
-            tools': each holds its place whatever the other says. */}
+        {/* The primary command from the track's edge; its notes sit on the lead's side. */}
         <div className={styles.act}>
           <span className={styles.primary}><Primary primary={primary} full={!!full} /></span>
-          <span className={styles.notes}>
-            {notice && <TableBarChip tone={notice.quiet ? undefined : 'warn'} media={notice.media} title={notice.text}><span className={styles.clip}>{notice.text}</span></TableBarChip>}
-            {chip}
-          </span>
         </div>
       </>}
       end={<>
@@ -395,10 +419,10 @@ function PassPrimary({ primary, full }: { primary: Extract<LivePrimary, { kind: 
   ];
   return <>
     <TableBarPrimary keys={['Space']} aria-keyshortcuts="Space" disabled={primary.disabled} onClick={primary.onPass} cue={cue}
-      tone={full ? 'warn' : undefined}>{primary.label}</TableBarPrimary>
-    {primary.offers.length > 0 && <>
-      <TableBarPrimaryMore label="Pass until" aria-keyshortcuts="Y" disabled={primary.disabled} tone={full ? 'warn' : undefined} {...offers.trigger} />
-      <TableMenu label="Pass until" {...offers.menu} items={items} />
-    </>}
+      title={primary.label} tone={full ? 'warn' : undefined}>{primary.label}</TableBarPrimary>
+    {/* Kept, disabled, with nothing to offer, as the command's one end. */}
+    {offered ? <TableBarPrimaryMore label="Pass until" aria-keyshortcuts="Y" tone={full ? 'warn' : undefined} {...offers.trigger} />
+      : <TableBarPrimaryMore label="Pass until" disabled tone={full ? 'warn' : undefined} />}
+    {primary.offers.length > 0 && <TableMenu label="Pass until" {...offers.menu} items={items} />}
   </>;
 }

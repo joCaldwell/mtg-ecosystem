@@ -200,21 +200,20 @@ fn frame_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
             vec![],
             Shape::Number {
                 min: txn.x_target_selection_minimum()?,
-                // CR 107.3a, 601.2b-c: the lesser of the target and life bounds.
-                max: match (
+                // CR 107.3a, 601.2b-c: the least of the target, life and
+                // cost-object bounds.
+                max: [
                     txn.x_target_selection_limit()?,
                     txn.life_x_limit(txn.top()?)?,
-                ) {
-                    (Some(targets), Some(life)) => Some(targets.min(life)),
-                    (targets, life) => targets.or(life),
-                },
+                    txn.object_x_limit(txn.top()?)?,
+                ]
+                .into_iter()
+                .flatten()
+                .min(),
             },
         ),
         Frame::AnnounceCounterRemoval { cast } => txn.counter_removal_decision(cast)?,
         Frame::SpendMana { cast } if let Some(decision) = txn.delve_decision(cast)? => decision,
-        Frame::SpendMana { cast } if let Some(decision) = txn.tap_payment_decision(cast)? => {
-            decision
-        }
         Frame::Mana { cast } if txn.free_mana(cast)? => return Ok(None),
         Frame::Mana { cast } | Frame::SpendMana { cast } => {
             // CR 601.2g–h: the outer quote belongs to the unfinished top
@@ -263,6 +262,12 @@ fn frame_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
                 *player,
                 Reason::ManaColor {
                     source: Some(*source),
+                    amount: mana_permanents::tap_mana_amount(
+                        txn,
+                        *player,
+                        *source,
+                        Quantity::from(1),
+                    )?,
                 },
                 candidates,
                 1,

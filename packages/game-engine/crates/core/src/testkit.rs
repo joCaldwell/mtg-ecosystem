@@ -416,7 +416,7 @@ pub trait GameTestkit {
         &self,
         viewer: PlayerId,
         request: Option<&Decision<Viewer>>,
-    ) -> Option<DecisionContext>;
+    ) -> Result<Option<DecisionContext>, QueryRejection>;
     fn phase_in_for_next_untap(
         &mut self,
         previous_owner: PlayerId,
@@ -561,6 +561,7 @@ pub trait GameTestkit {
         id: TriggerId,
     ) -> Result<VisiblePendingTrigger, String>;
     fn visible_player(&self, player: PlayerId) -> Result<VisiblePlayer, String>;
+    fn pick_route(&self) -> Option<decision_context::PickRoute<'_>>;
     fn visible_stack(&self, viewer: PlayerId, index: usize) -> Result<VisibleStackEntry, String>;
     fn instruction_cause(&self, frame: &Resolving, source_block: u32)
     -> Result<BatchCause, String>;
@@ -569,6 +570,9 @@ pub trait GameTestkit {
     fn release_detached(&mut self);
 }
 impl GameTestkit for Game {
+    fn pick_route(&self) -> Option<decision_context::PickRoute<'_>> {
+        RulesTxn::pick_route(self, &self.next_test_decision().reason)
+    }
     fn action_hand(&self, player: PlayerId) -> Vec<ObjectId> {
         RulesTxn::action_hand(self, player)
     }
@@ -1086,7 +1090,7 @@ impl GameTestkit for Game {
         &self,
         viewer: PlayerId,
         request: Option<&Decision<Viewer>>,
-    ) -> Option<DecisionContext> {
+    ) -> Result<Option<DecisionContext>, QueryRejection> {
         RulesTxn::permitted_decision_context(self, viewer, request)
     }
     fn phase_in_for_next_untap(

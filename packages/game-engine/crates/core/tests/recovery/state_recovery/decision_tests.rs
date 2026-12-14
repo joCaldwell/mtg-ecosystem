@@ -1,5 +1,6 @@
 //! CR 118.12: decision records survive recovery, depart-to-unable, and reject tampered/illegal reads.
 use super::*;
+use crate::support::{gy, pick_flag};
 use mtg_contracts::kir::{Context, KirError, Node, StepDecision as SD};
 
 fn prep_spell(node: Node, hand: &[&str]) -> Prepared {
@@ -112,7 +113,7 @@ fn a_decision_recovers_and_a_tampered_record_is_rejected() {
 #[test]
 fn another_players_decision_and_their_departure_records_cannot() {
     let opt = r#"{"optional":{"chooser":{"player":"is","who":{"ref":"event_player","role":"active_player"}},"node":{"do":{"verb":"gain_life","player":{"player":"is","who":{"ref":"event_player","role":"active_player"}},"amount":{"amount":"fixed","value":"1"}}}}}"#;
-    let sac = r#"{"if_pays":{"payer":{"player":"is","who":{"ref":"event_player","role":"active_player"}},"payment":{"term":"object","cost":{"subject":"chosen","action":"sacrifice","filter":[{"atom":"type","kind":"creature"}],"count":1,"another":false}},"required":true,"node":{"seq":[]}}}"#;
+    let sac = r#"{"if_pays":{"payer":{"player":"is","who":{"ref":"event_player","role":"active_player"}},"payment":{"term":"object","cost":{"subject":"chosen","action":"sacrifice","filter":[{"atom":"type","kind":"creature"}],"count":{"fixed":"1"},"another":false}},"required":true,"node":{"seq":[]}}}"#;
     let cond_s = r#"{"event":{"pattern":{"event":"step_begins","step":"beginning_of_combat","active":{"player":"opponents_of","of":{"player":"is","who":{"ref":"controller","role":"ability_controller"}}}}}}"#;
     let isa: &[&str] = &["Isamaru, Hound of Konda"];
     let cases: [(&str, &[&str], bool, SD); 6] = [
@@ -143,15 +144,7 @@ fn another_players_decision_and_their_departure_records_cannot() {
             bd = bd.permanent_or_hand(n, 1, 1, false);
         }
         let mut g = Game::new(bd.libraries("Forest", 4).prepare());
-        while g.state.rules.stack.is_empty() {
-            let d = g.req();
-            let a = match d.reason {
-                Reason::Attackers => d.attack(vec![]),
-                Reason::Priority => d.pass(),
-                r => panic!("{r:?}"),
-            };
-            g.reply(&d, a);
-        }
+        g.pass_until(|g, _| !g.state.rules.stack.is_empty());
         assert_eq!(g.state.rules.active, Some(PlayerId(1)));
         let departs = exp == SD::Unable && (optional || !bf.is_empty());
         if departs {
@@ -182,10 +175,7 @@ fn another_players_decision_and_their_departure_records_cannot() {
         };
         assert_eq!(g.life(0), plus(&before, delta), "case {idx}: {exp:?}");
         if !departs && !optional {
-            assert_eq!(
-                count_zone(&g, Zone::Graveyard { owner: PlayerId(1) }),
-                bf.len()
-            );
+            assert_eq!(count_zone(&g, gy(1)), bf.len());
         }
         assert_recoverable((&g).into());
     }

@@ -4,6 +4,7 @@ members = [
     "packages/game-engine/crates/compiler",
     "packages/game-engine/crates/contracts",
     "packages/game-engine/crates/core",
+    "packages/game-engine/crates/core-tests",
     "packages/game-engine/crates/env",
     "packages/game-engine/crates/observe",
     "packages/game-engine/crates/oracle-ast",

@@ -8,6 +8,43 @@ pub(super) fn lower(
     cx: &mut StepCx<'_>,
     movement: &ast::EffectMoveZone,
 ) -> Result<Instruction, Failure> {
+    if let Some(Instruction::Kernel { node, source_block }) =
+        super::selection::milled(cx, movement)?
+    {
+        // CR 608.2d: a "may" the sentence control doesn't peel (a mode, a
+        // for-each body) takes the same one fold a peeled one does.
+        let node = match movement.optional {
+            Some(_) => {
+                crate::compose::control::optional(PlayerExpr::you(cx.context), Box::new(node))?
+            }
+            None => node,
+        };
+        return Ok(Instruction::Kernel { node, source_block });
+    }
+    // CR 608.2d, 402.3: a printed "may" the sentence control doesn't peel
+    // (a mode, a for-each body) applies the shared rule to the move lowered
+    // without it: your choice of hand or graveyard cards. Every other move
+    // keeps its refusal.
+    if movement.optional.is_none() || movement.from.is_some() {
+        return lower_move(cx, movement);
+    }
+    if movement.decided_by.is_some() {
+        return Err(step("move-zone", "optional"));
+    }
+    let Instruction::Kernel { node, source_block } = lower_move(cx, movement)?;
+    let you = PlayerExpr::you(cx.context);
+    let yours = matches!(&node, kir::Node::Do(Verb::Search { player, search })
+        if *player == you && search.from != kir::SelectionZone::Library);
+    if !yours {
+        return Err(step("move-zone", "optional"));
+    }
+    Ok(Instruction::Kernel {
+        node: crate::compose::control::optional(you, Box::new(node))?,
+        source_block,
+    })
+}
+
+fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Instruction, Failure> {
     let ast::EffectMoveZone {
         optional,
         decided_by,
@@ -44,7 +81,6 @@ pub(super) fn lower(
         {
             return Err(step("move-zone", "from"));
         }
-        uncounted(cx)?;
         let to = Destination::Battlefield {
             face_down: false,
             controller: PlayerExpr::you(cx.context),
@@ -54,7 +90,7 @@ pub(super) fn lower(
         };
         return own_graveyard_card(cx, what, from, optional.is_some(), to, "move-zone");
     }
-    if optional.is_some() || decided_by.is_some() {
+    if decided_by.is_some() {
         return Err(step("move-zone", "optional"));
     }
     let (counters, attacking) = entry_modifiers(entry.as_deref())?;
@@ -72,7 +108,6 @@ pub(super) fn lower(
             Err(step("move-zone", "entry_modifier"))
         }
     };
-    uncounted(cx)?;
     let what = what.as_ref();
     // CR 110.2a and 614.1c: a permanent card from your graveyard enters
     // under your control, tapped when the move specifies it.
@@ -252,7 +287,7 @@ pub(super) fn lower(
             uncountered()?;
             return Ok(Instruction::move_target(slot, entry, cx.source_block));
         }
-        let slot = bind_graveyard_target(cx.program, cx.slots, what, false)?;
+        let slot = bind_graveyard_target(cx.program, cx.slots, what, false, cx.x.is_none())?;
         if controller.is_none()
             && matches!(
                 cx.program.targets[slot as usize].domain,
@@ -353,7 +388,7 @@ pub(super) fn lower(
         ) {
             return Err(step("move-zone", "graveyard_target_destination"));
         }
-        let slot = bind_graveyard_target(cx.program, cx.slots, what, own_library)?;
+        let slot = bind_graveyard_target(cx.program, cx.slots, what, own_library, cx.x.is_none())?;
         return Ok(Instruction::move_target(slot, destination, cx.source_block));
     }
     let to = lower_zone_destination(to)?;
@@ -395,22 +430,19 @@ pub(super) fn own_graveyard_card(
     to: Destination,
     verb: &'static str,
 ) -> Result<Instruction, Failure> {
-    if !cx.graveyard_source
-        || !crate::compose::costs::your_graveyard(from)
-        || !crate::references::names_source(what)
-    {
+    if !crate::compose::costs::your_graveyard(from) {
         return Err(step(verb, "from"));
     }
-    let node = kir::Node::Do(Verb::Move {
-        what: SetExpr::source(),
-        to,
-    });
+    // CR 400.7f, 603.6e: an Aura's host-departure trigger moves the card
+    // the Aura became in its owner's graveyard.
+    let what = match referent::successor(cx, what, &to)? {
+        Some(object @ Ref::SourceSuccessor) => SetExpr::One { object },
+        _ if cx.graveyard_source && crate::references::names_source(what) => SetExpr::source(),
+        _ => return Err(step(verb, "from")),
+    };
+    let node = kir::Node::Do(Verb::Move { what, to });
     let node = if optional {
-        kir::Node::Optional {
-            chooser: PlayerExpr::you(cx.context),
-            up_to: false,
-            node: Box::new(node),
-        }
+        crate::compose::control::optional(PlayerExpr::you(cx.context), Box::new(node))?
     } else {
         node
     };

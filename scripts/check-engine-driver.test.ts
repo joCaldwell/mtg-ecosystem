@@ -6,7 +6,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { testThreads, engineCheckPlans, expectedTestTargets, parseCheckArguments, runCheckPhases, measuredCommand, nativeEnvironment, nativeLock, sourceIdentity, withAdvisoryLock } from "./check-engine-driver.ts";
-import { cargoRuntimeEnv, changedPaths, gateSelection, parsePackageId, runFastGate } from "./check-engine-fast-gate.ts";
+import { cargoRuntimeEnv, changedPaths, gateSelection, parsePackageId, runFastGate, rustGateCacheKey } from "./check-engine-fast-gate.ts";
 
 const commitArgs = ["-c", "commit.gpgsign=false", "-c", "user.name=Focused test", "-c", "user.email=focused@example.invalid", "commit", "--quiet", "-m", "fixture"];
 
@@ -18,9 +18,9 @@ test("plans: one feature shape, cache admission under the lock, harness suites i
   const shape = ["--locked", "--workspace", "--features", "mtg-core/testkit"];
   const production = ["check", "--locked", "-p", "mtg-server", "-p", "mtg-sim"];
   const cargo = (name: keyof typeof engineCheckPlans) => engineCheckPlans[name].phases.filter(phase => phase.command === "cargo").map(phase => phase.args);
-  assert.deepEqual(cargo("check"), [["check", ...shape, "--all-targets"], production]);
+  assert.deepEqual(cargo("check"), [["check", ...shape, "--lib", "--bins", "--tests", "--examples"], production]);
   assert.deepEqual(cargo("gate"), [
-    ["clippy", ...shape, "--all-targets", "--", "-D", "warnings"],
+    ["clippy", ...shape, "--lib", "--bins", "--tests", "--examples", "--", "-D", "warnings"],
     ["test", ...shape, "--tests", "--", testThreads],
     ["test", ...shape, "--doc", "--", testThreads],
   ]);
@@ -332,6 +332,11 @@ test("gate selection: guards always run; Rust and other phases run only when the
   assert.ok(gateSelection(["packages/oracle-parser/src/a.ts"]).run.has("archive-parser"));
   assert.ok(gateSelection(["scripts/test-inputs.py"]).run.has("frozen-input-store"));
   assert.ok(gateSelection(["packages/game-server/sdk/schema/protocol.schema.json"]).run.has("client-typecheck"));
+  assert.equal(gateSelection(["packages/game-server/sdk/schema/protocol.schema.json"]).rust, true);
+  assert.equal(gateSelection(["packages/game-server/sdk/src/index.ts"]).rust, false);
+  assert.ok(gateSelection(["packages/game-server/sdk/src/index.ts"]).run.has("client-typecheck"));
+  // A forced uncached gate stores its pass under the same key a later cached rerun looks up.
+  assert.equal(rustGateCacheKey(process.cwd(), { ...process.env, MTG_ENGINE_GATE_NO_CACHE: "1" }), rustGateCacheKey(process.cwd(), process.env));
 
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "mtg-engine-selection-"));
   const git = (...args: string[]) => assert.equal(spawnSync("git", args, { cwd: directory }).status, 0);
@@ -470,7 +475,7 @@ process.exit(0);
     assert.equal(diffFail.res.failed, "review-diff");
 
     // 4. The inventory is keyed by package: a missing or relocated target fails before tests run.
-    for (const [extra, failed] of [[{ TEST_OMIT_BIN: "recovery" }, "missing:mtg-core/recovery"], [{ TEST_MOVE_BIN: "rules" }, "missing:mtg-core/rules"]] as const) {
+    for (const [extra, failed] of [[{ TEST_OMIT_BIN: "recovery" }, "missing:mtg-core-tests/recovery"], [{ TEST_MOVE_BIN: "rules" }, "missing:mtg-core-tests/rules"]] as const) {
       const run = await runOnce(extra);
       assert.equal(run.res.code, 1);
       assert.equal(run.res.failed, failed);
@@ -485,6 +490,6 @@ process.exit(0);
     try { crash = await runOnce({ TEST_CRASH_BIN: "recovery" }); } finally { process.stderr.write = write; }
     assert.equal(crash.res.code, 143);
     assert.equal(crash.res.failed, "test:recovery");
-    assert.match(shown.join(""), /FAILED harness mtg-core\/recovery \(SIGTERM\)[\s\S]*stack overflow/);
+    assert.match(shown.join(""), /FAILED harness mtg-core-tests\/recovery \(SIGTERM\)[\s\S]*stack overflow/);
   } finally { fs.rmSync(directory, { recursive: true, force: true }); }
 });

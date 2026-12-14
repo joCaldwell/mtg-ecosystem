@@ -69,32 +69,42 @@ test("the opening hand fills the board's width in one row, fits with its choice 
   }
 });
 // The band's rows as its flex wrap breaks them, from the fitted widths.
-function bandRows(widths, band) {
+// The peek's slot (`end`) closes the first row.
+function bandRows(widths, band, end = 0) {
   const rows = [];
   let used = 0;
   widths.forEach((w, i) => {
-    if (rows.length && used + FIT.seatGap + w <= band + .5) { rows.at(-1).push(i); used += FIT.seatGap + w; }
+    if (rows.length && used + FIT.seatGap + w <= band - (rows.length === 1 && end ? end + FIT.seatGap : 0) + .5) { rows.at(-1).push(i); used += FIT.seatGap + w; }
     else { rows.push([i]); used = w; }
   });
   return rows;
 }
 
-test("a seat never narrows past its life controls and menu; seats that cannot all keep that wrap", () => {
-  // Four defeated pills and one live seat on narrowing bands (a drawer open at 1280).
-  for (const width of [1280, 1040, 890, 800, 640, 320]) {
-    const fit = fitCards({ ...at1280, width, rows: small, seats: [out, out, out, out, live] });
+test("seats keep full floors only while they fit; otherwise compact cells share rows, and the first row ends in the stack peek", () => {
+  // Four defeated pills and one live seat on narrowing tables, then seven seats on the narrowest.
+  for (const [width, seats] of [...[1440, 1280, 1100, 1024].map((w) => [w, [out, out, out, out, live]]), [1024, Array(7).fill(live)]]) {
+    const end = width < FIT.seatEndUntil ? FIT.seatEnd : 0;
+    const fit = fitCards({ ...at1280, width, rows: small, seats, peek: end > 0 });
     const band = width - FIT.pad * 2 - 2 * FIT.seatGap;
-    assert.ok(fit.seatWidths.slice(0, 4).every((w) => w >= FIT.seatPillMin && w <= FIT.seatPill), `${width}: ${fit.seatWidths}`);
-    assert.ok(fit.seatWidths[4] >= FIT.seatFloor, `${width}: ${fit.seatWidths}`);
-    // Narrower than a floor, the band keeps one row that scrolls inside itself.
-    assert.equal(fit.seatScroll, band < FIT.seatFloor, `${width}`);
-    if (fit.seatScroll) continue;
-    // Each row fits, so the page never scrolls sideways; pills narrow before
-    // the live seat wraps.
-    const rows = bandRows(fit.seatWidths, band);
-    const widths = rows.map((row) => row.reduce((sum, i) => sum + fit.seatWidths[i], 0) + FIT.seatGap * (row.length - 1));
-    assert.ok(widths.every((w) => w <= band + .5), `${width}: ${fit.seatWidths} ${widths}`);
-    assert.equal(rows.length > 1, 4 * FIT.seatPillMin + FIT.seatFloor + 4 * FIT.seatGap > band, `${width}: ${rows}`);
+    const floor = (i) => fit.seatCells ? FIT.seatCell : seats[i].out ? FIT.seatPillMin : FIT.seatFloor;
+    if (!fit.seatCells) assert.ok(fit.seatWidths.every((w, i) => !seats[i].out || w <= FIT.seatPill), `${width}: ${fit.seatWidths}`);
+    assert.ok(fit.seatWidths.every((w, i) => w >= floor(i)), `${width}: ${fit.seatWidths}`);
+    // Every row fits, so every total shows, the first with the peek at its end.
+    const rows = bandRows(fit.seatWidths, band, end);
+    assert.ok(rows.every((row, r) => row.reduce((sum, i) => sum + fit.seatWidths[i], 0) + FIT.seatGap * (row.length - 1) + (r === 0 && end ? end + FIT.seatGap : 0) <= band + .5), `${width}: ${fit.seatWidths}`);
+    // Compact cells share each row equally, defeated or not, so a defeat moves no seat.
+    if (fit.seatCells) assert.ok(rows.every((row) => row.every((i) => fit.seatWidths[i] === fit.seatWidths[row[0]])), `${width}: ${fit.seatWidths}`);
+    if (seats.length === 7) assert.deepEqual(rows.map((row) => row.length), [7]);
+    // The seats that open a wrapped row are the ones the band's flex wrap breaks before.
+    assert.deepEqual(fit.seatBreaks, seats.map((_, i) => rows.slice(1).some((row) => row[0] === i)), `${width}`);
+  }
+});
+test("four full seats beside the stack peek keep a 14-character name's room, dropping life steps only where they must", () => {
+  // PlaySeat.module.css: padding, total and menu take 100px; the two life steps another 72px.
+  for (const [width, peek] of [[1024, true], [1100, true], [1440, false]]) {
+    const fit = fitCards({ ...at1280, width, rows: small, seats: Array(4).fill(live), peek });
+    assert.ok(!fit.seatCells && fit.seatWidths.every((w) => w - (w < FIT.seatNamed ? 100 : 172) >= 100), `${width}: ${fit.seatWidths}`);
+    if (!peek) assert.ok(fit.seatWidths.every((w) => w >= FIT.seatNamed), `${width}: ${fit.seatWidths}`);
   }
 });
 test("an empty lane keeps its drop height, and a full board still fits around it", () => {
@@ -129,4 +139,14 @@ test("the prompt's row costs the board only its own height", () => {
   assert.equal(fitCards({ ...at1280, rows: busy, seats, prompt: 400, rowSetting: 3 }).hand, FIT.handMin);
   // No prompt, no row.
   assert.equal(fitCards({ ...at1440, rows: small, prompt: 0 }).card, fitCards({ ...at1440, rows: small }).card);
+});
+
+test("the Gallery's cards shrink until two whole rows fit, and a chosen size stays", async () => {
+  const { fitGallerySize, galleryCols, galleryDisplay } = await import("../src/gallery-display.ts");
+  // The playtester's library grid at 1024x768: 768 wide, 197 tall above the fade, 13px gaps.
+  const size = fitGallerySize(768, 197, 13, 88 / 63, 90), cols = galleryCols(size);
+  assert.ok(2 * (88 / 63) * (768 - (cols - 1) * 13) / cols + 13 <= 197);
+  assert.ok(fitGallerySize(768, 197, 13, 88 / 63, 7) > size, "a zone of one row keeps larger cards");
+  assert.equal(galleryDisplay({ view: "grid", cardSize: 6 }).cardSize, 6);
+  assert.equal(galleryDisplay(null).cardSize, null);
 });

@@ -1262,27 +1262,11 @@ fn object_payment_candidates(
     node: &Node,
 ) -> Result<Vec<ObjectId>, String> {
     let cost = RulesTxn::resolution_object_cost(node).ok_or("missing resolution object cost")?;
-    match cost.action {
-        // CR 701.21a, 109.5: a permanent the payer controls that the cost
-        // names, of any type; "another" excludes the resolving source.
-        ChosenCostAction::Sacrifice => {
-            let source = cost
-                .another
-                .then(|| txn.entry(txn.kernel_root()?.stack_id)?.source_id())
-                .transpose()?;
-            return Ok(txn.sacrifice_cost_candidates(player, &cost.filter, source));
-        }
-        ChosenCostAction::Discard => {}
-        _ => return Err("unsupported resolution object cost".into()),
-    }
-    let mut eligible = Vec::new();
-    for card in txn.action_hand(player) {
-        let facts = txn.object_facts(txn.current(card)?);
-        if crate::query::matches_pred(&facts, player, &cost.filter) == crate::query::Tri::Yes {
-            eligible.push(card);
-        }
-    }
-    Ok(eligible)
+    // CR 118.12a: the activation cost's candidates for any action; "another"
+    // excludes the resolving source. A resolution payment keeps no receipt,
+    // so a token may pay a return (it then ceases to exist, CR 111.7).
+    let source = txn.entry(txn.kernel_root()?.stack_id)?.source_id()?;
+    txn.eligible_cost_objects(player, source, cost, false, false)
 }
 
 fn kernel_choice_context(txn: &RulesTxn, task: &Task) -> Result<(u32, Option<ObjectId>), String> {

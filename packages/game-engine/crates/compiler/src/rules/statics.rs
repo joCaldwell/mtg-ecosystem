@@ -654,7 +654,18 @@ pub(crate) fn lower_static(
         S::ActivationTiming(_) => return Err(gap("activation-timing")),
         S::TargetingAsThough(_) => return Err(gap("targeting-as-though")),
         S::ManaSpending(_) => return Err(gap("mana-spending")),
-        S::PlayRevealed(_) => return Err(gap("play-revealed")),
+        S::PlayRevealed(x) => {
+            if x.what == ast::StaticEffectPlayRevealedWhat::Hand {
+                return Err(gap("play-revealed:hand"));
+            }
+            if !matches!(
+                *x.who,
+                ast::PlayerRef::You(_) | ast::PlayerRef::EachPlayer(_)
+            ) {
+                return Err(gap("play-revealed:player"));
+            }
+            library_top_look(player(&x.who)?, kir::LookAudience::AllPlayers)
+        }
         S::RevealFirstDraw(_) => return Err(gap("reveal-first-draw")),
         // CR 903.3a, 113.6n: "[This card] can be your commander" modifies
         // deck construction and functions only before the game begins, so it
@@ -729,23 +740,30 @@ pub(crate) fn lower_static(
                 (Some(clause), Some(ast::SentenceConditionKind::If))
                     if x.multiplier.is_none() && matches!(&*x.count, ast::Amount::Fixed(_)) =>
                 {
-                    let (test, negate) = match clause {
-                        ast::Condition::Not(not) => (not.of.as_ref(), true),
-                        _ => (clause, false),
-                    };
-                    if !matches!(test, ast::Condition::WasCast(cast) if crate::compose::condition::own_hand_cast(cast))
+                    // CR 702.33d, 702.138c: "escapes with" / "if it was kicked, it enters with".
+                    if let Some((what, query)) = crate::compose::turn_facts::paid_cost_read(clause)
+                        && what.is_none_or(crate::references::names_source)
                     {
-                        return Err(gap("enters-with-counters:condition"));
-                    }
-                    let cast = kir::HistoryQuery::own_cast_from(HistoryZone::OwnHand)
-                        .compare(kir::Cmp::AtLeast, 1.into());
-                    Some(if negate {
-                        Cond::Not {
-                            condition: Box::new(cast),
-                        }
+                        Some(query.compare(kir::Cmp::AtLeast, 1.into()))
                     } else {
-                        cast
-                    })
+                        let (test, negate) = match clause {
+                            ast::Condition::Not(not) => (not.of.as_ref(), true),
+                            _ => (clause, false),
+                        };
+                        if !matches!(test, ast::Condition::WasCast(cast) if crate::compose::condition::own_hand_cast(cast))
+                        {
+                            return Err(gap("enters-with-counters:condition"));
+                        }
+                        let cast = kir::HistoryQuery::own_cast_from(HistoryZone::OwnHand)
+                            .compare(kir::Cmp::AtLeast, 1.into());
+                        Some(if negate {
+                            Cond::Not {
+                                condition: Box::new(cast),
+                            }
+                        } else {
+                            cast
+                        })
+                    }
                 }
                 _ => return Err(gap("enters-with-counters:condition")),
             };
@@ -1674,25 +1692,30 @@ fn player(who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {
     }
 }
 
-/// CR 611.3a, 613.1: an amount the account answers with the member of
-/// the static's described set at `set`. Its mana value is the one read the
-/// checker admits (a copiable value, CR 202.3, 707.2); any other read of the
-/// member is `modifier:member-stat`.
+/// CR 611.3a: a recipient read must refer to the very set this static describes.
+fn refers_to_member(object: &ast::ObjectRef, set: &ast::ObjectRef) -> Result<bool, Failure> {
+    let Some(crate::references::Resolved {
+        entry: crate::resolution::RefEntry::Ref(entry),
+    }) = crate::references::object(object)
+    else {
+        return Ok(false);
+    };
+    let crate::resolution::ResolvedRef::BoundVar(bound) = &*entry.r#ref else {
+        return Ok(false);
+    };
+    if crate::references::path(set).as_deref() != Some(bound.id.as_str()) {
+        return Err(gap("modifier:member-scope"));
+    }
+    Ok(true)
+}
+
+/// CR 613.4b: a base P/T setter may read the recipient's mana value.
 fn member_read(n: &ast::Amount, set: &ast::ObjectRef, id: u32) -> Result<Option<Amount>, Failure> {
     let ast::Amount::Attribute(attribute) = n else {
         return Ok(None);
     };
-    let Some(crate::references::Resolved {
-        entry: crate::resolution::RefEntry::Ref(entry),
-    }) = crate::references::object(&attribute.of)
-    else {
+    if !refers_to_member(&attribute.of, set)? {
         return Ok(None);
-    };
-    let crate::resolution::ResolvedRef::BoundVar(bound) = &*entry.r#ref else {
-        return Ok(None);
-    };
-    if crate::references::path(set).as_deref() != Some(bound.id.as_str()) {
-        return Err(gap("modifier:member-scope"));
     }
     if attribute.attribute != ast::PropertyConstraintProperty::ManaValue {
         return Err(gap("modifier:member-stat"));
@@ -1827,7 +1850,7 @@ fn entry_condition(value: &ast::Condition) -> Result<Cond, Failure> {
         resolved: None,
         event_pattern: None,
         set: &counted_set,
-        amount: &amount,
+        amount: &|_, value| amount(value),
         reject: &|what| gap(&format!("enters-tapped:{what}")),
         object: None,
         at: crate::compose::condition::ReadAt::Source,
@@ -1931,7 +1954,7 @@ fn condition(value: &ast::Condition) -> Result<Cond, Failure> {
         resolved: None,
         event_pattern: None,
         set: &counted_set,
-        amount: &amount,
+        amount: &|_, value| amount(value),
         reject: &|what| gap(&format!("conditional:{what}")),
         object: None,
         at: crate::compose::condition::ReadAt::Source,
@@ -2755,13 +2778,18 @@ fn look_permission(permission: &ast::LookPermission) -> Result<StaticAbility, Fa
     {
         return Err(gap("look-permission:library-top"));
     }
-    Ok(rule(
-        FunctioningZone::Battlefield,
-        StaticRule::LookPermission {
-            player: PlayerExpr::static_controller(),
-        },
-        None,
+    Ok(library_top_look(
+        PlayerExpr::static_controller(),
+        kir::LookAudience::Holder,
     ))
+}
+
+fn library_top_look(player: PlayerExpr, audience: kir::LookAudience) -> StaticAbility {
+    rule(
+        FunctioningZone::Battlefield,
+        StaticRule::LookPermission { player, audience },
+        None,
+    )
 }
 
 fn cast_permission(permission: &ast::CardPlayInstruction) -> Result<StaticAbility, Failure> {
@@ -2983,6 +3011,8 @@ fn activation_cost(
         Some(ast::Amount::Fixed(n)) if n.value == 1 => true,
         Some(_) => return Err(gap("cost-modification:qualifier")),
     };
+    // Only a reduction may wait on chosen targets, so a quoted activation
+    // total never understates a target-dependent increase.
     let SpellCostChange::Reduce { mana, .. } = cost_change(&x.change)? else {
         return Err(gap("cost-modification:activation:increase"));
     };
@@ -3691,11 +3721,33 @@ fn modify(
     for modifier in &x.modifiers {
         let change = match modifier {
             M::Pt(m) => match &m.for_each {
-                None if matches!(m.multiplier.as_deref(), Some(ast::Amount::CastCount(_)))
+                None if let Some(multiplier) = m.multiplier.as_deref()
                     && m.condition.is_none()
                     && m.condition_scope.is_none() =>
                 {
-                    let count = amount(m.multiplier.as_deref().unwrap())?;
+                    let count = match multiplier {
+                        ast::Amount::CounterCount(count)
+                            if let ast::AmountCounterCountOn::ObjectRef(on) = &*count.on
+                                && refers_to_member(on, &x.what)? =>
+                        {
+                            if m.value_scope.is_none() {
+                                return Err(gap("modifier:member-scope"));
+                            }
+                            reads_member = true;
+                            crate::operands::lower_counter_amount(count, |_| {
+                                Ok(Ref::BoundVar { id: member.id() })
+                            })
+                            .map_err(|_| gap("modifier:member-counter"))?
+                        }
+                        ast::Amount::OpponentCount(count)
+                            if matches!(*count.who, ast::PlayerRef::You(_)) =>
+                        {
+                            Amount::CountPlayers {
+                                players: PlayerExpr::opponents_of(PlayerExpr::static_controller()),
+                            }
+                        }
+                        other => amount(other)?,
+                    };
                     Change::PowerToughness {
                         power: scaled(&m.power, count.clone())?,
                         toughness: scaled(&m.toughness, count)?,

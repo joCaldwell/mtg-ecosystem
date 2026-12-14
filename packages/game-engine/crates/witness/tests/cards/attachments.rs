@@ -82,15 +82,7 @@ fn equipment_timestamps_targeting_skullclamp_protection_and_control_recheck() {
         .battlefield_n(0, "Plains", 3)
         .libraries("Forest", 4)
         .start();
-    exec(&mut g, "play 0 t=1 prio");
-    assert!(
-        g.validate_activation(
-            PlayerId(0),
-            g.obj(3),
-            ActivatedAbilityIdentity::Printed { index: 0 }
-        )
-        .is_err()
-    );
+    exec(&mut g, "play 0 t=1 prio; chk can_act 3=n");
     exec(
         &mut g,
         "settle_stack; use 2 t=1 check; use 3 t=1 check; chk attach 2=-; chk zone 2=B; chk zone 0=G0; chk attach 3=1",
@@ -213,7 +205,7 @@ fn attach_on_resolution() {
                 BOOTS,
             ],
             "any; 0H Resolute Strike; 0B Akroma, Angel of Wrath; 0B Lightning Greaves; 1B Swiftfoot Boots; 0B Plains; 0B Maskwood Nexus; 0B Barbed Batterfist",
-            "play 0 t=1 pay=4 prio; choice; opt y; req; chk offer_objs=2; recover; pickc 2; settle_stack",
+            "play 0 t=1 pay=4 prio; choice; opt y; recover; settle_stack",
             "attach 2=1; pt 1=8/8",
         ),
         (

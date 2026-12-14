@@ -1,6 +1,6 @@
 //! CR 506.4, 508.1b-d, 509.1b-c, 611.2c, 613.11, 702.111b, 802.3a/4b: combat rules & declaration limits.
-use super::evasion::{accepts, attack, checked, game, lowered, offered, refuses, until};
-use mtg_core::testkit::*;
+use super::evasion::{accepts, attack, checked, game, offered, refuses, until};
+use mtg_core::{requirement_reason, testkit::*};
 use mtg_witness::{check, exec, record, setup};
 use std::collections::BTreeMap;
 
@@ -16,7 +16,6 @@ const RAMPAGING_CERATOPS: &str = record!("91d01119-9b3e-4629-8cf0-bbca2c19a7cc")
 const SPIRE_TRACER: &str = record!("9b38ab81-7ee7-4d89-878b-3507e44836ca");
 const SACRED_KNIGHT: &str = record!("fe8f5cc0-5849-437f-8d1f-cb191f2fc638");
 const HECKLING_FIENDS: &str = record!("4b8fb8dc-f1c5-4994-8a58-4849e7e85539");
-const BOILING_BLOOD: &str = record!("cd55a003-da0d-4522-b08a-d0731b1050c6");
 const DORAN: &str = record!("a46d96d9-8e59-4777-8208-7730b9e33240");
 const PALACE_GUARD: &str = record!("5c92f375-ae6a-4be5-a499-ab87d6bdc49b");
 const MOAT: &str = record!("42208fea-8c24-451f-861d-6d70c0a7a502");
@@ -25,6 +24,7 @@ const KULRATH_KNIGHT: &str = record!("f3d1b2e9-6ede-416d-937b-2063ea278d2f");
 const SILENT_ARBITER: &str = record!("1cdf30de-d88c-421a-80df-4917bbd2f09e");
 const CRAWLSPACE: &str = record!("2296370c-fe34-4df6-92a5-260f1634bede");
 const GHOSTLY_PRISON: &str = record!("e828b189-0e8f-43b8-b909-4c23e742e028");
+const BIDENT: &str = record!("e1afaef7-9fa3-4662-a95f-adfb0da9fd11");
 
 const SOURCES: &[&str] = &[
     NORWOOD_RIDERS,
@@ -134,19 +134,16 @@ fn blocker_filters_counts_and_combat_damage_assignment() {
     }
     accepts(&mut g, &d, &[(3, 1)]);
 
-    // Heckling Fiends + Boiling Blood: "attacks this turn if able" sets min=1 and refuses empty attack.
-    assert!(lowered(BOILING_BLOOD).validate().is_ok());
+    // Bident of Thassa: an opponent's class must attack, read at declaration (CR 611.2c).
     let mut g = setup(
-        &[HECKLING_FIENDS],
-        "any; unstarted; 0B Heckling Fiends; 0B Grizzly Bears; 0B Mountain*3; libs Island*8",
+        &[BIDENT],
+        "any; unstarted; 0B Grizzly Bears; 1B Bident of Thassa; 1B Island*2; libs Island*8",
     );
-    exec(&mut g, "use 0 t=1; restore");
+    exec(&mut g, "pass; use 1; restore");
     let d = until(&mut g, &Reason::Attackers);
-    let offer = attack_offer(&g, &d);
-    assert!(offer[&1] == (vec![1, 2, 3], 1) && offer[&0].1 == 0);
-    let snap = g.snapshot().unwrap();
-    assert!(g.respond(d.player, d.id, d.attack(vec![])).is_err() && g.snapshot().unwrap() == snap);
-    g.reply(&d, d.attack(vec![(g.obj(1), PlayerId(2))]));
+    assert!(attack_offer(&g, &d)[&0] == (vec![1, 2, 3], 1));
+    assert!(g.respond(d.player, d.id, d.attack(vec![])).is_err());
+    g.reply(&d, d.attack(vec![(g.obj(0), PlayerId(1))]));
     checked(&g);
 
     // Doran uses toughness for combat damage assignment.
@@ -222,7 +219,7 @@ fn blocker_filters_counts_and_combat_damage_assignment() {
             Candidate::Object { object } if object.card == CardId(3) => "Palace Guard",
             Candidate::Player {
                 player: PlayerId(1),
-            } => "Player 2",
+            } => "Seat 2",
             o => panic!("{o:?}"),
         };
         assert!(l.text == want && l.source.is_none());
@@ -470,6 +467,7 @@ fn goad_weighs_defenders_and_only_elected_attack_costs() {
     ];
     // Seat 0 goads all three. Seat 1's Aura adds a second goad to
     // creature 9. Only seat 3 satisfies both player requirements.
+    let mut reasons = vec![];
     for (limit, legal, illegal) in [
         (
             "3B Jace Beleren",
@@ -486,6 +484,11 @@ fn goad_weighs_defenders_and_only_elected_attack_costs() {
             "3B Silent Arbiter; 3B Propaganda",
             vec![(9, 1)],
             vec![(10, 1)],
+        ),
+        (
+            "3B Forest",
+            vec![(9, 3), (10, 1), (11, 1)],
+            vec![(10, 1), (11, 1)],
         ),
         (
             "3B Crawlspace",
@@ -512,7 +515,11 @@ fn goad_weighs_defenders_and_only_elected_attack_costs() {
                     .collect(),
             )
         };
-        assert!(d.shape.check(&answer(illegal)).is_err(), "{limit}");
+        let illegal = answer(illegal);
+        assert!(d.shape.check(&illegal).is_err(), "{limit}");
+        let ctx = g.observe_seat(d.player.0).decision_context.unwrap();
+        let reason = |a| Some(requirement_reason(&ctx, &d.shape.unmet_requirements(a)?));
+        reasons.extend(reason(&illegal));
         if let Shape::Pick { rules, .. } = &d.shape {
             for rule in rules {
                 if let mtg_core::JointRule::Maximize { default_picks, .. } = rule {
@@ -536,6 +543,19 @@ fn goad_weighs_defenders_and_only_elected_attack_costs() {
                 vec![d.index(&Candidate::Object { object: g.obj(12) }).unwrap()];
             assert!(d.shape.check(&walker).is_err());
         }
+        assert_eq!(reason(&good), None);
         g.reply(&d, good);
     }
+    // CR 701.15b: only a short creature gets a reason; unlimited, idle ones count every requirement.
+    let goaded = "Grizzly Bears attacks each combat if able and attacks a player other than";
+    let nine = format!("{goaded} Seat 1 and Seat 2 if able");
+    assert_eq!(
+        reasons,
+        [
+            format!("2 more requirements can be obeyed: {nine}."),
+            format!("1 more requirement can be obeyed: {nine}."),
+            format!("4 more requirements can be obeyed: {nine}."),
+            format!("1 more requirement can be obeyed: {nine}; {goaded} Seat 1 if able."),
+        ]
+    );
 }

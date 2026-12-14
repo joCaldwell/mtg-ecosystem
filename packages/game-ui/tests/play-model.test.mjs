@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { attachmentTree, effectBoard, groupEffects, candidateCount, fitLane, groupCards, guardAdapter, tappedParts, readOnlyAdapter, viewerModel } from "../src/play-model.ts";
+import { attachmentTree, effectBoard, groupEffects, candidateCount, pileCandidates, fitLane, groupCards, guardAdapter, tappedParts, readOnlyAdapter, viewerModel } from "../src/play-model.ts";
 
 const card = (id, attachments = []) => ({ id, face: { name: id }, attachments });
 
@@ -13,7 +13,8 @@ test("a chip counts the host's candidates on its board, attachments included", (
   const offered = new Set(["B", "A", "x"]);
   const host = { candidate(id) { return offered.has(id) ? { label: "Target", picked: id === "A" } : null; } };
   const cards = [card("C", [card("B", [card("A")]), card("D")]), card("E")];
-  assert.equal(candidateCount(cards, host), 2);
+  // B, attached under C, counts; A, already picked, no longer does.
+  assert.equal(candidateCount(cards, host), 1);
   assert.equal(candidateCount(cards, {}), 0);
   assert.equal(candidateCount([], host), 0);
   // A card holding two of the host's choices, such as two triggers of one permanent, counts both.
@@ -22,6 +23,9 @@ test("a chip counts the host's candidates on its board, attachments included", (
   // A quiet offer, such as a land that only taps for mana, is not counted.
   const quiet = { candidate(id) { return id === "E" ? { label: "Activate mana ability", quiet: true } : id === "D" ? { label: "Activate" } : null; } };
   assert.equal(candidateCount(cards, quiet), 1);
+  // Its piles count the host's candidates among their cards, quiet ones aside.
+  const piles = [{ id: "g", label: "Graveyard", count: 3, ids: ["x", "E", "y"] }, { id: "l", label: "Library", count: 9 }];
+  assert.equal(pileCandidates(piles, { candidate: (id) => id === "x" ? { label: "Target" } : id === "E" ? { label: "Mana", quiet: true } : null }), 1);
 });
 test("a stack with some cards tapped stays one slot, its tapped and untapped parts each a stack", () => {
   const forest = (id, tapped) => ({ id, face: { name: "Forest" }, stackKey: "forest", tapped });

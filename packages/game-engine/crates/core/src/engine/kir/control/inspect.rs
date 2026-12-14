@@ -54,8 +54,9 @@ impl RulesTxn {
         &mut self,
         cards: &[ObjectId],
         shown: Shown,
+        source: Option<ObjectId>,
     ) -> Result<(), String> {
-        remember_inspection_impl(self, cards, shown)
+        remember_inspection_impl(self, cards, shown, source)
     }
 }
 
@@ -106,8 +107,9 @@ fn remember_inspection_impl(
     txn: &mut RulesTxn,
     cards: &[ObjectId],
     shown: Shown,
+    source: Option<ObjectId>,
 ) -> Result<(), String> {
-    remember_inspection(txn, cards, shown)
+    remember_inspection(txn, cards, shown, source)
 }
 
 fn inspected_cards(
@@ -207,7 +209,12 @@ fn inspected_cards(
     }
 }
 
-fn remember_inspection(txn: &mut RulesTxn, cards: &[ObjectId], shown: Shown) -> Result<(), String> {
+fn remember_inspection(
+    txn: &mut RulesTxn,
+    cards: &[ObjectId],
+    shown: Shown,
+    source: Option<ObjectId>,
+) -> Result<(), String> {
     if shown == Shown::Nobody {
         return Ok(());
     }
@@ -218,6 +225,21 @@ fn remember_inspection(txn: &mut RulesTxn, cards: &[ObjectId], shown: Shown) -> 
             Zone::Hand { owner } => hands.entry(owner).or_default().push(*object),
             Zone::Library { owner } => libraries.entry(owner).or_default().push(*object),
             _ => return Err("inspected card outside a hidden zone".into()),
+        }
+    }
+    // CR 701.20a, 701.20e: one table event per shown zone; a player's own
+    // look already shows them the cards.
+    for (owner, cards, from) in hands
+        .iter()
+        .map(|(o, c)| (*o, c, Zone::Hand { owner: *o }))
+        .chain(
+            libraries
+                .iter()
+                .map(|(o, c)| (*o, c, Zone::Library { owner: *o })),
+        )
+    {
+        if shown != Shown::Only(owner) {
+            publish::table_events::push_reveal(txn, shown, owner, from, cards, source)?;
         }
     }
     for (owner, cards) in hands {

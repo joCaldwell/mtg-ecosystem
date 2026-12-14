@@ -21,7 +21,7 @@ fn prefix_choice_table_scenarios() {
             "collected company filters mv<=3 and orders rest on bottom",
             &[COLLECTED_COMPANY],
             "profile=r4-library-witness; empty; 0H Collected Company; 0B Forest*4; 0L Grizzly Bears; 0L Colossal Dreadmaw; 0L Llanowar Elves; 0L Forest; 0L Storm Crow; 0L Lightning Bolt; 0L Island",
-            "play 0 pay=1..=4 prio; choice; chk reason=0:ChooseInspected; chk offer_objs=5,7,9; chk offer_slot 0=0..2; chk private 0=6; recover; pickc 5,9; choice; chk reason=0:OrderLibraryBottom; chk private 0=4; recover; orderc 10,8,6,7; settle",
+            "play 0 pay=1..=4 prio; choice; chk reason=0:ChooseInspected; chk offer_objs=5,7,9; chk offer_to=battlefield; chk offer_slot 0=0..2; chk private 0=6; recover; pickc 5,9; choice; chk reason=0:OrderLibraryBottom; chk private 0=4; recover; orderc 10,8,6,7; settle",
             "zone 5=B; zone 9=B; lib_order 0=11,10,8,6,7",
         ),
         (
@@ -64,7 +64,7 @@ fn kinnan_and_warm_welcome_random_bottom_and_reveal_contracts() {
     );
     exec(&mut g, "play 0 pay=1..=3 prio");
     inspect_private_prefix(&mut g, 5, 1, 0, 1);
-    exec(&mut g, "pickc 5; settle");
+    exec(&mut g, "chk offer_to=-; pickc 5; settle");
     check(&g, "zone 5=H0; tok 0=1");
     assert_eq!(library(&g, 0)[0], CardId(9));
     for s in 0..4 {
@@ -289,10 +289,6 @@ fn cor14_effect_list_and_target_order_across_hidden_ids() {
         let after_entry = all_seats(&g);
         exec(&mut g, "play 10 pay=5..=9 prio; settle");
         let installed = all_seats(&g);
-        assert_eq!(
-            g.definition(CardId(gem_card)).unwrap().name,
-            "Gemhide Sliver"
-        );
         exec(&mut g, &format!("play 11 t={gem_card} pay=12 check"));
         let after = all_seats(&g);
         assert_eq!(

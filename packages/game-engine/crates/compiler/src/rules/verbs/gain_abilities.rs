@@ -11,6 +11,19 @@ pub(crate) fn keyword(grant: &ast::GainedAbility) -> Result<KeywordAbility, Fail
     .map_err(|_| operand("granted_keyword", keyword))
 }
 
+/// CR 113.10a, 611.2c: a resolving verb's quoted activated or triggered
+/// grant, lowered at the block's site (`compose::resolving_quoted`).
+pub(super) fn quoted_grant(ability: &ast::Ability, verb: &str) -> Result<kir::Change, Failure> {
+    use crate::rules::statics::QuotedAbility;
+    let ability = match crate::compose::resolving_quoted(ability)? {
+        QuotedAbility::Activated(a) => kir::GrantedAbility::Activated(a),
+        QuotedAbility::Triggered(a) => kir::GrantedAbility::Triggered(a),
+        QuotedAbility::Mana(_) => return Err(step(verb, "quoted:mana")),
+        QuotedAbility::Static(_) => return Err(step(verb, "quoted:static")),
+    };
+    Ok(kir::Change::GrantAbility { ability })
+}
+
 fn bare_keyword<'a>(
     grant: &'a ast::GainedAbility,
     read_from: Option<&[ast::ProtectionScope]>,
@@ -65,7 +78,6 @@ pub(super) fn lower(
     abilities: &[ast::GainedAbility],
     duration: Option<&ast::Duration>,
 ) -> Result<Instruction, Failure> {
-    uncounted(cx)?;
     // CR 400.7j, 611.2a, 702.62a: only the card this ability just
     // exiled gains the keyword and both exile triggers.
     let Some(duration) = duration else {
@@ -85,6 +97,24 @@ pub(super) fn lower(
                 kir::Until::Indefinite,
             )));
         }
+        // CR 611.2a, 400.7: no stated duration. The keyword follows
+        // just this battlefield incarnation, even after the source leaves.
+        if let ast::EffectGainAbilitiesWhat::ObjectRef(object) = what
+            && let Some(recipient) = card_result::single_entry_result(cx, object)?
+        {
+            let keywords = abilities
+                .iter()
+                .map(keyword)
+                .collect::<Result<Vec<_>, _>>()?;
+            if !mtg_contracts::supported_temporary_keywords(&keywords) {
+                return Err(step("gain-abilities", "unsupported_keyword_list"));
+            }
+            return Ok(cx.act(continuous::effect(
+                recipient,
+                vec![kir::Change::AddKeywords { keywords }],
+                kir::Until::Indefinite,
+            )));
+        }
         return Err(step("gain-abilities", "duration"));
     };
     // CR 611.2a-c: the one duration mapping; an "as long as" bound that may
@@ -94,20 +124,8 @@ pub(super) fn lower(
     let early = continuous::early_until(cx, Some(duration), &unread)?;
     let (mut keywords, mut quoted) = (Vec::new(), Vec::new());
     for ability in abilities {
-        // CR 113.10a, 611.2c: a quoted ability, lowered at the block's site
-        // (`compose::resolving_quoted`).
         if let ast::GainedAbility::Quoted(grant) = ability {
-            use crate::rules::statics::QuotedAbility;
-            quoted.push(kir::Change::GrantAbility {
-                ability: match crate::compose::resolving_quoted(&grant.ability)? {
-                    QuotedAbility::Activated(a) => kir::GrantedAbility::Activated(a),
-                    QuotedAbility::Triggered(a) => kir::GrantedAbility::Triggered(a),
-                    QuotedAbility::Mana(_) => return Err(step("gain-abilities", "quoted:mana")),
-                    QuotedAbility::Static(_) => {
-                        return Err(step("gain-abilities", "quoted:static"));
-                    }
-                },
-            });
+            quoted.push(quoted_grant(&grant.ability, "gain-abilities")?);
         } else if let ast::GainedAbility::Keyword(grant) = ability
             && grant.keyword.keyword == "protection"
             && let Some(from) = &grant.keyword.from

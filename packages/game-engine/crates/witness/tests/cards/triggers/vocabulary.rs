@@ -23,15 +23,7 @@ const GRAVECRAWLER: &str = record!("09ff28b1-b6c9-48e6-b12e-2f0e644f709f");
 const ZUL_ASHUR: &str = record!("a7c6c9b3-91f2-4ecf-b2b0-b0edd96974d9");
 
 pub(super) fn until_reason(game: &mut Game, reason: Reason<Rules>) -> Decision<Rules> {
-    for _ in 0..24 {
-        let decision = Driver::request(game, 1);
-        if decision.reason == reason {
-            return decision;
-        }
-        assert_eq!(decision.reason, Reason::Priority);
-        Driver::pass(game);
-    }
-    panic!("missing {reason:?}");
+    game.pass_until(|_, d| d.reason == reason)
 }
 
 /// Counted attacks (Military Intelligence), command-zone cast counts (Insignia + Font), and
@@ -265,9 +257,7 @@ fn amass_and_graveyard_cast_permissions() {
     let c = g.characteristics(armies[0]).unwrap();
     assert!(c.has_subtype("Army") && c.has_subtype("Orc") && c.power == Some(2.into()));
     assert!(g.current(armies[1]).is_err());
-    exec(&mut g, "cast 1; pay 6,7; choice");
-    assert_eq!(g.req().objects_offered(), [armies[0]]);
-    exec(&mut g, "pick 0; settle");
+    exec(&mut g, "cast 1; pay 6,7; settle");
     let c = g.characteristics(armies[0]).unwrap();
     assert!(
         c.has_subtype("Army")
@@ -285,7 +275,7 @@ fn amass_and_graveyard_cast_permissions() {
     check(&g, "can_cast 1=n; can_cast 2=y");
     exec(
         &mut g,
-        "act 0; pickc 1; settle; cast 1; pay 3,4; recover; choice; pick 0; settle; play 2 pay=5 check",
+        "act 0; pickc 1; settle; cast 1; pay 3,4; recover; settle; play 2 pay=5 check",
     );
     check(&g, "zone 1=B; zone 2=B");
 }

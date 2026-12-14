@@ -208,14 +208,6 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(super) fn tap_payment_decision(
-        &self,
-        cast: &Casting,
-    ) -> Result<Option<Decision<Rules>>, String> {
-        tap_payment_decision(self, cast)
-    }
-
-    #[inline]
     pub(super) fn mana_due(
         &self,
         entry: &StackInstance,
@@ -380,7 +372,7 @@ fn life_x_limit(txn: &RulesTxn, stack: &StackInstance) -> Result<Option<Quantity
         || !program
             .additional_costs
             .iter()
-            .any(SpellCostTerm::announces_x)
+            .any(|term| matches!(term.life(), Some(CostQuantity::X)))
     {
         return Ok(None);
     }
@@ -580,104 +572,6 @@ pub(super) fn tap_candidates_for(
     }
     Ok(candidates)
 }
-fn tap_payment_decision(txn: &RulesTxn, cast: &Casting) -> Result<Option<Decision<Rules>>, String> {
-    if cast.tap_payment.is_some() {
-        return Ok(None);
-    }
-    let entry = txn.top()?;
-    let eligible = txn.tap_payment_candidates(entry)?;
-    if eligible.is_empty() {
-        return Ok(None);
-    }
-    let cost = txn.mana_due(entry, cast)?;
-    let available = txn
-        .mana_payment_pool(entry.controller, txn.announced_mana_use(entry)?)?
-        .available();
-    // The pool already pays: no tap choice is asked (CR 702.51a lets it tap none).
-    if mtg_contracts::mana_spend::payment(&cost, &available).is_some() {
-        return Ok(None);
-    }
-    let mut total_due = cost.generic.clone();
-    total_due.add(&Quantity::from(cost.colored.len() as i64));
-    for n in available.values() {
-        total_due.subtract(n);
-    }
-    let Some(minimum) = total_due.max(Quantity::zero()).to_u32() else {
-        return Ok(None);
-    };
-    let mut candidates: Vec<_> = eligible
-        .iter()
-        .map(|(object, _)| Candidate::Object { object: *object })
-        .collect();
-    let mut slots = vec![];
-    for color in cost.colored.iter().copied().collect::<BTreeSet<_>>() {
-        let allowed: Vec<u32> = eligible
-            .iter()
-            .enumerate()
-            .filter(|(_, (_, colors))| color != Color::C && colors.contains(&color))
-            .map(|(index, _)| index as u32)
-            .collect();
-        let symbols = cost
-            .colored
-            .iter()
-            .filter(|&&symbol| symbol == color)
-            .count() as u32;
-        let available_count = available
-            .get(&color)
-            .cloned()
-            .unwrap_or_default()
-            .to_u32()
-            .unwrap_or(u32::MAX);
-        let min = symbols.saturating_sub(available_count);
-        let max = symbols.min(allowed.len() as u32);
-        if min > max {
-            return Ok(None);
-        }
-        if max > 0 {
-            let subject = candidates.len() as u32;
-            candidates.push(Candidate::Color { color });
-            slots.push(Slot {
-                role: SlotRole::Choice,
-                subject: Some(subject),
-                allowed,
-                min,
-                max,
-                repeat: false,
-            });
-        }
-    }
-    if cost.generic > Quantity::zero() {
-        let max = (eligible.len() as u32).min(cost.generic.to_u32().unwrap_or(u32::MAX));
-        slots.push(Slot {
-            role: SlotRole::Choice,
-            subject: None,
-            allowed: (0..eligible.len() as u32).collect(),
-            min: 0,
-            max,
-            repeat: false,
-        });
-    }
-    if slots.is_empty() || distinct_payment_choices(&slots, minimum, minimum).is_none() {
-        return Ok(None);
-    }
-    let rules = vec![
-        JointRule::Distinct {
-            slots: (0..slots.len() as u32).collect(),
-        },
-        JointRule::Total {
-            min: minimum,
-            max: eligible.len() as u32,
-        },
-    ];
-    Ok(Some(txn.decision(
-        entry.controller,
-        Reason::ChosenObjectCost {
-            action: CostChoiceAction::Tap,
-        },
-        candidates,
-        Shape::Pick { slots, rules },
-    )))
-}
 fn mana_due(txn: &RulesTxn, entry: &StackInstance, cast: &Casting) -> Result<ManaCost, String> {
     let mut cost = entry.total_cost.clone();
     if let Some(selected) = &cast.delve {
@@ -769,19 +663,21 @@ fn quote_finish_spell_mana(txn: &RulesTxn, viewer: PlayerId) -> Result<bool, Str
         Frame::SpendMana { .. }
     ))
 }
-fn finish_mana_frame(txn: &RulesTxn, cast: Casting) -> Result<Frame, String> {
+fn finish_mana_frame(txn: &RulesTxn, mut cast: Casting) -> Result<Frame, String> {
     let stack = txn.top()?;
     Ok(
         if txn
             .mode_payment_objects(stack)?
-            .is_none_or(|(cost, eligible)| eligible.len() >= cost.count as usize)
+            .is_none_or(|(cost, eligible)| eligible.len() >= cost.least_count())
             && txn.can_pay_life(stack.controller, &phyrexian_life(&stack.hybrid_colors))?
             && (txn.delve_decision(&cast)?.is_some()
-                || txn.tap_payment_decision(&cast)?.is_some()
                 || txn.can_pay_announced(stack, &txn.mana_due(stack, &cast)?)?)
         {
             Frame::SpendMana { cast }
         } else {
+            // CR 734.1: the taps are only reservations. Drop them before
+            // reversal, leaving actual mana receipts to the normal undo path.
+            cast.tap_payment = None;
             Frame::Payment { cast, order: None }
         },
     )
@@ -820,32 +716,6 @@ fn spend_mana_step(txn: &mut RulesTxn, mut cast: Casting) -> Result<(), String> 
         txn.rules_mut().frame = Frame::SpendMana { cast };
         return Ok(());
     }
-    if let Answer::Pick { picks } = &input.answer
-        && let Some(decision) = txn.tap_payment_decision(&cast)?
-        && let Shape::Pick { slots, .. } = &decision.shape
-    {
-        let mut selected = vec![];
-        for (slot, choices) in slots.iter().zip(picks) {
-            let color = if let Some(index) = slot.subject {
-                let Candidate::Color { color } = decision.candidate(index)? else {
-                    return Err("invalid tap payment symbol".into());
-                };
-                Some(*color)
-            } else {
-                None
-            };
-            for &index in choices {
-                let Candidate::Object { object } = decision.candidate(index)? else {
-                    return Err("invalid tap payment choice".into());
-                };
-                selected.push((*object, color));
-            }
-        }
-        cast.tap_payment = Some(selected);
-        txn.mana_due(txn.top()?, &cast)?;
-        txn.rules_mut().frame = Frame::SpendMana { cast };
-        return Ok(());
-    }
     let Answer::Pay { pay } = &input.answer else {
         return Err("expected mana spending".into());
     };
@@ -874,7 +744,6 @@ fn free_mana(txn: &RulesTxn, cast: &Casting) -> Result<bool, String> {
     Ok(cast.tap_payment.is_none()
         && txn.mana_due(txn.top()?, cast)? == zero_mana_cost()
         && txn.delve_decision(cast)?.is_none()
-        && txn.tap_payment_decision(cast)?.is_none()
         && matches!(
             finish_mana_frame(txn, cast.clone())?,
             Frame::SpendMana { .. }
@@ -929,7 +798,7 @@ fn finish_announcement_payment(
                 "activation costs no longer payable"
             } else if txn
                 .mode_payment_objects(txn.top()?)?
-                .is_some_and(|(cost, eligible)| eligible.len() < cost.count as usize)
+                .is_some_and(|(cost, eligible)| eligible.len() < cost.least_count())
             {
                 "mode-cost objects no longer payable"
             } else if txn.can_pay_life(
@@ -968,7 +837,7 @@ fn stack_spell_payment(
         || !txn.can_pay_announced(stack, &cost)?
         || txn
             .mode_payment_objects(stack)?
-            .is_some_and(|(cost, eligible)| eligible.len() < cost.count as usize)
+            .is_some_and(|(cost, eligible)| eligible.len() < cost.least_count())
     {
         return Ok(None);
     }

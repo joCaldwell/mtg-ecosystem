@@ -86,13 +86,21 @@ export interface TableObject {
   entered?: { turn: number; seat: number };
   /** An ability the player put on the stack, with its source's card and
    * face: only ever on the stack, and gone once it leaves (CR 113.7, 405.1). */
-  ability?: { kind: "activated" | "triggered"; text: string };
+  /** `copy`: put on the stack as a copy of another ability (CR 707.10). */
+  ability?: { kind: "activated" | "triggered"; text: string; copy?: true };
+  /** A copy of a spell put on the stack (CR 707.10): a token, so it is gone
+   * once it leaves the stack, or becomes a token permanent (CR 111.1). */
+  copy?: true;
   /** The attackers this permanent is marked blocking (CR 509.1a); absent
    * unless it blocks. Gone once it or every attacker leaves combat. */
   blocking?: string[];
   /** Damage marked on it (CR 120.6), until the player clears it; absent is none. */
   damage?: number;
+  /** What the player says it targets, in the order picked: objects in public
+   * zones by id, players by seat. Recorded, never checked; only on the stack. */
+  targets?: StackTarget[];
 }
+export type StackTarget = { id: string } | { seat: number };
 /** The most opponents a table seats. */
 export const MAX_OPPONENTS = 5;
 /** A player's opening hand, while it is chosen and once it is kept. */
@@ -276,8 +284,8 @@ const SHARED_ZONES: ReadonlySet<Zone> = new Set(["battlefield", "stack"]);
 export const LOG_KINDS = [
   "draw", "mill", "reveal", "look", "land", "cast", "resolve", "move", "token", "shuffle", "face-down", "face-up", "foretell", "phase-out", "phase-in",
   "counter", "proliferate", "player-counter", "life", "designation", "day-night", "top-revealed", "mulligan", "keep",
-  "opponents", "attack", "commander-damage", "control", "defeat", "deck", "effect", "ability", "roll",
-  "block", "damage", "ring-bearer",
+  "opponents", "attack", "commander-damage", "control", "defeat", "deck", "effect", "ability", "copy", "roll",
+  "block", "damage", "ring-bearer", "target",
 ] as const;
 export type PlaytestLogKind = (typeof LOG_KINDS)[number];
 /** One thing that happened, as data; the client words it. Cards are oracle
@@ -306,7 +314,8 @@ export interface PlaytestLogEntry {
   state?: DayNight;
   private?: boolean;
   /** What every player calls private face-down permanents at that moment,
-   * such as "Face-down 1" (CR 708.5–6), in `cards` order. */
+   * such as "Face-down 1" (CR 708.5–6), in `cards` order; on a `target`
+   * entry, what its one card targets, as named then. */
   labels?: string[];
   /** The other seat the entry acted on: a defender, a new controller, the
    * player whose life or counters changed. Absent means seat 0, you. */
@@ -372,6 +381,7 @@ const PAST_BOUND = "That would take a value past what the table can track";
 export const UNREADABLE = "The saved playtest cannot be read. It was preserved; explicitly start a new session to replace it.";
 // "__proto__" is the one name a JSON object cannot keep as a plain key.
 const counterName = z.string().trim().min(1).max(60).refine((name) => name !== "__proto__", "Choose another counter name");
+const stackTarget = z.union([z.object({ id: z.string().min(1) }).strict(), z.object({ seat }).strict()]);
 const moveObject = z.object({
   type: z.literal("move"),
   ids,
@@ -452,13 +462,15 @@ const tokenAction = z
   );
 /** Control of battlefield permanents passes to a player (CR 108.4). */
 const controlAction = z.object({ type: z.literal("control"), ids, seat });
+// Steps a seat's floating mana per colour, never below zero.
+const manaAction = z.object({ type: z.literal("mana"), delta: z.partialRecord(z.enum(MANA_COLORS), integer), seat: seat.optional() });
 /** Several table edits as one undo step, such as a hotkey over a mixed
  * selection, or a double-click over cards that go to different zones. */
 const batchAction = z.object({
   type: z.literal("batch"),
   actions: z
     // A card put onto another player's board is a move, then control.
-    .array(z.discriminatedUnion("type", [tapAction, counterAction, editAction, attachAction, tokenAction, moveObject, controlAction]))
+    .array(z.discriminatedUnion("type", [tapAction, counterAction, editAction, attachAction, tokenAction, moveObject, controlAction, manaAction]))
     .min(1)
     .max(1000)
     .refine((a) => a.every((x) => x.type !== "token" || !!x.copy_id), "A batch copies objects; it cannot add cards")
@@ -475,7 +487,8 @@ export const actionSchema = z.discriminatedUnion("type", [
   // CR 701.17a: mill N puts the top N cards into the graveyard.
   z.object({ type: z.literal("mill"), count: z.number().int().min(1).max(1000), seat: seat.optional() }),
   // CR 701.20a: reveal shows the top card without moving it.
-  z.object({ type: z.literal("reveal"), seat: seat.optional() }),
+  // `ids`: cards revealed from the hand; without them, the library's top.
+  z.object({ type: z.literal("reveal"), seat: seat.optional(), ids: ids.optional() }),
   z.object({ type: z.literal("top-revealed"), value: z.boolean(), seat: seat.optional() }),
   arrangeAction,
   faceDownAction,
@@ -526,8 +539,7 @@ export const actionSchema = z.discriminatedUnion("type", [
     seats: z.array(z.number().int().min(1).max(MAX_OPPONENTS)).max(MAX_OPPONENTS).refine((a) => new Set(a).size === a.length, "Choose each player once").optional(),
   }),
   z.object({ type: z.literal("player-counter"), name: z.enum(PLAYER_COUNTERS), delta: integer, seat: seat.optional() }),
-  // Steps a seat's floating mana per colour, never below zero.
-  z.object({ type: z.literal("mana"), delta: z.partialRecord(z.enum(MANA_COLORS), integer), seat: seat.optional() }),
+  manaAction,
   z.object({ type: z.literal("toggle-keyword"), name: playerKeyword, seat }),
   z.object({ type: z.literal("ring-bearer"), seat, id: z.string().min(1).nullable() }),
   z.object({ type: z.literal("temptations"), seat, delta: integer }),
@@ -559,7 +571,10 @@ export const actionSchema = z.discriminatedUnion("type", [
   }),
   z.object({ type: z.literal("effect-remove"), ids }),
   z.object({ type: z.literal("ability"), source: z.string().min(1), kind: z.enum(["activated", "triggered"]), text: z.string().trim().min(1).max(500) }),
+  /** A copy of a spell on the stack, with its targets (CR 707.10). */
+  z.object({ type: z.literal("copy"), id: z.string().min(1) }),
   z.object({ type: z.literal("effect-clear") }),
+  z.object({ type: z.literal("targets"), id: z.string().min(1), targets: z.array(stackTarget).max(100) }),
   batchAction,
 ]);
 export type PlaytestAction = z.infer<typeof actionSchema>;
@@ -858,6 +873,25 @@ function leave(frame: Frame, seat: number) {
     if (obj.attached_player === seat) delete obj.attached_player;
   }
 }
+/** Whether every player can tell which object a target is: in a public
+ * zone, and face up unless it is a face-down permanent (CR 708.5). */
+function targetable(f: Frame, id: string): boolean {
+  const zone = zoneOf(f, id);
+  return PUBLIC_ZONES.has(zone) && (!f.objects[id]!.face_down || zone === "battlefield");
+}
+/** Recorded targets live on the stack: an object that leaves it keeps none,
+ * and a target that left the table, went out of sight or left the game
+ * drops out. */
+function tidyTargets(f: Frame) {
+  const stack = new Set(f.zones.stack);
+  for (const obj of Object.values(f.objects)) {
+    if (!obj.targets) continue;
+    if (stack.has(obj.id)) obj.targets = obj.targets.filter((t) => "id" in t
+      ? f.objects[t.id] && targetable(f, t.id)
+      : t.seat === 0 || (f.opponents[t.seat - 1] && f.opponents[t.seat - 1]!.defeated_turn === null));
+    if (!stack.has(obj.id) || !obj.targets.length) delete obj.targets;
+  }
+}
 /** Block marks and marked damage live on the battlefield: a permanent that
  * leaves loses both (CR 400.7), a block on an attacker that left or stopped
  * attacking goes, and an attacker blocks nothing. A permanent no longer
@@ -919,6 +953,7 @@ export function applyAction(
     for (const one of action.actions) perform(session, one, undefined, entries);
   else perform(session, action, tokenCard, entries, deck, next);
   tidyCombat(session.frame);
+  tidyTargets(session.frame);
   if (action.type !== "reveal") session.frame.revealed = null;
   const stats = session.frame.stats;
   for (const entry of entries) {
@@ -1131,6 +1166,13 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       break;
     }
     case "reveal": {
+      if (action.ids) {
+        const hand = owned(f, "hand", seat);
+        if (action.ids.some((id) => !hand.includes(id))) throw new ServiceError("Reveal cards from your hand");
+        log.push({ kind: "reveal", cards: named(action.ids), count: action.ids.length, from: "hand", ...mine });
+        f.revealed = null;
+        break;
+      }
       const top = library()[0];
       if (!top) throw new ServiceError("The library is empty");
       log.push({ kind: "reveal", cards: named([top]), count: 1, from: "library", ...mine });
@@ -1613,10 +1655,44 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       const source = object(f, action.source), from = zoneOf(f, source.id);
       if (from === "library" || (source.face_down && !source.ability)) throw new ServiceError("Choose a face-up card outside the library");
       const obj: TableObject = { ...makeObject(session.cards[source.oracle_id]!), oracle_id: source.oracle_id, face: source.face,
-        owner: source.controller, controller: source.controller, ability: { kind: action.kind, text: action.text } };
+        owner: source.controller, controller: source.controller, ability: { kind: action.kind, text: action.text, ...(source.ability ? { copy: true as const } : {}) } };
       f.objects[obj.id] = obj;
       f.zones.stack.push(obj.id);
       log.push({ kind: "ability", cards: [obj.oracle_id], count: 1, name: action.kind, on: true, ...(source.ability ? { from: "stack" as const } : {}), ...(obj.controller ? { seat: obj.controller } : {}) });
+      break;
+    }
+    case "copy": {
+      // Any spell on the stack is copied; the player records what the copy
+      // then does (new targets, its resolution) by hand.
+      const source = object(f, action.id);
+      if (zoneOf(f, source.id) !== "stack" || source.ability) throw new ServiceError("Copy a spell on the stack");
+      const obj: TableObject = { ...makeObject(session.cards[source.oracle_id]!), oracle_id: source.oracle_id, face: source.face,
+        owner: source.controller, controller: source.controller, token: true, copy: true,
+        ...(source.targets ? { targets: structuredClone(source.targets) } : {}) };
+      f.objects[obj.id] = obj;
+      f.zones.stack.push(obj.id);
+      log.push({ kind: "copy", cards: [obj.oracle_id], count: 1, ...(obj.controller ? { seat: obj.controller } : {}) });
+      break;
+    }
+    case "targets": {
+      // The player records what a stack object targets; the table checks only
+      // that each is a public object or a player still in the game. Which
+      // targets are legal is the engine's to judge (CR 115.1, 601.2c).
+      const obj = object(f, action.id);
+      if (zoneOf(f, obj.id) !== "stack") throw new ServiceError("Only an object on the stack has targets");
+      for (const t of action.targets) {
+        if ("seat" in t) livePlayer(f, t.seat);
+        else if (t.id === obj.id || !targetable(f, t.id)) throw new ServiceError("Choose a card on the table or a player");
+      }
+      const keys = action.targets.map((t) => "id" in t ? t.id : `seat:${t.seat}`);
+      if (new Set(keys).size !== keys.length) throw new ServiceError("Choose each target once");
+      if (JSON.stringify(obj.targets ?? []) === JSON.stringify(action.targets)) break;
+      if (action.targets.length) obj.targets = action.targets.map((t) => ({ ...t }));
+      else delete obj.targets;
+      const labels = action.targets.map((t) => "seat" in t ? (t.seat ? f.opponents[t.seat - 1]!.name : "you")
+        : object(f, t.id).face_down && zoneOf(f, t.id) === "battlefield" ? faceDownLabels(f, [t.id])![0]! : faceOf(session, object(f, t.id)).name.slice(0, 60));
+      log.push({ kind: "target", cards: [obj.oracle_id], count: 1, ...(labels.length ? { labels } : { on: false }),
+        ...(obj.ability ? { name: obj.ability.kind } : {}), ...(obj.controller ? { seat: obj.controller } : {}) });
       break;
     }
     case "remove-token": {
@@ -1708,10 +1784,12 @@ const objectSchema = z.object({
   face_down: z.boolean(),
   foretold: z.object({ turn: z.number().int().min(0), seat: z.number().int().min(0) }).optional(),
   phased_out: z.literal(true).optional(),
-  ability: z.object({ kind: z.enum(["activated", "triggered"]), text: z.string().min(1).max(500) }).optional(),
+  ability: z.object({ kind: z.enum(["activated", "triggered"]), text: z.string().min(1).max(500), copy: z.literal(true).optional() }).optional(),
+  copy: z.literal(true).optional(),
   entered: z.object({ turn: z.number().int().min(0), seat: z.number().int().min(0).max(MAX_OPPONENTS) }).optional(),
   blocking: z.array(z.string()).min(1).max(1000).optional(),
   damage: z.number().int().min(1).max(COUNTER_LIMIT).optional(),
+  targets: z.array(stackTarget).min(1).max(100).optional(),
   row: z.enum(ROWS),
   // Names that differ only by case or spelling merge into one kind. A merged
   // value the table cannot store fails the parse, which takes the explicit

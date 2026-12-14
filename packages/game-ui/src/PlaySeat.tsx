@@ -1,31 +1,31 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { usePlay } from './play-context.ts';
 import { useDrop } from './play-drop.tsx';
-import { amountIsZero, candidateCount, readOnlyAdapter, type PlayMenuItem, type PlaySeat } from './play-model.ts';
+import { amountIsZero, candidateCount, pileCandidates, readOnlyAdapter, type PlayMenuItem, type PlaySeat } from './play-model.ts';
 import { PlayBadgeView } from './PlayCard.tsx';
 import { PlayCounterPanel } from './PlayCounters.tsx';
-import { FIT } from './play-fit.ts';
+import { FIT, seatForm } from './play-fit.ts';
 import { PlayEffectMarks } from './PlayEffects.tsx';
 import { PlayIcon } from './PlayIcon.tsx';
 import { PlayManaChips, poolHeld } from './PlayMana.tsx';
 import { PlayMenu } from './PlayMenu.tsx';
 import styles from './PlaySeat.module.css';
 
-/** Life the ring measures against (Commander's starting total): full at or
- * above it. At or below `low` the total reads as low, whatever the seat. */
-export const SEAT_LIFE = { start: 40, low: 10 } as const;
+/** At or below `low` a life total reads as low, whatever the seat. */
+export const SEAT_LIFE = { low: 10 } as const;
 
-/** A player's chip in the band: life first, between its −/+ steps, in a
- * ring that drains from SEAT_LIFE.start; then the name over counters,
+/** A player's chip in the band: life first, between its −/+ steps; then
+ * the name over counters,
  * commander damage and designations, and the seat's menu. The whole seat is
  * a drop target, `{ zone: seat.id }`, taking a dragged stack whole; what a
  * drop means (an attack) is the host's. A seat that left the game is a
  * narrower faded chip that opens its final totals. With `onShow`, the chip
- * shows the seat's board at full size, and only that chip takes the seat's
- * colour; while it is not shown, the host's candidates on it are counted on
+ * shows the seat's board at full size, and only that chip carries a line of
+ * the seat's colour; the player whose turn it is reads amber (`aria-current`),
+ * independently of which board shows. While it is not shown, the host's candidates on it are counted on
  * the chip. `self` is the viewer's own chip: counters and designations step
  * and toggle in place. */
-export function PlaySeatView({ seat, width, lit = false, self = false, shown: showing = false, onShow, readOnly = false, handle = self ? undefined : seat.id }: {
+export function PlaySeatView({ seat, width, cells, rowStart, peeking = false, lit = false, self = false, shown: showing = false, onShow, readOnly = false, handle = self ? undefined : seat.id }: {
   seat: PlaySeat;
   /** The viewer's own chip. */
   self?: boolean;
@@ -39,6 +39,12 @@ export function PlaySeatView({ seat, width, lit = false, self = false, shown: sh
   readOnly?: boolean;
   /** The seat's fitted width, its share of its row. */
   width?: number | undefined;
+  /** The band holds compact cells (FitResult.seatCells): see seatForm. */
+  cells?: boolean | undefined;
+  /** It opens a band row after the first (FitResult.seatBreaks). */
+  rowStart?: boolean | undefined;
+  /** The band hosts the stack peek: below FIT.seatNamed the seat gives its life steps to its name. */
+  peeking?: boolean;
   /** A card attacking this seat is pointed at or focused. */
   lit?: boolean;
 }) {
@@ -54,13 +60,15 @@ export function PlaySeatView({ seat, width, lit = false, self = false, shown: sh
   const [panel, setPanel] = useState<HTMLElement | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; element: HTMLElement } | null>(null);
   const opened = useRef<HTMLButtonElement>(null);
+  // A compact cell drops its life steps (the total still edits on click).
+  const form = seatForm(cells, width);
   const tone = { '--game-seat': `var(--game-seat-${self ? seat.tone ?? 0 : seat.tone ?? 1})`, ...(width ? { inlineSize: `${width}px`, flex: 'none' } : {}) } as CSSProperties;
   const keywords = seat.keywords ?? [];
   const keywordList = keywords.map((badge) => badge.label).join(', ');
-  if (seat.out) return <section className={styles.seat} style={tone} aria-label={seat.out.label} data-play-seat={seat.id} data-out="" data-lit={lit || undefined}>
+  if (seat.out) return <section className={styles.seat} style={tone} aria-label={seat.out.label} data-play-seat={seat.id} data-out="" data-form={form} data-break={rowStart || undefined} data-lit={lit || undefined}>
     <button ref={opened} type="button" className={styles.final} title={seat.out.label} aria-label={`${seat.out.label}: final totals`}
       aria-haspopup="dialog" aria-expanded={panel !== null} onClick={(e) => setPanel(panel ? null : e.currentTarget)}>
-      <LifeRing life={seat.life} out><span className={styles.lifeValue}>{seat.life}</span></LifeRing>
+      <LifeTotal life={seat.life} out><span className={styles.lifeValue}>{seat.life}</span></LifeTotal>
       <span className={styles.name}>{seat.out.short}</span>
     </button>
     {panel && <PlayCounterPanel title={seat.out.label} keywords={keywordList} anchor={panel} readOnly
@@ -74,12 +82,15 @@ export function PlaySeatView({ seat, width, lit = false, self = false, shown: sh
   const attackers = seat.attackers ?? 0;
   // The host's offer, such as this player as a target; the viewer's own act.
   const candidate = host.candidate?.(seat.id) ?? null;
-  // Candidates on a board the field does not show: the chip shows it.
-  const choices = onShow && !showing ? candidateCount(seat.cards, host) : 0;
-  // A narrow seat gives its life steps' room to choices and keywords.
-  // The total still edits on click.
+  // Candidates on a board, or in piles, the field does not show: the chip shows it.
+  const choices = onShow && !showing ? candidateCount(seat.cards, host) + pileCandidates(seat.piles, host) : 0;
+  // A narrow seat gives its life steps' room to its name (beside the peek),
+  // choices and keywords. The total still edits on click.
+  // A name beside the peek may still be cut short: its title holds it whole.
+  const cut = peeking && width !== undefined && width < FIT.seatNamed;
+  const whole = seat.commander ? `${seat.name} (${seat.commander})` : cut ? seat.name : undefined;
   const keywordRoom = keywords.length > 1 ? FIT.seatTwoKeywords : FIT.seatOneKeyword;
-  const tight = width !== undefined && ((width < FIT.seatSteps && (candidate !== null || choices > 0))
+  const tight = width !== undefined && (cut || (width < FIT.seatSteps && (candidate !== null || choices > 0))
     || (keywords.length > 0 && width < keywordRoom));
   const add = adapter.addToSeat && (() => adapter.addToSeat!(seat.id));
   // The seat menu (such as attacking this player) is the host's, read-only or not.
@@ -90,21 +101,23 @@ export function PlaySeatView({ seat, width, lit = false, self = false, shown: sh
       onSelect: () => { if (opened.current) setPanel(opened.current); } },
   ];
   // The count leaves once its board shows: focus that board's first
-  // candidate, or the table, rather than dropping focus to the page.
+  // candidate, else a pile holding one, or the table, rather than dropping
+  // focus to the page.
   function showChoices() {
     const table = drop.ref.current?.closest<HTMLElement>('[data-play-table]');
     onShow?.();
-    requestAnimationFrame(() => (table?.querySelector<HTMLElement>('[data-play-field] [data-play-card][data-candidate]') ?? table)?.focus());
+    requestAnimationFrame(() => (table?.querySelector<HTMLElement>('[data-play-field] [data-play-card][data-candidate]')
+      ?? table?.querySelector<HTMLElement>('[data-play-rail] [data-play-pile][data-candidates] > button') ?? table)?.focus());
   }
   function openMenu(element: HTMLElement, x: number, y: number) { setPanel(null); setMenu({ x, y, element }); }
-  const step = (delta: 1 | -1) => setLife && <button type="button" className={styles.step} aria-label={`${seat.name} ${delta < 0 ? 'loses' : 'gains'} one life`}
+  const step = (delta: 1 | -1) => setLife && <button type="button" className={styles.step} aria-label={`${seat.name}: ${delta < 0 ? 'lose' : 'gain'} one life`}
     onClick={() => setLife(Number(seat.life) + delta, handle)}><PlayIcon name={delta < 0 ? 'minus' : 'plus'} /></button>;
   const marks = shown.length > 0 || active.length > 0 || poolHeld(seat.pool);
   // The commander follows the name, quieter; the line ellipsizes as one.
   const named = <>{seat.name}{seat.acting && <span className={styles.acting}>Acting</span>}{seat.commander && <span className={styles.commander} data-play-commander="">{seat.commander}</span>}</>;
   return <section ref={drop.ref} className={styles.seat} style={tone} aria-label={seat.name} data-play-seat={seat.id} data-play-keep=""
     data-lit={lit || undefined} data-attacked={attackers > 0 || undefined} data-show={onShow ? '' : undefined}
-    data-shown={showing || undefined} data-self={self || undefined} data-candidate={candidate ? '' : undefined} data-choices={choices > 0 || undefined} data-acting={seat.acting || undefined} data-tight={tight || undefined} aria-current={seat.active || undefined} {...drop.state} {...drop.handlers}
+    data-shown={showing || undefined} data-self={self || undefined} data-candidate={candidate ? '' : undefined} data-choices={choices > 0 || undefined} data-acting={seat.acting || undefined} data-tight={tight || undefined} data-form={form} data-break={rowStart || undefined} aria-current={seat.active || undefined} {...drop.state} {...drop.handlers}
     onClick={(e) => {
       // Only the chip's own surface shows the board: not its controls, nor a
       // panel or menu whose events bubble here through React.
@@ -116,7 +129,7 @@ export function PlaySeatView({ seat, width, lit = false, self = false, shown: sh
       openMenu(e.currentTarget, e.clientX, e.clientY);
     }}>
     {step(-1)}
-    <LifeRing life={seat.life}>
+    <LifeTotal life={seat.life}>
       {editing && setLife ? <input className={styles.lifeInput} aria-label={`${seat.name} life total`} type="number" inputMode="numeric" defaultValue={seat.life}
         ref={(el) => { el?.focus(); el?.select(); }}
         onBlur={(e) => { const n = Number(e.currentTarget.value); if (Number.isInteger(n) && n !== seat.life) setLife(n, handle); setEditing(false); }}
@@ -130,18 +143,18 @@ export function PlaySeatView({ seat, width, lit = false, self = false, shown: sh
           onClick={() => setEditing(true)}>{seat.life}</button>}
       {effects.length > 0 && <span className={styles.lifeMarks}><PlayEffectMarks effects={effects} place="seat"
         onTip={(group, element) => tip(group ? { seat: seat.id, group } : null, element)} /></span>}
-    </LifeRing>
+    </LifeTotal>
     {step(1)}
     <div className={styles.id} data-keywords={keywords.length ? '' : undefined}>
       <div className={styles.top}>
         {onShow ? <button type="button" className={styles.name} aria-pressed={showing}
           aria-label={self ? `Show your board` : `Show ${seat.name}'s board`}
-          title={[seat.commander && `${seat.name} (${seat.commander})`, seat.hint ? `Show board (${seat.hint})` : 'Show board'].filter(Boolean).join('\n')}
-          onClick={onShow} data-active={seat.active || undefined}>{named}</button>
-          : <span className={styles.name} title={seat.commander && `${seat.name} (${seat.commander})`} data-active={seat.active || undefined}>{named}</span>}
+          title={[whole, seat.hint ? `Show board (${seat.hint})` : 'Show board'].filter(Boolean).join('\n')}
+          onClick={onShow}>{named}</button>
+          : <span className={styles.name} title={whole}>{named}</span>}
         {attackers > 0 && <span className={styles.hidden}>{attackers} attacking</span>}
         {candidate && <button type="button" className={styles.choose} title={candidate.label} aria-pressed={candidate.picked ?? false}
-          aria-label={`${candidate.label}: ${seat.name}`} onClick={() => host.choose?.(seat.id)}>{candidate.label}</button>}
+          aria-label={`${candidate.label}: ${seat.name}`} onClick={() => host.choose?.(seat.id)}>{candidate.short ?? candidate.label}</button>}
         {choices > 0 && <button type="button" className={styles.choices} title={`${choices} to choose on this board: show it`}
           aria-label={`${choices} to choose on ${self ? 'your' : `${seat.name}'s`} board. Show it`} onClick={showChoices}>
           <PlayIcon name="target" />{choices}
@@ -183,20 +196,14 @@ export function PlaySeatView({ seat, width, lit = false, self = false, shown: sh
   </section>;
 }
 
-/** The life total in a ring that drains as life falls from SEAT_LIFE.start:
- * full at or above it, red numerals at or below SEAT_LIFE.low, dashed once
- * the player is out. A string that is not a whole number draws the track alone. */
-function LifeRing({ life, out = false, children }: { life: PlaySeat['life']; out?: boolean; children: ReactNode }) {
-  const size = 44, stroke = 3, radius = (size - stroke) / 2, around = 2 * Math.PI * radius;
-  // An exact string total (the engine's) is shown as given; one that is a
-  // whole number also drains the ring and reads low.
+/** The life total in a fixed box (any total holds still): red numerals at
+ * or below SEAT_LIFE.low, faded once the player is out. A string that is not
+ * a whole number is shown as given. Effect marks sit around the box. */
+function LifeTotal({ life, out = false, children }: { life: PlaySeat['life']; out?: boolean; children: ReactNode }) {
   const total = typeof life === 'number' ? life : /^-?\d+$/.test(life) ? Number(life) : NaN;
-  const share = out || !Number.isFinite(total) ? 0 : Math.max(0, Math.min(total, SEAT_LIFE.start)) / SEAT_LIFE.start;
-  return <span className={styles.ring} data-low={(!out && Number.isFinite(total) && total <= SEAT_LIFE.low) || undefined} data-out={out || undefined}>
-    <svg viewBox={`0 0 ${size} ${size}`} aria-hidden="true">
-      <circle className={styles.track} cx={size / 2} cy={size / 2} r={radius} />
-      {share > 0 && <circle className={styles.arc} cx={size / 2} cy={size / 2} r={radius} strokeDasharray={`${share * around} ${around}`} />}
-    </svg>
+  const chars = String(life).length;
+  return <span className={styles.life} data-low={(!out && Number.isFinite(total) && total <= SEAT_LIFE.low) || undefined} data-out={out || undefined}
+    data-long={chars > 4 ? '5' : chars > 3 ? '4' : undefined}>
     {children}
   </span>;
 }

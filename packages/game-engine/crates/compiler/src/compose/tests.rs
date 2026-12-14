@@ -347,7 +347,7 @@ fn cost_terms_and_timing_restrictions() {
     let an = r#"{"cost":"sacrifice","what":{"ref":"filter","filter":{"types":["creature"]},"count":{"amount":"fixed","value":1}}}"#;
     for row in [
         r#"[{"cost":"mana","symbols":["2"]},{"cost":"tap-self"},{"cost":"sacrifice","what":{"ref":"this","noun":"artifact"}}];Mana|TapSource|Source { action: Sacrifice }"#,
-        r#"[{"cost":"tap-self"},{"cost":"sacrifice","what":{"ref":"filter","filter":{"types":["artifact"],"other":true},"count":{"amount":"fixed","value":2}}}];count: 2|another: true"#,
+        r#"[{"cost":"tap-self"},{"cost":"sacrifice","what":{"ref":"filter","filter":{"types":["artifact"],"other":true},"count":{"amount":"fixed","value":2}}}];count: Fixed(Quantity(2))|another: true"#,
         r#"[{"cost":"mana","symbols":["B"]},{"cost":"pay-life","amount":{"amount":"fixed","value":1}},{"cost":"remove-counters","counter":{"type":"+1/+1"},"count":{"amount":"fixed","value":1},"from":{"ref":"this","noun":"creature"}}];PayLife|RemoveSourceCounters"#,
         r#"[{"cost":"sacrifice","what":{"ref":"this","noun":"artifact"}},$A];Source|Chosen"#,
     ] {
@@ -1060,7 +1060,7 @@ fn trigger_dispatch_subjects_intervening_and_rejections() {
     );
     let cs = [MARSH, aura, mine, elder];
     for row in [
-        r#"0|1|/trigger/from|{"zone":"graveyard"}|abilities.trigger|trigger:enters:from"#,
+        r#"0|1|/trigger/from|{"zone":"hand"}|abilities.trigger|trigger:enters:from"#,
         r#"1|1|/trigger/what/noun|"artifact"|account|account:ref:source-noun"#,
         r#"2|0|/condition/status|"flipped"|abilities.condition|intervening_if:status"#,
         "3|0|/condition/what/count/value|2|abilities.condition|intervening_if:control",

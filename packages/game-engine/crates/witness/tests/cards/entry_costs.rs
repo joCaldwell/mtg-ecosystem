@@ -12,16 +12,19 @@ const MULLDRIFTER: &str = record!("24d0f5e7-0d9e-4b76-900e-a7274e80312d");
 
 const WOLFBRIAR: &str = record!("2f8872fe-84dc-4cda-a253-e7503a5c96a3");
 const GARY: &str = record!("d9af0da0-5e10-40c5-afb2-3f44c016b927");
+const MARSHALS_ANTHEM: &str = record!("41fb2b0e-d0a0-4e47-a6f3-fc9860ade65a");
+const MOGIS: &str = record!("7a8bfc6b-0a24-42ad-a2c5-ac8d29d4c1b9");
 
 /// CR 400.7d, 607.2i, 608.2h, 702.33c, 702.157, 707.2.
 #[test]
 fn linked_payments() {
     for (cards, board, actions, expected) in [
+        // CR 601.2c: the devotion bound holds after Nighthawk dies.
         (
-            &[WOLFBRIAR][..],
-            "0H Wolfbriar Elemental; 0B Forest*6; libs Forest*20",
-            "cast 0; add_cost kicker,kicker; pay 1..=6; settle_stack; to_main 2; recover",
-            "tok 0:Wolf Token=2",
+            &[MOGIS][..],
+            "0H Mogis's Marauder; 0H Lightning Bolt; 0B Swamp*3; 0B Mountain; 0B Vampire Nighthawk; 1B Grizzly Bears",
+            "cast 0; pay 2..=4; to_choice; t 0,7; cast 1; t 6; pay 5; settle_stack",
+            "has_kw 0=haste; has_kw 7=haste; zone 6=G0",
         ),
         (
             &[GARY],
@@ -40,6 +43,21 @@ fn linked_payments() {
         exec(&mut g, actions);
         check(&g, expected);
     }
+    // CR 601.2c, 603.3d, 608.2f: "up to X", X the kicks, caps the pick as
+    // the trigger is put on the stack; the cards enter together.
+    let mut g = setup(
+        &[MARSHALS_ANTHEM],
+        "0H Marshal's Anthem; 0B Plains*8; 0G Grizzly Bears; 0G Storm Crow; 0G Isamaru, Hound of Konda",
+    );
+    exec(
+        &mut g,
+        "cast 0; add_cost kicker,kicker; pay 1..=8; to_choice",
+    );
+    assert!(
+        matches!(&g.next_test_decision().shape, Shape::Pick { slots, .. } if slots[0].max == 2)
+    );
+    exec(&mut g, "t 9,10; settle_stack");
+    check(&g, "zone 9=B; zone 10=B; zone 11=G0");
 
     // Give the kicked source Mirage Mirror's activation. Its pending
     // count reads the new printed owner, which has no linked payment.
@@ -59,24 +77,6 @@ fn linked_payments() {
         "cast 0; add_cost kicker; pay 2..=6; pass 4; req; act 0; t 1; pay 7,8; settle_stack",
     );
     check(&g, "pt 0=2/2; tok 0=0");
-}
-
-fn pass_until(g: &mut Game, done: impl Fn(&Game) -> bool) {
-    for _ in 0..80 {
-        let d = Driver::request(g, 1);
-        match d.reason {
-            Reason::Priority if done(g) => return,
-            Reason::Priority => Driver::pass(g),
-            Reason::OrderTriggers => g.reply(
-                &d,
-                Answer::Order {
-                    order: (0..d.candidates.len() as u32).collect(),
-                },
-            ),
-            _ => panic!("unexpected {d:?}"),
-        }
-    }
-    panic!("priority never reached");
 }
 
 fn completions(g: &Game) -> Vec<(&CompletedSpell, Option<StackId>)> {
@@ -120,8 +120,9 @@ fn jin_copies_skyclave_relic_and_forged_completing_spell_rejected() {
         let original = g.top().unwrap().id;
         exec(&mut g, if kicked { "pay 2..=7" } else { "pay 2..=4" });
         if kicked {
-            pass_until(&mut g, |g| {
-                matches!(g.top().map(|e| &e.kind), Ok(StackKind::Triggered { .. }))
+            g.pass_until(|g, d| {
+                d.reason == Reason::Priority
+                    && matches!(g.top().map(|e| &e.kind), Ok(StackKind::Triggered { .. }))
                     && !completions(g).is_empty()
             });
             let [(copy, joined)] = completions(&g)[..] else {
@@ -187,7 +188,7 @@ fn jin_copies_skyclave_relic_and_forged_completing_spell_rejected() {
                 "completing spell movement invariant",
             );
         }
-        pass_until(&mut g, |g| g.state.rules.stack.is_empty());
+        g.pass_until(|g, d| d.reason == Reason::Priority && g.state.rules.stack.is_empty());
         let toks: Vec<_> = g
             .state
             .rules
@@ -253,12 +254,13 @@ fn reanimated_woodreaders_and_copied_evoked_mulldrifter() {
         &mut g,
         "cast 0; add_cost evoke; pay 2..=4; cast 1; t s0; pay 5..=6",
     );
-    pass_until(&mut g, |g| {
-        matches!(g.top().map(|e| &e.kind), Ok(StackKind::Triggered { .. }))
+    g.pass_until(|g, d| {
+        d.reason == Reason::Priority
+            && matches!(g.top().map(|e| &e.kind), Ok(StackKind::Triggered { .. }))
             && !completions(g).is_empty()
     });
     exec(&mut g, "recover");
-    pass_until(&mut g, |g| g.state.rules.stack.is_empty());
+    g.pass_until(|g, d| d.reason == Reason::Priority && g.state.rules.stack.is_empty());
     check(&g, "zone 0=G0");
     assert!(
         draws(&g, 0) == 4

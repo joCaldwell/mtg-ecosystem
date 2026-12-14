@@ -371,6 +371,7 @@ fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
                 .map_or(&[], |p| &p.optional_additional_costs),
             in_combat,
             linked_type,
+            aura: d.characteristics.subtypes.iter().any(|s| s == "Aura"),
             context,
             source_zone,
             targets: &p.targets,
@@ -411,7 +412,7 @@ fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
                 Context::Activated,
                 a.functioning_zone,
                 None,
-                a.x_mana > 0,
+                a.announces_x(),
                 activation_cost_object(a),
                 a.cost
                     .has_source_object_cost(crate::ChosenCostAction::EXILE_FROM_GRAVEYARD),
@@ -449,7 +450,7 @@ fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
                 Context::Activated,
                 a.functioning_zone,
                 None,
-                a.x_mana > 0,
+                a.announces_x(),
                 activation_cost_object(a),
                 a.cost
                     .has_source_object_cost(crate::ChosenCostAction::EXILE_FROM_GRAVEYARD),
@@ -571,7 +572,7 @@ fn reviewed_cast_and_activation_paths(d: &Definition) -> bool {
 }
 
 fn reviewed_stack_activation(a: &crate::ActivatedAbility) -> bool {
-    a.x_mana == 0
+    !a.announces_x()
         && a.hybrid_mana.is_empty()
         && a.restriction.is_none()
         && !crate::cycling::typecycling_activation(a)
@@ -582,7 +583,7 @@ fn reviewed_stack_activation(a: &crate::ActivatedAbility) -> bool {
         && (a.cost.life().is_none() || a.cost.tap_life_sacrifice())
         && a.cost.chosen().is_none_or(|cost| {
             cost.action == ChosenCostAction::Sacrifice
-                && cost.count == 1
+                && cost.fixed_count() == Some(1)
                 && cost.filter.0.iter().any(|atom| {
                     matches!(
                         atom,

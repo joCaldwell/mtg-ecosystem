@@ -1,8 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
-import { decodeHandles, type PlayCard, type PlayStackDot } from '@multiverse/game-ui';
+import { decodeHandles, departPeek, type PlayCard, type PlayStackDot } from '@multiverse/game-ui';
 import type { DecisionRequest } from '../../decisions/controls.ts';
 import type { TrailStep } from '../../session/read-state.ts';
-import { beatLength, beatPhases, decisionBudget, stackDots, stepBeats, withArrivals, type BeatLanding, type BeatSpeed, type StackBeat } from '../../presentation/live-beats.ts';
+import { beatLength, beatPhases, decisionBudget, owedBy, stackDots, stepBeats, withArrivals, type BeatLanding, type BeatSpeed, type Owed, type StackBeat } from '../../presentation/live-beats.ts';
 import { seatHandle, type View } from '../../presentation/live-play.ts';
 import styles from './StackBeats.module.css';
 
@@ -59,8 +59,8 @@ export function useStackBeats({ scope, trail, stackAt, view, tones, speed, yours
   readonly pending: ReadonlySet<string>;
   /** To now, as Esc. */
   readonly skip: () => void;
-  /** Life changes still to land, by seat handle: the chips show the total from before them. */
-  readonly owed: ReadonlyMap<string, number>;
+  /** Life and hand changes still to land, by seat handle: the chips show the counts from before them. */
+  readonly owed: ReadonlyMap<string, Owed>;
 } {
   const last = trail.at(-1)?.cursor ?? null;
   const [state, setState] = useState<State>({ seen: last, queue: [], shown: null, fresh: [] });
@@ -69,7 +69,7 @@ export function useStackBeats({ scope, trail, stackAt, view, tones, speed, yours
   let now = state;
   if (last !== state.seen) {
     const from = trail.findIndex((step) => step.cursor === state.seen);
-    // A gap or a full view has no events: the table snaps to it, and so
+    // A gap (a resume read) has no events: the table snaps to it, and so
     // does Instant.
     const snap = from < 0 || speed === 'instant';
     const beats = snap ? [] : trail.slice(from + 1).flatMap((step, i) => {
@@ -168,14 +168,7 @@ export function useStackBeats({ scope, trail, stackAt, view, tones, speed, yours
   }, [playing]);
   useEffect(() => () => fx.current?.skip(), []);
   const shown = now.shown;
-  const owed = useMemo(() => {
-    const sums = new Map<string, number>();
-    now.queue.forEach((beat, i) => {
-      if (i === 0 && shown?.landed) return;
-      for (const land of beat.lands) if (land.kind === 'life') sums.set(seatHandle(land.player), (sums.get(seatHandle(land.player)) ?? 0) + land.delta);
-    });
-    return sums;
-  }, [now.queue, shown?.landed]);
+  const owed = useMemo(() => owedBy(now.queue, !!shown?.landed), [now.queue, shown?.landed]);
   const pendingIds = useMemo(() => new Set(now.queue.flatMap((beat) => beat.top === null ? [] : [beat.top])), [now.queue]);
   // The viewer's filled dot on an object they never saw is the host's pass:
   // while a beat plays, the object its dots are for.
@@ -272,7 +265,11 @@ class Effects {
   }
 
   private play(element: Element, frames: Keyframe[], options: KeyframeAnimationOptions, then?: () => void) {
-    const animation = element.animate(frames, options);
+    return this.track(element.animate(frames, options), then);
+  }
+
+  /** An animation a skip finishes. */
+  private track(animation: Animation, then?: () => void) {
     this.animations.add(animation);
     const end = () => { this.animations.delete(animation); then?.(); };
     animation.onfinish = end;
@@ -319,12 +316,14 @@ class Effects {
   /** Every phase waiting ends now. */
   hurry() { for (const run of this.runs) run.hurry(); }
 
-  /** The departing object lifts off the stack and flies to where it went. */
+  /** The departing object lifts off the stack and flies to where it went;
+   * while the stack only peeks, its name leaves the peek as long. */
   depart(root: HTMLElement, beat: StackBeat, viewer: number, ms: number) {
     const leaving = beat.departing!;
     const stack = root.querySelector('[data-play-stack]');
     const element = stack?.querySelector<HTMLElement>(`[data-play-slot][data-play-first="${CSS.escape(leaving.id)}"]`) ?? null;
     const box = visible(element), card = beat.stack.find((c) => c.id === leaving.id);
+    if (!stack) for (const animation of departPeek(root, leaving.id, ms)) this.track(animation);
     if (!element || !box || reducedMotion()) return;
     const controller = playerOf(card?.seat) ?? viewer;
     const to = leaving.to?.zone === 'battlefield' ? leaving.successor ? visible(boardElement(root, leaving.successor)) : null

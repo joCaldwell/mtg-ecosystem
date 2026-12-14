@@ -1,12 +1,100 @@
 //! Immediate tasks for the deciding seat. Only the projected shape can authorize an answer.
 use super::*;
 use mtg_contracts::kir::{
-    Atom, ChoiceDomain, CounterKind, Destination, LibraryPartitionDestination, Node, Pred, SetExpr,
-    ValueKind, Verb,
+    Atom, ChoiceBy, ChoiceDomain, CounterKind, Destination, LibraryPartitionDestination, Node,
+    Pred, SetExpr, ValueKind, Verb,
 };
 mod events;
 mod offers;
-pub(super) use offers::{activation, cost_name, mode};
+pub(super) use offers::{activation, cast_route, cost_name, mode};
+
+/// CR 608.2c, 614.1a: where a pending search or inspected pick is
+/// instructed to go, never the result after replacements (CR 903.9b's
+/// commander choice stays its own decision). A partial route (entry
+/// counters or effects, attacking, face down, another controller) is absent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PickRoute<'a> {
+    To(&'a Destination),
+    /// CR 701.23a: the split's chosen land enters tapped, the other goes to hand.
+    TappedRestHand,
+}
+
+impl RulesTxn {
+    #[inline]
+    pub(crate) fn pick_route<S: Space>(&self, reason: &Reason<S>) -> Option<PickRoute<'_>> {
+        pick_route_impl(self, reason)
+    }
+}
+
+fn pick_route_impl<'txn, S: Space>(
+    txn: &'txn RulesTxn,
+    reason: &Reason<S>,
+) -> Option<PickRoute<'txn>> {
+    pick_route(pending_node(txn), reason)
+}
+
+fn pending_node(txn: &RulesTxn) -> Option<&Node> {
+    match &txn.state.rules.frame {
+        Frame::Kernel { task } => txn.node_at(task).ok().map(|(n, _)| n),
+        Frame::ResolutionChoice { frame, .. } => txn.resolving_node(frame).ok().map(|(n, _)| n),
+        _ => None,
+    }
+}
+
+fn pick_route<'a, S: Space>(node: Option<&'a Node>, reason: &Reason<S>) -> Option<PickRoute<'a>> {
+    use Destination::*;
+    let node = node?;
+    let chooser = match (reason, node) {
+        (Reason::SearchLibrary, _) => None,
+        (Reason::SearchSplitBattlefield, _) => {
+            let split = offers::movement(node)? == &OneTappedRestOwnerHand;
+            return split.then_some(PickRoute::TappedRestHand);
+        }
+        (
+            Reason::ChooseInspected,
+            Node::Choose {
+                chooser: ChoiceBy::Decision { player },
+                ..
+            },
+        ) => Some(player),
+        _ => return None,
+    };
+    let to = offers::movement(node)?;
+    let whole = match to {
+        OwnerHand
+        | OwnerGraveyard
+        | OwnerLibraryTop
+        | OwnerLibraryBottom
+        | OwnerLibraryBottomRandom
+        | OwnerLibraryShuffled
+        | OneTappedRestOwnerHand
+        | Exile { .. }
+        | ExileUntilSourceLeaves
+        | ExileLinkedToSource { .. } => true,
+        // A search's entrant is always the searcher's (check/library.rs).
+        Battlefield {
+            controller,
+            counters,
+            attacking,
+            face_down,
+            ..
+        } => {
+            counters.is_empty()
+                && attacking.is_none()
+                && !face_down
+                && chooser.is_none_or(|p| p == controller)
+        }
+        BattlefieldWithEffects { .. } => false,
+    };
+    whole.then_some(PickRoute::To(to))
+}
+
+fn route_text(route: Option<PickRoute>) -> Option<&'static str> {
+    match route? {
+        PickRoute::To(to) => Some(offers::destination(to)),
+        PickRoute::TappedRestHand => Some("Put the other land into your hand."),
+    }
+}
 
 fn counted(verb: &str, n: u32, noun: &str) -> String {
     let plural = if n == 1 { "" } else { "s" };
@@ -114,7 +202,12 @@ fn target_name(spec: &TargetSpec) -> String {
     role
 }
 
-fn slot_labels(d: &Decision<Viewer>, slots: &[Slot], labels: &[CandidateLabel]) -> Vec<SlotLabel> {
+fn slot_labels(
+    txn: &RulesTxn,
+    d: &Decision<Viewer>,
+    slots: &[Slot],
+    labels: &[CandidateLabel],
+) -> Vec<SlotLabel> {
     let mut names = Vec::new();
     for (i, slot) in slots.iter().enumerate() {
         let subject = slot.subject.map(|index| &labels[index as usize].text);
@@ -155,13 +248,98 @@ fn slot_labels(d: &Decision<Viewer>, slots: &[Slot], labels: &[CandidateLabel]) 
             }
             .into()
         });
+        let requirement = match (slot.role, subject, slot.subject) {
+            (SlotRole::AttackWith, Some(text), Some(index)) => {
+                match &d.candidates[index as usize] {
+                    Candidate::Object { object } => attack_requirement(txn, d.player, text, object),
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
         names.push(SlotLabel {
             name,
             empty,
             original: None,
+            requirement,
         });
     }
     names
+}
+
+/// CR 508.1d, 701.15b: every attack requirement on the creature, each
+/// clause naming the ability's source when it is another object.
+fn attack_requirement(
+    txn: &RulesTxn,
+    viewer: PlayerId,
+    subject: &str,
+    handle: &ObjectHandle,
+) -> Option<String> {
+    let object = txn.resolve_handle(viewer, handle).ok()?;
+    let mut clauses = vec![];
+    for (source, requirement) in txn.combat_requirements(object, None).ok()? {
+        let clause = match requirement {
+            // A resolved effect lasts its own duration, not every combat.
+            mtg_contracts::kir::CombatRequirement::AttackEachCombat
+                if matches!(source, RequirementSource::Effect(..)) =>
+            {
+                "attacks if able".to_owned()
+            }
+            mtg_contracts::kir::CombatRequirement::AttackEachCombat => {
+                "attacks each combat if able".to_owned()
+            }
+            mtg_contracts::kir::CombatRequirement::AttackPlayer { player } => {
+                format!("attacks {} if able", player_name(player))
+            }
+            _ => continue,
+        };
+        // A resolved effect names the face recorded when it was created,
+        // never the current object; a source with no identity shown to the
+        // viewer gives no name.
+        let named = match source {
+            RequirementSource::Static(id) if id != object => txn
+                .handle_for(viewer, id)
+                .ok()
+                .map(|h| object_candidate_text(txn, viewer, &h, false)),
+            RequirementSource::Effect(id, key) if txn.visible_ability_oracle_id(id).is_ok() => {
+                txn.face_definition(key).ok().map(|d| d.name.clone())
+            }
+            _ => None,
+        };
+        clauses.push(match named {
+            Some(name) => format!("{clause} ({name})"),
+            None => clause,
+        });
+    }
+    let goaders = txn
+        .object_designations(txn.current(object).ok()?)
+        .ok()?
+        .goaders;
+    if !goaders.is_empty() {
+        let names: Vec<_> = goaders.into_iter().map(player_name).collect();
+        clauses.push(format!(
+            "attacks each combat if able and attacks a player other than {} if able",
+            names.join(" and ")
+        ));
+    }
+    (!clauses.is_empty()).then(|| format!("{subject} {}", clauses.join(" and ")))
+}
+
+/// The reason a draft obeys fewer attack requirements than it could,
+/// worded from the labels of the slots that could close the shortfall.
+pub fn requirement_reason(context: &DecisionContext, unmet: &mtg_view::Unmet) -> String {
+    let labels: Vec<&str> = unmet
+        .slots
+        .iter()
+        .filter_map(|i| context.slots.get(*i as usize)?.requirement.as_deref())
+        .collect();
+    let n = unmet.shortfall;
+    let noun = if n == 1 {
+        "requirement"
+    } else {
+        "requirements"
+    };
+    format!("{n} more {noun} can be obeyed: {}.", labels.join("; "))
 }
 
 fn source_name(txn: &RulesTxn, viewer: PlayerId, context: &DecisionContext) -> Option<String> {
@@ -221,15 +399,34 @@ fn distinguish(txn: &RulesTxn, d: &Decision<Viewer>, labels: &mut [CandidateLabe
     }
 }
 
-pub(super) fn describe(txn: &RulesTxn, d: &Decision<Viewer>, ctx: &mut DecisionContext) {
+/// Payment publishes its own funding-dependent actions. Direct picks submit
+/// on click; picks among cards off the table stage in a panel and always commit.
+fn needs_commit(shape: &Shape, pairing: bool, library: bool) -> bool {
+    match shape {
+        Shape::Pick { slots, .. } => {
+            pairing
+                || library
+                || slots.len() > 1
+                || slots.iter().any(|s| s.max != 1 || s.min < s.max)
+        }
+        Shape::Pay { .. } => false,
+        Shape::Number { .. }
+        | Shape::Order { .. }
+        | Shape::Distribute { .. }
+        | Shape::CombatDistribute { .. } => true,
+    }
+}
+
+pub(super) fn describe(
+    txn: &RulesTxn,
+    d: &Decision<Viewer>,
+    ctx: &mut DecisionContext,
+) -> Result<(), QueryRejection> {
     use Reason::*;
     let viewer = d.player;
     let frame = &txn.state.rules.frame;
-    let node = match frame {
-        Frame::Kernel { task } => txn.node_at(task).ok().map(|(n, _)| n),
-        Frame::ResolutionChoice { frame, .. } => txn.resolving_node(frame).ok().map(|(n, _)| n),
-        _ => None,
-    };
+    let node = pending_node(txn);
+    let caption = route_text(pick_route(node, &d.reason));
     let slots: &[Slot] = match &d.shape {
         Shape::Pick { slots, .. } => slots,
         _ => &[],
@@ -252,6 +449,7 @@ pub(super) fn describe(txn: &RulesTxn, d: &Decision<Viewer>, ctx: &mut DecisionC
     let mut name = object
         .and_then(|_| subject.map(|i| ctx.candidates[i as usize].text.clone()))
         .or_else(|| source_name(txn, viewer, ctx));
+    let optional_yes;
     let mut commit = None;
     let mut empty = None;
     let mut verb = None;
@@ -282,6 +480,7 @@ pub(super) fn describe(txn: &RulesTxn, d: &Decision<Viewer>, ctx: &mut DecisionC
             ("Opening hand", format!("Bottom {n} · first above the rest"))
         }
         OpeningHandAction => {
+            commit = Some("Use action");
             empty = Some("Finish actions");
             for (c, l) in d.candidates.iter().zip(&mut ctx.candidates) {
                 if let Candidate::Object { object } = c
@@ -361,12 +560,12 @@ pub(super) fn describe(txn: &RulesTxn, d: &Decision<Viewer>, ctx: &mut DecisionC
         Attackers => {
             commit = Some("Attack");
             empty = Some("No attacks");
-            ("Combat", "Choose attackers and defenders".into())
+            ("Attacks", "Choose creatures to attack with".into())
         }
         Blockers => {
             commit = Some("Block");
             empty = Some("No blocks");
-            ("Combat", "Choose blockers and attackers".into())
+            ("Blocks", "Choose creatures to block with".into())
         }
         AttackDestination => {
             verb = Some("Attack");
@@ -443,11 +642,10 @@ pub(super) fn describe(txn: &RulesTxn, d: &Decision<Viewer>, ctx: &mut DecisionC
             commit = Some("Find");
             empty = Some("Find nothing");
             let noun = if let Some(Verb::Search { search, .. }) = node.and_then(Node::verb) {
-                let to = offers::destination(&search.to);
-                ctx.detail = Some(
-                    offers::reveal_types(&search.filter)
-                        .map_or_else(|| to.into(), |types| format!("{types} · {to}")),
-                );
+                ctx.detail = match (offers::reveal_types(&search.filter), caption) {
+                    (Some(types), Some(to)) => Some(format!("{types} · {to}")),
+                    (types, to) => types.or(to.map(Into::into)),
+                };
                 offers::noun(&search.filter, "card")
             } else {
                 "card"
@@ -463,7 +661,8 @@ pub(super) fn describe(txn: &RulesTxn, d: &Decision<Viewer>, ctx: &mut DecisionC
         }
         SearchSplitBattlefield => {
             verb = Some("Put into play");
-            ctx.detail = Some("Put the other land into your hand.".into());
+            commit = verb;
+            ctx.detail = caption.map(Into::into);
             ("Library", "Which land enters tapped?".into())
         }
         Targets { specs } => {
@@ -517,7 +716,11 @@ pub(super) fn describe(txn: &RulesTxn, d: &Decision<Viewer>, ctx: &mut DecisionC
             ("Aura", prompt.into())
         }
         OptionalEffect | OptionalResolution { .. } => {
-            let prompt = offers::optional(txn, d, ctx, node, object);
+            let (prompt, yes) = offers::optional(txn, d, ctx, node, object);
+            if matches!(d.shape, Shape::Number { .. }) {
+                optional_yes = yes;
+                commit = Some(optional_yes.as_str());
+            }
             ("Choice", prompt)
         }
         Sacrifice | ForcedSacrifice { .. } | SacrificeCost => {
@@ -592,6 +795,9 @@ pub(super) fn describe(txn: &RulesTxn, d: &Decision<Viewer>, ctx: &mut DecisionC
         ResolveObjectChoice | ResolveEntityChoice | ResolveCardChoice | ChooseInspected => {
             let (prompt, action, none) =
                 offers::selection(node, matches!(d.reason, ChooseInspected), n);
+            if let Some(to) = caption {
+                ctx.detail = Some(to.into());
+            }
             commit = Some(action);
             empty = Some(none);
             ("Selection", prompt.into())
@@ -623,7 +829,7 @@ pub(super) fn describe(txn: &RulesTxn, d: &Decision<Viewer>, ctx: &mut DecisionC
             {
                 prompt = hit;
             }
-            verb = Some(action);
+            commit = Some(action);
             empty = Some("Don't copy");
             ("Replacement", prompt.into())
         }
@@ -712,15 +918,12 @@ pub(super) fn describe(txn: &RulesTxn, d: &Decision<Viewer>, ctx: &mut DecisionC
         },
         Mana { .. } => {
             if let Shape::Pay {
-                step:
-                    PayStep::Produce {
-                        tap_payers, tapped, ..
-                    },
+                step: PayStep::Produce { tap_payers, .. },
                 ..
             } = &d.shape
-                && (!tap_payers.is_empty() || !tapped.is_empty())
+                && !tap_payers.is_empty()
             {
-                verb = Some(offers::tap_payment(txn).1);
+                verb = Some(offers::tap_payment(txn));
                 if txn.quote_finish_spell_mana(viewer).unwrap_or(false) {
                     commit = verb;
                 }
@@ -806,6 +1009,7 @@ pub(super) fn describe(txn: &RulesTxn, d: &Decision<Viewer>, ctx: &mut DecisionC
     if let Some(action) = verb.or(commit) {
         for (i, (c, label)) in d.candidates.iter().zip(&mut ctx.candidates).enumerate() {
             if Some(i as u32) != subject
+                && label.verb.is_none()
                 && matches!(
                     c,
                     Candidate::Object { .. } | Candidate::Player { .. } | Candidate::Stack { .. }
@@ -826,27 +1030,53 @@ pub(super) fn describe(txn: &RulesTxn, d: &Decision<Viewer>, ctx: &mut DecisionC
             }
         }
     }
-    // One target per player and coloured convoke costs are pairings even
-    // when only one subject remains. A choice about a card is still direct.
+    // One target per player is a pairing even with one subject left.
+    // A choice about a card is still direct.
     let pairing = one.is_some_and(|s| s.subject.is_some())
         && !subject.is_some_and(|i| matches!(d.candidates[i as usize], Candidate::Object { .. }));
-    if slots.len() != 1 || n > 1 || pairing {
+    // A pick among cards off the viewer's table (a library, another player's
+    // hand, or cards looked at, CR 701.20e) is staged in a panel, so its
+    // commit word is published.
+    let library = matches!(d.reason, ChooseInspected)
+        || (!d.candidates.is_empty()
+            && d.candidates.iter().all(|c| {
+                matches!(c, Candidate::Object { object } if txn
+                .resolve_handle(viewer, object)
+                .ok()
+                .and_then(|id| identified_candidate_object(txn, viewer, id))
+                .is_some_and(|o| match o.zone {
+                    Zone::Library { .. } => true,
+                    Zone::Hand { owner } => owner != viewer,
+                    _ => false,
+                }))
+            }));
+    if needs_commit(&d.shape, pairing, library) {
+        let label = commit
+            .filter(|word| !word.trim().is_empty())
+            .ok_or(QueryRejection::Invariant)?;
+        ctx.submit = Some(label.into());
+    } else if matches!(d.shape, Shape::Pay { .. }) {
         ctx.submit = commit.map(String::from);
     }
     debug_assert!(ctx.candidates.iter().all(|c| !c.text.is_empty()));
     distinguish(txn, d, &mut ctx.candidates);
     let retarget =
         matches!(d.reason, ResolveEntityChoice) && matches!(frame, Frame::ResolutionChoice { .. });
-    if retarget
+    let shown = retarget
         || slots.len() > 1
         || one.is_some_and(|s| {
             matches!(s.role, SlotRole::Target { .. })
                 || s.subject.is_some() && matches!(d.reason, ChosenObjectCost { .. })
-        })
-    {
-        ctx.slots = slot_labels(d, slots, &ctx.candidates);
+        });
+    if !shown && !slots.iter().any(|s| s.role == SlotRole::AttackWith) {
+        return Ok(());
+    }
+    let labels = slot_labels(txn, d, slots, &ctx.candidates);
+    if shown || labels.iter().any(|label| label.requirement.is_some()) {
+        ctx.slots = labels;
         if retarget {
             events::originals(txn, d, slots, ctx);
         }
     }
+    Ok(())
 }

@@ -292,7 +292,7 @@ fn fallback_declines_an_empty_optional_target() {
         protocol::Publication,
     };
     let mut stream = page(1, 1);
-    let Publication::ViewReplaced { observation } = &mut stream.entries[0].publication else {
+    let Publication::ViewReplaced { observation, .. } = &mut stream.entries[0].publication else {
         unreachable!()
     };
     let d = observation.decision.as_mut().unwrap();

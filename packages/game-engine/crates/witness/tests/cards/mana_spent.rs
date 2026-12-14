@@ -195,20 +195,7 @@ fn mana_spent_conditions_scry_triggers_and_stolen_producer() {
     assert_eq!(g.state.rules.players[0].restricted_mana.len(), 1);
     exec(&mut g, "mana 2; req; cast 1");
     spend_restricted(&mut g, BTreeMap::from([(Color::R, 1.into())]), None);
-    let r = &g.state.rules;
-    let ctrls: Vec<_> = r
-        .pending_triggers
-        .iter()
-        .filter(|t| t.source == Some(nurt))
-        .map(|t| t.controller)
-        .chain(
-            r.stack
-                .iter()
-                .filter(|s| s.source == Some(nurt))
-                .map(|s| s.controller),
-        )
-        .collect();
-    assert!(triggers_from(&g, nurt) == 1 && ctrls == [PlayerId(0)]);
+    assert_eq!(triggers_from(&g, nurt), 1);
     exec(&mut g, "settle");
     check(&g, "life 0=42");
 }

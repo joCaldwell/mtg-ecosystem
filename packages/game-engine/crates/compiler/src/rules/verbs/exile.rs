@@ -32,7 +32,6 @@ pub(super) fn lower_until(
     let [target @ ast::ObjectRef::Target(_)] = what.as_slice() else {
         return Err(step("exile-until", "single_battlefield_target"));
     };
-    uncounted(cx)?;
     let slot = printed_target(cx, target, TargetRequirement::Permanent)?;
     Ok(Instruction::move_target(
         slot,
@@ -80,7 +79,6 @@ pub(super) fn lower(cx: &mut StepCx<'_>, exile: &ast::EffectExile) -> Result<Ins
     if from.is_some() {
         return Err(step("exile", "from"));
     }
-    uncounted(cx)?;
     if let Some(counters) = counters {
         return with_counters(cx, what, optional.is_some(), counters);
     }
@@ -241,7 +239,20 @@ fn exile_object(
                     )?),
                 }
             }
-            other => return Err(operand("exile_zone_owner", variant(other))),
+            // CR 406.2, 608.2f: any other named player's graveyard; "each
+            // opponent's" is every graveyard card those players own.
+            other => match pilot_player(cx, other)? {
+                of if of.is_opponents_of_you() => {
+                    return Ok(cx.act(Verb::Move {
+                        what: SetExpr::Matching {
+                            zone: kir::ZoneExpr::Graveyards,
+                            filter: Pred(vec![kir::Atom::OwnedBy { player: of }]),
+                        },
+                        to: Destination::Exile { counters: vec![] },
+                    }));
+                }
+                of => kir::ZoneExpr::Graveyard { of },
+            },
         };
         return Ok(cx.act(Verb::Move {
             what: SetExpr::Matching {
@@ -280,7 +291,13 @@ fn exile_object(
         }));
     }
     let what = if matches!(what, ast::ObjectRef::Target(t) if t.filter.zone.is_some()) {
-        SetExpr::target(bind_graveyard_target(cx.program, cx.slots, what, false)?)
+        SetExpr::target(bind_graveyard_target(
+            cx.program,
+            cx.slots,
+            what,
+            false,
+            cx.x.is_none(),
+        )?)
     } else {
         printed_set(cx, what, TargetRequirement::Permanent)?
     };

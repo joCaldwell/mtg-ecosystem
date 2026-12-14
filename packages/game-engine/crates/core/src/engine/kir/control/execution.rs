@@ -657,22 +657,16 @@ fn refresh_action_choice(txn: &mut RulesTxn) -> Result<(), String> {
 }
 
 /// CR 608.2d: rederive the exact public pick, including order and
-/// the live chooser. A lone result would already have been bound.
+/// the live chooser. A forced pick would already have been bound.
 pub(super) fn current_pick(txn: &RulesTxn, task: &Task, node: &Node) -> Result<bool, String> {
     let Some((chooser, remaining, 1, 1)) = task.object_pick(node) else {
         return Ok(false);
     };
-    if remaining.len() == 1
-        && matches!(
-            node,
-            Node::Choose {
-                domain: ChoiceDomain::Objects {
-                    set: SetExpr::LiveResult { .. },
-                    ..
-                },
-                ..
-            }
-        )
+    if let Node::Choose {
+        domain: ChoiceDomain::Objects { set, .. },
+        ..
+    } = node
+        && forced_pick(txn, set, remaining)?
     {
         return Ok(false);
     }
@@ -680,6 +674,29 @@ pub(super) fn current_pick(txn: &RulesTxn, task: &Task, node: &Node) -> Result<b
         return Ok(false);
     };
     Ok(player == chooser && ordered(txn, player, objects)?.iter().rev().eq(remaining))
+}
+
+/// A pick of one among exactly one object has one answer, made without
+/// asking: an earlier step's live result ("it", CR 701.3a, 608.2c), or an
+/// object every player sees (CR 400.2): on the battlefield or stack, or face
+/// up in another public zone (CR 708.2). One card in a hand or library is
+/// still asked, as `PickInspected` asks one question (engine invariant).
+fn forced_pick(txn: &RulesTxn, from: &SetExpr, objects: &[ObjectId]) -> Result<bool, String> {
+    let [object] = objects else {
+        return Ok(false);
+    };
+    if matches!(from, SetExpr::LiveResult { .. }) {
+        return Ok(true);
+    }
+    // A stale candidate (its player left) has no answer to force.
+    let Ok(current) = txn.current(*object) else {
+        return Ok(false);
+    };
+    Ok(match current.zone {
+        Zone::Battlefield | Zone::Stack => true,
+        Zone::Hand { .. } | Zone::Library { .. } => false,
+        _ => !txn.is_face_down(*object),
+    })
 }
 
 /// CR 609.3: take as many as possible when fewer objects qualify.
@@ -799,7 +816,13 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
                     let batch = txn.settle_resolution_cost(
                         &frame,
                         block,
-                        activation_payment::object_cost_event(txn, payer, *object, cost.action)?,
+                        activation_payment::object_cost_event(
+                            txn,
+                            payer,
+                            *object,
+                            cost.action,
+                            txn.entry(frame.stack_id)?.source,
+                        )?,
                     )?;
                     return paid(txn, task, &node, Some(&batch));
                 }
@@ -1396,7 +1419,8 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
                 mtg_contracts::kir::InspectVisibility::Private => Shown::Only(viewer),
                 mtg_contracts::kir::InspectVisibility::Unshown => Shown::Nobody,
             };
-            txn.remember_inspection(&cards, shown_to)?;
+            let source = txn.entry(txn.kernel_root()?.stack_id)?.source;
+            txn.remember_inspection(&cards, shown_to, source)?;
             let mut child = task.child(0);
             child
                 .bindings
@@ -1474,11 +1498,7 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
                 return Ok(());
             }
             objects.reverse();
-            // CR 701.3a, 608.2c: an earlier step's live result is "it" in
-            // the printed text; there is something to choose only when
-            // that step left more than one object (a replacement made two
-            // tokens), so a lone live result is chosen without asking.
-            if single && objects.len() == 1 && matches!(from, SetExpr::LiveResult { .. }) {
+            if single && forced_pick(txn, from, &objects)? {
                 txn.choose_next(task, *var, player, vec![], objects, 1, 1)?;
             } else if single && !objects.is_empty() {
                 task.stage = Stage::Ask(AskKind::Pick {
@@ -1520,11 +1540,13 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
             let bound =
                 |q: Quantity| (q.to_u32().unwrap_or(u32::MAX) as usize).min(candidates.len());
             let (minimum, maximum) = (bound(min), bound(max));
-            // CR 608.2d: an empty domain offers nothing; one candidate is
-            // still a choice, since none may be chosen.
-            if candidates.is_empty() || maximum == 0 {
+            // An empty domain offers nothing, and a domain whose every
+            // candidate must be chosen has one answer; either is bound
+            // without asking, in the offer's (APNAP) order.
+            if candidates.is_empty() || maximum == 0 || minimum == candidates.len() {
+                let chosen = if maximum == 0 { vec![] } else { candidates };
                 let mut child = task.child(0);
-                child.bindings.insert(*var, Binding::Players(vec![]));
+                child.bindings.insert(*var, Binding::Players(chosen));
                 txn.install_kernel(child);
                 return Ok(());
             }
@@ -1621,9 +1643,22 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
             counter,
             amount,
         }) => {
-            let actual = counter_placement::counter_removal(txn, &task, from, counter, amount)?
-                .map(|event| txn.commit(event, txn.instruction_cause(txn.kernel_root()?, block)?))
-                .transpose()?;
+            let cause = txn.instruction_cause(txn.kernel_root()?, block)?;
+            // CR 608.2f: one batch; only a single recipient has one actual count.
+            let actual = match counter_placement::counter_removal(
+                txn,
+                &task,
+                from,
+                counter.as_ref(),
+                amount.as_ref(),
+            )? {
+                None => None,
+                Some(group) => {
+                    let single = matches!(group, EventGroup::Occurrence { .. });
+                    let batch = txn.commit_batch(cause, group)?;
+                    single.then(|| batch.result(&[]).cloned()).flatten()
+                }
+            };
             txn.kernel_results()?
                 .push(InstructionOutcome::Effect { actual });
             txn.return_kernel(task.resume)?;
@@ -1790,8 +1825,10 @@ fn performable(txn: &RulesTxn, task: &Task, node: &Node) -> Result<bool, String>
             counter,
             amount,
         }) => {
-            matches!(counter_placement::counter_removal(txn, task, from, counter, amount)?,
-                Some(ProposedEvent::RemoveCounters { counters, .. }) if counters[0].amount == *amount)
+            // CR 608.2d: only a counted removal is optional.
+            matches!((counter_placement::counter_removal(txn, task, from, counter.as_ref(), amount.as_ref())?, amount),
+                (Some(EventGroup::Occurrence { proposed: ProposedEvent::RemoveCounters { counters, .. } }), Some(amount))
+                    if counters[0].amount == *amount)
         }
         // CR 608.2b/d: use execution's target capture without installing
         // the grant or allocating a timestamp before the choice.

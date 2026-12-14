@@ -1,12 +1,8 @@
 .strip.strip {
-  flex-wrap: nowrap;
-  justify-content: flex-start;
-  inline-size: min(65rem, calc(100cqw - 12rem));
   max-inline-size: 100%;
   /* The decision bar's height, inset and radius, so its buttons sit
      concentric in it and it stands where the bar stood. */
   block-size: 3.25rem;
-  gap: .5rem;
   padding: var(--game-bar-inset) var(--game-bar-inset) var(--game-bar-inset) 14px;
   border-radius: var(--game-bar-radius);
   background: var(--game-dialog);
@@ -18,29 +14,35 @@
   overflow: auto hidden;
   scrollbar-width: none;
 }
+.strip.strip[data-void] { block-size: 3.5rem; }
+/* While it resizes its frame stands at its new size, past the box's edges (useBarFlow). */
+.strip.strip[data-flowing] { overflow: visible; }
+.strip > [data-flow] { flex-wrap: nowrap; justify-content: flex-start; gap: .5rem; }
 .info, .cost { display: flex; align-items: center; }
-.info { gap: .875rem; flex: 1; overflow: auto hidden; scrollbar-width: thin; min-inline-size: 10rem; }
-.info b { color: var(--game-text); min-inline-size: 5rem; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
+/* No floors: a short name leaves no room after it; a cramped strip narrows the name first. */
+.info { gap: .875rem; flex: 0 1 auto; overflow: auto hidden; scrollbar-width: thin; min-inline-size: 0; }
+.info b { color: var(--game-text); min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
 .cost { padding: .25rem; --game-mana-size: 1.375rem; gap: .375rem; }
 .tax { padding-inline-start: .75rem; margin-inline-start: .375rem; border-inline-start: 1px solid rgb(255 255 255 / .2); }
 .info > [data-play-pool] { flex: none; padding-inline-start: .75rem; border-inline-start: 1px solid rgb(255 255 255 / .15); }
-.strip > button { flex: none; justify-content: center; min-inline-size: 4.5rem; }
-.strip > button:last-child { min-inline-size: 5.25rem; }
-.strip > button[data-tone="go"] { inline-size: clamp(10rem, 19cqw, 14.25rem); }
-.strip > [role="status"] { color: var(--game-soft); padding-inline: .5rem; }
-.strip > button > span { white-space: normal; overflow: hidden; line-height: 1.25; max-block-size: 2.5em; overflow-wrap: anywhere; }
-@container (max-width: 65rem) {
-  .strip > button { inline-size: auto; }
-}
+/* The buttons' zone, each button its content's width. */
+.actions { display: flex; align-items: center; gap: 8px; flex: none; margin-inline-start: auto; }
+.actions > button, .strip [data-flow] > button { flex: none; justify-content: center; }
+.strip [data-flow] > [role="status"] { color: var(--game-soft); padding-inline: .5rem; }
+.actions > button > span:first-child { white-space: normal; overflow: hidden; line-height: 1.25; max-block-size: 2.5em; overflow-wrap: anywhere; }
+/* Continue stands in Pay's place, with its weight. */
+.actions > button.next { font-weight: 600; }
+.actions > .icon { inline-size: 2.5rem; padding: 0; }
+.actions > .icon svg { inline-size: 1.125rem; block-size: 1.125rem; }
 
 @container (max-width: 46rem) {
-  .strip.short { inline-size: calc(100cqw - 1rem); gap: .25rem; padding-inline: .625rem var(--game-bar-inset); }
-  .short .info { min-inline-size: 0; gap: .375rem; }
-  .short .info b { min-inline-size: 0; }
+  .strip.short > [data-flow] { gap: .25rem; }
+  .strip.short { padding-inline: .625rem var(--game-bar-inset); }
+  .short .info { gap: .375rem; }
   .short .cost { --game-mana-size: 1.125rem; gap: .1875rem; }
-  .strip.short > button { inline-size: auto; min-inline-size: 0; }
+  .short .actions { gap: .25rem; }
 }
 @container (max-width: 28rem) {
   .short .info b { display: none; }
-  .strip.short > [role="status"] { white-space: normal; max-inline-size: 6rem; line-height: 1.3; }
+  .strip.short [data-flow] > [role="status"] { white-space: normal; max-inline-size: 6rem; line-height: 1.3; }
 }

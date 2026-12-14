@@ -272,6 +272,27 @@ pub(super) fn battlefield_result(
     cx: &mut StepCx<'_>,
     object: &ast::ObjectRef,
 ) -> Result<Option<SetExpr>, Failure> {
+    battlefield_result_if(cx, object, |_| true)
+}
+
+/// CR 611.2a: the recipient of an unstated-duration grant must be
+/// one moved permanent or one created token.
+pub(super) fn single_entry_result(
+    cx: &mut StepCx<'_>,
+    object: &ast::ObjectRef,
+) -> Result<Option<SetExpr>, Failure> {
+    battlefield_result_if(cx, object, |verb| match verb {
+        Verb::Move { .. } => true,
+        Verb::CreateTokens { parts, .. } => kir::single_token(parts),
+        _ => false,
+    })
+}
+
+fn battlefield_result_if(
+    cx: &mut StepCx<'_>,
+    object: &ast::ObjectRef,
+    accepts: impl FnOnce(&Verb) -> bool,
+) -> Result<Option<SetExpr>, Failure> {
     let Some(path) = crate::references::objects_step(object) else {
         return Ok(None);
     };
@@ -288,6 +309,7 @@ pub(super) fn battlefield_result(
     // A search run consumes the printed move and emits its own shuffle;
     // a move or token creation is followed by nothing.
     if !producer.later.is_empty()
+        || !accepts(verb)
         || !kir::battlefield_producer(verb, producer.earlier)
         || matches!(verb, Verb::Search { .. }) != producer.shuffled
     {
@@ -1250,6 +1272,17 @@ pub(super) fn member_quantity_sequence(
         sequence = Some((from..=last, subjects));
     }
     sequence
+}
+
+/// CR 701.17c: link the block's one mill as this step's result. Only
+/// the chooser's own mill is read: the pick moves cards to the chooser's
+/// hand, and another player's milled cards are not that player's to take.
+pub(super) fn milled(cx: &mut StepCx<'_>) -> Result<(), Failure> {
+    let index = link(cx, ResultFamily::Mill)?;
+    match cx.program.instructions[index].verb() {
+        Some(Verb::Mill { player, .. }) if player.is_you() => Ok(()),
+        _ => Err(step("move-zone", "milled_player")),
+    }
 }
 
 fn link(cx: &mut StepCx<'_>, family: ResultFamily) -> Result<usize, Failure> {

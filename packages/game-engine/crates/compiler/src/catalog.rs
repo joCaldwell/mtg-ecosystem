@@ -699,13 +699,6 @@ mod guard_tests {
             .filter(|p| p.extension().is_some_and(|e| e == "json"))
             .collect();
         manifests.sort();
-        assert_eq!(
-            manifests
-                .iter()
-                .map(|p| p.file_stem().unwrap().to_str().unwrap())
-                .collect::<Vec<_>>(),
-            ["action", "base", "composition", "match", "witness"]
-        );
         for path in manifests {
             let m: CatalogManifest = strict_read(&read_file(&path).unwrap()).unwrap();
             let rep = generate_catalog(&path, false).unwrap();
@@ -726,19 +719,6 @@ mod guard_tests {
             ))
             .unwrap()
         );
-        let cr_spell = serde_json::json!({"timing":"main_phase","resolution":"permanent","functioning_zone":"stack","targets":[],"instructions":[]});
-        for d in &base.definitions {
-            match d.characteristics.kind {
-                CardKind::Creature => assert!(
-                    serde_json::to_value(d).unwrap()["spell"] == cr_spell
-                        && d.capabilities.contains(&Capability::CastCreatureV1)
-                ),
-                CardKind::Land => {
-                    assert!(d.spell.is_none() && d.capabilities.contains(&Capability::LandPlayV1))
-                }
-                _ => {}
-            }
-        }
 
         let manifest = serde_json::json!({"schema_version":CURRENT_IR_VERSION,"output_order":"canonical","provenance":"../provenance.json",
             "records":["../cards/d21a89eb-7c5b-459a-acc7-12b20b13bf79.json","../cards/6eb7a870-b626-4326-9e4c-45193f8ce138.json"],

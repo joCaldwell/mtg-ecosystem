@@ -1382,6 +1382,34 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 701.39a: the least value of `of` over the members of `over`,\neach bound in turn as `BoundVar { id: var }`; the twin of\n[`Self::Greatest`]. Zero when `over` is empty: a reader is sound only\nwhere nothing acts on that zero, as when a choice compares against the\nleast over the same set it chooses from (an empty set offers nothing).",
+            "properties": {
+              "amount": {
+                "const": "least",
+                "type": "string"
+              },
+              "of": {
+                "$ref": "#/definitions/Amount"
+              },
+              "over": {
+                "$ref": "#/definitions/Domain"
+              },
+              "var": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "amount",
+              "var",
+              "over",
+              "of"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 608.2h: \"N for each [filter]\": `factor` times a resolution count.",
             "properties": {
               "amount": {
@@ -3356,6 +3384,20 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 400.7, 508.1, 509.1, 608.2i: distinct objects declared by one\nplayer, counting a participant only once across repeated combats.",
+            "properties": {
+              "aggregate": {
+                "const": "distinct_participants",
+                "type": "string"
+              }
+            },
+            "required": [
+              "aggregate"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 105.1, 105.2c, 601.2h, 702.44a: \"the number of colors of mana\nspent\": the colours among the mana paid on the matched casts.\nColorless is not a colour.",
             "properties": {
               "aggregate": {
@@ -3370,7 +3412,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 119.3, 800.4i: the greatest total over the players the occurrences\nare keyed to, departed players included. With no field each matched\noccurrence weighs one; with a field it weighs that recorded value.",
+            "description": "CR 119.3, 120.4, 800.4i: the greatest total over the players the occurrences\nare keyed to, departed players included. With no field each matched\noccurrence weighs one; with a field it weighs that recorded value.",
             "properties": {
               "aggregate": {
                 "const": "max_per_player",
@@ -4594,6 +4636,34 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 603.7c, 608.2h: the creator's target a delayed ability captured\n(`Node::Delayed::capture_target`), read only as its controller.",
+            "properties": {
+              "ref": {
+                "const": "captured",
+                "type": "string"
+              }
+            },
+            "required": [
+              "ref"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 400.7f, 603.6e, 704.5m: the card an Aura source became in its\nowner's graveyard when its host left, read by the Aura's\nhost-departure trigger.",
+            "properties": {
+              "ref": {
+                "const": "source_successor",
+                "type": "string"
+              }
+            },
+            "required": [
+              "ref"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "properties": {
               "ref": {
                 "const": "event_object",
@@ -4689,7 +4759,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 107.3, 601.2b: the value announced for X.",
+            "description": "CR 107.3, 601.2b: the value announced for X. In a cast trigger,\nthe X announced for the cast spell (CR 107.3e).",
             "properties": {
               "ref": {
                 "const": "announced_x",
@@ -4826,6 +4896,11 @@
           {
             "const": "stack",
             "description": "CR 400.7h: the spell a casting effect put onto the stack.",
+            "type": "string"
+          },
+          {
+            "const": "mill_destination",
+            "description": "CR 701.17c, 400.7j: each card a mill moved, in the public zone its\nown move reached (its owner's graveyard, or exile when a replacement\nsent it there, CR 614.1a), while it is still that object there.",
             "type": "string"
           }
         ]
@@ -5142,12 +5217,19 @@
             "type": "integer"
           },
           "symbol": {
-            "$ref": "#/definitions/TapSymbol"
+            "anyOf": [
+              {
+                "$ref": "#/definitions/TapSymbol"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Omit to let the engine assign this pick jointly with the other open picks."
           }
         },
         "required": [
-          "candidate",
-          "symbol"
+          "candidate"
         ],
         "type": "object"
       },
@@ -5365,6 +5447,13 @@
         "maximum": 2,
         "minimum": 2,
         "type": "integer"
+      },
+      "reason": {
+        "description": "CR 508.1d: why an attack draft that breaks only requirements falls short.",
+        "type": [
+          "string",
+          "null"
+        ]
       },
       "revision": {
         "$ref": "#/definitions/DecimalU64Counter"
@@ -5654,6 +5743,13 @@
               }
             ],
             "description": "CR 602.2b, 700.2: a modal ability chooses its modes as it is\nactivated; `program` then carries timing only."
+          },
+          "name": {
+            "description": "CR 207.2c: the printed keyword or ability word (\"Cycling\", \"Channel\")\na player sees for an ability that functions from hand or graveyard;\nnone otherwise. No rules code reads `name`.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "program": {
             "$ref": "#/definitions/SpellProgram"
@@ -6021,6 +6117,34 @@
             "properties": {
               "amount": {
                 "const": "greatest",
+                "type": "string"
+              },
+              "of": {
+                "$ref": "#/definitions/Amount"
+              },
+              "over": {
+                "$ref": "#/definitions/Domain"
+              },
+              "var": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "amount",
+              "var",
+              "over",
+              "of"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 701.39a: the least value of `of` over the members of `over`,\neach bound in turn as `BoundVar { id: var }`; the twin of\n[`Self::Greatest`]. Zero when `over` is empty: a reader is sound only\nwhere nothing acts on that zero, as when a choice compares against the\nleast over the same set it chooses from (an empty set offers nothing).",
+            "properties": {
+              "amount": {
+                "const": "least",
                 "type": "string"
               },
               "of": {
@@ -11124,6 +11248,16 @@
                 "const": "enters",
                 "type": "string"
               },
+              "from": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/HistoryZone"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "object": {
                 "$ref": "#/definitions/Pred"
               }
@@ -12381,6 +12515,20 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 400.7, 508.1, 509.1, 608.2i: distinct objects declared by one\nplayer, counting a participant only once across repeated combats.",
+            "properties": {
+              "aggregate": {
+                "const": "distinct_participants",
+                "type": "string"
+              }
+            },
+            "required": [
+              "aggregate"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 105.1, 105.2c, 601.2h, 702.44a: \"the number of colors of mana\nspent\": the colours among the mana paid on the matched casts.\nColorless is not a colour.",
             "properties": {
               "aggregate": {
@@ -12395,7 +12543,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 119.3, 800.4i: the greatest total over the players the occurrences\nare keyed to, departed players included. With no field each matched\noccurrence weighs one; with a field it weighs that recorded value.",
+            "description": "CR 119.3, 120.4, 800.4i: the greatest total over the players the occurrences\nare keyed to, departed players included. With no field each matched\noccurrence weighs one; with a field it weighs that recorded value.",
             "properties": {
               "aggregate": {
                 "const": "max_per_player",
@@ -13222,6 +13370,14 @@
         "enum": [
           "bottom",
           "graveyard"
+        ],
+        "type": "string"
+      },
+      "LookAudience": {
+        "description": "CR 401.5: who can see a library owner's current top card.",
+        "enum": [
+          "holder",
+          "all_players"
         ],
         "type": "string"
       },
@@ -14520,9 +14676,12 @@
                 "type": "boolean"
               },
               "count": {
-                "format": "uint32",
-                "minimum": 1,
-                "type": "integer"
+                "allOf": [
+                  {
+                    "$ref": "#/definitions/CostQuantity"
+                  }
+                ],
+                "description": "CR 107.3a, 601.2b, 602.2b: a printed count, or the X announced with\nthe cost."
               },
               "filter": {
                 "$ref": "#/definitions/Pred"
@@ -15546,6 +15705,34 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 603.7c, 608.2h: the creator's target a delayed ability captured\n(`Node::Delayed::capture_target`), read only as its controller.",
+            "properties": {
+              "ref": {
+                "const": "captured",
+                "type": "string"
+              }
+            },
+            "required": [
+              "ref"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 400.7f, 603.6e, 704.5m: the card an Aura source became in its\nowner's graveyard when its host left, read by the Aura's\nhost-departure trigger.",
+            "properties": {
+              "ref": {
+                "const": "source_successor",
+                "type": "string"
+              }
+            },
+            "required": [
+              "ref"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "properties": {
               "ref": {
                 "const": "event_object",
@@ -15641,7 +15828,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 107.3, 601.2b: the value announced for X.",
+            "description": "CR 107.3, 601.2b: the value announced for X. In a cast trigger,\nthe X announced for the cast spell (CR 107.3e).",
             "properties": {
               "ref": {
                 "const": "announced_x",
@@ -15946,6 +16133,11 @@
           {
             "const": "stack",
             "description": "CR 400.7h: the spell a casting effect put onto the stack.",
+            "type": "string"
+          },
+          {
+            "const": "mill_destination",
+            "description": "CR 701.17c, 400.7j: each card a mill moved, in the public zone its\nown move reached (its owner's graveyard, or exile when a replacement\nsent it there, CR 614.1a), while it is still that object there.",
             "type": "string"
           }
         ]
@@ -17207,8 +17399,11 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 401.5: privately look at the top card of this player's library.",
+            "description": "CR 401.5: look at or reveal the top card of each named player's library.",
             "properties": {
+              "audience": {
+                "$ref": "#/definitions/LookAudience"
+              },
               "player": {
                 "$ref": "#/definitions/PlayerExpr"
               },
@@ -17219,7 +17414,8 @@
             },
             "required": [
               "rule",
-              "player"
+              "player",
+              "audience"
             ],
             "type": "object"
           },
@@ -18540,6 +18736,28 @@
               "per_player"
             ],
             "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 601.2c, 107.3: \"up to X\", where the text defines X. The count is\nread once, as the targets are announced, and never again; it reads\nonly what exists then ([`Amount::announcement_readable`]).",
+            "properties": {
+              "computed": {
+                "additionalProperties": false,
+                "properties": {
+                  "count": {
+                    "$ref": "#/definitions/Amount"
+                  }
+                },
+                "required": [
+                  "count"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "computed"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -19066,16 +19284,30 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 122.1, 609.3: remove up to the specified count from a legal target.",
+            "description": "CR 122.1, 609.3: remove up to the specified count from a legal target.\n`counter: None` is every kind; `amount: None` is all of them. Over\nseveral objects it is one simultaneous event (CR 608.2f).",
             "properties": {
               "amount": {
-                "$ref": "#/definitions/ExactQuantity"
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/ExactQuantity"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "counter": {
-                "$ref": "#/definitions/CounterKind"
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/CounterKind"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "from": {
-                "$ref": "#/definitions/Ref"
+                "$ref": "#/definitions/SetExpr"
               },
               "verb": {
                 "const": "remove_counters",
@@ -19084,9 +19316,7 @@
             },
             "required": [
               "verb",
-              "from",
-              "counter",
-              "amount"
+              "from"
             ],
             "type": "object"
           },
@@ -19985,6 +20215,35 @@
             "properties": {
               "amount": {
                 "const": "greatest",
+                "type": "string"
+              },
+              "of": {
+                "$ref": "#/definitions/Amount"
+              },
+              "over": {
+                "$ref": "#/definitions/Domain"
+              },
+              "var": {
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "amount",
+              "var",
+              "over",
+              "of"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 701.39a: the least value of `of` over the members of `over`,\neach bound in turn as `BoundVar { id: var }`; the twin of\n[`Self::Greatest`]. Zero when `over` is empty: a reader is sound only\nwhere nothing acts on that zero, as when a choice compares against the\nleast over the same set it chooses from (an empty set offers nothing).",
+            "properties": {
+              "amount": {
+                "const": "least",
                 "type": "string"
               },
               "of": {
@@ -21958,6 +22217,20 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 400.7, 508.1, 509.1, 608.2i: distinct objects declared by one\nplayer, counting a participant only once across repeated combats.",
+            "properties": {
+              "aggregate": {
+                "const": "distinct_participants",
+                "type": "string"
+              }
+            },
+            "required": [
+              "aggregate"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 105.1, 105.2c, 601.2h, 702.44a: \"the number of colors of mana\nspent\": the colours among the mana paid on the matched casts.\nColorless is not a colour.",
             "properties": {
               "aggregate": {
@@ -21972,7 +22245,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 119.3, 800.4i: the greatest total over the players the occurrences\nare keyed to, departed players included. With no field each matched\noccurrence weighs one; with a field it weighs that recorded value.",
+            "description": "CR 119.3, 120.4, 800.4i: the greatest total over the players the occurrences\nare keyed to, departed players included. With no field each matched\noccurrence weighs one; with a field it weighs that recorded value.",
             "properties": {
               "aggregate": {
                 "const": "max_per_player",
@@ -23463,6 +23736,34 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 603.7c, 608.2h: the creator's target a delayed ability captured\n(`Node::Delayed::capture_target`), read only as its controller.",
+            "properties": {
+              "ref": {
+                "const": "captured",
+                "type": "string"
+              }
+            },
+            "required": [
+              "ref"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 400.7f, 603.6e, 704.5m: the card an Aura source became in its\nowner's graveyard when its host left, read by the Aura's\nhost-departure trigger.",
+            "properties": {
+              "ref": {
+                "const": "source_successor",
+                "type": "string"
+              }
+            },
+            "required": [
+              "ref"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "properties": {
               "ref": {
                 "const": "event_object",
@@ -23560,7 +23861,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 107.3, 601.2b: the value announced for X.",
+            "description": "CR 107.3, 601.2b: the value announced for X. In a cast trigger,\nthe X announced for the cast spell (CR 107.3e).",
             "properties": {
               "ref": {
                 "const": "announced_x",
@@ -23698,6 +23999,11 @@
           {
             "const": "stack",
             "description": "CR 400.7h: the spell a casting effect put onto the stack.",
+            "type": "string"
+          },
+          {
+            "const": "mill_destination",
+            "description": "CR 701.17c, 400.7j: each card a mill moved, in the public zone its\nown move reached (its owner's graveyard, or exile when a replacement\nsent it there, CR 614.1a), while it is still that object there.",
             "type": "string"
           }
         ]
@@ -24064,12 +24370,19 @@
             "type": "integer"
           },
           "symbol": {
-            "$ref": "#/definitions/TapSymbol"
+            "anyOf": [
+              {
+                "$ref": "#/definitions/TapSymbol"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Omit to let the engine assign this pick jointly with the other open picks."
           }
         },
         "required": [
-          "candidate",
-          "symbol"
+          "candidate"
         ],
         "type": "object"
       },
@@ -24677,6 +24990,13 @@
             ],
             "description": "CR 602.2b, 700.2: a modal ability chooses its modes as it is\nactivated; `program` then carries timing only."
           },
+          "name": {
+            "description": "CR 207.2c: the printed keyword or ability word (\"Cycling\", \"Channel\")\na player sees for an ability that functions from hand or graveyard;\nnone otherwise. No rules code reads `name`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "program": {
             "$ref": "#/definitions/SpellProgram"
           },
@@ -25106,6 +25426,35 @@
             "properties": {
               "amount": {
                 "const": "greatest",
+                "type": "string"
+              },
+              "of": {
+                "$ref": "#/definitions/Amount"
+              },
+              "over": {
+                "$ref": "#/definitions/Domain"
+              },
+              "var": {
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "amount",
+              "var",
+              "over",
+              "of"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 701.39a: the least value of `of` over the members of `over`,\neach bound in turn as `BoundVar { id: var }`; the twin of\n[`Self::Greatest`]. Zero when `over` is empty: a reader is sound only\nwhere nothing acts on that zero, as when a choice compares against the\nleast over the same set it chooses from (an empty set offers nothing).",
+            "properties": {
+              "amount": {
+                "const": "least",
                 "type": "string"
               },
               "of": {
@@ -30633,6 +30982,16 @@
                 "const": "enters",
                 "type": "string"
               },
+              "from": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/HistoryZone"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "object": {
                 "$ref": "#/definitions/Pred"
               }
@@ -32074,6 +32433,20 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 400.7, 508.1, 509.1, 608.2i: distinct objects declared by one\nplayer, counting a participant only once across repeated combats.",
+            "properties": {
+              "aggregate": {
+                "const": "distinct_participants",
+                "type": "string"
+              }
+            },
+            "required": [
+              "aggregate"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 105.1, 105.2c, 601.2h, 702.44a: \"the number of colors of mana\nspent\": the colours among the mana paid on the matched casts.\nColorless is not a colour.",
             "properties": {
               "aggregate": {
@@ -32088,7 +32461,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 119.3, 800.4i: the greatest total over the players the occurrences\nare keyed to, departed players included. With no field each matched\noccurrence weighs one; with a field it weighs that recorded value.",
+            "description": "CR 119.3, 120.4, 800.4i: the greatest total over the players the occurrences\nare keyed to, departed players included. With no field each matched\noccurrence weighs one; with a field it weighs that recorded value.",
             "properties": {
               "aggregate": {
                 "const": "max_per_player",
@@ -33133,6 +33506,14 @@
         "enum": [
           "bottom",
           "graveyard"
+        ],
+        "type": "string"
+      },
+      "LookAudience": {
+        "description": "CR 401.5: who can see a library owner's current top card.",
+        "enum": [
+          "holder",
+          "all_players"
         ],
         "type": "string"
       },
@@ -34867,10 +35248,12 @@
                 "type": "boolean"
               },
               "count": {
-                "format": "uint32",
-                "maximum": 9007199254740991,
-                "minimum": 1,
-                "type": "integer"
+                "allOf": [
+                  {
+                    "$ref": "#/definitions/CostQuantity"
+                  }
+                ],
+                "description": "CR 107.3a, 601.2b, 602.2b: a printed count, or the X announced with\nthe cost."
               },
               "filter": {
                 "$ref": "#/definitions/Pred"
@@ -35297,14 +35680,14 @@
                 "type": "string"
               },
               "tap_payers": {
-                "description": "CR 601.2g–h: unreserved payers for the remaining cost.",
+                "description": "CR 601.2g–h: full-cost options including staged candidates at the\nsame indices. A symbol is listed iff this payer can take it while\nall other staged payers can be matched with their symbols open.\nIf dropping a staged payer would free a symbol, clear that payer\nfirst, then request the newly offered symbol explicitly. The live\nclient leaves all picks open so the engine can reassign them together.",
                 "items": {
                   "$ref": "#/definitions/TapPayer"
                 },
                 "type": "array"
               },
               "tapped": {
-                "description": "Reversible reservations in answer order. No tap occurs until payment.",
+                "description": "Reservations in answer order with assigned symbols. No tap occurs until payment.",
                 "items": {
                   "$ref": "#/definitions/TapPick"
                 },
@@ -37145,6 +37528,17 @@
           {
             "additionalProperties": false,
             "properties": {
+              "amount": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/ExactQuantity"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Mana added by this choice, omitted when totals differ or a\nreplacement changes the amount. Excludes separate triggers."
+              },
               "reason": {
                 "const": "mana_color",
                 "type": "string"
@@ -37468,6 +37862,34 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 603.7c, 608.2h: the creator's target a delayed ability captured\n(`Node::Delayed::capture_target`), read only as its controller.",
+            "properties": {
+              "ref": {
+                "const": "captured",
+                "type": "string"
+              }
+            },
+            "required": [
+              "ref"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 400.7f, 603.6e, 704.5m: the card an Aura source became in its\nowner's graveyard when its host left, read by the Aura's\nhost-departure trigger.",
+            "properties": {
+              "ref": {
+                "const": "source_successor",
+                "type": "string"
+              }
+            },
+            "required": [
+              "ref"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "properties": {
               "ref": {
                 "const": "event_object",
@@ -37565,7 +37987,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 107.3, 601.2b: the value announced for X.",
+            "description": "CR 107.3, 601.2b: the value announced for X. In a cast trigger,\nthe X announced for the cast spell (CR 107.3e).",
             "properties": {
               "ref": {
                 "const": "announced_x",
@@ -37974,6 +38396,11 @@
           {
             "const": "stack",
             "description": "CR 400.7h: the spell a casting effect put onto the stack.",
+            "type": "string"
+          },
+          {
+            "const": "mill_destination",
+            "description": "CR 701.17c, 400.7j: each card a mill moved, in the public zone its\nown move reached (its owner's graveyard, or exile when a replacement\nsent it there, CR 614.1a), while it is still that object there.",
             "type": "string"
           }
         ]
@@ -38810,6 +39237,13 @@
                 "type": "null"
               }
             ]
+          },
+          "requirement": {
+            "description": "CR 508.1d: the attack requirements on this slot's creature.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -39599,8 +40033,11 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 401.5: privately look at the top card of this player's library.",
+            "description": "CR 401.5: look at or reveal the top card of each named player's library.",
             "properties": {
+              "audience": {
+                "$ref": "#/definitions/LookAudience"
+              },
               "player": {
                 "$ref": "#/definitions/PlayerExpr"
               },
@@ -39611,7 +40048,8 @@
             },
             "required": [
               "rule",
-              "player"
+              "player",
+              "audience"
             ],
             "type": "object"
           },
@@ -40223,12 +40661,19 @@
             "type": "integer"
           },
           "symbol": {
-            "$ref": "#/definitions/TapSymbol"
+            "anyOf": [
+              {
+                "$ref": "#/definitions/TapSymbol"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Omit to let the engine assign this pick jointly with the other open picks."
           }
         },
         "required": [
-          "candidate",
-          "symbol"
+          "candidate"
         ],
         "type": "object"
       },
@@ -41211,6 +41656,28 @@
               "per_player"
             ],
             "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 601.2c, 107.3: \"up to X\", where the text defines X. The count is\nread once, as the targets are announced, and never again; it reads\nonly what exists then ([`Amount::announcement_readable`]).",
+            "properties": {
+              "computed": {
+                "additionalProperties": false,
+                "properties": {
+                  "count": {
+                    "$ref": "#/definitions/Amount"
+                  }
+                },
+                "required": [
+                  "count"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "computed"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -41737,16 +42204,30 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 122.1, 609.3: remove up to the specified count from a legal target.",
+            "description": "CR 122.1, 609.3: remove up to the specified count from a legal target.\n`counter: None` is every kind; `amount: None` is all of them. Over\nseveral objects it is one simultaneous event (CR 608.2f).",
             "properties": {
               "amount": {
-                "$ref": "#/definitions/ExactQuantity"
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/ExactQuantity"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "counter": {
-                "$ref": "#/definitions/CounterKind"
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/CounterKind"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "from": {
-                "$ref": "#/definitions/Ref"
+                "$ref": "#/definitions/SetExpr"
               },
               "verb": {
                 "const": "remove_counters",
@@ -41755,9 +42236,7 @@
             },
             "required": [
               "verb",
-              "from",
-              "counter",
-              "amount"
+              "from"
             ],
             "type": "object"
           },
@@ -42615,6 +43094,33 @@
           }
         ]
       },
+      "VisibleChosenCost": {
+        "additionalProperties": false,
+        "description": "CR 601.2b: one announced choice, with the same label and mana as the offer.",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "mana": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/ManaCost"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "text"
+        ],
+        "type": "object"
+      },
       "VisibleCommander": {
         "additionalProperties": false,
         "properties": {
@@ -43454,6 +43960,60 @@
               "duration"
             ],
             "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "controller": {
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "effect": {
+                "const": "delayed_trigger",
+                "type": "string"
+              },
+              "event": {
+                "$ref": "#/definitions/DelayedEvent"
+              },
+              "handle": {
+                "type": "string"
+              },
+              "oracle_id": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "source": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "text": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "turn": {
+                "format": "uint64",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "effect",
+              "handle",
+              "controller",
+              "source",
+              "event",
+              "turn"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -44279,7 +44839,7 @@
           },
           "selected_additional_costs": {
             "items": {
-              "type": "string"
+              "$ref": "#/definitions/VisibleChosenCost"
             },
             "type": [
               "array",
@@ -45343,6 +45903,13 @@
             ],
             "description": "CR 602.2b, 700.2: a modal ability chooses its modes as it is\nactivated; `program` then carries timing only."
           },
+          "name": {
+            "description": "CR 207.2c: the printed keyword or ability word (\"Cycling\", \"Channel\")\na player sees for an ability that functions from hand or graveyard;\nnone otherwise. No rules code reads `name`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "program": {
             "$ref": "#/definitions/SpellProgram"
           },
@@ -45772,6 +46339,35 @@
             "properties": {
               "amount": {
                 "const": "greatest",
+                "type": "string"
+              },
+              "of": {
+                "$ref": "#/definitions/Amount"
+              },
+              "over": {
+                "$ref": "#/definitions/Domain"
+              },
+              "var": {
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "amount",
+              "var",
+              "over",
+              "of"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 701.39a: the least value of `of` over the members of `over`,\neach bound in turn as `BoundVar { id: var }`; the twin of\n[`Self::Greatest`]. Zero when `over` is empty: a reader is sound only\nwhere nothing acts on that zero, as when a choice compares against the\nleast over the same set it chooses from (an empty set offers nothing).",
+            "properties": {
+              "amount": {
+                "const": "least",
                 "type": "string"
               },
               "of": {
@@ -51299,6 +51895,16 @@
                 "const": "enters",
                 "type": "string"
               },
+              "from": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/HistoryZone"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "object": {
                 "$ref": "#/definitions/Pred"
               }
@@ -52740,6 +53346,20 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 400.7, 508.1, 509.1, 608.2i: distinct objects declared by one\nplayer, counting a participant only once across repeated combats.",
+            "properties": {
+              "aggregate": {
+                "const": "distinct_participants",
+                "type": "string"
+              }
+            },
+            "required": [
+              "aggregate"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 105.1, 105.2c, 601.2h, 702.44a: \"the number of colors of mana\nspent\": the colours among the mana paid on the matched casts.\nColorless is not a colour.",
             "properties": {
               "aggregate": {
@@ -52754,7 +53374,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 119.3, 800.4i: the greatest total over the players the occurrences\nare keyed to, departed players included. With no field each matched\noccurrence weighs one; with a field it weighs that recorded value.",
+            "description": "CR 119.3, 120.4, 800.4i: the greatest total over the players the occurrences\nare keyed to, departed players included. With no field each matched\noccurrence weighs one; with a field it weighs that recorded value.",
             "properties": {
               "aggregate": {
                 "const": "max_per_player",
@@ -53799,6 +54419,14 @@
         "enum": [
           "bottom",
           "graveyard"
+        ],
+        "type": "string"
+      },
+      "LookAudience": {
+        "description": "CR 401.5: who can see a library owner's current top card.",
+        "enum": [
+          "holder",
+          "all_players"
         ],
         "type": "string"
       },
@@ -55533,10 +56161,12 @@
                 "type": "boolean"
               },
               "count": {
-                "format": "uint32",
-                "maximum": 9007199254740991,
-                "minimum": 1,
-                "type": "integer"
+                "allOf": [
+                  {
+                    "$ref": "#/definitions/CostQuantity"
+                  }
+                ],
+                "description": "CR 107.3a, 601.2b, 602.2b: a printed count, or the X announced with\nthe cost."
               },
               "filter": {
                 "$ref": "#/definitions/Pred"
@@ -55963,14 +56593,14 @@
                 "type": "string"
               },
               "tap_payers": {
-                "description": "CR 601.2g–h: unreserved payers for the remaining cost.",
+                "description": "CR 601.2g–h: full-cost options including staged candidates at the\nsame indices. A symbol is listed iff this payer can take it while\nall other staged payers can be matched with their symbols open.\nIf dropping a staged payer would free a symbol, clear that payer\nfirst, then request the newly offered symbol explicitly. The live\nclient leaves all picks open so the engine can reassign them together.",
                 "items": {
                   "$ref": "#/definitions/TapPayer"
                 },
                 "type": "array"
               },
               "tapped": {
-                "description": "Reversible reservations in answer order. No tap occurs until payment.",
+                "description": "Reservations in answer order with assigned symbols. No tap occurs until payment.",
                 "items": {
                   "$ref": "#/definitions/TapPick"
                 },
@@ -56912,8 +57542,15 @@
           },
           {
             "additionalProperties": false,
-            "description": "The seat's full view: its first, the first of each turn, or a gap's.",
+            "description": "The seat's full view: its first, the first of each turn, a change no\nsmaller than it, or a resume read. Live, it carries the advance's\nevents like `ViewChanged`; a resume read carries none.",
             "properties": {
+              "events": {
+                "description": "Best-effort animation facts. Never part of the view or its digest.",
+                "items": {
+                  "$ref": "#/definitions/VisibleTableEvent"
+                },
+                "type": "array"
+              },
               "kind": {
                 "const": "view_replaced",
                 "type": "string"
@@ -57899,6 +58536,17 @@
           {
             "additionalProperties": false,
             "properties": {
+              "amount": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/ExactQuantity"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Mana added by this choice, omitted when totals differ or a\nreplacement changes the amount. Excludes separate triggers."
+              },
               "reason": {
                 "const": "mana_color",
                 "type": "string"
@@ -58222,6 +58870,34 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 603.7c, 608.2h: the creator's target a delayed ability captured\n(`Node::Delayed::capture_target`), read only as its controller.",
+            "properties": {
+              "ref": {
+                "const": "captured",
+                "type": "string"
+              }
+            },
+            "required": [
+              "ref"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 400.7f, 603.6e, 704.5m: the card an Aura source became in its\nowner's graveyard when its host left, read by the Aura's\nhost-departure trigger.",
+            "properties": {
+              "ref": {
+                "const": "source_successor",
+                "type": "string"
+              }
+            },
+            "required": [
+              "ref"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "properties": {
               "ref": {
                 "const": "event_object",
@@ -58319,7 +58995,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 107.3, 601.2b: the value announced for X.",
+            "description": "CR 107.3, 601.2b: the value announced for X. In a cast trigger,\nthe X announced for the cast spell (CR 107.3e).",
             "properties": {
               "ref": {
                 "const": "announced_x",
@@ -58728,6 +59404,11 @@
           {
             "const": "stack",
             "description": "CR 400.7h: the spell a casting effect put onto the stack.",
+            "type": "string"
+          },
+          {
+            "const": "mill_destination",
+            "description": "CR 701.17c, 400.7j: each card a mill moved, in the public zone its\nown move reached (its owner's graveyard, or exile when a replacement\nsent it there, CR 614.1a), while it is still that object there.",
             "type": "string"
           }
         ]
@@ -59530,6 +60211,13 @@
                 "type": "null"
               }
             ]
+          },
+          "requirement": {
+            "description": "CR 508.1d: the attack requirements on this slot's creature.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -60319,8 +61007,11 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 401.5: privately look at the top card of this player's library.",
+            "description": "CR 401.5: look at or reveal the top card of each named player's library.",
             "properties": {
+              "audience": {
+                "$ref": "#/definitions/LookAudience"
+              },
               "player": {
                 "$ref": "#/definitions/PlayerExpr"
               },
@@ -60331,7 +61022,8 @@
             },
             "required": [
               "rule",
-              "player"
+              "player",
+              "audience"
             ],
             "type": "object"
           },
@@ -60959,12 +61651,19 @@
             "type": "integer"
           },
           "symbol": {
-            "$ref": "#/definitions/TapSymbol"
+            "anyOf": [
+              {
+                "$ref": "#/definitions/TapSymbol"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Omit to let the engine assign this pick jointly with the other open picks."
           }
         },
         "required": [
-          "candidate",
-          "symbol"
+          "candidate"
         ],
         "type": "object"
       },
@@ -61947,6 +62646,28 @@
               "per_player"
             ],
             "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 601.2c, 107.3: \"up to X\", where the text defines X. The count is\nread once, as the targets are announced, and never again; it reads\nonly what exists then ([`Amount::announcement_readable`]).",
+            "properties": {
+              "computed": {
+                "additionalProperties": false,
+                "properties": {
+                  "count": {
+                    "$ref": "#/definitions/Amount"
+                  }
+                },
+                "required": [
+                  "count"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "computed"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -62473,16 +63194,30 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 122.1, 609.3: remove up to the specified count from a legal target.",
+            "description": "CR 122.1, 609.3: remove up to the specified count from a legal target.\n`counter: None` is every kind; `amount: None` is all of them. Over\nseveral objects it is one simultaneous event (CR 608.2f).",
             "properties": {
               "amount": {
-                "$ref": "#/definitions/ExactQuantity"
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/ExactQuantity"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "counter": {
-                "$ref": "#/definitions/CounterKind"
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/CounterKind"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "from": {
-                "$ref": "#/definitions/Ref"
+                "$ref": "#/definitions/SetExpr"
               },
               "verb": {
                 "const": "remove_counters",
@@ -62491,9 +63226,7 @@
             },
             "required": [
               "verb",
-              "from",
-              "counter",
-              "amount"
+              "from"
             ],
             "type": "object"
           },
@@ -63622,6 +64355,33 @@
           }
         ]
       },
+      "VisibleChosenCost": {
+        "additionalProperties": false,
+        "description": "CR 601.2b: one announced choice, with the same label and mana as the offer.",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "mana": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/ManaCost"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "text"
+        ],
+        "type": "object"
+      },
       "VisibleCommander": {
         "additionalProperties": false,
         "properties": {
@@ -64461,6 +65221,60 @@
               "duration"
             ],
             "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "controller": {
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "effect": {
+                "const": "delayed_trigger",
+                "type": "string"
+              },
+              "event": {
+                "$ref": "#/definitions/DelayedEvent"
+              },
+              "handle": {
+                "type": "string"
+              },
+              "oracle_id": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "source": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "text": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "turn": {
+                "format": "uint64",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "effect",
+              "handle",
+              "controller",
+              "source",
+              "event",
+              "turn"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -64670,6 +65484,89 @@
         "required": [
           "id",
           "ability"
+        ],
+        "type": "object"
+      },
+      "VisibleMoveReason": {
+        "description": "CR 122.1h finality, 702.84a leave-to-exile, 903.9b commander; any other\neffect names its source only when this viewer can see it.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "reason": {
+                "const": "finality",
+                "type": "string"
+              }
+            },
+            "required": [
+              "reason"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "reason": {
+                "const": "exile_on_leave",
+                "type": "string"
+              }
+            },
+            "required": [
+              "reason"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "reason": {
+                "const": "commander",
+                "type": "string"
+              }
+            },
+            "required": [
+              "reason"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "reason": {
+                "const": "effect",
+                "type": "string"
+              },
+              "source": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "reason"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "VisibleMoveReplacement": {
+        "additionalProperties": false,
+        "description": "CR 614.1a, 616.1: the replacements that sent a move elsewhere.",
+        "properties": {
+          "by": {
+            "items": {
+              "$ref": "#/definitions/VisibleMoveReason"
+            },
+            "type": "array"
+          },
+          "proposed": {
+            "$ref": "#/definitions/Zone"
+          }
+        },
+        "required": [
+          "proposed",
+          "by"
         ],
         "type": "object"
       },
@@ -65286,7 +66183,7 @@
           },
           "selected_additional_costs": {
             "items": {
-              "type": "string"
+              "$ref": "#/definitions/VisibleChosenCost"
             },
             "type": [
               "array",
@@ -65548,6 +66445,16 @@
                   "null"
                 ]
               },
+              "replaced": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/VisibleMoveReplacement"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "successor": {
                 "type": [
                   "string",
@@ -65667,6 +66574,48 @@
               "player",
               "previous",
               "current"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 701.20a, 701.20c, 701.20e, 708.9: `player`'s cards shown from\n`from`, named only by oracle id, once per reveal action, again on a\nrepeat. Every seat gets a reveal; a look at another player's hand or\nlibrary reaches the looker alone (`looked`, 701.20e). A player's own\nprivate looks emit nothing. Like every event it is absent from resume\nreads, from seats whose view did not change, from replayed rows and\nfrom a view too large to carry it, so no reveal is guaranteed here.",
+            "properties": {
+              "cards": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "from": {
+                "$ref": "#/definitions/Zone"
+              },
+              "kind": {
+                "const": "revealed",
+                "type": "string"
+              },
+              "looked": {
+                "type": "boolean"
+              },
+              "player": {
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "source": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "player",
+              "from",
+              "cards",
+              "looked"
             ],
             "type": "object"
           }

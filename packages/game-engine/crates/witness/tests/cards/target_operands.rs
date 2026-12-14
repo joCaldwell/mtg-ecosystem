@@ -13,6 +13,10 @@ const EXCLUSION_MAGE: &str = record!("fd28fe55-36cd-4242-8dd4-edb58fbb9895");
 const BLINKING_SPIRIT: &str = record!("a26f6958-9bc8-46f8-8ca7-7f55098e1291");
 const SELENIA: &str = record!("3db1ac09-e35a-4f50-97c4-f65dbc28daef");
 const BY_FORCE: &str = record!("7ce950fb-e065-45d3-aeff-f8c475460754");
+const BURGEONING: &str = record!("88cf4c1a-5863-45fc-b76d-7ad33b175b2b");
+const ARCANE_DENIAL: &str = record!("ab1cc360-b9de-48d9-9983-4dfe4a7d2a37");
+const DENIAL_BOARD: &str = "0H Burgeoning; 1H Arcane Denial; 0B Forest; 1B Island*2; libs Island*6";
+const DENIAL_CAST: &str = "cast 0; pay 2; pass; cast 1; t s0; pay 3..=4; settle";
 
 #[test]
 fn controller_qualified_self_commander_and_x_targets() {
@@ -250,8 +254,43 @@ fn departed_targets_and_chosen_counts() {
             "each other player draws the count they chose",
             &[record!("8ccb3bca-73da-450d-a9d0-61d3e2bd05a5")],
             "0H Indentured Djinn; 0B Island*3; libs Island*6",
-            "cast 0; pay 1..=3; choice; recover; num 3; num 0; num 1; settle",
+            "cast 0; pay 1..=3; choice; recover; chk offer_submit=yes; num 3; num 0; num 1; settle",
             "hand 1=3; hand 2=0; hand 3=1",
         ),
+        (
+            "the countered spell's controller and the caster draw at the next upkeep",
+            &[BURGEONING, ARCANE_DENIAL],
+            DENIAL_BOARD,
+            &format!("{DENIAL_CAST}; to_choice; recover; num 2; settle"),
+            "zone 0=G0; hand 0=2; hand 1=1",
+        ),
     ]);
+    // CR 603.7d, 603.10a: each departed source's trigger is ordered under
+    // its own printed block, never a bare "Card".
+    let order = |records: &[&str], board: &str, script: &str| -> Vec<String> {
+        let mut g = setup(records, board);
+        exec(&mut g, script);
+        let d = g.next_test_decision();
+        let ctx = crate::checked_decision_labels(&g, &d).decision_context;
+        let candidates = ctx.unwrap().candidates;
+        candidates.into_iter().map(|l| l.text).collect()
+    };
+    let denial = format!("{DENIAL_CAST}; to End; choice; chk reason=1:OrderTriggers");
+    assert_eq!(
+        order(&[BURGEONING, ARCANE_DENIAL], DENIAL_BOARD, &denial),
+        [
+            "Counter target spell. Its controller may draw up to two cards at the beginning of the next turn's upkeep.",
+            "You draw a card at the beginning of the next turn's upkeep.",
+        ]
+    );
+    let verdict = order(
+        &[
+            record!("0230de18-8d15-4cfa-9d42-7ccddd9f9570"),
+            record!("b544f690-e4bf-4a5b-984d-9256518fd574"),
+            record!("0cee5539-d10b-4de2-aee8-e02f0e24ac26"),
+        ],
+        "any; empty; 0H Supreme Verdict; 0B Filigree Familiar; 0B Ministrant of Obligation; 0B Plains*3; 0B Island; libs Island*6",
+        "cast 0; pay 3..=6; choice; chk reason=0:OrderTriggers",
+    );
+    assert!(verdict.len() == 2 && verdict[0] != verdict[1] && !verdict.contains(&"Card".into()));
 }

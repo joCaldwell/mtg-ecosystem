@@ -79,10 +79,10 @@ def retired_cut_references(crates, sources, literals):
     if entry := re.search(r'\bpub fn compile\s*\(', code):
         names.extend(f'{path}:compile:{match.group()}' for match in
                      re.finditer(legacy_routes, body(code, entry.end())))
-    path = 'sim/src/main.rs'
-    code = sources.get(path, '')
-    names.extend(f'{path}:{match.group()}' for match in
-                 re.finditer(legacy_routes + r'|\bembedded_catalog\b', code))
+    for path in ('sim/src/main.rs', 'sim/src/cli.rs'):
+        code = sources.get(path, '')
+        names.extend(f'{path}:{match.group()}' for match in
+                     re.finditer(legacy_routes + r'|\bembedded_catalog\b', code))
     for path in ('compiler/src/ingest/r6.rs', 'compiler/src/ingest/schema5.rs'):
         code = sources.get(path, '')
         if row := re.search(r'\bstruct Schema5Record\b', code):

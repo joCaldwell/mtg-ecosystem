@@ -1,36 +1,58 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { CountPrompt, effectBoard, GameSurface, HotkeySheet, PlayEffects, PlayTable, TableAction, TableActionGroup, TableActionNote, TableActions, TableKeep, TableMulligan, TableSetAside } from "@multiverse/game-ui";
+import { CenterStage, CountPrompt, PLAY_MANA, PlayManaChooser, PlayManaSplit, departPeek, effectBoard, Gallery, GalleryBar, galleryDisplay, GameSurface, HotkeySheet, PlayEffects, PlayTable, TableAction, TableActionGroup, TableActionNote, TableActions, TableDecisionBar, TableKeep, TableMulligan, TableSetAside, type LibraryPlacement, type LibraryRow, type PlayCard, type PlayTableModel } from "@multiverse/game-ui";
 import type { DeckState, PlaytestAction, PlaytestView, Zone } from "../../api/client.ts";
 import { useTokenPrintings } from "../../api/useTokenPrintings.ts";
-import { faceOf } from "../../domain/table.ts";
+import { faceOf, ZONE_LABELS } from "../../domain/table.ts";
 import { Dialog, pressesFocusedControl, useHotkeys, useLocalStorage, useToast } from "../../ui/index.ts";
 import { EffectDialog } from "./EffectDialog.tsx";
 import { PLAYTEST_HOTKEYS } from "./playtestHotkeys.ts";
-import { LibraryLook, type LookPlaces } from "./LibraryLook.tsx";
 import { LIBRARY_VERBS, LibraryPanel, type LibraryVerb } from "./LibraryPanel.tsx";
 import { drawOffer, type DrawOfferDeps } from "./drawOffer.ts";
 import { decodeToggles, nextTurn, stepBack, stepForward } from "./phaseTrack.ts";
-import { playtestActions, type Destination } from "./playAdapter.ts";
+import { livePick, playtestActions, type Destination, type PlaytestPick } from "./playAdapter.ts";
 import {
   PLAYER_SEAT, buildModel, cardMaker, openingOf, opponentsOf, ownedIds, playsDeck, seatId, seatName, seatOf, type ModelOptions,
 } from "./playModel.ts";
 import { PlaytestBar, RuleMenu, type TableDrawer, type TableSettings } from "./PlaytestBar.tsx";
-import { PlaytestLog } from "./PlaytestLog.tsx";
+import { logCard, PlaytestLog } from "./PlaytestLog.tsx";
 import { PlaytestNotes } from "./PlaytestNotes.tsx";
 import { ProliferateDialog } from "./ProliferateDialog.tsx";
 import { RollTray, type TableRoll } from "./RollTray.tsx";
 import { SeatDeckDialog } from "./SeatDeckDialog.tsx";
 import { TokenSearch } from "./TokenSearch.tsx";
 import type { PlaytestController } from "./usePlaytest.ts";
-import { ZoneViewer } from "./ZoneViewer.tsx";
 import styles from "./PlaytestTable.module.css";
 
 /** How long a drawn card keeps its arrival mark. */
 const DRAWN_MARK_MS = 3000;
 /** How long a draw's toast offers Undo. */
 const DRAW_UNDO_MS = 3000;
+const TOP: LibraryRow = { id: "top", label: "Top of library", short: "Top", key: "t", ordered: true, first: "Next draw", put: "Keep on top" };
+const BOTTOM: LibraryRow = { id: "bottom", label: "Bottom of library", short: "Bottom", key: "b", ordered: true, last: "Deepest", put: "Put on bottom" };
+const HAND: LibraryRow = { id: "hand", label: "Hand", short: "Hand", key: "h", ordered: false };
+const GRAVEYARD: LibraryRow = { id: "graveyard", label: "Graveyard", short: "Graveyard", key: "g", ordered: false, put: "Put in graveyard" };
+const EXILE: LibraryRow = { id: "exile", label: "Exile", short: "Exile", key: "e", ordered: false };
+/** The colours a combination splits among (CR 106.1a). */
+const COMBINED = PLAY_MANA.filter((c) => c !== "C");
+/** The verbs that place cards on the centred stage, each with its rows and
+ * title: the library's top cards, or hand cards put back on it; a lone card
+ * goes straight from the bar when every row has a move. */
+const STAGED = {
+  put: { rows: [{ ...TOP, put: "Put on top" }, BOTTOM], title: (n: number) => `Put back ${n}` },
+  look: { rows: [TOP, BOTTOM, HAND, GRAVEYARD, EXILE], title: (n: number) => `Look at ${n}` },
+  scry: { rows: [TOP, BOTTOM], title: (n: number) => `Scry ${n}` },
+  surveil: { rows: [TOP, GRAVEYARD], title: (n: number) => `Surveil ${n}` },
+} as const;
+type StagedVerb = keyof typeof STAGED;
 const DEFAULT_SETTINGS: TableSettings = { textCards: false, activation: "click", rows: "auto", cardMarks: true, effectMarks: false };
 type Build = (latest: PlaytestView) => PlaytestAction | null;
+// Live's own departure flight (live-beats.ts: 450 ms × .45).
+const PEEK_DEPART_MS = 200;
+/** Whether the action moves `id` off the stack. */
+function leavesStack(action: PlaytestAction, id: string): boolean {
+  if (action.type === "batch") return action.actions.some((one) => leavesStack(one, id));
+  return action.type === "move" && action.zone !== "stack" && action.ids.includes(id);
+}
 type Dialogs = "library" | "roll" | "proliferate" | "hotkeys" | "effect" | null;
 
 function decodeSettings(raw: string | null): TableSettings {
@@ -65,8 +87,9 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
     // The Effects line the table lights, and the cards or seat an effect is being added to.
     [lit, setLit] = useState<string | null>(null),
     [effectFor, setEffectFor] = useState<{ cards: readonly string[]; seats: readonly number[] } | null>(null),
-    // The cards out for a look at the top of the library, top first.
-    [look, setLookState] = useState<string[] | null>(null),
+    // A look, scry or surveil on the centred stage: its cards top first,
+    // their draft rows, and whether the stage is set aside to view the table.
+    [scry, setScry] = useState<{ verb: StagedVerb; looked: string[]; placement: LibraryPlacement; hidden: boolean } | null>(null),
     // The seat whose token search is open under its token button (0 is you).
     [tokenSeat, setTokenSeat] = useState<number | null>(null),
     // A stack dropped on a seat: how many of it attack.
@@ -75,20 +98,29 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
     [focus, setFocus] = useState<string | null>(null),
     // The seat whose deck is being chosen.
     [deckSeat, setDeckSeat] = useState<number | null>(null),
-    // The pile whose viewer is open: view state only, never saved, so it
-    // opens and closes at once and no save's echo can reopen it.
-    [viewer, setViewer] = useState<Zone | null>(null);
+    // The pile browsed in the Gallery (a zone, or another seat's `zone:seat`)
+    // and whether it shows or the table does: view state only, never saved,
+    // so it opens and closes at once and no save's echo can reopen it.
+    [browse, setBrowse] = useState<{ pile: string; open: boolean } | null>(null),
+    // What is being picked on the table: targets, a host or a seat.
+    [pickState, setPick] = useState<PlaytestPick | null>(null),
+    // The permanent whose mana chooser is open.
+    [manaFor, setManaFor] = useState<string | null>(null),
+    // Its combination being split: the count, the cost and each colour's share so far.
+    [combining, setCombining] = useState<{ total: number; cost: string; counts: number[] } | null>(null);
   // A focused seat that plays a deck shows its own side: its hand, piles and
   // panel in place of yours (you play every seat). A focused board-only seat
   // shows its board in place of yours.
   const focusSeat = focus === null ? 0 : seatOf(focus) ?? 0;
   const side = focusSeat > 0 && playsDeck(v, focusSeat) ? focusSeat : 0;
   const mine = side ? { seat: side } : {};
+  // A pile's Gallery shows only while its seat's board does.
+  const opened = browse?.pile ?? null;
+  const cut = opened?.indexOf(":") ?? -1;
+  const viewZone = (cut < 0 ? opened : opened!.slice(0, cut)) as Zone | null;
+  const viewSeat = cut < 0 ? side : seatOf(opened!.slice(cut + 1));
+  const viewer = opened && viewSeat !== null && (cut < 0 ? focusSeat === side : focus === seatId(viewSeat)) ? opened : null;
   const opening = openingOf(v, side) ?? f.opening;
-  // The look's placements so far: they outlive the strip while another panel,
-  // such as a count prompt, takes its place, and go with the look.
-  const staged = useRef<LookPlaces | null>(null);
-  const setLook = (ids: string[] | null) => { staged.current = null; setLookState(ids); };
   const [settings, setSettings] = useLocalStorage("playtest.table", decodeSettings, (x) => JSON.stringify(x));
   // A right-click on empty table space opens the bar's Game menu there.
   const gameMenuAt = useRef<((x: number, y: number) => void) | null>(null);
@@ -104,7 +136,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   // Focus returns to whatever opened the library panel or the look (the library, or the table).
   const lookOpener = useRef<HTMLElement | null>(null);
   // Another game on this table, started here or synced from another tab, or
-  // undone back to: nothing of the last one stays open, so no viewer, look or
+  // undone back to: nothing of the last one stays open, so no Gallery, look or
   // panel shows the new game's hidden cards in the old one's place. Reset
   // while rendering, so the stale panel never paints.
   const game = f.game?.step ?? 0;
@@ -112,8 +144,8 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   if (shownGame !== game) {
     setShownGame(game);
     setFocus(null);
-    setViewer(null);
-    setLookState(null);
+    setBrowse(null);
+    setScry(null);
     setSplitting(null);
     setDeckSeat(null);
     setDialog(null);
@@ -147,6 +179,9 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   // Edits queue behind any save in flight (such as a selection) and apply to
   // the latest table, so a control never looks enabled and drops the edit.
   const act = (action: PlaytestAction | Build) => {
+    // The top object moved off a peeking stack lifts its name out, as live's departure beat does.
+    const top = latest.current.session.frame.zones.stack.at(-1);
+    if (top && typeof action !== "function" && leavesStack(action, top) && !document.querySelector("[data-play-stack]")) departPeek(document, top, PEEK_DEPART_MS);
     void perform(action);
   };
   async function perform(action: PlaytestAction | Build) {
@@ -203,22 +238,38 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
     !!f.objects[id] && (f.objects[id]!.owner === side || f.zones.battlefield.includes(id) || f.zones.stack.includes(id)));
   const selected = useMemo(() => new Set(selectedIds), [selectedIds.join(" ")]); // eslint-disable-line react-hooks/exhaustive-deps
   const pinned = c.ui.pinned && f.objects[c.ui.pinned] ? c.ui.pinned : null;
-  const looking = look !== null;
+  const looking = scry !== null;
   const options: ModelOptions = { drawn, looking, side };
-  const model = useMemo(() => buildModel(v, options), [v, drawn, looking, side]); // eslint-disable-line react-hooks/exhaustive-deps
+  const picking = livePick(v, pickState);
+  // A pick ends for good once its source leaves: an undo that brings it back does not resume it.
+  useEffect(() => { if (pickState && !picking) setPick(null); }, [pickState, picking]);
+  const built = useMemo(() => buildModel(v, options), [v, drawn, looking, side]); // eslint-disable-line react-hooks/exhaustive-deps
+  // A pick's source wears the accent ring while it lasts.
+  const model = useMemo(() => {
+    const sources = new Set(!picking ? [] : picking.kind === "control" ? picking.ids : [picking.id]);
+    if (!sources.size) return built;
+    const ring = (x: PlayCard): PlayCard => ({ ...x, ...(sources.has(x.id) ? { current: true } : {}), ...(x.attachments ? { attachments: x.attachments.map(ring) } : {}) });
+    const rows = (field: PlayTableModel["battlefield"]) => field.map((row) => row.map((lane) => ({ ...lane, cards: lane.cards.map(ring) })));
+    return { ...built, battlefield: rows(built.battlefield),
+      ...(built.opponents ? { opponents: built.opponents.map((seat) => seat.battlefield ? { ...seat, battlefield: rows(seat.battlefield) } : seat) } : {}),
+      ...(built.stack ? { stack: { ...built.stack, cards: built.stack.cards.map(ring) } } : {}) };
+  }, [built, picking]);
   const card = useMemo(() => cardMaker(v, options), [v, drawn, looking, side]); // eslint-disable-line react-hooks/exhaustive-deps
   const library = ownedIds(v, "library", side);
-  // A pile's press toggles its viewer, or swaps to it from another pile's;
-  // searching the library opens it.
-  const openViewer = (zone: Zone, search = false) => {
-    setLook(null);
-    setViewer((open) => (open === zone && !search ? null : zone));
+  // A pile's press opens its Gallery, closes it while it shows, or swaps to it
+  // from another pile's; searching the library opens the library's.
+  const openGallery = (pile: string) => {
+    setScry(null);
+    setBrowse((open) => (open?.pile === pile && open.open ? null : { pile, open: true }));
   };
+  const [display, setDisplay] = useLocalStorage("game.gallery", (raw) => {
+    try { return galleryDisplay(JSON.parse(raw ?? "null")); } catch { return galleryDisplay(null); }
+  }, (x) => JSON.stringify(x));
   /** Opens the library panel on a verb (Shift+D, Shift+M, S). */
   const askCount = (kind: LibraryVerb) => {
     setVerb(kind);
     setDraft({ verb: kind, count });
-    setViewer(null);
+    setBrowse(null);
     lookOpener.current = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null;
     setDialog("library");
   };
@@ -252,17 +303,19 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   const token = tokenSeat !== null && (tokenSeat === 0 || opponentsOf(v)[tokenSeat - 1]?.defeated_turn === null) ? tokenSeat : null;
   // Each card's own tokens, for its menu's Create token.
   const printings = useTokenPrintings(useMemo(() => [...new Set(Object.values(f.objects).flatMap((o) => o.token ? [] : [o.oracle_id]))], [f.objects]));
-  const play = playtestActions(v, act, { viewing: viewer, openViewer, openLibrary, openToken, tokenFor: token, tapAttackers: toggles.tapAttackers, askAttack, chooseDeck,
-    tokensOf: (oracleId) => printings.get(oracleId), addEffect: (cards, seats) => setEffectFor({ cards, seats }) }, boardShown ? focusSeat : side, side);
+  const play = playtestActions(v, act, { browsing: viewer, openGallery, openLibrary, openToken, tokenFor: token, tapAttackers: toggles.tapAttackers, askAttack, chooseDeck,
+    tokensOf: (oracleId) => printings.get(oracleId), addEffect: (cards, seats) => setEffectFor({ cards, seats }), picking, pick: setPick,
+    putBack: (ids) => { setBrowse(null); setScry({ verb: "put", looked: [...ids], placement: { top: [...ids] }, hidden: false }); },
+    addMana: (id: string) => { setCombining(null); setManaFor(id); } }, boardShown ? focusSeat : side, side);
+  const mana = manaFor && f.zones.battlefield.includes(manaFor) ? manaFor : null;
+  // The chooser closes for good once its permanent leaves: a redo never reopens it.
+  const closeMana = () => { setManaFor(null); setCombining(null); };
+  useEffect(() => { if (manaFor && !mana) closeMana(); }, [manaFor, mana]);
   /** Shows a seat by its number, or yours with 0. */
   const showSeat = (seat: number) => () => {
     if (seat === 0) setFocus(null);
     else if (opponentsOf(v)[seat - 1]?.defeated_turn === null) setFocus(seatId(seat));
   };
-  const closeLook = useCallback(() => {
-    setLook(null);
-    returnFocus();
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   function returnFocus() {
     const opener = lookOpener.current;
     lookOpener.current = null;
@@ -273,13 +326,12 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
     });
   }
   // A look belongs to the cards it took: once the library top changes under
-  // it (an undo, a draw from the board), it closes.
-  // Until the effect closes it, a stale look is not drawn: its cards may be gone.
-  const libraryKey = library.slice(0, look?.length ?? 0).join(" ");
-  const lookStale = look !== null && look.join(" ") !== libraryKey;
-  useEffect(() => {
-    if (lookStale) closeLook();
-  }, [lookStale, closeLook]);
+  // it (an undo, a draw from the board), it closes. Until then a stale one
+  // is not drawn: its cards may be gone.
+  const hand = ownedIds(v, "hand", side);
+  const scryStale = scry !== null && (scry.verb === "put" ? scry.looked.some((id) => !hand.includes(id))
+    : scry.looked.join(" ") !== library.slice(0, scry.looked.length).join(" "));
+  useEffect(() => { if (scryStale) setScry(null); }, [scryStale]);
 
   const setSelection = (ids: Iterable<string>) => {
     const list = [...ids];
@@ -345,16 +397,41 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
     "mod+z": (e) => { e.preventDefault(); undo(); },
     "mod+shift+z": (e) => { e.preventDefault(); redo(); },
     // The panel's opener (the pile) may hold focus: Escape closes the panel first.
-    escape: () => (counting ? closePanel() : viewer ? setViewer(null) : selectedIds.length || focus === null ? setSelection([]) : setFocus(null)),
+    // An open zone panel, where targets may be picked too, closes before picking ends.
+    // A browsed pile's Gallery takes Esc itself (View table), keeping its selection.
+    escape: (e) => {
+      if (picking || counting) { e.preventDefault(); return picking ? setPick(null) : closePanel(); }
+      if (!browse) return selectedIds.length || focus === null ? setSelection([]) : setFocus(null);
+    },
     0: showSeat(0),
     1: showSeat(1),
     2: showSeat(2),
     3: showSeat(3),
     4: showSeat(4),
     5: showSeat(5),
-  });
+    // A look or the mana chooser owns the keyboard (its own keys, Esc to view the table or close).
+  }, { enabled: scry === null && !mana });
 
   const current = rolls[0];
+  // A revealed top card or hand cards show beside the seat's chip for a
+  // beat, as a live reveal does. It reads the steps the frame moved forward through (undo
+  // reuses step numbers); the frame the table mounts on replays nothing, and
+  // undoing past a shown reveal takes it away.
+  const [reveal, setReveal] = useState<{ id: number; step: number; seat: number; from: Zone; cards: readonly string[] } | null>(null);
+  const frameSeen = useRef<number | null>(null), reveals = useRef(0);
+  useEffect(() => {
+    const now = f.step, seen = frameSeen.current;
+    frameSeen.current = now;
+    if (seen === null) return;
+    if (now < seen) return setReveal((was) => (was && was.step > now ? null : was));
+    const shown = [...s.log].reverse().find((e) => e.step > seen && e.step <= now && e.kind === "reveal" && e.cards?.length);
+    if (shown) setReveal({ id: ++reveals.current, step: shown.step, seat: shown.seat, from: shown.from ?? "library", cards: shown.cards! });
+  }, [f.step, s.log]);
+  const revealNotice = reveal ? {
+    reveal: { id: reveal.id, seat: seatId(reveal.seat), player: seatName(v, reveal.seat), zone: ZONE_LABELS[reveal.from],
+      cards: reveal.cards.map((oracle) => logCard(v, oracle, s.cards[oracle]?.name ?? "")) },
+    onDone: (id: number) => setReveal((was) => (was?.id === id ? null : was)),
+  } : null;
   const rollNotice = current && throwState && current.kind !== "number" ? {
     outcome: current.kind === "coin" ? current : { ...current, coins: [] },
     early: false,
@@ -363,10 +440,13 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   } : null;
   const mode = f.opening.mode;
   const handSize = ownedIds(v, "hand", side).length;
-  const hint = mode === "practice" ? 0 : Math.min(opening.mulligans, handSize);
+  // CR 103.5c: with more than two players (CR 100.1b) the first mulligan puts no card on the bottom.
+  const free = mode !== "practice" && seats.length >= 2;
+  const counted = mode === "practice" ? 0 : Math.max(0, opening.mulligans - (free ? 1 : 0));
+  const hint = Math.min(counted, handSize);
   const bottomNote = `${seatId(side)}-bottom`;
   const prompt = opening.stage === "choosing" && (
-    <TableActions label={side ? `${seatName(v, side)}: opening hand` : "Opening hand"}>
+    <TableActions label={side ? `${seatName(v, side)}: opening hand` : "Opening hand"} backdrop>
       {/* The mode is the table's, changeable until your own hand is kept. */}
       {!kept && <TableActionGroup className={styles.ruleSlot} divided><RuleMenu className={styles.rule} view={v} busy={busy} act={act} /></TableActionGroup>}
       <TableSetAside count={opening.mulligans} word={mode === "practice" ? "redraw" : "mulligan"} />
@@ -375,28 +455,66 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
         {hint > 0 && ` (${hint} suggested)`}
       </TableActionNote>
       <TableMulligan disabled={busy} onClick={() => act({ type: "mulligan", ...mine })}
-        label={mode === "practice" ? "Redraw seven" : "Mulligan"} />
+        label={mode === "practice" ? "Redraw seven" : "Mulligan"} free={free && opening.mulligans === 0} />
       <TableKeep disabled={busy} count={handSize - opening.bottom.length}
         aria-describedby={bottomNote} onClick={() => act({ type: "keep", ...mine })} />
     </TableActions>
   );
 
-  const closeViewer = useCallback(() => setViewer(null), []);
   function submitCount(n: number) {
     if (!counting || busy) return;
     setCount(String(n));
     setDialog(null);
     const verb = draft.verb;
-    if (verb === "look") {
-      setViewer(null);
-      setLook(library.slice(0, n));
+    if (verb === "look" || verb === "scry" || verb === "surveil") {
+      setBrowse(null);
+      const looked = library.slice(0, n);
+      setScry({ verb, looked, placement: { top: looked }, hidden: false });
     } else {
       act({ type: verb, count: n, ...mine });
       returnFocus();
     }
   }
-  // The look's strip: cards about 200px wide on a 1080px-tall window.
-  const lookHeight = Math.round(Math.min(410, Math.max(300, innerHeight * .38)));
+  // A look places its cards as one recorded move, sending the looked-at
+  // order so the server refuses it if the library changed underneath.
+  const scrying = scry && !scryStale ? scry : null;
+  const staging = scrying && STAGED[scrying.verb];
+  const scryDone = (placement: LibraryPlacement) => {
+    if (!scrying || busy) return;
+    setScry(null);
+    const at = (id: string) => [...placement[id] ?? []];
+    // Hand cards put back: one step, the top run in order above the library.
+    if (scrying.verb === "put") act({ type: "batch", actions: [
+      ...at("top").length ? [{ type: "move" as const, ids: at("top"), zone: "library" as const, index: 0 }] : [],
+      ...at("bottom").length ? [{ type: "move" as const, ids: at("bottom"), zone: "library" as const }] : [],
+    ] });
+    else act({ type: "arrange-top", looked: scrying.looked, top: at("top"), bottom: at("bottom"), hand: at("hand"), graveyard: at("graveyard"), exile: at("exile"), ...mine });
+    returnFocus();
+  };
+  // The browsed pile: newest first, but the library top first; you move
+  // its cards with their menus and reorder your library by dragging.
+  const galleryToggle = () => browse && setBrowse({ ...browse, open: !browse.open });
+  const galleryOrder = viewer ? ownedIds(v, viewZone!, viewSeat!) : [];
+  const galleryCards = (viewZone === "library" ? galleryOrder : [...galleryOrder].reverse()).map(card);
+  const galleryTitle = viewZone ? cut < 0 ? ZONE_LABELS[viewZone] : `${seatName(v, viewSeat!)}, ${ZONE_LABELS[viewZone]}` : "";
+  const galleryBar = browse && viewer && <GalleryBar title={galleryTitle} noun={ZONE_LABELS[viewZone!].toLowerCase()}
+    count={galleryOrder.length} selected={galleryOrder.filter((id) => selectedIds.includes(id)).length}
+    open={browse.open} onToggle={galleryToggle} onClose={() => setBrowse(null)} />;
+  const scryToggle = () => scrying && setScry({ ...scrying, hidden: !scrying.hidden });
+  const scryBar = scrying && staging && (() => {
+    const { looked, placement, hidden } = scrying, rows: readonly LibraryRow[] = staging.rows;
+    const title = staging.title(looked.length);
+    const direct = looked.length === 1 && rows.every((row) => row.put);
+    return <TableDecisionBar label={title} layoutKey={title} name={title} busy={busy}
+      progress={direct || scrying.verb === "look" ? null : rows.map((row) => `${placement[row.id]?.length ?? 0} ${row.short.toLowerCase()}`).join(" · ")} prompt={null}
+      options={<TableAction tone="quiet" onClick={scryToggle}>{hidden ? "Show cards" : "View table"}</TableAction>}
+      commits={<>
+        <TableAction tone="quiet" onClick={() => { setScry(null); returnFocus(); }}>Cancel</TableAction>
+        {direct ? rows.slice().reverse().map((row) => <TableAction key={row.id} tone={row.id === "top" ? "go" : "quiet"} disabled={busy}
+          onClick={() => scryDone(Object.fromEntries(rows.map((to) => [to.id, to === row ? looked : []])))}>{row.put}</TableAction>)
+          : <TableAction tone="go" disabled={busy} onClick={() => scryDone(placement)}>{scrying.verb === "look" || scrying.verb === "put" ? "Done" : "Confirm"}</TableAction>}
+      </>} />;
+  })();
   return (
     <GameSurface className={styles.page} data-toast-rail="">
       <PlaytestBar view={v} commanders={deck.cards.filter((x) => x.role === "commander" && !x.maybe)} deckRevision={deck.deck.revision}
@@ -406,12 +524,18 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
         drawer={drawer} onDrawer={setDrawer} act={act} onDialog={setDialog} rollButton={rollButton} trayOpen={dialog === "roll"} onNewGame={newGame} gameMenuAt={gameMenuAt}
         onDrawSeveral={() => askCount("draw")} onCreateToken={() => openToken(side)}
         onOpponents={play.setOpponents} onDayNight={play.setDayNight} />
-      <div className={styles.area}>
+      {/* Escape ends picking targets before the table's own Escape (selection, stack list), after an open zone panel. */}
+      <div className={styles.area} onKeyDownCapture={(e) => {
+        if (!picking || viewer || e.key !== "Escape" || (e.target as HTMLElement).closest('input, textarea, [role="dialog"], [data-play-overlay]')) return;
+        e.preventDefault();
+        setPick(null);
+      }}>
         <PlayTable key={game}
           label="Playtest table"
           stackTurn={`${f.turn}:${f.active}`}
           stackAction={f.zones.stack.length ? <TableAction disabled={busy} onClick={() => play.resolve([f.zones.stack.at(-1)!])}>Resolve top</TableAction> : undefined}
           rollNotice={rollNotice}
+          revealNotice={revealNotice}
           model={model}
           adapter={play.adapter}
           settings={settings}
@@ -420,14 +544,22 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
           onHoverChange={(id) => { hovered.current = id; }}
           alternate={alternate}
           prompt={prompt}
+          stage={scrying && staging ? { open: !scrying.hidden, onToggle: scryToggle, bar: scryBar,
+            content: <CenterStage key={`${scrying.verb} ${scrying.looked.join(" ")}`} title={staging.title(scrying.looked.length)} card={card} rows={staging.rows}
+              placement={scrying.placement} busy={busy} onChange={(placement) => setScry({ ...scrying, placement })} /> }
+            : browse && viewer ? { open: browse.open, onToggle: galleryToggle, origin: viewer, bar: galleryBar,
+              content: <Gallery key={`${side} ${viewer}`} title={galleryTitle} cards={galleryCards} zone={viewZone!} ordered={viewZone === "library" && cut < 0}
+                display={display} onDisplay={setDisplay} onView={() => setBrowse({ ...browse, open: false })} /> } : null}
           onTableMenu={(x, y) => gameMenuAt.current?.(x, y)}
           focus={boardShown ? focus : null}
           onFocusChange={(id) => setFocus(id === PLAYER_SEAT ? null : id)}
-          overlayAnchor={splitting ? seatId(splitting.seat) : token !== null ? seatId(token) : look || counting ? "library" : viewer}
-          overlayPlacement={token !== null && !splitting ? "popover" : look && !splitting ? "dock" : counting || splitting ? "popover" : "pile"}
-          onOverlayDismiss={viewer && !splitting && token === null && !counting && !look ? closeViewer : undefined}
-          dockHeight={lookHeight}
-          overlay={splitting ? (
+          overlayAnchor={mana ? mana : splitting ? seatId(splitting.seat) : token !== null ? seatId(token) : counting ? "library" : null}
+          overlayPlacement={mana ? "card" : token !== null || counting || splitting ? "popover" : "pile"}
+          onOverlayDismiss={mana ? closeMana : undefined}
+          overlay={mana && combining ? <PlayManaSplit key={mana} title={`Add ${combining.total} mana`} total={combining.total} colors={COMBINED}
+            counts={combining.counts} onCount={(i, n) => setCombining({ ...combining, counts: combining.counts.map((x, at) => at === i ? n : x) })}
+            onConfirm={() => { play.recordMana(mana, Object.fromEntries(COMBINED.flatMap((c, i) => combining.counts[i] ? [[c, combining.counts[i]]] : [])), combining.cost); closeMana(); }} />
+          : mana ? <PlayManaChooser key={mana} choices={play.manaChoices(mana, closeMana, (total, cost) => setCombining({ total, cost, counts: COMBINED.map(() => 0) }))} /> : splitting ? (
             <CountPrompt stepper key={`attack ${splitting.seat}`} title={splitting.seat ? `Attack ${seatName(v, splitting.seat)}` : "Attack you"} verb="Attack"
               field="Number of attackers" max={splitting.ids.length} value={splitting.value} disabled={busy}
               onChange={(value) => setSplitting({ ...splitting, value })}
@@ -443,22 +575,13 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
               onChange={(next) => { setDraft({ ...draft, count: next }); setCount(next); }}
               disabled={busy || !library.length} actions={play.libraryActions().map((a) => ({
                 ...a, onSelect: () => {
-                  // Search opens the viewer; the top-revealed toggle keeps the panel open; any other command closes it, focus back on its opener.
-                  if (a.id === "search") setDialog(null);
-                  else if (a.id !== "top-revealed") closePanel();
+                  // The top-revealed toggle keeps the panel open; any other command closes it, focus back on its opener.
+                  if (a.id !== "top-revealed") closePanel();
                   a.onSelect();
                 },
               }))}
               onClose={(escaped) => { setDialog(null); if (escaped) returnFocus(); else lookOpener.current = null; }} />
-          ) : look && !lookStale ? (
-            <LibraryLook key={look.join(" ")} looked={look} staged={staged.current} card={card} height={lookHeight}
-              onStage={(places) => { staged.current = places; }}
-              onDone={(action) => { closeLook(); act({ ...action, ...mine }); }} onClose={closeLook} />
-          ) : viewer && (
-            <ZoneViewer key={`${side} ${viewer}`} zone={viewer} order={ownedIds(v, viewer, side)} card={card} selected={selectedIds}
-              onSelect={setSelection} onMove={(ids, to, index) => play.moveTo(ids, to, undefined, index)}
-              onClose={closeViewer} />
-          )}
+          ) : null}
           highlight={drawer === "effects" ? model.effects?.find((e) => e.id === lit) ?? null : null}
           drawer={{
             open: drawer !== null,

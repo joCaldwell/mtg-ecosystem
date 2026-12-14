@@ -143,6 +143,7 @@ fn step(txn: &mut RulesTxn, frame: Frame) -> Result<(), String> {
             ProposedEvent::RevealFound {
                 player,
                 objects: vec![object],
+                source: Some(object),
             },
             BatchCause::RevealAsDrawn {
                 player,

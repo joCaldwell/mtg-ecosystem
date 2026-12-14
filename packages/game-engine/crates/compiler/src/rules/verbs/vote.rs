@@ -31,7 +31,6 @@ pub(super) fn lower(
         &[ast::Sentence],
     ) -> Result<(), Failure>,
 ) -> Result<Instruction, Failure> {
-    uncounted(cx)?;
     let ast::Effect::Vote(vote) = s else {
         return Err(reject("unlowered"));
     };

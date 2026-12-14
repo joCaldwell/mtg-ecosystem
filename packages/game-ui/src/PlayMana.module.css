@@ -133,40 +133,39 @@ button.slot:hover, button.slot:focus-visible { background: rgb(255 255 255 / .08
 /* Inline, so its spaces stay and a long prompt wraps as one run of text. */
 .text { display: inline; }
 .text > .symbol { vertical-align: middle; margin-inline: .0625rem; }
+/* Float rows for mana options that are not one plain symbol each (Orbit otherwise). */
 .chooser {
   --game-mana-size: 1.25rem;
   display: grid;
   inline-size: max-content;
   min-inline-size: min(11.5rem, 100%);
-  scrollbar-width: thin;
-  gap: .125rem;
-  padding: .375rem;
+  padding: var(--game-float-inset);
   overflow: auto;
-  border-radius: .75rem;
-  background: var(--game-dialog);
-  box-shadow: inset 0 0 0 1px rgb(255 255 255 / .1), 0 8px 24px rgb(0 0 0 / .55);
+  scrollbar-width: thin;
 }
-.chooser button {
-  min-inline-size: 0;
-  overflow-wrap: anywhere;
-  display: flex;
-  gap: .5rem;
+.chooserMana { display: inline-flex; align-items: center; gap: .125rem; flex: none; }
+.chooser .chooserLabel { --game-mana-size: 1em; white-space: normal; overflow-wrap: anywhere; }
+/* A combination split: rows of symbol, key and count at fixed widths, so
+ * counts and what is left change in place. */
+.split { --game-mana-size: 1.5rem; inline-size: 13.5rem; gap: .125rem; }
+.splitHead { display: flex; align-items: baseline; gap: .5rem; padding: .25rem .5rem .375rem .625rem; }
+.splitTitle { flex: 1; min-inline-size: 0; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.splitLeft { flex: none; min-inline-size: 4.5ch; color: var(--game-muted, #b8bab6); text-align: end; font-variant-numeric: tabular-nums; }
+.splitRow { padding-inline-start: .25rem; }
+.splitColor {
+  display: inline-flex;
   align-items: center;
-  min-block-size: 2.25rem;
-  padding: .375rem .5rem;
-  border-radius: .375rem;
+  gap: .5rem;
+  min-block-size: 2rem;
+  padding: .125rem .5rem .125rem .25rem;
   border: 0;
-  background: transparent;
-  color: var(--game-soft);
+  border-radius: var(--game-float-row-radius, .4375rem);
+  background: none;
+  color: inherit;
+  font: inherit;
   cursor: pointer;
-  font: 500 .8125rem/1.3 var(--game-sans);
 }
-.chooser button:is(:focus, :hover) { background: var(--game-control-hover); box-shadow: inset 0 0 0 1px rgb(169 196 143 / .5); }
-.chooser kbd {
-  margin-inline-start: auto;
-  min-inline-size: 1.25rem;
-  border-radius: .3125rem;
-  box-shadow: inset 0 0 0 1px rgb(255 255 255 / .2);
-  font: 600 .6875rem/1.25rem var(--game-sans);
-  color: var(--game-muted);
-}
+.splitColor:hover:not(:disabled), .splitColor:focus-visible { background: rgb(255 255 255 / .086); outline: none; }
+/* At its cap the symbol keeps its own state; no host dims the row. */
+.splitColor:disabled { opacity: 1; cursor: default; }
+.splitGo { margin-block-start: .375rem; inline-size: 100%; }

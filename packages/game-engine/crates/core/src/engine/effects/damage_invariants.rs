@@ -704,6 +704,7 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
         d.amount = before.clone();
         let mut redirected = None;
         let (after, prevented) = match &a.effect {
+            EffectKey::Delayed { .. } => return Err("non-damage effect in choice".into()),
             EffectKey::IntrinsicProtectionFromEverything { source } => {
                 // CR 615, 702.16e, 702.16j: the protector's facts kept as the
                 // damage was prevented, never the recipient as it is now (it

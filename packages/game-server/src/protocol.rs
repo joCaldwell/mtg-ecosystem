@@ -310,13 +310,17 @@ pub struct DraftCheckResponse {
     pub token: DecisionToken,
     pub admissible: bool,
     pub gates_met: Vec<bool>,
+    /// CR 508.1d: why an attack draft that breaks only requirements falls short.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 impl DraftCheckRequest {
     pub(crate) fn check(self, resume: SeatResume) -> Option<DraftCheckResponse> {
         let revision = self.expected_revision;
         let token = self.token;
-        let decision = current_observation(resume, &revision, &token)?.decision?;
+        let observation = current_observation(resume, &revision, &token)?;
+        let decision = observation.decision?;
         let answer = match self.draft {
             Draft::Pick { picks } => Answer::Pick { picks },
             Draft::Distribute { amounts } => Answer::Distribute { amounts },
@@ -327,6 +331,11 @@ impl DraftCheckRequest {
             token,
             admissible: decision.check(&answer).is_ok(),
             gates_met: decision.shape.gates_met(&answer),
+            reason: decision
+                .shape
+                .unmet_requirements(&answer)
+                .zip(observation.decision_context.as_ref())
+                .map(|(unmet, context)| mtg_core::requirement_reason(context, &unmet)),
         })
     }
 }
@@ -776,9 +785,14 @@ pub enum Publication {
     Outcome {
         result: RulesResult,
     },
-    /// The seat's full view: its first, the first of each turn, or a gap's.
+    /// The seat's full view: its first, the first of each turn, a change no
+    /// smaller than it, or a resume read. Live, it carries the advance's
+    /// events like `ViewChanged`; a resume read carries none.
     ViewReplaced {
         observation: Box<Observation>,
+        /// Best-effort animation facts. Never part of the view or its digest.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        events: Vec<mtg_core::VisibleTableEvent>,
     },
     /// What changed since the seat's previous view (`views.rs`), and the
     /// SHA-256 of the canonical JSON of the full view after the change. A

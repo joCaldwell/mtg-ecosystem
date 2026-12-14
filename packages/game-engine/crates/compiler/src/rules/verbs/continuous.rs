@@ -121,7 +121,7 @@ pub(super) fn as_long_as(
         resolved: None,
         event_pattern: None,
         set: &|_, _| Err(reject()),
-        amount: &|_| Err(reject()),
+        amount: &|_, _| Err(reject()),
         reject: &|_| reject(),
         object: recipient.is_some().then_some(&object),
         at: crate::compose::condition::ReadAt::Duration,
@@ -170,7 +170,6 @@ pub(super) fn control(
     what: &ast::ObjectRef,
     duration: Option<&ast::Duration>,
 ) -> Result<Instruction, Failure> {
-    uncounted(cx)?;
     let spelled = duration.map(variant).unwrap_or_default();
     let unread = || step("gain-control", &format!("duration:{spelled}"));
     if matches!(
@@ -274,7 +273,7 @@ fn owners_regain(
     };
     Ok(Instruction::Kernel {
         node: kir::Node::Do(effect(
-            SetExpr::battlefield(board_filter(&filter, cx.context, true)?),
+            SetExpr::battlefield(board_filter(&filter, cx.context, cx.x.is_none())?),
             vec![Change::Controller {
                 player: PlayerExpr::OwnerOf {
                     object: Ref::Recipient,
@@ -292,7 +291,6 @@ pub(super) fn lower_become(
     spec: &ast::BecomeSpec,
     duration: Option<&ast::Duration>,
 ) -> Result<Instruction, Failure> {
-    uncounted(cx)?;
     // CR 707.2, 611.2c: "becomes a copy of [permanent]", with no other
     // change, for its printed duration, except it has the ability that made
     // it (CR 707.9a). Other exceptions (CR 707.9) reject.
@@ -430,6 +428,7 @@ pub(super) fn modify(
     let mut chosen = None;
     // Each modifier kind is stated once; the changes keep layer order.
     let (mut types, mut colors, mut base, mut keywords) = (None, None, None, None);
+    let mut quoted = vec![];
     for modifier in modifiers {
         use ast::ResolvingCharacteristicModifier as M;
         match modifier {
@@ -530,24 +529,28 @@ pub(super) fn modify(
                     }
                 };
             }
-            M::Abilities(m) if keywords.is_none() && !m.abilities.is_empty() => {
-                keywords = Some(Change::AddKeywords {
-                    keywords: m
-                        .abilities
-                        .iter()
-                        .map(gain_abilities::keyword)
-                        .collect::<Result<_, _>>()?,
-                });
+            M::Abilities(m)
+                if keywords.is_none() && quoted.is_empty() && !m.abilities.is_empty() =>
+            {
+                let mut granted = vec![];
+                for ability in &m.abilities {
+                    match ability {
+                        ast::GainedAbility::Quoted(grant) => quoted.push(
+                            gain_abilities::quoted_grant(&grant.ability, "modify-characteristics")?,
+                        ),
+                        _ => granted.push(gain_abilities::keyword(ability)?),
+                    }
+                }
+                keywords =
+                    (!granted.is_empty()).then_some(Change::AddKeywords { keywords: granted });
             }
             other => return Err(step("modify-characteristics", &variant(other))),
         }
     }
-    if !cx.x_consumed {
-        uncounted(cx)?;
-    }
     let mut changes = types.unwrap_or_default();
     changes.extend(colors);
     changes.extend(keywords);
+    changes.extend(quoted);
     changes.extend(base);
     let instruction = setter(cx, what, changes, duration)?;
     if stated_as.is_some()
@@ -688,13 +691,10 @@ pub(super) fn set_pt(
             let shared = pilot_amount(cx, power)?;
             (shared.clone(), shared)
         }
-        (ast::Amount::Fixed(_), ast::Amount::Fixed(_)) => {
-            uncounted(cx)?;
-            (
-                Amount::fixed(fixed_stat(power)?),
-                Amount::fixed(fixed_stat(toughness)?),
-            )
-        }
+        (ast::Amount::Fixed(_), ast::Amount::Fixed(_)) => (
+            Amount::fixed(fixed_stat(power)?),
+            Amount::fixed(fixed_stat(toughness)?),
+        ),
         _ => return Err(step("set-pt", "base_stat_amount")),
     };
     let mut changes = vec![];
@@ -736,7 +736,6 @@ pub(super) fn lose_abilities(
     removal: &ast::AbilityRemoval,
     duration: Option<&ast::Duration>,
 ) -> Result<Instruction, Failure> {
-    uncounted(cx)?;
     let ast::AbilityRemoval::All(_) = removal else {
         return Err(step("lose-abilities", &variant(removal)));
     };
@@ -757,7 +756,6 @@ pub(super) fn land_plays(
     allowance: &ast::LandPlayAllowance,
     duration: &ast::EffectGrantPlayPermissionDuration,
 ) -> Result<Instruction, Failure> {
-    uncounted(cx)?;
     use ast::EffectGrantPlayPermissionDuration as D;
     if !matches!(duration, D::ThisTurn(_) | D::EndOfTurn(_)) {
         return Err(operand("land_play_duration", variant(duration)));

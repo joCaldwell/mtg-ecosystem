@@ -1,9 +1,6 @@
 //! Control nodes: sequencing, guards, choices and repetition.
 use super::*;
-use crate::{
-    CardKind, ChosenCostAction, ChosenObjectCost, ColorHybridSymbol, CostTerm, HybridPayment,
-    ManaCost, ObjectCost, SpellProgram,
-};
+use crate::{CardKind, ColorHybridSymbol, CostTerm, HybridPayment, ManaCost, SpellProgram};
 
 // ---------------------------------------------------------------------------
 // Control
@@ -180,18 +177,6 @@ pub type ResolutionCost = CostTerm<ManaRequirement, Amount>;
 impl ResolutionCost {
     pub fn mana(cost: impl Into<ManaRequirement>) -> Self {
         Self::Mana { cost: cost.into() }
-    }
-
-    pub fn chosen(action: ChosenCostAction, count: u32, filter: Pred) -> Self {
-        Self::Object {
-            cost: ObjectCost::Chosen(ChosenObjectCost {
-                action,
-                count,
-                filter,
-                minimum_power: None,
-                another: false,
-            }),
-        }
     }
 }
 
@@ -1250,5 +1235,11 @@ pub enum VariableTargetCount {
     /// reads its own player as [`Ref::PickPlayer`].
     PerPlayer {
         players: PlayerExpr,
+    },
+    /// CR 601.2c, 107.3: "up to X", where the text defines X. The count is
+    /// read once, as the targets are announced, and never again; it reads
+    /// only what exists then ([`Amount::announcement_readable`]).
+    Computed {
+        count: Amount,
     },
 }

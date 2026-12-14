@@ -189,8 +189,8 @@ fn check(name: &str, ver: u32, samples: &[String]) {
         .chain(&lines)
         .flat_map(|l| [l.as_str(), "\n"])
         .collect();
-    let file =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("formats/{name}.shape"));
+    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join(format!("../core/formats/{name}.shape"));
     if std::env::var_os("UPDATE_FORMATS").is_some() {
         return std::fs::write(&file, actual).unwrap();
     }
@@ -488,7 +488,7 @@ fn finish_sac_order(g: &mut Game, bears: ObjectId, save_mid: Option<&mut Vec<Gam
 
 fn suspended_cast_order() -> Game {
     let mut cat = qty_repl_cat();
-    let sac = r#"{"term":"object","cost":{"subject":"chosen","action":"sacrifice","filter":[{"atom":"type","kind":"creature"}],"count":1,"another":false}}"#;
+    let sac = r#"{"term":"object","cost":{"subject":"chosen","action":"sacrifice","filter":[{"atom":"type","kind":"creature"}],"count":{"fixed":"1"},"another":false}}"#;
     patch_def(&mut cat, "Unsummon", |s| {
         s.flashback = Some(s.characteristics.mana_cost.clone());
         s.graveyard_costs = vec![CostTerm::PayLife { amount: 3.into() }];
@@ -628,7 +628,7 @@ fn delayed_capture_without_an_event_selector_rejects_a_rehashed_event_capture() 
     for (g, exp) in [c0, c1] {
         let forged = rehash_snap(&g.snapshot().unwrap(), |f| {
             let mut rows = json!(&f.state.rules.resolution_triggers);
-            let row = rows.as_object_mut().unwrap().values_mut().next().unwrap();
+            let row = &mut rows.as_object_mut().unwrap().values_mut().next().unwrap()[0];
             row["capture"] = json!({"event_object": g.obj(1)});
             f.state.rules.resolution_triggers = jval(rows);
         });
@@ -739,7 +739,7 @@ fn chosen_mana_counter_removal_offer() -> Game {
 
 fn suspended_copy_targets(mut mode_samples: Option<&mut Vec<Game>>) -> Game {
     let trig = r#"{"condition":{"event":{"pattern":{"caster":{"player":"is","who":{"ref":"controller","role":"ability_controller"}},"event":"cast","spell":[{"atom":"is","object":{"ref":"source"}}]}}},"functioning_zone":"stack","program":{"functioning_zone":"stack","instructions":[{"node":{"do":{"copier":{"player":"is","who":{"ref":"controller","role":"ability_controller"}},"count":{"amount":"difference","minuend":{"amount":"history","query":{"aggregate":{"aggregate":"count"},"event":{"event":"cast","filter":{}},"player":"any","window":"event_prefix"}},"subtrahend":{"amount":"fixed","value":"1"}},"may_retarget":true,"verb":"copy_stack_object","what":{"ref":"event_stack_object"}}},"op":"kernel","source_block":0}],"resolution":"instructions","targets":[],"timing":"instant"}}"#;
-    let sac2 = r#"{"term":"object","cost":{"subject":"chosen","action":"sacrifice","filter":[],"count":2,"another":false}}"#;
+    let sac2 = r#"{"term":"object","cost":{"subject":"chosen","action":"sacrifice","filter":[],"count":{"fixed":"2"},"another":false}}"#;
     let oid = "c6f805c0-7d5a-4b31-a6e8-0a0000000000";
     let cat = clone_def("Lightning Bolt", "Copy Source", oid, |cs| {
         if mode_samples.is_some() {
@@ -792,6 +792,7 @@ fn mana_and_cost_games() -> (Vec<Game>, Game) {
     assert!(matches!(g.req().reason, Reason::ManaColor { .. }));
     out.push(g.fork());
     pick_cand(&mut g, &Candidate::Color { color: Color::G });
+    push_r(&mut out, g.fork()); // The submitted colour carries the amount in the pending decision.
     while !matches!(&g.state.rules.frame, Frame::SettleBatch { batch } if batch.damage().is_some())
     {
         susp1(&mut g);
@@ -825,7 +826,7 @@ fn mana_and_cost_games() -> (Vec<Game>, Game) {
     let cat = edit_def(W, "Forest", |f| {
         for act in ["discard", "tap"] {
             let ab = format!(
-                r#"{{"cost":[{{"term":"object","cost":{{"subject":"chosen","action":"{act}","filter":[{{"atom":"type","kind":"land"}}],"count":1,"another":false}}}}],"functioning_zone":"battlefield","program":{{"timing":"instant","functioning_zone":"stack","targets":[],"resolution":"instructions","instructions":[{{"op":"kernel","source_block":0,"node":{{"do":{{"verb":"draw","player":{{"player":"is","who":{{"ref":"controller","role":"ability_controller"}}}},"amount":{{"amount":"fixed","value":"1"}}}}}}}}]}}}}"#
+                r#"{{"cost":[{{"term":"object","cost":{{"subject":"chosen","action":"{act}","filter":[{{"atom":"type","kind":"land"}}],"count":{{"fixed":"1"}},"another":false}}}}],"functioning_zone":"battlefield","program":{{"timing":"instant","functioning_zone":"stack","targets":[],"resolution":"instructions","instructions":[{{"op":"kernel","source_block":0,"node":{{"do":{{"verb":"draw","player":{{"player":"is","who":{{"ref":"controller","role":"ability_controller"}}}},"amount":{{"amount":"fixed","value":"1"}}}}}}}}]}}}}"#
             );
             f.activated.push(j(&ab));
         }
@@ -847,7 +848,7 @@ fn mana_and_cost_games() -> (Vec<Game>, Game) {
     // Sol Ring chosen mana tap (2) & sacrifice (1)
     let sol = |act, n| {
         let c = format!(
-            r#"[{{"term":"object","cost":{{"subject":"chosen","action":"{act}","filter":[{{"atom":"type","kind":"artifact"}}],"count":{n},"another":false}}}}]"#
+            r#"[{{"term":"object","cost":{{"subject":"chosen","action":"{act}","filter":[{{"atom":"type","kind":"artifact"}}],"count":{{"fixed":"{n}"}},"another":false}}}}]"#
         );
         let cat = edit_def(W, "Sol Ring", |r| {
             r.mana_abilities[0].costs = j(&c);
@@ -1000,7 +1001,7 @@ fn spell_and_combat_games() -> (Vec<Game>, Game) {
 
     // Activation orders (ability & mana)
     let mut cat = qty_repl_cat();
-    let act_ab_j = r#"{"cost":[{"term":"tap_source"},{"term":"object","cost":{"subject":"chosen","action":"sacrifice","filter":[{"atom":"type","kind":"creature"}],"count":1,"another":false}}],"functioning_zone":"battlefield","program":{"timing":"instant","functioning_zone":"stack","targets":[],"resolution":"instructions","instructions":[{"op":"kernel","source_block":0,"node":{"do":{"verb":"draw","player":{"player":"is","who":{"ref":"controller","role":"ability_controller"}},"amount":{"amount":"fixed","value":"1"}}}}]}}"#;
+    let act_ab_j = r#"{"cost":[{"term":"tap_source"},{"term":"object","cost":{"subject":"chosen","action":"sacrifice","filter":[{"atom":"type","kind":"creature"}],"count":{"fixed":"1"},"another":false}}],"functioning_zone":"battlefield","program":{"timing":"instant","functioning_zone":"stack","targets":[],"resolution":"instructions","instructions":[{"op":"kernel","source_block":0,"node":{"do":{"verb":"draw","player":{"player":"is","who":{"ref":"controller","role":"ability_controller"}},"amount":{"amount":"fixed","value":"1"}}}}]}}"#;
     patch_def(&mut cat, "Sol Ring", |r| {
         let ab: ActivatedAbility = j(act_ab_j);
         r.mana_abilities[0].costs = ab.cost.clone();
@@ -1102,15 +1103,18 @@ fn spell_and_combat_games() -> (Vec<Game>, Game) {
                 &d,
                 tap(vec![TapPick {
                     candidate,
-                    symbol: TapSymbol::Generic,
+                    symbol: None,
                 }]),
             );
             push_r(&mut out, g.fork());
-            ans(&mut g, tap(vec![]));
-            push_r(&mut out, g.fork());
+            let mut cleared = g.fork();
+            ans(&mut cleared, tap(vec![]));
+            push_r(&mut out, cleared);
         }
         ans(&mut g, finish_pay(true));
-        pick_obj(&mut g, 1);
+        if !convoke {
+            pick_obj(&mut g, 1);
+        }
         g.req();
         out.push(g);
     }
@@ -1348,7 +1352,7 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
         add_sa(
             W,
             "Sol Ring",
-            r#"{"functioning_zone":"battlefield","effect":{"rule":{"rule":{"rule":"look_permission","player":{"player":"is","who":{"ref":"controller","role":"static_controller"}}}}}}"#,
+            r#"{"functioning_zone":"battlefield","effect":{"rule":{"rule":{"rule":"look_permission","audience":"holder","player":{"player":"is","who":{"ref":"controller","role":"static_controller"}}}}}}"#,
         ),
         "Grizzly Bears",
         "0:Sol Ring;0:Forest",
@@ -1408,7 +1412,7 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
         d.characteristics.subtypes = vec!["Vehicle".into()];
         d.characteristics.power = Some(5.into());
         d.characteristics.toughness = Some(5.into());
-        d.activated.push(j(r#"{"cost":[{"cost":{"action":"tap","another":true,"count":1,"filter":[{"atom":"type","kind":"creature"}],"minimum_power":3,"subject":"chosen"},"term":"object"}],"functioning_zone":"battlefield","keyword":"crew","program":{"functioning_zone":"stack","instructions":[{"node":{"do":{"changes":[{"change":"add_types","kinds":["artifact","creature"]}],"until":"end_of_turn","verb":"continuous","what":{"object":{"ref":"source"},"set":"one"}}},"op":"kernel","source_block":1}],"resolution":"instructions","targets":[],"timing":"instant"}}"#));
+        d.activated.push(j(r#"{"cost":[{"cost":{"action":"tap","another":true,"count":{"fixed":"1"},"filter":[{"atom":"type","kind":"creature"}],"minimum_power":3,"subject":"chosen"},"term":"object"}],"functioning_zone":"battlefield","keyword":"crew","program":{"functioning_zone":"stack","instructions":[{"node":{"do":{"changes":[{"change":"add_types","kinds":["artifact","creature"]}],"until":"end_of_turn","verb":"continuous","what":{"object":{"ref":"source"},"set":"one"}}},"op":"kernel","source_block":1}],"resolution":"instructions","targets":[],"timing":"instant"}}"#));
     });
     patch_def(&mut cat, "Grizzly Bears", |d| {
         d.static_abilities.push(j(r#"{"effect":{"rule":{"rule":{"contribution":{"abilities":["crew"],"value":{"amount":"2","value":"power_plus"}},"rule":"cost_contribution"}}},"functioning_zone":"battlefield"}"#));
@@ -1854,7 +1858,7 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
 
     let mut sc = snap(mov_cap);
     let rt = sc["state"]["resolution_triggers"].as_object_mut().unwrap();
-    rt.values_mut().next().unwrap()["creator_program"] =
+    rt.values_mut().next().unwrap()[0]["creator_program"] =
         json!({"kind": "spell", "mode": null, "alternate": true});
     out.push(canonical(&sc).unwrap());
 

@@ -21,11 +21,50 @@ pub(in crate::engine) enum Beat {
     Push(StackId),
     Resolving(StackId, Vec<PlayerId>),
     Depart(StackId, Exit, Option<Zone>, Option<ObjectId>),
-    Move(Zone, Zone, ObjectId, ObjectId),
+    Move(Zone, Zone, ObjectId, ObjectId, Option<ZoneRedirect>),
     Token(PlayerId, ObjectId),
     Counters(CounterChange),
     Draw(PlayerId),
     Life(LifeChange),
+    Reveal(Reveal),
+}
+
+pub(in crate::engine) struct Reveal {
+    audience: kir::Shown,
+    player: PlayerId,
+    from: Zone,
+    cards: Vec<String>,
+    source: Option<ObjectId>,
+}
+
+/// CR 701.20a, 701.20e, 708.9: queue one reveal action of `player`'s
+/// `cards` from `from`, in rules order, for the seats `audience` names. The
+/// only constructor of [`Beat::Reveal`]; knowledge writes stay with callers.
+pub(in crate::engine) fn push_reveal(
+    txn: &mut RulesTxn,
+    audience: kir::Shown,
+    player: PlayerId,
+    from: Zone,
+    cards: &[ObjectId],
+    source: Option<ObjectId>,
+) -> Result<(), String> {
+    if txn.table_events.is_none() || cards.is_empty() || audience == kir::Shown::Nobody {
+        return Ok(());
+    }
+    let cards = cards
+        .iter()
+        .map(|id| Ok(txn.card_definition(id.card)?.oracle_id.clone()))
+        .collect::<Result<_, String>>()?;
+    if let Some(events) = &mut txn.table_events {
+        events.pending.push(Beat::Reveal(Reveal {
+            audience,
+            player,
+            from,
+            cards,
+            source,
+        }));
+    }
+    Ok(())
 }
 
 impl TableEvents {
@@ -60,6 +99,8 @@ impl TableEvents {
             cause,
             BatchCause::Instruction { .. }
                 | BatchCause::InstructionDraw { .. }
+                // CR 504.1: the draw step's turn-based draw.
+                | BatchCause::DrawStep { .. }
                 | BatchCause::SpellCompletion { .. }
                 | BatchCause::CommanderReturn
                 | BatchCause::StateBased
@@ -115,9 +156,13 @@ impl TableEvents {
                         };
                         Beat::Depart(entry.id, outcome, Some(m.destination), Some(m.successor))
                     }
-                    Facet::Moved { change: m, .. } if m.destination != Zone::Stack => {
-                        Beat::Move(m.from, m.destination, m.previous, m.successor)
-                    }
+                    Facet::Moved { change: m, .. } if m.destination != Zone::Stack => Beat::Move(
+                        m.from,
+                        m.destination,
+                        m.previous,
+                        m.successor,
+                        m.redirect.clone(),
+                    ),
                     Facet::Created { creator, .. } => {
                         let Some(id) = actual.entrant() else { continue };
                         Beat::Token(*creator, id)
@@ -165,10 +210,10 @@ impl TableEvents {
                     // ties and face-down arrivals. Never echo library or search order.
                     let mut rows: Vec<_> = group.iter().collect();
                     rows.sort_by_key(|row| match row {
-                        Beat::Move(_, Zone::Library { .. }, id, _) => {
+                        Beat::Move(_, Zone::Library { .. }, id, ..) => {
                             before.object_handle_id(viewer, *id).ok()
                         }
-                        Beat::Move(_, _, previous, next) => after
+                        Beat::Move(_, _, previous, next, _) => after
                             .object_handle_id(viewer, *next)
                             .ok()
                             .or_else(|| before.object_handle_id(viewer, *previous).ok()),
@@ -230,7 +275,7 @@ impl Beat {
                     .filter(|_| !destination.is_some_and(hidden))
                     .and_then(new),
             },
-            Self::Move(from, to, prev, next) => {
+            Self::Move(from, to, prev, next, ref redirect) => {
                 let previous = old(prev).filter(|_| !hidden(from));
                 let successor = new(next).filter(|_| !hidden(to));
                 if previous.is_none() && successor.is_none() {
@@ -241,6 +286,14 @@ impl Beat {
                     to,
                     previous,
                     successor,
+                    replaced: redirect.as_ref().map(|r| VisibleMoveReplacement {
+                        proposed: r.proposed_destination,
+                        by: r
+                            .applied
+                            .iter()
+                            .map(|key| move_reason(before, after, seat, key))
+                            .collect(),
+                    }),
                 }
             }
             Self::Token(creator, id) => Event::TokenCreated {
@@ -267,6 +320,61 @@ impl Beat {
                 previous: l.previous.clone(),
                 current: l.current.clone(),
             },
+            Self::Reveal(ref r) => {
+                if r.audience != kir::Shown::All && r.audience != kir::Shown::Only(seat) {
+                    return None;
+                }
+                // A source is named by its handle outside a hidden zone: its
+                // current object after the advance, else the object as it
+                // stood before it. Never a hand or library handle.
+                let public = |txn: &RulesTxn, id| {
+                    txn.zone(id).is_some_and(|zone| {
+                        !matches!(zone, Zone::Hand { .. } | Zone::Library { .. })
+                    })
+                };
+                let source = r.source.and_then(|src| match after.object_id(src.card) {
+                    Some(cur) if public(after, cur) => new(cur),
+                    _ if public(before, src) => old(src),
+                    _ => None,
+                });
+                Event::Revealed {
+                    player: r.player,
+                    from: r.from,
+                    cards: r.cards.clone(),
+                    source,
+                    looked: matches!(r.audience, kir::Shown::Only(_)),
+                }
+            }
         })
+    }
+}
+
+/// CR 122.1h, 702.84a, 903.9b name their rule. An effect's source goes
+/// through the decision wording's mapping and the viewer's handles.
+fn move_reason(
+    before: &RulesTxn,
+    after: &RulesTxn,
+    seat: PlayerId,
+    key: &MoveReplacementKey,
+) -> VisibleMoveReason {
+    let effect = match *key {
+        MoveReplacementKey::Finality => return VisibleMoveReason::Finality,
+        MoveReplacementKey::ExileOnLeave => return VisibleMoveReason::ExileOnLeave,
+        MoveReplacementKey::Commander => return VisibleMoveReason::Commander,
+        MoveReplacementKey::Static {
+            source, ability, ..
+        } => Some(EffectKey::StaticAbility { source, ability }),
+        MoveReplacementKey::Resolved { effect } => Some(EffectKey::Resolved { id: effect }),
+        MoveReplacementKey::StackDeparture { .. }
+        | MoveReplacementKey::Buyback { .. }
+        | MoveReplacementKey::Adventure { .. }
+        | MoveReplacementKey::Rebound { .. } => None,
+    };
+    VisibleMoveReason::Effect {
+        source: effect.and_then(|effect| {
+            after
+                .effect_source_handle(seat, &effect)
+                .or_else(|| before.effect_source_handle(seat, &effect))
+        }),
     }
 }

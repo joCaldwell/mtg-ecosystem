@@ -233,7 +233,7 @@ fn hidden_creator_keeps_the_public_grant() {
         &[super::ring::ESCAPE],
         "any; 0H Birthday Escape; 0B Grizzly Bears; 0B Island; 0L Forest*91; 1L Forest*92; 2L Forest*92; 3L Forest*92",
     );
-    exec(&mut g, "cast 0; pay 2; choice; pickc 1; settle");
+    exec(&mut g, "cast 0; pay 2; settle");
     let spell = g.obj(0);
     g.move_object(spell, Zone::Library { owner: PlayerId(0) })
         .unwrap();
@@ -241,7 +241,9 @@ fn hidden_creator_keeps_the_public_grant() {
     let cap = world.capture(PlayerId(0), budget).unwrap();
     let mut p = proposal(&cap, oracle_id(&g.prepared.catalog, "Forest"));
     p.seats[0].ordered_library.pop();
-    p.seats[0].ordered_library[0].oracle_id =
+    // CR 400.2: the tucked spell was public, so every world keeps its place.
+    let at = cap.data().known_library_tops[0].position as usize - 1;
+    p.seats[0].ordered_library[at].oracle_id =
         oracle_id(&g.prepared.catalog, "Birthday Escape").into();
     let SampleBuildOutcome::Complete { game, .. } = world.build(&cap, p, budget) else {
         panic!()

@@ -630,6 +630,16 @@ pub struct VisiblePaidCosts<O = ObjectHandle> {
     pub sacrificed: Vec<VisiblePaidObject<O>>,
 }
 
+/// CR 601.2b: one announced choice, with the same label and mana as the offer.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VisibleChosenCost {
+    pub id: String,
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mana: Option<ManaCost>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(rename = "VisibleStackEntry")]
@@ -649,7 +659,7 @@ pub struct VisibleStackEntry<H = StackHandle, O = ObjectHandle, E = EffectHandle
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub chosen_mode_labels: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub selected_additional_costs: Option<Vec<String>>,
+    pub selected_additional_costs: Option<Vec<VisibleChosenCost>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub x: Option<Quantity>,
     /// CR 601.2d: the announced share of each target, in target order.
@@ -1273,6 +1283,9 @@ pub struct SlotLabel {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub empty: Option<String>,
+    /// CR 508.1d: the attack requirements on this slot's creature.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requirement: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -1663,6 +1676,28 @@ pub enum VisibleStackOutcome {
     Removed,
 }
 
+/// CR 614.1a, 616.1: the replacements that sent a move elsewhere.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VisibleMoveReplacement {
+    pub proposed: Zone,
+    pub by: Vec<VisibleMoveReason>,
+}
+
+/// CR 122.1h finality, 702.84a leave-to-exile, 903.9b commander; any other
+/// effect names its source only when this viewer can see it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(tag = "reason", rename_all = "snake_case", deny_unknown_fields)]
+pub enum VisibleMoveReason {
+    Finality,
+    ExileOnLeave,
+    Commander,
+    Effect {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source: Option<ObjectHandle>,
+    },
+}
+
 /// Cosmetic events local to one viewer's delta, in rules order.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
@@ -1688,6 +1723,8 @@ pub enum VisibleTableEvent {
         previous: Option<ObjectHandle>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         successor: Option<ObjectHandle>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        replaced: Option<VisibleMoveReplacement>,
     },
     TokenCreated {
         creator: PlayerId,
@@ -1707,5 +1744,20 @@ pub enum VisibleTableEvent {
         player: PlayerId,
         previous: Quantity,
         current: Quantity,
+    },
+    /// CR 701.20a, 701.20c, 701.20e, 708.9: `player`'s cards shown from
+    /// `from`, named only by oracle id, once per reveal action, again on a
+    /// repeat. Every seat gets a reveal; a look at another player's hand or
+    /// library reaches the looker alone (`looked`, 701.20e). A player's own
+    /// private looks emit nothing. Like every event it is absent from resume
+    /// reads, from seats whose view did not change, from replayed rows and
+    /// from a view too large to carry it, so no reveal is guaranteed here.
+    Revealed {
+        player: PlayerId,
+        from: Zone,
+        cards: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source: Option<ObjectHandle>,
+        looked: bool,
     },
 }

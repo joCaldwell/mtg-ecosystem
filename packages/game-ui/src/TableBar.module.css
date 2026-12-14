@@ -28,9 +28,10 @@
 .side, .start, .lead, .trail, .end, .center { display: flex; align-items: center; min-width: 0; }
 .side { align-self: stretch; gap: var(--game-space-4); }
 /* Short of room, the start gives way first, down to its way back, then the
-   lead, clipped at its outer edge. */
+   lead, clipped at its outer edge. The lead fills the rest of its side, its
+   items from the centre, so a host can keep a room there. */
 .start { flex: 0 100 auto; align-self: stretch; min-width: 4.75rem; margin-inline-start: -6px; padding-inline-start: 6px; overflow: hidden; }
-.lead { flex: 0 1 auto; align-self: stretch; margin-inline-start: auto; padding-inline-start: 4px; justify-content: flex-end; gap: 6px; overflow: hidden; }
+.lead { flex: 1 1 auto; align-self: stretch; padding-inline-start: 4px; justify-content: flex-end; gap: 6px; overflow: hidden; }
 .lead > * { justify-content: flex-end; }
 .trail { flex: 1 1 auto; gap: 6px; }
 .end { flex: none; margin-inline-start: auto; justify-content: flex-end; gap: 4px; }
@@ -171,6 +172,15 @@
 .go:disabled, .step:disabled { cursor: default; opacity: .6; }
 /* Clipped labels need a taller line box than the button's 1, or descenders are cut. */
 .goText { max-width: 17rem; overflow: hidden; line-height: 1.3; text-overflow: ellipsis; }
+/* The primary's and the status's contents, which useBarFlow keeps at their
+   new size while the button resizes from its last; ever the button's own
+   width, so its ▾ follows the edge. */
+.goFrame, .statusFrame { display: inline-flex; align-items: center; min-width: 0; }
+.goFrame { gap: 8px; }
+.statusFrame { gap: 10px; }
+.go[data-flowing] > .goFrame, .status[data-flowing] > .statusFrame { flex-shrink: 0; }
+/* Growing, the box reveals its content rather than drawing it past its edge. */
+.go[data-flowing], .status[data-flowing] { overflow: clip; }
 /* The viewer's move: one short pulse (a ring, under reduced motion). */
 .go[data-cue], .status[data-cue] { animation: game-bar-cue 520ms ease-out 1; }
 @keyframes game-bar-cue { 0% { box-shadow: 0 0 0 0 rgb(255 255 255 / .55); } 100% { box-shadow: 0 0 0 9px rgb(255 255 255 / 0); } }
@@ -211,7 +221,10 @@ button.chip:hover, button.chip[aria-expanded="true"] { background: rgb(255 255 2
 
 /* A ▾ joined to the primary button's end, behind a hairline. */
 .go:has(+ .goMore) { border-start-end-radius: 0; border-end-end-radius: 0; }
-.goMore { margin-inline-start: -6px; padding: 0 6px; border-start-start-radius: 0; border-end-start-radius: 0; box-shadow: inset 1px 0 0 rgb(0 0 0 / .16); }
+.goMore { flex: none; margin-inline-start: -6px; padding: 0 6px; border-start-start-radius: 0; border-end-start-radius: 0; box-shadow: inset 1px 0 0 rgb(0 0 0 / .16); transition: opacity .2s; }
+/* The ▾ fades in as Pass returns; the box before it grows from the last one. */
+@starting-style { .goMore { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .goMore { transition: none; } }
 .goMore .icon { width: 12px; height: 12px; }
 /* In the primary button's place when there is nothing to press. */
 .status {
@@ -324,9 +337,12 @@ button.chip:hover, button.chip[aria-expanded="true"] { background: rgb(255 255 2
   overflow: auto;
   overscroll-behavior: contain;
   border: 1px solid transparent;
-  border-radius: 10px;
-  background: var(--game-dialog);
-  box-shadow: 0 16px 40px rgb(0 0 0 / .65);
+  /* The Float surface (FloatPanel.module.css); 12px less the 5px inset gives the rows' 7px. */
+  border-radius: 12px;
+  background: linear-gradient(130deg, rgb(36 37 34 / .93), rgb(12 13 11 / .97) 80%);
+  box-shadow: 0 .75rem 1.875rem rgb(0 0 0 / .6), inset 0 0 0 1px rgb(255 255 255 / .07), 0 0 0 1px rgb(0 0 0 / .25);
+  -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(18px);
   color: var(--game-text);
   /* Key glyphs such as ⇧ come from fallback fonts and need synthetic bold. */
   font-synthesis: initial;
@@ -346,7 +362,7 @@ button.chip:hover, button.chip[aria-expanded="true"] { background: rgb(255 255 2
 .menuPanel[data-narrow] { min-width: 10rem; }
 .menuNote { max-width: 20rem; margin: 0; padding: 6px 8px 8px; color: var(--game-muted); font-size: var(--game-text-body); line-height: 1.45; overflow-wrap: normal; }
 .menu, .menuGroup { display: grid; }
-.menuRule { height: 1px; margin: 4px 6px; border: 0; background: var(--game-line); }
+.menuRule { height: 1px; margin: 4px 6px; border: 0; background: rgb(255 255 255 / .08); }
 .menuItem {
   display: flex;
   align-items: center;
@@ -354,7 +370,7 @@ button.chip:hover, button.chip[aria-expanded="true"] { background: rgb(255 255 2
   height: 30px;
   padding: 0 8px;
   border: 0;
-  border-radius: 6px;
+  border-radius: 7px;
   background: transparent;
   color: var(--game-soft);
   font: inherit; font-variant-numeric: tabular-nums;
@@ -365,7 +381,7 @@ button.chip:hover, button.chip[aria-expanded="true"] { background: rgb(255 255 2
   min-block-size: 0;
 }
 .menuItem:focus { outline: none; }
-.menuItem:focus-visible, .menuItem:hover:not(:disabled) { background: rgb(255 255 255 / .07); color: var(--game-text); }
+.menuItem:focus-visible, .menuItem:hover:not(:disabled) { background: rgb(255 255 255 / .086); color: var(--game-text); }
 .menuItem:disabled { color: var(--game-disabled); cursor: default; }
 .menuItem .keys { padding-inline-start: 16px; }
 .detail { margin-inline-start: auto; padding-inline-start: 16px; color: var(--game-muted); }
@@ -483,15 +499,16 @@ button.chip:hover, button.chip[aria-expanded="true"] { background: rgb(255 255 2
   .step { padding-inline: 7px; }
   .step .keys { display: none; }
 }
-/* Narrower windows keep the current step, in a fixed room, and the primary button. */
-@media (max-width: 75rem) {
-  .track { width: 6.75rem; }
-  .trayBox { justify-items: center; }
+/* From 1280 px down the track keeps only the current step in a fixed room,
+   sized for "First strike ▾" with some spare, so the steps it frees widen the
+   primary's fixed room; the Steps menus still reach every step. Combat's tray
+   fills the room, its ▾ at the end, so no step moves it. */
+@media (max-width: 80rem) {
+  .track { width: 7.25rem; }
+  .trayBox { justify-self: stretch; justify-items: stretch; }
   .trayRoom { display: none; }
   .step:not([aria-current]) { display: none; }
+  .substeps > .step[aria-current] { flex: 1; justify-content: center; }
+  .substeps > .stepMore { display: inline-flex; }
   .substeps:not(:has([aria-current])) { display: none; }
-}
-@media (max-width: 52rem) {
-  .title, .label, .lead > .rule, .trail > .rule, .center > .rule { display: none; }
-  .bar { column-gap: 6px; padding-inline: var(--game-space-2); }
 }

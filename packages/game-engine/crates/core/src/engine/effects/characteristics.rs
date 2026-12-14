@@ -462,6 +462,12 @@ fn characteristic_amount(
     amount: &Amount,
     recipient: Option<(u32, ObjectId)>,
 ) -> Result<Quantity, String> {
+    let member = |id| {
+        let (_, object) = recipient
+            .filter(|(bound, _)| *bound == id)
+            .ok_or("static member read without its recipient")?;
+        txn.current(object)
+    };
     Ok(match amount {
         Amount::Fixed { value } => value.clone(),
         // CR 202.3, 707.2, 708.2: mana value is a copiable value, read
@@ -473,11 +479,20 @@ fn characteristic_amount(
             object: Ref::BoundVar { id },
             stat: mtg_contracts::kir::Stat::ManaValue,
         } => {
-            let (_, object) = recipient
-                .filter(|(member, _)| member == id)
-                .ok_or("static member read without its recipient")?;
-            let live = txn.current(object)?;
+            let live = member(*id)?;
             txn.mana_value_of(live.id, &*txn.copiable_characteristics(live)?)
+        }
+        Amount::CountersOn {
+            object,
+            counter: Some(kind),
+        } => match object {
+            Ref::Source => source,
+            Ref::BoundVar { id } => member(*id)?,
+            _ => return Err("unsupported static counter subject".into()),
+        }
+        .counter_count(kind),
+        Amount::CountPlayers { players } if players.is_opponents_of_you() => {
+            Quantity::from(txn.opponents(source.controller).len() as i64)
         }
         Amount::History { query } if query.static_read() => txn.read_history(
             query,
@@ -693,8 +708,8 @@ fn derived_characteristics_with_sources(
         if let Change::PowerToughness { power, toughness } = change {
             // CR 608.2h, 611.3a, 613.4c: a counted modification ("+1/+1
             // for each ...") is recounted whenever the stat is read. Its
-            // count reads only layers 1-5 of the counted objects
-            // (`kir::statics`), so it never reads a layer-7 result.
+            // count may read public counters and live opponents, but
+            // never a layer-7 result (CR 613.8a).
             // An emblem's modification is fixed (`kir::emblem_static_supported`).
             let delta = |amount: &Amount| match amount.as_fixed() {
                 Some(value) => Ok(value.clone()),
@@ -771,6 +786,14 @@ fn published_effect_keys(txn: &RulesTxn) -> Vec<EffectKey> {
     ids.sort();
     ids.into_iter()
         .map(|id| EffectKey::Resolved { id })
+        .chain(
+            txn.pending_delayed_triggers()
+                .into_iter()
+                .map(|key| EffectKey::Delayed {
+                    creator: key.creator,
+                    cursor: key.cursor,
+                }),
+        )
         .collect()
 }
 

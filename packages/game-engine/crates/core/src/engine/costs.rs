@@ -127,6 +127,26 @@ fn mana_ability_quote(
     locked_activation_total(ability.costs.fixed_mana(), Some(&lock)).map(Some)
 }
 
+/// CR 601.2f, 602.2b: the fixed mana `activator` would announce for
+/// `ability` of `source` now; none while X, a hybrid choice or a
+/// target-dependent reduction still decides it.
+fn activation_quote(
+    txn: &RulesTxn,
+    source: ObjectId,
+    activator: PlayerId,
+    ability: &mtg_contracts::ActivatedAbility,
+) -> Result<Option<ManaCost>, String> {
+    if ability.x_mana > 0 || !ability.hybrid_mana.is_empty() {
+        return Ok(None);
+    }
+    match activation_cost_lock(txn, source, activator, Some(ability), &[])? {
+        (_, true) => Ok(None),
+        (lock, false) => {
+            locked_activation_total(ability.cost.fixed_mana(), lock.as_ref()).map(Some)
+        }
+    }
+}
+
 /// CR 601.2f, 602.2b: the announced activation total after its locked
 /// changes (no lock: the announced total itself).
 pub(super) fn locked_activation_total(
@@ -231,6 +251,16 @@ impl RulesTxn {
         ability: &ManaAbility,
     ) -> Result<Option<ManaCost>, String> {
         mana_ability_quote(self, activator, source, ability)
+    }
+
+    #[inline]
+    pub(super) fn activation_quote(
+        &self,
+        source: ObjectId,
+        activator: PlayerId,
+        ability: &mtg_contracts::ActivatedAbility,
+    ) -> Result<Option<ManaCost>, String> {
+        activation_quote(self, source, activator, ability)
     }
 
     /// CR 601.2f, 602.2b: the activated ability's own cost changes that
@@ -424,6 +454,139 @@ fn entry_hybrid_symbols<'txn>(
         _ => &[],
     })
 }
+
+/// The cost route of a specific cast proposal (CR 601.2b, 118.9).
+pub(super) enum CastRoute {
+    Resolution,
+    FaceDown,
+    Permission,
+    Aftermath,
+    Retrace,
+    JumpStart,
+    Escape,
+    Disturb,
+    Flashback,
+    Foretell,
+    Ordinary,
+}
+
+/// Select the base mana before increases, reductions and additional costs
+/// (CR 601.2f). A printed graveyard route applies only without a grant.
+pub(super) fn cast_route(
+    txn: &RulesTxn,
+    source: ObjectId,
+    from: Zone,
+    definition: &Definition,
+    choices: &SpellCostChoices<'_>,
+    x: Option<&Quantity>,
+    hybrid: Option<&[HybridPayment]>,
+) -> Result<(CastRoute, ManaCost), String> {
+    use CastRoute::*;
+    let ordinary_graveyard = choices.permission.is_some();
+    // CR 118.9, 702.143a: a foretold card cast from exile pays its
+    // foretell cost rather than its mana cost.
+    let granted = match choices.permission {
+        Some(casting::PlayPermissionId::Exile(designation)) if from == Zone::Exile => txn
+            .physical_definition(source.card)?
+            .hand_exile
+            .as_ref()
+            .filter(|action| action.designation() == Some(designation))
+            .and_then(|action| action.cast_cost().cloned()),
+        _ => None,
+    };
+    // CR 118.9, 702.74a: an announced alternative cost replaces the
+    // mana cost of a hand or command-zone cast.
+    let alternative = if let Some(cost) = definition
+        .alternative_cost
+        .as_ref()
+        .filter(|cost| choices.optional.contains(&cost.identity))
+    {
+        if optional_costs::alternative_cost_in_zone(definition, from, ordinary_graveyard).is_none()
+            || granted.is_some()
+            || !choices.cost.is_printed()
+            || x.is_some()
+            || hybrid.is_some()
+        {
+            return Err("alternative cost announced outside its casting route".into());
+        }
+        // CR 118.9: the alternative's mana term replaces the mana
+        // cost; with none ("without paying its mana cost", or only
+        // life and objects) nothing is paid in its place.
+        Some(
+            cost.mana_term()
+                .cloned()
+                .unwrap_or_else(mana_permanents::zero_mana_cost),
+        )
+    } else {
+        None
+    };
+    let printed = || definition.characteristics.mana_cost.clone();
+    Ok(match from {
+        // CR 118.9a/d, 107.3b: a resolving effect's alternative replaces
+        // only the mana cost. X must be zero and no hybrid is paid.
+        _ if !choices.cost.is_printed() => {
+            if txn.is_face_down(source)
+                || hybrid.is_some()
+                || x.is_some_and(|x| *x != Quantity::zero())
+            {
+                return Err(
+                    "a resolution cast's alternative pays no X, hybrid or face-down cost".into(),
+                );
+            }
+            (
+                Resolution,
+                match &choices.cost {
+                    PlayCost::Alternative { mana } => mana.clone(),
+                    _ => zero_mana_cost(),
+                },
+            )
+        }
+        // CR 702.37a, c: a face-down spell pays {3}.
+        _ if txn.is_face_down(source) => {
+            if x.is_some() || hybrid.is_some() {
+                return Err("a face-down cast announces no X or hybrid".into());
+            }
+            (FaceDown, FaceDownCast::cast_cost())
+        }
+        Zone::Graveyard { .. } if ordinary_graveyard => {
+            (Permission, alternative.unwrap_or_else(printed))
+        }
+        // CR 702.127a, 702.81a, 702.133a: each uses this face's mana
+        // cost. Retrace and jump-start handle discards separately.
+        Zone::Graveyard { .. } if definition.aftermath => (Aftermath, printed()),
+        Zone::Graveyard { .. } if definition.retrace => (Retrace, printed()),
+        Zone::Graveyard { .. } if definition.has_graveyard_discard() => (JumpStart, printed()),
+        // CR 702.138a, 702.146a, 702.34a: the route supplies the mana cost.
+        Zone::Graveyard { .. } => {
+            if let Some(escape) = &definition.escape {
+                if x.is_some() || hybrid.is_some() {
+                    return Err("escape cost announces no X or hybrid".into());
+                }
+                (Escape, escape.mana.clone())
+            } else if source.face == CardFace::Back
+                && let Some(cost) = txn.card_definition(source.card)?.transformed_cast_cost()
+            {
+                (Disturb, cost.clone())
+            } else {
+                if x.is_some() || hybrid.is_some() {
+                    return Err("flashback cost announces no X or hybrid".into());
+                }
+                (
+                    Flashback,
+                    definition
+                        .flashback
+                        .clone()
+                        .ok_or("graveyard cast without flashback")?,
+                )
+            }
+        }
+        _ => match granted {
+            Some(mana) => (Foretell, mana),
+            None => (Ordinary, alternative.unwrap_or_else(printed)),
+        },
+    })
+}
+
 fn construct_spell_cost(
     txn: &RulesTxn,
     source: ObjectId,
@@ -469,44 +632,13 @@ fn construct_spell_cost(
                 }),
         );
     }
-    let ordinary_graveyard = choices.permission.is_some();
-    // CR 118.9, 702.143a: a foretold card cast from exile pays its
-    // foretell cost rather than its mana cost.
-    let granted = match choices.permission {
-        Some(casting::PlayPermissionId::Exile(designation)) if from == Zone::Exile => txn
-            .physical_definition(source.card)?
-            .hand_exile
-            .as_ref()
-            .filter(|action| action.designation() == Some(designation))
-            .and_then(|action| action.cast_cost().cloned()),
-        _ => None,
-    };
-    // CR 118.9, 702.74a: an announced alternative cost replaces the
-    // mana cost of a hand or command-zone cast.
-    let mut alternative = None;
+    let (_, mut cost) = cast_route(txn, source, from, definition, &choices, x, hybrid)?;
     for identity in choices.optional {
-        if let Some(cost) = definition
+        if definition
             .alternative_cost
             .as_ref()
-            .filter(|c| c.identity == *identity)
+            .is_some_and(|cost| cost.identity == *identity)
         {
-            if optional_costs::alternative_cost_in_zone(definition, from, ordinary_graveyard)
-                .is_none()
-                || granted.is_some()
-                || !choices.cost.is_printed()
-                || x.is_some()
-                || hybrid.is_some()
-            {
-                return Err("alternative cost announced outside its casting route".into());
-            }
-            // CR 118.9: the alternative's mana term replaces the mana
-            // cost; with none ("without paying its mana cost", or only
-            // life and objects) nothing is paid in its place.
-            alternative = Some(
-                cost.mana_term()
-                    .cloned()
-                    .unwrap_or_else(mana_permanents::zero_mana_cost),
-            );
             continue;
         }
         additional.extend(
@@ -519,95 +651,14 @@ fn construct_spell_cost(
                 .cloned(),
         );
     }
+    if let Some(colors) = hybrid {
+        txn.validate_hybrid_colors(source, colors)?;
+        for choice in colors {
+            choice.add_to(&mut cost);
+        }
+    }
     let mut cost = total_cost(
-        {
-            // CR 702.34a, 118.9: the flashback cost replaces the mana cost
-            // of a spell cast from its owner's graveyard.
-            let mut cost = match from {
-                // CR 118.9, 118.9a, 107.3b: casting without paying the
-                // mana cost, or paying a resolving effect's alternative,
-                // is the one alternative cost; X can only be 0, and no
-                // hybrid symbol is paid. Additional costs and increases
-                // still apply (CR 118.9d).
-                _ if !choices.cost.is_printed() => {
-                    if txn.is_face_down(source)
-                        || hybrid.is_some()
-                        || x.is_some_and(|x| *x != Quantity::zero())
-                    {
-                        return Err(
-                            "a resolution cast's alternative pays no X, hybrid or face-down cost"
-                                .into(),
-                        );
-                    }
-                    match &choices.cost {
-                        PlayCost::Alternative { mana } => mana.clone(),
-                        _ => zero_mana_cost(),
-                    }
-                }
-                // CR 702.37a, c: a face-down spell pays {3} rather than
-                // its mana cost (an alternative cost, CR 118.9).
-                _ if txn.is_face_down(source) => {
-                    if x.is_some() || hybrid.is_some() {
-                        return Err("a face-down cast announces no X or hybrid".into());
-                    }
-                    FaceDownCast::cast_cost()
-                }
-                Zone::Graveyard { .. } if ordinary_graveyard => {
-                    alternative.unwrap_or_else(|| definition.characteristics.mana_cost.clone())
-                }
-                // CR 702.81a, 702.127a, 702.133a: use this face's mana
-                // cost. Retrace and jump-start handle discards separately.
-                Zone::Graveyard { .. }
-                    if definition.aftermath
-                        || definition.retrace
-                        || definition.has_graveyard_discard() =>
-                {
-                    definition.characteristics.mana_cost.clone()
-                }
-                // CR 702.138a, 118.9: the escape cost replaces it.
-                Zone::Graveyard { .. } if definition.escape.is_some() => {
-                    if x.is_some() || hybrid.is_some() {
-                        return Err("escape cost announces no X or hybrid".into());
-                    }
-                    definition
-                        .escape
-                        .as_ref()
-                        .map(|e| e.mana.clone())
-                        .ok_or("missing escape cost")?
-                }
-                Zone::Graveyard { .. }
-                    if source.face == CardFace::Back
-                        && txn
-                            .card_definition(source.card)?
-                            .transformed_cast_cost()
-                            .is_some() =>
-                {
-                    txn.card_definition(source.card)?
-                        .transformed_cast_cost()
-                        .ok_or("missing transforming cast cost")?
-                        .clone()
-                }
-                Zone::Graveyard { .. } => {
-                    if x.is_some() || hybrid.is_some() {
-                        return Err("flashback cost announces no X or hybrid".into());
-                    }
-                    definition
-                        .flashback
-                        .clone()
-                        .ok_or("graveyard cast without flashback")?
-                }
-                _ => granted
-                    .or(alternative)
-                    .unwrap_or_else(|| definition.characteristics.mana_cost.clone()),
-            };
-            if let Some(colors) = hybrid {
-                txn.validate_hybrid_colors(source, colors)?;
-                for choice in colors {
-                    choice.add_to(&mut cost);
-                }
-            }
-            cost
-        },
+        cost,
         // CR 107.3i, 202.3e: each X in the mana cost adds the announced X.
         &mtg_contracts::x_part(definition.characteristics.mana_cost_x, x),
         &additional,
@@ -757,7 +808,7 @@ fn validate_cost_lock(txn: &RulesTxn, entry: &StackInstance) -> Result<(), Strin
         // CR 601.2b, 602.2b: an activation's X precedes its hybrid symbols.
         if !entry.hybrid_colors.is_empty()
             && entry.x.is_none()
-            && txn.entry_activated(entry)?.x_mana > 0
+            && txn.entry_activated(entry)?.announces_x()
         {
             return Err("activation announcement order invariant".into());
         }

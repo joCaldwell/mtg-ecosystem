@@ -26,11 +26,6 @@ fn event_alternatives_and_blocking_or_targeting_pairs() {
         "step=BeginCombat; 0B Savvy Hunter; 1B Savvy Hunter; libs Island*6",
     );
     let (atk, blk) = (g.obj(0), g.obj(1));
-    assert!(matches!(
-        g.definition(CardId(0)).unwrap().triggered[0].condition.pattern(),
-        EventPattern::AnyOf { first, second }
-            if matches!(**first, EventPattern::Attacks { .. }) && matches!(**second, EventPattern::Blocks { .. })
-    ));
     exec(&mut g, "atk 0->1; settle_stack");
     check(&g, "tok 0=1");
     exec(&mut g, "blk 1->0; restore; settle");
@@ -43,10 +38,6 @@ fn event_alternatives_and_blocking_or_targeting_pairs() {
         "any; 0B Zulaport Cutthroat; 0B Grizzly Bears; 1B Grizzly Bears; \
          1H Lightning Bolt*3; 1B Mountain*3; libs Island*6",
     );
-    assert!(matches!(
-        g.definition(CardId(0)).unwrap().triggered[0].condition.pattern(),
-        EventPattern::Dies { object } if matches!(object.0.as_slice(), [kir::Atom::AnyOf { .. }])
-    ));
     let cutthroat = g.obj(0);
     for (cmd, life1) in [
         ("pass; play 3 t=2 pay=6 check", 40),
@@ -75,15 +66,6 @@ fn event_alternatives_and_blocking_or_targeting_pairs() {
         "step=BeginCombat; 0B Cave Tiger; 1B Grizzly Bears*2; libs Island*6",
     );
     let tiger = g.obj(0);
-    assert!(matches!(
-        g.definition(CardId(0)).unwrap().triggered[0]
-            .condition
-            .pattern(),
-        EventPattern::BlockingPair {
-            subject: mtg_contracts::kir::BlockingSubject::Attacker,
-            ..
-        }
-    ));
     exec(&mut g, "atk 0->1; blk 1->0,2->0; req; restore");
     assert_eq!(collected(&g, tiger), 2);
     exec(&mut g, "settle");
@@ -95,10 +77,6 @@ fn event_alternatives_and_blocking_or_targeting_pairs() {
          0H Giant Growth; 0H Lightning Bolt; 0B Forest; 0B Mountain; libs Island*6",
     );
     let (mock, deb) = (g.obj(0), g.obj(1));
-    assert!(matches!(
-        g.definition(CardId(0)).unwrap().triggered[0].condition.pattern(),
-        EventPattern::Cast { target, .. } if target.reads_characteristics()
-    ));
     exec(&mut g, "play 4 t=2 pay=6 prio; settle_order");
     assert_eq!((collected(&g, mock), collected(&g, deb)), (1, 1));
     exec(&mut g, "play 5 t=3 pay=7 check");

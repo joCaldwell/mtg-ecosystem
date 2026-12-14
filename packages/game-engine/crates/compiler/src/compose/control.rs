@@ -965,7 +965,8 @@ fn instead(replacement: &ast::EffectSelfReplacement) -> Result<Instead<'_>, Fail
         instead,
         target_policy: ast::EffectSelfReplacementTargetPolicy::RetainOriginal,
         replacement_choice,
-        ability_word: None,
+        // CR 207.2c: an ability word has no rules meaning.
+        ability_word: _,
     } = replacement
     else {
         return reject("self_replacement_shape");
@@ -1026,6 +1027,7 @@ fn names_only_the_originals(refs: &[RefEntry], base: &str) -> bool {
         | ResolvedRef::AttachedTo(_)
         | ResolvedRef::EventObject(_)
         | ResolvedRef::EventMembers(_)
+        | ResolvedRef::SourceSuccessor(_)
         | ResolvedRef::EventPlayer(_) => true,
         ResolvedRef::StepResult(result) if result.step.starts_with(&inside) => false,
         ResolvedRef::Target(_)
@@ -1146,7 +1148,7 @@ impl Site<'_> {
             // and `self_replacement_read` keeps any later step from reading
             // either.
             // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-            let chosen = self.optional(PlayerExpr::you(self.context), Box::new(replacement))?;
+            let chosen = optional(PlayerExpr::you(self.context), Box::new(replacement))?;
             // A hidden-card selection folds its may into the selection
             // (CR 402.3), which records no decision to fall back on.
             if !kir::records_decision(&chosen) {
@@ -1179,7 +1181,7 @@ impl Site<'_> {
                     Some(path) => self.player(path)?,
                     None => PlayerExpr::you(self.context),
                 };
-                return self.optional(chooser, node);
+                return optional(chooser, node);
             }
             Kind::Pays {
                 path,
@@ -1219,32 +1221,21 @@ impl Site<'_> {
                             }),
                         )?
                     }
-                    // CR 701.21a: the one chosen-object lowerer, for any
-                    // permanent type (`costs::chosen`).
-                    PaymentStep::Sacrifice(sacrifice) => {
-                        let cost = super::costs::chosen::lower(&ast::Cost::Sacrifice(Box::new(
-                            ast::CostSacrifice {
-                                what: sacrifice.what.clone(),
-                            },
-                        )))
-                        .map_err(|_| unsupported("compose.control", "payment_sacrifice"))?;
-                        if cost.count != 1 {
-                            return reject("payment_sacrifice");
-                        }
-                        ResolutionCost::Object {
-                            cost: mtg_contracts::ObjectCost::Chosen(cost),
-                        }
-                    }
+                    PaymentStep::Sacrifice(sacrifice) => payment(
+                        &[ast::Cost::Sacrifice(Box::new(ast::CostSacrifice {
+                            what: sacrifice.what.clone(),
+                        }))],
+                        None,
+                    )?,
                 };
-                // CR 603.12: "when you do" after a discard reads the
-                // discarded card's event, which no frozen consumer
-                // witnesses yet.
+                // CR 603.12: "when you do" reads the paid object's event; only
+                // a sacrifice's event has a frozen consumer yet.
                 if matches!(&*node, Node::Reflexive { .. })
-                    && payment
-                        .chosen_object()
-                        .is_some_and(|cost| cost.action == mtg_contracts::ChosenCostAction::Discard)
+                    && payment.chosen_object().is_some_and(|cost| {
+                        cost.action != mtg_contracts::ChosenCostAction::Sacrifice
+                    })
                 {
-                    return reject("reflexive:discard_payment");
+                    return reject("reflexive:object_payment");
                 }
                 if *unless {
                     Node::UnlessPays {
@@ -1379,46 +1370,6 @@ impl Site<'_> {
             hybrid_mana: vec![],
             contains_x: false,
         }))
-    }
-
-    /// CR 608.2d: `chooser`'s optional `node`, or the one choice of hidden
-    /// cards that folds the may into its selection.
-    fn optional(&self, chooser: PlayerExpr, node: Box<Node>) -> Result<Node, Failure> {
-        // CR 608.2d: one named player decides; the kernel checker
-        // admits who (`kir::check`, optional chooser). CR 800.4a,
-        // 800.4g: a departed chooser who would search or shuffle
-        // only their own library has none left, so any reassigned
-        // choice performs nothing.
-        if !matches!(chooser, PlayerExpr::Is { .. }) && !own_library(&node, &chooser) {
-            return reject("optional_chooser");
-        }
-        // CR 608.2d, 402.3: "you may put/return [cards] from your
-        // hand or graveyard" is the one choice of those cards, where
-        // choosing none declines. A separate yes/no question would
-        // tell other seats whether a hidden card matched.
-        if let Node::Do(Verb::Search { player, search }) = &*node
-            && search.from != kir::SelectionZone::Library
-            && chooser == *player
-        {
-            let mut search = search.clone();
-            search.optional = true;
-            return Ok(Node::Do(Verb::Search {
-                player: player.clone(),
-                search,
-            }));
-        }
-        // A printed "may" over a condition, alone or as a step, is not
-        // offered: the kernel asks an `Optional` over an `If` without
-        // reading its condition, which is only the private match's
-        // question (`compose::inspection`, CR 402.3), made after this.
-        if conditional_step(&node) || !kir::optional_feasible(&node) {
-            return reject("optional_feasibility");
-        }
-        Ok(Node::Optional {
-            chooser,
-            up_to: false,
-            node,
-        })
     }
 
     /// The payer the condition names; the cost's implicit payer, when the
@@ -1559,7 +1510,18 @@ impl Site<'_> {
             resolved: Some(&resolved),
             event_pattern: None,
             set: &set,
-            amount: &|_| reject("condition:compare"),
+            // CR 107.3a, 608.2c: "if X is N or more" reads the announced X
+            // the block account bound at the compared value.
+            amount: &|at, value| match value {
+                ast::Amount::X(_) => {
+                    match super::turn_facts::reference(self.resolution.block_refs(self.index)?, at)
+                    {
+                        Some(ResolvedRef::AnnouncedX(_)) => Ok(kir::Amount::announced_x()),
+                        _ => reject("condition:compare_x_binding"),
+                    }
+                }
+                _ => reject("condition:compare"),
+            },
             reject: &|what| unsupported("compose.control", format!("condition:{what}")),
             object: Some(&object),
             at: super::condition::ReadAt::Resolution,
@@ -1843,6 +1805,15 @@ impl Site<'_> {
             return Ok(Some(check.query.compare(check.cmp, check.value)));
         }
         if self.context == Context::Triggered
+            && let Some((_, query)) = super::turn_facts::paid_cost_read(condition)
+            && let ast::Ability::Triggered(ability) = self.typed
+            && matches!(&*ability.trigger, ast::Trigger::Enters(_))
+            && let refs = self.resolution.block_refs(self.index)?
+            && super::turn_facts::names_own_entry(refs, path)
+        {
+            return Ok(Some(query.compare(kir::Cmp::AtLeast, Quantity::from(1))));
+        }
+        if self.context == Context::Triggered
             && matches!(condition, C::ManaSpentToCast(_))
             && let ast::Ability::Triggered(ability) = self.typed
             && let refs = self.resolution.block_refs(self.index)?
@@ -1951,6 +1922,39 @@ impl Site<'_> {
             {
                 check.query.compare(check.cmp, check.value)
             }
+            // CR 601.2a, 707.10: "if this spell was [not] cast from Z" reads
+            // the spell's own committed cast; a copy was not cast, so it
+            // reads false both ways. Only the whole condition: a printed
+            // "not" over it would read true for a copy.
+            C::WasCast(cast)
+                if path == top
+                    && self.context == Context::Spell
+                    && matches!(cast.what.as_ref(), ast::ObjectRef::This(source) if source.noun == "spell")
+                    && cast.by.is_none()
+                    && cast.when.is_none()
+                    && let Some((zone, negated)) =
+                        match (cast.from.as_deref(), cast.not_from.as_deref()) {
+                            (Some(zone), None) => rules::cast_origin(zone).map(|z| (z, false)),
+                            (None, Some(zone)) => rules::cast_origin(zone).map(|z| (z, true)),
+                            _ => None,
+                        } =>
+            {
+                let read =
+                    |query: kir::HistoryQuery| query.compare(Cmp::AtLeast, Quantity::from(1));
+                let from = read(kir::HistoryQuery::own_cast_from(zone));
+                if negated {
+                    Cond::All {
+                        conditions: vec![
+                            read(kir::HistoryQuery::own_cast()),
+                            Cond::Not {
+                                condition: Box::new(from),
+                            },
+                        ],
+                    }
+                } else {
+                    from
+                }
+            }
             C::Variant28(_)
                 if self.context == Context::Spell
                     && super::costs::this_spell_cost_paid(condition)
@@ -2037,29 +2041,6 @@ fn own_library(node: &Node, player: &PlayerExpr) -> bool {
     }
 }
 
-fn single_card(what: &ast::ObjectRef, kind: &str, class: Option<ast::ObjectFilterCls>) -> bool {
-    let ast::ObjectRef::Filter(what) = what else {
-        return false;
-    };
-    let ast::ObjectRefFilter {
-        filter,
-        count,
-        up_to: None,
-        group_constraints: None,
-        random: None,
-    } = what.as_ref()
-    else {
-        return false;
-    };
-    matches!(count.as_ref(), ast::Amount::Fixed(n) if n.value == 1)
-        && matches!(filter.types.as_deref(), Some([name]) if name == kind)
-        && filter.cls == class
-        && matches!(
-            present_fields(filter).as_slice(),
-            ["types"] | ["types", "cls"]
-        )
-}
-
 /// CR 107.3: a mana payment whose first symbol is {X}.
 fn reads_x(costs: &[ast::Cost]) -> bool {
     matches!(costs, [ast::Cost::Mana(mana)] if mana.symbols.first().is_some_and(|symbol| symbol == "X"))
@@ -2120,18 +2101,22 @@ fn payment(costs: &[ast::Cost], x: Option<kir::Amount>) -> Result<ResolutionCost
                 value: fixed_positive_amount(&life.amount)?,
             },
         }),
-        ast::Cost::Discard(discard)
-            if discard.random.is_none()
-                && matches!(discard.what.as_ref(), ast::CostDiscardWhat::ObjectRef(what)
-                    if single_card(what, "artifact", Some(ast::ObjectFilterCls::Card))) =>
+        // CR 118.12a: one chosen object, through the activation-cost
+        // lowerer for every action it knows.
+        ast::Cost::Sacrifice(_)
+        | ast::Cost::Discard(_)
+        | ast::Cost::Return(_)
+        | ast::Cost::TapObjects(_)
+        | ast::Cost::Exile(_)
+        | ast::Cost::Reveal(_)
+            if x.is_none() =>
         {
-            Ok(ResolutionCost::chosen(
-                mtg_contracts::ChosenCostAction::Discard,
-                1,
-                kir::Pred(vec![kir::Atom::Type {
-                    kind: CardKind::Artifact,
-                }]),
-            ))
+            match super::costs::chosen::lower(cost) {
+                Ok(cost) if cost.fixed_count() == Some(1) => Ok(ResolutionCost::Object {
+                    cost: mtg_contracts::ObjectCost::Chosen(cost),
+                }),
+                _ => reject("payment_shape"),
+            }
         }
         _ => reject("payment_shape"),
     }
@@ -2914,6 +2899,80 @@ fn conditional_step(node: &Node) -> bool {
         Node::Seq(members) => members.iter().any(conditional_step),
         _ => false,
     }
+}
+
+/// CR 608.2d: `chooser`'s optional `node`, or the one choice of hidden
+/// cards that folds the may into its selection. The one rule for a printed
+/// "may": peeled sentence control and the card moves it doesn't reach.
+pub(crate) fn optional(chooser: PlayerExpr, node: Box<Node>) -> Result<Node, Failure> {
+    // CR 608.2d: one named player decides; the kernel checker
+    // admits who (`kir::check`, optional chooser). CR 800.4a,
+    // 800.4g: a departed chooser who would search or shuffle
+    // only their own library has none left, so any reassigned
+    // choice performs nothing.
+    if !matches!(chooser, PlayerExpr::Is { .. }) && !own_library(&node, &chooser) {
+        return reject("optional_chooser");
+    }
+    // CR 608.2d, 402.3: "you may put/return [cards] from your
+    // hand or graveyard" is the one choice of those cards, where
+    // choosing none declines. A separate yes/no question would
+    // tell other seats whether a hidden card matched.
+    if let Node::Do(Verb::Search { player, search }) = &*node
+        && search.from != kir::SelectionZone::Library
+        && chooser == *player
+    {
+        let mut search = search.clone();
+        search.optional = true;
+        return Ok(Node::Do(Verb::Search {
+            player: player.clone(),
+            search,
+        }));
+    }
+    // CR 608.2d: "you may put a card from among the milled cards" is the
+    // one choice of those cards; choosing none declines. This is the only
+    // "may" fold for it: selection::milled sets 0 only for "up to".
+    if let Node::Choose {
+        var,
+        chooser: kir::ChoiceBy::Decision { player },
+        domain:
+            kir::ChoiceDomain::Objects {
+                set:
+                    set @ SetExpr::LiveResult {
+                        zone: kir::ResultZone::MillDestination,
+                        ..
+                    },
+                maximum,
+                ..
+            },
+        body,
+    } = &*node
+        && *player == chooser
+    {
+        return Ok(Node::Choose {
+            var: *var,
+            chooser: kir::ChoiceBy::Decision {
+                player: player.clone(),
+            },
+            domain: kir::ChoiceDomain::Objects {
+                set: set.clone(),
+                minimum: kir::Amount::fixed(0),
+                maximum: maximum.clone(),
+            },
+            body: body.clone(),
+        });
+    }
+    // A printed "may" over a condition, alone or as a step, is not
+    // offered: the kernel asks an `Optional` over an `If` without
+    // reading its condition, which is only the private match's
+    // question (`compose::inspection`, CR 402.3), made after this.
+    if conditional_step(&node) || !kir::optional_feasible(&node) {
+        return reject("optional_feasibility");
+    }
+    Ok(Node::Optional {
+        chooser,
+        up_to: false,
+        node,
+    })
 }
 
 #[cfg(test)]

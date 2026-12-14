@@ -6,12 +6,15 @@ const URZA: &str = record!("6a448862-e8d8-4a08-8e3d-5460afa29b4d");
 const JUGGERNAUT: &str = record!("4893a301-29a8-4a0e-845c-8ddb5cb8db25");
 const NECRODUALITY: &str = record!("d36acdfe-2b1b-4c19-8b81-0b3127e480fe");
 const GRAVECRAWLER: &str = record!("09ff28b1-b6c9-48e6-b12e-2f0e644f709f");
+const CLONE_LEGION: &str = record!("690bd111-5b32-4156-b650-9afad3d6ef3d");
 
 /// CR 707.9a-b: Irenicus's copy has flying and isn't legendary, so it stays
 /// beside its legendary original and restores from its recipe. CR 707.9b,
 /// 707.9d: Urza's copy is a 1/1 Soldier artifact creature (then +2/+2), of
 /// a noncreature artifact or of a creature whose defining ability is not
-/// copied. CR 608.2h: Necroduality copies the Zombie that entered.
+/// copied. CR 608.2h: Necroduality copies the Zombie that entered. CR
+/// 608.2f: Clone Legion copies each of the target player's creatures in
+/// one token event.
 #[test]
 fn token_copy_exceptions_and_referenced_originals() {
     run(
@@ -38,11 +41,26 @@ fn token_copy_exceptions_and_referenced_originals() {
         "play 1 pay=2; settle; restore",
         "tok 0:Gravecrawler=1; zone 1=B; subtypes T0=Zombie",
     );
+    let g = run(
+        &[CLONE_LEGION, KRENKO_MOB_BOSS],
+        "0H Clone Legion; 0B Island*9; 0B Krenko, Mob Boss; 1B Grizzly Bears; 1B Isamaru, Hound of Konda",
+        "play 0 t=p1 pay=1..=9; settle",
+        "tok 0=2; tok 0:Grizzly Bears=1; tok 0:Isamaru, Hound of Konda=1; tok 1=0",
+    );
+    assert!(
+        g.trace()
+            .records
+            .iter()
+            .any(|e| matches!(&e.record, EvidenceRecord::Batch { batch }
+        if matches!(&batch.group, EventGroup::Simultaneous { occurrences } if occurrences.len() == 2
+            && occurrences.iter().all(|o| matches!(o, ProposedEvent::CreateTokens { .. })))))
+    );
 }
 
 const CALLER: &str = record!("3b6cbd2a-02ba-4afb-a081-0f25d830a8ee");
 const HERALD: &str = record!("4371d5bc-1760-477b-822e-6d4999fb0a6b");
 const ANGEL: &str = record!("4f57a320-b6b5-49de-af0a-f2e2649758a7");
+const LEGION_LOYALTY: &str = record!("24e39d26-6a2b-461e-b194-bda575bcf898");
 const TYRANT: &str = record!("9b984236-39cf-4552-827b-e81c26cfb388");
 
 /// CR 508.1d, 508.4, 603.7c, 702.116a, 702.141a: only the actual copies
@@ -84,6 +102,20 @@ fn copies_for_each_opponent() {
         "0B Herald of the Host",
         "atk 0->1; pass; concede 1; to_choice; pickp 2,3; pickp 2; pickp 3; to PostcombatMain",
         "life 2=36; life 3=36; tok 0=0",
+    );
+    // CR 603.7e: granted myriad's delayed trigger exiles the copies.
+    run(
+        &[LEGION_LOYALTY, GRAVECRAWLER],
+        "0B Legion Loyalty; 0B Gravecrawler",
+        "atk 1->1; pass; concede 1; to_choice; pickp 2,3; pickp 2; pickp 3; to PostcombatMain",
+        "life 2=38; life 3=38; tok 0=0",
+    );
+    // CR 113.7: the granted trigger's choice reads its granting line.
+    run(
+        &[LEGION_LOYALTY, GRAVECRAWLER],
+        "0B Legion Loyalty; 0B Gravecrawler",
+        "atk 1->1; pass; concede 1; to_choice",
+        "instr 0=Creatures you control have myriad.",
     );
     run(
         &[ANGEL, record!("01546b7d-a233-4176-8843-d732074dc5b6")],

@@ -1,5 +1,7 @@
 // Build and publish the `multiverse-server` download (docs/self-hosted-server.md).
 //
+//   npm run engine:bin-fill -- [--commit REV]
+//   npm run engine:frames -- [--commit REV] [--scenario FILE] --out DIR
 //   sh scripts/engine-env.sh node scripts/server-release.mjs build [--commit REV] [--out DIR] [--unpack-to DIR]
 //   sh scripts/engine-env.sh node scripts/server-release.mjs publish --out DIR
 //   sh scripts/engine-env.sh node scripts/server-release.mjs ship [--commit REV] [--dry-run] [--skip-witness]
@@ -22,7 +24,7 @@ import { execFile, execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { chmodSync, closeSync, constants, cpSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join, relative, resolve } from 'node:path';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { schemaSha256 } from '../packages/game-server/sdk/scripts/protocol-schema.mjs';
@@ -49,9 +51,12 @@ const DOCKER_PATHS = [
   'packages/deck-builder', 'packages/multiverse', 'packages/game-ui', 'packages/game',
   'packages/game-server/sdk', 'packages/game-server/tools',
 ];
-const ENGINE_INPUT_PATHS = [
+const CATALOG_INPUT_PATHS = [
   'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml',
   'packages/game-engine/crates', 'packages/game-engine/tests/fixtures',
+];
+const ENGINE_INPUT_PATHS = [
+  ...CATALOG_INPUT_PATHS,
   'packages/game-server/Cargo.toml', 'packages/game-server/build.rs', 'packages/game-server/src',
   'packages/game-server/tools/pool-symbols.json',
   'packages/game-server/tools/client-artifacts.ts', 'packages/game-server/tools/presentation.schema.json',
@@ -62,6 +67,14 @@ const SDK_INPUT_PATHS = [
   'packages/game-server/sdk/src', 'packages/game-server/sdk/scripts',
   'packages/game-server/tools/client-artifacts.ts', 'packages/game-server/tools/presentation.schema.json',
 ];
+
+const filterReleaseTree = listing => listing.split('\n').filter(line => {
+  const file = line.split('\t')[1];
+  if (!file) return false;
+  if (file.startsWith('packages/game-engine/crates/witness/') || file.startsWith('packages/game-engine/crates/core-tests/')) return false;
+  if (file.startsWith('packages/game-engine/crates/') && /\/(tests|examples|benches)\//.test(file)) return false;
+  return true;
+}).join('\n');
 
 const checkout = async root => ({
   ...await import(pathToFileURL(join(root, 'packages/game/server/self-hosted-update.ts')).href),
@@ -87,6 +100,17 @@ const runAsync = (file, args, options = {}) => new Promise((resolveOut, reject) 
   child.on('error', reject);
   child.on('close', code => code === 0 ? resolveOut() : reject(new Error(`${file} ${args.join(' ')} failed (exit ${code})`)));
 });
+// Worktrees share one .git, so a concurrent fetch elsewhere can briefly hold
+// the origin ref locks ("cannot lock ref"); retry instead of failing the ship.
+const fetchOrigin = async repo => {
+  for (let attempt = 1; ; attempt++) {
+    try { return await runAsync('git', ['-C', repo, 'fetch', '--quiet', 'origin', 'main', 'release']); }
+    catch (error) {
+      if (attempt >= 4) throw error;
+      await new Promise(resolveWait => setTimeout(resolveWait, 2000 * attempt));
+    }
+  }
+};
 const hardlinkCopy = async (src, dst) => {
   mkdirSync(dirname(dst), { recursive: true });
   try { await runAsync('cp', ['-al', src, dst], { stdio: 'ignore' }); }
@@ -113,11 +137,11 @@ const releaseAssets = async tag => {
 };
 
 const { values, positionals } = parseArgs({ allowPositionals: true, options: {
-  commit: { type: 'string' }, out: { type: 'string' }, 'unpack-to': { type: 'string' },
+  scenario: { type: 'string' }, commit: { type: 'string' }, out: { type: 'string' }, 'unpack-to': { type: 'string' },
   'dry-run': { type: 'boolean' }, 'skip-witness': { type: 'boolean' },
 } });
 const command = positionals[0];
-if (positionals.length !== 1 || !['build', 'publish', 'ship'].includes(command)) throw new Error('Usage: server-release.mjs build|publish|ship (see the header)');
+if (positionals.length !== 1 || !['build', 'publish', 'ship', 'fill', 'frames'].includes(command)) throw new Error('Usage: server-release.mjs build|publish|ship|fill|frames (see the header)');
 
 /** The pinned Node archive from the input store, downloading it once. */
 function nodeArchive(scratch) {
@@ -293,6 +317,165 @@ function pruneCache(dir, limit = 5) {
   for (const stale of entries.slice(limit)) rmSync(stale.path, { recursive: true, force: true });
 }
 
+const BIN_CACHE = join(BUILD_ROOT, 'bin-cache');
+const RELEASE_BINS = ['mtg-server', 'mtg-sim'];
+const CAPTURE = 'scenario-capture';
+const BINARY_PROFILE = 'release-opt2-lto-off-strip-v2';
+const key = input => sha256(input).slice(0, 24);
+const engineTree = commit => textAsync('git', ['-C', repo, 'ls-tree', '-r', commit, '--', ...ENGINE_INPUT_PATHS]);
+const releaseKey = (compiler, tree) => key(`${compiler}\n${BINARY_PROFILE}\n${filterReleaseTree(tree)}`);
+
+// Preserve the release cache key. A witness-only change replaces just the
+// capture variant. The unfiltered tree includes the pinned fixture records.
+function binaryPaths(compiler, tree) {
+  const engineKey = releaseKey(compiler, tree);
+  const dir = join(BIN_CACHE, engineKey);
+  const captureKey = key(`${engineKey}\n${BINARY_PROFILE}\n${tree}`);
+  return { engineKey, dir, capture: join(dir, 'captures', captureKey) };
+}
+
+function manifest(dir) {
+  try {
+    const data = JSON.parse(readFileSync(join(dir, 'binaries.json'), 'utf8'));
+    return data?.key === basename(dir) ? data : null;
+  } catch { return null; }
+}
+
+function verified(dir, bin, expected) {
+  try {
+    const path = join(dir, bin);
+    const stat = statSync(path);
+    return stat.isFile() && (stat.mode & 0o100) !== 0 && expected === sha256(readFileSync(path));
+  } catch { return false; }
+}
+
+// Writers hold withBuildLock. Install each binary by rename and publish the
+// receipt last. A reader racing a replacement validates its own copies.
+function install(dir, compiler, target, bins) {
+  mkdirSync(dir, { recursive: true });
+  const hashes = {};
+  for (const bin of bins) {
+    const tmp = join(dir, `.${bin}-${randomUUID()}`);
+    cpSync(join(target, 'release', bin), tmp);
+    chmodSync(tmp, 0o755);
+    hashes[bin] = sha256(readFileSync(tmp));
+    renameSync(tmp, join(dir, bin));
+  }
+  const tmp = join(dir, `.receipt-${randomUUID()}`);
+  writeFileSync(tmp, JSON.stringify({ key: basename(dir), compiler, hashes }) + '\n');
+  renameSync(tmp, join(dir, 'binaries.json'));
+}
+
+async function buildBinaries(commit, source, { fill = false, logFile } = {}) {
+  const [compiler, catalogTree, tree] = await Promise.all([
+    textAsync('sh', ['scripts/engine-env.sh', 'rustc', '--version'], { cwd: source }),
+    textAsync('git', ['-C', repo, 'ls-tree', '-r', commit, '--', ...CATALOG_INPUT_PATHS]),
+    engineTree(commit),
+  ]);
+  const catalogKey = releaseKey(compiler, catalogTree);
+  const { engineKey, dir, capture } = binaryPaths(compiler, tree);
+  const target = join(BUILD_ROOT, 'target');
+  const env = {
+    ...process.env,
+    CARGO_HOME: join(BUILD_ROOT, 'cargo'),
+    CARGO_TARGET_DIR: target,
+    CARGO_INCREMENTAL: '1',
+    CARGO_PROFILE_RELEASE_OPT_LEVEL: '2',
+    CARGO_PROFILE_RELEASE_LTO: 'off',
+    CARGO_PROFILE_RELEASE_STRIP: 'symbols',
+  };
+  // Only the release pipeline bypasses the lane build queue.
+  if (!fill) env.MTG_ENGINE_BUILD_SLOT = 'release';
+  for (const name of ['RUSTFLAGS', 'CARGO_ENCODED_RUSTFLAGS', 'CARGO_BUILD_RUSTFLAGS', 'RUSTC_WRAPPER', 'CARGO_BUILD_RUSTC_WRAPPER']) delete env[name];
+  const ensure = async (directory, bins) => {
+    const receipt = manifest(directory);
+    const hit = receipt?.compiler === compiler
+      && bins.every(bin => verified(directory, bin, receipt.hashes?.[bin]));
+    if (!hit) {
+      const args = bins.flatMap(bin => ['-p', bin === CAPTURE ? 'mtg-witness' : bin, '--bin', bin]);
+      await loggedRun(logFile, 'sh', ['scripts/engine-env.sh', 'cargo', 'build', '--locked', '--release', ...args], { cwd: source, env });
+      install(directory, compiler, target, bins);
+    }
+    const now = new Date();
+    utimesSync(directory, now, now);
+    return hit;
+  };
+  const catalogCached = existsSync(join(BUILD_ROOT, 'catalog-cache', catalogKey, 'manifest.json'));
+  const engineCacheHit = await ensure(dir, fill || !catalogCached ? RELEASE_BINS : ['mtg-server']);
+  // Never unify the witness crate's testkit features with a release build.
+  const captureCacheHit = fill && await ensure(capture, [CAPTURE]);
+  if (fill) pruneCache(join(dir, 'captures'));
+  pruneCache(BIN_CACHE);
+  return { engineKey, catalogKey, engineCacheHit, captureCacheHit };
+}
+
+const scenarioCommit = () => text('git', ['-C', repo, 'rev-parse', '--verify', '--end-of-options', `${values.commit ?? 'origin/main'}^{commit}`]);
+
+async function fill() {
+  const commit = scenarioCommit();
+  const result = await withBuildLock(async () => buildBinaries(commit, await syncBuildSource(commit), { fill: true }));
+  console.log(JSON.stringify({ commit, ...result }));
+}
+
+// Read-only client path. Recover the compiler version from the build receipt,
+// then recompute both keys from Git. No local Rust installation is required.
+async function fetchBinaries(commit, dest) {
+  const tree = await engineTree(commit);
+  const toolchain = text('git', ['-C', repo, 'show', `${commit}:rust-toolchain.toml`]);
+  const channel = /^channel\s*=\s*"([^"]+)"/m.exec(toolchain)?.[1];
+  const miss = () => new Error(`Missing or stale binaries for ${commit}. Engine lane: npm run engine:bin-fill -- --commit ${commit}`);
+  for (const entry of existsSync(BIN_CACHE) ? readdirSync(BIN_CACHE) : []) {
+    if (!/^[a-f0-9]{24}$/.test(entry)) continue;
+    const receipt = manifest(join(BIN_CACHE, entry));
+    if (!channel || typeof receipt?.compiler !== 'string' || !receipt.compiler.startsWith(`rustc ${channel} `)) continue;
+    const { engineKey, dir, capture } = binaryPaths(receipt.compiler, tree);
+    if (entry !== engineKey) continue;
+    const variant = manifest(capture);
+    if (variant?.compiler !== receipt.compiler) continue;
+    for (const bin of [...RELEASE_BINS, CAPTURE]) {
+      const source = bin === CAPTURE ? capture : dir;
+      const expected = (bin === CAPTURE ? variant : receipt).hashes?.[bin];
+      const path = join(source, bin);
+      if (!statSync(path, { throwIfNoEntry: false })?.isFile()) throw miss();
+      try {
+        cpSync(path, join(dest, bin));
+      } catch (e) {
+        if (e.code === 'ENOENT') throw miss();
+        throw e;
+      }
+      if (!verified(dest, bin, expected)) throw miss();
+    }
+    return engineKey;
+  }
+  throw miss();
+}
+
+async function frames() {
+  if (!values.out) throw new Error('Specify a new output directory with --out DIR');
+  const commit = scenarioCommit();
+  const out = resolve(values.out);
+  if (existsSync(out)) throw new Error(`${out} exists; pass a new --out`);
+  const tmp = `${out}.tmp-${randomUUID()}`;
+  mkdirSync(tmp, { recursive: true, mode: 0o700 });
+  try {
+    const engineKey = await fetchBinaries(commit, tmp);
+    if (values.scenario) {
+      const scenario = JSON.parse(readFileSync(values.scenario, 'utf8'));
+      if (!Array.isArray(scenario.cards)) throw new Error('Expected cards as an array of fixture UUIDs');
+      scenario.cards = scenario.cards.map(id => {
+        if (typeof id !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id)) throw new Error('Expected a card fixture UUID');
+        return text('git', ['-C', repo, 'show', `${commit}:packages/game-engine/tests/fixtures/cards/${id}.json`]);
+      });
+      const fd = openSync(join(tmp, 'frames.json'), 'wx', 0o600);
+      try {
+        execFileSync(join(tmp, CAPTURE), [], { input: JSON.stringify(scenario), stdio: ['pipe', fd, 'inherit'] });
+      } finally { closeSync(fd); }
+    }
+    renameSync(tmp, out);
+    console.log(JSON.stringify({ commit, engineKey, out }));
+  } finally { rmSync(tmp, { recursive: true, force: true }); }
+}
+
 async function build() {
   const commit = text('git', ['-C', repo, 'rev-parse', '--verify', `${values.commit ?? 'HEAD'}^{commit}`]);
   const out = resolve(values.out ?? join(repo, 'generated/server-release', commit));
@@ -320,45 +503,9 @@ async function buildIn(commit, out, { unpackTo, logFile } = {}) {
 
   const source = await timed('build_sync_source', () => syncBuildSource(commit));
 
-  // Build or reuse the exact release mtg-server binary, and the mtg-sim of the
-  // same build that compiles its catalog.
-  let engineCacheHit = false, engineKey;
-  const bins = ['mtg-server', 'mtg-sim'];
-  await timed('build_engine', async () => {
-    const [rustcVersion, rustTree] = await Promise.all([
-      textAsync('sh', ['scripts/engine-env.sh', 'rustc', '--version'], { cwd: source }),
-      textAsync('git', ['-C', repo, 'ls-tree', '-r', commit, '--', ...ENGINE_INPUT_PATHS]),
-    ]);
-    engineKey = sha256(`${rustcVersion}\nrelease-lto-off-v1\n${rustTree}`).slice(0, 24);
-    const cacheDir = join(BUILD_ROOT, 'bin-cache', engineKey);
-    const cachedBin = join(cacheDir, 'mtg-server');
-    if (bins.every(bin => existsSync(join(cacheDir, bin)))) {
-      engineCacheHit = true;
-      cpSync(cachedBin, join(root, 'bin/mtg-server'));
-      try { const now = new Date(); utimesSync(cacheDir, now, now); } catch { /* best effort LRU */ }
-    } else {
-      const target = join(BUILD_ROOT, 'target');
-      const env = {
-        ...process.env,
-        CARGO_HOME: join(BUILD_ROOT, 'cargo'),
-        CARGO_TARGET_DIR: target,
-        CARGO_INCREMENTAL: '1',
-        CARGO_PROFILE_RELEASE_LTO: 'off',
-        // A release never queues behind lane builds for a build slot (scripts/engine-bin/cargo).
-        MTG_ENGINE_BUILD_SLOT: 'release',
-      };
-      for (const name of ['RUSTFLAGS', 'CARGO_ENCODED_RUSTFLAGS', 'CARGO_BUILD_RUSTFLAGS', 'RUSTC_WRAPPER', 'CARGO_BUILD_RUSTC_WRAPPER']) delete env[name];
-      await loggedRun(logFile, 'sh', ['scripts/engine-env.sh', 'cargo', 'build', '--locked', '--release', ...bins.flatMap(bin => ['-p', bin, '--bin', bin])], { cwd: source, env });
-      cpSync(join(target, 'release/mtg-server'), join(root, 'bin/mtg-server'));
-      mkdirSync(join(BUILD_ROOT, 'bin-cache'), { recursive: true });
-      const tmpDir = join(BUILD_ROOT, 'bin-cache', `.tmp-${engineKey}-${process.pid}`);
-      mkdirSync(tmpDir, { recursive: true });
-      for (const bin of bins) { cpSync(join(target, 'release', bin), join(tmpDir, bin)); chmodSync(join(tmpDir, bin), 0o755); }
-      rmSync(cacheDir, { recursive: true, force: true });
-      try { renameSync(tmpDir, cacheDir); } catch { rmSync(tmpDir, { recursive: true, force: true }); }
-      pruneCache(join(BUILD_ROOT, 'bin-cache'), 5);
-    }
-  });
+  const { engineKey, catalogKey, engineCacheHit } = await timed('build_engine',
+    () => buildBinaries(commit, source, { logFile }));
+  cpSync(join(BIN_CACHE, engineKey, 'mtg-server'), join(root, 'bin/mtg-server'));
   chmodSync(join(root, 'bin/mtg-server'), 0o755);
   // The site speaks the commit's tracked snapshot; the shipped server must emit it.
   const served = schemaSha256(execFileSync(join(root, 'bin/mtg-server'), ['schema'], { maxBuffer: 64 << 20 }));
@@ -367,9 +514,10 @@ async function buildIn(commit, out, { unpackTo, logFile } = {}) {
   }
 
   // The bulk catalog beside the engine (`catalog/`, where mtg-server looks),
-  // compiled once per engine input from the commit's registered archive.
+  // compiled once per engine input (excluding packages/game-server/) from the
+  // commit's registered archive.
   await timed('build_catalog', async () => {
-    const cacheDir = join(BUILD_ROOT, 'catalog-cache', engineKey);
+    const cacheDir = join(BUILD_ROOT, 'catalog-cache', catalogKey);
     if (!existsSync(join(cacheDir, 'manifest.json'))) {
       const archive = await textAsync('python3', ['-B', 'scripts/inputs.py', 'current-archive'], { cwd: source });
       // Staging lives outside the cache, so a failed compile leaves nothing there.
@@ -541,7 +689,7 @@ async function ship() {
 
   // Preflight and git fetch in parallel.
   await timed('preflight_and_fetch', async () => {
-    const tasks = [runAsync('git', ['-C', repo, 'fetch', '--quiet', 'origin', 'main', 'release'])];
+    const tasks = [fetchOrigin(repo)];
     if (!dryRun) {
       tasks.push(
         textAsync('gh', ['auth', 'status']),
@@ -748,7 +896,7 @@ async function ship() {
     const indexFile = join(state, 'approval.index');
     const releaseJsonText = JSON.stringify(release, null, 2) + '\n';
     for (let attempt = 0; ; attempt++) {
-      await runAsync('git', ['-C', repo, 'fetch', '--quiet', 'origin', 'main', 'release']);
+      await fetchOrigin(repo);
       const mainHead = text('git', ['-C', repo, 'rev-parse', 'origin/main']);
       const mainRelease = JSON.parse(text('git', ['-C', repo, 'show', `${mainHead}:${RELEASE_JSON}`]));
       const mainQual = text('git', ['-C', repo, 'show', `${mainHead}:${QUALIFICATION_TS}`]);
@@ -895,4 +1043,4 @@ async function ship() {
   say(`shipped in ${(timings.total / 1000).toFixed(1)}s; running servers update automatically (${tag})`);
 }
 
-await ({ build, publish, ship })[command]();
+await ({ build, publish, ship, fill, frames })[command]();

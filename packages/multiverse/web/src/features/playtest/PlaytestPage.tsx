@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
-import { GameSurface, TableMat } from "@multiverse/game-ui";
+import { GameSurface, TableMat, TableMinWidth } from "@multiverse/game-ui";
+import { href } from "../../app/routes.ts";
 import { useReportFocus } from "../../app/useReportFocus.ts";
 import { api } from "../../api/client.ts";
 import { useQuery } from "../../api/useQuery.ts";
@@ -9,7 +10,12 @@ import { PlaytestTable } from "./PlaytestTable.tsx";
 import { usePlaytest } from "./usePlaytest.ts";
 import styles from "./PlaytestTable.module.css";
 
+/** The playtester, or below the table's narrowest window its message. */
 export function PlaytestPage({ deckId }: { deckId: number }) {
+  return <TableMinWidth back={{ label: "Back to the deck", href: href({ page: "deck", deckId }) }}><Playtest deckId={deckId} /></TableMinWidth>;
+}
+
+function Playtest({ deckId }: { deckId: number }) {
   const deck = useQuery(() => api.getDeck(deckId), [deckId], { resources: ["deck"], deckId }),
     controller = usePlaytest(deckId);
   const frame = controller.view?.session.frame;

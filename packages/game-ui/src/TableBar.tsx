@@ -1,4 +1,5 @@
-import { useState, type ComponentPropsWithoutRef, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
+import { useCallback, useRef, useState, type ComponentPropsWithoutRef, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
+import { useBarFlow } from './bar-flow.ts';
 import styles from './TableBar.module.css';
 
 /** A callback ref, such as `useTableMenu().trigger.ref`. */
@@ -106,8 +107,8 @@ export function TableBarBack({ label, href, onClick, name, art }: {
 }
 
 /** A hairline between groups of the bar. */
-export function TableBarRule({ className }: { className?: string | undefined }) {
-  return <span className={`${styles.rule} ${className ?? ''}`} />;
+export function TableBarRule() {
+  return <span className={styles.rule} />;
 }
 
 /** Quiet text in the bar, its bold parts bright, such as `Turn <b>4</b>`. */
@@ -224,12 +225,16 @@ export function TableSteps({ label, steps, onStep }: {
 /** The bar's one primary command, such as Next turn or Pass, with its keys.
  * `cue` pulses it once as it becomes the viewer's move (a colour change
  * under reduced motion); remount it to cue again. `tone` `warn` rings it,
- * such as while every stop holds. */
-export function TableBarPrimary({ keys, cue, tone, children, className, ...props }: ComponentPropsWithoutRef<'button'> & {
+ * such as while every stop holds. It hugs its words and, like the status
+ * in its place, resizes from the last one's size (useBarFlow). */
+export function TableBarPrimary({ keys, cue, tone, children, className, ref, ...props }: ComponentPropsWithoutRef<'button'> & {
   keys?: readonly string[] | undefined; ref?: ButtonRef; cue?: boolean | undefined; tone?: 'warn' | undefined;
 }) {
-  return <button type="button" className={`${styles.go} ${className ?? ''}`} data-cue={cue || undefined} data-tone={tone} {...props}>
-    <span className={styles.goText}>{children}</span>{keys && <TableKeys keys={keys} />}
+  const box = useRef<HTMLButtonElement | null>(null);
+  useBarFlow(box);
+  const own = useCallback((element: HTMLButtonElement | null) => { box.current = element; ref?.(element); }, [ref]);
+  return <button ref={own} type="button" className={`${styles.go} ${className ?? ''}`} data-cue={cue || undefined} data-tone={tone} {...props}>
+    <span className={styles.goFrame} data-flow=""><span className={styles.goText}>{children}</span>{keys && <TableKeys keys={keys} />}</span>
   </button>;
 }
 
@@ -238,7 +243,7 @@ export function TableBarPrimary({ keys, cue, tone, children, className, ...props
 export function TableBarPrimaryMore({ label, title, tone, className, ...props }: Omit<ComponentPropsWithoutRef<'button'>, 'children'> & {
   label: string; ref?: ButtonRef; tone?: 'warn' | undefined;
 }) {
-  return <button type="button" className={`${styles.go} ${styles.goMore} ${className ?? ''}`} data-tone={tone} aria-label={label} title={title ?? label} {...props}>
+  return <button type="button" className={`${styles.go} ${styles.goMore} ${className ?? ''}`} data-tone={tone} data-flow-tail="" aria-label={label} title={title ?? label} {...props}>
     <TableBarIcon name="down" />
   </button>;
 }
@@ -270,9 +275,11 @@ export function TableBarStatus({ tone, seat, busy, cue, title, action, children 
   action?: ReactNode;
   children: ReactNode;
 }) {
-  return <span className={styles.status} role="status" title={title} data-tone={tone} data-seat={seat || undefined} data-busy={busy || undefined}
+  const box = useRef<HTMLSpanElement | null>(null);
+  useBarFlow(box);
+  return <span ref={box} className={styles.status} role="status" title={title} data-tone={tone} data-seat={seat || undefined} data-busy={busy || undefined}
     data-cue={cue || undefined}>
-    <span className={styles.statusText}>{children}</span>{action}
+    <span className={styles.statusFrame} data-flow=""><span className={styles.statusText}>{children}</span>{action}</span>
   </span>;
 }
 
