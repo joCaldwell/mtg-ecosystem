@@ -338,8 +338,7 @@ function manifest(dir) {
   try {
     const data = JSON.parse(readFileSync(join(dir, 'binaries.json'), 'utf8'));
     return data?.key === basename(dir) ? data : null;
-  }
-  catch { return null; }
+  } catch { return null; }
 }
 
 function verified(dir, bin, expected) {
@@ -390,7 +389,8 @@ async function buildBinaries(commit, source, { fill = false, logFile } = {}) {
   for (const name of ['RUSTFLAGS', 'CARGO_ENCODED_RUSTFLAGS', 'CARGO_BUILD_RUSTFLAGS', 'RUSTC_WRAPPER', 'CARGO_BUILD_RUSTC_WRAPPER']) delete env[name];
   const ensure = async (directory, bins) => {
     const receipt = manifest(directory);
-    const hit = receipt?.compiler === compiler && bins.every(bin => verified(directory, bin, receipt.hashes?.[bin]));
+    const hit = receipt?.compiler === compiler
+      && bins.every(bin => verified(directory, bin, receipt.hashes?.[bin]));
     if (!hit) {
       const args = bins.flatMap(bin => ['-p', bin === CAPTURE ? 'mtg-witness' : bin, '--bin', bin]);
       await loggedRun(logFile, 'sh', ['scripts/engine-env.sh', 'cargo', 'build', '--locked', '--release', ...args], { cwd: source, env });
@@ -435,8 +435,14 @@ async function fetchBinaries(commit, dest) {
     for (const bin of [...RELEASE_BINS, CAPTURE]) {
       const source = bin === CAPTURE ? capture : dir;
       const expected = (bin === CAPTURE ? variant : receipt).hashes?.[bin];
-      try { cpSync(join(source, bin), join(dest, bin)); }
-      catch (e) { if (e.code === 'ENOENT') throw miss(); throw e; }
+      const path = join(source, bin);
+      if (!statSync(path, { throwIfNoEntry: false })?.isFile()) throw miss();
+      try {
+        cpSync(path, join(dest, bin));
+      } catch (e) {
+        if (e.code === 'ENOENT') throw miss();
+        throw e;
+      }
       if (!verified(dest, bin, expected)) throw miss();
     }
     return engineKey;
@@ -455,6 +461,7 @@ async function frames() {
     const engineKey = await fetchBinaries(commit, tmp);
     if (values.scenario) {
       const scenario = JSON.parse(readFileSync(values.scenario, 'utf8'));
+      if (!Array.isArray(scenario.cards)) throw new Error('Expected cards as an array of fixture UUIDs');
       scenario.cards = scenario.cards.map(id => {
         if (typeof id !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id)) throw new Error('Expected a card fixture UUID');
         return text('git', ['-C', repo, 'show', `${commit}:packages/game-engine/tests/fixtures/cards/${id}.json`]);
