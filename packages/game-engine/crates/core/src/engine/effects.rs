@@ -89,8 +89,13 @@ pub struct EffectOrigin {
     /// whose static holds the program that created the effect.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub granted: Option<GrantedOrigin>,
-    /// CR 113.7a, 712.15: the values whose program created the effect.
+    /// CR 113.7a, 712.15: the values of the source the effect came from.
     pub source_key: copiable_identity::ValuesKey,
+    /// CR 113.7a, 603.7: the face whose program created the effect, when it
+    /// is neither the grantor's nor `source_key` (a follow-up a granted
+    /// ability created).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub face: Option<copiable_identity::ValuesKey>,
     pub stack_id: StackId,
     pub source: ObjectId,
     pub controller: PlayerId,
@@ -104,10 +109,13 @@ pub struct EffectOrigin {
     pub source_block: u32,
 }
 impl EffectOrigin {
-    /// CR 113.7a, 113.10a: the face whose program created the effect: a
-    /// granted ability's grantor face, otherwise the source's.
+    /// CR 113.7a, 113.10a: the face whose program created the effect: its
+    /// recorded face, else a granted ability's grantor face, else the
+    /// source's.
     pub(crate) fn face_key(&self) -> copiable_identity::ValuesKey {
-        self.granted.map_or(self.source_key, |granted| granted.key)
+        self.face
+            .or(self.granted.map(|granted| granted.key))
+            .unwrap_or(self.source_key)
     }
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -246,6 +246,7 @@ fn layer4_static_survival_and_simultaneous_timestamps() {
         .find(|d| d.oracle_id == toxicrene)
         .unwrap();
     d.static_abilities = statics;
+    d.source_labels.as_mut().unwrap().clauses.clear();
     d.capabilities = d.requirements();
     catalog.validate().unwrap();
     let mut g = Board::from_catalog(catalog, "ability-loss-witness")
