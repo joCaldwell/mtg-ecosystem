@@ -1328,7 +1328,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const prompt = produce && !production && shape && explanation && !equivalent ? <PaymentStrip name={explanation.name} prompt={explanation.prompt} cancelLabel={explanation.cancel}
     shape={shape} paid={paid} committed={committed} projected={projected} plan={plan} pool={model.player.pool}
     spell={spell} base={spell && view.objects.find(o => o.handle === spell.spell)?.characteristics}
-    tax={spell ? origin.tax : 0n} taps={produce.tapped.length} printed={spell?.spell ? cardAt(spell.spell)?.face.manaCost : null}
+    tax={spell ? origin.tax : 0n} tapped={produce.tapped} printed={spell?.spell ? cardAt(spell.spell)?.face.manaCost : null}
     pay={payable ? pay : null} auto={answered && suggested.length ? () => stage(fill) : null}
     undo={undo} cancel={cancel} busy={!ready} alert={attention} retry={!insufficient && readNow === 'failed' ? () => { setAdviceRead(null); setRetries(n => n + 1); } : null}
     insufficient={insufficient} proceed={proceed ? {
