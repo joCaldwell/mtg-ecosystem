@@ -2290,7 +2290,8 @@ fn blank_view(txn: &RulesTxn, viewer: PlayerId) -> Result<PermittedView, String>
 /// CR 101.4, 608.2d: an open APNAP choice among public objects, shown only
 /// while chooser and member are live and every announced pick is a current
 /// object the viewer can see; else the seat that owes a decision whose
-/// existence is public, choosing for themselves.
+/// existence is public, choosing for themselves. An unseen pick drops the
+/// whole kernel answer, so `fate` is present only with picks.
 fn view_choosing<O: for<'a> From<&'a HandleId<b'o'>>>(
     txn: &RulesTxn,
     viewer: PlayerId,
@@ -2300,7 +2301,7 @@ fn view_choosing<O: for<'a> From<&'a HandleId<b'o'>>>(
         let Frame::Kernel { task } = &txn.state.rules.frame else {
             return None;
         };
-        let (chooser, member, picks) = task.public_choice()?;
+        let (chooser, member, picks, fate) = task.public_choice()?;
         (txn.is_live(chooser) && txn.is_live(member)).then_some(())?;
         let picks = picks
             .iter()
@@ -2310,10 +2311,11 @@ fn view_choosing<O: for<'a> From<&'a HandleId<b'o'>>>(
                 seen.then_some(())?;
                 Some((p, O::from(txn.object_handle_id(viewer, o).ok()?)))
             })
-            .collect::<Option<_>>()?;
+            .collect::<Option<Vec<_>>>()?;
         Some(VisibleChoosing {
             chooser,
             member,
+            fate: (!picks.is_empty()).then_some(fate),
             picks,
         })
     };
@@ -2323,6 +2325,7 @@ fn view_choosing<O: for<'a> From<&'a HandleId<b'o'>>>(
             chooser: decider.player,
             member: decider.player,
             picks: vec![],
+            fate: None,
         })
     })
 }
