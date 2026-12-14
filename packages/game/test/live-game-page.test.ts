@@ -29,7 +29,8 @@ function text(value: any): string {
   if (Array.isArray(value)) return value.map(text).join(" ");
   return value?.props ? text(value.props.children) : typeof value === "string" ? value : "";
 }
-function rig(boot = true) {
+function rig(boot = true, final: unknown = null) {
+  const forgotten: string[] = [];
   const slots: any[] = [], reads: ReturnType<typeof deferred>[] = [], grants: ReturnType<typeof deferred>[] = [];
   const timers = new Map<number, { at: number; run: () => void }>();
   type Cleanup = () => void;
@@ -51,6 +52,11 @@ function rig(boot = true) {
       const slot = cursor++;
       if (!(slot in slots)) slots[slot] = initial;
       return [slots[slot], (next: any) => { slots[slot] = typeof next === "function" ? next(slots[slot]) : next; }];
+    },
+    useMemo(make: () => unknown, deps: unknown[]) {
+      const slot = cursor++, was = slots[slot];
+      if (!was || deps.some((value, i) => !Object.is(value, was.deps[i]))) slots[slot] = { deps, value: make() };
+      return slots[slot].value;
     },
     useRef(initial: unknown) {
       const slot = cursor++;
@@ -87,7 +93,8 @@ function rig(boot = true) {
       if (name === "./admission.ts") return { admissionMessage, refusalMessage, resumeMessage };
       if (name === "../../../shared/open-game.ts") return { openGame };
       if (name === "react/jsx-runtime") return { jsx, jsxs: jsx };
-      if (name === "../app/session.ts") return { GameSession: "GameSession", LiveTableShell: "LiveTableShell" };
+      if (name === "../app/session.ts") return { GameSession: "GameSession", LiveTableShell: "LiveTableShell", FinalGameTable: "FinalGameTable",
+        loadFinalGame: () => final, forgetFinalGame: (id: string) => forgotten.push(id) };
       if (name === "../../api/client.ts") return { ApiError, api: {
         getGame() { const d = deferred(); reads.push(d); return d.promise; },
         humanGameSeat() { const d = deferred(); grants.push(d); return d.promise; },
@@ -106,7 +113,7 @@ function rig(boot = true) {
     flushEffects(); return view;
   };
   if (boot) { new vm.Script(code).runInContext(context); render(); }
-  return { reads, grants, render, ApiError, budget, context, exported, flushEffects, resetCursor: () => { cursor = 0; },
+  return { reads, grants, render, ApiError, budget, forgotten, context, exported, flushEffects, resetCursor: () => { cursor = 0; },
     status(state: string, outcome: unknown = null) { return { game: { id: gameId, state, outcome, pause: state === "paused" ? "human_timeout" : null } }; },
     nextPoll() {
       const entry = [...timers].sort((a, b) => a[1].at - b[1].at)[0];
@@ -146,6 +153,14 @@ test("durable outcomes disable only commands; transport failure does not invent 
     assert.equal(session.props.bootstrapFile, originalFile, "Result updates preserve the independent session/journal lifetime");
     assert.equal(r.timers.size, 0);
   } finally { r.stop(); }
+});
+test("a reload of a finished game shows the final table this tab kept, read-only, until the tab leaves it", async () => {
+  const r = rig(true, { read: {}, metadata: null });
+  r.reads[0]!.resolve(r.status("completed", { kind: "win", winner: 0 })); await flush();
+  const view = r.render();
+  assert.equal(elements(view).find(node => node.type === "FinalGameTable")?.props.stopped, "You win");
+  assert.match(text(view), /Game complete/);
+  r.stop(); assert.deepEqual(r.forgotten, [gameId]);
 });
 for (const [] of [["human_timeout", "human decision time limit"], ["lifetime_exceeded", "game time limit"]]) {
 }
