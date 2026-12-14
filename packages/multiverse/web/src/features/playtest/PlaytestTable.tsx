@@ -440,7 +440,10 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   } : null;
   const mode = f.opening.mode;
   const handSize = ownedIds(v, "hand", side).length;
-  const hint = mode === "practice" ? 0 : Math.min(opening.mulligans, handSize);
+  // CR 103.5c: with more than two players (CR 100.1b) the first mulligan puts no card on the bottom.
+  const free = mode !== "practice" && seats.length >= 2;
+  const counted = mode === "practice" ? 0 : Math.max(0, opening.mulligans - (free ? 1 : 0));
+  const hint = Math.min(counted, handSize);
   const bottomNote = `${seatId(side)}-bottom`;
   const prompt = opening.stage === "choosing" && (
     <TableActions label={side ? `${seatName(v, side)}: opening hand` : "Opening hand"} backdrop>
@@ -452,7 +455,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
         {hint > 0 && ` (${hint} suggested)`}
       </TableActionNote>
       <TableMulligan disabled={busy} onClick={() => act({ type: "mulligan", ...mine })}
-        label={mode === "practice" ? "Redraw seven" : "Mulligan"} />
+        label={mode === "practice" ? "Redraw seven" : "Mulligan"} free={free && opening.mulligans === 0} />
       <TableKeep disabled={busy} count={handSize - opening.bottom.length}
         aria-describedby={bottomNote} onClick={() => act({ type: "keep", ...mine })} />
     </TableActions>
