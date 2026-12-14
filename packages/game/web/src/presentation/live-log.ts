@@ -17,7 +17,7 @@ type VisibleObject = View['objects'][number];
 type ZoneName = VisibleObject['zone']['zone'];
 
 /** A committed view, the stream cursor it was published at and the table
- * events its delta carried (none on a full view). */
+ * events it carried (none on a resume read). */
 export interface LogStep { readonly cursor: string; readonly observation: Observation; readonly events?: readonly VisibleTableEvent[] }
 
 /** Words, a card as the line's view showed it, or a card the view names by
@@ -218,11 +218,12 @@ function opening(lines: Lines, before: View | null, view: View, events: readonly
 export const ZONE_NAMES: Record<ZoneName, string> = {
   battlefield: 'Battlefield', graveyard: 'Graveyard', exile: 'Exile', library: 'Library', hand: 'Hand', command: 'Command zone', stack: 'Stack',
 };
-/** "Hand: A, B · Source" for each reveal or look core sent this seat; core
- * says no verb yet, so the line adds none. */
+/** "Revealed from hand: A, B · Source" under the revealer, or "Looked at
+ * Seat 2's hand: …" under this seat, for each reveal or look core sent it. */
 function revealed(lines: Lines, before: View | null, view: View, events: readonly VisibleTableEvent[]): void {
-  for (const { player, from, cards, source } of revealsIn(events, view, before)) {
-    lines.add(player, [`${ZONE_NAMES[from]}: `, ...cards.flatMap((oracle_id, i): LogPart[] => [...(i ? [', '] : []), { oracle_id }]), ...(source ? [' · ', { object: source }] : [])]);
+  for (const { player, looked, from, cards, source } of revealsIn(events, view, before)) {
+    const what = looked ? `Looked at ${seatOwns(view, player)} ${from}: ` : `Revealed from ${ZONE_WORDS[from]}: `;
+    lines.add(looked ? view.viewer : player, [what, ...cards.flatMap((oracle_id, i): LogPart[] => [...(i ? [', '] : []), { oracle_id }]), ...(source ? [' · ', { object: source }] : [])]);
   }
 }
 
@@ -492,6 +493,7 @@ function abilities(lines: Lines, before: View, view: View, was: ReadonlyMap<stri
 }
 
 const seatWords = (view: View, player: number) => (player === view.viewer ? 'you' : `Seat ${player + 1}`);
+const seatOwns = (view: View, player: number) => (player === view.viewer ? 'your' : `Seat ${player + 1}'s`);
 /** Attackers as they are declared and blockers as they block (CR 508, 509). */
 function combat(lines: Lines, before: View, view: View, was: ReadonlyMap<string, VisibleObject>, now: ReadonlyMap<string, VisibleObject>): void {
   const prior = new Map(before.combat.map((attack) => [attack.attacker, attack]));
