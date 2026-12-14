@@ -498,11 +498,10 @@ fn move_members(
             txn.kernel_set(frame, zone, &super::super::bound_values(task, filter)?)?
                 .0
         }
+        // CR 406.2, 608.2h: one named player's graveyard, read as the
+        // step does (a target's owner or controller from its facts).
         SetExpr::Matching {
-            zone:
-                ZoneExpr::Graveyard {
-                    of: player @ PlayerExpr::Is { .. },
-                },
+            zone: ZoneExpr::Graveyard { of: player },
             filter,
         } => {
             let owner = match txn.measured_player(task, player)? {
