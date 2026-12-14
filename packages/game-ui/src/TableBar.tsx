@@ -243,7 +243,7 @@ export function TableBarPrimary({ keys, cue, tone, children, className, ref, ...
 export function TableBarPrimaryMore({ label, title, tone, className, ...props }: Omit<ComponentPropsWithoutRef<'button'>, 'children'> & {
   label: string; ref?: ButtonRef; tone?: 'warn' | undefined;
 }) {
-  return <button type="button" className={`${styles.go} ${styles.goMore} ${className ?? ''}`} data-tone={tone} aria-label={label} title={title ?? label} {...props}>
+  return <button type="button" className={`${styles.go} ${styles.goMore} ${className ?? ''}`} data-tone={tone} data-flow-tail="" aria-label={label} title={title ?? label} {...props}>
     <TableBarIcon name="down" />
   </button>;
 }
