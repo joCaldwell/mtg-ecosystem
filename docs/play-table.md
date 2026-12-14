@@ -46,7 +46,7 @@ Forge prompts/yields/dev mode, MTGO multiplayer layout.
   the table only when pressed, never by itself; from 80rem it opens in the drawer
   beside the board. Rail holds command zone (commander + tax badge) and library/graveyard/exile
   piles of the shown board (live totals are engine-owned, read-only; a click opens
-  a public pile's viewer). Creatures attacking you show as a front row on your
+  a public pile in the Gallery). Creatures attacking you show as a front row on your
   board; blockers drop on them. Centred reorderable battlefield
   rows split the board evenly whatever they hold (creatures front, others, lands
   back; the Rows setting's Auto puts others and lands side by side in a back row
@@ -77,11 +77,16 @@ format-1 sessions migrate or restart explicitly, never misread).
    sources, Undo locally, Auto to fill, Pay (Space) to commit, Esc to cancel.
    Side effects are labelled before commitment. The board holds still through
    casting, with staged sources dimmed in place and stacks intact. Stops govern
-   priority after payment. Confirm losing floating mana by default. Library
-   decisions (partition, top/bottom order, searches, looked-at picks) open the
-   shared `LibraryView` docked above the bar, also the playtester's look; one
-   Done per scry, and core's follow-up order is answered from the arrangement
-   only on an exact candidate match. A face-down exiled card shows its face,
+   priority after payment. Confirm losing floating mana by default. Scry, in
+   both clients, opens `CenterStage` over the blurred table: the bar keeps its
+   rim, View table or Esc hides the stage with its draft kept, Scry 1 submits
+   from the bar. Other library arrangements open the shared `LibraryView` docked
+   above the bar, also the playtester's look. Core's follow-up order is
+   answered from the arrangement only on an exact candidate match. Pile browsing, searches and picks among five or more off-table
+   cards open the shared `Gallery` on the stage: grown from its pile,
+   eligibility only from core's decision (the playtester's from the recorded
+   action), no opponent library, View table/Esc keeps its draft, search and
+   scroll, and the bar's outline holds still. A face-down exiled card shows its face,
    corner-marked, only to a viewer core lets look. Top bar: Back; steps (clickable stop dots, Combat ▾);
    primary button (Resolve/Pass, ▾ yields/Always pass/Full control, held yield with
    Cancel, or acting seat); auto-pass `↷` chip; Log, Effects, Settings, `⋯`. The

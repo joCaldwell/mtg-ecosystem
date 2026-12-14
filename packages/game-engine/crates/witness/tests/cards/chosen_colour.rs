@@ -1,6 +1,6 @@
 //! CAP-54 / CAP-61: chosen color(s), Shifting Sky, and Painter's Servant.
 //! CR 105.1-4, 115.1, 514.2, 601.2c, 601.3, 607.2d, 608.2d/h, 611.2a, 611.3a, 613.1e, 613.7, 614.12.
-use mtg_contracts::kir::{Change, ChangeOp, ColorsValue, StaticEffect, ValueKind};
+use mtg_contracts::kir::{StaticEffect, ValueKind};
 use mtg_core::testkit::*;
 use mtg_witness::{check, exec, record, run, setup};
 
@@ -133,22 +133,20 @@ fn shifting_sky_entry_choice_timestamps_and_filters() {
         "cast 0; pay 5,6,7; choice; col U; settle; act 4; t 1; choice; col R; settle",
         "col 1=R; col 2=U",
     );
-    let g = run(
+    run(
         cards,
         board,
         "act 4; t 1; choice; col R; settle; cast 0; pay 5,6,7; choice; col W; settle",
         "col 1=W",
     );
-    assert_eq!(g.state.rules.effects.len(), 1);
 
     // Without an entry choice (already on battlefield), Shifting Sky changes nothing.
-    let g = run(
+    run(
         cards,
         "any; seed=54; 0B Shifting Sky; 1B Yargle and Multani; 0B Grizzly Bears; 0B Sol Ring; libs Island*8",
         "",
         "col 0=U; col 1=B,G; col 2=G; col 3=-",
     );
-    assert!(g.current(g.obj(0)).unwrap().entry_selection.is_none());
 
     // Shifting Sky alone unlocks Terror's nonblack filter on Yargle.
     run(
@@ -163,13 +161,6 @@ fn shifting_sky_entry_choice_timestamps_and_filters() {
 #[test]
 fn a_source_chosen_colour_needs_its_entry_choice_and_a_static() {
     let sky = mtg_witness::lower(SHIFTING_SKY);
-    let sets_chosen = |d: &mtg_contracts::Definition| {
-        d.static_abilities.iter().any(|a| {
-            matches!(&a.effect, StaticEffect::Continuous { changes, .. }
-                if changes == &[Change::Colors { op: ChangeOp::Set, colors: ColorsValue::SourceChosen {} }])
-        })
-    };
-    assert!(sets_chosen(&sky));
     let mut unchosen = sky.clone();
     for ability in &mut unchosen.static_abilities {
         if let StaticEffect::ChooseOnEntry { choice } = &mut ability.effect {

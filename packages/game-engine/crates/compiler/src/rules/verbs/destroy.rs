@@ -7,7 +7,6 @@ pub(super) fn lower(
     optional: bool,
     regeneration_forbidden: bool,
 ) -> Result<Instruction, Failure> {
-    uncounted(cx)?;
     // CR 608.2h, 701.19c: the prohibition applies to the entire
     // destruction event, regardless of how its permanents are selected.
     let what = if is_set(what) {
@@ -76,7 +75,9 @@ fn destroy_set(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<SetExpr, Fa
         _ => unreachable!("checked set shape"),
     };
     filter.controller_matches = None;
-    let SetExpr::Matching { zone, mut filter } = lower_board_set(&ordinary, context)? else {
+    let SetExpr::Matching { zone, mut filter } =
+        lower_board_set(&ordinary, context, cx.x.is_none())?
+    else {
         unreachable!("board set lowering always matches the battlefield");
     };
     filter.0.push(Atom::History {

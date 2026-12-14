@@ -119,11 +119,6 @@ impl BatchCompletion {
 }
 
 impl PendingBatch {
-    #[cfg(any(test, feature = "testkit"))]
-    pub fn completion(&self) -> &BatchCompletion {
-        &self.completion
-    }
-
     pub fn damage(&self) -> Option<&DamageGroup> {
         match self.occurrences.as_slice() {
             [ProposedEvent::Damage { group }] => Some(group),

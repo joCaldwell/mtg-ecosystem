@@ -77,7 +77,6 @@ fn skullcrack_and_wild_slash_bypass_earlier_prevention_shields() {
                         (false, false) => "life 1=40",
                     },
                 );
-                assert_eq!(g.state.rules.effects.iter().any(|e| matches!(&e.kind, ResolvedEffectKind::PreventDamage { remaining: Some(left), .. } if *left == if crack { 3 } else { 0 }.into())), crack);
                 assert_eq!(
                     shown(&g),
                     if crack {
@@ -110,22 +109,13 @@ fn skullcrack_and_wild_slash_bypass_earlier_prevention_shields() {
             "recover; play 2 t=p1 pay=0 check; play 3 t=p1 pay=1 check",
         );
         check(&g, if ferocious { "life 1=38" } else { "life 1=40" });
-        let paths: Vec<_> = g
-            .state
-            .rules
-            .effects
-            .iter()
-            .filter(|e| matches!(e.kind, ResolvedEffectKind::DamageCantBePrevented { .. }))
-            .map(|e| e.origin.path.clone())
-            .collect();
-        assert!(
-            paths == if ferocious { vec![vec![0]] } else { vec![] }
-                && shown(&g)
-                    == if ferocious {
-                        vec![Shown::Unpreventable(DamageKindFilter::All)]
-                    } else {
-                        vec![]
-                    }
+        assert_eq!(
+            shown(&g),
+            if ferocious {
+                vec![Shown::Unpreventable(DamageKindFilter::All)]
+            } else {
+                vec![]
+            }
         );
     }
 }

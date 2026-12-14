@@ -11,7 +11,6 @@ pub(super) fn lower(
     who: &ast::PlayerRef,
     optional: bool,
 ) -> Result<Instruction, Failure> {
-    uncounted(cx)?;
     if !matches!(who, ast::PlayerRef::You(_)) {
         return Err(step("transform", "player"));
     }

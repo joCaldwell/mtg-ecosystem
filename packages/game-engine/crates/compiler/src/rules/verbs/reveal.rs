@@ -505,7 +505,6 @@ pub(crate) fn until_put(
 /// stay where they are; the block folds those instructions into the
 /// inspection's body. Any other revealer or revealed set rejects by name.
 pub(super) fn inspect(cx: &mut StepCx<'_>, step: &ast::Effect) -> Result<Instruction, Failure> {
-    uncounted(cx)?;
     let ast::Effect::Reveal(revealed) = step else {
         return Err(reject("unlowered"));
     };

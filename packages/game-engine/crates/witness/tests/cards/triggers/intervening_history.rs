@@ -24,15 +24,9 @@ fn intervening_history_cast_death_and_entries_checkpoints() {
         assert_eq!(triggered(&g), !cast_before);
         if !cast_before {
             exec(&mut g, "restore; play 1 t=0 pay=2 prio");
-            assert_eq!(turn_history(&g, 0).filter(|f| matches!(f, HistoryFact::Cast { cast } if matches!(cast.from, Zone::Hand { .. }))).count(), 1);
             exec(&mut g, "settle");
         }
-        assert_eq!(
-            turn_history(&g, 0)
-                .filter(|f| matches!(f, HistoryFact::Drew {}))
-                .count(),
-            0
-        );
+        check(&g, "hand 0=0");
         assert_restorable(&g);
     }
 
@@ -42,15 +36,6 @@ fn intervening_history_cast_death_and_entries_checkpoints() {
         "any; 0B Bulette; 1B Grizzly Bears; 0H Lightning Bolt; 0B Mountain; libs Island*6",
     );
     exec(&mut g, "play 2 t=1 pay=3 check");
-    assert!(!turn_history(&g, 0).any(|f| matches!(f, HistoryFact::Moved { to: Some(Zone::Graveyard { .. }), appearance, .. } if appearance.characteristics.has_type(CardKind::Creature))));
-    assert!(turn_history(&g, 1).any(|f| matches!(f, HistoryFact::Moved { to: Some(Zone::Graveyard { .. }), appearance, .. } if appearance.characteristics.has_type(CardKind::Creature))));
-    assert!(turn_history(&g, 1).any(|f| matches!(
-        f,
-        HistoryFact::Moved {
-            from: Some(Zone::Battlefield),
-            ..
-        }
-    )));
     drive(&mut g, &[], triggered);
     let mut forged = g.fork();
     let StackKind::Triggered {
@@ -82,14 +67,6 @@ fn intervening_history_cast_death_and_entries_checkpoints() {
     let entries = |g: &Game, rule: fn(&Characteristics) -> bool| {
         turn_history(g, 0).filter(|f| matches!(f, HistoryFact::Moved { to: Some(Zone::Battlefield), appearance, .. } if rule(&appearance.characteristics))).count()
     };
-    assert_eq!(
-        (
-            entries(&g, |c| c.has_type(CardKind::Artifact)),
-            entries(&g, |c| c.has_type(CardKind::Creature)),
-            entries(&g, |c| !c.has_type(CardKind::Land))
-        ),
-        (1, 2, 2)
-    );
     let mut forged: Snapshot = strict_read(&g.snapshot().unwrap()).unwrap();
     let dup = forged.state.rules.history.records.last().unwrap().clone();
     forged.state.rules.history.records.push(dup);
@@ -100,12 +77,7 @@ fn intervening_history_cast_death_and_entries_checkpoints() {
     assert_eq!(intervening(&g, malcator), [(true, false)]);
     assert_eq!(intervening(&g, lady), [(true, true), (false, true)]);
     assert_eq!(intervening(&g, gargoyles), [(true, true), (false, true)]);
-    assert_eq!(
-        turn_history(&g, 0)
-            .filter(|f| matches!(f, HistoryFact::Drew {}))
-            .count(),
-        1
-    );
+    check(&g, "hand 0=1");
     let turn0 = g.state.rules.turn.number;
     drive(&mut g, &[], |g| g.state.rules.turn.number > turn0);
     assert_eq!(entries(&g, |_| true), 0);

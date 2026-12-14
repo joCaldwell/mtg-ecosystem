@@ -28,9 +28,10 @@
 .side, .start, .lead, .trail, .end, .center { display: flex; align-items: center; min-width: 0; }
 .side { align-self: stretch; gap: var(--game-space-4); }
 /* Short of room, the start gives way first, down to its way back, then the
-   lead, clipped at its outer edge. */
+   lead, clipped at its outer edge. The lead fills the rest of its side, its
+   items from the centre, so a host can keep a room there. */
 .start { flex: 0 100 auto; align-self: stretch; min-width: 4.75rem; margin-inline-start: -6px; padding-inline-start: 6px; overflow: hidden; }
-.lead { flex: 0 1 auto; align-self: stretch; margin-inline-start: auto; padding-inline-start: 4px; justify-content: flex-end; gap: 6px; overflow: hidden; }
+.lead { flex: 1 1 auto; align-self: stretch; padding-inline-start: 4px; justify-content: flex-end; gap: 6px; overflow: hidden; }
 .lead > * { justify-content: flex-end; }
 .trail { flex: 1 1 auto; gap: 6px; }
 .end { flex: none; margin-inline-start: auto; justify-content: flex-end; gap: 4px; }
@@ -483,11 +484,16 @@ button.chip:hover, button.chip[aria-expanded="true"] { background: rgb(255 255 2
   .step { padding-inline: 7px; }
   .step .keys { display: none; }
 }
-/* Narrower windows keep the current step, in a fixed room, and the primary button. */
-@media (max-width: 75rem) {
-  .track { width: 6.75rem; }
-  .trayBox { justify-items: center; }
+/* From 1280 px down the track keeps only the current step in a fixed room,
+   sized for "First strike ▾" with some spare, so the steps it frees widen the
+   primary's fixed room; the Steps menus still reach every step. Combat's tray
+   fills the room, its ▾ at the end, so no step moves it. */
+@media (max-width: 80rem) {
+  .track { width: 7.25rem; }
+  .trayBox { justify-self: stretch; justify-items: stretch; }
   .trayRoom { display: none; }
   .step:not([aria-current]) { display: none; }
+  .substeps > .step[aria-current] { flex: 1; justify-content: center; }
+  .substeps > .stepMore { display: inline-flex; }
   .substeps:not(:has([aria-current])) { display: none; }
 }

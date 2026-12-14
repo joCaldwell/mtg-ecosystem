@@ -74,8 +74,10 @@ fn reality_ripple_and_slip_out_the_back_phasing_lifecycle() {
         Some(PhaseReturn::Indirect { attached_to: bears })
     );
     exec(&mut g, "to_main 0; recover");
-    assert_eq!((status(&g, 5), status(&g, 1)), (None, None));
-    check(&g, "attach 1=5; ctr 5:+1=1; ctr 6:+1=0");
+    check(
+        &g,
+        "phased 5=n; phased 1=n; attach 1=5; ctr 5:+1=1; ctr 6:+1=0",
+    );
 }
 
 /// CR 702.26g, 708.5, 800.4a: Clever Concealment phases out Bears with opponent's Pacifism
@@ -90,20 +92,9 @@ fn indirect_aura_restore_and_departed_thief_face_down_phasing() {
     let bears = g.obj(3);
     exec(
         &mut g,
-        "play 0 t=3 pay=1,2 check; pass; cast 4; t 3; mana 5; mana 6; mana 7; mana 8",
+        // Convoke asks nothing once the pool pays (CR 702.51a).
+        "play 0 t=3 pay=1,2 check; pass; cast 4; t 3; mana 5; mana 6; mana 7; mana 8; finish; settle",
     );
-    let d = g.req();
-    g.reply(
-        &d,
-        Answer::Pay {
-            pay: PayAnswer::Finish {
-                undo_on_failure: false,
-            },
-        },
-    );
-    // Convoke asks nothing once the pool pays (CR 702.51a).
-    g.complete_test_mana();
-    exec(&mut g, "settle");
     assert_eq!(
         status(&g, 0),
         Some(PhaseReturn::Indirect { attached_to: bears })
@@ -112,8 +103,7 @@ fn indirect_aura_restore_and_departed_thief_face_down_phasing() {
     assert_eq!(status(&restored, 0), status(&g, 0));
     assert_eq!(restored.state_digest().unwrap(), g.state_digest().unwrap());
     exec(&mut g, "to_main 1; recover");
-    assert_eq!((status(&g, 0), status(&g, 3)), (None, None));
-    check(&g, "attach 0=3");
+    check(&g, "phased 0=n; phased 3=n; attach 0=3");
 
     let mut g = setup(
         &[THELONITE_HERMIT, REALITY_RIPPLE, BLIND_WITH_ANGER],

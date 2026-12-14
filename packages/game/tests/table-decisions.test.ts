@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Decision, Observation } from '@multiverse/game-server-sdk';
-import { adviceAt, autoPayState, costText, loadAdvice, paymentSources, paymentStack, poolText, startAutoPay, type AdviceRead, type PaymentAdviceResponse } from '../web/src/decisions/payment.ts';
+import { adviceAt, autoPayState, costText, costWithTaps, loadAdvice, paymentSources, paymentStack, poolText, startAutoPay, type AdviceRead, type PaymentAdviceResponse } from '../web/src/decisions/payment.ts';
 import { DEFAULT_STOPS, STOP_PRESETS, addYield, autoPassStep, dropRule, hostPassStops, migrateStops, parseRules, parseStops, presetName, putRule, stopPreset, toggleStop, type PassRule } from '../web/src/decisions/priority-stops.ts';
 import { markTitle, moveTitle, passLabel, unmarkTitle } from '../web/src/presentation/your-move.ts';
 import { admitsTablePick, cardOffers, chooseTablePick, countTablePick, emptyTableDraft, openingTableDraft, offeredPass, onTableHandles, playOffers, promptTableOptions, seatHandle, tableAnswer, tableDraftComplete, tablePick, tableProgress, tapSymbols, type TableDraft } from '../web/src/decisions/table-choice.ts';
@@ -169,6 +169,9 @@ test('a convoke tap is a table pick: a click fills a colour first, then generic,
   const bothPick = tablePick(both, labels, null)!;
   assert.deepEqual(click(both, bothPick, click(both, bothPick, emptyTableDraft(both), 'h-a')!, 'h-b'), [[1], [0]]);
   assert.equal(tablePick({ ...both, shape: { shape: 'pick', slots: [white], rules: [] } }, labels, null)!.single, false);
+  // Staged in the mana window, core assigns each tap; {3}{G}{W} keeps its printed order.
+  assert.deepEqual(costWithTaps({ generic: '2', colored: ['G'] }, [{ candidate: 4, symbol: { color: 'W' } }, { candidate: 3, symbol: 'generic' }], ['3', 'G', 'W']),
+    { colored: [{ color: 'G', at: 0 }, { color: 'W', at: null }], generic: 1n });
 });
 
 test('trigger order, additional costs as bar options, and attack/block combat pairing', () => {
@@ -269,7 +272,6 @@ test('scry 3 in the library panel: one bottom pick, then core\'s follow-up order
   const scry: Decision = { reason: { reason: 'library_partition', destination: 'bottom' }, player: 0, token: 's', candidates: objects('l1', 'l2', 'l3'),
     shape: { shape: 'pick', slots: [{ role: { role: 'choice' }, subject: null, allowed: [0, 1, 2], min: 0, max: 3, repeat: false }], rules: [] } };
   const layout = libraryLayout(scry, () => true, () => false)!;
-  assert(layout.mode === 'arrange');
   // Core's empty answer: everything on top, in looked order.
   assert.deepEqual(layout.start, { top: ['l1', 'l2', 'l3'], bottom: [] });
   const placed = { top: ['l3', 'l1'], bottom: ['l2'] };

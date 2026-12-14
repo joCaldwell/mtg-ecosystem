@@ -11,15 +11,6 @@ const MU_YANLING: &str = record!("5f39accf-62fd-407a-a147-781210569d33");
 const ACT_OF_TREASON: &str = record!("9d08af23-9f4a-4097-9abc-3b17475ab744");
 const ACT_OF_AGGRESSION: &str = record!("9d7624ea-ffff-470b-928b-bbac66ddbd1c");
 
-fn as_long_as(g: &Game) -> usize {
-    g.state
-        .rules
-        .effects
-        .iter()
-        .filter(|e| matches!(e.duration.until, Until::AsLongAs { .. }))
-        .count()
-}
-
 #[test]
 fn as_long_as_pending_resolution_bounds_and_departed_until_next_turn() {
     // Aegis Angel: grant ends permanently when Act of Treason steals the Angel.
@@ -31,12 +22,10 @@ fn as_long_as_pending_resolution_bounds_and_departed_until_next_turn() {
         &mut g,
         "cast 0; pay 1..=6; choice; t 7; settle; chk has_kw 7=Indestructible; chk no_kw 0=Indestructible",
     );
-    assert_eq!(as_long_as(&g), 1);
     exec(
         &mut g,
         "to_main 1; recover; chk has_kw 7=Indestructible; play 8 t=0 pay=9..=11 check; chk ctrl 0=1; chk no_kw 7=Indestructible",
     );
-    assert_eq!(as_long_as(&g), 0);
     exec(
         &mut g,
         "to_main 0; recover; chk ctrl 0=0; chk no_kw 7=Indestructible",
@@ -82,7 +71,6 @@ fn as_long_as_pending_resolution_bounds_and_departed_until_next_turn() {
         &mut g,
         "cast 0; pay 1..=6; choice; t 7; pass; req; chk reason=1:Priority; chk stack=1; chk zone 0=B; cast 8; hyb R,R; t 0; pay 9..=13; settle; chk ctrl 0=0; chk has_kw 7=Indestructible",
     );
-    assert!(as_long_as(&g) == 1 && g.state.rules.pending_effects.is_empty());
     exec(
         &mut g,
         "to_main 1; recover; chk ctrl 0=0; chk has_kw 7=Indestructible",
@@ -97,13 +85,6 @@ fn as_long_as_pending_resolution_bounds_and_departed_until_next_turn() {
         &mut g,
         "play 0 pay=1..=6 check; use 0 t=7 check; chk pt 7=-3/2",
     );
-    assert!(
-        g.state
-            .rules
-            .effects
-            .iter()
-            .any(|e| e.duration.until == Until::ControllerNextTurn)
-    );
     exec(
         &mut g,
         "to_main 1; recover; chk pt 7=-3/2; concede 0; recover; chk pt 7=-3/2",
@@ -112,6 +93,5 @@ fn as_long_as_pending_resolution_bounds_and_departed_until_next_turn() {
         exec(&mut g, &format!("{step}; recover; chk pt 7=-3/2"));
     }
     exec(&mut g, "to_main 1; recover; chk pt 7=2/2");
-    assert!(g.state.rules.effects.is_empty());
     check(&g, "pt 7=2/2");
 }

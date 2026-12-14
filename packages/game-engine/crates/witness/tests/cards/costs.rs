@@ -33,7 +33,11 @@ const BLAZE: &str = record!("0596920f-9946-42f4-a03b-24aab67f9f1b");
 const BOROS_RECRUIT: &str = record!("00abb43b-550f-42d2-9049-61ac56ff5d8d");
 const VAULT_SKIRGE: &str = record!("64cf5d59-7bcd-4b0b-a160-c8468d4c0f60");
 const LAY_WASTE: &str = record!("04cc9d99-69a9-499b-91bc-f2f30d217bdd");
+const OTAWARA: &str = record!("e9b6a394-691c-425a-9307-76d8edc7375e");
+const TWINSHOT_SNIPER: &str = record!("b72fd535-0051-4f59-9d99-75895f751006");
 const TOLARIAN_GEYSER: &str = record!("d2240ce8-0bd6-4c4f-a73e-fb0a2af5bfac");
+const RITE_OF_REPLICATION: &str = record!("fb60739e-1dc3-481d-a056-ad72e665c680");
+const AGONIZING_DEMISE: &str = record!("41681a1f-0777-4b96-8c7e-d6a5d1b1c8fc");
 const THINK_TWICE: &str = record!("fa85c5a2-8e83-4624-a35a-a0bbf17ecbb4");
 const BONE_SPLINTERS: &str = record!("0c936582-d4c0-4da8-bc7e-49da5a433939");
 const GREED: &str = record!("1ff62220-be95-4901-b8d8-812b9a1a1b0a");
@@ -70,6 +74,34 @@ fn offered_objects(d: &Decision<Rules>) -> Vec<ObjectId> {
 #[test]
 fn core_cost_mechanics_table() {
     run_cases(&[
+        (
+            "rite of replication unkicked: CR 601.2c both branches read the target",
+            &[RITE_OF_REPLICATION],
+            "empty; 0H Rite of Replication; 0B Island*9; 1B Grizzly Bears",
+            "cast 0; add_cost -; t 10; pay 1..=4; settle",
+            "tok 0=1; zone 10=B",
+        ),
+        (
+            "rite of replication kicked: CR 601.2c both branches read the target",
+            &[RITE_OF_REPLICATION],
+            "empty; 0H Rite of Replication; 0B Island*9; 1B Grizzly Bears",
+            "cast 0; add_cost 0; t 10; pay 1..=9; settle",
+            "tok 0=5; zone 10=B",
+        ),
+        (
+            "agonizing demise unkicked: CR 608.2h the destroyed target's power",
+            &[AGONIZING_DEMISE],
+            "empty; 0H Agonizing Demise; 0B Swamp*4; 0B Mountain*2; 1B Colossal Dreadmaw",
+            "cast 0; add_cost -; t 7; pay 1..=4; settle",
+            "zone 7=G1; life 1=40",
+        ),
+        (
+            "agonizing demise kicked: CR 608.2h the destroyed target's power",
+            &[AGONIZING_DEMISE],
+            "empty; 0H Agonizing Demise; 0B Swamp*4; 0B Mountain*2; 1B Colossal Dreadmaw",
+            "cast 0; add_cost 0; t 7; pay 1..=6; settle",
+            "zone 7=G1; life 1=34",
+        ),
         (
             "disaster radius reveals Dreadmaw to all and deals its mana value",
             &[DISASTER_RADIUS],
@@ -178,53 +210,30 @@ fn core_cost_mechanics_table() {
     check(&g, "life 0=0");
 
     // Tolarian Geyser: kicker adds {W} to locked colored cost and gains 3 life iff kicked.
-    for kicked in [false, true] {
+    for (choice, expected, payment, life) in [
+        ("-", &[Color::U][..], "1,2,3", 40),
+        ("0", &[Color::U, Color::W][..], "1,2,3,4", 43),
+    ] {
         let mut g = setup(
             &[TOLARIAN_GEYSER],
             "0H Tolarian Geyser; 0B Island*3; 0B Plains; 1B Grizzly Bears; libs Island*2",
         );
         exec(
             &mut g,
-            if kicked {
-                "cast 0; add_cost 0; t 5; req; restore"
-            } else {
-                "cast 0; add_cost -; t 5; req; restore"
-            },
+            &format!("cast 0; add_cost {choice}; t 5; req; restore"),
         );
         let colored = &g.state.rules.stack.last().unwrap().total_cost.colored;
-        assert_eq!(
-            colored.as_slice(),
-            if kicked {
-                &[Color::U, Color::W][..]
-            } else {
-                &[Color::U][..]
-            }
-        );
-        exec(
-            &mut g,
-            if kicked {
-                "pay 1,2,3,4; settle"
-            } else {
-                "pay 1,2,3; settle"
-            },
-        );
-        check(
-            &g,
-            if kicked {
-                "zone 5=H1; hand 0=1; life 0=43"
-            } else {
-                "zone 5=H1; hand 0=1; life 0=40"
-            },
-        );
+        assert_eq!(colored.as_slice(), expected);
+        exec(&mut g, &format!("pay {payment}; settle"));
+        check(&g, &format!("zone 5=H1; hand 0=1; life 0={life}"));
     }
 
     // Whispers of the Muse: exact BUYBACK_COST candidate identity, paid/unpaid/reversed departure.
-    for (buyback, can_pay, expected) in [
-        (false, true, "hand 0=1; zone 0=G0"),
-        (true, true, "hand 0=2; zone 0=H0"),
-        (true, false, "hand 0=1; zone 0=H0"),
+    for (choice, lands, pay, expected) in [
+        ("-", 1, "1", "hand 0=1; zone 0=G0"),
+        ("0", 6, "1,2,3,4,5,6", "hand 0=2; zone 0=H0"),
+        ("0", 1, "1", "hand 0=1; zone 0=H0"),
     ] {
-        let lands = if buyback && can_pay { 6 } else { 1 };
         let mut g = setup(
             &[WHISPERS],
             &format!("0H Whispers of the Muse; 0B Island*{lands}; libs Island*2"),
@@ -235,14 +244,7 @@ fn core_cost_mechanics_table() {
             d.candidates.as_slice(),
             [Candidate::AdditionalCost { id, .. }] if id == mtg_contracts::BUYBACK_COST
         ));
-        let pay = if lands == 6 { "1,2,3,4,5,6" } else { "1" };
-        exec(
-            &mut g,
-            &format!(
-                "add_cost {}; pay {pay}; settle",
-                if buyback { "0" } else { "-" }
-            ),
-        );
+        exec(&mut g, &format!("add_cost {choice}; pay {pay}; settle"));
         check(&g, expected);
     }
 }
@@ -317,12 +319,15 @@ fn x_hybrid_and_sacrifice_cost_invariants() {
 /// concession during announcement (with forged announcement-order check).
 #[test]
 fn cycling_flashback_and_concession_during_announcement() {
-    // Lay Waste cycles privately from hand.
+    // Lay Waste cycles privately from hand. Channel discards its source the
+    // same way (CR 113.6j, 602.2a): Otawara costs {1} less per legendary
+    // creature you control and only taps on the battlefield; Twinshot
+    // Sniper's "It" is the discarded card (CR 113.7a).
     let g = run(
-        &[LAY_WASTE],
-        "empty; 0H Lay Waste; 0B Mountain*2; 0L Storm Crow; 1L Island",
-        "use 0 pay=1,2 check",
-        "zone 0=G0; zone 3=H0; hand 0=1",
+        &[LAY_WASTE, OTAWARA, TWINSHOT_SNIPER],
+        "empty; 0H Lay Waste; 0B Mountain*2; 0L Storm Crow; 1L Island; 0H Otawara, Soaring City; 0H Twinshot Sniper; 0B Otawara, Soaring City; 0B Island*3; 0B Mountain*2; 0B Isamaru, Hound of Konda; 1B Grizzly Bears",
+        "use 0 pay=1,2 check; act 5.0; t 14; pay 8..=10; settle; act 6.0; t p1; pay 11,12; settle",
+        "zone 0=G0; zone 3=H0; hand 0=1; zone 5=G0; zone 14=H1; zone 6=G0; life 1=38; can_act 7.0=n; can_mana 7=y",
     );
     let crow = oracle_id(FixtureCatalog::Witness.get(), "Storm Crow");
     assert!(
@@ -345,7 +350,10 @@ fn cycling_flashback_and_concession_during_announcement() {
         (ASH_BARRENS, "Ash Barrens", "1", &[3u32, 5][..]),
         (SHORELINE_RANGER, "Shoreline Ranger", "1,2", &[3][..]),
     ] {
-        for find in [true, false] {
+        for (pick, expected) in [
+            ("pickc 3", "zone 3=H0; hand 0=1"),
+            ("pick -", "zone 3=L0; hand 0=0"),
+        ] {
             let mut g = setup(
                 &[raw],
                 &format!(
@@ -357,26 +365,12 @@ fn cycling_flashback_and_concession_during_announcement() {
             let d = g.expect_decision(0, Reason::SearchLibrary);
             let want: Vec<_> = offered.iter().map(|&id| g.obj(id)).collect();
             assert_eq!(d.objects_offered(), want, "{name}");
-            exec(
-                &mut g,
-                if find {
-                    "pickc 3; settle"
-                } else {
-                    "pick -; settle"
-                },
-            );
+            exec(&mut g, &format!("{pick}; settle"));
             assert_eq!(
                 g.state.rules.match_state.as_ref().unwrap().library_shuffles[0],
                 1
             );
-            check(
-                &g,
-                if find {
-                    "zone 3=H0; hand 0=1"
-                } else {
-                    "zone 3=L0; hand 0=0"
-                },
-            );
+            check(&g, expected);
         }
     }
 
@@ -540,7 +534,7 @@ fn delve_convoke_and_improvise_payments() {
         .iter()
         .map(|p| TapPick {
             candidate: p.candidate,
-            symbol: TapSymbol::Generic,
+            symbol: Some(TapSymbol::Generic),
         })
         .collect();
     g.reply(
@@ -552,7 +546,8 @@ fn delve_convoke_and_improvise_payments() {
     let d = g.req();
     assert!(
         matches!(d.shape, Shape::Pay { cost, step: PayStep::Produce { tap_payers, tapped, equivalent: false, .. }, .. }
-        if cost.generic == 0.into() && cost.colored == [Color::W] && tap_payers.is_empty() && tapped.len() == 3)
+        if cost.generic == 0.into() && cost.colored == [Color::W] && tapped.len() == 3
+        && tap_payers.iter().all(|p| tapped.iter().any(|t| t.candidate == p.candidate)))
     );
     check(&g, "tap 1=n; tap 2=n; tap T0=n; can_mana 4=n; stack=1");
     assert!(g.observe_seat(1).decision.is_none());
@@ -561,6 +556,44 @@ fn delve_convoke_and_improvise_payments() {
         &g,
         "reason=Priority; tap 1=y; tap 2=y; tap T0=y; tap 3=y; stack=2",
     );
+
+    // Emmara can pay either colour. Leave white for the Snarecaster.
+    let mut g = setup(
+        &[
+            record!("54b3ccdc-e5b0-44d9-bc81-a296fc5dc005"),
+            record!("c65ba242-3369-48a9-864f-1b1f85238f67"),
+        ],
+        "0H Rosemane Centaur; 0B Emmara, Soul of the Accord; 0B Leonin Snarecaster; 0B Island*3; libs Island*2",
+    );
+    exec(&mut g, "cast 0; mana 3; mana 4; mana 5; req");
+    let reserve = |g: &mut Game, cards: &[u32]| {
+        let d = g.req();
+        let picks = cards
+            .iter()
+            .map(|&card| TapPick {
+                candidate: d
+                    .index(&Candidate::Object {
+                        object: g.obj(card),
+                    })
+                    .unwrap(),
+                symbol: None,
+            })
+            .collect();
+        g.reply(
+            &d,
+            Answer::Pay {
+                pay: PayAnswer::Tap { picks },
+            },
+        );
+    };
+    reserve(&mut g, &[1]);
+    assert!(
+        matches!(g.req().shape, Shape::Pay {cost, step: PayStep::Produce { tapped, .. }, ..}
+        if cost.colored == [Color::W] && tapped[0].symbol == Some(TapSymbol::Color(Color::G)))
+    );
+    reserve(&mut g, &[1, 2]);
+    exec(&mut g, "finish; settle");
+    check(&g, "zone 0=B; tap 1=y; tap 2=y");
 
     // Convoke: Hour of Reckoning white+generic slots; Elf tapped for Springleaf Drum excluded.
     let mut g = setup(

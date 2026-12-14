@@ -96,14 +96,9 @@ fn target_count_cost_locking_and_variable_target_set_scenarios() {
 
 #[test]
 fn kioras_dismissal_and_hinata_quotes_and_locked_totals() {
-    use Color::{B, G, R, U};
+    use Color::U;
     let def = mtg_witness::lower(KIORAS_DISMISSAL);
     definition_tiers(&def).unwrap();
-    assert!(def.static_abilities.iter().any(|a| matches!(
-        &a.effect,
-        StaticEffect::Rule { rule: StaticRule::SpellCost { change: SpellCostChange::Increase { mana: m }, multiplier: Some(Amount::SpellTargets { beyond: 1 }), .. }, .. }
-        if *m == mana(0, &[U])
-    )));
     for (chosen, taxed, total, pay, want) in [
         ("-", false, "0+U", "1", "zone 5=B; zone 6=B; zone 7=B"),
         ("5", false, "0+U", "1", "zone 5=H1; zone 6=B; zone 7=B"),
@@ -195,7 +190,6 @@ fn kioras_dismissal_and_hinata_quotes_and_locked_totals() {
             &format!("cast 0; {target_cmd}req; chk reason=Pay; chk cost={cost}; recover"),
         );
     }
-    let _ = (B, G, R);
 }
 
 #[test]

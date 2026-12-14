@@ -143,6 +143,9 @@ export interface PlayStackTarget {
   readonly card?: string | null;
   readonly seat?: string | null;
   readonly stack?: string | null;
+  /** The rail pile holding the card (its id), when that pile shows: the
+   * arrow ends on the pile while its viewer is closed. */
+  readonly pile?: string | null;
   /** The host's current legality check. A present target can be illegal. */
   readonly legal?: boolean;
   /** Gone from where it was chosen: struck through, its arrow dashed. */
@@ -186,6 +189,9 @@ export interface PlayPile {
   readonly dragId?: string | null;
   /** The seat the pile belongs to, when it is not the viewer's own. */
   readonly seat?: string;
+  /** Every card in the pile by handle, when the host can offer them as
+   * choices: the pile and its seat's chip count the host's candidates. */
+  readonly ids?: readonly string[];
 }
 
 export interface PlayZone {
@@ -252,6 +258,9 @@ export interface PlaySeat {
   /** Its command zone and similar small zones, by its own ids: they take the
    * viewer's place in the rail while this seat's board is shown. */
   readonly zones?: readonly PlayZone[];
+  /** Its library, graveyard and exile, by its own ids: they take the
+   * viewer's place in the rail while this seat's board is shown. */
+  readonly piles?: readonly PlayPile[];
   /** A key hint for showing this seat's board, such as "1". */
   readonly hint?: string;
   /** How many creatures attack this player now. */
@@ -309,6 +318,8 @@ export interface PlayPlace {
   readonly seat?: string;
   /** The battlefield card the drop landed on (PlayAdapter.cardDrops). */
   readonly card?: string;
+  /** The drop lands in the zone's own order (the Gallery): its cards reorder. */
+  readonly ordered?: boolean;
 }
 
 export interface PlayMenuItem {
@@ -775,12 +786,12 @@ export function bandSeats(model: PlayTableModel, shown: string | undefined, open
   const viewer = model.viewer !== undefined && opponents.some((seat) => seat.id === model.viewer) ? model.viewer : undefined;
   const own = viewer === undefined;
   const cards = model.battlefield.flatMap((row) => row.flatMap((lane) => lane.cards));
-  const player: BandSeat = { seat: playerSeat(model.player, cards), self: own, player: true, shown: shown === undefined,
+  const player: BandSeat = { seat: { ...playerSeat(model.player, cards), piles: model.piles }, self: own, player: true, shown: shown === undefined,
     handle: own ? undefined : model.player.id };
   if (opening) return [player];
   const others = opponents.map((seat): BandSeat => seat.id === viewer
     // The viewer's chip returns to the side's board, so it counts none of its own.
-    ? { seat: { ...withoutBoard(seat), cards: [] }, self: true, player: false, shown: seat.id === shown, handle: seat.id }
+    ? { seat: { ...withoutBoard(seat), cards: [], piles: [] }, self: true, player: false, shown: seat.id === shown, handle: seat.id }
     : { seat, self: false, player: false, shown: seat.id === shown, handle: seat.id });
   const all = own ? [player, ...others] : [...others, player], order = model.seatOrder;
   if (!order) return all;
@@ -798,6 +809,13 @@ export function candidateCount(cards: readonly PlayCard[], adapter: Pick<PlayAda
     const candidate = offer(id);
     return n + (candidate && !candidate.quiet ? Math.max(1, candidate.count ?? 1) : 0);
   }, 0), 0);
+}
+
+/** How many choices the host offers among these piles' cards, quiet ones aside. */
+export function pileCandidates(piles: readonly PlayPile[] | undefined, adapter: Pick<PlayAdapter, 'candidate'>): number {
+  const offer = adapter.candidate?.bind(adapter);
+  if (!offer || !piles) return 0;
+  return piles.reduce((sum, pile) => sum + (pile.ids ?? []).filter((id) => { const c = offer(id); return c && !c.quiet; }).length, 0);
 }
 
 /** A lane's cards as the fit counts them. */

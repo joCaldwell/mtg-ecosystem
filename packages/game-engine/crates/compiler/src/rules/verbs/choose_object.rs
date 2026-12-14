@@ -17,7 +17,6 @@ fn reject(detail: &str) -> Failure {
 }
 
 pub(super) fn lower(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failure> {
-    uncounted(cx)?;
     let ast::Effect::ChooseObject(choice) = s else {
         return Err(reject("unlowered"));
     };

@@ -214,9 +214,10 @@ pub fn state_digest(state: &State) -> Result<String, String> {
     Ok(sink.finalize_hex())
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "testkit"))]
 mod tests {
     use super::*;
+    use crate::testkit::FixtureCatalog;
 
     fn check(g: &Game) {
         let exp = canonical(&g.state).unwrap();
@@ -227,22 +228,13 @@ mod tests {
 
     #[test]
     fn canonical_state_digest_matches_profiles_escaping_and_history_chain() {
-        let ir =
-            Catalog::read(include_str!("../../../../tests/fixtures/expected-ir.json")).unwrap();
         check(&Game::new(
-            Prepared::admit(ir, ScenarioConfig::combat_interactions()).unwrap(),
+            FixtureCatalog::Base.admit(ScenarioConfig::combat_interactions()),
         ));
-        let act = Catalog::read(include_str!(
-            "../../../../tests/fixtures/expected-action-ir.json"
-        ))
-        .unwrap();
         check(&Game::new(
-            Prepared::admit(act, ScenarioConfig::commander_damage()).unwrap(),
+            FixtureCatalog::Action.admit(ScenarioConfig::commander_damage()),
         ));
-        let mcat = Catalog::read(include_str!(
-            "../../../../tests/fixtures/expected-match-ir.json"
-        ))
-        .unwrap();
+        let mcat = FixtureCatalog::Match.get().clone();
         let cfg =
             MatchConfig::for_profile("commander-foundations-v1", [0; 32], PlayerId(0)).unwrap();
         let mut g = Game::new(Prepared::admit_pod(mcat, cfg).unwrap());
