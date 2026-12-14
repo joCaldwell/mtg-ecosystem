@@ -354,8 +354,10 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
   // A land played this turn: the active player's land count went up.
   const landDrop = (o: VisibleObject) => o.zone.zone === 'battlefield' && isType(o, 'land') && o.controller === view.active
     && view.turn.number === before.turn.number && view.turn.lands_played > before.turn.lands_played;
-  /** Land plays the turn's count still has to name. */
-  let plays = view.turn.number === before.turn.number ? view.turn.lands_played - before.turn.lands_played : 0;
+  /** Land plays the turn's count leaves for other zones (CR 305.2a): any land
+   * that left hand, or arrived from nowhere this viewer saw, may be the play. */
+  let elsewhere = (view.turn.number === before.turn.number ? view.turn.lands_played - before.turn.lands_played : 0)
+    - moves.filter(({ from, to, source }) => to?.zone.zone !== 'stack' && (source === 'hand' ? isType(from!, 'land') : !from && !!to && landDrop(to))).length;
   const destination = new Map<VisibleObject, ZoneName>();
   /** A card that stopped showing in a hidden zone (another player's hand)
    * with nothing seen arriving: it may not have moved at all. */
@@ -464,7 +466,7 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
         if (source === 'stack') lines.add(to.controller, ['Resolved ', { object: to }]);
         else if (to.token && !from) tokens.push(to);
         // CR 305.1: a land played from hand, or from another zone a permission names (CR 305.2a).
-        else if (source && plays > 0 && landDrop(to) && plays--) {
+        else if (source && landDrop(to) && (source === 'hand' || elsewhere-- > 0)) {
           lines.add(to.controller, ['Played ', { object: to }, ...(source !== 'hand' && words ? [words] : [])], { counts: { lands: 1 }, played: to }, lines.now);
         }
         else lines.add(to.controller, ['Put ', { object: to }, ` onto the battlefield${words}`, ...why]);
@@ -509,11 +511,12 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
   counted(lines, was, now, events);
   chosen(lines, view, was, events);
   lines.at = undefined;
-  // CR 702.26a: a permanent phasing out or in stays where it is; only its status changes.
+  // CR 702.26a: a permanent phasing out or in stays where it is; only its status
+  // changes, most often in the untap step (CR 502.1), so under the new turn.
   for (const [handle, object] of now) {
     const prior = was.get(handle);
     if (prior?.zone.zone === 'battlefield' && object.zone.zone === 'battlefield' && !prior.phased_out !== !object.phased_out)
-      lines.add(object.controller, [{ object }, object.phased_out ? ' phased out' : ' phased in']);
+      lines.add(object.controller, [{ object }, object.phased_out ? ' phased out' : ' phased in'], {}, lines.now);
   }
   revealed(lines, before, view, events);
   combat(lines, before, view, was, now, events);

@@ -136,6 +136,8 @@ test('a land played from the graveyard reads as a land play from there', () => {
   const log = read(view({ objects: [card('g1', 'land', yard())] }), view({ lands: 1, objects: [card('b1', 'land', field)] }));
   assert.deepEqual(lines(log), ['You: Played [Plain Land] from the graveyard']);
   assert.equal(liveLogPanel(log, log.view!, metadata).turns[0]!.counts.lands, 1);
+  const both = read(view({ objects: [card('g2', 'land', yard()), card('h2', 'land', hand())] }), view({ lands: 1, objects: [card('b2', 'land', field), card('b3', 'land', field)] }));
+  assert.deepEqual(lines(both).sort(), ['You: Played [Plain Land]', 'You: Put [Plain Land] onto the battlefield from the graveyard']);
 });
 test('a permanent phasing out reads as such', () => {
   const log = read(view({ objects: [card('b1', 'bear', field, 1)] }), view({ objects: [card('b1', 'bear', field, 1, { phased_out: true })] }));
