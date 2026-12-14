@@ -65,6 +65,7 @@ export function liveEffect(effect: VisibleEffect, names: EffectNames): PlayEffec
     id: effect.handle,
     text: said.text,
     source,
+    by: byOther(effect.origin.controller, names),
     affects: said.affects ?? null,
     ends: ends.ends,
     endsLabel: ends.label,
@@ -77,6 +78,9 @@ export function liveEffect(effect: VisibleEffect, names: EffectNames): PlayEffec
   };
 }
 
+/** Another seat's effect names its controller: its oracle "you" is theirs. */
+export const byOther = (controller: number, names: EffectNames) => controller === names.viewer ? null : names.player(controller);
+
 /** CR 603.7, 603.7d-e: a delayed trigger waits for its event; it applies
  * nothing until then. Its text is the creating line, else its event as core
  * states it; never a guessed firing time. */
@@ -87,6 +91,7 @@ function delayedTrigger(effect: Delayed, names: EffectNames): PlayEffect {
     id: effect.handle,
     text: effect.text ?? delayedEvent(effect, names),
     source,
+    by: byOther(effect.controller, names),
     affects: null,
     ends: 'until',
     endsLabel: label,

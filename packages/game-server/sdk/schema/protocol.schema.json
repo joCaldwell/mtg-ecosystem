@@ -9543,6 +9543,38 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 118.3, 601.2h, 602.2b: remove counters from one permanent you\ncontrol, chosen as the cost is paid. No kind: one counter of any\nkind on it, which the payer chooses.",
+            "properties": {
+              "amount": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "counter": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/CounterKind"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "filter": {
+                "$ref": "#/definitions/Pred"
+              },
+              "term": {
+                "const": "remove_chosen_counters",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "filter",
+              "amount"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 606.4: add or remove the printed loyalty from the source.",
             "properties": {
               "change": {
@@ -9698,6 +9730,38 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 118.3, 601.2h, 602.2b: remove counters from one permanent you\ncontrol, chosen as the cost is paid. No kind: one counter of any\nkind on it, which the payer chooses.",
+            "properties": {
+              "amount": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "counter": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/CounterKind"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "filter": {
+                "$ref": "#/definitions/Pred"
+              },
+              "term": {
+                "const": "remove_chosen_counters",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "filter",
+              "amount"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 606.4: add or remove the printed loyalty from the source.",
             "properties": {
               "change": {
@@ -9847,6 +9911,38 @@
               "term",
               "subject",
               "counter",
+              "amount"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 118.3, 601.2h, 602.2b: remove counters from one permanent you\ncontrol, chosen as the cost is paid. No kind: one counter of any\nkind on it, which the payer chooses.",
+            "properties": {
+              "amount": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "counter": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/CounterKind"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "filter": {
+                "$ref": "#/definitions/Pred"
+              },
+              "term": {
+                "const": "remove_chosen_counters",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "filter",
               "amount"
             ],
             "type": "object"
@@ -14913,6 +15009,55 @@
         ],
         "type": "object"
       },
+      "PermissionCost": {
+        "additionalProperties": false,
+        "description": "CR 118.9, 601.2f-h: what a cast from its owner's graveyard under a play\npermission pays. An `alternative` replaces the mana cost; without one,\n`terms` are paid in addition to it. CR 702.34a: `exile_on_leave` exiles\nthe spell whenever it would leave the stack.",
+        "properties": {
+          "alternative": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/PermissionMana"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "exile_on_leave": {
+            "type": "boolean"
+          },
+          "terms": {
+            "items": {
+              "$ref": "#/definitions/CostTerm"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "PermissionMana": {
+        "description": "CR 118.9: the mana a permission's alternative cost pays instead of the\ncard's mana cost.",
+        "oneOf": [
+          {
+            "const": "own_mana_cost",
+            "description": "\"equal to that card's mana cost\": the cast face's own mana cost.",
+            "type": "string"
+          },
+          {
+            "additionalProperties": false,
+            "description": "A stated cost; {0} when the alternative names only other terms.",
+            "properties": {
+              "cost": {
+                "$ref": "#/definitions/ManaCost"
+              }
+            },
+            "required": [
+              "cost"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "PlayAction": {
         "description": "CR 305.1, 601.2, 611.2: what a permission to play an exiled card allows.",
         "oneOf": [
@@ -17456,6 +17601,17 @@
               },
               "affects": {
                 "$ref": "#/definitions/Scope"
+              },
+              "cost": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/PermissionCost"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "CR 118.9, 601.2f-h: what a graveyard cast under it pays."
               },
               "rule": {
                 "const": "play_permission",
@@ -29024,6 +29180,38 @@
               "place_counters"
             ],
             "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 118.3, 601.2h: no kind means one counter of any kind present.",
+            "properties": {
+              "remove_counters": {
+                "additionalProperties": false,
+                "properties": {
+                  "amount": {
+                    "$ref": "#/definitions/ExactQuantity"
+                  },
+                  "counter": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/definitions/CounterKind"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "amount"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "remove_counters"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -29242,6 +29430,38 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 118.3, 601.2h, 602.2b: remove counters from one permanent you\ncontrol, chosen as the cost is paid. No kind: one counter of any\nkind on it, which the payer chooses.",
+            "properties": {
+              "amount": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "counter": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/CounterKind"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "filter": {
+                "$ref": "#/definitions/Pred"
+              },
+              "term": {
+                "const": "remove_chosen_counters",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "filter",
+              "amount"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 606.4: add or remove the printed loyalty from the source.",
             "properties": {
               "change": {
@@ -29397,6 +29617,38 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 118.3, 601.2h, 602.2b: remove counters from one permanent you\ncontrol, chosen as the cost is paid. No kind: one counter of any\nkind on it, which the payer chooses.",
+            "properties": {
+              "amount": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "counter": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/CounterKind"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "filter": {
+                "$ref": "#/definitions/Pred"
+              },
+              "term": {
+                "const": "remove_chosen_counters",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "filter",
+              "amount"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 606.4: add or remove the printed loyalty from the source.",
             "properties": {
               "change": {
@@ -29546,6 +29798,38 @@
               "term",
               "subject",
               "counter",
+              "amount"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 118.3, 601.2h, 602.2b: remove counters from one permanent you\ncontrol, chosen as the cost is paid. No kind: one counter of any\nkind on it, which the payer chooses.",
+            "properties": {
+              "amount": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "counter": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/CounterKind"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "filter": {
+                "$ref": "#/definitions/Pred"
+              },
+              "term": {
+                "const": "remove_chosen_counters",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "filter",
               "amount"
             ],
             "type": "object"
@@ -35803,6 +36087,55 @@
         ],
         "type": "object"
       },
+      "PermissionCost": {
+        "additionalProperties": false,
+        "description": "CR 118.9, 601.2f-h: what a cast from its owner's graveyard under a play\npermission pays. An `alternative` replaces the mana cost; without one,\n`terms` are paid in addition to it. CR 702.34a: `exile_on_leave` exiles\nthe spell whenever it would leave the stack.",
+        "properties": {
+          "alternative": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/PermissionMana"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "exile_on_leave": {
+            "type": "boolean"
+          },
+          "terms": {
+            "items": {
+              "$ref": "#/definitions/CostTerm"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "PermissionMana": {
+        "description": "CR 118.9: the mana a permission's alternative cost pays instead of the\ncard's mana cost.",
+        "oneOf": [
+          {
+            "const": "own_mana_cost",
+            "description": "\"equal to that card's mana cost\": the cast face's own mana cost.",
+            "type": "string"
+          },
+          {
+            "additionalProperties": false,
+            "description": "A stated cost; {0} when the alternative names only other terms.",
+            "properties": {
+              "cost": {
+                "$ref": "#/definitions/ManaCost"
+              }
+            },
+            "required": [
+              "cost"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "PermittedView": {
         "additionalProperties": false,
         "properties": {
@@ -37693,7 +38026,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 608.2d: name a value of `kind` (CR 205.3m creature type, CR 205.2a\ncard type) or choose one of an instruction's options while applying\nit.",
+            "description": "CR 608.2d: name a value of `kind` (CR 205.3m creature type, CR 205.2a\ncard type) or choose one of an instruction's options while applying\nit. CR 601.2h also lets a payer choose which kind of counter to remove.",
             "properties": {
               "kind": {
                 "$ref": "#/definitions/ValueKind"
@@ -40090,6 +40423,17 @@
               },
               "affects": {
                 "$ref": "#/definitions/Scope"
+              },
+              "cost": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/PermissionCost"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "CR 118.9, 601.2f-h: what a graveyard cast under it pays."
               },
               "rule": {
                 "const": "play_permission",
@@ -49937,6 +50281,38 @@
               "place_counters"
             ],
             "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 118.3, 601.2h: no kind means one counter of any kind present.",
+            "properties": {
+              "remove_counters": {
+                "additionalProperties": false,
+                "properties": {
+                  "amount": {
+                    "$ref": "#/definitions/ExactQuantity"
+                  },
+                  "counter": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/definitions/CounterKind"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "amount"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "remove_counters"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -50155,6 +50531,38 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 118.3, 601.2h, 602.2b: remove counters from one permanent you\ncontrol, chosen as the cost is paid. No kind: one counter of any\nkind on it, which the payer chooses.",
+            "properties": {
+              "amount": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "counter": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/CounterKind"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "filter": {
+                "$ref": "#/definitions/Pred"
+              },
+              "term": {
+                "const": "remove_chosen_counters",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "filter",
+              "amount"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 606.4: add or remove the printed loyalty from the source.",
             "properties": {
               "change": {
@@ -50310,6 +50718,38 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 118.3, 601.2h, 602.2b: remove counters from one permanent you\ncontrol, chosen as the cost is paid. No kind: one counter of any\nkind on it, which the payer chooses.",
+            "properties": {
+              "amount": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "counter": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/CounterKind"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "filter": {
+                "$ref": "#/definitions/Pred"
+              },
+              "term": {
+                "const": "remove_chosen_counters",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "filter",
+              "amount"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 606.4: add or remove the printed loyalty from the source.",
             "properties": {
               "change": {
@@ -50459,6 +50899,38 @@
               "term",
               "subject",
               "counter",
+              "amount"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 118.3, 601.2h, 602.2b: remove counters from one permanent you\ncontrol, chosen as the cost is paid. No kind: one counter of any\nkind on it, which the payer chooses.",
+            "properties": {
+              "amount": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "counter": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/CounterKind"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "filter": {
+                "$ref": "#/definitions/Pred"
+              },
+              "term": {
+                "const": "remove_chosen_counters",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "filter",
               "amount"
             ],
             "type": "object"
@@ -56716,6 +57188,55 @@
         ],
         "type": "object"
       },
+      "PermissionCost": {
+        "additionalProperties": false,
+        "description": "CR 118.9, 601.2f-h: what a cast from its owner's graveyard under a play\npermission pays. An `alternative` replaces the mana cost; without one,\n`terms` are paid in addition to it. CR 702.34a: `exile_on_leave` exiles\nthe spell whenever it would leave the stack.",
+        "properties": {
+          "alternative": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/PermissionMana"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "exile_on_leave": {
+            "type": "boolean"
+          },
+          "terms": {
+            "items": {
+              "$ref": "#/definitions/CostTerm"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "PermissionMana": {
+        "description": "CR 118.9: the mana a permission's alternative cost pays instead of the\ncard's mana cost.",
+        "oneOf": [
+          {
+            "const": "own_mana_cost",
+            "description": "\"equal to that card's mana cost\": the cast face's own mana cost.",
+            "type": "string"
+          },
+          {
+            "additionalProperties": false,
+            "description": "A stated cost; {0} when the alternative names only other terms.",
+            "properties": {
+              "cost": {
+                "$ref": "#/definitions/ManaCost"
+              }
+            },
+            "required": [
+              "cost"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "PermittedView": {
         "additionalProperties": false,
         "properties": {
@@ -58701,7 +59222,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 608.2d: name a value of `kind` (CR 205.3m creature type, CR 205.2a\ncard type) or choose one of an instruction's options while applying\nit.",
+            "description": "CR 608.2d: name a value of `kind` (CR 205.3m creature type, CR 205.2a\ncard type) or choose one of an instruction's options while applying\nit. CR 601.2h also lets a payer choose which kind of counter to remove.",
             "properties": {
               "kind": {
                 "$ref": "#/definitions/ValueKind"
@@ -61064,6 +61585,17 @@
               },
               "affects": {
                 "$ref": "#/definitions/Scope"
+              },
+              "cost": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/PermissionCost"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "CR 118.9, 601.2f-h: what a graveyard cast under it pays."
               },
               "rule": {
                 "const": "play_permission",

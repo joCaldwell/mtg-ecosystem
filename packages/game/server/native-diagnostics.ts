@@ -5,6 +5,7 @@ type Event = Extract<GameDiagnosticEvent, { source: "adapter" }>;
 export type NativeDiagnosticCause = Event["cause"];
 export type NativeFileDetail = Pick<Event, "file_scope" | "file_step" | "file_check" | "file_links">;
 export type NativeTimingDetail = Pick<Event, "timing_attempt" | "timing_phase" | "timing_request_ms" | "timing_headers_ms" | "timing_resume_ms" | "timing_file_ms" | "timing_decode_ms" | "timing_compare_ms" | "timing_elapsed_ms">;
+export type NativeExitDetail = Pick<Event, "exit_code" | "exit_signal" | "stderr_tail">;
 export const timingMarks = ["timing_request_ms", "timing_headers_ms", "timing_resume_ms", "timing_file_ms", "timing_decode_ms", "timing_compare_ms", "timing_elapsed_ms"] as const;
 const phases = ["fetch", "resume", "identity", "status_file", "status_decode", "compare", "retry_wait"];
 /** A failed clock removes timing evidence, never operation results. */
@@ -22,6 +23,24 @@ export function safeTiming(detail: NativeTimingDetail): NativeTimingDetail {
   }
   return safe;
 }
+/** A child stderr line survives only when nothing credential-shaped can be in
+ * it: printable ASCII, no URL, header, query/assignment or secret word, and
+ * token-shaped runs (16+ with a digit, or 24+) replaced. Otherwise undefined. */
+function safeStderrLine(line: string): string | undefined {
+  const text = line.trim();
+  if (!text || text.length > 240 || !/^[\x20-\x7e]+$/.test(text)) return undefined;
+  if (/:\/\/|=|authorization|bearer|cookie|password|secret|capability|api.?key/i.test(text)) return undefined;
+  return text.replace(/[A-Za-z0-9+_.-]{16,}/g, run => /\d/.test(run) || run.length >= 24 ? "[redacted]" : run);
+}
+function safeExit(detail: NativeExitDetail): NativeExitDetail {
+  const safe: NativeExitDetail = {};
+  const { exit_code, exit_signal, stderr_tail } = detail;
+  if (Number.isInteger(exit_code) && exit_code! >= 0 && exit_code! <= 255) safe.exit_code = exit_code;
+  if (typeof exit_signal === "string" && /^SIG[A-Z0-9]{1,10}$/.test(exit_signal)) safe.exit_signal = exit_signal;
+  const lines = Array.isArray(stderr_tail) ? stderr_tail.filter(line => typeof line === "string" && line.trim()).slice(-3).flatMap(line => safeStderrLine(line) ?? []) : [];
+  if (lines.length) safe.stderr_tail = lines;
+  return safe;
+}
 /** Only locally chosen codes cross this boundary. Never inspect an error's
  * message/name/body/stack (including accessors on an arbitrary thrown value). */
 export function nativeFailureCause(error: unknown, signal: AbortSignal, fallback: NativeDiagnosticCause): NativeDiagnosticCause {
@@ -34,7 +53,7 @@ export function nativeFailureCause(error: unknown, signal: AbortSignal, fallback
   return fallback;
 }
 export function nativeDiagnostics(sink?: GameDiagnosticSink) {
-  return (game_id: string, stage: Event["stage"], cause: NativeDiagnosticCause, attempt?: Event["attempt"], detail?: NativeFileDetail, timing?: NativeTimingDetail) => {
+  return (game_id: string, stage: Event["stage"], cause: NativeDiagnosticCause, attempt?: Event["attempt"], detail?: NativeFileDetail, timing?: NativeTimingDetail, exit?: NativeExitDetail) => {
     if (!/^[a-f0-9]{32}$/.test(game_id)) return;
     try {
       // Reconstruct detail rather than spreading a caller's object into a sink.
@@ -47,7 +66,8 @@ export function nativeDiagnostics(sink?: GameDiagnosticSink) {
         if (file_links !== undefined && ["zero", "one", "multiple", "invalid"].includes(file_links)) safe.file_links = file_links;
       }
       const marks = stage === "status" && timing ? safeTiming(timing) : {};
-      void Promise.resolve(sink?.({ source: "adapter", game_id, stage, cause, ...(attempt === undefined ? {} : { attempt }), ...safe, ...marks })).catch(() => {});
+      const ended = stage === "child" && exit ? safeExit(exit) : {};
+      void Promise.resolve(sink?.({ source: "adapter", game_id, stage, cause, ...(attempt === undefined ? {} : { attempt }), ...safe, ...marks, ...ended })).catch(() => {});
     }
     catch { /* diagnostic failures never participate in lifecycle control */ }
   };

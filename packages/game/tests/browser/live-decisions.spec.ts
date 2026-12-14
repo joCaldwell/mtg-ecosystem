@@ -85,6 +85,8 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
     candidates: request.candidates.map((c, i) => ({
       text: c.candidate === 'creature_type' ? c.kind : c.candidate === 'action' ? c.action.action : `Card ${i + 1}`,
       verb: mode === 'search' ? 'Find' : mode === 'discard' ? 'Discard' : 'Choose',
+      // As core does: the six searched cards are one oracle card and face.
+      ...(mode === 'search' ? { group: { first: 0, count: request.candidates.length } } : {}),
     })),
   };
   read.state.observation.decision = request;
@@ -592,16 +594,16 @@ test('Esc takes back one pick without sending, and a refused answer keeps the pi
   expect(proof.commands).toEqual([{ answer: 'pick', picks: [[1, 2]] }]);
 });
 
-test('a library search submits the card chosen in the library panel', async ({ page }) => {
+test('a library search submits cards chosen in the library panel, identical ones as one tile', async ({ page }) => {
   const proof = await host(page, 'search');
   const bar = page.getByRole('region', { name: 'Library', exact: true });
   await expect(bar.getByText('Find up to 2 cards', { exact: true })).toBeVisible();
-  const cards = page.getByRole('group', { name: 'Library, 6 shown', exact: true }).getByRole('button', { name: /^Choosable: Find/ });
-  await expect(cards).toHaveCount(6);
+  const copies = page.getByRole('group', { name: 'Library, 6 shown', exact: true }).getByRole('button', { name: /^Choosable: Find, 6 × / });
   await expect(bar.getByRole('button', { name: 'Find nothing', exact: true })).toBeEnabled();
-  await cards.nth(1).click();
+  await copies.click();
+  await copies.click();
   await bar.getByRole('button', { name: 'Find', exact: true }).click();
-  await expect.poll(() => proof.commands).toEqual([{ answer: 'pick', picks: [[1]] }]);
+  await expect.poll(() => proof.commands).toEqual([{ answer: 'pick', picks: [[0, 5]] }]);
 });
 
 test('a combination of colours splits on its source from nothing: letters add, Shift+letter takes back, Enter confirms once none is left', async ({ page }) => {

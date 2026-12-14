@@ -291,6 +291,12 @@ pub enum CostChoiceAction {
         counter: mtg_contracts::kir::CounterKind,
         amount: Quantity,
     },
+    /// CR 118.3, 601.2h: no kind means one counter of any kind present.
+    RemoveCounters {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        counter: Option<mtg_contracts::kir::CounterKind>,
+        amount: Quantity,
+    },
 }
 
 impl From<mtg_contracts::ChosenCostAction> for CostChoiceAction {
@@ -432,7 +438,7 @@ pub enum Reason<S: Space> {
     ResolveEntityChoice,
     /// CR 608.2d: name a value of `kind` (CR 205.3m creature type, CR 205.2a
     /// card type) or choose one of an instruction's options while applying
-    /// it.
+    /// it. CR 601.2h also lets a payer choose which kind of counter to remove.
     ChooseValue {
         kind: mtg_contracts::kir::ValueKind,
     },
