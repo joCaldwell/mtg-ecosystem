@@ -77,12 +77,12 @@ format-1 sessions migrate or restart explicitly, never misread).
    sources, Undo locally, Auto to fill, Pay (Space) to commit, Esc to cancel.
    Side effects are labelled before commitment. The board holds still through
    casting, with staged sources dimmed in place and stacks intact. Stops govern
-   priority after payment. Confirm losing floating mana by default. Scry, in
-   both clients, opens `CenterStage` over the blurred table: the bar keeps its
-   rim, View table or Esc hides the stage with its draft kept, Scry 1 submits
-   from the bar. Other library arrangements open the shared `LibraryView` docked
-   above the bar, also the playtester's look. Core's follow-up order is
-   answered from the arrangement only on an exact candidate match. Pile browsing, searches and picks among five or more off-table
+   priority after payment. Confirm losing floating mana by default. Scry, surveil,
+   library orders, Brainstorm's put-back and inspected sets under 5 cards, in
+   both clients (playtester Look, Scry, Surveil), open `CenterStage` over the
+   blurred table: View table or Esc hides the stage with its draft kept, one
+   card submits from the bar, more than 3 rows pick from a menu. Core's
+   follow-up order is answered from the arrangement only on an exact candidate match. Pile browsing, searches and picks among five or more off-table
    cards open the shared `Gallery` on the stage: grown from its pile,
    eligibility only from core's decision (the playtester's from the recorded
    action), no opponent library, View table/Esc keeps its draft, search and

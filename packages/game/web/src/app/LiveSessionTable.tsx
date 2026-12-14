@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import type { PlayCard } from '@multiverse/game-ui';
 import type { TrailStep } from '../session/read-state.ts';
 import type { ReadSession, ReadSnapshot } from '../session/controller.ts';
-import { livePlayModel, printedCards, printedSources, textOnlyImages, type CardImages } from '../presentation/live-play.ts';
+import { faceOf, livePlayModel, printedCards, printedSources, textOnlyImages, type CardImages } from '../presentation/live-play.ts';
 import { SessionStatus } from '../features/table/SessionStatus.tsx';
 import { galleryDisplay, GameSurface, TableActionNote, TableMinWidth } from '@multiverse/game-ui';
 import { LivePlayTable } from '../features/live/LivePlayTable.tsx';
@@ -15,7 +15,7 @@ import { CommandStatus, commandMessage } from '../features/opening/CommandStatus
 import { loadRules, loadStops, saveRules, saveStops, type PassRules } from '../session/effects/priority-stops.ts';
 import { loadManaWarning, saveManaWarning, loadCardMarks, loadEffectMarks, loadEffectsPanel, loadMoveSound, loadRows, loadTextCards, saveCardMarks, saveEffectMarks, saveEffectsPanel, saveMoveSound, saveRows, saveTextCards, loadResolutionSpeed, saveResolutionSpeed, loadGallery, saveGallery } from '../session/effects/table-display.ts';
 import { observeCoins, type CoinFeed } from '../presentation/coin-feed.ts';
-import { liveLogPanel, observeLog, oracleCard, type LiveLog } from '../presentation/live-log.ts';
+import { liveLogPanel, observeLog, oracleCard, ZONE_NAMES, type LiveLog } from '../presentation/live-log.ts';
 import { dismissReveal, observeReveals, type RevealFeed } from '../presentation/reveal-feed.ts';
 
 /** Connection states worth a line on a table that is already showing. */
@@ -80,7 +80,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   // The log reads every committed view since this page opened the table.
   const [log, setLog] = useState<LiveLog | null>(null);
   useEffect(() => { if (coinScope) setLog((was) => observeLog(was, coinScope, snapshot.trail)); }, [snapshot.trail, coinScope]);
-  // Reveals read the same views; the table shows the oldest for a beat.
+  // Reveals read the same steps' events; the table shows the oldest for a beat.
   const [revealFeed, setRevealFeed] = useState<RevealFeed | null>(null);
   useEffect(() => { if (coinScope) setRevealFeed((was) => observeReveals(was, coinScope, snapshot.trail)); }, [snapshot.trail, coinScope]);
   const view = observation?.view;
@@ -148,7 +148,8 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   const reveal = useMemo(() => {
     if (!shownReveal) return undefined;
     const prints = printedCards(snapshot.metadata, tokens);
-    return { ...shownReveal, cards: shownReveal.cards.map((oracle) => oracleCard(prints, images, oracle)) };
+    const { id, player, from, cards, source } = shownReveal;
+    return { id, player, zone: ZONE_NAMES[from], source: source && faceOf(source, prints, images).name, cards: cards.map((oracle) => oracleCard(prints, images, oracle)) };
   },
     [shownReveal, snapshot.metadata, tokens, images]);
   const coinSources = useMemo(() => coin ? printedSources(snapshot.metadata, images, 'battlefield') : undefined,

@@ -9,23 +9,9 @@ const COMPY_SWARM: &str = record!("f5bd96dd-0d1f-4923-a014-6c8dcb3b2266");
 const THRABEN_GARGOYLE: &str = record!("9b5cf592-8385-4115-b27a-98f42bdf6329");
 const CLOUDSHIFT: &str = record!("6879f5ce-7a1b-4606-bad1-885779b0d456");
 
-fn tokens(g: &Game) -> Vec<ObjectId> {
-    let mut ids: Vec<_> = g
-        .state
-        .rules
-        .tokens
-        .keys()
-        .filter_map(|c| g.state.rules.objects.get(c))
-        .filter(|o| o.zone == Zone::Battlefield)
-        .map(|o| o.id)
-        .collect();
-    ids.sort();
-    ids
-}
-
 fn verify_copy(g: &Game, expected_name: &str, expected_orig: ObjectId, tapped: bool) -> ObjectId {
-    let [tok] = tokens(g)[..] else {
-        panic!("{:?}", tokens(g))
+    let [tok] = g.tokens(0, None)[..] else {
+        panic!("{:?}", g.tokens(0, None))
     };
     let tokens::TokenTemplate::TokenCopy { original, .. } = g.state.rules.tokens[&tok.card].spec
     else {
@@ -160,17 +146,17 @@ fn source_copies_unpumped_lki_transformed_and_end_step_conditional() {
     );
     let swarm = g.obj(0);
     exec(&mut g, "play 1 t=5 pay=3 check");
-    assert!(tokens(&g).is_empty());
+    assert!(g.tokens(0, None).is_empty());
     g.pass_until(|game, d| game.state.rules.turn_owner == PlayerId(1) && d.player == PlayerId(0));
     let tok = verify_copy(&g, "Compy Swarm", swarm, true);
     check(&g, "tap 0=n");
     exec(&mut g, "play 2 t=6 pay=4 check");
     g.pass_until(|game, _| {
         if game.state.rules.turn_owner != PlayerId(0) {
-            assert_eq!(tokens(game), [tok]);
+            assert_eq!(game.tokens(0, None), [tok]);
         }
         game.state.rules.turn.number == 6
     });
-    assert_eq!(tokens(&g), [tok]);
+    assert_eq!(g.tokens(0, None), [tok]);
     g.checked_recoverable();
 }

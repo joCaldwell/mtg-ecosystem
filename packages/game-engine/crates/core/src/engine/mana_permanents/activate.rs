@@ -790,7 +790,7 @@ fn permanent_mana_request(
         ),
         // CR 106.1a, 605.3b: the controller splits a combination's count
         // among its colors as the ability resolves.
-        ManaStage::Color if let Some((colors, total)) = txn.combination_split(a, &[])? => {
+        ManaStage::Color if let Some((colors, total)) = txn.combination_split(a)? => {
             let buckets = (0..colors.len() as u32)
                 .map(|candidate| Bucket {
                     candidate,
@@ -961,7 +961,7 @@ fn permanent_mana_step(txn: &mut RulesTxn, mut a: ManaActivation) -> Result<(), 
             }
         }
         Answer::Pick { .. } if a.stage == ManaStage::Color => {
-            produce_mana_choice(txn, a, input.one()?, &[])?
+            produce_mana_choice(txn, a, input.one()?)?
         }
         Answer::Distribute { .. } if a.stage == ManaStage::Color => {
             let units = input
@@ -1309,7 +1309,7 @@ fn settle_mana_ability(
         rules_txn.rules_mut().mana_ability_uses.insert(k);
     }
     a.paid = Some(Box::new(receipt));
-    if let Some((colors, total)) = rules_txn.combination_split(&a, &journal.actuals)? {
+    if let Some((colors, total)) = rules_txn.combination_split(&a)? {
         // CR 106.1a, 605.3b: no mana splits nothing; the split named with
         // the activation needs no pick.
         let preset = a.preset.as_deref().filter(|preset| {
@@ -1332,21 +1332,21 @@ fn settle_mana_ability(
     }
     match rules_txn.active_mana_production(a.player, Some(a.source), &a.ability.production)? {
         ManaProduction::Fixed { .. } | ManaProduction::Repeated { .. } => {
-            rules_txn.resolve_mana_ability(a, None, &journal.actuals)
+            rules_txn.resolve_mana_ability(a, None)
         }
         // CR 106.1a: no paid counters add no mana, so no color is chosen.
         ManaProduction::Choose { .. }
             if a.ability.production.counter_removal_colors().is_some()
                 && a.counter_count == Some(Quantity::zero()) =>
         {
-            rules_txn.resolve_mana_ability(a, None, &journal.actuals)
+            rules_txn.resolve_mana_ability(a, None)
         }
         // CR 106.7: no type of mana is defined, so the ability adds none.
         _ if rules_txn
             .mana_colors(a.player, &a.ability.production, Some(a.source))?
             .is_empty() =>
         {
-            rules_txn.resolve_mana_ability(a, None, &journal.actuals)
+            rules_txn.resolve_mana_ability(a, None)
         }
         _ => {
             // A single legal production, or the one chosen up front, needs
@@ -1364,7 +1364,7 @@ fn settle_mana_ability(
                 _ => None,
             };
             if let Some(choice) = chosen.cloned() {
-                return produce_mana_choice(rules_txn, a, &choice, &journal.actuals);
+                return produce_mana_choice(rules_txn, a, &choice);
             }
             a.stage = ManaStage::Color;
             rules_txn.rules_mut().frame = Frame::ManaAbility {
@@ -1400,10 +1400,9 @@ fn produce_mana_choice(
     txn: &mut RulesTxn,
     a: ManaActivation,
     choice: &Candidate<Rules>,
-    costs: &[Actual],
 ) -> Result<(), String> {
     match choice {
-        Candidate::Color { color } => txn.resolve_mana_ability(a, Some(*color), costs),
+        Candidate::Color { color } => txn.resolve_mana_ability(a, Some(*color)),
         Candidate::ManaBundle { symbols } => {
             let production = ManaProduction::Fixed {
                 symbols: symbols.clone(),

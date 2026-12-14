@@ -79,6 +79,7 @@
 .top[data-banner] .facts:empty { display: none; }
 /* Rules text, clamped; the preview has it whole. */
 .text {
+  --game-mana-size: 1em;
   display: -webkit-box;
   overflow: hidden;
   color: var(--game-soft);

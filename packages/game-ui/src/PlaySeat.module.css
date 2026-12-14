@@ -248,9 +248,9 @@ button.designation:disabled { cursor: default; }
   font: 700 .6875rem/1 var(--game-sans); font-variant-numeric: tabular-nums;
   cursor: pointer;
 }
-/* The tag keeps its word; the seat's name gives way first. */
+/* The tag shrinks with the name (down to its 3rem) to an ellipsis; the title holds it whole. */
 .choose {
-  flex: none;
+  flex: 0 1 auto;
   display: block;
   min-inline-size: 0;
   max-inline-size: 100%;
