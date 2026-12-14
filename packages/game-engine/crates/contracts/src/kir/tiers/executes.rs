@@ -470,6 +470,13 @@ fn validate_program(
     if matches!(p.variable_target_count(), Some(kir::VariableTargetCount::X)) && !announced_x {
         return cell("target", "variable_group_requires_announced_x");
     }
+    // CR 601.2c, 603.3d: a computed bound is read once, as the targets are
+    // announced; it may read nothing that exists only later.
+    if let Some(kir::VariableTargetCount::Computed { count }) = p.variable_target_count()
+        && !count.announcement_readable(context == Context::Triggered)
+    {
+        return cell("target", "computed_count_reads_resolution");
+    }
     if let Some(division) = &p.division {
         validate_division(p, division)?;
     }
@@ -733,7 +740,11 @@ fn group_leaf_shape(node: &kir::Node, member: u32) -> Option<Verb> {
 pub(in crate::kir) fn validate_resolution_targets(p: &SpellProgram) -> Result<(), String> {
     if matches!(
         p.variable_target_count(),
-        Some(kir::VariableTargetCount::X | kir::VariableTargetCount::PerPlayer { .. })
+        Some(
+            kir::VariableTargetCount::X
+                | kir::VariableTargetCount::PerPlayer { .. }
+                | kir::VariableTargetCount::Computed { .. }
+        )
     ) || p.targets.iter().any(|t| {
         t.chooser != Chooser::Controller
             || t.stage != EvaluationStage::Announcement

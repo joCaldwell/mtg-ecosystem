@@ -218,7 +218,8 @@ fn can_change_target_tuple(
     let shared_spec = match program.variable_target_count() {
         Some(
             mtg_contracts::kir::VariableTargetCount::Any
-            | mtg_contracts::kir::VariableTargetCount::X,
+            | mtg_contracts::kir::VariableTargetCount::X
+            | mtg_contracts::kir::VariableTargetCount::Computed { .. },
         ) => true,
         Some(mtg_contracts::kir::VariableTargetCount::PerPlayer { .. }) => false,
         None => program.target_group().is_some(),
