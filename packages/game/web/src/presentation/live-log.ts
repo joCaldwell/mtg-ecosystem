@@ -509,6 +509,12 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
   counted(lines, was, now, events);
   chosen(lines, view, was, events);
   lines.at = undefined;
+  // CR 702.26a: a permanent phasing out or in stays where it is; only its status changes.
+  for (const [handle, object] of now) {
+    const prior = was.get(handle);
+    if (prior?.zone.zone === 'battlefield' && object.zone.zone === 'battlefield' && !prior.phased_out !== !object.phased_out)
+      lines.add(object.controller, [{ object }, object.phased_out ? ' phased out' : ' phased in']);
+  }
   revealed(lines, before, view, events);
   combat(lines, before, view, was, now, events);
   players(lines, before, view, events);

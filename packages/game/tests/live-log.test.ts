@@ -137,6 +137,10 @@ test('a land played from the graveyard reads as a land play from there', () => {
   assert.deepEqual(lines(log), ['You: Played [Plain Land] from the graveyard']);
   assert.equal(liveLogPanel(log, log.view!, metadata).turns[0]!.counts.lands, 1);
 });
+test('a permanent phasing out reads as such', () => {
+  const log = read(view({ objects: [card('b1', 'bear', field, 1)] }), view({ objects: [card('b1', 'bear', field, 1, { phased_out: true })] }));
+  assert.deepEqual(lines(log), ['Seat 2: [Bear] phased out']);
+});
 test('a departure the host publishes reads its outcome in its controller\'s colour and lights what it leaves', () => {
   const relic = spell('s2', 1, { handle: 'k2' }), zap = spell('s3', 0, { handle: 'k3', targets: [{ announced: 'b2', current: 'b2' }] });
   const a = view({ objects: [card('b2', 'bear', field), card('s2', 'relic', stack, 1), card('s3', 'bolt', stack)], stack: [relic, zap] });
