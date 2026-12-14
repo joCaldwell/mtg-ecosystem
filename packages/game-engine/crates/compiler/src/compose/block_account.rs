@@ -1810,8 +1810,9 @@ struct Walker<'a> {
     host_left: bool,
     named: Vec<(Named, String)>,
     event_objects: Vec<(String, EventObjectRole)>,
-    /// The selections the block's sacrifices and single-object costs
-    /// choose, with their event (CR 701.21a, 118.8).
+    /// The selections the block's sacrifices, chosen discards and
+    /// single-object costs choose, with their event (CR 701.21a, 701.9a,
+    /// 118.8).
     selections: Vec<(String, ast::ObjectRelationEventResultEvent)>,
     /// The instructions that moved an object they named, in order.
     moves: Vec<String>,
