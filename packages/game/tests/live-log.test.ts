@@ -77,8 +77,8 @@ test('core\'s reveal events log zone, cards and source as sent and queue one tab
   const a = view({ objects: [card('p1', 'relic', field)] }), b = view({ objects: [card('p1', 'relic', field)] });
   const [first, second] = steps(a, b);
   const trail = [first!, { ...second!, events: [
-    { kind: 'revealed' as const, player: 1, from: { zone: 'hand' as const, owner: 1 }, cards: ['bear', 'alpha'], source: 'p1' },
-    { kind: 'revealed' as const, player: 0, from: { zone: 'library' as const, owner: 0 }, cards: ['bravo'], source: null }] }];
+    { kind: 'revealed' as const, player: 1, from: { zone: 'hand' as const, owner: 1 }, cards: ['bear', 'alpha'], source: 'p1', looked: false },
+    { kind: 'revealed' as const, player: 0, from: { zone: 'library' as const, owner: 0 }, cards: ['bravo'], source: null, looked: false }] }];
   assert.deepEqual(lines(observeLog(null, 'match', trail)), ['Seat 2: Hand: [Bear], [Alpha] · [Relic]', 'You: Library: [Bravo]']);
   const feed = observeReveals(null, 'match', trail);
   assert.deepEqual(feed.queue.map(({ player, from, cards, source }) => [player, from, cards, source?.handle ?? null]),
