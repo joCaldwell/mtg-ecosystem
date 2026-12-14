@@ -22,6 +22,8 @@ export interface PairSlot {
   readonly allowed: readonly PairEnd[];
   readonly min: number;
   readonly max: number;
+  /** CR 508.1d: core's words for the attack requirements on the subject. */
+  readonly requirement: string | null;
 }
 
 export function tablePairing(request: Decision, labels: readonly Label[], context: DecisionContext | null | undefined): TablePairing | null {
@@ -30,7 +32,8 @@ export function tablePairing(request: Decision, labels: readonly Label[], contex
   const end = (index: number): PairEnd => ({ index, handle: candidateHandle(request.candidates[index], context, index), label: candidateOption(request, labels, context, index).label });
   const roles = new Set(shape.slots.map((slot) => slot.role.role));
   const role = roles.size === 1 && roles.has('attack_with') ? 'attack' : roles.size === 1 && roles.has('block_with') ? 'block' : 'pair';
-  return { role, slots: shape.slots.map((slot, i) => ({ slot: i, subject: end(slot.subject!), allowed: slot.allowed.map(end), min: slot.min, max: slot.max })) };
+  return { role, slots: shape.slots.map((slot, i) => ({ slot: i, subject: end(slot.subject!), allowed: slot.allowed.map(end), min: slot.min, max: slot.max,
+    requirement: context?.slots?.[i]?.requirement ?? null })) };
 }
 
 /** Pairs `slot`'s subject with candidate `index`, or undoes that pair when

@@ -284,6 +284,8 @@
 /* A long option, such as a whole Confluence bundle, wraps in the tray. */
 .tray > .action { block-size: auto; min-block-size: 2.5rem; padding-block: 6px; white-space: normal; text-align: start; line-height: 1.25; }
 .tray > .action [role="img"] { flex-wrap: wrap; min-inline-size: 0; }
+/* Why a pressed answer falls short, in the host's words: whole, never cut. */
+.reason { flex-basis: 100%; margin: 0; padding: 4px 6px; color: var(--game-action-alert); font: 600 .875rem/1.35 var(--game-sans); overflow-wrap: break-word; text-wrap: pretty; }
 .findSlot { display: inline-flex; }
 /* A section of options, such as one opponent's permanents. */
 .heading { color: var(--game-muted); font: 600 var(--game-text-body)/1.3 var(--game-sans); white-space: nowrap; }
