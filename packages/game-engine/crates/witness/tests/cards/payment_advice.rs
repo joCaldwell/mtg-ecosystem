@@ -133,9 +133,15 @@ fn advised_answer(g: &Game, view: &Observation) -> (StackHandle, Answer) {
 
 /// Follow the complete plan on fresh offers, checking the quote and stale answers.
 fn pay_by_advice(g: &mut Game, mut view: Observation) -> (ManaCost, Vec<ActivationAdvice>) {
-    let Some(PaymentAdvice::Plan { stack, activations }) = advice(g, &view) else {
+    let Some(PaymentAdvice::Plan {
+        stack,
+        activations,
+        taps,
+    }) = advice(g, &view)
+    else {
         panic!("expected plan")
     };
+    assert!(taps.is_empty());
     let quote = current_quote(&view, &stack).unwrap().0.clone();
     let pay = Finish {
         undo_on_failure: true,
@@ -151,10 +157,7 @@ fn pay_by_advice(g: &mut Game, mut view: Observation) -> (ManaCost, Vec<Activati
         };
         answer(g, &view, Answer::Pay { pay });
         view = read(g, 0);
-        assert_eq!(
-            current_quote(&view, &stack),
-            Some((&quote, &step.pool_after))
-        );
+        assert_eq!(current_quote(&view, &stack).map(|q| q.0), Some(&quote));
         assert!(matches!(
             g.player_session(PlayerId(0))
                 .check_response(old, undo.clone(), Budget::unlimited()),
@@ -167,7 +170,12 @@ fn pay_by_advice(g: &mut Game, mut view: Observation) -> (ManaCost, Vec<Activati
         if finish {
             assert_eq!(next, undo);
         } else {
-            assert!(matches!(next, Answer::Pay { pay: Spend { .. } }));
+            assert!(matches!(
+                next,
+                Answer::Pay {
+                    pay: Spend { .. } | PayAnswer::SpendRestricted { .. }
+                }
+            ));
         }
         answer(g, &view, next);
         view = read(g, 0);
@@ -255,6 +263,16 @@ fn payment_advice_plans_blood_moon_restricted_and_privacy() {
             "cast 0",
             "choice; pick -; settle; chk zone 0=G0; chk gy 0=3",
         ),
+        (
+            &[
+                record!("6734497c-16f0-4c4b-ba24-337333511fc6"),
+                record!("b473e293-59e3-4e04-acf2-622604aeb25f"),
+                record!("6ad8011d-3471-4369-9d68-b264cc027487"),
+            ][..],
+            "0C! Ezuri, Renegade Leader; 0B Path of Ancestry; 0H Sol Ring",
+            "cast 2",
+            "settle; chk zone 2=B",
+        ),
     ] {
         let mut g = setup(cards, &format!("any; {board}"));
         exec(&mut g, cast);
@@ -284,7 +302,10 @@ fn payment_advice_plans_blood_moon_restricted_and_privacy() {
     exec(&mut g, "cast 0");
     let mut view = read(&mut g, 0);
     source_named(&view, "Lapis Orb of Dragonkind");
-    assert_eq!(advice(&g, &view), None);
+    assert!(matches!(
+        advice(&g, &view),
+        Some(PaymentAdvice::Plan { .. })
+    ));
     view = produce(&mut g, view, &["Lapis Orb of Dragonkind", "Mountain"]);
     let (_, fin) = advised_answer(&g, &view);
     answer(&mut g, &view, fin);
@@ -345,7 +366,7 @@ fn payment_advice_plans_blood_moon_restricted_and_privacy() {
                 output: Some(output),
             })
             .collect();
-        let s = staged_payment(view.decision.as_ref().unwrap(), &plan, &[]).unwrap();
+        let s = staged_payment(view.decision.as_ref().unwrap(), &plan, &[], &[]).unwrap();
         (
             s.paid.covered,
             s.paid.remaining.generic.to_usize().unwrap(),
@@ -382,10 +403,10 @@ fn payment_advice_plans_blood_moon_restricted_and_privacy() {
         exec(&mut g, "cast_down 0; pay 2,3,4; settle_stack; pass; cast 5; x 0; hyb G,U");
         let view = read(&mut g, 1);
         let before = g.snapshot().unwrap();
-        let Some(PaymentAdvice::Plan { stack, activations }) = advice(&g, &view) else { panic!() };
-        let rows: Vec<_> = activations.into_iter().map(|s| (s.source, s.option, s.output, s.color, s.pool_after)).collect();
+        let Some(PaymentAdvice::Plan { stack, activations, taps }) = advice(&g, &view) else { panic!() };
+        let rows: Vec<_> = activations.into_iter().map(|s| (s.source, s.option, s.output, s.color)).collect();
         assert!(payment_advice_with_limit(&g.prepared.catalog, &view, 40).is_none() && g.snapshot().unwrap() == before);
-        (serde_json::to_vec(&view).unwrap(), serde_json::to_vec(&(stack, rows)).unwrap())
+        (serde_json::to_vec(&view).unwrap(), serde_json::to_vec(&(stack, rows, taps)).unwrap())
     });
     assert!(obs[1..].iter().all(|o| o == &obs[0]));
 }

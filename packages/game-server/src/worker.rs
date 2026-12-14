@@ -1586,12 +1586,35 @@ impl Worker {
         {
             return Ok(false);
         }
-        let Some((stack, plan)) = crate::autopilot::plan(&self.catalog, &observation, pay.plan)
-        else {
+        if pay.plan.is_none() && !pay.taps.is_empty() {
+            return Ok(false);
+        }
+        let client = pay.plan.map(|plan| (plan, pay.taps));
+        let Some(paying) = crate::autopilot::plan(&self.catalog, &observation, client) else {
             return Ok(false);
         };
+        if !paying.taps.is_empty() {
+            let Some(
+                shape @ mtg_core::Shape::Pay {
+                    step: mtg_core::PayStep::Produce { tapped, .. },
+                    ..
+                },
+            ) = observation.decision.as_ref().map(|d| &d.shape)
+            else {
+                return Ok(false);
+            };
+            let pay = mtg_core::PayAnswer::Tap {
+                picks: paying.taps.clone(),
+            };
+            if !paying.taps.starts_with(tapped)
+                || paying.taps.iter().any(|pick| pick.symbol.is_none())
+                || shape.check(&mtg_core::Answer::Pay { pay }).is_err()
+            {
+                return Ok(false);
+            }
+        }
         pilot.skip = None;
-        pilot.pay = Some(crate::autopilot::Paying::new(stack, plan, &observation));
+        pilot.pay = Some(paying);
         Ok(true)
     }
     /// The seat's autopilot status after a request; its ask is spent.
@@ -2584,15 +2607,14 @@ mod tests {
             assert!(matches!(status, ExecutionStatus::Waiting));
             let observation = observe(&worker.game, 0).unwrap();
             let decision = observation.decision.clone().unwrap();
-            if let Some(PaymentAdvice::Answer { stack, .. } | PaymentAdvice::Plan { stack, .. }) =
-                payment_advice(&worker.catalog, &observation)
+            if let Some(PaymentAdvice::Plan {
+                stack, activations, ..
+            }) = payment_advice(&worker.catalog, &observation)
             {
+                assert!(!activations.is_empty());
                 // A planned option that no longer adds what it showed hands back.
-                let (handle, plan) =
-                    crate::autopilot::plan(&worker.catalog, &observation, None).unwrap();
-                assert!(!plan.is_empty());
+                let pay = crate::autopilot::plan(&worker.catalog, &observation, None).unwrap();
                 let mut changed = observation.clone();
-                let pay = crate::autopilot::Paying::new(handle, plan, &observation);
                 let mut host = crate::autopilot::Autopilot {
                     pay: Some(pay),
                     ..Default::default()
@@ -2615,6 +2637,7 @@ mod tests {
                     Some(AutoPay {
                         expected_revision,
                         token: decision.id,
+                        taps: vec![],
                         plan: None,
                     }),
                 );

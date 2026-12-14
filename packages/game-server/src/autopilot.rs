@@ -17,7 +17,8 @@ use mtg_core::mana_advice::{PaymentAdvice, payment_advice};
 use mtg_core::{
     Action, Answer, Candidate, Decision, DecisionToken, GrantedAbilityId, ManaHint, ManaPool,
     ObjectHandle, Observation, PayAnswer, PayStep, PermittedView, PlayerId, Reason, Shape,
-    StackHandle, TurnStep, Viewer, VisibleEntityTarget, VisibleStackEntry, VisibleTriggerAbility,
+    StackHandle, TapPick, TurnStep, Viewer, VisibleEntityTarget, VisibleStackEntry,
+    VisibleTriggerAbility,
 };
 use std::collections::VecDeque;
 
@@ -42,6 +43,9 @@ pub struct Autopilot {
 /// activations still to run, in order.
 pub struct Paying {
     pub stack: StackHandle,
+    /// Reserve before activating, then verify the next offer reflects those picks.
+    pub taps: Vec<TapPick>,
+    sent_taps: Option<Vec<ObjectHandle>>,
     /// Whether the entry was still being put on the stack when the run began.
     casting: Option<bool>,
     /// Set once the run spends: the payment is then done.
@@ -54,7 +58,12 @@ pub struct Paying {
     kept: ManaPool,
 }
 impl Paying {
-    pub fn new(stack: StackHandle, plan: Vec<PlannedMana>, observation: &Observation) -> Self {
+    fn new(
+        stack: StackHandle,
+        plan: Vec<PlannedMana>,
+        taps: Vec<TapPick>,
+        observation: &Observation,
+    ) -> Self {
         let decision = observation.decision.as_ref();
         let plan = (plan.into_iter())
             .map(|step| {
@@ -71,6 +80,8 @@ impl Paying {
         };
         Self {
             stack,
+            taps,
+            sent_taps: None,
             casting: None,
             spent: false,
             plan,
@@ -307,6 +318,35 @@ fn pay(
     let Shape::Pay { cost, pool, step } = &decision.shape else {
         return None;
     };
+    if !paying.taps.is_empty() {
+        let (None, PayStep::Produce { tapped, .. }) = (source, step) else {
+            return None;
+        };
+        // Rebuilding the offer can drop reserved mana sources and renumber
+        // candidates. Match the same objects and symbols in answer order.
+        let object = |pick: &TapPick| match decision.candidates.get(pick.candidate as usize)? {
+            Candidate::Object { object } => Some(object.clone()),
+            _ => None,
+        };
+        if let Some(sent) = paying.sent_taps.take() {
+            if !tapped.iter().map(object).eq(sent.into_iter().map(Some))
+                || !tapped
+                    .iter()
+                    .map(|p| p.symbol)
+                    .eq(paying.taps.iter().map(|p| p.symbol))
+            {
+                return None;
+            }
+        } else if *tapped != paying.taps {
+            paying.sent_taps = Some(paying.taps.iter().map(object).collect::<Option<_>>()?);
+            return Some(Answer::Pay {
+                pay: PayAnswer::Tap {
+                    picks: paying.taps.clone(),
+                },
+            });
+        }
+        paying.taps.clear();
+    }
     // A mana ability's own cost (`source`) is paid the plain way; the
     // entry's cost spends the run's mana before what floated at its start.
     let covered = match source {
@@ -321,7 +361,10 @@ fn pay(
             let spend = match (forced, source) {
                 (Some(forced), _) => forced.clone(),
                 (None, None) => pool.spend_keeping(cost, &paying.kept)?,
-                (None, Some(_)) => pool.spend(cost)?,
+                // Match the planner: preserve eligible scoped mana for the outer purchase.
+                (None, Some(_)) => mtg_contracts::mana_spend::spend(cost, &pool.unrestricted)
+                    .map(|unrestricted| PayAnswer::Spend { unrestricted })
+                    .or_else(|| pool.spend(cost))?,
             };
             paying.spent = source.is_none();
             // A source's own cost may take floating mana: what is left of
@@ -369,9 +412,9 @@ fn pay(
 pub fn plan(
     catalog: &mtg_contracts::Catalog,
     observation: &Observation,
-    client: Option<Vec<PlannedMana>>,
-) -> Option<(StackHandle, Vec<PlannedMana>)> {
-    if let Some(plan) = client {
+    client: Option<(Vec<PlannedMana>, Vec<TapPick>)>,
+) -> Option<Paying> {
+    if let Some((plan, taps)) = client {
         let decision = observation.decision.as_ref()?;
         let open = matches!(decision.reason, Reason::Mana { source: None })
             && matches!(
@@ -382,11 +425,15 @@ pub fn plan(
                 }
             );
         let stack = observation.view.stack.last()?.handle.clone()?;
-        return open.then_some((stack, plan));
+        return open.then(|| Paying::new(stack, plan, taps, observation));
     }
-    Some(match payment_advice(catalog, observation)? {
-        PaymentAdvice::Answer { stack, .. } => (stack, vec![]),
-        PaymentAdvice::Plan { stack, activations } => (
+    let (stack, plan, taps) = match payment_advice(catalog, observation)? {
+        PaymentAdvice::Answer { stack, .. } => (stack, vec![], vec![]),
+        PaymentAdvice::Plan {
+            stack,
+            activations,
+            taps,
+        } => (
             stack,
             activations
                 .into_iter()
@@ -396,8 +443,10 @@ pub fn plan(
                     output: step.output,
                 })
                 .collect(),
+            taps,
         ),
-    })
+    };
+    Some(Paying::new(stack, plan, taps, observation))
 }
 
 /// Mana the seat would lose as this step ends, as the view states it: the
