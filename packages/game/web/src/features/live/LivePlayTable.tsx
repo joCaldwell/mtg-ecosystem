@@ -455,6 +455,11 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       setFocus((focus) => (focus === opened.board ? null : focus));
     }
   }, [identity, pickBoard, splitBoard, current, request?.player, view.viewer]);
+  // A pick whose every candidate is an object on the stack, open until a
+  // single pick is made: a narrow table opens its stack list for it (PlayAdapter.stackChoice).
+  const stackCards = new Set(model.stack?.cards.map((card) => card.id));
+  const stackOffers = current && pick && asked?.reason.reason !== 'priority' ? pick.options.filter((option) => option.index !== pick.pass) : [];
+  const stackChoice = stackOffers.length > 0 && stackOffers.every((option) => option.handle && stackCards.has(option.handle)) && (!pick?.single || state.picks.every((slot) => !slot?.length));
   // A pick with nothing to choose has one answer, none: the client gives it
   // once and shows no step. Core still asks every seat about opening-hand
   // actions (CR 103.6) so no seat learns who holds one.
@@ -913,6 +918,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const tileCopies = useRef<ReadonlyMap<string, readonly string[]>>(new Map());
   const adapter = useMemo((): PlayAdapter => ({
     canAct: (seat) => seat === own,
+    stackChoice,
     // Live cards move only by core's answers: no manual edit.
     activate: () => true,
     menu: ({ id, ids, group }) => {
@@ -1047,7 +1053,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       if (new Set(here.map((option) => option.index)).size > 1) { draftStep({ focus: id }); return; }
       take(here);
     },
-  }), [own, current, pick, pairing, declaring, asked, state, draft, binding, sources, running, advised, payment, edited, follow, view, canYield, rules, onRulesChange, handIds.join(' '), pileCards, formDraft]);
+  }), [own, current, pick, pairing, declaring, asked, state, draft, binding, sources, running, advised, payment, edited, follow, view, canYield, rules, onRulesChange, handIds.join(' '), pileCards, formDraft, stackChoice]);
 
   const media = (option: Option | TableOption) => option.color
     ? <PlayManaSymbol symbol={option.color} /> : thumb(option.object, option.oracle);

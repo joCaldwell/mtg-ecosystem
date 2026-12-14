@@ -446,6 +446,10 @@ export interface PlayAdapter {
    * act for: choosing an opponent's creature as a target is the viewer's own act. */
   candidate?(id: string): PlayCandidate | null;
   choose?(id: string): void;
+  /** The host's current choice offers only objects on the stack, such as a
+   * counterspell's target: a narrow table opens its stack peek for it and
+   * closes it again once this is false, unless the player opened it. */
+  readonly stackChoice?: boolean;
   /** An amount the viewer sets on this card for the host's current
    * decision, such as damage assigned to a blocker: a stepper on it. */
   amount?(id: string): PlayAmountStep | null;
