@@ -1,6 +1,8 @@
+/* Level with an open stage (PlayTable .stage, 31) and later in the table, so a
+   Gallery or stage card's preview sits over the stage and under its bar (32). */
 .preview {
   position: absolute;
-  z-index: 30;
+  z-index: 31;
   display: flex;
   align-items: flex-start;
   gap: .75rem;
@@ -103,7 +105,9 @@
 .offers > li[data-quiet] { color: var(--game-muted, #b0b0b0); font-weight: 500; }
 .offers > li[data-quiet]::before { background: transparent; box-shadow: inset 0 0 0 1px var(--game-muted, #b0b0b0); }
 .hint { margin: 0; padding: .25rem .625rem .375rem; color: var(--game-muted, #b0b0b0); font-size: .75rem; }
-/* Current power/toughness, opaque over the printed box. */
+/* Current power/toughness, opaque over the printed box; a text face's
+   printed one goes, as on the table (PlayCard .textStats). */
+.card:has(> .stats) [data-printed-stats] { display: none; }
 .stats {
   position: absolute;
   inset-block-end: 3.9%;

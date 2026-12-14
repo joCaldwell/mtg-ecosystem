@@ -2928,6 +2928,39 @@ pub(crate) fn optional(chooser: PlayerExpr, node: Box<Node>) -> Result<Node, Fai
             search,
         }));
     }
+    // CR 608.2d: "you may put a card from among the milled cards" is the
+    // one choice of those cards; choosing none declines. This is the only
+    // "may" fold for it: selection::milled sets 0 only for "up to".
+    if let Node::Choose {
+        var,
+        chooser: kir::ChoiceBy::Decision { player },
+        domain:
+            kir::ChoiceDomain::Objects {
+                set:
+                    set @ SetExpr::LiveResult {
+                        zone: kir::ResultZone::MillDestination,
+                        ..
+                    },
+                maximum,
+                ..
+            },
+        body,
+    } = &*node
+        && *player == chooser
+    {
+        return Ok(Node::Choose {
+            var: *var,
+            chooser: kir::ChoiceBy::Decision {
+                player: player.clone(),
+            },
+            domain: kir::ChoiceDomain::Objects {
+                set: set.clone(),
+                minimum: kir::Amount::fixed(0),
+                maximum: maximum.clone(),
+            },
+            body: body.clone(),
+        });
+    }
     // A printed "may" over a condition, alone or as a step, is not
     // offered: the kernel asks an `Optional` over an `If` without
     // reading its condition, which is only the private match's

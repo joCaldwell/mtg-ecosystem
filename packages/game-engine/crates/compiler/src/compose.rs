@@ -192,9 +192,16 @@ thread_local! {
 /// The block's resolving quoted grants while it lowers; dropped with it.
 struct ResolvingQuotes;
 
+fn quoted_abilities(grants: &[ast::GainedAbility]) -> impl Iterator<Item = &ast::Ability> {
+    grants.iter().filter_map(|grant| match grant {
+        ast::GainedAbility::Quoted(quoted) => Some(&*quoted.ability),
+        _ => None,
+    })
+}
+
 impl ResolvingQuotes {
-    /// Lowers each quoted ability a resolving "gains" step of the block
-    /// grants, or a token it creates has (CR 111.3), innermost first, so a
+    /// Lowers each quoted ability a resolving "gains" or "becomes … with"
+    /// step of the block grants, or a token it creates has (CR 111.3), innermost first, so a
     /// quote's own resolving grants are lowered before it. Two equal quotes
     /// in one block are refused by name: a copy could not tell which one it
     /// reads.
@@ -204,6 +211,15 @@ impl ResolvingQuotes {
             let grants = match effect {
                 ast::Effect::GainAbilities(e) => &e.abilities,
                 ast::Effect::GetEmblem(e) => &e.abilities,
+                ast::Effect::ModifyCharacteristics(e) => {
+                    use ast::ResolvingCharacteristicModifier as M;
+                    for m in &e.modifiers {
+                        if let M::Abilities(m) = m {
+                            quotes.extend(quoted_abilities(&m.abilities));
+                        }
+                    }
+                    return;
+                }
                 ast::Effect::CreateToken(e) => match &*e.token {
                     ast::TokenSpec::SpecifiedTokenSpec(spec) => match &spec.abilities {
                         Some(abilities) => abilities,
@@ -213,10 +229,7 @@ impl ResolvingQuotes {
                 },
                 _ => return,
             };
-            quotes.extend(grants.iter().filter_map(|grant| match grant {
-                ast::GainedAbility::Quoted(quoted) => Some(&*quoted.ability),
-                _ => None,
-            }));
+            quotes.extend(quoted_abilities(grants));
         });
         RESOLVING.with(|lowered| lowered.borrow_mut().clear());
         for ability in quotes.into_iter().rev() {

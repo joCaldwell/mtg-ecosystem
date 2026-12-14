@@ -820,6 +820,9 @@ struct StepProducer {
     /// Numeric control results have no verb or object projection.
     signature: Option<&'static VerbSignature>,
     result_zone: Option<ResultZone>,
+    /// CR 701.17c: the player a mill step's cards belong to, the only one
+    /// who may pick among them.
+    miller: Option<PlayerExpr>,
     singleton_move: bool,
     /// A later read of the step finds at most one object, in a public zone
     /// (CR 400.7j, [`signatures::object_result`]).
@@ -839,6 +842,7 @@ impl StepProducer {
                 battlefield_producer: false,
                 signature: None,
                 result_zone: None,
+                miller: None,
                 singleton_move: false,
                 single_object: false,
                 settled_group_movement: false,
@@ -855,6 +859,10 @@ impl StepProducer {
             battlefield_producer: battlefield_producer(verb, earlier),
             signature: Some(signature),
             result_zone,
+            miller: match verb {
+                Verb::Mill { player, .. } => Some(player.clone()),
+                _ => None,
+            },
             singleton_move,
             single_object: signatures::object_result(verb) == Some(signatures::ObjectResult::One),
             settled_group_movement: node.verb().and_then(group_movement_player).is_some(),
@@ -3813,10 +3821,23 @@ impl<'a, 'e> Walk<'a, 'e> {
                 }
                 // CR 608.2c: an earlier step's live result is read as the
                 // choice is offered (core `live_result`); a spell's own
-                // steps have no source permanent to act for.
-                if let SetExpr::LiveResult { zone, .. } = from {
+                // steps have no source permanent to act for. CR 701.17c: a
+                // mill's public cards need none, in a spell too.
+                if let SetExpr::LiveResult { step, zone, .. } = from {
                     self.set(from)?;
+                    // CR 701.17c: only the milling player picks among the
+                    // cards their mill moved.
                     if !self.scan
+                        && *zone == ResultZone::MillDestination
+                        && self.steps[*step as usize]
+                            .as_ref()
+                            .and_then(|producer| producer.miller.as_ref())
+                            != Some(chooser)
+                    {
+                        return unaudited("mill result chooser");
+                    }
+                    if !self.scan
+                        && *zone != ResultZone::MillDestination
                         && (*zone != ResultZone::Battlefield || self.env.context == Context::Spell)
                     {
                         return unaudited("live result choice");
@@ -4575,6 +4596,10 @@ impl<'a, 'e> Walk<'a, 'e> {
             SetExpr::Revealed { .. }
                 | SetExpr::Matching {
                     zone: ZoneExpr::Battlefield,
+                    ..
+                }
+                | SetExpr::LiveResult {
+                    zone: ResultZone::MillDestination,
                     ..
                 }
         ) && let (Some(min), Some(_)) = (minimum.as_fixed(), maximum.as_fixed())

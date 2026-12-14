@@ -164,6 +164,9 @@ enum MoveOrigin {
     Battlefield,
     Graveyard,
     Hand,
+    /// CR 701.17c: cards picked from a mill's live result, each in the
+    /// public zone its own move reached (graveyard, or face-up exile).
+    Milled,
 }
 fn move_member_present(txn: &RulesTxn, object: ObjectId, origin: MoveOrigin) -> bool {
     txn.current(object).is_ok_and(|o| {
@@ -172,6 +175,10 @@ fn move_member_present(txn: &RulesTxn, object: ObjectId, origin: MoveOrigin) -> 
                 MoveOrigin::Battlefield => o.present_on_battlefield(),
                 MoveOrigin::Graveyard => matches!(o.zone, Zone::Graveyard { .. }),
                 MoveOrigin::Hand => matches!(o.zone, Zone::Hand { .. }),
+                MoveOrigin::Milled => {
+                    matches!(o.zone, Zone::Graveyard { .. })
+                        || (o.zone == Zone::Exile && o.exiled_face_down.is_none())
+                }
             }
     })
 }
@@ -196,11 +203,42 @@ fn move_origin(txn: &RulesTxn, task: &Task, what: &SetExpr) -> Result<MoveOrigin
     {
         return Ok(MoveOrigin::Hand);
     }
+    if picked_from_mill(txn, task, what)? {
+        return Ok(MoveOrigin::Milled);
+    }
     Ok(if moves_graveyard_cards(txn, task, what)? {
         MoveOrigin::Graveyard
     } else {
         MoveOrigin::Battlefield
     })
+}
+/// CR 608.2d, 701.17c: the cards an enclosing choice took from a mill's
+/// live result.
+fn picked_from_mill(txn: &RulesTxn, task: &Task, what: &SetExpr) -> Result<bool, String> {
+    let SetExpr::Pool {
+        pool: Ref::BoundVar { id },
+    } = what
+    else {
+        return Ok(false);
+    };
+    let mut binder = task.clone();
+    while binder.path.pop().is_some() {
+        if let Node::Choose { var, domain, .. } = txn.node_at(&binder)?.0
+            && var == id
+        {
+            return Ok(matches!(
+                domain,
+                ChoiceDomain::Objects {
+                    set: SetExpr::LiveResult {
+                        zone: ResultZone::MillDestination,
+                        ..
+                    },
+                    ..
+                }
+            ));
+        }
+    }
+    Ok(false)
 }
 fn moves_graveyard_cards(txn: &RulesTxn, task: &Task, what: &SetExpr) -> Result<bool, String> {
     let graveyard_target = |slot: usize| -> Result<bool, String> {
@@ -493,7 +531,8 @@ fn move_members(
         objects
             .into_iter()
             .filter(|id| {
-                !(origin == MoveOrigin::Graveyard && txn.state.rules.tokens.contains_key(&id.card))
+                !(matches!(origin, MoveOrigin::Graveyard | MoveOrigin::Milled)
+                    && txn.state.rules.tokens.contains_key(&id.card))
                     && txn.move_member_present(*id, origin)
             })
             .collect(),

@@ -873,6 +873,20 @@ impl Walk<'_, '_> {
                             .all(|amount| amount.as_fixed().is_some()),
                     }
                 }
+                // CR 613.1f: a quoted grant beside the setter's other parts,
+                // admitted as the resolving grant check admits it.
+                Change::GrantAbility { ability } => {
+                    grants = true;
+                    match ability {
+                        GrantedAbility::Activated(a) => {
+                            super::super::statics::granted_activated_supported(&Scope::Source, a)
+                        }
+                        GrantedAbility::Triggered(a) => {
+                            super::super::statics::granted_triggered_supported(None, a)
+                        }
+                        GrantedAbility::Mana(_) => false,
+                    }
+                }
                 // CR 113.10, 613.1f: a recipient loses every ability.
                 Change::RemoveAllAbilities {
                     except_own_grants: false,

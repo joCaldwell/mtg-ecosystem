@@ -300,6 +300,23 @@ pub(super) fn replacement(frame: &Frame) -> (&'static str, &'static str) {
     }
 }
 
+/// The printed keyword for the route chosen by the spell cost reader.
+pub(in crate::engine::decision_context) fn cast_route(
+    route: costs::CastRoute,
+) -> Option<&'static str> {
+    use costs::CastRoute::*;
+    Some(match route {
+        Resolution | FaceDown | Permission | Ordinary => return None,
+        Aftermath => "Aftermath",
+        Retrace => "Retrace",
+        JumpStart => "Jump-start",
+        Escape => "Escape",
+        Disturb => "Disturb",
+        Flashback => "Flashback",
+        Foretell => "Foretell",
+    })
+}
+
 pub(in crate::engine::decision_context) fn cost_name(
     cost: &OptionalCostDeclaration,
 ) -> Option<String> {

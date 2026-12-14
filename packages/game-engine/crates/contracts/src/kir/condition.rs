@@ -729,18 +729,25 @@ impl Checker<'_> {
             CondSite::Static => require(query.static_read(), "history"),
             // CR 903.8: casts from the command zone, or a turn window.
             CondSite::Rule { .. } if query.command_zone_casts() => Ok(()),
-            // CR 608.2h: read as the resolving condition is checked; only
-            // rows the sampled world keeps, for the controller or a filter's
-            // member. Opponent and any-player reads keep departed seats'
-            // rows (CR 800.4a) and stay refused.
+            // CR 608.2i, 800.4i: damage already dealt to one opponent
+            // still counts if they left the game before resolution.
             CondSite::Resolution { .. } => {
                 require(
                     query.window == HistoryWindow::Turn
                         && query.event.sampled()
                         && match query.player {
                             HistoryPlayer::Controller | HistoryPlayer::BoundVar { .. } => true,
+                            HistoryPlayer::Opponents => {
+                                matches!(query.event, HistoryEvent::Damage { .. })
+                                    && matches!(
+                                        query.aggregate,
+                                        HistoryAggregate::Exists {}
+                                            | HistoryAggregate::MaxPerPlayer {
+                                                field: Some(HistoryField::Amount {})
+                                            }
+                                    )
+                            }
                             HistoryPlayer::Any
-                            | HistoryPlayer::Opponents
                             | HistoryPlayer::EventPlayer
                             | HistoryPlayer::CandidateController => false,
                         },
