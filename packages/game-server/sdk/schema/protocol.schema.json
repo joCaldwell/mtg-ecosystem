@@ -8614,6 +8614,80 @@
           }
         ]
       },
+      "ClauseAt": {
+        "description": "Where a clause belongs on its face: a block's delayed or reflexive\ntrigger, or one grant change of a static ability or of a grant step\n(`Definition::grant_steps`).",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "block": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "kind": {
+                "const": "followup",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "block"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "change": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "kind": {
+                "const": "static",
+                "type": "string"
+              },
+              "static_ability": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "kind",
+              "static_ability",
+              "change"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "change": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "kind": {
+                "const": "step",
+                "type": "string"
+              },
+              "step": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "kind",
+              "step",
+              "change"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "Cmp": {
         "enum": [
           "at_least",
@@ -16522,6 +16596,23 @@
         ],
         "type": "string"
       },
+      "SourceClause": {
+        "additionalProperties": false,
+        "description": "The printed text of one ability within its block.",
+        "properties": {
+          "at": {
+            "$ref": "#/definitions/ClauseAt"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "at",
+          "text"
+        ],
+        "type": "object"
+      },
       "SourceLabels": {
         "additionalProperties": false,
         "description": "CR702.3: defender is a static prohibition on declaring this creature as\nan attacker. Power and continuous-control eligibility do not override it.\nExact normalized source blocks and compiler index bindings, never executable text.",
@@ -16537,6 +16628,13 @@
           "blocks": {
             "items": {
               "type": "string"
+            },
+            "type": "array"
+          },
+          "clauses": {
+            "description": "CR 603.7, 603.12, 113.10: a block's own printed clause for a\nfollow-up trigger or a quoted grant, sorted by `at`; a block with\nnone shows its line.",
+            "items": {
+              "$ref": "#/definitions/SourceClause"
             },
             "type": "array"
           },
