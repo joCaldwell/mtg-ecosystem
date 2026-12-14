@@ -170,7 +170,7 @@ pub(super) fn link_option(
     let mut rest = definition.clone();
     rest.triggered.truncate(first);
     if definition.triggered.len() <= first || rest != *before {
-        return Err(unsupported("compose.kind", "anchor-words:option-kind"));
+        return Err(unsupported("compose.kind", "anchor-words:option-shape"));
     }
     let added = (first..definition.triggered.len())
         .map(|index| u32::try_from(index).map_err(|_| invalid("triggered", "index range")))
