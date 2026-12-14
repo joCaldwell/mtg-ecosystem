@@ -587,7 +587,7 @@ test('Scry 1 puts its card on the bottom at once, with no confirm', async ({ pag
   await expect.poll(() => proof.commands).toEqual([{ answer: 'pick', picks: [[0]] }]);
 });
 
-test('Scry 3: keys reorder and move a card, View table and back keep the draft, Confirm sends it', async ({ page }) => {
+test('Scry 3: keys and a drag reorder and move cards, View table and back keep the draft, Confirm sends it', async ({ page }) => {
   const proof = await host(page, 'scry', { looked: 3 });
   const order = () => page.locator('[data-stage-card]').evaluateAll((all) => all.map((e) => `${e.hasAttribute('data-lower') ? 'B' : 'T'}:${e.getAttribute('data-stage-card')}`));
   const [a, b, c] = (await order()).map((x) => x.slice(2));
@@ -597,9 +597,22 @@ test('Scry 3: keys reorder and move a card, View table and back keep the draft, 
   await expect.poll(order).toEqual([`T:${b}`, `T:${a}`, `T:${c}`]);
   await page.keyboard.press('b');
   await expect.poll(order).toEqual([`T:${b}`, `T:${c}`, `B:${a}`]);
+  // A card let go above the next slot takes it, sliding down from where it was let go.
+  const face = (id?: string) => page.locator(`[data-stage-card="${id}"] [data-face]`);
+  const settled = () => page.evaluate(() => Promise.all(document.getAnimations().filter((a) => a.id === 'stage-flow').map((a) => a.finished)));
+  await settled();
+  const [from, to] = [(await face(b).boundingBox())!, (await face(c).boundingBox())!];
+  await page.mouse.move(from.x + 20, from.y + 20);
+  await page.mouse.down();
+  await page.mouse.move(to.x + 20, to.y - 40, { steps: 8 });
+  await page.mouse.up();
+  const let_go = await face(b).evaluate((e) => new Promise<number>((done) => requestAnimationFrame(() => done(e.getBoundingClientRect().top))));
+  await expect.poll(order).toEqual([`T:${c}`, `T:${b}`, `B:${a}`]);
+  await settled();
+  expect(let_go).toBeLessThan((await face(b).boundingBox())!.y - 10);
   await page.getByRole('button', { name: 'View table', exact: true }).click();
   await page.keyboard.press('Escape');
-  await expect.poll(order).toEqual([`T:${b}`, `T:${c}`, `B:${a}`]);
+  await expect.poll(order).toEqual([`T:${c}`, `T:${b}`, `B:${a}`]);
   expect(proof.commands).toEqual([]);
   await page.getByRole('button', { name: 'Confirm', exact: true }).click();
   await expect.poll(() => proof.commands).toEqual([{ answer: 'pick', picks: [[0]] }]);
