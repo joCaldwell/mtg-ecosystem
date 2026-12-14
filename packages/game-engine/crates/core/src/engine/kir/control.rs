@@ -691,7 +691,7 @@ impl Task {
         ) = (&self.stage, node)
         {
             let recipient = |option: &Node| match option.verb()? {
-                Verb::RemoveCounters { from, .. } => Some(*from),
+                Verb::RemoveCounters { from: SetExpr::One { object }, .. } => Some(*object),
                 verb => match verb.sole_counter_part()?.on {
                     SetExpr::One { object } => Some(object),
                     _ => None,

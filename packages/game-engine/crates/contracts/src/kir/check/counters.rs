@@ -33,12 +33,28 @@ impl VerbDesc for Counters {
                 }
                 Ok(())
             }
-            Verb::RemoveCounters { from, amount, .. } => {
-                if *amount <= Quantity::zero() {
-                    return kind("counter removal amount must be positive");
+            Verb::RemoveCounters {
+                from,
+                counter,
+                amount,
+            } => {
+                match (counter, amount) {
+                    (_, Some(amount)) if *amount <= Quantity::zero() => {
+                        return kind("counter removal amount must be positive");
+                    }
+                    (None, Some(_)) => return kind("a counted removal names its kind"),
+                    _ => {}
                 }
-                walk.expect(from, &[RefKind::Object], "counter removal target")
-                    .map(|_| ())
+                if amount.is_some() && !matches!(from, SetExpr::One { .. }) {
+                    return kind("a counted removal has one recipient");
+                }
+                walk.set(from)?;
+                match from {
+                    SetExpr::One { object } => walk
+                        .expect(object, &[RefKind::Object], "counter removal target")
+                        .map(|_| ()),
+                    _ => Ok(()),
+                }
             }
             Verb::AddExistingCounters {
                 on,
@@ -204,7 +220,33 @@ impl VerbDesc for Counters {
                     amount,
                 },
                 None,
+            ) if counter.as_ref().is_none_or(CounterKind::admitted) && amount.is_none() => match from {
+                // CR 122.1, 608.2h: all counters (of a kind) from the exact
+                // source, a legal target, a bound object or a battlefield set.
+                SetExpr::One { object: Ref::Source }
+                    if walk.env.context != Context::Spell
+                        && matches!(walk.env.source_zone, FunctioningZone::Battlefield) =>
+                {
+                    Ok(Tiers::EXECUTES)
+                }
+                SetExpr::One { object: Ref::Target { slot } }
+                    if walk.domain(*slot)?.is_battlefield_permanent() =>
+                {
+                    Ok(Tiers::EXECUTES)
+                }
+                SetExpr::One { object: Ref::BoundVar { .. } } => Ok(Tiers::EXECUTES),
+                SetExpr::Matching { zone: ZoneExpr::Battlefield, .. } => Ok(Tiers::EXECUTES),
+                _ => unaudited("counter removal recipient or amount"),
+            },
+            (
+                Verb::RemoveCounters {
+                    from,
+                    counter: Some(counter),
+                    amount: Some(amount),
+                },
+                None,
             ) => match from {
+                SetExpr::One { object: from } => match from {
                 // CR 113.6, 113.7: the source of an activated or triggered
                 // ability that functions on the battlefield, or of one that
                 // functions in exile (CR 702.62a).
@@ -230,7 +272,10 @@ impl VerbDesc for Counters {
                     Ok(Tiers::EXECUTES)
                 }
                 _ => unaudited("counter removal recipient or amount"),
+                },
+                _ => unaudited("counter removal recipient or amount"),
             },
+            (Verb::RemoveCounters { .. }, _) => unaudited("counter removal recipient or amount"),
             _ => foreign(verb),
         }
     }
@@ -268,7 +313,11 @@ impl VerbDesc for Counters {
                     counter_capabilities(kind, out);
                 }
             }
-            Verb::RemoveCounters { counter, .. } => counter_capabilities(counter, out),
+            Verb::RemoveCounters { counter, .. } => {
+                if let Some(counter) = counter {
+                    counter_capabilities(counter, out)
+                }
+            }
             _ => foreign(verb),
         }
     }
