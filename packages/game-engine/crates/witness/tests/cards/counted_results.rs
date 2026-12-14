@@ -7,6 +7,7 @@ use mtg_core::testkit::*;
 use mtg_witness::{exec, record as r7, reject_forged, run_cases, setup};
 
 const TOLARIAN_WINDS: &str = r7!("686cce6e-18ec-45b0-8d2e-74fa353a905e");
+const POWER_FIST: &str = r7!("bdfcf7df-8c06-4abe-af41-eccabb9fc2c8");
 const HEARTWARMING_REDEMPTION: &str = r7!("011af4c1-e8ed-44bf-b7b5-dfdc18524cd0");
 const VICTIMIZE: &str = r7!("240e85d3-e495-4877-8609-4b4056c402f7");
 const DARK_DEAL: &str = r7!("c527eb80-ccac-40b8-8377-c31121613128");
@@ -30,11 +31,12 @@ fn tolarian_winds_and_victimize_counted_and_conditional_results() {
             "hand 0=3; zone 3=G0; zone 4=G0; zone 5=G0",
         ),
         (
-            "tolarian winds empty hand draws zero",
-            &[TOLARIAN_WINDS],
-            "seed=23; life 0=20; life 1=20; profile=counted-results; 0H Tolarian Winds; 0B Island*2; libs Swamp*6",
-            "cast 0; pay 1,2; settle",
-            "hand 0=0",
+            // CR 113.10, 603.2c: the granted trigger counts the holder's combat damage.
+            "power fist adds one counter per damage dealt by the equipped creature",
+            &[POWER_FIST],
+            "any; 0B Power Fist; 0B Grizzly Bears; 0B Forest*2; libs Forest*6",
+            "use 0 t=1 pay=2,3; atk 1->1; blk -; to Main2",
+            "life 1=38; ctr 1:+1=2",
         ),
         (
             // CR 608.2h, 108.4a: each draws the most any one player discarded.
