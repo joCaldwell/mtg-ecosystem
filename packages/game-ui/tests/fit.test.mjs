@@ -69,29 +69,29 @@ test("the opening hand fills the board's width in one row, fits with its choice 
   }
 });
 // The band's rows as its flex wrap breaks them, from the fitted widths.
-function bandRows(widths, band) {
+// The peek's slot (`end`) closes the first row.
+function bandRows(widths, band, end = 0) {
   const rows = [];
   let used = 0;
   widths.forEach((w, i) => {
-    if (rows.length && used + FIT.seatGap + w <= band + .5) { rows.at(-1).push(i); used += FIT.seatGap + w; }
+    if (rows.length && used + FIT.seatGap + w <= band - (rows.length === 1 && end ? end + FIT.seatGap : 0) + .5) { rows.at(-1).push(i); used += FIT.seatGap + w; }
     else { rows.push([i]); used = w; }
   });
   return rows;
 }
 
-test("seats keep full floors only while they fit; otherwise compact cells share rows, and the first row keeps its end slot free", () => {
+test("seats keep full floors only while they fit; otherwise compact cells share rows, and the first row ends in the stack peek", () => {
   // Four defeated pills and one live seat on narrowing tables, then seven seats on the narrowest.
   for (const [width, seats] of [...[1440, 1280, 1100, 1024].map((w) => [w, [out, out, out, out, live]]), [1024, Array(7).fill(live)]]) {
-    const fit = fitCards({ ...at1280, width, rows: small, seats });
+    const end = width < FIT.seatEndUntil ? FIT.seatEnd : 0;
+    const fit = fitCards({ ...at1280, width, rows: small, seats, peek: end > 0 });
     const band = width - FIT.pad * 2 - 2 * FIT.seatGap;
     const floor = (i) => fit.seatCells ? FIT.seatCell : seats[i].out ? FIT.seatPillMin : FIT.seatFloor;
     if (!fit.seatCells) assert.ok(fit.seatWidths.every((w, i) => !seats[i].out || w <= FIT.seatPill), `${width}: ${fit.seatWidths}`);
     assert.ok(fit.seatWidths.every((w, i) => w >= floor(i)), `${width}: ${fit.seatWidths}`);
-    // Every row fits, so every total shows; below FIT.seatEndUntil the first row's floors leave the end slot.
-    const rows = bandRows(fit.seatWidths, band);
-    assert.ok(rows.every((row) => row.reduce((sum, i) => sum + fit.seatWidths[i], 0) + FIT.seatGap * (row.length - 1) <= band + .5), `${width}: ${fit.seatWidths}`);
-    const end = width < FIT.seatEndUntil ? FIT.seatEnd + FIT.seatGap : 0;
-    assert.ok(rows[0].reduce((sum, i) => sum + floor(i) + FIT.seatGap, -FIT.seatGap) + end <= band, `${width}`);
+    // Every row fits, so every total shows, the first with the peek at its end.
+    const rows = bandRows(fit.seatWidths, band, end);
+    assert.ok(rows.every((row, r) => row.reduce((sum, i) => sum + fit.seatWidths[i], 0) + FIT.seatGap * (row.length - 1) + (r === 0 && end ? end + FIT.seatGap : 0) <= band + .5), `${width}: ${fit.seatWidths}`);
     // Compact cells share each row equally, defeated or not, so a defeat moves no seat.
     if (fit.seatCells) assert.ok(rows.every((row) => row.every((i) => fit.seatWidths[i] === fit.seatWidths[row[0]])), `${width}: ${fit.seatWidths}`);
     if (seats.length === 7) assert.deepEqual(rows.map((row) => row.length), [7]);

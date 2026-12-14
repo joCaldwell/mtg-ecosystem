@@ -14,22 +14,74 @@ esac
 
 core=no
 packages=0
+tests=0
+unique_tests=0
+other_target=no
+has_features=no
 previous=
 for arg in "$@"; do
     [ "$arg" = -- ] && break
     package=
-    case $previous in -p|--package) package=$arg ;; esac
+    test_name=
+    case $previous in
+        -p|--package) package=$arg ;;
+        --test) test_name=$arg ;;
+        -F|--features) has_features=yes ;;
+    esac
     case $arg in
         --package=*) package=${arg#--package=} ;;
         -p?*) package=${arg#-p} ;;
+        --test=*) test_name=${arg#--test=} ;;
+        --features=*|-F?*|--no-default-features|--all-features) has_features=yes ;;
         --workspace) core=yes ;;
+        --lib|--bins|--bin|--bin=*|--examples|--example|--example=*|--benches|--bench|--bench=*|--all-targets|--tests|--doc) other_target=yes ;;
     esac
     if [ -n "$package" ]; then
         packages=$((packages + 1))
         case $package in mtg-contracts|mtg-compiler|mtg-oracle-ast) ;; *) core=yes ;; esac
     fi
+    if [ -n "$test_name" ]; then
+        tests=$((tests + 1))
+        case $test_name in
+            cards|rules|recovery|host|printed_decoder|field_inventory) unique_tests=$((unique_tests + 1)) ;;
+        esac
+    fi
     previous=$arg
 done
+# A single `-p <pkg>` build drops features enabled by other workspace members
+# (axum's serde_core/default, numpy's num-integer/default, jsonschema's
+# regex-automata, pyo3/tokio's syn), causing a full engine recompile vs the gate.
+# When targeting a unique integration test binary without custom feature flags,
+# `--workspace` builds only that binary with the unified workspace feature graph.
+if [ "$packages" -eq 1 ] && [ "$tests" -gt 0 ] && [ "$tests" -eq "$unique_tests" ] && [ "$other_target" = no ] && [ "$has_features" = no ]; then
+    core=yes
+    skip_next=no
+    after_dash=no
+    # Strip `-p <pkg>` / `--package <pkg>` / `--package=<pkg>` and prepend `--workspace`.
+    # Preserve exact argument boundaries via positional rebuild.
+    n=$#
+    i=0
+    while [ "$i" -lt "$n" ]; do
+        arg=$1
+        shift
+        i=$((i + 1))
+        if [ "$after_dash" = yes ]; then
+            set -- "$@" "$arg"
+            continue
+        fi
+        if [ "$skip_next" = yes ]; then
+            skip_next=no
+            continue
+        fi
+        case $arg in
+            --) after_dash=yes; set -- "$@" "$arg" ;;
+            -p|--package) skip_next=yes ;;
+            --package=*|-p?*) ;;
+            *) set -- "$@" "$arg" ;;
+        esac
+    done
+    set -- --workspace "$@"
+fi
 [ "$packages" -gt 0 ] || core=yes
 if [ "$core" = yes ]; then
     set -- --features mtg-core/testkit "$@"
