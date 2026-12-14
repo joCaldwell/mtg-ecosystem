@@ -4475,7 +4475,7 @@ $.state.visibility[].last_view.commanders[].history.command_casts{}: string
 $.state.visibility[].last_view.commanders[].history.owner: number
 $.state.visibility[].last_view.commanders[].oracle_id: string
 $.state.visibility[].last_view.effects[] {affects,duration,effect,from,handle,instead,origin,to}
-$.state.visibility[].last_view.effects[] {controller,effect,event,handle,oracle_id,source,turn}
+$.state.visibility[].last_view.effects[] {controller,effect,event,handle,oracle_id,source,targets,turn}
 $.state.visibility[].last_view.effects[] {duration,effect,handle,origin,target}
 $.state.visibility[].last_view.effects[].affects {scope,target}
 $.state.visibility[].last_view.effects[].affects.scope: string
@@ -4517,6 +4517,10 @@ $.state.visibility[].last_view.effects[].source: null
 $.state.visibility[].last_view.effects[].target {announced,current}
 $.state.visibility[].last_view.effects[].target.announced: string
 $.state.visibility[].last_view.effects[].target.current: string
+$.state.visibility[].last_view.effects[].targets: []
+$.state.visibility[].last_view.effects[].targets[] {announced,current}
+$.state.visibility[].last_view.effects[].targets[].announced: string
+$.state.visibility[].last_view.effects[].targets[].current: string
 $.state.visibility[].last_view.effects[].to {zone}
 $.state.visibility[].last_view.effects[].to.zone: string
 $.state.visibility[].last_view.effects[].turn: number

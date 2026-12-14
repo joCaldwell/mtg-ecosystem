@@ -343,7 +343,8 @@ visible_effects! {
     },
     // CR 603.7, 603.7d-e: a delayed trigger a resolution created, while it
     // waits for its event. `source` is the source's current handle (none once
-    // it moved, or for an emblem's); `text` is the creating line.
+    // it moved, or for an emblem's); `text` is the creating line; `targets`
+    // are the captured objects it will still act on (CR 603.7c).
     DelayedTrigger(handle) {
         controller: PlayerId,
         source: Option<O> => optional_handle,
@@ -353,5 +354,6 @@ visible_effects! {
         text: Option<String>,
         event: mtg_contracts::kir::DelayedEvent,
         turn: u64,
+        targets: Vec<VisibleTarget<O>> => targets,
     },
 }

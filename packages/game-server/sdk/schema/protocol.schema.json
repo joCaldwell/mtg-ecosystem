@@ -44691,6 +44691,12 @@
                   "null"
                 ]
               },
+              "targets": {
+                "items": {
+                  "$ref": "#/definitions/VisibleTarget"
+                },
+                "type": "array"
+              },
               "text": {
                 "type": [
                   "string",
@@ -44710,7 +44716,8 @@
               "controller",
               "source",
               "event",
-              "turn"
+              "turn",
+              "targets"
             ],
             "type": "object"
           }
@@ -66335,6 +66342,12 @@
                   "null"
                 ]
               },
+              "targets": {
+                "items": {
+                  "$ref": "#/definitions/VisibleTarget"
+                },
+                "type": "array"
+              },
               "text": {
                 "type": [
                   "string",
@@ -66354,7 +66367,8 @@
               "controller",
               "source",
               "event",
-              "turn"
+              "turn",
+              "targets"
             ],
             "type": "object"
           }
