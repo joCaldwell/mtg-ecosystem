@@ -49,16 +49,6 @@ fn delayed_and_reflexive_resolution_triggers() {
     assert_eq!(g.req().objects_offered(), [g.obj(1)]);
     exec(&mut g, "t 1; pay 4,5; settle");
     check(&g, "zone 1=E");
-    // CR 603.7d: the waiting return is one Effects row; Liberate has moved.
-    assert!(matches!(
-        &g.visible_effects(PlayerId(1)).unwrap()[..],
-        [VisibleEffect::DelayedTrigger {
-            controller: PlayerId(0),
-            source: None,
-            text: Some(_),
-            ..
-        }]
-    ));
     // CR 707.2, 707.10a: a copied Liberate's return names Liberate after the copy ceased.
     let mut g = setup(
         &[LIBERATE, GALVANIC],
@@ -242,6 +232,11 @@ fn delayed_and_reflexive_resolution_triggers() {
         "1>0B Grizzly Bears; 0H Eerie Interlude; 0B Grizzly Bears; 0B Plains*3; libs Island*6",
     );
     exec(&mut g, "cast 1; t 0,2; pay 3..=5; settle; chk zone 0=E");
+    // CR 603.7c-d: an opponent's Effects row names both exiled cards.
+    let shown = |id| Some(g.handle_for(PlayerId(1), g.obj(id)).unwrap());
+    assert!(matches!(&g.visible_effects(PlayerId(1)).unwrap()[..],
+        [VisibleEffect::DelayedTrigger { controller: PlayerId(0), source: None, text: Some(_), targets, .. }]
+            if targets.iter().map(|t| t.current.clone()).eq([shown(0), shown(2)])));
     g.actual_journal = Some(Box::default());
     exec(&mut g, "to End; settle");
     check(&g, "zone 0=B; ctrl 0=1; zone 2=B; ctrl 2=0");

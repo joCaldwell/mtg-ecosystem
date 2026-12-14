@@ -467,12 +467,13 @@ impl RulesTxn {
     }
 
     /// CR 603.7d-e: a waiting delayed trigger's controller, its card source
-    /// (none for an emblem's), its event and the turn that created it.
+    /// (none for an emblem's), its event, the turn that created it and the
+    /// captured objects it will still act on (CR 603.7c).
     #[inline]
     pub(crate) fn delayed_trigger_row(
         &self,
         key: ResolutionTriggerKey,
-    ) -> Result<(PlayerId, Option<ObjectId>, &DelayedEvent, u64), String> {
+    ) -> Result<DelayedTriggerRow<'_>, String> {
         delayed_trigger_row(self, key)
     }
 
@@ -712,15 +713,29 @@ fn pending_delayed_triggers(txn: &RulesTxn) -> Vec<ResolutionTriggerKey> {
         .map(|(key, _)| key)
         .collect()
 }
+pub(crate) type DelayedTriggerRow<'a> = (
+    PlayerId,
+    Option<ObjectId>,
+    &'a DelayedEvent,
+    u64,
+    Vec<ObjectId>,
+);
+
 fn delayed_trigger_row(
     txn: &RulesTxn,
     key: ResolutionTriggerKey,
-) -> Result<(PlayerId, Option<ObjectId>, &DelayedEvent, u64), String> {
+) -> Result<DelayedTriggerRow<'_>, String> {
     let row = row_of(&txn.state.rules.resolution_triggers, key).ok_or("missing delayed trigger")?;
     let Node::Delayed { event, .. } = txn.resolution_trigger_node(row)? else {
         return Err("expected a delayed trigger".into());
     };
-    Ok((row.controller, row.source(), event, row.turn))
+    // CR 400.7: a watched permanent is acted on as its next object, which
+    // does not exist while the trigger waits; it shows none.
+    let members = match &row.capture {
+        Some(Capture::Watched { .. }) | None => vec![],
+        Some(capture) => capture_members(txn, capture),
+    };
+    Ok((row.controller, row.source(), event, row.turn, members))
 }
 
 #[inline]
@@ -1506,11 +1521,16 @@ fn capture_for<'a>(txn: &'a RulesTxn, frame: &Resolving) -> Result<&'a Capture, 
         .ok_or_else(|| "missing resolution trigger capture".into())
 }
 
-/// CR 400.7, 712.15, 702.26b: changing zones makes a new object.
-/// Transforming keeps the incarnation. Act on the current face if present.
 fn resolution_capture_members(txn: &RulesTxn, frame: &Resolving) -> Result<Vec<ObjectId>, String> {
-    let capture = capture_for(txn, frame)?;
-    Ok(capture
+    Ok(capture_members(txn, capture_for(txn, frame)?))
+}
+
+/// CR 400.7, 712.15, 702.26b, 603.7c: changing zones makes a new object;
+/// transforming keeps the incarnation. The captured objects still where the
+/// trigger expects them, as their current face, for resolving and for the
+/// waiting row alike.
+fn capture_members(txn: &RulesTxn, capture: &Capture) -> Vec<ObjectId> {
+    capture
         .members()
         .iter()
         .filter_map(|member| {
@@ -1530,7 +1550,7 @@ fn resolution_capture_members(txn: &RulesTxn, frame: &Resolving) -> Result<Vec<O
             };
             (current.id.incarnation == member.incarnation && present).then_some(current.id)
         })
-        .collect())
+        .collect()
 }
 
 /// CR 111.1, 603.7c, 614.16: a member result and Capture::Created
