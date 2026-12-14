@@ -2306,3 +2306,45 @@ fn commit_life_changes(
     }
     txn.complete_evaluated(task, Some(result), outcomes)
 }
+
+impl RulesTxn {
+    /// CR 608.2h: a resolving kernel amount's read of a referenced object's
+    /// stat (the paid cost object, the event object), current in its expected
+    /// zone, else last known, as the evaluated reader measures it. An event
+    /// object it can't read gives 0; a missing cost result is an error.
+    #[inline]
+    pub(in crate::engine::kir) fn measured_stat(
+        &self,
+        frame: &Resolving,
+        object: &Ref,
+        stat: mtg_contracts::kir::Stat,
+    ) -> Result<Quantity, String> {
+        measured_stat(self, frame, object, stat)
+    }
+}
+
+fn measured_stat(
+    txn: &RulesTxn,
+    frame: &Resolving,
+    object: &Ref,
+    stat: mtg_contracts::kir::Stat,
+) -> Result<Quantity, String> {
+    use mtg_contracts::kir::Stat;
+    if let (
+        Ref::EventObject {
+            role: kir::EventObjectRole::CastSpell,
+        },
+        Stat::ManaValue,
+    ) = (object, stat)
+    {
+        return txn.entry(frame.stack_id)?.kind.cast_mana_value();
+    }
+    let Some(facts) = measured_object(txn, frame, None, object)? else {
+        return Ok(Quantity::zero());
+    };
+    Ok(match stat {
+        Stat::Power => facts.characteristics.power.unwrap_or_default(),
+        Stat::Toughness => facts.characteristics.toughness.unwrap_or_default(),
+        Stat::ManaValue => txn.mana_value_of(facts.object, &facts.characteristics),
+    })
+}
