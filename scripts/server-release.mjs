@@ -18,8 +18,10 @@
 // the archive, refuses an unapproved or non-newer build, creates the GitHub
 // release `server-<commit12>` and writes packages/game/server/release.json.
 // `ship` builds, witnesses in parallel with the pre-promotion snapshot and
-// draft GitHub release upload, commits the approval directly to main, merges
-// it to release, waits for Railway, and verifies /api/health + protocol hash.
+// draft GitHub release upload, commits the approval on top of the shipped
+// commit, merges it to release and to main, waits for Railway, and verifies
+// /api/health + protocol hash. A non-dry-run ship holds SHIP_LOCK (flock), as
+// scripts/ship-watch.sh does.
 import { execFile, execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { chmodSync, closeSync, constants, cpSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
@@ -39,6 +41,7 @@ const PLAYABLE = 'playable.json';
 const BUILD_ROOT = process.env.MULTIVERSE_SERVER_BUILD_ROOT || '/var/tmp/multiverse-server-build';
 const CACHE_ROOT = join(BUILD_ROOT, 'cache');
 const STATE_ROOT = join(homedir(), '.local/share/mtg-ecosystem/agent-state/self-hosted-server');
+const SHIP_LOCK = join(homedir(), '.local/share/mtg-ecosystem/agent-state/coordinator/ship.lock');
 const RAILWAY = ['--project', '2c9c40a2-4b69-4d5e-a2c4-188a6f5894b8', '--environment', 'production', '--service', 'deck-builder'];
 const SITE = 'https://deck-builder-production-00d7.up.railway.app';
 const RAILWAY_KEY = join(homedir(), '.ssh/training_app_railway_setup');
@@ -670,13 +673,20 @@ function gitBlob(content) {
   return execFileSync('git', ['-C', repo, 'hash-object', '-w', '--stdin'], { input: content, encoding: 'utf8' }).trim();
 }
 
-/** Build, witness, snapshot, publish, commit approval directly to main, and
+/** Build, witness, snapshot, publish, approve the shipped commit (merged into release and main), and
  * deploy to Railway. `--dry-run` runs through witness and prints timings
  * without touching GitHub releases, git remotes, the DB snapshot or Railway. */
 async function ship() {
   const dryRun = !!values['dry-run'];
   const skipWitness = !!values['skip-witness'];
   if (skipWitness && !dryRun) throw new Error('--skip-witness is only allowed with --dry-run');
+  if (!dryRun && !process.env.MTG_SHIP_LOCKED) {
+    // Re-run under flock(1) so a manual ship never overlaps ship-watch.sh.
+    mkdirSync(dirname(SHIP_LOCK), { recursive: true });
+    const locked = spawnSync('flock', ['-n', '-o', '-E', '75', SHIP_LOCK, process.execPath, ...process.argv.slice(1)], { stdio: 'inherit', env: { ...process.env, MTG_SHIP_LOCKED: '1' } });
+    if (locked.status === 75) throw new Error(`Another ship holds ${SHIP_LOCK}`);
+    process.exit(locked.status ?? 1);
+  }
 
   const totalStart = performance.now();
   const timings = {};
@@ -776,18 +786,19 @@ async function ship() {
   const tag = `server-${short}`;
   const sums = sumsOf(release);
 
-  // Fail fast before witness / upload / snapshot if origin/main cannot accept this release.
+  // Fail fast before witness / upload / snapshot if main or release already offers a newer build.
+  const offers = branch => {
+    const offered = JSON.parse(text('git', ['-C', repo, 'show', `origin/${branch}:${RELEASE_JSON}`]));
+    const same = offered?.build === commit && offered?.sha256 === release.sha256;
+    if (!same && offered && offered.release >= built.release) {
+      throw new Error(`origin/${branch} ${RELEASE_JSON} already offers release ${offered.release}; ship only a newer commit`);
+    }
+    return same;
+  };
   let alreadyOnRelease = false;
   if (!dryRun) {
-    const mainProtocol = protocolAt('origin/main');
-    if (mainProtocol !== protocol) throw new Error(`origin/main protocol ${mainProtocol} differs from ${short}'s ${protocol}; ship a commit matching origin/main`);
-    const mainRelease = JSON.parse(text('git', ['-C', repo, 'show', `origin/main:${RELEASE_JSON}`]));
-    const alreadyOnMain = mainRelease?.build === commit && mainRelease?.sha256 === release.sha256;
-    if (!alreadyOnMain && mainRelease && mainRelease.release >= built.release) {
-      throw new Error(`origin/main ${RELEASE_JSON} already offers release ${mainRelease.release}; ship only a newer commit`);
-    }
-    const relRelease = JSON.parse(text('git', ['-C', repo, 'show', `origin/release:${RELEASE_JSON}`]));
-    alreadyOnRelease = relRelease?.build === commit && relRelease?.sha256 === release.sha256;
+    offers('main');
+    alreadyOnRelease = offers('release');
   }
 
   // Stage 2: run the witness IN PARALLEL with the pre-promotion DB snapshot and
@@ -885,9 +896,11 @@ async function ship() {
     return;
   }
 
-  // Stage 3: publish the draft GitHub release, commit the 2-file approval
-  // directly to main, and push main + release atomically (never force-push).
-  let approval, releaseCommit;
+  // Stage 3: publish the draft GitHub release, commit the 2-file approval on
+  // top of the shipped commit, merge it into release (so the site and the
+  // server come from one commit) and into main, and push both atomically
+  // (never force-push). Fixed dates keep the approval commit identical on reruns.
+  let approval, releaseCommit, mainCommit;
   await timed('stage3_publish_and_push', async () => {
     if (publishDraft) {
       await runAsync('gh', ['release', 'edit', tag, '--draft=false', '--repo', REPOSITORY], { stdio: 'ignore' });
@@ -895,33 +908,37 @@ async function ship() {
     }
     const indexFile = join(state, 'approval.index');
     const releaseJsonText = JSON.stringify(release, null, 2) + '\n';
+    const commitDate = text('git', ['-C', repo, 'show', '-s', '--format=%cI', commit]);
+    const gitEnv = { ...process.env, GIT_INDEX_FILE: indexFile, GIT_AUTHOR_DATE: commitDate, GIT_COMMITTER_DATE: commitDate };
+    /** `base`'s tree with the approval's two files (qualification rendered from base's own copy). */
+    const approvedTree = base => {
+      const qual = renderQualification(text('git', ['-C', repo, 'show', `${base}:${QUALIFICATION_TS}`]), short, built, release.sha256, protocol);
+      rmSync(indexFile, { force: true });
+      try {
+        run('git', ['-C', repo, 'read-tree', base], { env: gitEnv });
+        run('git', ['-C', repo, 'update-index', '--cacheinfo', `100644,${gitBlob(qual)},${QUALIFICATION_TS}`], { env: gitEnv });
+        run('git', ['-C', repo, 'update-index', '--cacheinfo', `100644,${gitBlob(releaseJsonText)},${RELEASE_JSON}`], { env: gitEnv });
+        return text('git', ['-C', repo, 'write-tree'], { env: gitEnv });
+      } finally { rmSync(indexFile, { force: true }); }
+    };
+    const approvalTree = approvedTree(commit);
+    approval = text('git', ['-C', repo, 'commit-tree', approvalTree, '-p', commit, '-m', `Self-hosted: release ${tag}`, '-m', `Approve and offer build ${short}.`], { env: gitEnv });
+    const isAncestor = (rev, of) => spawnSync('git', ['-C', repo, 'merge-base', '--is-ancestor', rev, of]).status === 0;
     for (let attempt = 0; ; attempt++) {
       await fetchOrigin(repo);
       const mainHead = text('git', ['-C', repo, 'rev-parse', 'origin/main']);
       const mainRelease = JSON.parse(text('git', ['-C', repo, 'show', `${mainHead}:${RELEASE_JSON}`]));
       const mainQual = text('git', ['-C', repo, 'show', `${mainHead}:${QUALIFICATION_TS}`]);
-      const mainProto = protocolAt(mainHead);
-      if (mainProto !== protocol) throw new Error(`origin/main protocol changed to ${mainProto}; expected ${protocol}`);
 
-      let approvalTree, needMain = false;
-      if (mainRelease?.build === commit && mainRelease?.sha256 === release.sha256 && mainQual.includes(built.payload_sha256) && mainQual.includes(protocol)) {
-        approval = mainHead;
-        approvalTree = text('git', ['-C', repo, 'rev-parse', `${approval}^{tree}`]);
+      let needMain = false;
+      if (isAncestor(approval, mainHead) || (mainRelease?.build === commit && mainRelease?.sha256 === release.sha256 && mainQual.includes(built.payload_sha256) && mainQual.includes(protocol))) {
+        mainCommit = mainHead; // the approval is already on main
       } else {
         if (mainRelease && mainRelease.release >= built.release) {
           throw new Error(`origin/main ${RELEASE_JSON} already offers release ${mainRelease.release}; ship only a newer commit`);
         }
-        const nextQual = renderQualification(mainQual, short, built, release.sha256, protocol);
-        const qualBlob = gitBlob(nextQual), relBlob = gitBlob(releaseJsonText);
-        const gitEnv = { ...process.env, GIT_INDEX_FILE: indexFile };
-        rmSync(indexFile, { force: true });
-        try {
-          run('git', ['-C', repo, 'read-tree', mainHead], { env: gitEnv });
-          run('git', ['-C', repo, 'update-index', '--cacheinfo', `100644,${qualBlob},${QUALIFICATION_TS}`], { env: gitEnv });
-          run('git', ['-C', repo, 'update-index', '--cacheinfo', `100644,${relBlob},${RELEASE_JSON}`], { env: gitEnv });
-          approvalTree = text('git', ['-C', repo, 'write-tree'], { env: gitEnv });
-        } finally { rmSync(indexFile, { force: true }); }
-        approval = text('git', ['-C', repo, 'commit-tree', approvalTree, '-p', mainHead, '-m', `Self-hosted: release ${tag}`, '-m', `Approve and offer build ${short}.`]);
+        mainCommit = mainHead === commit ? approval
+          : text('git', ['-C', repo, 'commit-tree', approvedTree(mainHead), '-p', mainHead, '-p', approval, '-m', `Merge release approval ${tag} into main`]);
         needMain = true;
       }
 
@@ -929,21 +946,21 @@ async function ship() {
       const relHead = text('git', ['-C', repo, 'rev-parse', 'origin/release']);
       const relRelease = JSON.parse(text('git', ['-C', repo, 'show', `${relHead}:${RELEASE_JSON}`]));
       if (relRelease?.build === commit && relRelease?.sha256 === release.sha256) {
-        // origin/release already deploys this exact build; never promote newer unrelated main commits.
+        // origin/release already deploys this exact build.
         releaseCommit = relHead;
-      } else if (spawnSync('git', ['-C', repo, 'merge-base', '--is-ancestor', approval, 'origin/release']).status === 0) {
-        releaseCommit = relHead;
-        if (text('git', ['-C', repo, 'rev-parse', `${releaseCommit}^{tree}`]) !== approvalTree) {
-          throw new Error(`origin/release already holds ${approval.slice(0, 12)} but has since moved on`);
-        }
+      } else if (isAncestor(approval, relHead)) {
+        throw new Error(`origin/release already holds ${approval.slice(0, 12)} but has since moved on`);
       } else {
+        if (relRelease && relRelease.release >= built.release) {
+          throw new Error(`origin/release ${RELEASE_JSON} already offers release ${relRelease.release}; ship only a newer commit`);
+        }
         if (!snapshotStored) await timed('snapshot', () => runSnapshot(true));
-        releaseCommit = text('git', ['-C', repo, 'commit-tree', approvalTree, '-p', relHead, '-p', approval, '-m', `Release ${approval.slice(0, 12)}: self-hosted server ${tag}`]);
+        releaseCommit = text('git', ['-C', repo, 'commit-tree', approvalTree, '-p', relHead, '-p', approval, '-m', `Release ${short}: self-hosted server ${tag}`]);
         needRelease = true;
       }
 
       const refspecs = [];
-      if (needMain) refspecs.push(`${approval}:refs/heads/main`);
+      if (needMain) refspecs.push(`${mainCommit}:refs/heads/main`);
       if (needRelease) refspecs.push(`${releaseCommit}:refs/heads/release`);
       if (!refspecs.length) break;
       try {
@@ -955,7 +972,7 @@ async function ship() {
         await delay(1_000);
       }
     }
-    say(`approval ${approval.slice(0, 12)} on main, release ${releaseCommit.slice(0, 12)}`);
+    say(`approval ${approval.slice(0, 12)} on ${short}, main ${mainCommit.slice(0, 12)}, release ${releaseCommit.slice(0, 12)}`);
   });
 
   // Stage 4: follow the Railway deployment (3s poll; 90s fallback to trimmed railway up).
@@ -1030,7 +1047,7 @@ async function ship() {
   const summary = {
     build: commit, release: release.release, github_release: `https://github.com/${REPOSITORY}/releases/tag/${tag}`,
     archive_sha256: release.sha256, payload_sha256: built.payload_sha256, protocol_schema_sha256: protocol,
-    approval, release_commit: releaseCommit, deployment: deployment.id,
+    approval, main_commit: mainCommit, release_commit: releaseCommit, deployment: deployment.id,
     railway_up: deployment.meta?.commitHash !== releaseCommit,
     health: healthBody, protocol_verified_via: protocolVerifiedVia,
     snapshot: snapshotStored ?? (existsSync(join(state, 'snapshot.json')) ? JSON.parse(readFileSync(join(state, 'snapshot.json'), 'utf8')) : null),

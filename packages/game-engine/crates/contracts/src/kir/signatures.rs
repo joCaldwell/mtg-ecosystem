@@ -611,6 +611,25 @@ const SEARCH_ENTRY: VerbSignature = VerbSignature {
     object_result_read: ObjectUse::ActOnLiveIncarnation,
     ..SEARCH
 };
+/// CR 101.4, 608.2f: each player, or each opponent, searches or shuffles
+/// their own library, one after another in APNAP order.
+const LIBRARY_GROUP: OperandSlot = OperandSlot {
+    accepts: &[OperandClass::PlayerDomain],
+    ..LIBRARY_ACTOR
+};
+const SHUFFLE_GROUP: VerbSignature = VerbSignature {
+    slots: &[LIBRARY_GROUP],
+    distribution: Distribution::EachSequential,
+    ..SHUFFLE
+};
+const SEARCH_GROUP: VerbSignature = VerbSignature {
+    slots: &[LIBRARY_GROUP, quantity(QuantityDomain::Positive)],
+    ..SEARCH
+};
+const SEARCH_ENTRY_GROUP: VerbSignature = VerbSignature {
+    slots: SEARCH_GROUP.slots,
+    ..SEARCH_ENTRY
+};
 
 impl SearchSpec {
     /// CR 400.7j, 701.23: one public arrival. Hand and graveyard choices,
@@ -1034,12 +1053,20 @@ impl Verb {
                 },
             )),
             Self::Counter { what } => Some((&COUNTER, Evaluated::Counter { what })),
-            Self::Shuffle { player } => Some((&SHUFFLE, Evaluated::Shuffle { player })),
-            Self::Search { player, search } => {
-                let signature = if search.battlefield_result() {
-                    &SEARCH_ENTRY
+            Self::Shuffle { player } => Some((
+                if player.is_group() {
+                    &SHUFFLE_GROUP
                 } else {
-                    &SEARCH
+                    &SHUFFLE
+                },
+                Evaluated::Shuffle { player },
+            )),
+            Self::Search { player, search } => {
+                let signature = match (search.battlefield_result(), player.is_group()) {
+                    (true, false) => &SEARCH_ENTRY,
+                    (false, false) => &SEARCH,
+                    (true, true) => &SEARCH_ENTRY_GROUP,
+                    (false, true) => &SEARCH_GROUP,
                 };
                 Some((signature, Evaluated::Search { player, search }))
             }

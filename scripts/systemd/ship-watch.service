@@ -1,0 +1,8 @@
+# Ship the self-hosted server when origin's ship branch moves (docs/self-hosted-server.md).
+[Unit]
+Description=Multiverse: ship when origin/ship moves
+
+[Service]
+Type=oneshot
+Environment=PATH=%h/.railway/bin:%h/.npm-global/bin:/usr/local/bin:/usr/bin
+ExecStart=/bin/sh %h/.local/share/mtg-ecosystem/agent-state/coordinator/ship-runner/scripts/ship-watch.sh
