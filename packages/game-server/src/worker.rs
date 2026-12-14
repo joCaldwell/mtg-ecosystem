@@ -2532,6 +2532,7 @@ mod tests {
                 full: false,
                 yields: vec![],
                 rules: vec![],
+                mutes: vec![],
             }),
             pay: None,
             answer: None,
