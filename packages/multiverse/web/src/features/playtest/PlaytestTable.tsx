@@ -395,8 +395,8 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
     3: showSeat(3),
     4: showSeat(4),
     5: showSeat(5),
-    // A look owns the keyboard (its stage's keys, Esc to view the table).
-  }, { enabled: scry === null });
+    // A look or the mana chooser owns the keyboard (its own keys, Esc to view the table or close).
+  }, { enabled: scry === null && !mana });
 
   const current = rolls[0];
   // A revealed top card or hand cards show beside the seat's chip for a
