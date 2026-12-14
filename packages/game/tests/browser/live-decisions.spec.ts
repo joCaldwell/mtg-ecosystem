@@ -257,18 +257,17 @@ for (const mode of ['opening', 'discard', 'attack', 'block', 'number', 'type', '
   });
 }
 
-test('the open event horizon stops and holds still while reduced motion is on, and resumes after', async ({ page }) => {
+test('the open event horizon holds still while reduced motion is on, and moves again after', async ({ page }) => {
   await host(page, 'opening');
   const horizon = page.locator('[aria-hidden="true"][data-open]');
-  await expect(horizon).toHaveAttribute('data-run', '');
+  const pixels = () => horizon.locator('canvas').evaluateAll((all) => all.map((c) => (c as HTMLCanvasElement).toDataURL()).join());
+  const moving = async () => { const before = await pixels(); await page.waitForTimeout(150); return before !== await pixels(); };
+  await expect.poll(moving).toBe(true);
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await expect(horizon).not.toHaveAttribute('data-run');
-  const pixels = () => horizon.locator('canvas').evaluateAll((all) => all.map((c) => (c as HTMLCanvasElement).toDataURL()).join());
-  const still = await pixels();
-  await page.waitForTimeout(300);
-  expect(await pixels()).toBe(still);
+  expect(await moving()).toBe(false);
   await page.emulateMedia({ reducedMotion: 'no-preference' });
-  await expect(horizon).toHaveAttribute('data-run', '');
+  await expect.poll(moving).toBe(true);
 });
 
 // A pick that changes the bar moves it smoothly: no control jumps from one frame to the next.

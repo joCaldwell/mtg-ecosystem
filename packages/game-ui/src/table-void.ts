@@ -142,7 +142,6 @@ function geometry(x: number, y: number, w: number, h: number, room: number, radi
 export const VOID_LAYERS = ['base', 'pulse', 'threads', 'core', 'tips'] as const;
 type Layer = (typeof VOID_LAYERS)[number];
 const SOFT = new Set<Layer>(['base', 'pulse']);
-const MOVING = new Set<Layer>(['threads', 'core']);
 
 function stroke(c: Canvas2D, color: string, alpha: number, width: number, blur = 0) {
   c.globalAlpha = alpha; c.strokeStyle = color; c.lineWidth = width; c.shadowBlur = blur; c.shadowColor = color;
@@ -175,7 +174,7 @@ function draw(layer: 'base' | 'pulse' | 'tips', c: Canvas2D, g: Geo) {
 
 /** The rim's threads, its tinted line and its embers at `time` (s), at
  * the pulse's `pulse` (0–1): the threads swirl and the embers travel, the
- * top rim's leftward and the bottom's rightward. */
+ * top rim's rightward and the bottom's leftward. */
 function threads(c: Canvas2D, g: Geo, time: number, pulse: number) {
   const rnd = seeded(221), strength = .64 + .42 * pulse;
   for (const s of [-1, 1]) {
@@ -390,7 +389,8 @@ export class TableVoidEngine {
       canvas.width = Math.round(g.w * k); canvas.height = Math.round(g.h * k);
       const c = canvas.getContext('2d');
       if (layer === 'threads') this.threads = c;
-      if (!c || MOVING.has(layer)) return;
+      // The threads' edge fade is the stylesheet's mask: per frame it would cost more than they do.
+      if (!c || layer === 'threads') return;
       c.setTransform(k, 0, 0, k, g.cx * k, g.h * k / 2);
       draw(layer as 'base' | 'pulse' | 'tips', c, g);
       c.setTransform(k, 0, 0, k, 0, 0);
@@ -454,7 +454,7 @@ export class TableVoidEngine {
   private readonly restyle = (event: MediaQueryListEvent) => { this.reduced = event.matches; this.paint(); this.sync(); };
 
   /** Runs the drift, the pulse and the threads only while the void
-   * is open, shown and on screen. */
+   * is open, shown and on screen; `data-run` on the root marks it running. */
   private readonly sync = () => {
     const run = this.root.dataset.open !== undefined && this.onScreen && this.root.ownerDocument.visibilityState === 'visible' && !this.still;
     if (run) this.root.dataset.run = ''; else delete this.root.dataset.run;

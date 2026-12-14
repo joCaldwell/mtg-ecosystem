@@ -13,3 +13,9 @@
 .void[data-open] { visibility: visible; }
 .void > canvas { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; }
 .void > canvas:not(.base, .core) { mix-blend-mode: plus-lighter; }
+.void > .threads {
+  /* The fade the still layers bake in: 40px (at most a quarter) a side, 34px top and bottom. */
+  mask: linear-gradient(to right, #0000, #000 min(25%, 40px) max(75%, calc(100% - 40px)), #0000),
+    linear-gradient(#0000, #000 34px calc(100% - 34px), #0000);
+  mask-composite: intersect;
+}
