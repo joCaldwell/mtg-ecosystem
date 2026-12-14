@@ -1021,7 +1021,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     const home = homes.size === 1 ? [...homes][0]! : '';
     const pile = home ? allPiles.find((p) => p.id === home) : undefined;
     const shown = !pile ? galleryIds.map((id) => cardAt(id)!)
-      : pileCards.get(home) ?? view.objects.flatMap((o) => homeOf(o) === home && cardAt(o.handle) ? [cardAt(o.handle)!] : []);
+      // A library's browse list holds backs; a decision shows core's objects.
+      : (home.endsWith('library') ? undefined : pileCards.get(home)) ?? view.objects.flatMap((o) => homeOf(o) === home && cardAt(o.handle) ? [cardAt(o.handle)!] : []);
     return { title: pile ? pileTitle(pile) : 'Cards', noun: pile ? pile.label.toLowerCase() : 'cards', origin: pile?.id ?? null, cards: shown };
   }, [galleryIds, searching, pileCards, view, chipNames, cards]);
   const galleryOn = !!galleryShown;

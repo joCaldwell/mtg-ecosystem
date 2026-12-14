@@ -449,6 +449,24 @@ impl ResolutionTrigger {
 }
 
 impl RulesTxn {
+    /// CR 603.7: the delayed triggers resolutions created that still wait,
+    /// in row order: not retired or firing, a live controller, and not past
+    /// a "this turn" watch. Reflexive rows never wait.
+    #[inline]
+    pub(crate) fn pending_delayed_triggers(&self) -> Vec<ResolutionTriggerKey> {
+        pending_delayed_triggers(self)
+    }
+
+    /// CR 603.7d-e: a waiting delayed trigger's controller, its card source
+    /// (none for an emblem's), its event and the turn that created it.
+    #[inline]
+    pub(crate) fn delayed_trigger_row(
+        &self,
+        key: ResolutionTriggerKey,
+    ) -> Result<(PlayerId, Option<ObjectId>, &DelayedEvent, u64), String> {
+        delayed_trigger_row(self, key)
+    }
+
     #[inline]
     fn resolution_trigger_root<'a>(
         &'a self,
@@ -670,6 +688,30 @@ impl RulesTxn {
     ) -> Result<Vec<ObjectId>, String> {
         resolution_capture_members(self, frame)
     }
+}
+
+fn pending_delayed_triggers(txn: &RulesTxn) -> Vec<ResolutionTriggerKey> {
+    let turn = txn.state.rules.turn.number;
+    keyed_rows(&txn.state.rules.resolution_triggers)
+        .filter(|(_, row)| {
+            !row.retired
+                && row.firing.is_none()
+                && txn.is_live(row.controller)
+                && !row.watch_expired(txn, turn)
+                && matches!(txn.resolution_trigger_node(row), Ok(Node::Delayed { .. }))
+        })
+        .map(|(key, _)| key)
+        .collect()
+}
+fn delayed_trigger_row(
+    txn: &RulesTxn,
+    key: ResolutionTriggerKey,
+) -> Result<(PlayerId, Option<ObjectId>, &DelayedEvent, u64), String> {
+    let row = row_of(&txn.state.rules.resolution_triggers, key).ok_or("missing delayed trigger")?;
+    let Node::Delayed { event, .. } = txn.resolution_trigger_node(row)? else {
+        return Err("expected a delayed trigger".into());
+    };
+    Ok((row.controller, row.source(), event, row.turn))
 }
 
 #[inline]

@@ -559,7 +559,8 @@ fn effect_candidate_source(
         }
         EffectKey::IntrinsicProtectionFromEverything { .. }
         | EffectKey::IntrinsicProtectionFromColor { .. }
-        | EffectKey::ShieldCounter { .. } => return None,
+        | EffectKey::ShieldCounter { .. }
+        | EffectKey::Delayed { .. } => return None,
     };
     identified_candidate_object(txn, viewer, object)?;
     Some(DecisionSource {
@@ -1320,7 +1321,8 @@ fn effect_decision_context(
         EffectKey::IntrinsicProtectionFromEverything { .. }
         | EffectKey::IntrinsicProtectionFromColor { .. }
         | EffectKey::ShieldCounter { .. }
-        | EffectKey::StaticAbility { .. } => return None,
+        | EffectKey::StaticAbility { .. }
+        | EffectKey::Delayed { .. } => return None,
         EffectKey::Resolved { id } => {
             let effect = txn.state.rules.effects.iter().find(|e| e.id == *id)?;
             (
