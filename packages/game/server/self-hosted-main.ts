@@ -145,7 +145,12 @@ async function connect() {
 // Diagnostics are closed, credential-free causes; failures are worth a line.
 const quietCauses = new Set(["cleanup_started", "cleanup_succeeded", "child_exit_during_stop", "status_timing"]);
 const adapter = createNativeLifecycle({ executable, identity, directory: join(data, "games"), humanOrigin,
-  diagnostic: event => { if (event.source === "adapter" && !quietCauses.has(event.cause)) console.log(`Game ${event.game_id.slice(0, 8)}: ${event.stage} ${event.cause.replaceAll("_", " ")}`); } });
+  diagnostic: event => {
+    if (event.source !== "adapter" || quietCauses.has(event.cause)) return;
+    const exit = event.exit_signal ?? (event.exit_code === undefined ? "" : `code ${event.exit_code}`);
+    console.log(`Game ${event.game_id.slice(0, 8)}: ${event.stage} ${event.cause.replaceAll("_", " ")}${exit ? ` (${exit})` : ""}`);
+    for (const line of event.stderr_tail ?? []) console.log(`  ${line}`);
+  } });
 
 let exitCode: number | undefined;
 let failMessage: string | undefined;
