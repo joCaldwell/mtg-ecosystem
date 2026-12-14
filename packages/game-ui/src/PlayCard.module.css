@@ -229,9 +229,44 @@
    clear of the type line and text box; a text-only face keeps it low. */
 .slot:not([data-tapped], [data-size='mini']):has(> .card:not([data-text])) > .badges,
 .card:not([data-text]) > .badges { inset-block-end: calc(var(--game-h) * .45); }
+/* A text-only face has no art to hold them: its words end clear of a foot
+   that holds the current power/toughness and the badges, laid in one row
+   there. Tapped, that foot is the rotated face's right edge. */
+.slot:not([data-size='mini']):has(> .card[data-text]) {
+  --game-badge-row: calc(clamp(.625rem, var(--game-w) * .085, .75rem) * 1.8 + .1875rem);
+  --game-stats-top: calc(var(--game-h) * .039 + max(var(--game-h) * .066, 1.125rem) + .1875rem);
+}
+.slot:not([data-size='mini']):has(> .card[data-text]) > .badges { flex-flow: row nowrap; align-items: flex-end; }
+.slot:not([data-size='mini']):has(> .card[data-text]) > .badges > * { flex-shrink: 0; }
+.slot:not([data-size='mini']):has(> .card[data-text]) > .badges > .counters { flex-direction: row; }
+/* What does not fit folds into the "+N" chip (PlayCardView), whose width the fit assumes. */
+.badges > [data-over] { display: none; }
+.badges .fold {
+  box-sizing: border-box;
+  inline-size: 2.6em;
+  justify-content: center;
+  padding-inline: 0;
+  font: inherit;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  pointer-events: auto;
+  cursor: pointer;
+}
+.badges .fold:hover { border-color: rgb(255 255 255 / .6); }
+.slot:not([data-tapped], [data-size='mini']):has(> .card[data-text]):has(> .stats) .text { padding-block-end: var(--game-stats-top); }
+.slot:not([data-tapped], [data-size='mini']):has(> .card[data-text]):has(> .badges) .text { padding-block-end: calc(var(--game-h) * .03 + var(--game-badge-row)); }
+.slot:not([data-tapped], [data-size='mini']):has(> .card[data-text]):has(> .badges[data-above]) .text { padding-block-end: calc(var(--game-stats-top) + var(--game-badge-row)); }
+.slot[data-tapped]:not([data-size='mini']):has(> .card[data-text]):has(> :is(.badges, .stats)) .text {
+  padding-inline-end: max(var(--game-badge-row) + .25rem, var(--game-w) * .04 + max(var(--game-h) * .066, 1.125rem) + .1875rem);
+}
+/* The current power/toughness stands in for the printed one, as it covers
+   the printed box on a card's art. */
+.slot:has(> .stats) .textStats { display: none; }
 /* The untapped part of a partly tapped stack shows only its top under the
    tapped part (PlayTable.module.css .split): its column sits under the title. */
 [data-play-slot]:not([data-play-ids]) > .slot:not([data-tapped]) > .badges { inset-block-end: auto; inset-block-start: calc(var(--game-h) * .12); }
+/* That strip is the name and type rows; a text face gives the type row to the badges. */
+[data-play-slot]:not([data-play-ids]) > .slot:not([data-tapped]):has(> .badges) .textType { visibility: hidden; }
 /* Badges scale with the card: every length in the column is in em. */
 .badges { font-size: clamp(.625rem, calc(var(--game-w) * .085), .75rem); }
 .badges .mark, .badges .badge, .badges .count, .badges > [data-effect-mark], .badges .attack, .badges .chain { font-size: 1em; }

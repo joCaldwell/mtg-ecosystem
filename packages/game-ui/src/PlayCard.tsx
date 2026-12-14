@@ -296,6 +296,36 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
       : enchanting ? <span className={styles.attack} data-attached="" title={enchanting.label}>
         <PlayIcon name="link" /><span aria-hidden="true">{enchanting.short}</span>
       </span> : null;
+  // A text-only face holds its badges in one row in its foot: the ones that
+  // do not fit, from the end, fold into a "+N" chip that opens the preview.
+  const badgesRef = useRef<HTMLDivElement>(null);
+  const [folded, setFolded] = useState(0);
+  const oneRow = showText && size === 'field';
+  const badgeKey = [aim ? `${attack?.short}|${enchanting?.short}|${attacks?.length}` : '', tucked.length, ids.length, spent,
+    marks.map((m) => `${m.key}:${m.value}`).join(), effects.join(), counters.map((c) => `${c.key}:${c.value}`).join()].join('/');
+  useLayoutEffect(() => {
+    const row = badgesRef.current;
+    if (!oneRow || !row) { setFolded(0); return; }
+    function fit(row: HTMLElement) {
+      const items = [...row.children].filter((item): item is HTMLElement => item instanceof HTMLElement && !item.hasAttribute('data-fold'));
+      for (const item of items) item.removeAttribute('data-over');
+      const style = getComputedStyle(row), gap = parseFloat(style.columnGap) || 0, room = row.clientWidth + .5;
+      const widths = items.map((item) => item.offsetWidth);
+      let shown = items.length;
+      if (widths.reduce((sum, w) => sum + w, gap * (items.length - 1)) > room) {
+        // The chip's width is fixed (.fold), so the fit needs one pass.
+        const chip = parseFloat(style.fontSize) * 2.6 + gap;
+        let used = 0;
+        for (shown = 0; shown < items.length && used + widths[shown]! + chip <= room; shown++) used += widths[shown]! + gap;
+      }
+      for (const item of items.slice(shown)) item.setAttribute('data-over', '');
+      setFolded(items.length - shown);
+    }
+    fit(row);
+    const resize = new ResizeObserver(() => fit(row));
+    resize.observe(row.parentElement!);
+    return () => resize.disconnect();
+  }, [oneRow, badgeKey]);
   // A hand card carries its badges inside it, so they turn and rise with
   // the card in a fanned hand.
   const overlays = <>
@@ -306,7 +336,7 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
         marks, then counters (the counter pills open the counter panel). A
         token is a small mark in the top-left corner's notch. */}
     {card.token && <span className={styles.token} title="Token" aria-hidden="true" />}
-    {(aim || tucked.length > 0 || ids.length > 1 || marks.length > 0 || effects.length > 0 || counters.length > 0) && <div className={styles.badges} data-play-badges="" data-above={stats ? '' : undefined}>
+    {(aim || tucked.length > 0 || ids.length > 1 || marks.length > 0 || effects.length > 0 || counters.length > 0) && <div className={styles.badges} data-play-badges="" data-above={stats ? '' : undefined} ref={badgesRef}>
       {aim}
       {tucked.length > 0 && <span className={styles.chain} title={`${tucked.length} attached`} aria-hidden="true">
         <PlayIcon name="link" />{tucked.length}
@@ -324,6 +354,9 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
           {counters.map((badge) => <PlayBadgeView key={badge.key} badge={badge} />)}
         </button>
         : <span className={styles.counters}>{counters.map((badge) => <PlayBadgeView key={badge.key} badge={badge} />)}</span>)}
+      {oneRow && folded > 0 && <button type="button" className={`${styles.mark} ${styles.fold}`} data-fold="" tabIndex={-1}
+        aria-label={`${folded} more on ${card.face.name}`} title={`${folded} more`}
+        onClick={(e) => { e.stopPropagation(); if (cardRef.current) play.inspect(card, cardRef.current); }}>+{folded}</button>}
     </div>}
     {stats && <span className={styles.stats} title={card.manualStats ? 'Power/toughness set on the table' : 'Current power/toughness'}>{stats}</span>}
   </>;

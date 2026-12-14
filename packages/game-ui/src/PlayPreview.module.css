@@ -1,6 +1,8 @@
+/* Level with an open stage (PlayTable .stage, 31) and later in the table, so a
+   Gallery or stage card's preview sits over the stage and under its bar (32). */
 .preview {
   position: absolute;
-  z-index: 30;
+  z-index: 31;
   display: flex;
   align-items: flex-start;
   gap: .75rem;

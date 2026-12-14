@@ -448,7 +448,20 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     // The field, or the board beside the rail while choosing an opening hand.
     const field = frame.querySelector('[data-play-field]')?.getBoundingClientRect();
     const start = field?.left ?? inner.left + FIT.pad, end = field?.right ?? (rail?.left ?? inner.right) - FIT.pad;
-    const top = field?.top ?? inner.top + FIT.pad, bottom = field?.bottom ?? inner.bottom - FIT.inset;
+    let top = field?.top ?? inner.top + FIT.pad, bottom = field?.bottom ?? inner.bottom - FIT.inset;
+    // A card on an open stage (a Gallery's grid, a look) previews inside its
+    // scroller, else from its own top, and above the bar: clear of the
+    // stage's heading, tools and bar.
+    const onStage = stageRef.current;
+    const staging = Boolean(onStage?.hasAttribute('data-open') && onStage.contains(shown.element));
+    if (onStage && staging) {
+      let band: Element | null = shown.element.parentElement;
+      while (band && band !== onStage && !/auto|scroll/.test(getComputedStyle(band).overflowY)) band = band.parentElement;
+      const scroller = band && band !== onStage ? band.getBoundingClientRect() : null;
+      const bar = frame.querySelector('[data-play-prompt] [data-play-keep]')?.getBoundingClientRect();
+      top = Math.max(top, scroller?.top ?? shown.element.getBoundingClientRect().top);
+      bottom = Math.min(bottom, scroller?.bottom ?? bottom, bar ? bar.top - FIT.pad : bottom);
+    }
     // Where the card rests: less any slide its slot is still making (useSlide).
     // A hand card turns and rises inside its slot, which never does: measure the slot.
     const slot = shown.element.closest<HTMLElement>('[data-play-slot]');
@@ -466,7 +479,8 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     const adds = Boolean(shown.reference || live.counters?.length || live.marks?.length || live.facts?.length
       || model.effects?.some((effect) => effect.cards?.includes(live.id)) || attachmentTree(live).length
       || (live.faceDown && live.hiddenFace) || (alternate && live.otherFace));
-    if (width < card.width * PREVIEW_GAIN && !adds) { setDock(null); return; }
+    // On a stage it must also be larger than the card itself.
+    if (width < card.width * PREVIEW_GAIN && (!adds || staging)) { setDock(null); return; }
     // Collisions use the rendered preview's height once it has one (measured
     // before paint), else the reserve.
     const height = frameHeight?.id === live.id ? frameHeight.height : width * RATIO + PREVIEW_STRIPS;
