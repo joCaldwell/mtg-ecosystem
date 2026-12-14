@@ -1229,6 +1229,7 @@ fn admitted_static(effect: &ast::StaticEffect) -> bool {
             | S::Group(_)
             | S::Modify(_)
             | S::LookPermission(_)
+            | S::PlayRevealed(_)
             | S::PlayPermission(_)
             | S::PlayerAbilities(_)
             | S::PlayerCombatRule(_)
@@ -1303,6 +1304,9 @@ fn admitted_trigger(trigger: &ast::Trigger) -> bool {
 
 fn admitted_condition(condition: &ast::Condition) -> bool {
     use ast::Condition as C;
+    if super::turn_facts::paid_cost_read(condition).is_some() {
+        return true;
+    }
     matches!(
         condition,
         C::Attacked(_)

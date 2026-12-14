@@ -2677,7 +2677,13 @@ impl<'a, 'e> Walk<'a, 'e> {
             {
                 scope("history prefix requires a cast event")
             }
-            HistoryWindow::CommittedCast if self.env.context != Context::Spell => {
+            HistoryWindow::CommittedCast
+                if self.env.context != Context::Spell
+                    && !(query.paid_identity().is_some()
+                        && self.env.event.is_some_and(|event| {
+                            *event.pattern() == EventPattern::self_enters()
+                        })) =>
+            {
                 scope("committed cast history requires a spell invocation")
             }
             HistoryWindow::CastInProgress => scope("history window outside resolution"),
@@ -3773,7 +3779,8 @@ impl<'a, 'e> Walk<'a, 'e> {
                 // chosen, so each option is a verb whose possibility the
                 // resolving evaluator reads (`optional_feasible`).
                 if !options.iter().all(|option| {
-                    matches!(option, Node::Do(verb) if verb.is_evaluated() || matches!(verb, Verb::RemoveCounters { .. }))
+                    matches!(option, Node::Do(verb) if verb.is_evaluated()
+                        || matches!(verb, Verb::RemoveCounters { from: SetExpr::One { .. }, counter: Some(_), amount: Some(_) }))
                         && super::optional_feasible(option)
                 }) {
                     return unaudited("instruction choice option without evaluated feasibility");
@@ -3937,9 +3944,14 @@ impl<'a, 'e> Walk<'a, 'e> {
                         return unaudited("player choice needs its controller");
                     }
                     // CR 800.4a: a player who leaves is no longer offered,
-                    // so only "any number" stays satisfiable.
-                    if minimum.as_fixed() != Some(&Quantity::zero())
-                        || !matches!(maximum, Amount::CountPlayers { players: counted } if counted == players)
+                    // so only "any number" stays satisfiable, or exactly one
+                    // opponent, since one remains while the game continues (CR 104.2a).
+                    let one_opponent = players.is_opponents_of_you()
+                        && minimum.as_fixed() == Some(&Quantity::from(1))
+                        && maximum.as_fixed() == Some(&Quantity::from(1));
+                    if !one_opponent
+                        && (minimum.as_fixed() != Some(&Quantity::zero())
+                            || !matches!(maximum, Amount::CountPlayers { players: counted } if counted == players))
                     {
                         return unaudited("player choice needs any number");
                     }

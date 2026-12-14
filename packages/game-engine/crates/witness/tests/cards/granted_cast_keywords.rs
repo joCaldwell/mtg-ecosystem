@@ -228,7 +228,7 @@ fn static_cast_keyword_grants_filters_ordinals_and_stacking() {
     // Printed cascade triggers alongside each battlefield grant; First Sliver on stack does not grant to itself.
     for (board, pay, want, resolve) in [
         (
-            "0B Maelstrom Nexus*2; 0H Bloodbraid Elf; 0B Mountain*2; 0B Forest*2",
+            "0B Maelstrom Nexus*2; 0H Bloodbraid Elf; 0B Mountain*2; 0B Forest*2; 0L Forest; 0L Grizzly Bears",
             "play 2 pay=3..=6 prio",
             &[None, Some(CardId(0)), Some(CardId(1))][..],
             true,
@@ -247,6 +247,8 @@ fn static_cast_keyword_grants_filters_ordinals_and_stacking() {
         assert_eq!(t, want);
         if resolve {
             settle_decline(&mut g);
+            // CR 401.4: cards cascaded together go to the bottom in an unseen order.
+            check(&g, "zone 7=L0; zone 8=L0; known 0=0/; known 1=0/");
         }
     }
 }

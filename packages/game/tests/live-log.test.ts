@@ -73,17 +73,17 @@ test('the opening replays from its tally: mulligans, keeps and the kept hand', (
   assert.equal(panel.totals.label, 'Game');
 });
 
-test('core\'s reveal events log zone, cards and source as sent and queue one table beat each, never on a reload', () => {
+test('core\'s reveals log under the revealer and this seat\'s looks under it, with zone, cards and source as sent and queue one table beat each, never on a reload', () => {
   const a = view({ objects: [card('p1', 'relic', field)] }), b = view({ objects: [card('p1', 'relic', field)] });
   const [first, second] = steps(a, b);
   const trail = [first!, { ...second!, events: [
-    { kind: 'revealed' as const, player: 1, from: { zone: 'hand' as const, owner: 1 }, cards: ['bear', 'alpha'], source: 'p1' },
-    { kind: 'revealed' as const, player: 0, from: { zone: 'library' as const, owner: 0 }, cards: ['bravo'], source: null }] }];
-  assert.deepEqual(lines(observeLog(null, 'match', trail)), ['Seat 2: Hand: [Bear], [Alpha] · [Relic]', 'You: Library: [Bravo]']);
+    { kind: 'revealed' as const, player: 1, from: { zone: 'hand' as const, owner: 1 }, cards: ['bear', 'alpha'], source: 'p1', looked: false },
+    { kind: 'revealed' as const, player: 1, from: { zone: 'library' as const, owner: 1 }, cards: ['bravo'], source: null, looked: true }] }];
+  assert.deepEqual(lines(observeLog(null, 'match', trail)), ['Seat 2: Revealed from hand: [Bear], [Alpha] · [Relic]', 'You: Looked at Seat 2\'s library: [Bravo]']);
   const feed = observeReveals(null, 'match', trail);
   assert.deepEqual(feed.queue.map(({ player, from, cards, source }) => [player, from, cards, source?.handle ?? null]),
-    [[1, 'hand', ['bear', 'alpha'], 'p1'], [0, 'library', ['bravo'], null]]);
-  assert.deepEqual(dismissReveal(feed, 0).queue.map((r) => r.player), [0]);
+    [[1, 'hand', ['bear', 'alpha'], 'p1'], [1, 'library', ['bravo'], null]]);
+  assert.deepEqual(dismissReveal(feed, 0).queue.map((r) => r.looked), [true]);
   assert.deepEqual(observeReveals(null, 'match', trail.slice(1)).queue, []);
 });
 

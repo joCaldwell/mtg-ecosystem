@@ -13,7 +13,8 @@ test("a chip counts the host's candidates on its board, attachments included", (
   const offered = new Set(["B", "A", "x"]);
   const host = { candidate(id) { return offered.has(id) ? { label: "Target", picked: id === "A" } : null; } };
   const cards = [card("C", [card("B", [card("A")]), card("D")]), card("E")];
-  assert.equal(candidateCount(cards, host), 2);
+  // B, attached under C, counts; A, already picked, no longer does.
+  assert.equal(candidateCount(cards, host), 1);
   assert.equal(candidateCount(cards, {}), 0);
   assert.equal(candidateCount([], host), 0);
   // A card holding two of the host's choices, such as two triggers of one permanent, counts both.

@@ -33,10 +33,3 @@
   color: var(--muted);
   font-size: var(--text-sm);
 }
-/* A scry's bar: a button keeps its longer label's room, and the zones one
-   size for every count, so the rim holds still from open to exit. */
-.labels { display: inline-grid; justify-items: center; }
-.labels > * { grid-area: 1 / 1; }
-.labels > [aria-hidden] { visibility: hidden; }
-.stageBar [data-zone="l"] { min-inline-size: 12rem; }
-.stageBar [data-zone="r"] { min-inline-size: 21rem; justify-content: flex-end; }

@@ -183,6 +183,14 @@ impl CostContribution {
     }
 }
 
+/// CR 401.5: who can see a library owner's current top card.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum LookAudience {
+    Holder,
+    AllPlayers,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "rule", rename_all = "snake_case", deny_unknown_fields)]
 pub enum StaticRule {
@@ -224,9 +232,10 @@ pub enum StaticRule {
         cause: EventPattern,
         count: u32,
     },
-    /// CR 401.5: privately look at the top card of this player's library.
+    /// CR 401.5: look at or reveal the top card of each named player's library.
     LookPermission {
         player: PlayerExpr,
+        audience: LookAudience,
     },
     /// CR 702.94a: its owner may reveal this card as they draw it, if it is
     /// the first card they drew this turn. It functions in hand.
@@ -2595,9 +2604,10 @@ impl crate::StaticAbility {
                     Scope::Source => condition.as_ref().is_none_or(|c| {
                         fixed
                             && c.entry_cast_test().is_some_and(|(query, _)| {
-                                query
-                                    .paid_identity()
-                                    .is_none_or(|id| costs.iter().any(|cost| cost.identity == id))
+                                query.paid_identity().is_none_or(|id| {
+                                    costs.iter().any(|cost| cost.identity == id)
+                                        || definition.declares_paid_cost(id)
+                                })
                             })
                     }),
                     Scope::Matching {
@@ -3175,10 +3185,12 @@ impl crate::StaticAbility {
                         self.functioning_zone == crate::FunctioningZone::Hand && condition.is_none()
                     }
                     StaticRule::LinkedExileLook => on_battlefield && condition.is_none(),
-                    StaticRule::LookPermission { player } => {
+                    StaticRule::LookPermission { player, audience } => {
                         on_battlefield
                             && condition.is_none()
-                            && *player == PlayerExpr::static_controller()
+                            && (*player == PlayerExpr::static_controller()
+                                || (*audience == LookAudience::AllPlayers
+                                    && *player == PlayerExpr::EachPlayer))
                     }
                     StaticRule::PlayPermission {
                         zone: PlayZone::OwnLibraryTop,

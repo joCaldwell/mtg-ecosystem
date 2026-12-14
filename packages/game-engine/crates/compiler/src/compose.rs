@@ -48,7 +48,7 @@ pub(super) mod resolution_triggers;
 mod sagas;
 #[cfg(test)]
 mod tests;
-mod turn_facts;
+pub(crate) mod turn_facts;
 pub(crate) use turn_facts::{history_amount, player_history, reads_player_history};
 pub(crate) mod vars;
 #[cfg(test)]
@@ -129,6 +129,14 @@ fn ability_word<'a>(word: &Option<String>, line: &'a str) -> Result<&'a str, Fai
     line.strip_prefix(&format!("{word} \u{2014} "))
         .filter(|_| !word.trim().is_empty())
         .ok_or_else(|| unsupported("abilities.abilityWord", "empty or unprinted annotation"))
+}
+
+/// CR 207.2c: the ability word a player sees for an ability that functions
+/// from hand or graveyard, the only zones it names an ability in.
+fn shown_name(word: &Option<String>, zone: FunctioningZone) -> Option<String> {
+    matches!(zone, FunctioningZone::Hand | FunctioningZone::Graveyard)
+        .then(|| word.clone())
+        .flatten()
 }
 
 /// A typed ability can carry additional fields that the block tables do
@@ -811,6 +819,7 @@ fn activation_header(
     };
     Ok(ActivatedAbility {
         keyword: None,
+        name: None,
         x_mana,
         hybrid_mana,
         modal: None,
@@ -2231,6 +2240,7 @@ fn compose_face(
                     )?;
                     definition.activated.push(ActivatedAbility {
                         keyword: None,
+                        name: None,
                         x_mana: 0,
                         hybrid_mana: vec![],
                         modal: None,
@@ -2328,6 +2338,7 @@ fn compose_face(
                             ));
                         }
                         ability.restriction = restriction;
+                        ability.name = shown_name(word, ability.functioning_zone);
                         ability.modal = Some(modal);
                         labels.activated.push(label);
                         definition.activated.push(ability);
@@ -2432,6 +2443,7 @@ fn compose_face(
                             ));
                         }
                         ability.restriction = restriction;
+                        ability.name = shown_name(word, ability.functioning_zone);
                         ability.cost_changes = cost_changes;
                         let site = control::Site {
                             resolution,

@@ -66,30 +66,32 @@ format-1 sessions migrate or restart explicitly, never misread).
 3. **Live client on the table.** Live games render on the shared table: supplied
    candidates light up (mana-only sources don't), hover lists actions, click casts
    or targets, and attackers/blockers pair by clicking. The decision bar above
-   the hand (`TableDecisionBar`) holds the rest in fixed zones: L source name,
-   progress slot and prompt; C options in core's order; R secondaries, Cancel
-   (wire `cancel` only), primary last on Space. Widths are set when a decision
-   opens; buttons never come or go (disabled keeps the slot); overflow opens a
-   tray upward. No draft errors: red only for a refused answer. A pick undoes
+   the hand (`TableDecisionBar`) holds the rest in zones: L source name,
+   progress and prompt; C options in core's order; R secondaries, Cancel
+   (wire `cancel` only), primary last on Space. The bottom bar stays centred
+   and hugs its content, with no reserved space: when content changes it
+   resizes and its controls glide, enter and leave over ~200 ms eased
+   (instant under reduced motion), never jumping, clipping or overlapping.
+   Overflow opens a tray upward at the bar's width when it opened. No draft errors: red only for a refused answer. A pick undoes
    by clicking it again; Clear only when max ≥ 3. Mana is always the real
    symbol: bright chosen or paid, dim owed, grey unpayable. Equivalent payments run immediately.
-   Otherwise the fixed cost strip preselects dotted advice. Choose outputs on
+   Otherwise the cost strip preselects dotted advice. Choose outputs on
    sources, Undo locally, Auto to fill, Pay (Space) to commit, Esc to cancel.
    Side effects are labelled before commitment. The board holds still through
    casting, with staged sources dimmed in place and stacks intact. Stops govern
-   priority after payment. Confirm losing floating mana by default. Scry, in
-   both clients, opens `CenterStage` over the blurred table: the bar keeps its
-   rim, View table or Esc hides the stage with its draft kept, Scry 1 submits
-   from the bar. Other library arrangements open the shared `LibraryView` docked
-   above the bar, also the playtester's look. Core's follow-up order is
-   answered from the arrangement only on an exact candidate match. Pile browsing, searches and picks among five or more off-table
+   priority after payment. Confirm losing floating mana by default. Scry, surveil,
+   library orders, Brainstorm's put-back and inspected sets under 5 cards, in
+   both clients (playtester Look, Scry, Surveil), open `CenterStage` over the
+   blurred table: View table or Esc hides the stage with its draft kept, one
+   card submits from the bar, more than 3 rows pick from a menu. Core's
+   follow-up order is answered from the arrangement only on an exact candidate match. Pile browsing, searches and picks among five or more off-table
    cards open the shared `Gallery` on the stage: grown from its pile,
    eligibility only from core's decision (the playtester's from the recorded
    action), no opponent library, View table/Esc keeps its draft, search and
-   scroll, and the bar's outline holds still. A face-down exiled card shows its face,
+   scroll. A face-down exiled card shows its face,
    corner-marked, only to a viewer core lets look. Top bar: Back; steps (clickable stop dots, Combat ▾);
    primary button (Resolve/Pass, ▾ yields/Always pass/Full control, held yield with
-   Cancel, or acting seat); auto-pass `↷` chip; Log, Effects, Settings, `⋯`. The
+   Cancel, or acting seat; it hugs its words and resizes like the decision bar); auto-pass `↷` chip; Log, Effects, Settings, `⋯`. The
    steps hold the bar's midline and never move: the turn grows leftward, the
    primary and notes rightward, and combat opens as a tray over the track. Browser
    owns stops (Standard; held Ctrl = full control) and trigger rules; host sees

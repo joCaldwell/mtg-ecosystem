@@ -127,6 +127,26 @@ fn mana_ability_quote(
     locked_activation_total(ability.costs.fixed_mana(), Some(&lock)).map(Some)
 }
 
+/// CR 601.2f, 602.2b: the fixed mana `activator` would announce for
+/// `ability` of `source` now; none while X, a hybrid choice or a
+/// target-dependent reduction still decides it.
+fn activation_quote(
+    txn: &RulesTxn,
+    source: ObjectId,
+    activator: PlayerId,
+    ability: &mtg_contracts::ActivatedAbility,
+) -> Result<Option<ManaCost>, String> {
+    if ability.x_mana > 0 || !ability.hybrid_mana.is_empty() {
+        return Ok(None);
+    }
+    match activation_cost_lock(txn, source, activator, Some(ability), &[])? {
+        (_, true) => Ok(None),
+        (lock, false) => {
+            locked_activation_total(ability.cost.fixed_mana(), lock.as_ref()).map(Some)
+        }
+    }
+}
+
 /// CR 601.2f, 602.2b: the announced activation total after its locked
 /// changes (no lock: the announced total itself).
 pub(super) fn locked_activation_total(
@@ -231,6 +251,16 @@ impl RulesTxn {
         ability: &ManaAbility,
     ) -> Result<Option<ManaCost>, String> {
         mana_ability_quote(self, activator, source, ability)
+    }
+
+    #[inline]
+    pub(super) fn activation_quote(
+        &self,
+        source: ObjectId,
+        activator: PlayerId,
+        ability: &mtg_contracts::ActivatedAbility,
+    ) -> Result<Option<ManaCost>, String> {
+        activation_quote(self, source, activator, ability)
     }
 
     /// CR 601.2f, 602.2b: the activated ability's own cost changes that

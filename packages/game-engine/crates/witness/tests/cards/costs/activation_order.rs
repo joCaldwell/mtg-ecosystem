@@ -68,6 +68,7 @@ fn cost_ordering_changes_kresh_capture_coalesces_bears_and_replays_replacement()
     (art.source_labels, art.mana_abilities) = (None, vec![]);
     art.activated = vec![ActivatedAbility {
         keyword: None,
+        name: None,
         x_mana: 0,
         functioning_zone: FunctioningZone::Battlefield,
         hybrid_mana: vec![],

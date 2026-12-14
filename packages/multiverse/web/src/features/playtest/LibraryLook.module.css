@@ -1,2 +1,0 @@
-/* The shared library panel fills the dock; this wrapper only owns the keyboard. */
-.look { display: flex; block-size: 100%; max-inline-size: 100%; }

@@ -644,17 +644,7 @@ fn validate_activation(
         // CR 601.2f, 602.2b: use the same fixed quote as the announcement.
         // Let the payment window check a cost that still needs an answer,
         // or one a reduction lowers only once targets are chosen.
-        let mana = if ability.x_mana > 0 || !ability.hybrid_mana.is_empty() {
-            None
-        } else {
-            match txn.activation_cost_lock(object, player, Some(ability), &[])? {
-                (_, true) => None,
-                (lock, false) => Some(costs::locked_activation_total(
-                    ability.cost.fixed_mana(),
-                    lock.as_ref(),
-                )?),
-            }
-        };
+        let mana = txn.activation_quote(object, player, ability)?;
         if !txn.can_choose_cost(player, object, &ability.cost, cost, mana.as_ref())? {
             return Err("no payable chosen-object cost".into());
         }
@@ -896,15 +886,7 @@ fn validate_resolving_children(
         program.instructions.iter().zip(&frame.outcomes).enumerate()
     {
         txn.validate_counter_outcome(frame, cursor as u32, instruction, outcome)?;
-        if matches!(
-            instruction.verb(),
-            Some(mtg_contracts::kir::Verb::Move {
-                what: mtg_contracts::kir::SetExpr::One {
-                    object: mtg_contracts::kir::Ref::Source
-                },
-                to: mtg_contracts::kir::Destination::BattlefieldWithEffects { .. },
-            })
-        ) {
+        if instruction.is_entry_effect_move() {
             RulesTxn::entry_move_outcome(entry, outcome)?;
         }
     }

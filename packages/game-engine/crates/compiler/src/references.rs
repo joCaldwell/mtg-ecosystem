@@ -980,17 +980,18 @@ pub(crate) fn member_enclosing(path: &str) -> Option<(usize, usize)> {
 
 /// CR 608.2c: the account's proved object-result antecedent.
 pub(crate) fn objects_result_instruction(what: &ast::ObjectRef) -> Option<usize> {
-    use crate::resolution::vocabulary::StepResultRole;
-    let RefEntry::Ref(entry) = object(what)?.entry else {
-        return None;
-    };
-    let ResolvedRef::StepResult(result) = *entry.r#ref else {
-        return None;
-    };
-    if result.role != StepResultRole::Objects {
-        return None;
+    instruction_of(&objects_step(what)?)
+}
+
+/// CR 603.7c: a delayed capture can also name the initial move of a
+/// joined instruction. No later member supplies the captured object.
+pub(crate) fn capture_instruction(what: &ast::ObjectRef) -> Option<usize> {
+    let path = objects_step(what)?;
+    match member_enclosing(&path) {
+        Some((index, 0)) => Some(index),
+        Some(_) => None,
+        None => instruction_of(&path),
     }
-    instruction_of(&result.step)
 }
 
 /// CR 701.20a, 701.20e: `step`, lowered now, binds the cards of `owner` it
