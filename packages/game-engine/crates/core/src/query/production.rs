@@ -166,13 +166,32 @@ fn stable_amounts(change: &Change) -> bool {
     }
 }
 
-/// Whether every object `filter` admits stays admitted, and every other
-/// stays out, while mana sources tap: it reads only card types, control and
-/// the attachment host, none of which a tap changes.
+/// CR 601.2g–h, 611.3a: these tests keep their answers as sources tap.
+/// A changing type, control or colour effect is itself screened above.
+/// Unknown predicates cannot establish that group membership is stable.
 pub(crate) fn tap_stable(filter: &Pred) -> bool {
     filter.0.iter().all(|atom| match atom {
-        Atom::Type { .. } | Atom::NotType { .. } | Atom::ControlledBy { .. } => true,
-        Atom::Is {
+        Atom::Type { .. }
+        | Atom::NotType { .. }
+        | Atom::AnyType { .. }
+        | Atom::Subtype { .. }
+        | Atom::NotSubtype { .. }
+        | Atom::Token
+        | Atom::NotToken
+        | Atom::Basic
+        | Atom::NotBasic
+        | Atom::Legendary
+        | Atom::NotLegendary
+        | Atom::Named { .. }
+        | Atom::NotNamed { .. }
+        | Atom::Color { .. }
+        | Atom::NotColor { .. }
+        | Atom::ControlledBy { .. }
+        | Atom::OwnedBy { .. }
+        | Atom::IsNot {
+            object: Ref::Source,
+        }
+        | Atom::Is {
             object: Ref::AttachedTo,
         } => true,
         Atom::AnyOf { alternatives } => alternatives.iter().all(tap_stable),
