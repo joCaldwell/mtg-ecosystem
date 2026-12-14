@@ -11,6 +11,12 @@ export type PlayIconName = 'poison' | 'energy' | 'experience' | 'rad' | 'monarch
 /** A count or total. A string is an exact value the host supplies, such as
  * an engine's arbitrary-precision decimal: shown as given, never stepped. */
 export type PlayAmount = number | string;
+/** A commander's short name: the text before its first comma ("Varchild"),
+ * each partner's in turn ("Thrasios & Tymna the Teacher"). */
+export function commanderShort(names: string): string {
+  return names.split(' & ').map((name) => name.split(',')[0]!.trim()).join(' & ');
+}
+
 /** Zero or absent, as hidden badges are. */
 export function amountIsZero(value: PlayAmount | undefined): boolean {
   return value === undefined || value === 0 || value === '0';

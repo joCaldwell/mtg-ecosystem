@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { attachmentTree, effectBoard, groupEffects, candidateCount, pileCandidates, fitLane, groupCards, guardAdapter, tappedParts, readOnlyAdapter, viewerModel } from "../src/play-model.ts";
+import { attachmentTree, commanderShort, effectBoard, groupEffects, candidateCount, pileCandidates, fitLane, groupCards, guardAdapter, tappedParts, readOnlyAdapter, viewerModel } from "../src/play-model.ts";
 
 const card = (id, attachments = []) => ({ id, face: { name: id }, attachments });
 
@@ -178,4 +178,7 @@ test("effects group by when they end, in a fixed order, and find the board that 
   assert.equal(effectBoard(model, fx("x", "turn", "This turn", { seats: ["seat:2", "seat:1"] })), "seat:1");
   assert.equal(effectBoard(model, fx("x", "turn", "This turn", { seats: ["seat:0"] })), null);
   assert.equal(effectBoard(model, fx("x", "turn", "This turn", { seats: ["seat:3"] })), undefined);
+});
+test("a commander's short name is each partner's name before its first comma", () => {
+  assert.equal(commanderShort("Thrasios, Triton Hero & Tymna the Teacher"), "Thrasios & Tymna the Teacher");
 });
