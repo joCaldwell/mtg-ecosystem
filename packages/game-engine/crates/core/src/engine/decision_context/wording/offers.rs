@@ -269,6 +269,20 @@ pub(super) fn chosen(
                 "Place none",
             );
         }
+        RemoveCounters { counter, amount } => {
+            let kind = counter
+                .as_ref()
+                .map_or(String::new(), |c| format!("{} ", counter_name(c)));
+            return (
+                if *amount == Quantity::from(1) {
+                    format!("Remove a {kind}counter")
+                } else {
+                    format!("Remove {amount} {kind}counters")
+                },
+                "Remove counters",
+                "Remove none",
+            );
+        }
     };
     (prompt.into(), action, "Use mana")
 }
