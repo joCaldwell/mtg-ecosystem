@@ -1595,16 +1595,17 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       if (!list.some((item) => item.key === badge.key)) list.push(badge);
       marks.set(handle, list);
     };
-    // Core's announced picks. A set kept one pick at a time marks them for its
-    // keeper, even before the next draft binds, so a card kept for one slot
-    // does not read as fresh for the next. Every other view gets a neutral
-    // mark that never guesses what a pick does (the prompt says), in the
-    // colour of the player whose set it is.
-    const keeping = view.choosing?.chooser === view.viewer && request?.player === view.viewer && request.reason.reason === 'choose_for_each';
+    // Core's announced picks, named by the fate core gives them. A set kept
+    // one pick at a time marks them for its keeper, even before the next
+    // draft binds, so a card kept for one slot does not read as fresh for the
+    // next. Every other view marks them in the colour of the player whose set
+    // it is, and never guesses a fate core does not name.
+    const keeping = view.choosing?.fate === 'kept' && view.choosing.chooser === view.viewer && request?.player === view.viewer;
+    const fate = view.choosing?.fate === 'kept' ? 'Kept' : view.choosing?.fate === 'sacrificed' ? 'Sacrificed' : 'Chosen';
     for (const [member, handle] of view.choosing?.picks ?? []) {
       const whose = member === view.viewer ? 'you' : chipNames.get(seatHandle(member)) ?? `Seat ${member + 1}`;
-      mark(handle, keeping ? { key: 'kept', short: 'Kept', label: `Kept for ${whose}`, tone: 'neutral' }
-        : { key: 'chosen', short: 'Chosen', label: `Chosen for ${whose}`, seat: tones.get(member) ?? 0 });
+      const label = `${fate} for ${whose}`;
+      mark(handle, keeping ? { key: 'kept', short: fate, label, tone: 'neutral' } : { key: 'chosen', short: fate, label, seat: tones.get(member) ?? 0 });
     }
     if (current && pick && asked && explanation) {
       for (const { hit, text } of explanation.candidates ?? []) {

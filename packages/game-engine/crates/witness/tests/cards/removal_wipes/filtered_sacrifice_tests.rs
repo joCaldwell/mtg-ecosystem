@@ -25,7 +25,7 @@ fn apnap_filtered_fixed_count_and_greatest_power_sacrifices() {
     let second = g.req();
     let sharuum = g.obj(5);
     assert_eq!(second.player, PlayerId(3));
-    check(&g, "choosing 0=3,3,1");
+    check(&g, "choosing 0=3,3,1,s");
     assert_eq!(second.reason, Reason::ForcedSacrifice);
     assert_eq!(second.objects_offered(), [sharuum, g.obj(6)]);
     check(&g, "zone 3=B");
@@ -53,7 +53,7 @@ fn apnap_filtered_fixed_count_and_greatest_power_sacrifices() {
         (PlayerId(1), 2, offers.to_vec())
     );
     assert_eq!(b.reason, Reason::ForcedSacrifice);
-    check(&g, "choosing 2=1,1,1");
+    check(&g, "choosing 2=1,1,1,s");
     exec(&mut g, "recover");
     let mut restored = restore_snapshot(&g, &g.snapshot().unwrap());
     assert_eq!(restored.req(), b);
