@@ -496,7 +496,7 @@ test('Esc takes back one pick without sending, and a refused answer keeps the pi
   expect(proof.commands).toEqual([{ answer: 'pick', picks: [[1, 2]] }]);
 });
 
-test('a library search submits the card chosen in the library panel', async ({ page }) => {
+test('a library search submits the card chosen in the Gallery', async ({ page }) => {
   const proof = await host(page, 'search');
   const bar = page.getByRole('region', { name: 'Library', exact: true });
   await expect(bar.getByText('Find up to 2 cards', { exact: true })).toBeVisible();
