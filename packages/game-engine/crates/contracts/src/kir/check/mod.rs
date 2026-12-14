@@ -2777,7 +2777,9 @@ impl<'a, 'e> Walk<'a, 'e> {
         }
     }
 
-    fn delayed(&mut self, event: &DelayedEvent) -> Result<(), KirError> {
+    /// CR 603.7: check registration in the creator's scope and supply
+    /// the turn watch's event to the triggered body.
+    fn delayed(&mut self, event: &DelayedEvent) -> Result<Option<TriggerCondition>, KirError> {
         if let Some(slot) = event.watched_target() {
             // CR 601.2c, 603.7c: the enclosing program supplies the
             // announced permanent; the event tests its identity only.
@@ -2791,10 +2793,34 @@ impl<'a, 'e> Walk<'a, 'e> {
             {
                 return unaudited("delayed watch needs a permanent target");
             }
-            return Ok(());
+            return Ok(Some(TriggerCondition::on(event.pattern.clone())));
         }
         if event.this_turn {
-            return unaudited("delayed trigger duration");
+            let mut pattern = event.pattern.clone();
+            let EventPattern::Cast {
+                caster,
+                targets_source: false,
+                target,
+                ..
+            } = &mut pattern
+            else {
+                return unaudited("delayed trigger duration");
+            };
+            if event.next_turn_only
+                || !target.is_empty()
+                || (!self.scan && *caster != PlayerExpr::you(self.env.context))
+            {
+                return unaudited("delayed cast trigger");
+            }
+            // CR 603.7d–e: "you" is the creator's controller at
+            // registration and the delayed ability's controller thereafter.
+            self.player(caster)?;
+            *caster = PlayerExpr::you(Context::Triggered);
+            if pattern.casts_source() {
+                return unaudited("delayed cast source");
+            }
+            check_event(&pattern, false, false)?;
+            return Ok(Some(TriggerCondition::on(pattern)));
         }
         let EventPattern::StepBegins { step, active } = &event.pattern else {
             return unaudited("delayed trigger pattern");
@@ -2812,7 +2838,8 @@ impl<'a, 'e> Walk<'a, 'e> {
         if !admitted || event.next_turn_only && (!everyone || *step != BeginningStep::Upkeep) {
             return unaudited("delayed trigger step or player");
         }
-        self.player(active)
+        self.player(active)?;
+        Ok(None)
     }
 
     /// Scope and type of every operand of a verb. Total over [`Verb`].
@@ -4173,8 +4200,31 @@ impl<'a, 'e> Walk<'a, 'e> {
                 if event.watched_target().is_some() && event.watched_target() != *capture_target {
                     return unaudited("delayed watch must capture its watched target");
                 }
-                self.delayed(event)?;
+                let condition = self.delayed(event)?;
                 let child = resolution_trigger_body(program)?;
+                if matches!(event.pattern, EventPattern::Cast { .. }) {
+                    if capture_from.is_some()
+                        || capture_target.is_some()
+                        || capture_event_object.is_some()
+                        || !matches!(
+                            child,
+                            Node::Do(Verb::CopyStackObject {
+                                what: Ref::EventStackObject,
+                                ..
+                            })
+                        )
+                    {
+                        return unaudited("delayed cast copy body");
+                    }
+                    self.resolution_trigger_children(
+                        program,
+                        &[child],
+                        Captured::Nothing,
+                        condition.as_ref(),
+                    )?;
+                    self.resolution_trigger();
+                    return Ok(());
+                }
                 if let Some(slot) = capture_target.filter(|_| event.watched_target().is_none()) {
                     self.reference(&Ref::Target { slot })?;
                     let domain = self.domain(slot)?;
@@ -4206,9 +4256,6 @@ impl<'a, 'e> Walk<'a, 'e> {
                     self.resolution_trigger();
                     return Ok(());
                 }
-                let condition = event
-                    .this_turn
-                    .then(|| TriggerCondition::on(event.pattern.clone()));
                 if let Some(role) = capture_event_object {
                     // CR 603.7c/e: the intrinsic creator proves the identity
                     // and zone. The delayed body reads only the captured set.

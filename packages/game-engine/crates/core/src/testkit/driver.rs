@@ -62,6 +62,7 @@ impl Driver {
     pub fn add_damage_activation(definition: &mut Definition, amount: Quantity) {
         definition.activated.push(ActivatedAbility {
             keyword: None,
+            name: None,
             functioning_zone: FunctioningZone::Battlefield,
             x_mana: 0,
             hybrid_mana: vec![],

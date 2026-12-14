@@ -842,6 +842,7 @@ pub(super) fn crew(
     });
     Ok(ActivatedAbility {
         keyword: Some(ActivationKeyword::Crew),
+        name: None,
         x_mana: 0,
         hybrid_mana: vec![],
         modal: None,
@@ -883,6 +884,7 @@ pub(super) fn equip(
     });
     Ok(ActivatedAbility {
         keyword: Some(ActivationKeyword::Equip),
+        name: None,
         x_mana: 0,
         hybrid_mana: vec![],
         modal: None,
@@ -919,6 +921,7 @@ pub(super) fn outlast(
     ));
     Ok(ActivatedAbility {
         keyword: None,
+        name: None,
         x_mana: 0,
         hybrid_mana: vec![],
         modal: None,
@@ -1238,6 +1241,7 @@ pub(super) fn cycling(
     ));
     Ok(ActivatedAbility {
         keyword: Some(ActivationKeyword::Cycling),
+        name: Some("Cycling".into()),
         x_mana: 0,
         hybrid_mana: vec![],
         modal: None,
@@ -1290,6 +1294,7 @@ pub(super) fn ninjutsu(
     ));
     Ok(ActivatedAbility {
         keyword: None,
+        name: Some("Ninjutsu".into()),
         x_mana: 0,
         hybrid_mana: vec![],
         modal: None,
@@ -1384,6 +1389,7 @@ pub(super) fn typecycling(
     ];
     Ok(ActivatedAbility {
         keyword: Some(ActivationKeyword::Cycling),
+        name: Some(name),
         x_mana: 0,
         hybrid_mana: vec![],
         modal: None,
@@ -2910,6 +2916,7 @@ pub(super) fn encore(
         modal: None,
         cost_changes: vec![],
         keyword: None,
+        name: None,
     })
 }
 

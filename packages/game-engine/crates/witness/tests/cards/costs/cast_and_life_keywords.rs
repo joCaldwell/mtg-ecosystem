@@ -30,6 +30,23 @@ fn counted_spell_copies() {
             "tok 0:Angel Token=3",
         ),
         (
+            "the permanent spell copy enters before the original and each triggers",
+            &[record!("92ac307e-6531-4465-8870-07988458f5d4")],
+            "any; 0C! Isamaru, Hound of Konda; 0H Hatut Zeraze Strike Force; 1B Sol Ring; 2B Sol Ring; 0B Plains*5",
+            "play 0 pay=4; play 1 pay=5..=8 prio; choice; chk zone 1=S; t 2; choice; t 3; settle",
+            "zone 1=B; tok 0:Hatut Zeraze Strike Force=1; zone 2=G1; zone 3=G2",
+        ),
+        (
+            "the first spell with X keeps its announced value on the optional copy",
+            &[
+                record!("36d6d6c0-721c-40c3-b81f-4f027fcf847e"),
+                record!("3428287b-cfd5-45bc-b5f9-1e3f5a425a68"),
+            ],
+            "0B Owlin Spiralmancer; 0H Mind Spring; 0B Island*4; libs Island*6",
+            "play 1 x=2 pay=2..=5 prio; choice; opt y; settle",
+            "hand 0=4; lib 0=2; zone 1=G0",
+        ),
+        (
             "two copies after Redirect and Counterspell",
             &[
                 record!("a5424e33-ff4e-4c82-8aa9-9d25ced7830a"),
@@ -77,6 +94,15 @@ fn storm_disturb_chain_of_smog_and_dualcaster_scenarios() {
             "any; profile=r4-cost-witness; 0H Lightning Bolt; 0H Grapeshot; 0H Weather the Storm; 0B Mountain*3; 0B Forest*2; 0H Lightning Bolt; 0B Mountain; 2B Grizzly Bears; libs Island*3",
             "play 0 t=p1 pay=3 check; play 8 t=p2 pay=9 check; cast 1; t p1; pay 4,5; choice; chk reason=ResolveEntityChoice; chk no_offer=p1; recover; pickc 10; choice; chk reason=ResolveEntityChoice; recover; pickp 2; settle; chk life 1=36; chk life 2=36; chk dmg 10=1; play 2 pay=6,7 prio; settle",
             "life 0=52",
+        ),
+        (
+            "only the next matching cast this turn is copied",
+            &[record!("c51ed6e3-813b-49c4-b1de-7f92a77f8f6e")],
+            "any; 0H Galvanic Iteration*2; 0H Lightning Bolt*3; 0B Island*2; 0B Mountain*4; libs Island*8",
+            "play 0 pay=5,7 check; play 2 t=p1 pay=8 prio; recover; choice; pick -; settle; \
+             play 3 t=p1 pay=9 check; chk life 1=31; play 1 pay=6,10 check; \
+             to_turn 0; to_main 0; play 4 t=p2 pay=7 check",
+            "life 1=31; life 2=37",
         ),
         (
             "dualcaster copies live bolt; mirari's copy retargets",

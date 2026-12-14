@@ -1022,7 +1022,10 @@ impl ContinuousKind {
             && *until == Until::Indefinite
             && matches!(
                 what,
-                SetExpr::Pool {
+                SetExpr::LiveResult {
+                    zone: super::ResultZone::Battlefield,
+                    ..
+                } | SetExpr::Pool {
                     pool: Ref::StepResult {
                         role: StepRole::Objects,
                         ..

@@ -226,7 +226,7 @@ fn library_search_scry_surveil_and_shuffle_scenarios() {
             "demonic tutor commander return to command zone",
             &[DEMONIC_TUTOR],
             "profile=r4-library-witness; unstarted; empty; 0H Demonic Tutor; 0B Swamp*2; 0L! Isamaru, Hound of Konda; 0L Grizzly Bears; 1L Forest",
-            "cast 0; pay 1,2; choice; chk reason=0:SearchLibrary; pickc 3; choice; chk reason=0:CommanderReturn; recover; flag cmd; settle",
+            "cast 0; pay 1,2; choice; chk reason=0:SearchLibrary; chk offer_submit=yes; pickc 3; choice; chk reason=0:CommanderReturn; recover; flag cmd; settle",
             "zone 3=C0; lib_order 0=4; shuffles 0=1",
         ),
         (
@@ -249,6 +249,14 @@ fn library_search_scry_surveil_and_shuffle_scenarios() {
             "profile=r4-library-witness; unstarted; empty; 0H Farseek; 0B Forest*2; 0L Hallowed Fountain; 1L Forest",
             "cast 0; pay 1,2; choice; pickc 3; choice; chk reason=0:OptionalEffect; opt n; settle",
             "zone 3=B; tap 3=y; life 0=40; shuffles 0=1",
+        ),
+        // CR 701.23b: a search with nothing to find still commits.
+        (
+            "farseek finds no matching land",
+            &[FARSEEK],
+            "profile=r4-library-witness; unstarted; empty; 0H Farseek; 0B Forest*2; 0L Forest",
+            "cast 0; pay 1,2; choice; chk reason=0:SearchLibrary; chk offer_slot 0=0..0; chk offer_submit=yes; pick; settle",
+            "zone 3=L0; shuffles 0=1",
         ),
         // CR 702.124j, 701.23b: Partner with's enter trigger; declining
         // searches and shuffles nothing.
@@ -362,7 +370,7 @@ fn search_forged_continuations_and_hidden_tutor_contracts() {
     );
     exec(
         &mut g,
-        "cast 0; pay 1,2; choice; chk reason=0:SearchLibrary; chk offer_count=3; chk offer_slot 0=1..1; chk private 0=3",
+        "cast 0; pay 1,2; choice; chk reason=0:SearchLibrary; chk offer_count=3; chk offer_slot 0=1..1; chk private 0=3; chk offer_to=hand",
     );
     reject_forged_search_found(&g, &[5]);
     exec(&mut g, "pickc 5; settle");
@@ -424,7 +432,7 @@ fn cultivate_split_basic_land_search_reveals_both_and_taps_battlefield_land() {
         );
         exec(
             &mut g,
-            "play 0 pay=1..=3 prio; choice; chk reason=0:SearchLibrary; chk offer_slot 0=0..2; chk private 0=4; recover",
+            "play 0 pay=1..=3 prio; choice; chk reason=0:SearchLibrary; chk offer_slot 0=0..2; chk private 0=4; chk offer_to=one_tapped_rest_hand; recover",
         );
         exec(
             &mut g,
@@ -437,7 +445,7 @@ fn cultivate_split_basic_land_search_reveals_both_and_taps_battlefield_land() {
         let (bf, hand) = if both {
             exec(
                 &mut g,
-                "choice; chk reason=0:SearchSplitBattlefield; chk offer_objs=4,6",
+                "choice; chk reason=0:SearchSplitBattlefield; chk offer_objs=4,6; chk offer_submit=yes; chk offer_to=battlefield+tapped/hand",
             );
             let o = g.observe_seat(1);
             let mut want = vec![

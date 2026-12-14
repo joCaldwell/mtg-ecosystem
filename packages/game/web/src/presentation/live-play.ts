@@ -346,7 +346,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
   ].map((target, i) => entry.divided?.[i] ? { ...target, share: entry.divided[i] } : target);
   const stackInfo = (entry: View['stack'][number]): Omit<PlayStackInfo, 'lines' | 'run'> => ({
     ability: !entry.spell, tone: entry.controller === view.viewer ? 0 : tones.get(entry.controller) ?? 1, controller: name(entry.controller),
-    targets: targetsOf(entry), casting: !entry.cast_complete, copy: Boolean(entry.spell_copy),
+    targets: targetsOf(entry), casting: announcing(entry), copy: Boolean(entry.spell_copy),
     source: entry.ability?.source.current ?? entry.triggered?.source?.current ?? null,
   });
   const stack: PlayZone = { id: 'stack', label: 'Stack', cards: view.stack.map((entry, index) => stackCard(entry, index, read.next, byHandle, printed, images, card, stackInfo(entry))) };
@@ -479,8 +479,8 @@ function counters(object: VisibleObject): PlayBadge[] {
     if (kind.counter === 'minus_one_minus_one') return counterBadge('m1m1', '−1/−1', counter.count);
     if (kind.counter === 'loyalty') return counterBadge('loyalty', 'Loyalty', counter.count);
     if (kind.counter === 'shield') return counterBadge('shield', 'Shield', counter.count);
-    const label = kind.counter === 'keyword' ? kind.keyword.replaceAll('_', ' ') : kind.counter === 'named' ? kind.name
-      : kind.counter[0]!.toUpperCase() + kind.counter.slice(1);
+    const name = kind.counter === 'keyword' ? kind.keyword.replaceAll('_', ' ') : kind.counter === 'named' ? kind.name : kind.counter;
+    const label = name[0]!.toUpperCase() + name.slice(1);
     return counterBadge(kind.counter === 'named' ? kind.name : JSON.stringify(kind), label, counter.count);
   });
 }
@@ -666,6 +666,7 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
   const targetNames = (info.targets ?? []).map((t) => t.share ? `${t.label} (${t.share})` : t.label);
   // Modes, X and costs, as the stack section shows them.
   const lines = [
+    entry.spell_copy ? 'Copy' : null,
     entry.chosen_mode_labels?.length ? `Modes: ${entry.chosen_mode_labels.join('; ')}`
       : modes ? `Chosen modes: ${modes.length ? modes.map((mode) => `Mode ${mode + 1}`).join(', ') : 'None'}` : null,
     entry.x != null ? `X = ${entry.x}` : null,
@@ -677,11 +678,10 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
     entry.cant_be_countered ? "Can't be countered" : null,
   ].filter((line): line is string => line !== null);
   const facts = [
-    entry.spell_copy ? 'Copy' : null,
     ...lines,
     entry.mana_value != null ? `Mana value: ${entry.mana_value}` : null,
     targetNames.length ? `Target${targetNames.length > 1 ? 's' : ''}: ${targetNames.join(', ')}` : null,
-    entry.cast_complete ? null : 'Being cast',
+    announcing(entry) ?? null,
   ].filter((fact): fact is string => fact !== null);
   // Copies and triggers that read alike, with the same targets, fold into one row.
   const run = (face: PlayFace) => entry.spell_copy || entry.triggered
@@ -710,6 +710,13 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
  * names its active face; once it has gone, its printed card by Oracle
  * identity (all names of a several-faced card, with no text, since which
  * face it had is unknown). */
+/** An entry core has not finished announcing, in words for its kind: a
+ * spell is being cast (CR 601.2), an activated ability activated (CR 602.2),
+ * a trigger put on the stack (CR 603.3). A copy is never cast (CR 707.10). */
+function announcing(entry: View['stack'][number]): string | undefined {
+  return entry.cast_complete || entry.spell_copy ? undefined : entry.spell ? 'Being cast' : entry.ability ? 'Being activated' : 'Being put on the stack';
+}
+
 function sourceFace(entry: View['stack'][number], byHandle: ReadonlyMap<string, VisibleObject>, printed: Printings, images: CardImages): PlayFace | null {
   const source = entry.ability ?? entry.triggered;
   const handle = entry.ability?.source.current ?? entry.triggered?.source?.current;
