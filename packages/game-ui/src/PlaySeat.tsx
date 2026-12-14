@@ -67,14 +67,15 @@ export function PlaySeatView({ seat, width, cells, rowStart, peeking = false, li
   const nameRef = useRef<HTMLElement>(null);
   const [brief, setBrief] = useState<0 | 1 | 2>(0);
   const [, remeasure] = useState(0);
+  const fitted = !!seat.commander && !seat.out;
   useEffect(() => {
     const top = nameRef.current?.parentElement;
-    if (!top || !seat.commander) return;
+    if (!top || !fitted) return;
     const observer = new ResizeObserver(() => remeasure((n) => n + 1));
     observer.observe(top);
     void document.fonts?.ready.then(() => remeasure((n) => n + 1));
     return () => observer.disconnect();
-  }, [!seat.commander]);
+  }, [fitted]);
   useLayoutEffect(() => {
     const name = nameRef.current, mark = name?.querySelector<HTMLElement>('[data-play-commander]');
     if (!name || !mark || getComputedStyle(mark).display === 'none') return;
