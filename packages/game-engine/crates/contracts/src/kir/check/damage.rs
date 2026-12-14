@@ -212,24 +212,8 @@ impl Walk<'_, '_> {
                     return unaudited("noncreature target's power or toughness");
                 }
             }
-            Ref::EventObject { .. } => {
-                // An entry can name a noncreature. Only a creature predicate
-                // proves a power read of the entering object.
-                if let Amount::StatOf {
-                    object: Ref::EventObject { .. },
-                    stat: Stat::Power,
-                } = amount
-                {
-                    let event = self.env.event.ok_or_else(|| {
-                        KirError::Scope("event object damage without event".into())
-                    })?;
-                    if matches!(event.pattern(), EventPattern::Enters { object, .. }
-                        if !object.0.contains(&Atom::Type { kind: CardKind::Creature }))
-                    {
-                        return unaudited("entered creature's power");
-                    }
-                }
-            }
+            // CR 208.3: an entered noncreature has no power, so it deals 0.
+            Ref::EventObject { .. } => {}
             _ => return unaudited("damage source"),
         }
         Ok(())

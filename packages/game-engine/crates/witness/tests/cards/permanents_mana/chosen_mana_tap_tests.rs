@@ -179,9 +179,9 @@ fn chosen_mana_tap_reversal_relic_heritage_and_baylen() {
     let [src, stolen, ready, new_elf] = [0, 1, 2, 3].map(|i| g.obj(i));
     assert!(!g.current(new_elf).unwrap().attack_ready);
     exec(&mut g, "mana 0");
-    offer_taps(&mut g, &[src, stolen]);
+    offer_taps(&mut g, &[new_elf, src, stolen, ready]);
     Driver::pick_object(&mut g, stolen);
-    offer_taps(&mut g, &[ready]);
+    offer_taps(&mut g, &[new_elf, src, ready]);
     forge_activation(&g, |a| {
         a["chosen_prefix"] = serde_json::json!([stolen, ready, new_elf])
     });
@@ -198,13 +198,15 @@ fn chosen_mana_tap_reversal_relic_heritage_and_baylen() {
 
     let mut done = g.fork();
     exec(&mut done, "pickc 2");
-    offer_taps(&mut done, &[new_elf]);
+    offer_taps(&mut done, &[new_elf, src]);
     exec(&mut done, "pickc 3; req; restore");
     check(&done, "mana 0=G:3; tap 1=y; tap 3=y; tap 0=n");
 
     exec(&mut g, "concede 1");
+    let mut left = vec![new_elf, src, ready];
     for (o, c) in [(src, 0), (ready, 2), (new_elf, 3)] {
-        offer_taps(&mut g, &[o]);
+        offer_taps(&mut g, &left);
+        left.retain(|&x| x != o);
         exec(&mut g, &format!("pickc {c}"));
     }
     exec(&mut g, "req; restore");

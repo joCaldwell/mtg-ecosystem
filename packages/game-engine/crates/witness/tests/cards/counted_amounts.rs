@@ -89,6 +89,17 @@ fn dynamic_counts_evaluated_tokens_halves_and_entry_counters() {
             "pt 1=4/2",
         ),
         (
+            // CR 608.2h: X reads the sacrificed creature's and the cast spell's stats.
+            "Dina and Erratic Cyclops read the sacrificed creature and the cast spell",
+            &[
+                record!("2121bcb4-f5fe-447f-9112-c7e5b5c45baf"),
+                record!("19a11c33-269a-45d3-86c7-827965053f26"),
+            ],
+            "0B Dina, Soul Steeper; 0B Erratic Cyclops; 0B Colossal Dreadmaw; 0H Murder; 0B Swamp*4; 1B Grizzly Bears",
+            "act 0; pay 7; req; pickc 2; settle_order; play 3 t=8 pay=4..=6 check",
+            "zone 2=G0; zone 8=G1; pt 0=7/3; pt 1=3/8",
+        ),
+        (
             "Gatekeeper Gargoyle counts only its controller's Gates",
             &[GARGOYLE, GUILDGATE],
             "0H Gatekeeper Gargoyle; 0B Azorius Guildgate*2; 1B Azorius Guildgate; 0B Island*6",

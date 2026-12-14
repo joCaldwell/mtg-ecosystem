@@ -117,7 +117,7 @@ fn attack_destinations_and_defending_seat_bindings() {
     // Annihilator keeps defending seat 1 even after Rescue bounces attacked Jace in response.
     let mut g = setup(
         &[CRUSHER, JACE, RESCUE],
-        "step=BeginCombat; 0B Ulamog's Crusher; 1B Jace Beleren; 1H Rescue; 1B Island; 1B Plains; libs Island*6",
+        "step=BeginCombat; 0B Ulamog's Crusher; 1B Jace Beleren; 1H Rescue; 1B Island; 1B Plains; 1B Forest; libs Island*6",
     );
     let (crusher, jace) = (g.obj(0), g.obj(1));
     declare(&mut g, &[(crusher, Candidate::Object { object: jace })]);
@@ -132,10 +132,10 @@ fn attack_destinations_and_defending_seat_bindings() {
     assert_recoverable_pending(&g);
     exec(&mut g, "choice");
     let d = g.expect_decision(1, Reason::Sacrifice);
-    assert_eq!(d.objects_offered(), [g.obj(3), g.obj(4)]);
+    assert_eq!(d.objects_offered(), [g.obj(3), g.obj(4), g.obj(5)]);
     assert_recoverable_pending(&g);
     exec(&mut g, "pickc 3,4; settle");
-    check(&g, "zone 3=G1; zone 4=G1");
+    check(&g, "zone 3=G1; zone 4=G1; zone 5=B");
 
     // Bears sacrificed to Phyrexian Tower to pay Baird's attack tax leaves Sharpshooter attacking alone
     // (Cathedral exalted triggers, Sharpshooter training does not).

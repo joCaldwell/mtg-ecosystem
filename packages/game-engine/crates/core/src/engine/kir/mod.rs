@@ -959,6 +959,16 @@ fn kernel_amount(txn: &RulesTxn, frame: &Resolving, amount: &Amount) -> Result<Q
             };
             Ok(value.max(Quantity::zero()))
         }
+        Amount::StatOf {
+            object:
+                object @ (Ref::EventObject { .. }
+                | Ref::CostResult {
+                    role: mtg_contracts::kir::StepRole::Objects,
+                }),
+            stat,
+        } => Ok(txn
+            .measured_stat(frame, object, *stat)?
+            .max(Quantity::zero())),
         _ => Err("kernel amount has no audited evaluation".into()),
     }
 }

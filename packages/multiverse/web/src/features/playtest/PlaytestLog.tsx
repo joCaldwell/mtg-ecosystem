@@ -25,7 +25,7 @@ export function PlaytestLog({ view }: { view: PlaytestView }) {
     counts: turn.counts,
     played: turn.played.map((p) => ({ card: logCard(view, p.oracle, s.cards[p.oracle]?.name ?? ""), seat: p.seat })),
     runs: () => logRuns(s, turn.lines).map((run) => ({
-      seat: run.seat, name: name(run.seat),
+      seat: run.seat, name: run.seat ? name(run.seat) : "",
       lines: run.lines.map((line) => ({ key: line.key, parts: line.parts.map(part(view)) })),
     })),
   }));

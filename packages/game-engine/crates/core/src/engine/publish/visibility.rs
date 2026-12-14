@@ -1856,6 +1856,11 @@ fn object_core(
 ) -> Result<ObjectCore, String> {
     let static_sources = index.map(|index| index.static_sources.as_slice());
     let definition = txn.copiable_definition(object.id)?;
+    // CR 702.26b, 708.2, 613.1f: the same active printed text feeds
+    // static rows and the public token proofs for every viewer.
+    let printed_active = object.present_on_battlefield()
+        && object.face_down.is_none()
+        && !txn.printed_abilities_lost_with_sources(object.id, static_sources)?;
     let token = if let Some(token) = txn
         .state
         .rules
@@ -1863,32 +1868,24 @@ fn object_core(
         .get(&object.id.card)
         .filter(|t| t.is_token(object))
     {
-        // CR 702.26b, 708.2, 613.1f: prove the active printed text from the
-        // current public incarnation and the same ability layers for every seat.
-        let mana_template = match &token.spec {
+        let printed_recipe = match &token.spec {
             super::super::tokens::TokenTemplate::Recipe(recipe)
-                if object.present_on_battlefield() && object.face_down.is_none() =>
+                if printed_active && recipe.abilities.matches(definition) =>
             {
-                match mtg_contracts::PredefinedToken::of(recipe) {
-                    Some(kind)
-                        if !recipe.abilities.mana_abilities.is_empty()
-                            && recipe.abilities.matches(definition)
-                            && !txn.printed_abilities_lost_with_sources(
-                                object.id,
-                                static_sources,
-                            )? =>
-                    {
-                        Some(kind)
-                    }
-                    _ => None,
-                }
+                Some(recipe)
             }
             _ => None,
         };
         Some(VisibleToken {
             name: token.definition.name.clone(),
             keywords: token.definition.keywords.clone(),
-            mana_template,
+            quiet: printed_recipe.is_some_and(|recipe| {
+                recipe.abilities.static_abilities.is_empty()
+                    && recipe.abilities.triggered.is_empty()
+            }),
+            mana_template: printed_recipe
+                .filter(|recipe| !recipe.abilities.mana_abilities.is_empty())
+                .and_then(mtg_contracts::PredefinedToken::of),
             // CR 708.2: a face-down token shows no printing.
             creator_oracle_id: if object.face_down.is_some() {
                 None
@@ -1974,12 +1971,7 @@ fn object_core(
                 (grant, ability.clone(), txn.granted_line(grant, None, own))
             })
             .collect(),
-        // CR 708.2, 702.26b, 613.1f: a face-down, phased-out or ability-less
-        // permanent shows no printed static line.
-        statics: if object.present_on_battlefield()
-            && object.face_down.is_none()
-            && !txn.printed_abilities_lost_with_sources(object.id, static_sources)?
-        {
+        statics: if printed_active {
             static_rows(definition)
         } else {
             vec![]
@@ -2242,11 +2234,16 @@ fn project_stack_entry<
         controller: instance.controller,
         cast_complete: txn.stack_entry_complete(instance),
         spell_copy: txn.is_spell_copy(instance),
-        flashback: instance.kind.is_spell()
-            && matches!(instance.cast_from, Zone::Graveyard { .. })
-            && txn
-                .stack_definition(instance)
-                .is_ok_and(|d| d.flashback.is_some()),
+        flashback: casting::cast_with_flashback(txn, instance),
+        permission_oracle_id: if instance.kind.is_spell() && !txn.is_spell_copy(instance) {
+            casting::permission_oracle_id(
+                txn,
+                instance.play_permission.as_ref(),
+                Some(instance.source_id()?.card),
+            )
+        } else {
+            None
+        },
         cant_be_countered: txn.spell_cannot_be_countered(instance)?,
         targets,
     })

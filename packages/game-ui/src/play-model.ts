@@ -281,6 +281,9 @@ export interface PlaySeat {
   readonly acting?: boolean;
   /** The player's unspent mana: the chip shows it while there is any. */
   readonly pool?: PlayManaPool;
+  /** Cards in this player's hand the viewer sees, such as one revealed
+   * while its ability is on the stack: marked on the chip's hand count. */
+  readonly revealed?: readonly PlayCard[];
 }
 
 export interface PlayTableModel {

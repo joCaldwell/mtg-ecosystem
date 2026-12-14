@@ -21,7 +21,21 @@ fn combat_keyword_triggers_exalted_dethrone_afflict_melee_flanking_and_actuals()
         "step=BeginCombat; 0B Grizzly Bears; 0B Ignoble Hierarch; 0B Cathedral of War; 1B Ignoble Hierarch; libs Island*6",
     );
     let (bears, ign, cat, opp) = (g.obj(0), g.obj(1), g.obj(2), g.obj(3));
-    exec(&mut g, "atk 0->2; order 0,1; req");
+    let events = g.capture_table_events(|g| exec(g, "atk 0->2; order 0,1; req"));
+    // CR 508.1, 508.2: every seat reads the declaration before its triggers.
+    for seat in events {
+        let declared = seat.iter().position(|e| {
+            matches!(e, VisibleTableEvent::AttackersDeclared { attacks }
+                if matches!(attacks[..], [VisibleAttack { defender: PlayerId(2), planeswalker: None, .. }]))
+        });
+        let pushed = seat
+            .iter()
+            .position(|e| matches!(e, VisibleTableEvent::Pushed { .. }));
+        assert!(
+            matches!((declared, pushed), (Some(d), Some(p)) if d < p),
+            "{seat:?}"
+        );
+    }
     let cnt = |src| {
         g.state
             .rules

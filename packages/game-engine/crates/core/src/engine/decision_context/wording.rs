@@ -6,7 +6,7 @@ use mtg_contracts::kir::{
 };
 mod events;
 mod offers;
-pub(super) use offers::{activation, anchor_word, cast_route, cost_name, mode};
+pub(super) use offers::{activation, anchor_word, cast_route, cost_name, mode, term_words};
 
 /// CR 608.2c, 614.1a: where a pending search or inspected pick is
 /// instructed to go, never the result after replacements (CR 903.9b's

@@ -562,7 +562,7 @@ pub(super) fn cast_route(
                 .permission
                 .as_ref()
                 .and_then(|id| txn.permission_cost(id));
-            let route = if cost.is_some_and(|cost| cost.exile_on_leave) {
+            let route = if casting::uses_flashback(cost, None) {
                 Flashback
             } else {
                 Permission
