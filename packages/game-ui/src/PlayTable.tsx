@@ -448,7 +448,21 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     // The field, or the board beside the rail while choosing an opening hand.
     const field = frame.querySelector('[data-play-field]')?.getBoundingClientRect();
     const start = field?.left ?? inner.left + FIT.pad, end = field?.right ?? (rail?.left ?? inner.right) - FIT.pad;
-    const top = field?.top ?? inner.top + FIT.pad, bottom = field?.bottom ?? inner.bottom - FIT.inset;
+    let top = field?.top ?? inner.top + FIT.pad, bottom = field?.bottom ?? inner.bottom - FIT.inset;
+    // A card on an open stage (a Gallery's grid, a look) previews inside its
+    // scroller, else from its own top, and above the bar: clear of the
+    // stage's heading, tools and bar.
+    const onStage = stageRef.current;
+    const staging = Boolean(onStage?.hasAttribute('data-open') && onStage.contains(shown.element));
+    let scroller: DOMRect | null = null;
+    if (onStage && staging) {
+      let band: Element | null = shown.element.parentElement;
+      while (band && band !== onStage && !/auto|scroll/.test(getComputedStyle(band).overflowY)) band = band.parentElement;
+      scroller = band && band !== onStage ? band.getBoundingClientRect() : null;
+      const bar = frame.querySelector('[data-play-prompt] [data-play-keep]')?.getBoundingClientRect();
+      top = Math.max(top, scroller?.top ?? shown.element.getBoundingClientRect().top);
+      bottom = Math.min(bottom, scroller?.bottom ?? bottom, bar ? bar.top - FIT.pad : bottom);
+    }
     // Where the card rests: less any slide its slot is still making (useSlide).
     // A hand card turns and rises inside its slot, which never does: measure the slot.
     const slot = shown.element.closest<HTMLElement>('[data-play-slot]');
@@ -472,7 +486,16 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     const height = frameHeight?.id === live.id ? frameHeight.height : width * RATIO + PREVIEW_STRIPS;
     const overlap = (x: number) => Math.max(0, Math.min(card.right, x + width) - Math.max(card.left, x))
       * Math.max(0, Math.min(card.bottom, top + height) - Math.max(card.top, top));
-    const home = end - width, x = overlap(home) > overlap(start) ? start : home;
+    const home = end - width;
+    let x = overlap(home) > overlap(start) ? start : home;
+    // A stage card previews level with itself: beside its grid where that
+    // fits, else beside the card, right before left, anywhere on the veiled
+    // table, never on its heading.
+    if (staging) {
+      const sides = [scroller, card].flatMap((r) => r ? [r.right + FIT.pad, r.left - FIT.pad - width] : []);
+      const side = sides.find((at) => at >= inner.left + FIT.pad && at + width <= inner.right - FIT.pad);
+      if (side !== undefined) { x = side; top = Math.max(top, Math.min(card.top, bottom - height)); }
+    }
     const next: PreviewDock = { left: x - outer.left, top: top - outer.top, width };
     setDock((prev) => prev && prev.left === next.left && prev.top === next.top && prev.width === next.width ? prev : next);
   }, [shown, model, box, cards, alternate, frameHeight]);

@@ -201,8 +201,13 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     const exiler = object.exiled_by ? byHandle.get(object.exiled_by) : undefined;
     const linked = exiles.get(object.handle);
     const goaders = object.designations?.goaders.map(name) ?? [];
-    const now = c && (object.zone.zone === 'battlefield' || object.zone.zone === 'stack')
-      ? `Now: ${cardTypes(c).join(' ')}${c.subtypes.length ? ` — ${c.subtypes.join(' ')}` : ''}` : null;
+    const shown = facesOf(object, printed, images);
+    // The current types, only where they differ from the face's type line
+    // (less its supertypes, which core does not restate here).
+    const types = c && (object.zone.zone === 'battlefield' || object.zone.zone === 'stack')
+      ? `${cardTypes(c).join(' ')}${c.subtypes.length ? ` — ${c.subtypes.join(' ')}` : ''}` : null;
+    const now = types && types.toLowerCase() !== shown.face.typeLine?.replace(/\b(Legendary|Basic|Snow|World) /g, '').toLowerCase()
+      ? `Now: ${types}` : null;
     const facts = [
       object.designations?.monstrous ? 'Monstrous' : null,
       object.designations?.ring_bearer ? RING_BEARER.label : null,
@@ -243,7 +248,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     return {
       id: object.handle,
       ...(stackKey ? { stackKey } : {}),
-      ...facesOf(object, printed, images),
+      ...shown,
       ...(object.zone.zone === 'battlefield' ? { tapped: object.tapped } : {}),
       ...(object.token ? { token: true } : {}),
       ...(object.face_down ? { faceDown: true } : {}),
