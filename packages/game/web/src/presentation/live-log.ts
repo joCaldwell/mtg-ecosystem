@@ -121,8 +121,31 @@ class Lines {
       return { key: `${cursor}.${i}`, turn: opening ? 0 : draft.turn, player: draft.player, parts, ...extra };
     });
     // Earlier turns first, each in the order its lines were found.
-    return entries.map((entry, i) => [entry, i] as const).sort(([a, i], [b, j]) => a.turn - b.turn || i - j).map(([entry]) => entry);
+    return entries.map((entry, i) => [entry, i] as const).sort(([a, i], [b, j]) => a.turn - b.turn || i - j).map(([entry]) => entry).reduce(alike, []);
   }
+}
+/** Adjacent lines of one view that say the same of another copy of the same
+ * card read as one with a count ("Spike Feeder ×2 died"); one card twice
+ * stays two lines. Only a line naming one card and
+ * carrying nothing but lights merges, so no tally is lost. */
+function alike(entries: LogEntry[], entry: LogEntry): LogEntry[] {
+  const prev = entries.at(-1), was = prev && soleCard(prev), now = soleCard(entry);
+  if (!prev || !was || !now || prev.player !== entry.player || prev.turn !== entry.turn
+    || now.object.handle === was.object.handle || !sameCard(was.object, now.object) || shape(prev) !== shape(entry)) return [...entries, entry];
+  const n = Number(COUNT.exec(String(prev.parts[was.at + 1]))?.[1] ?? 1) + 1;
+  const lights = [...prev.lights ?? [], ...entry.lights ?? []];
+  return [...entries.slice(0, -1), { ...prev, parts: [...prev.parts.slice(0, was.at + 1), ` ×${n}`, ...entry.parts.slice(now.at + 1)], ...(lights.length ? { lights } : {}) }];
+}
+const COUNT = /^ ×(\d+)$/;
+const MERGEABLE = new Set(['key', 'turn', 'player', 'parts', 'lights']);
+/** A line's words with its card as a slot and any count dropped. */
+const shape = (entry: LogEntry) => JSON.stringify(entry.parts.flatMap((p): unknown[] => typeof p === 'string' ? (COUNT.test(p) ? [] : [p]) : 'object' in p ? [0] : [p]));
+/** A line's only card, when it names exactly one and carries no more than lights. */
+function soleCard(entry: LogEntry): { readonly at: number; readonly object: VisibleObject } | null {
+  if (!Object.keys(entry).every((k) => MERGEABLE.has(k))) return null;
+  const cards = entry.parts.flatMap((p, at) => typeof p === 'object' && ('object' in p || 'oracle_id' in p) ? [{ at, p }] : []);
+  const only = cards.length === 1 ? cards[0]! : null;
+  return only && 'object' in only.p ? { at: only.at, object: only.p.object } : null;
 }
 /** Only collapse repeated names when the same printing can represent them. */
 const cardKey = (o: VisibleObject) => o.face_down ? `handle:${o.handle}` : o.token
@@ -142,7 +165,7 @@ const list = (objects: readonly VisibleObject[]): LogPart[] => {
 
 const turnOf = (view: View) => (view.setup ? 0 : view.turn.number);
 const castingIn = (view: View): LiveLog['casting'] =>
-  Object.fromEntries(view.stack.flatMap((entry) => entry.spell && !entry.cast_complete && !entry.spell_copy ? [[entry.spell, null]] : []));
+  Object.fromEntries(view.stack.flatMap((entry) => entry.spell && !entry.cast_complete ? [[entry.spell, null]] : []));
 const newestRoll = (view: View) => Math.max(-1, ...(view.random_outcomes ?? []).map((outcome) => outcome.id));
 
 function advance(log: LiveLog, cursor: string, view: View, events: readonly VisibleTableEvent[]): LiveLog {
@@ -454,8 +477,8 @@ function departures(lines: Lines, before: View, events: readonly VisibleTableEve
   for (const e of events) {
     if (e.kind !== 'departed') continue;
     const entry = before.stack.find((s) => s.handle === e.handle);
-    // A cast or activation backed out before it finished was never logged; a copy is never cast (CR 707.10).
-    if (!entry?.cast_complete && !entry?.spell_copy) continue;
+    // A cast or activation backed out before it finished was never logged.
+    if (!entry?.cast_complete) continue;
     if (entry.spell) named.add(entry.spell);
     const word = { word: OUTCOME_WORDS[e.outcome.result], player: entry.controller };
     const to = e.outcome.result === 'removed' && e.destination ? [` for ${ZONE_WORDS[e.destination.zone]}`] : [];

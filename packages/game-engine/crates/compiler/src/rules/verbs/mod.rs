@@ -1948,6 +1948,10 @@ fn lower_action(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Fai
             reads_only(s, &["amount"])?;
             keyword_actions::support(cx, &e.amount)
         }
+        E::Variant76(e) if e.effect == ast::EffectVariant76Effect::Bolster => {
+            reads_only(s, &["amount"])?;
+            keyword_actions::bolster(cx, &e.amount)
+        }
         E::Variant52(e) => {
             reads_only(s, &["action", "who", "times"])?;
             keyword_actions::lower(cx, e.action.as_str(), &e.who, e.times.as_deref(), |cx| {

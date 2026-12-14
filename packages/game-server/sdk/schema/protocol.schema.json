@@ -1382,6 +1382,34 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 701.39a: the least value of `of` over the members of `over`,\neach bound in turn as `BoundVar { id: var }`; the twin of\n[`Self::Greatest`]. Zero when `over` is empty: a reader is sound only\nwhere nothing acts on that zero, as when a choice compares against the\nleast over the same set it chooses from (an empty set offers nothing).",
+            "properties": {
+              "amount": {
+                "const": "least",
+                "type": "string"
+              },
+              "of": {
+                "$ref": "#/definitions/Amount"
+              },
+              "over": {
+                "$ref": "#/definitions/Domain"
+              },
+              "var": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "amount",
+              "var",
+              "over",
+              "of"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 608.2h: \"N for each [filter]\": `factor` times a resolution count.",
             "properties": {
               "amount": {
@@ -6070,6 +6098,34 @@
             "properties": {
               "amount": {
                 "const": "greatest",
+                "type": "string"
+              },
+              "of": {
+                "$ref": "#/definitions/Amount"
+              },
+              "over": {
+                "$ref": "#/definitions/Domain"
+              },
+              "var": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "amount",
+              "var",
+              "over",
+              "of"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 701.39a: the least value of `of` over the members of `over`,\neach bound in turn as `BoundVar { id: var }`; the twin of\n[`Self::Greatest`]. Zero when `over` is empty: a reader is sound only\nwhere nothing acts on that zero, as when a choice compares against the\nleast over the same set it chooses from (an empty set offers nothing).",
+            "properties": {
+              "amount": {
+                "const": "least",
                 "type": "string"
               },
               "of": {
@@ -11113,6 +11169,16 @@
               "event": {
                 "const": "enters",
                 "type": "string"
+              },
+              "from": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/HistoryZone"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "object": {
                 "$ref": "#/definitions/Pred"
@@ -19118,16 +19184,30 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 122.1, 609.3: remove up to the specified count from a legal target.",
+            "description": "CR 122.1, 609.3: remove up to the specified count from a legal target.\n`counter: None` is every kind; `amount: None` is all of them. Over\nseveral objects it is one simultaneous event (CR 608.2f).",
             "properties": {
               "amount": {
-                "$ref": "#/definitions/ExactQuantity"
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/ExactQuantity"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "counter": {
-                "$ref": "#/definitions/CounterKind"
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/CounterKind"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "from": {
-                "$ref": "#/definitions/Ref"
+                "$ref": "#/definitions/SetExpr"
               },
               "verb": {
                 "const": "remove_counters",
@@ -19136,9 +19216,7 @@
             },
             "required": [
               "verb",
-              "from",
-              "counter",
-              "amount"
+              "from"
             ],
             "type": "object"
           },
@@ -20037,6 +20115,35 @@
             "properties": {
               "amount": {
                 "const": "greatest",
+                "type": "string"
+              },
+              "of": {
+                "$ref": "#/definitions/Amount"
+              },
+              "over": {
+                "$ref": "#/definitions/Domain"
+              },
+              "var": {
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "amount",
+              "var",
+              "over",
+              "of"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 701.39a: the least value of `of` over the members of `over`,\neach bound in turn as `BoundVar { id: var }`; the twin of\n[`Self::Greatest`]. Zero when `over` is empty: a reader is sound only\nwhere nothing acts on that zero, as when a choice compares against the\nleast over the same set it chooses from (an empty set offers nothing).",
+            "properties": {
+              "amount": {
+                "const": "least",
                 "type": "string"
               },
               "of": {
@@ -25200,6 +25307,35 @@
             "properties": {
               "amount": {
                 "const": "greatest",
+                "type": "string"
+              },
+              "of": {
+                "$ref": "#/definitions/Amount"
+              },
+              "over": {
+                "$ref": "#/definitions/Domain"
+              },
+              "var": {
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "amount",
+              "var",
+              "over",
+              "of"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 701.39a: the least value of `of` over the members of `over`,\neach bound in turn as `BoundVar { id: var }`; the twin of\n[`Self::Greatest`]. Zero when `over` is empty: a reader is sound only\nwhere nothing acts on that zero, as when a choice compares against the\nleast over the same set it chooses from (an empty set offers nothing).",
+            "properties": {
+              "amount": {
+                "const": "least",
                 "type": "string"
               },
               "of": {
@@ -30666,6 +30802,16 @@
               "event": {
                 "const": "enters",
                 "type": "string"
+              },
+              "from": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/HistoryZone"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "object": {
                 "$ref": "#/definitions/Pred"
@@ -41806,16 +41952,30 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 122.1, 609.3: remove up to the specified count from a legal target.",
+            "description": "CR 122.1, 609.3: remove up to the specified count from a legal target.\n`counter: None` is every kind; `amount: None` is all of them. Over\nseveral objects it is one simultaneous event (CR 608.2f).",
             "properties": {
               "amount": {
-                "$ref": "#/definitions/ExactQuantity"
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/ExactQuantity"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "counter": {
-                "$ref": "#/definitions/CounterKind"
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/CounterKind"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "from": {
-                "$ref": "#/definitions/Ref"
+                "$ref": "#/definitions/SetExpr"
               },
               "verb": {
                 "const": "remove_counters",
@@ -41824,9 +41984,7 @@
             },
             "required": [
               "verb",
-              "from",
-              "counter",
-              "amount"
+              "from"
             ],
             "type": "object"
           },
@@ -45929,6 +46087,35 @@
             "properties": {
               "amount": {
                 "const": "greatest",
+                "type": "string"
+              },
+              "of": {
+                "$ref": "#/definitions/Amount"
+              },
+              "over": {
+                "$ref": "#/definitions/Domain"
+              },
+              "var": {
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "amount",
+              "var",
+              "over",
+              "of"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 701.39a: the least value of `of` over the members of `over`,\neach bound in turn as `BoundVar { id: var }`; the twin of\n[`Self::Greatest`]. Zero when `over` is empty: a reader is sound only\nwhere nothing acts on that zero, as when a choice compares against the\nleast over the same set it chooses from (an empty set offers nothing).",
+            "properties": {
+              "amount": {
+                "const": "least",
                 "type": "string"
               },
               "of": {
@@ -51395,6 +51582,16 @@
               "event": {
                 "const": "enters",
                 "type": "string"
+              },
+              "from": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/HistoryZone"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "object": {
                 "$ref": "#/definitions/Pred"
@@ -62612,16 +62809,30 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 122.1, 609.3: remove up to the specified count from a legal target.",
+            "description": "CR 122.1, 609.3: remove up to the specified count from a legal target.\n`counter: None` is every kind; `amount: None` is all of them. Over\nseveral objects it is one simultaneous event (CR 608.2f).",
             "properties": {
               "amount": {
-                "$ref": "#/definitions/ExactQuantity"
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/ExactQuantity"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "counter": {
-                "$ref": "#/definitions/CounterKind"
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/CounterKind"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "from": {
-                "$ref": "#/definitions/Ref"
+                "$ref": "#/definitions/SetExpr"
               },
               "verb": {
                 "const": "remove_counters",
@@ -62630,9 +62841,7 @@
             },
             "required": [
               "verb",
-              "from",
-              "counter",
-              "amount"
+              "from"
             ],
             "type": "object"
           },

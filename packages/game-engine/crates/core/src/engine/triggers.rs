@@ -1729,6 +1729,18 @@ impl TriggerEventWitness {
         matches!(self, Self::TokenEntered { .. } | Self::Entered { .. })
             || matches!(self, Self::ZoneChange { change: m, .. } if m.destination == Zone::Battlefield && m.from != Zone::Battlefield)
     }
+
+    /// CR 603.6a, 400.7: read the move's origin even for a face-down entry
+    /// from exile. A permanent cast from a graveyard enters from the stack.
+    fn entry_from_holds(&self, from: Option<kir::HistoryZone>, you: PlayerId) -> bool {
+        let Some(zone) = from else { return true };
+        let origin = match self {
+            Self::ZoneChange { change, .. } => Some(change.from),
+            Self::Entered { movement, .. } => movement.as_ref().map(|m| m.from),
+            _ => None,
+        };
+        origin.is_some_and(|origin| cast_zone_holds(Some(zone), None, origin, you))
+    }
 }
 /// CR 603.10: the facts an event froze for its object, read as the object
 /// was at that moment: the entering permanent, the declared attacker, the
@@ -1744,6 +1756,10 @@ pub(super) struct Frozen<'a> {
 impl ObjectFacts for Frozen<'_> {
     fn zone(&self) -> Zone {
         self.facts.zone
+    }
+    // CR 122.1, 603.2, 608.2h: use the recorded appearance even if the object has changed.
+    fn counters(&self, kind: Option<&kir::CounterKind>) -> Option<Quantity> {
+        Some(self.facts.counter_balance(kind))
     }
     fn owner(&self) -> Option<PlayerId> {
         Some(self.facts.owner)
