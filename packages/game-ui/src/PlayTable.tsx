@@ -681,7 +681,8 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
         {rollNotice && <PlayRollNotice key={rollNotice.outcome.id} frame={layout} outcome={rollNotice.outcome}
           anchor={rollAnchor} dockSeat={rollSeat} early={rollNotice.early} announce={announceRoll}
           diceLanded={landedDiceId === rollNotice.outcome.id} onLand={rollNotice.onLand} onDone={rollNotice.onDone} />}
-        {revealNotice && !rollNotice && <PlayRevealNotice key={revealNotice.reveal.id} frame={layout} reveal={revealNotice.reveal}
+        {/* A reveal waits for a roll, and for an open zone chooser it would cover. */}
+        {revealNotice && !rollNotice && !overlay && <PlayRevealNotice key={revealNotice.reveal.id} frame={layout} reveal={revealNotice.reveal}
           announce={announceRoll} onDone={revealNotice.onDone} />}
         {(rollNotice !== undefined || revealNotice !== undefined) && <div className={styles.rollAnnouncement} role="status" aria-live="polite" aria-atomic="true">
           {rollAnnouncement && <span key={rollAnnouncement.id}>{rollAnnouncement.message}</span>}

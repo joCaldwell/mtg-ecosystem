@@ -93,6 +93,8 @@ test('an in-game hand reveal is logged and shown once; a returning cast or the v
   assert.deepEqual(feed.queue.map(({ player, from, cards }) => ({ player, from, cards })),
     [{ player: 1, from: 'hand', cards: ['bear'] }, { player: 0, from: 'hand', cards: ['bear'] }]);
   assert.deepEqual(dismissReveal(feed, 0).queue.map((r) => r.player), [0]);
+  // Across a resume gap another player's new row may be your private look: nothing shows.
+  assert.deepEqual(observeReveals(null, 'match', [trail[0]!, { ...trail[1]!, cursor: String(BigInt(trail[1]!.cursor) + 2n) }]).queue, []);
 });
 
 test('your draws name their cards; another player\'s draws are a count, never a card', () => {

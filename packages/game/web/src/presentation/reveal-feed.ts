@@ -28,9 +28,11 @@ export function addedRows(before: readonly [number, string][] | undefined, now: 
  * or may be private. Skipped: a row a reversed cast brought back (its
  * unfinished spell left the stack in the same diff); a row a library reveal
  * already showed (a revealed search put into hand); and another player's
- * row while the viewer's own spell or ability was resolving, which may be the
- * viewer's private look (CR 701.20e). A missed line beats a false one. */
-export function revealsBetween(before: View | null, view: View): Reveal[] {
+ * row while the viewer's own spell or ability was on the stack, or across
+ * more than one publication (`whole` false, as after a resume), which may be
+ * the viewer's private look (CR 701.20e). Opening reveals (CR 103.6b) are
+ * logged but get no table notice. A missed line beats a false one. */
+export function revealsBetween(before: View | null, view: View, whole: boolean): Reveal[] {
   const out = new Map<string, { player: number; from: Reveal['from']; cards: string[] }>();
   const add = (player: number, from: Reveal['from'], oracle: string) => {
     const key = `${player}|${from}`;
@@ -42,7 +44,7 @@ export function revealsBetween(before: View | null, view: View): Reveal[] {
   const onStack = new Set(view.objects.filter((o) => o.zone.zone === 'stack').map((o) => o.handle));
   const reversed = (before?.objects ?? []).filter((o) => o.zone.zone === 'stack' && !onStack.has(o.handle)
     && before!.stack.some((entry) => entry.spell === o.handle && !entry.cast_complete)).map((o) => `${o.owner}\n${o.oracle_id}`);
-  const looking = before?.stack.at(-1)?.controller === view.viewer;
+  const looking = !whole || (before?.stack.some((entry) => entry.controller === view.viewer) ?? false);
   for (const [player, oracle] of addedRows(before?.known_searched_hand, view.known_searched_hand)) {
     const key = `${player}\n${oracle}`, back = reversed.indexOf(key);
     if (back >= 0) { reversed.splice(back, 1); continue; }
@@ -52,6 +54,9 @@ export function revealsBetween(before: View | null, view: View): Reveal[] {
   for (const [player, oracle] of library) add(player, 'library', oracle);
   return [...out.values()];
 }
+
+/** Whether `cursor` is the publication right after `last` (seat cursors count up by one). */
+export const follows = (last: string | null, cursor: string) => last !== null && BigInt(cursor) === BigInt(last) + 1n;
 
 /** A reveal the table shows beside its revealer for a beat; `id` orders them. */
 export interface QueuedReveal extends Reveal { readonly id: number }
@@ -72,7 +77,7 @@ export function observeReveals(feed: RevealFeed | null, scope: string, steps: re
   for (const { cursor, observation } of steps) {
     if (next.cursor !== null && BigInt(cursor) <= BigInt(next.cursor)) continue;
     const view = observation.view, before = next.view;
-    const added = before && !before.setup && !view.setup ? revealsBetween(before, view) : [];
+    const added = before && !before.setup && !view.setup ? revealsBetween(before, view, follows(next.cursor, cursor)) : [];
     const [active, ...pending] = next.queue;
     const latest = [...pending, ...added.map((reveal, i) => ({ ...reveal, id: next.next + i }))].slice(-MAX_PENDING_REVEALS);
     next = { scope, cursor, view, next: next.next + added.length, queue: added.length ? (active ? [active, ...latest] : latest) : next.queue };
