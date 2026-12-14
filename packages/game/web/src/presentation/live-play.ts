@@ -352,23 +352,34 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
   const stack: PlayZone = { id: 'stack', label: 'Stack', cards: view.stack.map((entry, index) => stackCard(entry, index, read.next, byHandle, printed, images, card, stackInfo(entry))) };
   // Core supplies each graveyard bottom to top. Graveyards and exile are public (CR 404.2, 406.3): every seat's piles.
   const pileCards = new Map<string, readonly PlayCard[]>();
-  // A library's top card is shown only where core says this viewer knows it
-  // (a public tuck or reveal, or this seat's look: position 1); nothing else is inferred.
-  const knownTop = (owner: number): PlayCard | null => {
-    const row = view.known_library_positions?.find((known) => known.library_owner === owner && known.position === 1);
+  // A library card is shown only where core says this viewer knows it (a
+  // public tuck or reveal, or this seat's look); nothing else is inferred.
+  const knownAt = (owner: number, position: number): PlayCard | null => {
+    const row = view.known_library_positions?.find((known) => known.library_owner === owner && known.position === position);
+    // The top core sends as an object (one this seat may cast, as with
+    // Mystic Forge) is that object, so it acts like any card.
+    const object = row && position === 1 ? inZone('library', owner).find((o) => o.oracle_id === row.oracle_id) : undefined;
+    if (object) return card(object);
     const face = row ? printed.cards.get(row.oracle_id)?.faces[0] : undefined;
-    return face ? { id: `known:${owner}:top`, face: { name: face.name, image: face.image_url ? images(face.image_url, 'library') : null,
+    return face ? { id: `known:${owner}:${position}`, face: { name: face.name, image: face.image_url ? images(face.image_url, 'library') : null,
       manaCost: face.mana_cost ?? null, typeLine: face.type_line ?? null, text: face.oracle_text ?? null, stats: null } } : null;
   };
   const pilesOf = (player: View['players'][number], prefix: string, seat?: string): PlayPile[] => {
     const yard = graveyards.get(player.player) ?? [];
     const exiled = inZone('exile', player.player);
-    const top = yard.at(-1), known = knownTop(player.player);
+    const top = yard.at(-1), known = knownAt(player.player, 1);
+    // A library with any known card opens in library order, top first: the
+    // known cards face up where they lie, the rest backs.
+    if (view.known_library_positions?.some((row) => row.library_owner === player.player)) {
+      pileCards.set(`${prefix}library`, Array.from({ length: player.library_count }, (_, i) =>
+        knownAt(player.player, i + 1) ?? { id: `library:${player.player}:${i + 1}`, face: { name: '' }, faceDown: true }));
+    }
     pileCards.set(`${prefix}graveyard`, yard.map(card).reverse());
     pileCards.set(`${prefix}exile`, exiled.map(card));
     const own = seat ? { seat } : {};
     return [
-      { id: `${prefix}library`, label: 'Library', count: player.library_count, ...(known ? { top: known, revealed: true } : {}), ...own },
+      { id: `${prefix}library`, label: 'Library', count: player.library_count, ...(known ? { top: known, revealed: true } : {}),
+        ...(known && byHandle.has(known.id) ? { ids: [known.id] } : {}), ...own },
       { id: `${prefix}graveyard`, label: 'Graveyard', count: yard.length, top: top ? card(top) : null, ids: yard.map((o) => o.handle), ...own },
       { id: `${prefix}exile`, label: 'Exile', count: exiled.length, top: exiled.length === 1 ? card(exiled[0]!) : null, ids: exiled.map((o) => o.handle), ...own },
     ];
