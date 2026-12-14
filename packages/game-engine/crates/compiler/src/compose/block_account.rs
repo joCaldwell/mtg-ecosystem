@@ -2708,7 +2708,12 @@ impl<'a> Walker<'a> {
     /// prints is one the target's own description states. Any other case
     /// is unproved.
     fn names_body_target(&self, pronoun: &str, slot: i64, inner: &str) -> bool {
-        let Some((_, at)) = self.target_pronouns.iter().find(|(p, _)| p == pronoun) else {
+        let Some((_, at)) = self
+            .target_pronouns
+            .iter()
+            .rev()
+            .find(|(p, _)| p == pronoun)
+        else {
             return false;
         };
         let local = |p: &str| p.strip_prefix(inner).map(|rest| format!("/effects/{rest}"));
