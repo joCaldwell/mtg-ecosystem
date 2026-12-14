@@ -168,6 +168,8 @@ export interface AbilityMute {
   readonly key: AbilityKey;
   /** The keyed card's name as it was saved, for the list. */
   readonly name: string;
+  /** The ability's card-menu label as it was saved, for the list only. */
+  readonly label: string;
 }
 export function abilityId(key: AbilityKey): string {
   return key.origin === 'printed' ? `printed:${key.oracle}:${key.index}`
@@ -184,11 +186,11 @@ export function parseMutes(value: unknown): AbilityMute[] {
   if (!Array.isArray(value)) return [];
   return value.flatMap((item) => {
     const r = record(item), k = record(r?.key);
-    if (!r || !k || typeof r.name !== 'string' || typeof k.oracle !== 'string' || !k.oracle) return [];
+    if (!r || !k || typeof r.name !== 'string' || typeof r.label !== 'string' || typeof k.oracle !== 'string' || !k.oracle) return [];
     const key: AbilityKey | null = k.origin === 'printed' && count(k.index) ? { origin: 'printed', oracle: k.oracle, index: k.index }
       : k.origin === 'granted' && count(k.static) && count(k.change) ? { origin: 'granted', oracle: k.oracle, static: k.static, change: k.change }
         : k.origin === 'effect' && count(k.step) && count(k.change) ? { origin: 'effect', oracle: k.oracle, step: k.step, change: k.change } : null;
-    return key ? [{ key, name: r.name }] : [];
+    return key ? [{ key, name: r.name, label: r.label }] : [];
   });
 }
 

@@ -317,7 +317,7 @@ test('one-shot auto-pass, strict stop parsing, v1 migration and per-account pers
   assert.equal(loadStops('3', storage), FULL);
 
   const r: PassRule = { key: { origin: 'rule', label: 'Monarch' }, name: 'Monarch', whose: 'anyone', stopIfTargeted: true };
-  const m: AbilityMute = { key: { origin: 'printed', oracle: 'o-vitu', index: 0 }, name: 'Vitu-Ghazi' };
+  const m: AbilityMute = { key: { origin: 'printed', oracle: 'o-vitu', index: 0 }, name: 'Vitu-Ghazi', label: 'Create tokens' };
   saveRules('1', 'g1', { every: [], game: [r], mutes: [m] }, false, storage);
   assert.deepEqual(loadRules('1', 'g1', storage), { every: [], game: [r], mutes: [m] });
   assert.deepEqual(loadRules('1', 'g2', storage), { every: [], game: [], mutes: [] });
