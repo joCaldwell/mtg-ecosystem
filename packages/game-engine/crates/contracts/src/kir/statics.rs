@@ -2255,9 +2255,9 @@ pub fn granted_activated_supported(affects: &Scope, a: &crate::ActivatedAbility)
 /// refused: it would need the condition read before the event (CR 603.10a).
 /// A limit or
 /// turn window (use rows are keyed by printed index), an intervening "if",
-/// modes, a chapter, an event that reads an attachment and a delayed or
-/// reflexive trigger in its program (CR 603.7, 603.12; their creators are
-/// keyed by printed ability) are not granted.
+/// modes, a chapter, an event that reads an attachment and a trigger its
+/// program creates in a shape [`granted_creator_refused`] names
+/// (CR 603.7, 603.12) are not granted.
 pub fn granted_triggered_supported(condition: Option<&Cond>, a: &crate::TriggeredAbility) -> bool {
     condition.is_none_or(|_| !a.condition.pattern().looks_back())
         && held_trigger_supported(a, crate::FunctioningZone::Battlefield)
@@ -2396,6 +2396,8 @@ pub(super) fn held_trigger_supported(
 ) -> bool {
     a.functioning_zone == zone
         && (!granted_program_creates_trigger(&a.program)
+            || (zone == crate::FunctioningZone::Battlefield
+                && !granted_creator_refused(&a.program))
             || (zone == crate::FunctioningZone::Command && matches!(a.program.instructions.as_slice(),
                 [crate::Instruction::Kernel { node:Node::Delayed {capture_event_object:Some(EventObjectRole::CombatCounterpart), capture_from:None, ..}, .. }])
                 && a.condition.pattern().supplies_battlefield_object(EventObjectRole::CombatCounterpart)))
@@ -2423,6 +2425,39 @@ pub fn granted_program_creates_trigger(program: &crate::SpellProgram) -> bool {
         .iter()
         .any(|crate::Instruction::Kernel { node, .. }| {
             node.any_node(&mut |node| matches!(node, Node::Delayed { .. } | Node::Reflexive { .. }))
+        })
+}
+
+/// CR 603.7c, 603.7e, 603.12: a trigger a granted creator cannot make. Its
+/// delayed trigger takes the granted ability's source and controller and may
+/// capture only the tokens this program creates; a reflexive trigger, a
+/// trigger inside a created trigger and every other capture are refused.
+pub fn granted_creator_refused(program: &crate::SpellProgram) -> bool {
+    program
+        .instructions
+        .iter()
+        .any(|crate::Instruction::Kernel { node, .. }| {
+            node.any_along(Edges::RESOLUTION, &mut |node| match node {
+                Node::Reflexive { .. } => true,
+                Node::Delayed {
+                    capture_from,
+                    capture_event_object,
+                    capture_target,
+                    program: created,
+                    ..
+                } => {
+                    capture_event_object.is_some()
+                        || capture_target.is_some()
+                        || granted_program_creates_trigger(created)
+                        || capture_from.is_some_and(|producer| {
+                            program
+                                .instructions
+                                .get(producer as usize)
+                                .is_none_or(|i| i.controller_creation().is_none())
+                        })
+                }
+                _ => false,
+            })
         })
 }
 

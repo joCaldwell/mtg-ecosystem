@@ -102,6 +102,16 @@ fn copies_for_each_opponent() {
         "atk 0->1; pass; concede 1; to_choice; pickp 2,3; pickp 2; pickp 3; to PostcombatMain",
         "life 2=36; life 3=36; tok 0=0",
     );
+    // CR 603.7e: granted myriad's delayed trigger exiles the copies.
+    run(
+        &[
+            record!("24e39d26-6a2b-461e-b194-bda575bcf898"),
+            GRAVECRAWLER,
+        ],
+        "0B Legion Loyalty; 0B Gravecrawler",
+        "atk 1->1; pass; concede 1; to_choice; pickp 2,3; pickp 2; pickp 3; to PostcombatMain",
+        "life 2=38; life 3=38; tok 0=0",
+    );
     run(
         &[ANGEL, record!("01546b7d-a233-4176-8843-d732074dc5b6")],
         "0G Angel of Indemnity; 0B Plains*8; 0B Doubling Season",

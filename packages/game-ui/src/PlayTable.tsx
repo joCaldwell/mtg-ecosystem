@@ -510,9 +510,17 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
       const above = Math.min(card?.top ?? floor, floor) - gap - height;
       const sides = [above, ...(card ? [card.bottom + gap] : [])];
       const fits = (y: number) => y >= field.top && y + height <= floor;
-      const top = sides.find(y => clear(y) !== undefined) ?? (card ? sides.find(fits) : undefined);
+      const stacked = sides.find(y => clear(y) !== undefined) ?? (card ? sides.find(fits) : undefined);
+      // Too tall for above or below: beside the source, right then left,
+      // clear felt first, before its face.
+      const besideTop = card ? Math.max(field.top, Math.min(card.top + card.height / 2 - height / 2, floor - height)) : 0;
+      const covers = (x: number) => Number(cards.some(r => r.left < x + width && r.right > x && r.top < besideTop + height && r.bottom > besideTop));
+      const beside = card && stacked === undefined && fits(besideTop)
+        ? [card.right + gap, card.left - gap - width].filter(x => x >= field.left && x + width <= field.right).sort((a, b) => covers(a) - covers(b))[0]
+        : undefined;
+      const top = beside !== undefined ? besideTop : stacked;
       const left = top === undefined ? undefined
-        : clear(top) ?? Math.max(field.left, Math.min(middle - width / 2, field.right - width));
+        : beside ?? clear(top) ?? Math.max(field.left, Math.min(middle - width / 2, field.right - width));
       const position = card && top === undefined ? {
         left: card.left - outer.left, top: card.top - outer.top,
         width: card.width, maxHeight: card.height,

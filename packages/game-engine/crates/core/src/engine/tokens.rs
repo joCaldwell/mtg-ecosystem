@@ -1270,6 +1270,9 @@ fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
                                 // CR 707.2: a sibling instruction's copy does
                                 // not establish the origin of this one.
                                 origin_copy(program, origin).is_some()
+                            })? && !granted_creates(&|program: &SpellProgram| {
+                                // CR 113.10, 603.7e: or a static grant's.
+                                origin_copy(program, origin).is_some()
                             })?
                         {
                             return Err("snapshot token copy provenance invariant".into());
