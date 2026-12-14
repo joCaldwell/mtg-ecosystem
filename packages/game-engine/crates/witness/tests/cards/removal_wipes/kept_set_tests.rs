@@ -26,7 +26,7 @@ fn tragic_arrogance_keeps_one_permanent_for_two_types() {
         slot: Some(CardTypeName::Creature),
         previous,
     } if previous == &[(PlayerId(1), myr)]));
-    exec(&mut g, "chk offer_objs=6,7; pickc 6; settle");
+    exec(&mut g, "concede 2; chk offer_objs=6,7; pickc 6; settle");
     check(&g, "zone 6=B; zone 7=G1; zone 8=B");
 }
 

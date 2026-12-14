@@ -315,9 +315,15 @@ impl RulesTxn {
         if named != decider.map(|player| vec![player]) || *at >= slot_count(each.domain)? {
             return Err("invalid choice-for-each progress".into());
         }
+        // CR 800.4a: a member who has left since the choice began keeps
+        // its seat in the saved order; the denoted players are only the live ones.
         let members = self.control_players(task, each.players)?;
-        let order: Vec<_> = self.apnap_seats().filter(|s| members.contains(s)).collect();
-        let position = |player: &PlayerId| order.iter().position(|seat| seat == player);
+        let order: Vec<_> = self.apnap_seats().collect();
+        let position = |player: &PlayerId| {
+            (members.contains(player) || !self.is_live(*player))
+                .then(|| order.iter().position(|seat| seat == player))
+                .flatten()
+        };
         let mut seats = remaining.iter().map(position);
         let mut last = None;
         for seat in seats.by_ref() {
