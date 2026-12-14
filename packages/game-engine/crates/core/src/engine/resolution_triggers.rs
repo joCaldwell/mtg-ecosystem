@@ -1336,12 +1336,11 @@ fn collect_delayed_triggers(
             row.observes_step(watch, id, witness)
                 || row.observes_death(watch, id, witness, txn.state.rules.turn.number)
         }
-        // CR 603.7a–b: only registrations already present at the paid cast
-        // can see it. A cast has no batch of its own, so use the live cursor.
+        // CR 603.7a–b: cast collection runs synchronously at payment.
+        // A response cast before the creator resolves sees no such watch.
         (TriggerOccurrenceId::Cast(id), TriggerEventWitness::SpellCast { cast }) => {
             id.cast == cast.stack_id
                 && row.turn == txn.state.rules.turn.number
-                && txn.state.rules.next_batch_id >= row.first_batch
                 && triggers::cast_spell_holds(
                     txn,
                     &watch.pattern,
@@ -1380,8 +1379,12 @@ fn collect_delayed_triggers(
     let frozen;
     let witness = if let TriggerEventWitness::SpellCast { cast } = witness {
         // CR 707.10: the spell may leave the stack before the copy resolves.
+        let entry = txn.top()?;
+        if entry.id != cast.stack_id {
+            return Err("delayed cast announcement stack identity invariant".into());
+        }
         let mut cast = cast.clone();
-        cast.announcement = Some(txn.freeze_spell_announcement(txn.top()?)?);
+        cast.announcement = Some(txn.freeze_spell_announcement(entry)?);
         frozen = TriggerEventWitness::SpellCast { cast };
         &frozen
     } else {
