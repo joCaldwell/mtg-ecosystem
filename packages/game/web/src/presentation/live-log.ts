@@ -417,7 +417,7 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
   for (const m of moves) {
     const { from, to } = m, source = m.source;
     const pushed = to?.zone.zone === 'stack' ? spellEntry(view, to.handle)?.handle : undefined;
-    // A cast has no moved event of its own: core publishes it as pushed.
+    // A cast from a hand or library has no moved event; one from a public zone has both.
     lines.at = eventAt(events, (e) => e.kind === 'moved' && !!to && e.successor === to.handle)
       ?? eventAt(events, (e) => e.kind === 'pushed' && !!pushed && e.handle === pushed)
       ?? eventAt(events, (e) => e.kind === 'moved' && !!from && e.previous === from.handle);

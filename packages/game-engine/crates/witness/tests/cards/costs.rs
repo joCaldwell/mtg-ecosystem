@@ -413,7 +413,11 @@ fn cycling_flashback_and_concession_during_announcement() {
     let mut abandoned = g.fork();
     exec(&mut abandoned, "cast 0; pay -; restore");
     check(&abandoned, "stack=0; zone 0=G0");
-    exec(&mut g, "play 0 pay=3,4,5 check");
+    // CR 400.2, 702.34a: a cast from the graveyard publishes its move to every seat.
+    let moves = g.capture_moves(|g| exec(g, "play 0 pay=3,4,5 check"));
+    let yard = Zone::Graveyard { owner: PlayerId(0) };
+    let want = [(yard, Zone::Stack, true, true)];
+    assert!(moves[..2].iter().all(|m| m == &want), "{moves:?}");
     check(&g, "zone 0=E; hand 0=1; life 1=38; can_cast 0=n");
 
     // Corrosive Gale: concession during X or hybrid finishes validly; forged hybrid-before-X rejected.
