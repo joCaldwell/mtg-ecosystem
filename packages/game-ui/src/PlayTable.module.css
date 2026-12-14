@@ -567,14 +567,18 @@
   inset-block: .75rem .5rem;
 }
 .drawer[data-bare] > .drawerBody { padding: .5rem; }
+/* Opened from the stack peek on a narrow table: it hangs under the peek
+   (its top set inline) over the board's right side, dropping into place. */
+.drawer[data-peek] { box-shadow: 0 1.25rem 3rem rgb(0 0 0 / .6); }
+@starting-style { .drawer[data-peek] { translate: 0 -.375rem; } }
 
 /* A lit effect: its source and the cards it applies to stand out, the rest dims. */
 .layout [data-play-card][data-lit] { outline-color: var(--game-accent); box-shadow: 0 0 0 3px rgb(242 239 230 / .3), 0 0 1.125rem rgb(242 239 230 / .45); }
 .layout [data-play-card][data-lit='source'] { outline-style: double; outline-width: 4px; }
 .table[data-highlight] .layout [data-play-card]:not([data-lit]) { opacity: .28; filter: saturate(.4); }
 
-/* From 1280px the table reflows beside the drawer (cards fit the narrower
-   board); narrower tables let it overlay. */
+/* From 1280px (FIT.seatEndUntil) the table reflows beside the drawer (cards
+   fit the narrower board); narrower tables open the stack from its peek. */
 @container (min-width: 80rem) {
   .table[data-drawer] > .layout { inset-inline-end: calc(18.75rem + .5rem); }
   .table[data-drawer] > .drawer { box-shadow: none; }

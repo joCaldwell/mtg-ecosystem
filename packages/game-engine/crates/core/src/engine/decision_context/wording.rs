@@ -385,12 +385,12 @@ pub(super) fn describe(
         Attackers => {
             commit = Some("Attack");
             empty = Some("No attacks");
-            ("Combat", "Choose attackers and defenders".into())
+            ("Attacks", "Choose creatures to attack with".into())
         }
         Blockers => {
             commit = Some("Block");
             empty = Some("No blocks");
-            ("Combat", "Choose blockers and attackers".into())
+            ("Blocks", "Choose creatures to block with".into())
         }
         AttackDestination => {
             verb = Some("Attack");
