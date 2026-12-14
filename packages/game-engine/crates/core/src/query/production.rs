@@ -3,7 +3,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_contracts::kir::{
     ActivationProhibition, Amount, Atom, Change, EventPattern, GrantedAbility, PlayerAction,
-    PlayerRestriction, Pred, QuantityEvent, Ref, Scope, StaticRule,
+    PlayerExpr, PlayerRestriction, Pred, QuantityEvent, Ref, Scope, StaticRule,
 };
 use mtg_contracts::{KeywordAbility, StaticEffect};
 
@@ -186,14 +186,17 @@ pub(crate) fn tap_stable(filter: &Pred) -> bool {
         | Atom::NotNamed { .. }
         | Atom::Color { .. }
         | Atom::NotColor { .. }
-        | Atom::ControlledBy { .. }
-        | Atom::OwnedBy { .. }
         | Atom::IsNot {
             object: Ref::Source,
         }
         | Atom::Is {
             object: Ref::AttachedTo,
         } => true,
+        // A filtered player set can read life totals that mana abilities change.
+        Atom::ControlledBy { player } | Atom::OwnedBy { player } => {
+            matches!(player, PlayerExpr::Is { .. } | PlayerExpr::EachPlayer)
+                || player.is_opponents_of_you()
+        }
         Atom::AnyOf { alternatives } => alternatives.iter().all(tap_stable),
         _ => false,
     })
