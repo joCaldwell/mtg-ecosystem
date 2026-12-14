@@ -139,14 +139,18 @@ test('stack beats play events in order: a counter after its counterspell, tagged
 });
 test('a seat chip reads its hand size and life from before each beat until that beat lands', () => {
   const on = (id: string) => ({ id, seat: seatHandle(1), onStack: {} }) as unknown as PlayCard;
-  const at = { view: view({ priority: 0, passed: [] }), stack: [on('k2'), on('k3')] };
-  const beats = stepBeats('7', at, { view: view(), stack: [] }, [{ kind: 'resolving', handle: 'k3', passed: [0, 1] }, { kind: 'drawn', player: 1, count: '2' },
-    { kind: 'departed', handle: 'k3', outcome: { result: 'resolved' }, destination: yard(1) }, { kind: 'resolving', handle: 'k2', passed: [0, 1] },
+  const sized = (n: number) => [seat(0), seat(1, { hand_count: n })];
+  const at = { view: view({ priority: 0, passed: [], players: sized(5) }), stack: [on('k2'), on('k3')] };
+  const beats = stepBeats('7', at, { view: view({ players: sized(7) }), stack: [] }, [{ kind: 'resolving', handle: 'k3', passed: [0, 1] }, { kind: 'drawn', player: 1, count: '2' },
+    { kind: 'departed', handle: 'k3', outcome: { result: 'resolved' }, destination: hand(1) }, { kind: 'resolving', handle: 'k2', passed: [0, 1] },
     { kind: 'moved', from: hand(1), to: yard(1), successor: 'g1' }, { kind: 'life_changed', player: 1, previous: '40', current: '37' },
     { kind: 'departed', handle: 'k2', outcome: { result: 'resolved' }, destination: yard(1) }]);
-  const chip = { id: seatHandle(1), life: 37, counters: [handBadge('6')] };
+  const chip = { id: seatHandle(1), life: 37, counters: [handBadge('7')] };
   const read = (landed: boolean, queue = beats) => { const seat = heldSeat(chip, owedBy(queue, landed)); return [seat.life, seat.counters[0]!.value]; };
-  assert.deepEqual([read(false), read(true), read(true, beats.slice(1)), read(false, [])], [[40, '5'], [40, '7'], [37, '6'], [37, '6']]);
+  assert.deepEqual([read(false), read(true), read(true, beats.slice(1)), read(false, [])], [[40, '5'], [40, '8'], [37, '7'], [37, '7']]);
+  // A draw whose hidden put-backs were not published (another seat's Brainstorm) holds nothing.
+  const hidden = stepBeats('8', { view: view({ players: sized(0) }), stack: [] }, { view: view({ players: sized(1) }), stack: [] }, [{ kind: 'drawn', player: 1, count: '3' }]);
+  assert.deepEqual(read(false, hidden), [37, '7']);
 });
 test('a trigger the host and bots pass in one page arrives and resolves at speed before the viewer\'s next decision', () => {
   const trigger = { id: 'k9', seat: seatHandle(0), onStack: {} } as unknown as PlayCard;

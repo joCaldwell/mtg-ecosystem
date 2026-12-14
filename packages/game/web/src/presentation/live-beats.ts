@@ -84,6 +84,7 @@ export function stepBeats(key: string, before: { readonly view: View; readonly s
     cur = cur.filter((card) => card.id !== e.handle);
     beat.after = [...cur];
     if (e.successor) beat.lands.push({ kind: 'appear', id: e.successor });
+    if (e.destination?.zone === 'hand') beat.lands.push({ kind: 'hand', player: e.destination.owner, delta: 1 });
   };
   const land = (landing: BeatLanding) => (open ?? start(null, [])).lands.push(landing);
   for (const e of events) {
@@ -111,12 +112,20 @@ export function stepBeats(key: string, before: { readonly view: View; readonly s
       case 'token_created': land({ kind: 'appear', id: e.object, creator: e.creator }); break;
       case 'counters_changed': land({ kind: 'counter', object: e.holder.entity === 'object' ? e.holder.object : null,
         player: e.holder.entity === 'player' ? e.holder.player : null, delta: quantity(e.current) - quantity(e.previous), counter: e.counter }); break;
-      case 'drawn': land({ kind: 'drawn', player: e.player, count: quantity(e.count) }); break;
+      case 'drawn': land({ kind: 'drawn', player: e.player, count: quantity(e.count) }); land({ kind: 'hand', player: e.player, delta: quantity(e.count) }); break;
       case 'life_changed': land({ kind: 'life', player: e.player, delta: quantity(e.current) - quantity(e.previous) }); break;
     }
   }
   for (const later of deferred.splice(0)) { close(); depart(later); }
   close();
+  // A seat whose published hand changes miss some (a move into or out of a
+  // hidden hand the viewer saw neither side of) shows its new size at once.
+  const unmatched = new Set(after.view.players.filter((p) => {
+    const was = before.view.players.find((q) => q.player === p.player);
+    const sum = beats.reduce((n, b) => n + b.lands.reduce((m, l) => m + (l.kind === 'hand' && l.player === p.player ? l.delta : 0), 0), 0);
+    return !was || p.hand_count - was.hand_count !== sum;
+  }).map((p) => p.player));
+  if (unmatched.size) beats.forEach((b, i) => { beats[i] = { ...b, lands: b.lands.filter((l) => l.kind !== 'hand' || !unmatched.has(l.player)) }; });
   // A step that only passes: its new dots fill one by one.
   const now = after.view.passed ?? [];
   if (!events.length && now.length > passed.length && before.stack.map((c) => c.id).join() === after.stack.map((c) => c.id).join()) {
@@ -131,8 +140,7 @@ export function stepBeats(key: string, before: { readonly view: View; readonly s
 export interface Owed { readonly life: number; readonly hand: number }
 
 /** What the queued beats have still to land, by seat handle; `landed`: the
- * first one already has. Only published events count: a hidden move no
- * event names shows at once. */
+ * first one already has. */
 export function owedBy(queue: readonly StackBeat[], landed: boolean): ReadonlyMap<string, Owed> {
   const owed = new Map<string, Owed>();
   const add = (player: number, life: number, hand: number) => {
@@ -143,7 +151,6 @@ export function owedBy(queue: readonly StackBeat[], landed: boolean): ReadonlyMa
     if (i === 0 && landed) return;
     for (const land of beat.lands) {
       if (land.kind === 'life') add(land.player, land.delta, 0);
-      else if (land.kind === 'drawn') add(land.player, 0, land.count);
       else if (land.kind === 'hand') add(land.player, 0, land.delta);
     }
   });
