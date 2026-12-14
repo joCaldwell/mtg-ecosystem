@@ -1810,11 +1810,7 @@ fn evaluated_amount(
             let Some(facts) = measured_object(txn, frame, Some(task), object)? else {
                 return Ok(Resolved::Absent(AbsentReason::NoEventMember));
             };
-            match stat {
-                Stat::Power => facts.characteristics.power.unwrap_or_default(),
-                Stat::Toughness => facts.characteristics.toughness.unwrap_or_default(),
-                Stat::ManaValue => txn.mana_value_of(facts.object, &facts.characteristics),
-            }
+            stat_of(txn, &facts, *stat)
         }
         Amount::Count { set }
             if !matches!(
@@ -2342,9 +2338,15 @@ fn measured_stat(
     let Some(facts) = measured_object(txn, frame, None, object)? else {
         return Ok(Quantity::zero());
     };
-    Ok(match stat {
-        Stat::Power => facts.characteristics.power.unwrap_or_default(),
-        Stat::Toughness => facts.characteristics.toughness.unwrap_or_default(),
+    Ok(stat_of(txn, &facts, stat))
+}
+
+/// The one read of a measured object's stat, for kernel and evaluated amounts.
+fn stat_of(txn: &RulesTxn, facts: &ObjectBefore, stat: mtg_contracts::kir::Stat) -> Quantity {
+    use mtg_contracts::kir::Stat;
+    match stat {
+        Stat::Power => facts.characteristics.power.clone().unwrap_or_default(),
+        Stat::Toughness => facts.characteristics.toughness.clone().unwrap_or_default(),
         Stat::ManaValue => txn.mana_value_of(facts.object, &facts.characteristics),
-    })
+    }
 }
