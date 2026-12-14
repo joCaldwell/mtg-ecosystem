@@ -42,15 +42,7 @@ fn restrict(
         ast::ObjectRef::Target(_) => {
             target(printed_target(cx, what, TargetRequirement::Permanent)?)
         }
-        // CR 611.2c, 109.5: a class is read at each declaration with "you"
-        // as the spell or ability's controller, so it lowers as a combat
-        // filter does.
-        ast::ObjectRef::Each(set) => CombatProhibitionScope::Matching {
-            filter: lower_declaration_filter(&set.filter)?,
-        },
-        ast::ObjectRef::All(set) => CombatProhibitionScope::Matching {
-            filter: lower_declaration_filter(&set.filter)?,
-        },
+        ast::ObjectRef::Each(_) | ast::ObjectRef::All(_) => class(what)?,
         // CR 508.1a, 509.1a: only a creature is declared, so the source's
         // restriction binds whenever it is one.
         ast::ObjectRef::This(_)
@@ -62,6 +54,10 @@ fn restrict(
             attached_host(cx, what, TargetRequirement::AdmittedCreature)?
                 .expect("an attached host"),
         ),
+        // CR 400.7: the permanent a pronoun names, never a moved one. Only
+        // an announced target, the source or the attached host passes the
+        // check; another referent (a trigger's event object) is refused there.
+        ast::ObjectRef::It(_) | ast::ObjectRef::That(_) => named(referent::permanent(cx, what)?),
         other => return Err(operand("cant_recipient", variant(other))),
     };
     // CR 611.2a: a class of creatures is restricted until cleanup only.
@@ -118,8 +114,8 @@ pub(super) fn detain(
 }
 
 /// CR 508.1d, 609.4, 611.2c: "attacks this turn if able" and "can attack
-/// this turn as though it didn't have defender" on one announced creature
-/// or the ability's own source.
+/// this turn as though it didn't have defender" on one announced or named
+/// creature, the ability's own source, or a class read at each declaration.
 pub(super) fn lower_rule(
     cx: &mut StepCx<'_>,
     what: &ast::ObjectRef,
@@ -167,6 +163,17 @@ pub(super) fn lower_rule(
         ast::ObjectRef::Variant29(_) | ast::ObjectRef::Fortified(_) => {
             attached_host(cx, what, TargetRequirement::AdmittedCreature)?.expect("an attached host")
         }
+        // CR 400.7: the permanent a pronoun names, never a moved one. Only
+        // an announced target, the source or the attached host passes the
+        // check; another referent (a trigger's event object) is refused there.
+        ast::ObjectRef::It(_) | ast::ObjectRef::That(_) => referent::permanent(cx, what)?,
+        ast::ObjectRef::Each(_) | ast::ObjectRef::All(_) => {
+            return Ok(cx.act(Verb::RestrictCombat {
+                affects: class(what)?,
+                restriction,
+                until: kir::Until::EndOfTurn,
+            }));
+        }
         other => return Err(operand("combat_rule_recipient", variant(other))),
     };
     Ok(cx.act(Verb::RestrictCombat {
@@ -176,4 +183,17 @@ pub(super) fn lower_rule(
         restriction,
         until: kir::Until::EndOfTurn,
     }))
+}
+
+/// CR 611.2c, 109.5: a class is read at each declaration with "you" as the
+/// spell or ability's controller, so it lowers as a combat filter does.
+fn class<T>(what: &ast::ObjectRef) -> Result<CombatProhibitionScope<T>, Failure> {
+    let filter = match what {
+        ast::ObjectRef::Each(set) => &set.filter,
+        ast::ObjectRef::All(set) => &set.filter,
+        _ => unreachable!("a class recipient"),
+    };
+    Ok(CombatProhibitionScope::Matching {
+        filter: lower_declaration_filter(filter)?,
+    })
 }

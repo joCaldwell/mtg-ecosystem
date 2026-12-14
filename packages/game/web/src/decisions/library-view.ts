@@ -12,8 +12,8 @@ export type LibraryPlacement = Readonly<Record<string, readonly string[]>>;
 
 /** A decision over library cards (or cards going onto the library). Arrange,
  * always on the centred stage: labelled rows, every card starting
- * where core's empty or given answer leaves it. Choose: under five looked-at
- * or found cards, none chosen; searches and larger picks are table picks,
+ * where core's empty or given answer leaves it. Choose: under five looked-at,
+ * found or piled cards, none chosen; searches and larger picks are table picks,
  * shown in the Gallery. `draft` turns the panel's state into the decision's own
  * answer draft, so completeness and the answer are the shape's alone. */
 export type LibraryLayout = ({
@@ -51,8 +51,9 @@ const GRAVEYARD: LibraryRow = { id: 'graveyard', label: 'Graveyard', short: 'Gra
 const HAND: LibraryRow = { id: 'from', label: 'Hand', short: 'Hand', key: 'h', ordered: false };
 
 /** The panel layout for a library decision, or null when the decision is
- * not one or a candidate is not a card the client can show. */
-export function libraryLayout(request: Decision, shown: (handle: string) => boolean, inHand: (handle: string) => boolean): LibraryLayout | null {
+ * not one or a candidate is not a card the client can show. `piled`: the
+ * card sits in a library, graveyard or exile. */
+export function libraryLayout(request: Decision, shown: (handle: string) => boolean, inHand: (handle: string) => boolean, piled: (handle: string) => boolean): LibraryLayout | null {
   const handles = request.candidates.map((c) => c.candidate === 'object' && shown(c.object) ? c.object : null);
   if (!handles.length || handles.some((h) => h === null)) return null;
   const ids = handles as string[];
@@ -84,11 +85,13 @@ export function libraryLayout(request: Decision, shown: (handle: string) => bool
     return { mode: 'arrange', label, stage: CARDS, rows: [{ ...row, max: shape.max }, from], start: { [row.id]: [], from: items }, draft,
       progress: (p) => tableProgress(request, draft(p)), staged: () => null };
   }
-  // A few looked-at or found cards show on the stage; more, and any search, are table picks in the Gallery.
-  if ((reason === 'choose_inspected' || reason === 'search_split_battlefield') && ids.length < STAGE_PICKS && shape.shape === 'pick' && shape.slots.length === 1) {
+  // A few looked-at or found cards, or a few to pick among in piles (a mill's
+  // results), show on the stage; more, and any search, are table picks in the Gallery.
+  const few = reason === 'choose_inspected' || reason === 'search_split_battlefield' || (reason !== 'search_library' && ids.every(piled));
+  if (few && ids.length < STAGE_PICKS && shape.shape === 'pick' && shape.slots.length === 1) {
     const slot = shape.slots[0]!;
     const draft = (chosen: readonly string[]): TableDraft => [chosen.map(index)];
-    const label = reason === 'choose_inspected' ? 'Cards you looked at' : 'Cards you found';
+    const label = reason === 'choose_inspected' ? 'Cards you looked at' : reason === 'search_split_battlefield' ? 'Cards you found' : 'Cards to choose from';
     return { mode: 'choose', label, stage: CARDS, ids: slot.allowed.map((i) => ids[i]!), max: slot.max, draft, progress: (chosen) => tableProgress(request, draft(chosen)) };
   }
   return null;
