@@ -62,8 +62,7 @@ export function PlaySeatView({ seat, width, cells, rowStart, peeking = false, li
   const opened = useRef<HTMLButtonElement>(null);
   // The commander's full name shows while it fits the name's room (the free
   // space after it included), else its short name, else none (the title
-  // keeps it whole): never an ellipsis. Another seat's room reserves the
-  // Acting tag, so the choice holds as the table waits on one seat, then the next.
+  // keeps it whole): never an ellipsis. The Acting tag beside it counts.
   const nameRef = useRef<HTMLElement>(null);
   const [brief, setBrief] = useState<0 | 1 | 2>(0);
   const [, remeasure] = useState(0);
@@ -92,7 +91,7 @@ export function PlaySeatView({ seat, width, cells, rowStart, peeking = false, li
       probe.remove();
       return taken;
     };
-    const rest = range.getBoundingClientRect().width - span(styles.commander!, mark.textContent ?? '') + (seat.acting || self ? 0 : span(styles.acting!, 'Acting'));
+    const rest = range.getBoundingClientRect().width - span(styles.commander!, mark.textContent ?? '');
     const room = name.getBoundingClientRect().width + (parseFloat(getComputedStyle(name).marginInlineEnd) || 0);
     const fits = tiers.findIndex((text) => rest + span(styles.commander!, text) <= room + .5);
     const next = (fits < 0 ? 2 : fits) as 0 | 1 | 2;
