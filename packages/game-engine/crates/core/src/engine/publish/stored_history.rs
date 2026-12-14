@@ -550,7 +550,7 @@ impl StoredPermittedView {
             standalone_charge: OnceLock::new(),
         }
     }
-    /// This view with its priority, passes and turn replaced. Every shared
+    /// This view with its priority, passes, turn and `choosing` replaced. Every shared
     /// row collection, and the canonical bytes that follow one, stays shared.
     pub(in crate::engine) fn with_header(
         &self,

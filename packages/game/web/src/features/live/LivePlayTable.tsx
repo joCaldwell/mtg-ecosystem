@@ -1478,7 +1478,9 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   // Another seat holds priority or owes a public decision (CR 101.4, 608.2d),
   // such as declaring its attackers (CR 508.1): the bar names it and takes its colour.
   const choosing = view.priority === null && view.choosing?.chooser !== view.viewer ? view.choosing ?? null : null;
-  const attacks = !!choosing && view.turn.step === 'declare_attackers';
+  // CR 508.1: the step opens with the declaration; any later choice in it
+  // (an attack trigger's) comes once combat lists the attackers.
+  const attacks = !!choosing && view.turn.step === 'declare_attackers' && view.combat.length === 0;
   const acting = !waiting || view.setup ? null
     : view.priority !== null ? (view.priority === view.viewer ? null : view.priority)
     : choosing ? choosing.chooser : null;
