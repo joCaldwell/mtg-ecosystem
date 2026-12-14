@@ -20,14 +20,17 @@
 }
 .strip.strip[data-void] { block-size: 3.5rem; }
 .info, .cost { display: flex; align-items: center; }
-.info { gap: .875rem; flex: 1; overflow: auto hidden; scrollbar-width: thin; min-inline-size: 10rem; }
+.info { gap: .875rem; flex: 1 1 auto; overflow: auto hidden; scrollbar-width: thin; min-inline-size: 9rem; }
 .info b { color: var(--game-text); min-inline-size: 5rem; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
 .cost { padding: .25rem; --game-mana-size: 1.375rem; gap: .375rem; }
 .tax { padding-inline-start: .75rem; margin-inline-start: .375rem; border-inline-start: 1px solid rgb(255 255 255 / .2); }
 .info > [data-play-pool] { flex: none; padding-inline-start: .75rem; border-inline-start: 1px solid rgb(255 255 255 / .15); }
 .strip > button { flex: none; justify-content: center; min-inline-size: 4.5rem; }
 .strip > button:last-child { min-inline-size: 5.25rem; }
-.strip > button[data-tone="go"] { inline-size: clamp(10rem, 19cqw, 14.25rem); }
+/* In a crowded strip Pay gives up its extra width first, down to its label,
+   so the cost keeps its room. The strip is capped by its band, not by the
+   surface that cqw reads. */
+.strip > button[data-tone="go"] { flex: 0 99 clamp(10rem, 19cqw, 14.25rem); min-inline-size: max-content; }
 .strip > [role="status"] { color: var(--game-soft); padding-inline: .5rem; }
 .strip > button > span { white-space: normal; overflow: hidden; line-height: 1.25; max-block-size: 2.5em; overflow-wrap: anywhere; }
 @container (max-width: 65rem) {
