@@ -84,7 +84,7 @@ pub(super) fn search(
         maximum,
         up_to,
         group,
-    } = found(&searched.r#for)?;
+    } = found(&searched.r#for, cx.x.is_none())?;
     // CR 107.3, 608.2h: "up to X ..., where X is ..." reads the sentence's
     // bound X (or the announced X) once, when the search begins.
     let maximum = match maximum {
@@ -451,7 +451,7 @@ fn searcher(cx: &mut StepCx<'_>, who: &ast::PlayerRef) -> Result<PlayerExpr, Fai
 /// card, a blue card, and a black card"), each found card filling a
 /// different slot. A player may fail to find any of them (CR 701.23b), so
 /// "and" and "and/or" between the slots find the same groups.
-fn found(find: &ast::ObjectRef) -> Result<Found, Failure> {
+fn found(find: &ast::ObjectRef, announced: bool) -> Result<Found, Failure> {
     let found = match find {
         ast::ObjectRef::Filter(found) => found,
         ast::ObjectRef::CardExtractionGroup(group) => return extraction_group(group),
@@ -485,7 +485,7 @@ fn found(find: &ast::ObjectRef) -> Result<Found, Failure> {
         Some(true) => true,
         Some(false) => return Err(search_error("for")),
     };
-    let filter = lower_card_filter(&found.filter)?;
+    let filter = crate::operands::lower_search_filter(&found.filter, announced)?;
     if group.is_some() && filter.0.is_empty() {
         return Err(search_error("group"));
     }

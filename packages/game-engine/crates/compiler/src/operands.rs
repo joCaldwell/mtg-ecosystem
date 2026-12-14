@@ -1219,15 +1219,7 @@ pub(crate) fn lower_filter_for(
         }
     }
     for property in listed(&filter.properties, "properties")? {
-        atoms.push(lower_fixed_property(property).or_else(|error| {
-            // CR 107.3, 608.2h: compare public permanents against the value
-            // of X announced for this invocation.
-            if announced_bound && matches!(&*property.comparison.value, ast::Amount::X(_)) {
-                measured_property(property, Amount::announced_x())
-            } else {
-                Err(error)
-            }
-        })?);
+        atoms.push(filter_property(property, announced_bound)?);
     }
     // CR 108.3, 110.2: ownership is independent of current control.
     match filter.own {
@@ -1381,6 +1373,16 @@ fn color_alternatives(all_of: &[ast::ObjectFilter]) -> Option<Atom> {
         )
         .collect::<Option<_>>()?;
     Some(Atom::AnyOf { alternatives })
+}
+
+/// CR 107.3a, 608.2h: only a site with an announced X can read it
+/// as a comparison bound. Strict inequalities keep their signed offset.
+fn filter_property(property: &ast::PropertyConstraint, announced: bool) -> Result<Atom, Failure> {
+    if announced && matches!(&*property.comparison.value, ast::Amount::X(_)) {
+        measured_property(property, Amount::announced_x())
+    } else {
+        lower_fixed_property(property)
+    }
 }
 
 /// CR 208.1, 202.3: a fixed comparison of power, toughness or mana value.
@@ -1697,7 +1699,16 @@ fn lower_control(control: &ast::ObjectFilterControl, you: &PlayerExpr) -> Result
 /// comparisons, their conjunctions ("all of") and alternatives ("any of").
 /// A card has no controller, status or permanent keywords in a library.
 pub(crate) fn lower_card_filter(filter: &ast::ObjectFilter) -> Result<Pred, Failure> {
-    lower_printed_filter(filter, PrintedSite::Card)
+    lower_printed_filter(filter, PrintedSite::Card { announced: false })
+}
+
+/// CR 701.23a: a search can compare a printed characteristic with the
+/// X announced for this spell or activation.
+pub(crate) fn lower_search_filter(
+    filter: &ast::ObjectFilter,
+    announced: bool,
+) -> Result<Pred, Failure> {
+    lower_printed_filter(filter, PrintedSite::Card { announced })
 }
 
 /// CR 607.2d: a card filter a triggered ability reads at resolution, where
@@ -1749,7 +1760,7 @@ pub(crate) fn lower_stack_control(
 /// Which characteristics and linked answers the reader can supply.
 #[derive(Clone, Copy)]
 enum PrintedSite {
-    Card,
+    Card { announced: bool },
     LinkedCard,
     Cast,
     StackTarget,
@@ -1845,6 +1856,7 @@ fn printed_terms(
     }
     // Context only names "you" for a control atom, which is rejected above.
     let terms = FilterSite {
+        announced: matches!(site, PrintedSite::Card { announced: true }),
         source_choice,
         ..FilterSite::new(PlayerExpr::you(Context::Spell))
     };
@@ -2497,6 +2509,7 @@ pub(crate) fn bind_optional_target_group(
     program: &mut SpellProgram,
     slots: &mut BTreeMap<String, u32>,
     what: &ast::ObjectRef,
+    announced: bool,
 ) -> Result<Option<u32>, Failure> {
     let Ok((filter, selection, count, true)) = object_target_occurrence(what) else {
         return Ok(None);
@@ -2507,7 +2520,7 @@ pub(crate) fn bind_optional_target_group(
     if !(2..=7).contains(&count) || !program.targets.is_empty() {
         return Err(operand("target", "up_to"));
     }
-    let (domain, filter) = lower_target_filter(filter, None)?;
+    let (domain, filter) = lower_target_filter(filter, None, announced)?;
     optional_targets(program, slots, selection, count, domain, filter)?;
     Ok(Some(count))
 }
@@ -2549,6 +2562,7 @@ pub(crate) fn optional_targets(
 pub(crate) fn lower_target_filter(
     filter: &ast::ObjectFilter,
     controller: Option<&PlayerExpr>,
+    announced: bool,
 ) -> Result<(TargetDomain, PermanentFilter), Failure> {
     // Check a shared qualifier before projecting any field onto the permanent arm.
     cross_zone_arms(filter)?;
@@ -2610,10 +2624,10 @@ pub(crate) fn lower_target_filter(
     }
     atoms.append(&mut conjoined);
     if let Some(all_of) = &filter.all_of {
-        target_alternative_groups(all_of, &mut types, &mut atoms, 0)?;
+        target_alternative_groups(all_of, &mut types, &mut atoms, 0, announced)?;
     }
     if let Some(alternatives) = &filter.any_of {
-        lower_target_alternatives(alternatives, &mut types, &mut atoms)?;
+        lower_target_alternatives(alternatives, &mut types, &mut atoms, announced)?;
     }
     let token = match &filter.cls {
         None => false,
@@ -2682,18 +2696,7 @@ pub(crate) fn lower_target_filter(
             atom => atoms.push(atom),
         }
     }
-    // CR 601.2c, 608.2b: a bound may read the source's own stat, measured
-    // as the target is chosen and again at resolution.
-    let mut properties = listed(&filter.properties, "properties")?
-        .iter()
-        .map(|property| {
-            lower_fixed_property(property).or_else(|_| {
-                source_stat(&property.comparison.value)
-                    .ok_or_else(|| operand("target_filter", "properties"))
-                    .and_then(|value| measured_property(property, value))
-            })
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+    let mut properties = target_properties(filter, announced)?;
     // Stat bounds keep their place at the front of the predicate.
     properties.append(&mut atoms);
     let mut atoms = properties;
@@ -2752,6 +2755,7 @@ fn target_alternative_groups(
     types: &mut Vec<CardKind>,
     atoms: &mut Vec<Atom>,
     depth: usize,
+    announced: bool,
 ) -> Result<(), Failure> {
     if groups.is_empty() || depth > 2 {
         return Err(operand("target_filter", "all_of:group"));
@@ -2763,10 +2767,10 @@ fn target_alternative_groups(
             group.all_of.as_deref(),
         ) {
             (Some("all_of"), _, Some(inner)) => {
-                target_alternative_groups(inner, types, atoms, depth + 1)?
+                target_alternative_groups(inner, types, atoms, depth + 1, announced)?
             }
             (Some("any_of"), Some(alternatives), _) => {
-                lower_target_alternatives(alternatives, types, atoms)?
+                lower_target_alternatives(alternatives, types, atoms, announced)?
             }
             _ => return Err(operand("target_filter", "all_of:group")),
         }
@@ -2778,6 +2782,7 @@ fn lower_target_alternatives(
     alternatives: &[ast::ObjectFilter],
     types: &mut Vec<CardKind>,
     atoms: &mut Vec<Atom>,
+    announced: bool,
 ) -> Result<(), Failure> {
     if alternatives.len() < 2 {
         return Err(operand("target_filter", "any_of:arity"));
@@ -2807,21 +2812,41 @@ fn lower_target_alternatives(
         atoms.push(Atom::AnyOf {
             alternatives: alternatives
                 .iter()
-                .map(target_alternative)
+                .map(|filter| target_alternative(filter, announced))
                 .collect::<Result<_, _>>()?,
         });
     }
     Ok(())
 }
 
-/// One alternative of a printed "or" inside a target filter: a single card
-/// type, status, color, subtype or supertype term (CR 105, 205, 506.4,
-/// 509.1g).
-fn target_alternative(filter: &ast::ObjectFilter) -> Result<Pred, Failure> {
+/// CR 601.2c, 608.2b: the same comparison applies at choice and
+/// resolution, including inside an alternative.
+fn target_properties(filter: &ast::ObjectFilter, announced: bool) -> Result<Vec<Atom>, Failure> {
+    listed(&filter.properties, "properties")?
+        .iter()
+        .map(|property| {
+            filter_property(property, announced).or_else(|_| {
+                source_stat(&property.comparison.value)
+                    .ok_or_else(|| operand("target_filter", "properties"))
+                    .and_then(|value| measured_property(property, value))
+            })
+        })
+        .collect()
+}
+
+/// One alternative inside a target filter, with its own characteristic
+/// comparisons and status terms (CR 105, 205, 506.4, 509.1g).
+fn target_alternative(filter: &ast::ObjectFilter, announced: bool) -> Result<Pred, Failure> {
     if let Some(field) = present_fields(filter).into_iter().find(|field| {
         !matches!(
             *field,
-            "types" | "status" | "colors" | "subtypes" | "supertypes" | "combat_history"
+            "types"
+                | "status"
+                | "colors"
+                | "subtypes"
+                | "supertypes"
+                | "combat_history"
+                | "properties"
         )
     }) {
         return Err(operand("target_filter", format!("any_of:{field}")));
@@ -2835,6 +2860,7 @@ fn target_alternative(filter: &ast::ObjectFilter) -> Result<Pred, Failure> {
     for status in listed(&filter.status, "status")? {
         atoms.push(status_atom(status)?);
     }
+    atoms.extend(target_properties(filter, announced)?);
     target_characteristic_atoms(filter, &mut atoms)?;
     if let Some(history) = &filter.combat_history {
         atoms.push(combat_history(history, "target_filter")?);
@@ -3142,6 +3168,7 @@ pub(crate) fn bind_printed_target(
     what: &ast::ObjectRef,
     requirement: TargetRequirement,
     controller: Option<&PlayerExpr>,
+    announced: bool,
 ) -> Result<u32, Failure> {
     let (printed, selection, optional) = target_occurrence(what)?;
     if let TargetRequirement::SpellOrPermanent(context) = requirement
@@ -3181,7 +3208,7 @@ pub(crate) fn bind_printed_target(
     // CR 120.3c,e: keep the full printed filter for a damage target that
     // admits planeswalkers. The creature path also reads distinct occurrences.
     let (domain, filter, distinct_from) = if requirement == TargetRequirement::DamageRecipient
-        && let Ok((domain, filter)) = lower_target_filter(printed, controller)
+        && let Ok((domain, filter)) = lower_target_filter(printed, controller, announced)
         && filter.types.contains(&CardKind::Planeswalker)
         && filter
             .types
@@ -3191,7 +3218,7 @@ pub(crate) fn bind_printed_target(
         (domain, filter, None)
     } else {
         let (printed, distinct_from) = other_target_filter(what, slots, printed)?;
-        let (domain, filter) = lower_target_filter(&printed, controller)?;
+        let (domain, filter) = lower_target_filter(&printed, controller, announced)?;
         if !filter.requires_creature()
             && let Some(detail) = requirement.noncreature_rejection()
         {
@@ -3245,7 +3272,7 @@ fn spell_or_permanent_target(
     let Some(permanent) = cross_zone_arms(printed)? else {
         return Ok(None);
     };
-    let (domain, filter) = lower_target_filter(permanent, controller)?;
+    let (domain, filter) = lower_target_filter(permanent, controller, false)?;
     if domain != TargetDomain::BattlefieldPermanent {
         return Err(operand("target_filter", "cross_zone:permanent_controller"));
     }
