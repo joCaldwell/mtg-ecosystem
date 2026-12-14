@@ -361,6 +361,8 @@ export type PlayGesture = 'click' | 'double';
 export interface PlayCandidate {
   /** What choosing it does, such as "Cast" or "Target"; shown on hover and spoken. */
   readonly label: string;
+  /** The word on a seat's chip, such as "Attack"; `label` stays its title. */
+  readonly short?: string;
   /** Already chosen in the answer being built. */
   readonly picked?: boolean;
   /** How many of the host's choices this handle holds, such as two triggers

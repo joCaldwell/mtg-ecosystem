@@ -248,19 +248,12 @@ button.designation:disabled { cursor: default; }
   font: 700 .6875rem/1 var(--game-sans); font-variant-numeric: tabular-nums;
   cursor: pointer;
 }
-/* The tag shrinks with the name (down to its 3rem) to an ellipsis; the title holds it whole. */
-.choose {
-  flex: 0 1 auto;
-  display: block;
-  min-inline-size: 0;
-  max-inline-size: 100%;
-  overflow: hidden;
-  line-height: 1.125rem;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
+/* A verb, whole: the name shrinks for it. */
+.choose { white-space: nowrap; }
 .choose[aria-pressed='true'] { background: var(--game-good); color: var(--game-ink); }
-.choices:hover, .choices:focus-visible { background: color-mix(in srgb, var(--game-good) 24%, transparent); }
+/* The count is a button: a stronger fill than the tag, brighter on hover. */
+.choices { background: color-mix(in srgb, var(--game-good) 28%, transparent); }
+.choices:hover, .choices:focus-visible { background: color-mix(in srgb, var(--game-good) 45%, transparent); }
 .hidden {
   position: absolute;
   inline-size: 1px;
