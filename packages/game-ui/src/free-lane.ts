@@ -2,8 +2,9 @@
 export interface Lane { x: number; y: number; w: number; h: number }
 
 /** What dice land clear of: field cards, drawers and the rail, the prompt,
- * mana pools, open overlays and roll panels. */
-const BLOCKS = '[data-play-field] [data-play-card], aside, [data-play-prompt], [data-play-pool], [data-play-overlay], [data-roll-placement]';
+ * mana pools, open overlays and roll panels, plus an open roll tray
+ * (`data-roll-tray`) anywhere on the page. */
+const BLOCKS = '[data-play-field] [data-play-card], [data-play-hand] [data-play-card], aside, [data-play-prompt], [data-play-pool], [data-play-overlay], [data-roll-placement]';
 /** Room kept between dice and what they avoid. */
 const MARGIN = 6;
 
@@ -47,7 +48,7 @@ export function diceLane(canvas: HTMLElement): Lane {
   const box = canvas.getBoundingClientRect(), area = { x: 0, y: 0, w: box.width, h: box.height };
   const rem = parseFloat(getComputedStyle(canvas.ownerDocument.documentElement).fontSize) || 16;
   const min = { w: 9 * rem, h: 7 * rem };
-  const rects = Array.from(table.querySelectorAll(BLOCKS), (el) => {
+  const rects = Array.from([...table.querySelectorAll(BLOCKS), ...canvas.ownerDocument.querySelectorAll('[data-roll-tray]')], (el) => {
     const r = el.getBoundingClientRect();
     return { el, lane: { x: r.left - box.left - MARGIN, y: r.top - box.top - MARGIN, w: r.width + 2 * MARGIN, h: r.height + 2 * MARGIN } };
   }).filter(({ lane }) => lane.w > 2 * MARGIN && lane.h > 2 * MARGIN);

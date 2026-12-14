@@ -49,7 +49,7 @@ export function TableDice({ result, landedId, turn, onLand, onClear }: {
     ))}
     {current && landedId === current.id && (
       <button type="button" className={styles.clear} onClick={clear}
-        style={lane ? { insetInlineEnd: 'auto', insetBlockEnd: 'auto', left: lane.x + lane.w, top: lane.y + lane.h, translate: '-100% -100%' } as CSSProperties : undefined}>
+        style={lane ? { insetInlineEnd: 'auto', insetBlockEnd: 'auto', left: lane.x + lane.w - 6, top: lane.y + lane.h - 6, translate: '-100% -100%' } as CSSProperties : undefined}>
         <PlayIcon name="close" /> Clear dice
       </button>
     )}

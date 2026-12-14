@@ -514,5 +514,5 @@ button.chip:hover, button.chip[aria-expanded="true"] { background: rgb(255 255 2
   .substeps > .stepMore { display: inline-flex; }
   .substeps:not(:has([aria-current])) { display: none; }
   .track:has(> .stepNow) > .trackRow > .step[aria-current] { display: none; }
-  .stepNow { display: inline-flex; cursor: pointer; }
+  .track > .stepNow { display: inline-flex; cursor: pointer; }
 }
