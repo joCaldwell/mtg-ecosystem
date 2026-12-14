@@ -415,9 +415,6 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
     Ok(cx.act(Verb::Move { what, to }))
 }
 
-/// CR 113.6m, 400.3: where an ability moves its own card: onto the
-/// battlefield (tapped, with entry counters or attacking, CR 508.4), to the
-/// top or bottom of its owner's library, or to its owner's hand.
 /// CR 110.2a, 608.2f: each captured member returns under its owner's
 /// control, all in one entry event.
 fn owner_return(
@@ -448,6 +445,9 @@ fn owner_return(
     }
 }
 
+/// CR 113.6m, 400.3: where an ability moves its own card: onto the
+/// battlefield (tapped, with entry counters or attacking, CR 508.4), to the
+/// top or bottom of its owner's library, or to its owner's hand.
 fn own_card_destination(
     cx: &StepCx<'_>,
     to: &ast::ZoneRef,

@@ -253,6 +253,23 @@ fn delayed_and_reflexive_resolution_triggers() {
         .collect();
     assert!(entered.len() == 2 && entered[0].id.occurrence.batch == entered[1].id.occurrence.batch);
 
+    // A returned Clone's copy choice goes to its owner (CR 101.4, 707.5).
+    let mut g = setup(
+        &[
+            EERIE_INTERLUDE,
+            super::super::permanent_copies::CLONE,
+            super::super::payment_advice::GLORIOUS_ANTHEM,
+        ],
+        "any; 1>0B Clone; 0B Glorious Anthem; 0H Eerie Interlude; 0B Grizzly Bears; 0B Plains*3; 1B Colossal Dreadmaw; libs Island*6",
+    );
+    exec(
+        &mut g,
+        "cast 2; t 0,3; pay 4..=6; settle; to End; to_choice",
+    );
+    assert_eq!(g.req().player, PlayerId(1));
+    exec(&mut g, "pickc 7; settle");
+    check(&g, "zone 0=B; ctrl 0=1; pt 0=6/6; zone 3=B; ctrl 3=0");
+
     // Avacyn returns the died card under you; once exiled from the
     // graveyard it is a new object and stays (CR 400.7).
     let board = "0B Avacyn, Angel of Horror; 1>0B Grizzly Bears; 0H Murder; 0B Swamp*3; \
