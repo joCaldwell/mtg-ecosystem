@@ -1885,7 +1885,7 @@ fn object_core(
             }),
             mana_template: printed_recipe
                 .filter(|recipe| !recipe.abilities.mana_abilities.is_empty())
-                .and_then(|recipe| mtg_contracts::PredefinedToken::of(recipe)),
+                .and_then(mtg_contracts::PredefinedToken::of),
             // CR 708.2: a face-down token shows no printing.
             creator_oracle_id: if object.face_down.is_some() {
                 None
