@@ -526,7 +526,7 @@ fn cost_candidate(
                 && (cost.action != Tap || !object.tapped)
         }
     };
-    // A returned token would cease to exist in the hand (CR 111.8), and
+    // A returned token would cease to exist in the hand (CR 111.7), and
     // a cost's payment receipt could not be checked; a token cannot pay a
     // receipted return cost, so it is not offered there.
     matches_zone
