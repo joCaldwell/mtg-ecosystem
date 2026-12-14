@@ -172,6 +172,13 @@
 .go:disabled, .step:disabled { cursor: default; opacity: .6; }
 /* Clipped labels need a taller line box than the button's 1, or descenders are cut. */
 .goText { max-width: 17rem; overflow: hidden; line-height: 1.3; text-overflow: ellipsis; }
+/* The primary's and the status's contents, which useBarFlow keeps at their
+   new size while the button resizes from its last; ever the button's own
+   width, so its ▾ follows the edge. */
+.goFrame, .statusFrame { display: inline-flex; align-items: center; min-width: 0; }
+.goFrame { gap: 8px; }
+.statusFrame { gap: 10px; }
+.go[data-flowing] > .goFrame, .status[data-flowing] > .statusFrame { flex-shrink: 0; }
 /* The viewer's move: one short pulse (a ring, under reduced motion). */
 .go[data-cue], .status[data-cue] { animation: game-bar-cue 520ms ease-out 1; }
 @keyframes game-bar-cue { 0% { box-shadow: 0 0 0 0 rgb(255 255 255 / .55); } 100% { box-shadow: 0 0 0 9px rgb(255 255 255 / 0); } }
