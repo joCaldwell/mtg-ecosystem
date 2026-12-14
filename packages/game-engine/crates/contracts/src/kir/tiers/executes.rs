@@ -439,22 +439,13 @@ fn validate_program(
     }) {
         return cell("target", format!("{}:{}", name(&t.domain), name(&context)));
     }
-    if p.targets
-        .iter()
-        .any(TargetSpec::mana_value_at_most_announced_x)
-        && !(announced_x
-            && context == Context::Spell
-            && p.targets.len() == 1
-            && p.variable_target_count().is_none()
-            && matches!(
-                p.targets[0].domain,
-                TargetDomain::OwnGraveyardCard | TargetDomain::OwnGraveyardCreatureCard
-            ))
-    {
-        return cell(
-            "target",
-            "mana_value_requires_own_graveyard_and_announced_x",
-        );
+    // CR 107.3a, 107.3m: a trigger reading an earlier cast's X has
+    // no announcement of its own for these comparisons.
+    if !announced_x || context == Context::Triggered {
+        if p.targets.iter().any(TargetSpec::has_announced_x_bound) {
+            return cell("target", "comparison_requires_announced_x");
+        }
+        reject_unannounced_search_x(p)?;
     }
     // An X-sized target group needs an announced X. For an enters trigger
     // that X is the entering spell's (CR 107.3m), read from history when the
@@ -735,6 +726,21 @@ fn group_leaf_shape(node: &kir::Node, member: u32) -> Option<Verb> {
     Some(verb)
 }
 
+fn reject_unannounced_search_x(p: &SpellProgram) -> Result<(), String> {
+    for Instruction::Kernel { node, .. } in &p.instructions {
+        if node.any_verb(&mut |verb| match verb {
+            kir::Verb::Search { search, .. } => search
+                .filter
+                .computed_bounds()
+                .any(kir::bound_reads_announced_x),
+            _ => false,
+        }) {
+            return cell("search", "comparison_requires_announced_x");
+        }
+    }
+    Ok(())
+}
+
 pub(in crate::kir) fn validate_resolution_targets(p: &SpellProgram) -> Result<(), String> {
     if matches!(
         p.variable_target_count(),
@@ -746,10 +752,11 @@ pub(in crate::kir) fn validate_resolution_targets(p: &SpellProgram) -> Result<()
     ) || p.targets.iter().any(|t| {
         t.chooser != Chooser::Controller
             || t.stage != EvaluationStage::Announcement
-            || t.mana_value_at_most_announced_x()
+            || t.has_announced_x_bound()
     }) {
         return cell("target", "resolution_trigger_announcement");
     }
+    reject_unannounced_search_x(p)?;
     validate_target_bindings(p, None, false, None)
 }
 
