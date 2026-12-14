@@ -240,8 +240,8 @@
 .slot:not([data-size='mini']):has(> .card[data-text]) > .badges > * { flex-shrink: 0; }
 .slot:not([data-size='mini']):has(> .card[data-text]) > .badges > .counters { flex-direction: row; }
 /* What does not fit folds into the "+N" chip (PlayCardView), whose width the fit assumes. */
-.badges > [data-over] { display: none; }
-.badges .fold {
+.slot:has(> .card[data-text]) > .badges > [data-over] { display: none; }
+.badges .fold.mark {
   box-sizing: border-box;
   inline-size: 2.6em;
   justify-content: center;
@@ -252,7 +252,7 @@
   pointer-events: auto;
   cursor: pointer;
 }
-.badges .fold:hover { border-color: rgb(255 255 255 / .6); }
+.badges .fold.mark:hover { border-color: rgb(255 255 255 / .6); }
 .slot:not([data-tapped], [data-size='mini']):has(> .card[data-text]):has(> .stats) .text { padding-block-end: var(--game-stats-top); }
 .slot:not([data-tapped], [data-size='mini']):has(> .card[data-text]):has(> .badges) .text { padding-block-end: calc(var(--game-h) * .03 + var(--game-badge-row)); }
 .slot:not([data-tapped], [data-size='mini']):has(> .card[data-text]):has(> .badges[data-above]) .text { padding-block-end: calc(var(--game-stats-top) + var(--game-badge-row)); }

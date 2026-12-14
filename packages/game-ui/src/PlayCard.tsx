@@ -99,7 +99,7 @@ function DefaultText({ face }: { face: PlayFace }) {
     <span className={styles.textName}>{face.name}{face.manaCost && <span className={styles.textCost}><PlayManaText text={face.manaCost} /></span>}</span>
     {face.typeLine && <span className={styles.textType}>{face.typeLine}</span>}
     {face.text && <span className={styles.textRules}><PlayManaText text={face.text} /></span>}
-    {face.stats && <span className={styles.textStats}>{face.stats}</span>}
+    {face.stats && <span className={styles.textStats} data-printed-stats="">{face.stats}</span>}
   </>;
 }
 
@@ -300,9 +300,10 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
   // do not fit, from the end, fold into a "+N" chip that opens the preview.
   const badgesRef = useRef<HTMLDivElement>(null);
   const [folded, setFolded] = useState(0);
-  const oneRow = showText && size === 'field';
+  // The sizes whose badges sit beside the card (not in it, not hidden).
+  const oneRow = showText && size !== 'mini' && size !== 'hand' && size !== 'row' && size !== 'tucked';
   const badgeKey = [aim ? `${attack?.short}|${enchanting?.short}|${attacks?.length}` : '', tucked.length, ids.length, spent,
-    marks.map((m) => `${m.key}:${m.value}`).join(), effects.join(), counters.map((c) => `${c.key}:${c.value}`).join()].join('/');
+    marks.map((m) => `${m.key}:${m.value}`).join(), effects.map((e) => e.id).join(), counterButton, counters.map((c) => `${c.key}:${c.value}`).join()].join('/');
   useLayoutEffect(() => {
     const row = badgesRef.current;
     if (!oneRow || !row) { setFolded(0); return; }
@@ -324,7 +325,10 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
     fit(row);
     const resize = new ResizeObserver(() => fit(row));
     resize.observe(row.parentElement!);
-    return () => resize.disconnect();
+    return () => {
+      resize.disconnect();
+      for (const item of row.children) item.removeAttribute('data-over');
+    };
   }, [oneRow, badgeKey]);
   // A hand card carries its badges inside it, so they turn and rise with
   // the card in a fanned hand.
