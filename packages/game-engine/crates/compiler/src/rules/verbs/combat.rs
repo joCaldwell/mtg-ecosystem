@@ -54,7 +54,9 @@ fn restrict(
             attached_host(cx, what, TargetRequirement::AdmittedCreature)?
                 .expect("an attached host"),
         ),
-        // CR 400.7: the one permanent a pronoun names, never a moved one.
+        // CR 400.7: the permanent a pronoun names, never a moved one. Only
+        // an announced target, the source or the attached host passes the
+        // check; another referent (a trigger's event object) is refused there.
         ast::ObjectRef::It(_) | ast::ObjectRef::That(_) => named(referent::permanent(cx, what)?),
         other => return Err(operand("cant_recipient", variant(other))),
     };
@@ -161,7 +163,9 @@ pub(super) fn lower_rule(
         ast::ObjectRef::Variant29(_) | ast::ObjectRef::Fortified(_) => {
             attached_host(cx, what, TargetRequirement::AdmittedCreature)?.expect("an attached host")
         }
-        // CR 400.7: the one permanent a pronoun names, never a moved one.
+        // CR 400.7: the permanent a pronoun names, never a moved one. Only
+        // an announced target, the source or the attached host passes the
+        // check; another referent (a trigger's event object) is refused there.
         ast::ObjectRef::It(_) | ast::ObjectRef::That(_) => referent::permanent(cx, what)?,
         ast::ObjectRef::Each(_) | ast::ObjectRef::All(_) => {
             return Ok(cx.act(Verb::RestrictCombat {
