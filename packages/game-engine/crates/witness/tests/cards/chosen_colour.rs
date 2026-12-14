@@ -8,6 +8,7 @@ const TIDAL_VISIONARY: &str = record!("8fc72080-8d4d-427d-ae30-065bc8ee9a28");
 const YARGLE_AND_MULTANI: &str = record!("980e1721-3717-4425-95a4-938dbf2ac661");
 const ALCHORS_TOMB: &str = record!("61473d8e-45f1-4753-918d-04918a466031");
 const SHIFTING_SKY: &str = record!("4634fd4e-5b38-4cfb-ab73-bf3b14b3bdee");
+const OUTPOST_SIEGE: &str = record!("ebb24fc7-dc71-4712-8c2a-b5920f78e55d");
 const PAINTERS_SERVANT: &str = record!("baf93873-35e6-4bf2-bdcc-78a5206422fb");
 const LLAWAN: &str = record!("55f9a9a2-2842-4555-8b54-03aebc8d6fb8");
 const NATURALIZE: &str = record!("bdb3ca68-ec1f-4e16-81cc-d23f8f52c728");
@@ -90,6 +91,21 @@ fn single_chosen_colour_resolution_duration_and_filters() {
         "act 0; t 1; choice; col U; settle; play 3 t=1 pay=4,5 check",
         "zone 1=G1",
     );
+}
+
+/// CR 614.12c, 607.2m: Outpost Siege's chosen anchor word keeps only its own
+/// trigger: Khans exiles at the next upkeep; Dragons does not.
+#[test]
+fn outpost_siege_anchor_word_keeps_its_trigger() {
+    let board = "any; seed=7; 0H Outpost Siege; 0B Mountain*4; libs Island*8";
+    for (word, exiled) in [("0", "1"), ("1", "0")] {
+        run(
+            &[OUTPOST_SIEGE],
+            board,
+            &format!("cast 0; pay 1,2,3,4; choice; inst {word}; settle; to_turn 0"),
+            &format!("exile={exiled}"),
+        );
+    }
 }
 
 /// CR 607.2d, 611.3a, 613.1e, 613.7, 614.12: Shifting Sky colors all nonlands (incl. later
