@@ -577,6 +577,14 @@ err|open|{"cond":"all","conditions":[]}
         check(&perm, &env).is_ok()
             && copies(&perm) == BTreeSet::from([Capability::PermanentCopyTokensV1])
     );
+    // CR 608.2f: an object for-each member classifies like a chosen one.
+    let each: Node = k(
+        r#"{"for_each":{"var":0,"over":{"over":"objects","set":{"set":"matching","zone":{"zone":"battlefield"},"filter":[{"atom":"type","kind":"creature"},{"atom":"controlled_by","player":$YT}]}},"body":{"do":{"verb":"create_tokens","controller":$YT,"parts":[{"count":{"amount":"fixed","value":"1"},"token":{"token":"copy","original":{"ref":"bound_var","id":0}}}]}}}}"#,
+    );
+    assert_eq!(
+        copies(&each),
+        BTreeSet::from([Capability::PermanentCopyTokensV1])
+    );
     let lw: Node = k(
         r#"{"seq":[{"do":{"verb":"create_tokens","controller":$YT,"parts":[{"count":{"amount":"fixed","value":"1"},"token":$GERM}]}},{"choose":{"var":0,"chooser":{"by":"decision","player":{"player":"controller_of","object":{"ref":"source"}}},"domain":{"domain":"objects","set":{"set":"live_result","step":0,"zone":"battlefield","filter":[]},"minimum":{"amount":"fixed","value":"1"},"maximum":{"amount":"fixed","value":"1"}},"body":{"do":{"verb":"attach","what":{"ref":"source"},"to":{"ref":"bound_var","id":0}}}}}]}"#,
     );
