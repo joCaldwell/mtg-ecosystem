@@ -1930,6 +1930,11 @@ pub struct ActivatedAbility {
     /// abilities", "cycling abilities"); none for any other ability.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub keyword: Option<ActivationKeyword>,
+    /// CR 207.2c: the printed keyword or ability word ("Cycling", "Channel")
+    /// a player sees for an ability that functions from hand or graveyard;
+    /// none otherwise. No rules code reads `name`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
 }
 
 /// CR 702.6a, 702.29a, 702.29f: a keyword family an effect can name among

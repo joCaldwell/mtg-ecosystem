@@ -2987,6 +2987,8 @@ fn activation_cost(
         Some(ast::Amount::Fixed(n)) if n.value == 1 => true,
         Some(_) => return Err(gap("cost-modification:qualifier")),
     };
+    // Only a reduction may wait on chosen targets, so a quoted activation
+    // total never understates a target-dependent increase.
     let SpellCostChange::Reduce { mana, .. } = cost_change(&x.change)? else {
         return Err(gap("cost-modification:activation:increase"));
     };
