@@ -1745,6 +1745,10 @@ impl ObjectFacts for Frozen<'_> {
     fn zone(&self) -> Zone {
         self.facts.zone
     }
+    // CR 122.1, 603.2, 608.2h: use the recorded appearance even if the object has changed.
+    fn counters(&self, kind: Option<&kir::CounterKind>) -> Option<Quantity> {
+        Some(self.facts.counter_balance(kind))
+    }
     fn owner(&self) -> Option<PlayerId> {
         Some(self.facts.owner)
     }
