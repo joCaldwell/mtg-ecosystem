@@ -192,12 +192,14 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
   }
 
   /** A recorded target as the stack's arrows draw it: a stack object, a card
-   * on its controller's board (else under its owner's chip), or a player. */
+   * on its controller's board, in the shown side's graveyard or exile pile
+   * (else under its owner's chip), or a player. */
   function stackTarget(t: NonNullable<TableObject["targets"]>[number]): PlayStackTarget {
     if ("seat" in t) return { label: seatName(view, t.seat), seat: seatId(t.seat) };
     const zone = zoneOf.get(t.id), obj = f.objects[t.id]!;
     if (zone === "stack") return { label: nameOf(t.id), stack: t.id };
-    return { label: nameOf(t.id), card: t.id, seat: seatId(zone === "battlefield" ? obj.controller : obj.owner) };
+    const piled = (zone === "graveyard" || zone === "exile") && obj.owner === (options.side ?? 0);
+    return { label: nameOf(t.id), card: t.id, seat: seatId(zone === "battlefield" ? obj.controller : obj.owner), ...(piled ? { pile: zone } : {}) };
   }
   function card(id: string): PlayCard {
     const obj = f.objects[id], tc = s.cards[obj.oracle_id], zone = zoneOf.get(id)!;
