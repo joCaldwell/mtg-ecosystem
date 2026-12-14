@@ -144,7 +144,7 @@ impl Walk<'_, '_> {
         let mut tiers = Tiers::SEARCH_HOSTING;
         for DamageHit { to, amount } in hits {
             self.audit_quantity(amount)?;
-            self.audit_damage_source(source, amount)?;
+            self.audit_damage_source(source)?;
             if to.is_empty() {
                 return kind("empty damage recipients");
             }
@@ -188,31 +188,20 @@ impl Walk<'_, '_> {
         })
     }
 
-    fn audit_damage_source(&self, source: &Ref, amount: &Amount) -> Result<(), KirError> {
+    fn audit_damage_source(&self, source: &Ref) -> Result<(), KirError> {
         match source {
             Ref::Source | Ref::BoundVar { .. } => {}
             Ref::Target { slot } if self.creature_target(*slot)? => {}
             // CR 120.1: any permanent can deal damage ("Destroy target
-            // artifact. That artifact deals damage ..."). CR 208.3: a
-            // noncreature has no power or toughness, so only a creature
-            // target proves a read of its own.
+            // artifact. That artifact deals damage ..."). CR 208.3, 120.8: a
+            // noncreature target or entered object has no power, so it
+            // deals 0, which is no damage.
             Ref::Target { slot }
                 if matches!(
                     self.domain(*slot)?,
                     TargetDomain::BattlefieldPermanent
                         | TargetDomain::ControlledBattlefieldPermanent
-                ) =>
-            {
-                if let Amount::StatOf {
-                    object: Ref::Target { slot: read },
-                    stat: Stat::Power | Stat::Toughness,
-                } = amount
-                    && read == slot
-                {
-                    return unaudited("noncreature target's power or toughness");
-                }
-            }
-            // CR 208.3: an entered noncreature has no power, so it deals 0.
+                ) => {}
             Ref::EventObject { .. } => {}
             _ => return unaudited("damage source"),
         }
