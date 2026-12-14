@@ -1352,7 +1352,7 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
         add_sa(
             W,
             "Sol Ring",
-            r#"{"functioning_zone":"battlefield","effect":{"rule":{"rule":{"rule":"look_permission","player":{"player":"is","who":{"ref":"controller","role":"static_controller"}}}}}}"#,
+            r#"{"functioning_zone":"battlefield","effect":{"rule":{"rule":{"rule":"look_permission","audience":"holder","player":{"player":"is","who":{"ref":"controller","role":"static_controller"}}}}}}"#,
         ),
         "Grizzly Bears",
         "0:Sol Ring;0:Forest",

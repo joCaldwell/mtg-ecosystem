@@ -654,7 +654,18 @@ pub(crate) fn lower_static(
         S::ActivationTiming(_) => return Err(gap("activation-timing")),
         S::TargetingAsThough(_) => return Err(gap("targeting-as-though")),
         S::ManaSpending(_) => return Err(gap("mana-spending")),
-        S::PlayRevealed(_) => return Err(gap("play-revealed")),
+        S::PlayRevealed(x) => {
+            if x.what == ast::StaticEffectPlayRevealedWhat::Hand {
+                return Err(gap("play-revealed:hand"));
+            }
+            if !matches!(
+                *x.who,
+                ast::PlayerRef::You(_) | ast::PlayerRef::EachPlayer(_)
+            ) {
+                return Err(gap("play-revealed:player"));
+            }
+            library_top_look(player(&x.who)?, kir::LookAudience::AllPlayers)
+        }
         S::RevealFirstDraw(_) => return Err(gap("reveal-first-draw")),
         // CR 903.3a, 113.6n: "[This card] can be your commander" modifies
         // deck construction and functions only before the game begins, so it
@@ -2766,13 +2777,18 @@ fn look_permission(permission: &ast::LookPermission) -> Result<StaticAbility, Fa
     {
         return Err(gap("look-permission:library-top"));
     }
-    Ok(rule(
-        FunctioningZone::Battlefield,
-        StaticRule::LookPermission {
-            player: PlayerExpr::static_controller(),
-        },
-        None,
+    Ok(library_top_look(
+        PlayerExpr::static_controller(),
+        kir::LookAudience::Holder,
     ))
+}
+
+fn library_top_look(player: PlayerExpr, audience: kir::LookAudience) -> StaticAbility {
+    rule(
+        FunctioningZone::Battlefield,
+        StaticRule::LookPermission { player, audience },
+        None,
+    )
 }
 
 fn cast_permission(permission: &ast::CardPlayInstruction) -> Result<StaticAbility, Failure> {
