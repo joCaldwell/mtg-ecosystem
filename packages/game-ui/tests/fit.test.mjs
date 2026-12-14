@@ -79,22 +79,24 @@ function bandRows(widths, band) {
   return rows;
 }
 
-test("a seat never narrows past its life controls and menu; seats that cannot all keep that wrap", () => {
-  // Four defeated pills and one live seat on narrowing bands (a drawer open at 1280).
-  for (const width of [1280, 1040, 890, 800, 640, 320]) {
-    const fit = fitCards({ ...at1280, width, rows: small, seats: [out, out, out, out, live] });
+test("seats keep full floors only while they fit; otherwise compact cells share rows, and the first row keeps its end slot free", () => {
+  // Four defeated pills and one live seat on narrowing tables, then seven seats on the narrowest.
+  for (const [width, seats] of [...[1440, 1280, 1100, 1024].map((w) => [w, [out, out, out, out, live]]), [1024, Array(7).fill(live)]]) {
+    const fit = fitCards({ ...at1280, width, rows: small, seats });
     const band = width - FIT.pad * 2 - 2 * FIT.seatGap;
-    assert.ok(fit.seatWidths.slice(0, 4).every((w) => w >= FIT.seatPillMin && w <= FIT.seatPill), `${width}: ${fit.seatWidths}`);
-    assert.ok(fit.seatWidths[4] >= FIT.seatFloor, `${width}: ${fit.seatWidths}`);
-    // Narrower than a floor, the band keeps one row that scrolls inside itself.
-    assert.equal(fit.seatScroll, band < FIT.seatFloor, `${width}`);
-    if (fit.seatScroll) continue;
-    // Each row fits, so the page never scrolls sideways; pills narrow before
-    // the live seat wraps.
+    const floor = (i) => fit.seatCells ? FIT.seatCell : seats[i].out ? FIT.seatPillMin : FIT.seatFloor;
+    if (!fit.seatCells) assert.ok(fit.seatWidths.every((w, i) => !seats[i].out || w <= FIT.seatPill), `${width}: ${fit.seatWidths}`);
+    assert.ok(fit.seatWidths.every((w, i) => w >= floor(i)), `${width}: ${fit.seatWidths}`);
+    // Every row fits, so every total shows; below FIT.seatEndUntil the first row's floors leave the end slot.
     const rows = bandRows(fit.seatWidths, band);
-    const widths = rows.map((row) => row.reduce((sum, i) => sum + fit.seatWidths[i], 0) + FIT.seatGap * (row.length - 1));
-    assert.ok(widths.every((w) => w <= band + .5), `${width}: ${fit.seatWidths} ${widths}`);
-    assert.equal(rows.length > 1, 4 * FIT.seatPillMin + FIT.seatFloor + 4 * FIT.seatGap > band, `${width}: ${rows}`);
+    assert.ok(rows.every((row) => row.reduce((sum, i) => sum + fit.seatWidths[i], 0) + FIT.seatGap * (row.length - 1) <= band + .5), `${width}: ${fit.seatWidths}`);
+    const end = width < FIT.seatEndUntil ? FIT.seatEnd + FIT.seatGap : 0;
+    assert.ok(rows[0].reduce((sum, i) => sum + floor(i) + FIT.seatGap, -FIT.seatGap) + end <= band, `${width}`);
+    // Compact cells share each row equally, defeated or not, so a defeat moves no seat.
+    if (fit.seatCells) assert.ok(rows.every((row) => row.every((i) => fit.seatWidths[i] === fit.seatWidths[row[0]])), `${width}: ${fit.seatWidths}`);
+    if (seats.length === 7) assert.deepEqual(rows.map((row) => row.length), [7]);
+    // The seats that open a wrapped row are the ones the band's flex wrap breaks before.
+    assert.deepEqual(fit.seatBreaks, seats.map((_, i) => rows.slice(1).some((row) => row[0] === i)), `${width}`);
   }
 });
 test("an empty lane keeps its drop height, and a full board still fits around it", () => {
