@@ -118,10 +118,13 @@ export function PlaySeatView({ seat, width, cells, rowStart, peeking = false, li
   const revealedLabel = `${seat.name}: ${revealed.length} of ${held} in hand revealed: ${revealed.map((card) => card.face.name).join(', ')}`;
   const peek = (element: HTMLElement) => hover(revealed[0]!, element);
   // Laid over the hand count, in its box, so a reveal starting or ending
-  // moves nothing on the chip. Pointing at it previews the first card.
+  // moves nothing on the chip. Pointing at it previews the first card; the
+  // card's id keeps that preview through table updates, and a click's dropped
+  // focus (TableActions) leaves it while the pointer still rests here.
   const revealedMark = revealed.length > 0 && <button type="button" className={styles.revealed} aria-label={revealedLabel} title={revealedLabel}
-    data-play-revealed="" onPointerEnter={(e) => { if (e.pointerType !== 'touch') peek(e.currentTarget); }} onPointerLeave={() => hover(null, null)}
-    onFocus={(e) => peek(e.currentTarget)} onBlur={() => hover(null, null)} onClick={(e) => peek(e.currentTarget)}>
+    data-play-revealed="" data-play-id={revealed[0]!.id} onPointerEnter={(e) => { if (e.pointerType !== 'touch') peek(e.currentTarget); }}
+    onPointerLeave={() => hover(null, null)} onFocus={(e) => peek(e.currentTarget)}
+    onBlur={(e) => { if (!e.currentTarget.matches(':hover')) hover(null, null); }} onClick={(e) => peek(e.currentTarget)}>
     <PlayIcon name="eye" /><span>{revealed.length}<span className={styles.revealedOf}>/{held}</span></span>
   </button>;
   // The commander follows the name, quieter; the line ellipsizes as one.
