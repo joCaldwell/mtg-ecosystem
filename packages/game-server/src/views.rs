@@ -3,11 +3,15 @@
 //! row and the full form a stream entry carries. A seat's stream carries its
 //! full view only for its first view and the first of each turn, and
 //! otherwise `ViewChanges` from its previous view plus the full view's digest
-//! (protocol.rs `Publication::ViewChanged`). A resume or a cursor older than
-//! the ring reads the latest full view (`latest`). Changes are computed from
-//! the two permitted views alone. Best-effort animation events are supplied
-//! separately by core for this seat and included only in the live delta.
-use crate::protocol::{Publication, ViewChanges};
+//! (protocol.rs `Publication::ViewChanged`), whichever is smaller. A resume or
+//! a cursor older than the ring reads the latest full view (`latest`), which
+//! never carries events. Changes are computed from the two permitted views
+//! alone. Best-effort animation events are supplied separately by core for
+//! this seat and ride only the live form (`wire`), full or changed.
+use crate::{
+    protocol::{Publication, ViewChanges},
+    store::MAX_VIEW_BYTES,
+};
 use mtg_contracts::sha256;
 use serde_json::{Map, Value};
 use std::{collections::BTreeMap, sync::Arc};
@@ -24,12 +28,13 @@ pub struct Encoded {
 }
 impl Encoded {
     /// Any publication sent whole, as fixtures and non-view publications are.
+    /// `latest` is `wire` here, so a view given to it must carry no events.
     pub fn of(publication: &Publication) -> Result<Self, String> {
         let wire: Arc<str> = mtg_contracts::canonical(publication)?.into();
         Ok(Self {
             kind: crate::store::publication_kind(publication),
             viewer: match publication {
-                Publication::ViewReplaced { observation } => Some(observation.view.viewer.0),
+                Publication::ViewReplaced { observation, .. } => Some(observation.view.viewer.0),
                 _ => None,
             },
             latest: wire.clone(),
@@ -38,6 +43,8 @@ impl Encoded {
     }
     /// The stream's form for a changed view: the changes when there is a
     /// previous view this turn and they are smaller, otherwise the full view.
+    /// The size test ignores events; the winner carries them unless that
+    /// would pass `MAX_VIEW_BYTES` (events are best-effort). `latest` never.
     pub(crate) fn view(
         previous: Option<&Value>,
         next: &Value,
@@ -51,12 +58,24 @@ impl Encoded {
             Some(changes) => Some(
                 serde_json::to_string(&Publication::ViewChanged {
                     changes: Box::new(changes),
-                    events,
+                    events: Vec::new(),
                     digest: digest.into(),
                 })
                 .map_err(|e| e.to_string())?,
             ),
             None => None,
+        };
+        let bare: Arc<str> = match delta {
+            Some(delta) if delta.len() < full.len() => delta.into(),
+            _ => full.clone(),
+        };
+        // Both forms are objects; `events` joins the winner as its last field
+        // (`,"events":` is 10 bytes).
+        let events = serde_json::to_string(&events).map_err(|e| e.to_string())?;
+        let wire = if events == "[]" || bare.len() + 10 + events.len() > MAX_VIEW_BYTES {
+            bare
+        } else {
+            format!(r#"{},"events":{events}}}"#, &bare[..bare.len() - 1]).into()
         };
         let viewer = next["view"]["viewer"]
             .as_u64()
@@ -64,10 +83,7 @@ impl Encoded {
         Ok(Self {
             kind: "view_replaced",
             viewer: Some(viewer.ok_or("view without a viewer")?),
-            wire: match delta {
-                Some(delta) if delta.len() < full.len() => delta.into(),
-                _ => full.clone(),
-            },
+            wire,
             latest: full,
         })
     }
@@ -202,5 +218,33 @@ pub(crate) fn apply(base: &mut Value, changes: &ViewChanges) {
     }
     if let Some(order) = &changes.object_order {
         rows.sort_by_key(|row| order.iter().position(|h| row["handle"] == **h));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use mtg_core::{PlayerId, VisibleTableEvent, Zone};
+    use serde_json::{Value, json};
+
+    #[test]
+    fn a_live_full_view_carries_the_advance_events_and_its_resume_form_none() {
+        let at = |turn: u32| json!({"view": {"viewer": 0, "turn": {"number": turn}}});
+        let next = at(2);
+        let look = VisibleTableEvent::Revealed {
+            player: PlayerId(1),
+            from: Zone::Hand { owner: PlayerId(1) },
+            cards: vec!["oracle".into()],
+            source: None,
+            looked: true,
+        };
+        let encoded =
+            super::Encoded::view(Some(&at(1)), &next, &next.to_string(), "", vec![look]).unwrap();
+        let read = |text: &str| serde_json::from_str::<Value>(text).unwrap();
+        let (wire, latest) = (read(&encoded.wire), read(&encoded.latest));
+        assert_eq!(
+            (&wire["kind"], &wire["events"][0]["looked"]),
+            (&json!("view_replaced"), &json!(true))
+        );
+        assert!(latest.get("events").is_none() && latest["observation"] == wire["observation"]);
     }
 }
