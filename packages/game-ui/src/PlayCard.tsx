@@ -24,7 +24,7 @@ export function PlayFaceView({ face, textOnly = false, className, priority = 'au
   face: PlayFace; textOnly?: boolean; className?: string | undefined; priority?: ArtPriority;
 }) {
   const { renderText } = usePlay();
-  const text = <span className={styles.text}>{renderText ? renderText(face) : <DefaultText face={face} />}</span>;
+  const text = <span className={styles.text} data-face-text="">{renderText ? renderText(face) : <DefaultText face={face} />}</span>;
   const cls = `${styles.face} ${className ?? ''}`;
   return !textOnly && face.image ? <ArtFace key={face.image} src={face.image} className={cls} priority={priority}>{text}</ArtFace>
     : <span className={cls}>{text}</span>;

@@ -137,6 +137,15 @@ fn progress(task: &mut Task) -> Result<Progress<'_>, String> {
     Ok((remaining, slot, picks))
 }
 
+/// CR 101.4c: one permanent can fill several slots but is kept only once.
+fn record_kept(picks: &mut Vec<Pick>, member: PlayerId, objects: Vec<ObjectId>) {
+    for object in objects {
+        if !picks.iter().any(|&(_, kept)| kept == object) {
+            picks.push((member, object));
+        }
+    }
+}
+
 /// Answers forced or empty slots and asks the next open one; once every
 /// member is done, binds the kept objects for the body.
 fn advance(txn: &mut RulesTxn, mut task: Task, node: &Node) -> Result<(), String> {
@@ -162,7 +171,7 @@ fn advance(txn: &mut RulesTxn, mut task: Task, node: &Node) -> Result<(), String
         if open.maximum == 0 || open.candidates.is_empty() {
             *at += 1;
         } else if open.candidates.len() <= open.minimum {
-            picks.extend(open.candidates.into_iter().map(|o| (member, o)));
+            record_kept(picks, member, open.candidates);
             *at += 1;
         } else {
             txn.install_kernel(task);
@@ -170,6 +179,7 @@ fn advance(txn: &mut RulesTxn, mut task: Task, node: &Node) -> Result<(), String
         }
     }
     let (_, _, picks) = progress(&mut task)?;
+    // Restored picks are checked for seat order only and may contain repeats.
     let mut kept = Vec::new();
     for (_, object) in picks.drain(..) {
         if !kept.contains(&object) {
@@ -267,9 +277,7 @@ fn answer_each_choice(txn: &mut RulesTxn, mut task: Task, node: &Node) -> Result
             {
                 return Err("invalid choice for each player".into());
             }
-            progress(&mut task)?
-                .2
-                .extend(objects.into_iter().map(|o| (member, o)));
+            record_kept(progress(&mut task)?.2, member, objects);
         }
     }
     *progress(&mut task)?.1 += 1;
