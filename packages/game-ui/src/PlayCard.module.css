@@ -122,6 +122,8 @@
   transform: translate(.375rem, -.375rem);
 }
 .slot[data-stacked]::after { transform: translate(.1875rem, -.1875rem); background: #222; }
+/* A Gallery tile's copies are the tile's size, not the table's. */
+.slot[data-size='grid'][data-stacked]::before, .slot[data-size='grid'][data-stacked]::after { block-size: 100%; }
 .slot[data-stacked][data-tapped]::before, .slot[data-stacked][data-tapped]::after {
   inset-inline-start: calc((var(--game-h) - var(--game-w)) / 2);
   transform: rotate(90deg) translate(-.375rem, -.375rem);
