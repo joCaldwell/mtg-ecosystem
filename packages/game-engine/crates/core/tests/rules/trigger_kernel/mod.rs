@@ -1,3 +1,4 @@
+use crate::support::rehash_json;
 use mtg_contracts::kir::{EventGroupBy, EventPattern};
 use mtg_core::testkit::*;
 use serde_json::json;
@@ -143,12 +144,8 @@ fn natural_pending_trigger_snapshots_reject_rehashed_provenance_forgeries() {
     ];
     let snap = g.snapshot().unwrap();
     for m in muts {
-        let mut val = serde_json::to_value(&g.state).unwrap();
-        m(&mut val["pending_triggers"][0]);
-        let mut saved: Snapshot = strict_read(&snap).unwrap();
-        saved.state = serde_json::from_value(val).unwrap();
-        saved.state_sha256 = digest(&saved.state).unwrap();
-        assert!(Game::restore(g.prepared.as_ref().clone(), &canonical(&saved).unwrap()).is_err());
+        let forged = rehash_json(&snap, |v| m(&mut v["state"]["pending_triggers"][0]));
+        assert!(Game::restore(g.prepared.as_ref().clone(), &forged).is_err());
     }
 }
 

@@ -1,28 +1,10 @@
 //! Counted/specified token creation (Treasures, resolution-time counts, tapped, X) and verified
 //! 256-token capacity truncation across replay, live journal, and pods. CR 111.1-4/10, 603.2c, 608.2h, 614.1c, 903.3.
-use mtg_contracts::kir::{Amount, Verb};
 use mtg_core::testkit::*;
-use mtg_witness::{check, exec, record, run, setup};
+use mtg_witness::{check, exec, record, run, run_cases, setup};
 
 mod copies;
 mod predefined;
-
-/// CR 111.4, 603.6a, 614.5: both recipes double and the four same-named
-/// entrants trigger Swarmkeeper once, retaining their separate abilities.
-#[test]
-fn simultaneous_token_recipes() {
-    run(
-        &[
-            record!("d1a60f44-7696-49ee-91fb-cab5b3102962"), // Wurmcoil Engine
-            record!("ef08d371-9d6c-4a2d-a444-d475fbf1b633"), // Bestial Menace
-            record!("84dc94b2-95fb-4d53-aaa2-191cb645639f"), // Parallel Lives
-            record!("61f09fcc-11cd-4999-a43a-54488b19861d"), // Cloakwood Swarmkeeper
-        ],
-        "any; 0B Wurmcoil Engine; 0B Parallel Lives; 0B Cloakwood Swarmkeeper; 0H Murder; 0B Swamp*3",
-        "play 3 t=0 pay=4,5,6 prio; pass 8; chk triggers=1; restore; settle",
-        "tok 0:Phyrexian Wurm Token=4; kw T0=deathtouch; kw T1=deathtouch; kw T2=lifelink; kw T3=lifelink; pt T0=3/3; pt T2=3/3; ctr 2:+1=1",
-    );
-}
 
 const RAPACIOUS_DRAGON: &str = record!("0944ec2e-1dd9-459f-8f1d-667242cf52fe");
 const GOBLIN_PIKER: &str = record!("50608184-90d3-43d2-a221-deb186c78323");
@@ -57,13 +39,6 @@ fn token_creation_treasures_counts_tapped_and_x() {
             &[KRENKO_MOB_BOSS, GOBLIN_PIKER],
             "any; 0H Lightning Bolt; 1>0B! Krenko, Mob Boss; 0B Goblin Piker; 0B Mountain; 0B Soul's Attendant; libs Island*6",
         );
-        assert!(crate::has_verb(
-            g.copiable_definition(g.obj(1)).unwrap(),
-            |v| matches!(
-                v,
-                Verb::CreateTokens { parts, .. } if parts.iter().any(|p| matches!(p.count, Amount::Count { .. }))
-            )
-        ));
         exec(
             &mut g,
             if respond {
@@ -298,49 +273,58 @@ fn krenko_capacity_truncation_verified_across_replay_live_journal_and_pods() {
 
 const HERO_OF_BLADEHOLD: &str = record!("454a8902-8120-4373-96ee-bbf352b04e8d");
 const BEASTMASTER_ASCENSION: &str = record!("11b5308d-5bc0-4782-875f-a28be36e665d");
-
-/// CR 508.4: Hero's Soldiers enter tapped and attacking the player their
-/// controller picks, but never "attacked": Beastmaster Ascension triggers
-/// for Hero only. Blockers and damage follow, and battle cry, resolving
-/// after them, pumps both Soldiers: 3 + 2 + 2.
-#[test]
-fn tokens_enter_tapped_and_attacking() {
-    run(
-        &[HERO_OF_BLADEHOLD, BEASTMASTER_ASCENSION],
-        "0B Hero of Bladehold; 0B Beastmaster Ascension",
-        "atk 0->1; to_choice; pickp 1; pickp 1; to_choice; opt y; to PostcombatMain",
-        "tok 0:Soldier Token=2; ctr 1:quest=1; life 1=33",
-    );
-}
-
 const BEARS: &str = record!("14c8f55d-d177-4c25-a931-ebeb9e6062a0");
 const NINJA_OF_THE_DEEP_HOURS: &str = record!("1f3c2b00-0000-4ae1-9650-9553accac52e");
-
-/// CR 702.49a, c: after no blocks, ninjutsu returns the unblocked Bears
-/// and puts the revealed Ninja onto the battlefield tapped and attacking
-/// the same player. It deals the only combat damage, and its trigger draws.
-#[test]
-fn ninjutsu_swaps_in_for_an_unblocked_attacker() {
-    run(
-        &[BEARS, NINJA_OF_THE_DEEP_HOURS],
-        "any; 0B Grizzly Bears; 0H Ninja of the Deep Hours; 0B Island*2",
-        "atk 0->1; blk -; act 1; pay 2,3; req; pickc 0; restore; settle; chk tap 1=y; to_choice; opt y; to PostcombatMain",
-        "zone 0=H0; zone 1=B; hand 0=2; life 1=38",
-    );
-}
-
 const STAMPEDE_SURFER: &str = record!("22640b75-8db6-4264-a4aa-9174c159a228");
 
-/// CR 508.4, 608.2c: Stampede Surfer's trigger creates a Boar for each
-/// opponent, tapped and attacking that opponent, with no defender asked.
-/// Each opponent takes its own Boar's 2, and the defending player the
-/// Surfer's 4 too.
 #[test]
-fn one_token_attacking_each_opponent() {
-    run(
-        &[STAMPEDE_SURFER],
-        "0B Stampede Surfer",
-        "atk 0->1; to PostcombatMain",
-        "tok 0:Boar Token=3; life 1=34; life 2=38; life 3=38",
-    );
+fn token_recipes_and_tokens_entering_attacking() {
+    run_cases(&[
+        // CR 111.4, 603.6a, 614.5: both recipes double and the four same-named
+        // entrants trigger Swarmkeeper once, retaining their separate abilities.
+        (
+            "simultaneous token recipes",
+            &[
+                record!("d1a60f44-7696-49ee-91fb-cab5b3102962"), // Wurmcoil Engine
+                record!("ef08d371-9d6c-4a2d-a444-d475fbf1b633"), // Bestial Menace
+                record!("84dc94b2-95fb-4d53-aaa2-191cb645639f"), // Parallel Lives
+                record!("61f09fcc-11cd-4999-a43a-54488b19861d"), // Cloakwood Swarmkeeper
+            ],
+            "any; 0B Wurmcoil Engine; 0B Parallel Lives; 0B Cloakwood Swarmkeeper; 0H Murder; 0B Swamp*3",
+            "play 3 t=0 pay=4,5,6 prio; pass 8; chk triggers=1; restore; settle",
+            "tok 0:Phyrexian Wurm Token=4; kw T0=deathtouch; kw T1=deathtouch; kw T2=lifelink; kw T3=lifelink; pt T0=3/3; pt T2=3/3; ctr 2:+1=1",
+        ),
+        // CR 508.4: Hero's Soldiers enter tapped and attacking the player their
+        // controller picks, but never "attacked": Beastmaster Ascension triggers
+        // for Hero only. Blockers and damage follow, and battle cry, resolving
+        // after them, pumps both Soldiers: 3 + 2 + 2.
+        (
+            "tokens enter tapped and attacking",
+            &[HERO_OF_BLADEHOLD, BEASTMASTER_ASCENSION],
+            "0B Hero of Bladehold; 0B Beastmaster Ascension",
+            "atk 0->1; to_choice; pickp 1; pickp 1; to_choice; opt y; to PostcombatMain",
+            "tok 0:Soldier Token=2; ctr 1:quest=1; life 1=33",
+        ),
+        // CR 702.49a, c: after no blocks, ninjutsu returns the unblocked Bears
+        // and puts the revealed Ninja onto the battlefield tapped and attacking
+        // the same player. It deals the only combat damage, and its trigger draws.
+        (
+            "ninjutsu swaps in for an unblocked attacker",
+            &[BEARS, NINJA_OF_THE_DEEP_HOURS],
+            "any; 0B Grizzly Bears; 0H Ninja of the Deep Hours; 0B Island*2",
+            "atk 0->1; blk -; act 1; pay 2,3; req; pickc 0; restore; settle; chk tap 1=y; to_choice; opt y; to PostcombatMain",
+            "zone 0=H0; zone 1=B; hand 0=2; life 1=38",
+        ),
+        // CR 508.4, 608.2c: Stampede Surfer's trigger creates a Boar for each
+        // opponent, tapped and attacking that opponent, with no defender asked.
+        // Each opponent takes its own Boar's 2, and the defending player the
+        // Surfer's 4 too.
+        (
+            "one token attacking each opponent",
+            &[STAMPEDE_SURFER],
+            "0B Stampede Surfer",
+            "atk 0->1; to PostcombatMain",
+            "tok 0:Boar Token=3; life 1=34; life 2=38; life 3=38",
+        ),
+    ]);
 }

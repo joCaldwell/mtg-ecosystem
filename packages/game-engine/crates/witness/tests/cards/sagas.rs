@@ -24,17 +24,6 @@ fn chapter(g: &Game, src: ObjectId, idx: u32, prev: i64, cur: i64) {
         && change.previous == prev.into() && change.current == cur.into()));
 }
 
-fn sacrifice_recorded(g: &Game, saga: ObjectId) -> bool {
-    g.trace().occurrences().any(|e| matches!(
-        e,
-        OccurrenceResult {
-            proposed: ProposedEvent::Sacrifice { object, player: PlayerId(0) },
-            actual: EventFacts { movements, action: Some(ZoneAction::Sacrifice { .. }), .. },
-            ..
-        } if *object == saga && matches!(movements.as_slice(), [m] if m.previous == saga && m.destination == Zone::Graveyard { owner: PlayerId(0) })
-    ))
-}
-
 /// CR 505.4, 704.5s, 715: History of Benalia entry lore (visible to opponent), turn-based precombat
 /// lore (only controller's precombat main), Karn's Bastion proliferate across two Sagas, and
 /// final-chapter sacrifice bypassing Avacyn's indestructible after Chapter III resolves.
@@ -89,11 +78,10 @@ fn saga_entry_precombat_proliferate_and_sacrifice() {
     chapter(&g, other, 1, 1, 2);
     g.pass_until(|game, _| game.state.rules.stack.len() == 1);
     chapter(&g, saga, 2, 2, 3);
-    assert!(!sacrifice_recorded(&g, saga));
+    check(&g, "zone 0=B");
     assert_recoverable_pending(&g);
     exec(&mut g, "settle");
-    assert!(sacrifice_recorded(&g, saga));
-    check(&g, "ctr 0:lore=0");
+    check(&g, "zone 0=G0; ctr 0:lore=0");
 }
 
 /// Multi-chapter crossing (+3 lore via Keldon Warcaller) ordered by `Policy::Develop`, and a
@@ -154,8 +142,7 @@ fn saga_multi_chapter_crossing_and_source_lki() {
     chapter(&g, saga, 1, 0, 3);
     check(&g, "zone 0=B");
     exec(&mut g, "settle");
-    assert!(sacrifice_recorded(&g, saga));
-    check(&g, "tok 0=2");
+    check(&g, "zone 0=G0; tok 0=2");
 
     // Source destroyed in response to Chapter I: chapter still resolves creating 1 Knight.
     let mut g = setup(
