@@ -884,20 +884,24 @@ fn require_best_attacks(slots: &mut [Slot], rules: &mut Vec<JointRule>, edges: V
         for e in edges {
             weights[e.slot as usize] = e.weight;
         }
-        if weights.iter().copied().map(i64::from).sum::<i64>() == least {
-            for (slot, weight) in slots.iter_mut().zip(weights) {
-                slot.min = u32::from(weight > 0);
-            }
-        } else {
+        let every = weights.iter().copied().map(i64::from).sum::<i64>() == least;
+        // A weight above one also keeps the count of requirements beside
+        // `slot.min`, for the shortfall a rejected draft reports.
+        if !every || weights.iter().any(|w| *w > 1) {
             rules.push(JointRule::Filled {
                 slots: weights
-                    .into_iter()
+                    .iter()
                     .enumerate()
-                    .flat_map(|(i, w)| std::iter::repeat_n(i as u32, w as usize))
+                    .flat_map(|(i, w)| std::iter::repeat_n(i as u32, *w as usize))
                     .collect(),
                 min: least as u32,
                 max: u32::MAX,
             });
+        }
+        if every {
+            for (slot, weight) in slots.iter_mut().zip(weights) {
+                slot.min = u32::from(weight > 0);
+            }
         }
     }
 }
@@ -1126,6 +1130,14 @@ fn combat_request(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
                             .max()
                             .unwrap_or(0);
                         min = u32::from(best > 0);
+                        // As in `require_best_attacks`: the slot's weight.
+                        if best > 1 {
+                            rules.push(JointRule::Filled {
+                                slots: vec![slots.len() as u32; best as usize],
+                                min: best,
+                                max: u32::MAX,
+                            });
+                        }
                         allowed = row
                             .into_iter()
                             .filter(|e| e.weight >= best)

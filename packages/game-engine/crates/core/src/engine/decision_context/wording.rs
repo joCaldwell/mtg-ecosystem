@@ -191,6 +191,12 @@ fn attack_requirement(
     let mut clauses = vec![];
     for (source, requirement) in txn.combat_requirements(object, None).ok()? {
         let clause = match requirement {
+            // A resolved effect lasts its own duration, not every combat.
+            mtg_contracts::kir::CombatRequirement::AttackEachCombat
+                if matches!(source, RequirementSource::Effect(..)) =>
+            {
+                "attacks if able".to_owned()
+            }
             mtg_contracts::kir::CombatRequirement::AttackEachCombat => {
                 "attacks each combat if able".to_owned()
             }
@@ -932,15 +938,17 @@ pub(super) fn describe(
     distinguish(txn, d, &mut ctx.candidates);
     let retarget =
         matches!(d.reason, ResolveEntityChoice) && matches!(frame, Frame::ResolutionChoice { .. });
-    let labels = slot_labels(txn, d, slots, &ctx.candidates);
-    if retarget
+    let shown = retarget
         || slots.len() > 1
-        || labels.iter().any(|label| label.requirement.is_some())
         || one.is_some_and(|s| {
             matches!(s.role, SlotRole::Target { .. })
                 || s.subject.is_some() && matches!(d.reason, ChosenObjectCost { .. })
-        })
-    {
+        });
+    if !shown && !slots.iter().any(|s| s.role == SlotRole::AttackWith) {
+        return Ok(());
+    }
+    let labels = slot_labels(txn, d, slots, &ctx.candidates);
+    if shown || labels.iter().any(|label| label.requirement.is_some()) {
         ctx.slots = labels;
         if retarget {
             events::originals(txn, d, slots, ctx);

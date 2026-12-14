@@ -296,8 +296,22 @@ impl Shape {
         };
         let fits = |p: &[Vec<u32>]| check_picks(&relaxed, &others, p).is_ok();
         let mut unmet = Unmet::default();
+        // A `Filled` over attack slots counts their requirements (weights).
+        let weighed: BTreeSet<u32> = rules
+            .iter()
+            .flat_map(|r| match r {
+                JointRule::Filled { slots, .. } if slots.iter().all(|s| attack(*s)) => {
+                    slots.as_slice()
+                }
+                _ => &[],
+            })
+            .copied()
+            .collect();
         for (i, (slot, picked)) in slots.iter().zip(picks).enumerate() {
-            if slot.role == SlotRole::AttackWith && picked.len() < slot.min as usize {
+            if slot.role == SlotRole::AttackWith
+                && picked.len() < slot.min as usize
+                && !weighed.contains(&(i as u32))
+            {
                 unmet.shortfall += slot.min - picked.len() as u32;
                 unmet.slots.push(i as u32);
             }
