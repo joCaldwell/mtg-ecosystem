@@ -54,6 +54,12 @@ pub(crate) struct SourceLine {
     /// verified printed evidence (`None`: unlocated); empty without it.
     #[serde(skip)]
     pub(crate) node_starts: std::collections::BTreeMap<String, Option<usize>>,
+    /// Each recorded node's printed end in `text` (CR 603.7, 113.10 clause spans).
+    #[serde(skip)]
+    pub(crate) node_ends: std::collections::BTreeMap<String, usize>,
+    /// CR 207.2: the block's removed reminder texts, as printed.
+    #[serde(skip)]
+    pub(crate) reminders: Vec<String>,
     pub(crate) text: String,
     pub(crate) ok: bool,
     pub(crate) ability: serde_json::Value,

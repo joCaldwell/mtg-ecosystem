@@ -22,6 +22,7 @@ mod alternate_spell;
 mod antecedent_tests;
 pub(crate) mod attached_player;
 mod block_account;
+mod clauses;
 pub(crate) mod condition;
 mod conditional_mana;
 pub(crate) mod control;
@@ -2768,6 +2769,7 @@ fn compose_face(
     keywords::triggered_instances_printed(&lines, &typed_blocks)?;
     assemble::stars_defined(&definition.static_abilities, &stars)?;
     opening_hand::entry_admitted(&definition)?;
+    labels.clauses = clauses::clauses(&definition, &labels, &result.lines, &typed_blocks);
     Ok(assemble::finish(definition, labels))
 }
 
