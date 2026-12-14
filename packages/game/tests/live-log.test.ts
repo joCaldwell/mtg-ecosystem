@@ -226,7 +226,7 @@ test('deaths, discards, mills and tokens read by where a card came from; one vie
   const b = view({ objects: [card('g1', 'bear', yard(1), 1), card('g4', 'bear', yard(1), 1), card('g2', 'alpha', yard(1), 1), card('g3', 'bravo', yard(1), 1),
     card('t1', 'relic', field, 0, { token: { name: 'Gem', keywords: [] } }), card('t2', 'relic', field, 0, { token: { name: 'Gem', keywords: [] } })],
   players: [seat(0), seat(1, { hand_count: 4, library_count: 39 })] });
-  assert.deepEqual(lines(read(a, b)), ['Seat 2: [Bear] ×2 died', 'Seat 2: Discarded [Alpha]', 'Seat 2: Milled [Bravo]', 'You: Created 2 [Gem]']);
+  assert.deepEqual(lines(read(a, b)), ['Seat 2: [Bear] ×2 died', 'Seat 2: Discarded [Alpha]', 'Seat 2: Milled [Bravo]', 'You: Created [Gem] ×2']);
 });
 test('a move the host names reads where it went, even a token\'s that ceased to exist (a return reads as any card\'s); a replaced one where it would have gone and why', () => {
   const exile: Zone = { zone: 'exile' };

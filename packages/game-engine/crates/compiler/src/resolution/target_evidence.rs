@@ -279,6 +279,15 @@ impl<'a> Paths<'a> {
         )
     }
 
+    /// CR 608.2c: a granted ability's recipient ("they gain haste") may
+    /// name an announced target as a later step's occurrence.
+    fn ability_recipient(&self, path: &str) -> bool {
+        matches!(
+            self.0.get(path),
+            Some(ast::AbilityNode::AbilityRecipient(_))
+        )
+    }
+
     fn needs_announced_object(&self, path: &str) -> bool {
         if !self.indirect_object(path) {
             return false;
@@ -594,7 +603,11 @@ pub(super) fn verify(
             )
         });
         let occurrence = || {
-            (paths.indirect_object(path) || count_owner || modal_anaphor || set_other)
+            (paths.indirect_object(path)
+                || paths.ability_recipient(path)
+                || count_owner
+                || modal_anaphor
+                || set_other)
                 .then_some(())?;
             block.refs.iter().find_map(|entry| match entry {
                 RefEntry::Ref(occurrence)

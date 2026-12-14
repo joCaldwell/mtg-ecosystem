@@ -113,7 +113,7 @@ impl VerbDesc for Modify {
                         "object",
                     )?;
                 } else if matches!(Shape::of(changes), Shape::Setter | Shape::Grant) {
-                    walk.battlefield_recipient(what)?;
+                    walk.continuous_recipient(what)?;
                 } else {
                     walk.set(what)?;
                 }
