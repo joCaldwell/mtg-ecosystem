@@ -436,6 +436,8 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
       ?? eventAt(events, (e) => e.kind === 'moved' && !!from && e.previous === from.handle);
     const words = source && !m.guessed ? ` from ${ZONE_WORDS[source]}` : '';
     const why = instead(hop(m), [view, before]);
+    // Every move to a hand reads one way, a token's (gone at once, CR 704.5d) too.
+    const returned = (object: VisibleObject): LogPart[] => ['Returned ', { object }, ` to hand${source !== 'battlefield' ? words : ''}`, ...why];
     if (from && source === 'stack' && from.handle in casting) { delete casting[from.handle]; continue; }
     if (from && source === 'stack' && departed.has(from.handle)) continue;
     if (!to) {
@@ -444,7 +446,7 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
       if ((source === 'stack' && copy(from!, before)) || unseen.has(from!)) continue;
       if (where === 'exile') lines.group(source === 'battlefield' ? from!.controller : from!.owner, ' was exiled', from!, { after: why, subject: true });
       else if (where === 'graveyard' && source === 'battlefield') lines.add(from!.controller, [{ object: from! }, isType(from!, 'creature') && !why.length ? ' died' : ' went to the graveyard', ...why]);
-      else if (where === 'hand') lines.add(from!.owner, [{ object: from! }, ' returned to hand', ...why]);
+      else if (where === 'hand') lines.add(from!.owner, returned(from!));
       else if (where === 'library') lines.add(from!.owner, [{ object: from! }, ' was put into the library', ...why]);
       else lines.add(source === 'battlefield' ? from!.controller : from!.owner, [{ object: from! }, ` left ${ZONE_WORDS[source!]}`, ...why]);
       continue;
@@ -479,7 +481,7 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
         break;
       case 'hand':
         // A card that arrives from nowhere in your hand was drawn (above).
-        if (from) lines.add(to.owner, ['Returned ', { object: to }, ` to hand${source !== 'battlefield' ? words : ''}`, ...why]);
+        if (from) lines.add(to.owner, returned(to));
         break;
       case 'command':
         lines.add(to.owner, [{ object: to }, ' went to the command zone', ...why]);
