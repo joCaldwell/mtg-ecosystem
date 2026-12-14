@@ -10,7 +10,7 @@ import styles from './PlayLog.module.css';
 
 /** A card in a log line or a folded turn's strip. */
 export interface PlayLogCard {
-  /** The card's identity: a card the line before showed reads as its bare name. */
+  /** The card's identity. */
   readonly key: string;
   readonly name: string;
   readonly image?: string | null | undefined;
@@ -75,9 +75,9 @@ function useTablePreview(card: PlayLogCard) {
   };
 }
 
-function Card({ card, bare }: { card: PlayLogCard; bare: boolean }) {
+function Card({ card }: { card: PlayLogCard }) {
   const hover = useTablePreview(card);
-  return <PlayPanelCard name={card.name} image={card.image} bare={bare} {...hover} />;
+  return <PlayPanelCard name={card.name} image={card.image} {...hover} />;
 }
 
 function Thumb({ card, seat }: { card: PlayLogCard; seat: number }) {
@@ -93,23 +93,20 @@ function Thumb({ card, seat }: { card: PlayLogCard; seat: number }) {
 const OPENS = /[([{]+$/u, CLOSES = /^(?: ×\d+)?[)\]},.;:!?]*/u;
 const glued = (part: PlayLogPart | undefined, by: RegExp) => (typeof part === 'string' ? part.match(by)?.[0] ?? '' : '');
 
-/** A card the line before already showed as a chip reads as its bare name,
- * unless a count follows it ("Spike Feeder ×2"). A chip never wraps away from
- * the brackets, count and stops around it ("(Lier)", "Bears ×2,"). */
-function Line({ line, before, names, light }: { line: PlayLogLine; before: PlayLogLine | undefined; names: PlayPanelNames | null; light: Light }) {
-  const shown = new Set(before?.parts.flatMap((part) => (typeof part === 'string' || 'word' in part ? [] : [part.key])));
+/** Every card a line names is a chip, which never wraps away from the
+ * brackets, count and stops around it ("(Lier)", "Bears ×2,"). */
+function Line({ line, names, light }: { line: PlayLogLine; names: PlayPanelNames | null; light: Light }) {
   const lit = light && line.lights ? { onPointerEnter: () => light(line), onPointerLeave: () => light(null) } : {};
   const { parts } = line;
-  const chip = (at: number) => { const part = parts[at]; return typeof part === 'object' && !('word' in part) && !(shown.has(part.key) && !/^ ×\d/.test(String(parts[at + 1]))); };
+  const chip = (at: number) => { const part = parts[at]; return typeof part === 'object' && !('word' in part); };
   return <li {...lit}>{parts.map((part, i) => {
     if (typeof part === 'string') {
       const text = part.slice(chip(i - 1) ? glued(part, CLOSES).length : 0, part.length - (chip(i + 1) ? glued(part, OPENS).length : 0));
       return text && <PlayPanelWords key={i} text={text} names={names} />;
     }
     if ('word' in part) return <PlayPanelSeat key={i} seat={part.seat}>{part.word}</PlayPanelSeat>;
-    if (!chip(i)) return <Card key={i} card={part} bare />;
     const open = glued(parts[i - 1], OPENS), close = glued(parts[i + 1], CLOSES);
-    return open || close ? <span key={i} className={styles.keep}>{open}<Card card={part} bare={false} />{close}</span> : <Card key={i} card={part} bare={false} />;
+    return open || close ? <span key={i} className={styles.keep}>{open}<Card card={part} />{close}</span> : <Card key={i} card={part} />;
   })}</li>;
 }
 
@@ -133,7 +130,7 @@ function Turn({ turn, open, folds, names, light }: { turn: PlayLogTurn; open: bo
       {inner.map((t, i) => <Turn key={t.key} turn={t} open={folds.open(t.key, i === inner.length - 1)} folds={folds} names={names} light={light} />)}
       {runs.map((run) => {
         const lines = foldLines(run.lines);
-        const items = lines.map((line, i) => <Line key={line.key} line={line} before={lines[i - 1]} names={names} light={light} />);
+        const items = lines.map((line) => <Line key={line.key} line={line} names={names} light={light} />);
         if (!run.seat && !run.name) return <ol key={lines[0]!.key}>{items}</ol>;
         return <PlayPanelRun key={lines[0]!.key} seat={run.seat} name={run.name}><ol>{items}</ol></PlayPanelRun>;
       })}
