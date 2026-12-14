@@ -33,6 +33,67 @@ pub(super) fn support(cx: &mut StepCx<'_>, amount: &ast::Amount) -> Result<Instr
     )))
 }
 
+/// CR 701.39a: bolster N chooses, as it resolves, one creature its
+/// controller controls whose toughness is least or tied for least among
+/// them, and puts N +1/+1 counters on it. Not targeted; a tie is the
+/// controller's choice and with no creature nothing happens.
+pub(super) fn bolster(cx: &mut StepCx<'_>, amount: &ast::Amount) -> Result<Instruction, Failure> {
+    let count = crate::operands::fixed_positive_amount(amount)?;
+    let you = PlayerExpr::you(cx.context);
+    let yours = || {
+        Pred(vec![
+            Atom::Type {
+                kind: CardKind::Creature,
+            },
+            Atom::ControlledBy {
+                player: you.clone(),
+            },
+        ])
+    };
+    let chosen = cx.vars.bind();
+    let member = cx.vars.bind();
+    let least = Amount::Least {
+        var: member.id(),
+        over: kir::Domain::Objects {
+            set: SetExpr::Matching {
+                zone: kir::ZoneExpr::Battlefield,
+                filter: yours(),
+            },
+        },
+        of: Box::new(Amount::StatOf {
+            object: Ref::BoundVar { id: member.id() },
+            stat: kir::Stat::Toughness,
+        }),
+    };
+    let mut filter = yours();
+    filter.0.push(Atom::Toughness {
+        cmp: Cmp::AtMost,
+        value: least,
+    });
+    Ok(Instruction::Kernel {
+        source_block: cx.source_block,
+        node: kir::Node::Choose {
+            var: chosen.id(),
+            chooser: kir::ChoiceBy::decision(you.clone()),
+            domain: kir::ChoiceDomain::Objects {
+                set: SetExpr::Matching {
+                    zone: kir::ZoneExpr::Battlefield,
+                    filter,
+                },
+                minimum: Amount::fixed(1),
+                maximum: Amount::fixed(1),
+            },
+            body: Box::new(kir::Node::Do(Verb::put_counters(
+                SetExpr::Pool {
+                    pool: Ref::BoundVar { id: chosen.id() },
+                },
+                kir::CounterKind::PlusOnePlusOne,
+                Amount::Fixed { value: count },
+            ))),
+        },
+    })
+}
+
 pub(super) fn lower(
     cx: &mut StepCx<'_>,
     action: &str,

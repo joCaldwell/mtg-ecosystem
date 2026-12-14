@@ -615,6 +615,7 @@ fn normalize_group_amount(amount: &mut kir::Amount) -> bool {
     match amount {
         Amount::Count { .. }
         | Amount::Greatest { .. }
+        | Amount::Least { .. }
         | Amount::Devotion { .. }
         | Amount::SpellTargets { .. } => return false,
         // These amounts have no evaluator in a standalone group leaf.
