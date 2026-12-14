@@ -5,9 +5,9 @@ import type { PlayAmount, PlayBadge, PlayCard, PlayEffect, PlayFace, PlayTableMo
 
 /** A counter on a card. Keys are canonical counter kinds: `p1p1`, `m1m1`,
  * `loyalty` and `shield` have their own tone or icon; any other key is a
- * plain badge named `label`. */
+ * plain badge named `label`, the kind's own name ("1 Charge counter"). */
 export function counterBadge(key: string, label: string, value: PlayAmount, adjustable = false): PlayBadge {
-  const base = { key, value, adjustable, label: `${label} counters` };
+  const base = { key, value, adjustable, label: `${label} ${String(value) === '1' ? 'counter' : 'counters'}` };
   if (key === 'p1p1') return { ...base, short: label, tone: 'good' };
   if (key === 'm1m1') return { ...base, short: label, tone: 'bad' };
   if (key === 'loyalty') return { ...base, short: '', icon: 'loyalty', tone: 'loyalty' };
