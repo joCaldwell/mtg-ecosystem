@@ -242,6 +242,8 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   const seats = livePlayModel(turn, null)!.opponents!;
   assert.deepEqual(seats.map(s => s.id), ['seat:0', 'seat:1', 'seat:3']);
   assert.ok(seats[2]!.out);
+  turn.state.observation.view.players.find(p => p.player === 2)!.status = 'left';
+  assert.equal(livePlayModel(turn, null)!.player.out?.short, 'You, out');
 
   // Stack aliases resolve spell object handles to stack card names; multi-face excluded from printedSources
   const aliases = stackAliases({ stack: [{ handle: 'entry-1', spell: 'object-1' }, { handle: 'entry-2', spell: 'entry-2' }, { spell: 'object-3' }] } as unknown as Parameters<typeof stackAliases>[0]);
