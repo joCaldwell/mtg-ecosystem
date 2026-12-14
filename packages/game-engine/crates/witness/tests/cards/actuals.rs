@@ -1,4 +1,5 @@
 //! E1 Actual parity gate across trace modes (Off/Detailed), with/without listeners, for creation, movement, and counters.
+use super::mana_spent::triggers_from;
 use history_query::HistoryFact;
 use mtg_contracts::kir::CounterKind;
 use mtg_core::testkit::*;
@@ -74,21 +75,6 @@ pub(super) fn created(j: &ActualJournal) -> Vec<&Actual> {
         .iter()
         .filter(|a| a.facet(FacetKind::Created).is_some())
         .collect()
-}
-
-fn triggers_from(g: &Game, src: ObjectId) -> usize {
-    g.state
-        .rules
-        .stack
-        .iter()
-        .filter(|s| s.source == Some(src) && matches!(s.kind, StackKind::Triggered { .. }))
-        .count()
-        + g.state
-            .rules
-            .pending_triggers
-            .iter()
-            .filter(|t| t.source == Some(src))
-            .count()
 }
 
 #[test]
