@@ -1690,6 +1690,8 @@ struct Walker<'a> {
     kind: &'a str,
     /// The trigger, whose discriminant is the role of its event object.
     trigger: Option<&'a ast::Trigger>,
+    /// False in a quoted grant or a reflexive trigger's own scope.
+    printed_block: bool,
     /// The trigger matches one or more objects at once.
     grouped: bool,
     /// CR 608.2c: each accounted node's printed start (`None` when the
@@ -2284,6 +2286,7 @@ fn refs(
         tree,
         kind,
         trigger,
+        printed_block: printed,
         grouped: trigger.is_some_and(ast::Trigger::grouped),
         starts,
         player_rows: match typed {
@@ -2859,6 +2862,7 @@ impl<'a> Walker<'a> {
                 return Err(no("scope:nested-ability"));
             }
             let mut body = self.clone();
+            body.printed_block = false;
             body.slots.clear();
             body.player_rows.clear();
             body.player_anaphors.clear();
@@ -3364,14 +3368,19 @@ impl<'a> Walker<'a> {
         }
     }
 
-    fn source_event_role(&self) -> Option<EventObjectRole> {
-        if !self.source_event {
-            return None;
-        }
+    /// The object named directly by this trigger, outside any nested event.
+    fn trigger_subject_role(&self) -> Option<EventObjectRole> {
         self.event_objects
             .iter()
             .find(|(path, _)| path == "/trigger/what")
             .map(|(_, role)| *role)
+    }
+
+    fn source_event_role(&self) -> Option<EventObjectRole> {
+        if !self.source_event {
+            return None;
+        }
+        self.trigger_subject_role()
     }
 
     fn is_event_source(&self, event: &ResolvedRefEventObject) -> bool {
@@ -3659,19 +3668,15 @@ impl<'a> Walker<'a> {
                         self.refer(path.to_owned(), source());
                     }
                 }
-                // CR 601.2i, 707.10: the explicit cast-event operand of
-                // "copy it" names this spell's stack invocation. Permanent
-                // spells have separate copy resolution rules (CR 707.10f).
+                // CR 601.2i, 603.7, 707.10f: the cast event names the spell
+                // on the stack, including a permanent spell. A delayed
+                // trigger's body has its own event.
                 Reference::Object(ObjectRef::TriggerEventObject(object))
-                    if !self.permanent
-                        && object.event == ast::ObjectRefTriggerEventObjectEvent::Cast
+                    if object.event == ast::ObjectRefTriggerEventObjectEvent::Cast
+                        && self.printed_block
                         && matches!(self.trigger, Some(ast::Trigger::Cast(_)))
-                        && self.source_event_role() == Some(EventObjectRole::CastSpell)
-                        && matches!(
-                            path.strip_suffix("/what")
-                                .and_then(|step| self.paths.effect(step)),
-                            Some(ast::Effect::CopyStackObject(_))
-                        ) =>
+                        && self.delayed_body(path).is_none()
+                        && self.trigger_subject_role() == Some(EventObjectRole::CastSpell) =>
                 {
                     self.refer(path.to_owned(), event_object(EventObjectRole::CastSpell));
                 }
