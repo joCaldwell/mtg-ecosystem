@@ -56,7 +56,7 @@ fn entwine_escalate_overload_and_escape_scenarios() {
             "overloaded cyclonic rift bounces opponent-controlled nonlands to owners",
             &[RIFT],
             "any; 0H Cyclonic Rift; 0>1B Sol Ring; 1>0B Grizzly Bears; 1B Forest; 0B Island*7; libs Forest*4",
-            "cast 0; chk reason=0:AdditionalCosts; chk offer_cost=overload=6+U; chk offer_slot 0=0..1; recover; add_cost overload; pay 4..=10; chk paid=6+U; settle",
+            "cast 0; chk reason=0:AdditionalCosts; chk offer_cost=overload=6+U; chk offer_slot 0=0..1; recover; add_cost overload; chk chosen_costs 1=Overload; pay 4..=10; chk paid=6+U; settle",
             "zone 1=H0; zone 2=B; zone 3=B",
         ),
         (

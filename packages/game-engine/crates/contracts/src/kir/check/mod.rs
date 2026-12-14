@@ -68,6 +68,9 @@ pub struct Env<'a> {
     /// CR 607.2d: the source's "as this enters, choose a creature type"
     /// answer is linked to this program, so a hidden-card filter may read it.
     pub linked_type: bool,
+    /// CR 303.4: the source face is an Aura, so its host-departure trigger
+    /// may read [`Ref::SourceSuccessor`].
+    pub aura: bool,
 }
 
 /// What a reference denotes.
@@ -635,6 +638,7 @@ fn scan_env() -> Env<'static> {
         // A reads scan admits nothing; definition admission decides it.
         linked_costs: &[],
         linked_type: true,
+        aura: true,
         granted: false,
         context: Context::Spell,
         source_zone: FunctioningZone::Stack,
@@ -1345,6 +1349,21 @@ impl<'a, 'e> Walk<'a, 'e> {
                 return unaudited("spell host as an object operand");
             }
             Ref::AttachedTo => RefKind::Object,
+            // CR 400.7f, 603.6e, 704.5m: an Aura's host-departure trigger
+            // finds the card the Aura became in its owner's graveyard.
+            Ref::SourceSuccessor
+                if self.env.aura
+                    && self.env.context == Context::Triggered
+                    && self
+                        .env
+                        .event
+                        .is_some_and(|event| event.pattern().host_departs()) =>
+            {
+                RefKind::Object
+            }
+            Ref::SourceSuccessor => {
+                return scope("source successor outside an Aura's host-departure trigger");
+            }
             Ref::EventObject { role } => {
                 if self.env.event.is_none() || self.env.context != Context::Triggered {
                     return scope("event object outside a triggered ability");
@@ -4385,6 +4404,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             in_combat: event.is_some_and(TriggerCondition::only_in_combat),
             linked_costs: self.env.linked_costs,
             linked_type: false,
+            aura: false,
             granted: false,
             context: Context::Triggered,
             source_zone: self.env.source_zone,

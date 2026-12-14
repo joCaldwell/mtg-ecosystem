@@ -1,5 +1,5 @@
 export { GameTable } from './GameTable.tsx';
-export { GameSurface } from './GameSurface.tsx';
+export { GameSurface, TableMinWidth } from './GameSurface.tsx';
 export { CardInspector } from './CardInspector.tsx';
 export { CardFace } from './CardFace.tsx';
 export { CardRulesPreview, CardSurface } from './CardSurface.tsx';

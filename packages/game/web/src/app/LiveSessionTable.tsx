@@ -4,7 +4,7 @@ import type { TrailStep } from '../session/read-state.ts';
 import type { ReadSession, ReadSnapshot } from '../session/controller.ts';
 import { livePlayModel, printedSources, textOnlyImages, type CardImages } from '../presentation/live-play.ts';
 import { SessionStatus } from '../features/table/SessionStatus.tsx';
-import { GameSurface, TableActionNote } from '@multiverse/game-ui';
+import { GameSurface, TableActionNote, TableMinWidth } from '@multiverse/game-ui';
 import { LivePlayTable } from '../features/live/LivePlayTable.tsx';
 import { ConcedeDialog } from '../features/live/ConcedeDialog.tsx';
 import { useTokenPrintings } from './use-token-printings.ts';
@@ -32,11 +32,14 @@ export function LiveTableShell({ account, back, status = 'Starting game', busy =
   readonly body?: ReactNode;
 }) {
   const [stops] = useState(() => loadStops(account));
-  return <GameSurface className={styles.liveSurface}>
+  return <TableMinWidth back={leave(back)}><GameSurface className={styles.liveSurface}>
     <LiveStartingBar stops={stops} status={status} busy={busy} starting={starting} back={back} />
     <section className={styles.waiting} role="status" aria-live="polite" data-busy={busy || undefined}>{body}</section>
-  </GameSurface>;
+  </GameSurface></TableMinWidth>;
 }
+
+/** The narrow-window message's way out, the bar's own. */
+const leave = (back: LiveBack | undefined) => back && { label: back.label, href: back.href, onClick: back.go };
 
 /** Shared standalone/product composition. Host owns routing; one session owns
  * all authorization, reads, discovery, journal and command effects. */
@@ -161,7 +164,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
     {diagnostics && snapshot.read?.lifecycle && <>, host status: {snapshot.read.lifecycle.status.replaceAll('_', ' ')}</>}
     {snapshot.metadataMissing && <>, printed card details unavailable</>}
   </>;
-  return <GameSurface className={styles.liveSurface}>{model && observation && logPanel
+  return <TableMinWidth back={leave(back)}><GameSurface className={styles.liveSurface}>{model && observation && logPanel
     ? <div className={styles.table}><div className={styles.hidden} role="status" aria-live="polite"><h2>{connectionLabel(snapshot)}</h2></div><LivePlayTable key={coinScope} model={model} view={observation.view} draft={draft} request={request} enabled={openingEnabled}
         status={notes.length ? notes : null} command={snapshot.command} printed={printed}
         coin={coin} coinSources={coinSources} onCoinDone={dismissCoin} onIntent={intent => { void session.submitIntent(intent); }}
@@ -192,5 +195,5 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
           {waiting.detail && <p>{waiting.detail}</p>}
           {waiting.httpStatus && <small>HTTP {waiting.httpStatus}</small>}
           {waiting.canRetry && !stopped && emptyActions}
-        </section></>}</GameSurface>;
+        </section></>}</GameSurface></TableMinWidth>;
 }

@@ -4594,6 +4594,20 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 400.7f, 603.6e, 704.5m: the card an Aura source became in its\nowner's graveyard when its host left, read by the Aura's\nhost-departure trigger.",
+            "properties": {
+              "ref": {
+                "const": "source_successor",
+                "type": "string"
+              }
+            },
+            "required": [
+              "ref"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "properties": {
               "ref": {
                 "const": "event_object",
@@ -15487,6 +15501,20 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 400.7f, 603.6e, 704.5m: the card an Aura source became in its\nowner's graveyard when its host left, read by the Aura's\nhost-departure trigger.",
+            "properties": {
+              "ref": {
+                "const": "source_successor",
+                "type": "string"
+              }
+            },
+            "required": [
+              "ref"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "properties": {
               "ref": {
                 "const": "event_object",
@@ -23394,6 +23422,20 @@
             "properties": {
               "ref": {
                 "const": "attached_to",
+                "type": "string"
+              }
+            },
+            "required": [
+              "ref"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 400.7f, 603.6e, 704.5m: the card an Aura source became in its\nowner's graveyard when its host left, read by the Aura's\nhost-departure trigger.",
+            "properties": {
+              "ref": {
+                "const": "source_successor",
                 "type": "string"
               }
             },
@@ -37297,6 +37339,20 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 400.7f, 603.6e, 704.5m: the card an Aura source became in its\nowner's graveyard when its host left, read by the Aura's\nhost-departure trigger.",
+            "properties": {
+              "ref": {
+                "const": "source_successor",
+                "type": "string"
+              }
+            },
+            "required": [
+              "ref"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "properties": {
               "ref": {
                 "const": "event_object",
@@ -42444,6 +42500,33 @@
           }
         ]
       },
+      "VisibleChosenCost": {
+        "additionalProperties": false,
+        "description": "CR 601.2b: one announced choice, with the same label and mana as the offer.",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "mana": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/ManaCost"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "text"
+        ],
+        "type": "object"
+      },
       "VisibleCommander": {
         "additionalProperties": false,
         "properties": {
@@ -44108,7 +44191,7 @@
           },
           "selected_additional_costs": {
             "items": {
-              "type": "string"
+              "$ref": "#/definitions/VisibleChosenCost"
             },
             "type": [
               "array",
@@ -57939,6 +58022,20 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 400.7f, 603.6e, 704.5m: the card an Aura source became in its\nowner's graveyard when its host left, read by the Aura's\nhost-departure trigger.",
+            "properties": {
+              "ref": {
+                "const": "source_successor",
+                "type": "string"
+              }
+            },
+            "required": [
+              "ref"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "properties": {
               "ref": {
                 "const": "event_object",
@@ -63339,6 +63436,33 @@
           }
         ]
       },
+      "VisibleChosenCost": {
+        "additionalProperties": false,
+        "description": "CR 601.2b: one announced choice, with the same label and mana as the offer.",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "mana": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/ManaCost"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "text"
+        ],
+        "type": "object"
+      },
       "VisibleCommander": {
         "additionalProperties": false,
         "properties": {
@@ -64390,6 +64514,89 @@
         ],
         "type": "object"
       },
+      "VisibleMoveReason": {
+        "description": "CR 122.1h finality, 702.84a leave-to-exile, 903.9b commander; any other\neffect names its source only when this viewer can see it.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "reason": {
+                "const": "finality",
+                "type": "string"
+              }
+            },
+            "required": [
+              "reason"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "reason": {
+                "const": "exile_on_leave",
+                "type": "string"
+              }
+            },
+            "required": [
+              "reason"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "reason": {
+                "const": "commander",
+                "type": "string"
+              }
+            },
+            "required": [
+              "reason"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "reason": {
+                "const": "effect",
+                "type": "string"
+              },
+              "source": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "reason"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "VisibleMoveReplacement": {
+        "additionalProperties": false,
+        "description": "CR 614.1a, 616.1: the replacements that sent a move elsewhere.",
+        "properties": {
+          "by": {
+            "items": {
+              "$ref": "#/definitions/VisibleMoveReason"
+            },
+            "type": "array"
+          },
+          "proposed": {
+            "$ref": "#/definitions/Zone"
+          }
+        },
+        "required": [
+          "proposed",
+          "by"
+        ],
+        "type": "object"
+      },
       "VisibleObject": {
         "additionalProperties": false,
         "properties": {
@@ -65003,7 +65210,7 @@
           },
           "selected_additional_costs": {
             "items": {
-              "type": "string"
+              "$ref": "#/definitions/VisibleChosenCost"
             },
             "type": [
               "array",
@@ -65263,6 +65470,16 @@
                 "type": [
                   "string",
                   "null"
+                ]
+              },
+              "replaced": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/VisibleMoveReplacement"
+                  },
+                  {
+                    "type": "null"
+                  }
                 ]
               },
               "successor": {

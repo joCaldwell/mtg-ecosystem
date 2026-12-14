@@ -127,8 +127,9 @@ use crate::resolution::{
     RefEntryDerived, RefEntryDerivedDerived, RefEntryEvaluated, RefEntryRef, ResolvedRef,
     ResolvedRefAnnouncedX, ResolvedRefAttachedTo, ResolvedRefBoundVar, ResolvedRefController,
     ResolvedRefEventObject, ResolvedRefEventPlayer, ResolvedRefLinkedResult, ResolvedRefSource,
-    ResolvedRefSpellTarget, ResolvedRefStepResult, ResolvedRefTarget, SpanCertificate, SpanFields,
-    SpanSegment, SpanSegmentFields, SpanSegmentTrivia, StepResultRole, entry_path,
+    ResolvedRefSourceSuccessor, ResolvedRefSpellTarget, ResolvedRefStepResult, ResolvedRefTarget,
+    SpanCertificate, SpanFields, SpanSegment, SpanSegmentFields, SpanSegmentTrivia, StepResultRole,
+    entry_path,
 };
 use crate::rules::{each_other_player, listed_player_group};
 
@@ -262,6 +263,7 @@ fn face_account(source: &SourceFace, face: &ParseResult) -> Result<Proof<FaceAcc
             &tree,
             &line.node_starts,
             permanent,
+            aura(&source.type_line),
             x_cost,
             &linked,
             &earlier,
@@ -536,6 +538,14 @@ fn permanent(type_line: &str) -> bool {
             "Artifact" | "Battle" | "Creature" | "Enchantment" | "Land" | "Planeswalker"
         )
     }) && !words().any(|word| matches!(word, "Instant" | "Sorcery"))
+}
+
+/// CR 303.4, 205.3h: the face is an Aura.
+fn aura(type_line: &str) -> bool {
+    type_line
+        .split('—')
+        .nth(1)
+        .is_some_and(|subtypes| subtypes.split_whitespace().any(|word| word == "Aura"))
 }
 
 /// Why the account names no proof for a block: the located shape it declines.
@@ -1690,6 +1700,8 @@ struct Walker<'a> {
     instruction_moved: bool,
     /// The trigger is the source leaving the battlefield.
     left: bool,
+    /// The trigger is an Aura's host leaving the battlefield (CR 603.6e).
+    host_left: bool,
     named: Vec<(Named, String)>,
     event_objects: Vec<(String, EventObjectRole)>,
     /// The selections the block's sacrifices and single-object costs
@@ -2116,6 +2128,7 @@ fn refs(
     tree: &Tree<'_>,
     starts: &BTreeMap<String, Option<usize>>,
     permanent: bool,
+    aura: bool,
     x_cost: bool,
     linked: &[Choice],
     earlier: &[SpellMention<'_>],
@@ -2253,6 +2266,7 @@ fn refs(
         moved: object_evidence::moves_source(paths, true),
         instruction_moved: object_evidence::moves_source(paths, false),
         left: trigger.is_some_and(object_evidence::departure),
+        host_left: aura && trigger.is_some_and(object_evidence::host_departure),
         named,
         event_objects,
         selections: vec![],
@@ -2596,7 +2610,7 @@ impl<'a> Walker<'a> {
             })
             .collect();
         let inner = AbilityPaths::new(typed);
-        let rows = refs(&inner, &tree, &starts, true, false, &[], &[], None)?;
+        let rows = refs(&inner, &tree, &starts, true, false, false, &[], &[], None)?;
         // CR 201.5a: inside the quotation the card's name is the object that
         // grants the ability, and "this <noun>" the object that has it
         // (CR 113.7). A pronoun for the source is bound to those mentions,
@@ -3579,6 +3593,14 @@ impl<'a> Walker<'a> {
                         && let Some(role) = self.source_event_role()
                     {
                         self.refer(path.to_owned(), event_object(role));
+                    } else if self.host_left && !in_trigger && acts_on(path) {
+                        // CR 400.7f, 603.6e, 704.5m: an Aura whose host left
+                        // is put into its owner's graveyard; its trigger acts
+                        // on the card it became there.
+                        self.refer(
+                            path.to_owned(),
+                            ResolvedRef::SourceSuccessor(Box::new(ResolvedRefSourceSuccessor {})),
+                        );
                     } else {
                         self.refer(path.to_owned(), source());
                     }
@@ -3632,7 +3654,7 @@ impl<'a> Walker<'a> {
                 // last-known host (CR 113.7a, 608.2h); one an instruction
                 // moves is unproved.
                 Reference::Object(ObjectRef::Variant29(_) | ObjectRef::Fortified(_)) => {
-                    if self.instruction_moved {
+                    if self.instruction_moved && !in_trigger {
                         return Err(no("attached:source-moved"));
                     }
                     self.refer(
@@ -5388,6 +5410,7 @@ mod tests {
             &starts(&t),
             perm,
             false,
+            false,
             &[],
             &[],
             None,
@@ -5481,6 +5504,7 @@ mod tests {
                 &tree,
                 &starts(&tree),
                 true,
+                false,
                 false,
                 &[],
                 &[],

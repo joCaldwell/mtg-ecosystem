@@ -989,6 +989,18 @@ fn evaluated_object(
             Some(host) => host,
             None => return Ok(Resolved::Absent(AbsentReason::Unattached)),
         },
+        // CR 400.7f, 603.6e: the card the Aura became; a return onto the
+        // battlefield reads only its controller's own graveyard, as
+        // "from your graveyard" says.
+        Ref::SourceSuccessor => match txn.source_successor(entry)? {
+            Some(card)
+                if !onto_battlefield(txn, task)?
+                    || txn.state.rules.cards[&card.card].owner == entry.controller =>
+            {
+                card
+            }
+            _ => return Ok(Resolved::Absent(AbsentReason::NoEventMember)),
+        },
         Ref::CostResult {
             role: StepRole::Objects,
         } => {
@@ -1019,6 +1031,17 @@ fn evaluated_object(
         },
         _ => return Err("unsupported evaluated object".into()),
     }))
+}
+
+/// The task's node moves its object onto the battlefield.
+fn onto_battlefield(txn: &RulesTxn, task: &Task) -> Result<bool, String> {
+    Ok(matches!(
+        txn.node_at(task)?.0.verb(),
+        Some(Verb::Move {
+            to: Destination::Battlefield { .. },
+            ..
+        })
+    ))
 }
 
 fn evaluated_objects(

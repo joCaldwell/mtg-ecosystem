@@ -93,6 +93,10 @@ pub enum HistoryFact {
         /// CR 400.7j, 603.7c: the committed exile a delayed return captures.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         exiling_instruction: Option<ExilingInstruction>,
+        /// CR 704.3, 704.5m: a state-based action made this move, so an
+        /// Aura's host-departure trigger can find the card the Aura became.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        state_based: bool,
     },
     Declared {
         role: HistoryCombatRole,
@@ -614,6 +618,18 @@ impl RulesTxn {
         left_battlefield_this_turn(self, object)
     }
 
+    /// CR 400.7f, 603.6e, 704.5m: the card an Aura source became in its
+    /// owner's graveyard when its host left. The source's own move there
+    /// must be in the trigger's batch, or the first move after it and
+    /// state-based. `None` for any other route or a card gone since.
+    #[inline]
+    pub(super) fn source_successor(
+        &self,
+        entry: &StackInstance,
+    ) -> Result<Option<ObjectId>, String> {
+        source_successor(self, entry)
+    }
+
     #[inline]
     pub(super) fn read_history(
         &self,
@@ -658,6 +674,53 @@ fn left_battlefield_this_turn(txn: &RulesTxn, object: ObjectId) -> Result<bool, 
                     && prior.incarnation.checked_add(1) == Some(current.id.incarnation)
             }))
     }))
+}
+
+fn source_successor(txn: &RulesTxn, entry: &StackInstance) -> Result<Option<ObjectId>, String> {
+    let source = entry.source_id()?;
+    let StackKind::Triggered {
+        event: TriggerOccurrenceId::Batch(trigger),
+        ..
+    } = &entry.kind
+    else {
+        return Err("source successor outside a batch trigger".into());
+    };
+    let owner = txn.state.rules.cards[&source.card].owner;
+    let Some(successor) = txn.graveyard(owner).iter().copied().find(|id| {
+        id.card == source.card && source.incarnation.checked_add(1) == Some(id.incarnation)
+    }) else {
+        return Ok(None);
+    };
+    // The source incarnation's one move off the battlefield.
+    let departure =
+        txn.state
+            .rules
+            .history
+            .records
+            .iter()
+            .find_map(|row| match (&row.id, &row.fact) {
+                (
+                    HistoryId::Actual(event),
+                    HistoryFact::Moved {
+                        from: Some(Zone::Battlefield),
+                        to: Some(Zone::Graveyard { .. }),
+                        appearance,
+                        state_based,
+                        ..
+                    },
+                ) if appearance.object.is_some_and(|prior| {
+                    prior.card == source.card && prior.incarnation == source.incarnation
+                }) =>
+                {
+                    Some((event.occurrence.batch, *state_based))
+                }
+                _ => None,
+            });
+    Ok(match departure {
+        Some((batch, _)) if batch == trigger.batch => Some(successor),
+        Some((batch, true)) if batch > trigger.batch => Some(successor),
+        _ => None,
+    })
 }
 
 fn validate_history_appearance(
@@ -962,6 +1025,7 @@ fn validate_history(txn: &RulesTxn) -> Result<(), String> {
                         completed_cast,
                         completing_spell,
                         exiling_instruction,
+                        ..
                     } if (from == &Some(Zone::Battlefield)) != (to == &Some(Zone::Battlefield))
                         && appearance.zone == Zone::Battlefield
                         && appearance.controller == record.player =>

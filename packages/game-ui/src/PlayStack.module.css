@@ -121,6 +121,8 @@
 .rowName, .rowSub { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .rowName { font-size: var(--game-text-body); font-weight: 600; }
 .rowSub { color: var(--game-muted); font-size: var(--game-text-small); }
+/* A cost's mana symbols sit inside the line's own height. */
+.rowSub, .facts { --game-mana-size: 1em; }
 .rows[data-compact] .rowSub { display: none; }
 
 /* Objects being ordered: dashed rows between "Resolves first" and "Resolves last". */
@@ -197,3 +199,62 @@
   .draw[pathLength], .settle, .tag, .pass[data-holding], .pass[data-hosted][data-passed] { animation: none; }
   .pass::after { transition: none; }
 }
+
+/* The stack peek: a FIT.seatEnd slot closing the band's first row, as
+   frameless as the seats beside it. Two fixed lines (head, then the top
+   object's name over up to two lines) fill FIT.seatStrip, so a spell coming
+   or going moves nothing. */
+.peek {
+  position: relative;
+  flex: none;
+  inline-size: 8rem; /* FIT.seatEnd */
+  block-size: 3.75rem; /* FIT.seatStrip */
+  border-radius: .625rem;
+}
+.peek::before {
+  content: '';
+  position: absolute;
+  inset-inline-start: calc(-.1875rem - .5px);
+  inset-block: 1rem;
+  inline-size: 1px;
+  background: rgb(255 255 255 / .08);
+}
+.peekButton {
+  display: grid;
+  grid-template-rows: 1.25rem 2rem;
+  align-content: center;
+  inline-size: 100%;
+  block-size: 100%;
+  min-block-size: 0;
+  padding: 0 .625rem;
+  border: 0;
+  border-radius: inherit;
+  background: none;
+  color: var(--game-text);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  transition: background-color var(--game-fast);
+}
+.peekButton:hover:not(:disabled), .peek[data-open] .peekButton { background-color: rgb(255 255 255 / .045); }
+.peekButton:focus-visible { outline: 2px solid var(--game-text); outline-offset: -2px; }
+.peekButton:disabled { cursor: default; color: var(--game-muted); }
+.peekHead { display: flex; align-items: center; gap: .375rem; font: 600 var(--game-text-md)/1.25rem var(--game-sans); }
+.peekCount { color: var(--game-horizon-amber); font-variant-numeric: tabular-nums; }
+.peekCaret { inline-size: .75rem; block-size: .75rem; margin-inline-start: auto; fill: none; stroke: currentColor; stroke-width: 1.5; transition: rotate var(--game-fast); }
+.peek[data-open] .peekCaret { rotate: 180deg; }
+.peekName {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  color: var(--game-soft);
+  font-size: var(--game-text-small);
+  line-height: 1rem;
+  overflow-wrap: anywhere;
+}
+.peekButton:disabled .peekName { color: var(--game-muted); }
+/* A choice answered in the stack: the peek's own ask, since it never opens by itself. */
+.peek[data-wants] { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--game-horizon-amber) 70%, transparent); }
+.peek[data-eligible] { box-shadow: inset 0 0 0 1px rgb(255 255 255 / .22); }
+.peek[data-target] { background-color: rgb(255 255 255 / .08); }
