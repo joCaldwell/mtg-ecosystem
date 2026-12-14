@@ -5170,12 +5170,19 @@
             "type": "integer"
           },
           "symbol": {
-            "$ref": "#/definitions/TapSymbol"
+            "anyOf": [
+              {
+                "$ref": "#/definitions/TapSymbol"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Omit to let the engine assign this pick jointly with the other open picks."
           }
         },
         "required": [
-          "candidate",
-          "symbol"
+          "candidate"
         ],
         "type": "object"
       },
@@ -24089,12 +24096,19 @@
             "type": "integer"
           },
           "symbol": {
-            "$ref": "#/definitions/TapSymbol"
+            "anyOf": [
+              {
+                "$ref": "#/definitions/TapSymbol"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Omit to let the engine assign this pick jointly with the other open picks."
           }
         },
         "required": [
-          "candidate",
-          "symbol"
+          "candidate"
         ],
         "type": "object"
       },
@@ -35262,14 +35276,14 @@
                 "type": "string"
               },
               "tap_payers": {
-                "description": "CR 601.2g–h: unreserved payers for the remaining cost.",
+                "description": "CR 601.2g–h: full-cost options including staged candidates at the\nsame indices. A symbol is listed iff this payer can take it while\nall other staged payers can be matched with their symbols open.\nIf dropping a staged payer would free a symbol, clear that payer\nfirst, then request the newly offered symbol explicitly. The live\nclient leaves all picks open so the engine can reassign them together.",
                 "items": {
                   "$ref": "#/definitions/TapPayer"
                 },
                 "type": "array"
               },
               "tapped": {
-                "description": "Reversible reservations in answer order. No tap occurs until payment.",
+                "description": "Reservations in answer order with assigned symbols. No tap occurs until payment.",
                 "items": {
                   "$ref": "#/definitions/TapPick"
                 },
@@ -40164,12 +40178,19 @@
             "type": "integer"
           },
           "symbol": {
-            "$ref": "#/definitions/TapSymbol"
+            "anyOf": [
+              {
+                "$ref": "#/definitions/TapSymbol"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Omit to let the engine assign this pick jointly with the other open picks."
           }
         },
         "required": [
-          "candidate",
-          "symbol"
+          "candidate"
         ],
         "type": "object"
       },
@@ -55871,14 +55892,14 @@
                 "type": "string"
               },
               "tap_payers": {
-                "description": "CR 601.2g–h: unreserved payers for the remaining cost.",
+                "description": "CR 601.2g–h: full-cost options including staged candidates at the\nsame indices. A symbol is listed iff this payer can take it while\nall other staged payers can be matched with their symbols open.\nIf dropping a staged payer would free a symbol, clear that payer\nfirst, then request the newly offered symbol explicitly. The live\nclient leaves all picks open so the engine can reassign them together.",
                 "items": {
                   "$ref": "#/definitions/TapPayer"
                 },
                 "type": "array"
               },
               "tapped": {
-                "description": "Reversible reservations in answer order. No tap occurs until payment.",
+                "description": "Reservations in answer order with assigned symbols. No tap occurs until payment.",
                 "items": {
                   "$ref": "#/definitions/TapPick"
                 },
@@ -60843,12 +60864,19 @@
             "type": "integer"
           },
           "symbol": {
-            "$ref": "#/definitions/TapSymbol"
+            "anyOf": [
+              {
+                "$ref": "#/definitions/TapSymbol"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Omit to let the engine assign this pick jointly with the other open picks."
           }
         },
         "required": [
-          "candidate",
-          "symbol"
+          "candidate"
         ],
         "type": "object"
       },

@@ -58,42 +58,11 @@ impl Shape {
                 Ok(())
             }
             (
-                Self::Pay {
-                    cost,
-                    step:
-                        PayStep::Produce {
-                            tap_payers, tapped, ..
-                        },
-                    ..
-                },
+                _,
                 Answer::Pay {
                     pay: PayAnswer::Tap { picks },
                 },
-            ) => {
-                if (tap_payers.is_empty() && tapped.is_empty())
-                    || !distinct(picks.iter().map(|p| &p.candidate))
-                {
-                    return Err("tap payment not offered or duplicated".into());
-                }
-                let mut due = cost.clone();
-                for pick in tapped {
-                    match pick.symbol {
-                        TapSymbol::Color(c) => due.colored.push(c),
-                        TapSymbol::Generic => due.generic.add(&1.into()),
-                    }
-                }
-                for pick in picks {
-                    if !tapped.contains(pick)
-                        && !tap_payers
-                            .iter()
-                            .any(|p| p.candidate == pick.candidate && p.pays.contains(&pick.symbol))
-                    {
-                        return Err("tap payment symbol not offered".into());
-                    }
-                    pick.symbol.deduct(&mut due)?;
-                }
-                Ok(())
-            }
+            ) => self.assign_taps(picks).map(drop),
             (
                 Self::Pay {
                     step: PayStep::Produce { sources, .. },
