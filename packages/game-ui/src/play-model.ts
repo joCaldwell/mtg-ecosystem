@@ -37,6 +37,8 @@ export interface PlayBadge {
   readonly value?: PlayAmount;
   readonly icon?: PlayIconName;
   readonly tone?: 'good' | 'bad' | 'loyalty' | 'neutral' | 'accent';
+  /** Edge in this seat's colour (0 the viewer, 1–5 as PlaySeat.tone), over the tone. */
+  readonly seat?: number;
   /** The host accepts +/- changes to this badge. */
   readonly adjustable?: boolean;
 }

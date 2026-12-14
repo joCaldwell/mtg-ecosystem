@@ -378,6 +378,17 @@ pub(super) fn acted_selection(
     else {
         return Ok(None);
     };
+    acted_result(cx, &result)
+}
+
+/// CR 608.2c: the battlefield set the instruction lowered just before
+/// acted on ("put a counter on each creature you control"), which a later
+/// step of the block reads as the objects it acted on: the producer binds
+/// that set once and acts on the bound pool.
+fn acted_result(
+    cx: &mut StepCx<'_>,
+    result: &crate::resolution::vocabulary::ResolvedRefStepResult,
+) -> Result<Option<SetExpr>, Failure> {
     // A joined step is a member of the snapshot's body.
     let Some(index) = crate::references::instruction_enclosing(&result.step)
         .or_else(|| crate::references::member_enclosing(&result.step).map(|(index, _)| index))
@@ -563,14 +574,87 @@ pub(super) fn recipient_result(
     let RefEntry::Ref(entry) = &resolved.entry else {
         return Ok(None);
     };
+    if let ResolvedRef::Target(target) = &*entry.r#ref {
+        return Ok(acted_targets(cx, target.slot));
+    }
     let ResolvedRef::StepResult(result) = &*entry.r#ref else {
         return Ok(None);
     };
     Ok(match recorded_result(cx, result)? {
         Some((_, true)) => return Err(operand("result", "movement_cardinality")),
         Some((pool, false)) => Some(SetExpr::Pool { pool }),
-        None => None,
+        None => acted_recipient(cx, result)?,
     })
+}
+
+/// CR 608.2c: "they" resolved to an announced target names the announced
+/// set the block's previous instruction acted on ("put a +1/+1 counter on
+/// each of up to two target creatures. They gain trample").
+fn acted_targets(cx: &StepCx<'_>, slot: i64) -> Option<SetExpr> {
+    let selection = crate::references::selection_of(slot)?;
+    let slot = *cx.slots.get(&selection)?;
+    let Instruction::Kernel { node, source_block } = cx.program.instructions.last()?;
+    if *source_block != cx.source_block {
+        return None;
+    }
+    let set = node.verb()?.acted_set()?;
+    let names = match set {
+        SetExpr::One {
+            object: Ref::Target { slot: at },
+        } => *at == slot,
+        SetExpr::Targets { slots } => slots.contains(&slot),
+        _ => false,
+    };
+    names.then(|| set.clone())
+}
+
+/// CR 608.2c, 611.2c: "they" names the set the previous step acted on,
+/// bound once, or the live successors a mass return left; the grant's
+/// set is fixed when it begins.
+fn acted_recipient(
+    cx: &mut StepCx<'_>,
+    result: &crate::resolution::vocabulary::ResolvedRefStepResult,
+) -> Result<Option<SetExpr>, Failure> {
+    use crate::resolution::vocabulary::StepResultRole;
+    match result.role {
+        StepResultRole::Selection => acted_result(cx, result),
+        StepResultRole::Objects => {
+            let Some(producer) = result_producer(cx, &result.step, result.role) else {
+                return Ok(None);
+            };
+            let Some(produced) = producer.node.verb().and_then(Produced::of) else {
+                return Ok(None);
+            };
+            let Read::Live(zone) = produced.read else {
+                return Ok(None);
+            };
+            if produced.single {
+                return Err(operand("result", "movement_cardinality"));
+            }
+            // CR 400.7, 608.2f: a move's live successors only for a mass
+            // return from a graveyard, a hand or exile (`kir::mass_return`).
+            // Any other matching zone is refused by name; a move of
+            // announced targets stays unread.
+            if let Some(verb @ Verb::Move { what, .. }) = producer.node.verb()
+                && !kir::mass_return(verb)
+            {
+                if matches!(what, SetExpr::Matching { .. }) {
+                    return Err(operand("result", "mass_return_zone"));
+                }
+                return Ok(None);
+            }
+            let (index, step) = (producer.index, producer.step()?);
+            if !claim(cx, index) {
+                return Err(operand("result", "multiple_projections"));
+            }
+            Ok(Some(SetExpr::LiveResult {
+                step,
+                zone,
+                filter: kir::Pred::default(),
+            }))
+        }
+        _ => Ok(None),
+    }
 }
 
 /// CR 608.2c: "destroy all other creatures" after token creation excludes
