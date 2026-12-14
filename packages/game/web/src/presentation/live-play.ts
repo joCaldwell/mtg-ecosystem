@@ -117,7 +117,9 @@ const ENTERED = 'Entered this turn';
 /** The live table plus the public piles behind each pile chip. */
 export interface LiveTableModel extends PlayTableModel {
   /** Every card in a graveyard or exile pile, by pile id, newest first where
-   * core gives an order (graveyards); exile comes in core's handle order. */
+   * core gives an order (graveyards); exile comes in core's handle order,
+   * which issues a moved card's new handle last (CR 400.7), so the exile
+   * pile shows its last card face up, as the playtester's does. */
   readonly pileCards: ReadonlyMap<string, readonly PlayCard[]>;
   /** Every visible object's card by handle off the stack, wherever it is: a
    * decision option naming a card in a pile or a library still has its name
@@ -392,7 +394,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
       { id: `${prefix}library`, label: 'Library', count: player.library_count, ...(known ? { top: known, revealed: true } : {}),
         ...(known && byHandle.has(known.id) ? { ids: [known.id] } : {}), ...own },
       { id: `${prefix}graveyard`, label: 'Graveyard', count: yard.length, top: top ? card(top) : null, ids: yard.map((o) => o.handle), ...own },
-      { id: `${prefix}exile`, label: 'Exile', count: exiled.length, top: exiled.length === 1 ? card(exiled[0]!) : null, ids: exiled.map((o) => o.handle), ...own },
+      { id: `${prefix}exile`, label: 'Exile', count: exiled.length, top: exiled.length ? card(exiled.at(-1)!) : null, ids: exiled.map((o) => o.handle), ...own },
     ];
   };
   const aliases = stackAliases(view);

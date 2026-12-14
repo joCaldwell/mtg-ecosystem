@@ -66,6 +66,10 @@ test('graveyard follows exact engine pile order and rejects missing, repeated or
   ordered.state.observation.view.players[0]!.graveyard = [third!.handle, first!.handle, second!.handle];
   const pile = livePlayModel(ordered, metadata)!.piles.find(p => p.id === 'graveyard')!;
   assert.equal(pile.count, 3); assert.equal(pile.top?.id, second!.handle);
+  // Exile is public (CR 406.3): with several cards its pile shows the last core lists, never a back.
+  for (const o of [first!, second!]) o.zone = { zone: 'exile' };
+  ordered.state.observation.view.players[0]!.graveyard = [third!.handle];
+  assert.equal(livePlayModel(ordered, metadata)!.piles.find(p => p.id === 'exile')!.top?.id, second!.handle);
 
   // Missing, repeated, and omitted graveyard handles all fail closed
   const missing = structuredClone(resume);
