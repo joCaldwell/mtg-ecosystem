@@ -572,6 +572,10 @@ impl EventBinding {
                     None => observers.object_before(evidence.id)?,
                 },
             };
+            // CR 406.3a: a face-down exiled card is a hidden object, never a successor.
+            if role == EventObjectRole::ZoneChangeSuccessor && facts.exiled_face_down.is_some() {
+                continue;
+            }
             binding.objects.insert(
                 role,
                 EventObjectBinding {
